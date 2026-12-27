@@ -10,15 +10,15 @@ use axum::{
         request::Parts,
     },
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{get, patch, post, put},
 };
 use hub_blobs::ByteStream;
-use hub_homes::{FromHome, Homes};
+use hub_homes::{FromHome, Homes, Outsider};
 use hub_protocol::{
     Album, Audience, Bytes, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace,
-    Found, HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload,
-    PhotoFacts, PhotoSort, Photos, PhotosApart, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree, UploadState,
-    WallPhoto, homes::ALBUMS,
+    Found, HomePhotos, InPhotos, KeepPhoto, KeepsOrder, List, Location, MapArea, NewAlbum, NewFolder, NewTag,
+    NewUpload, PhotoFacts, PhotoSort, Photos, PhotosApart, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree,
+    UploadState, WallPhoto, background::Background, changes::DeletedBy, homes::ALBUMS,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -29,6 +29,7 @@ use crate::{
     Files, FilesError, Viewer,
     elsewhere::{Lent, LentPhoto, Want},
     lending::{LentChange, LentFolder, LentUpload},
+    programs,
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -63,9 +64,12 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/files/{id}/content", get(content))
         .route("/files/{id}/motion", get(motion))
         .route("/files/{id}/preview/{size}", get(preview))
+        .route("/files/{id}/for-program", get(for_program))
         .route("/files/{id}/pages", get(pages))
         .route("/files/{id}/pages/{page}", get(page))
+        .route("/files/{id}/page-that-says", get(page_that_says))
         .route("/files/{id}/details", get(details))
+        .route("/files/{id}/versions/{version}/restore", post(restore_version))
         .route("/files/{id}/edit", put(edit))
         .route("/files/{id}/tags", get(tags).post(add_tag))
         .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
@@ -73,7 +77,7 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/photos/people", get(people_in_photos))
         .route("/photos/contacts", get(contacts_in_photos))
         .route("/people/{id}/face", put(recognise).delete(forget_face))
-        .route("/folders", get(folders).post(create_folder))
+        .route("/folders", get(folders).post(create_folder).put(folder_called))
         .route("/photos", get(photos))
         .route("/photos/wall", get(wall))
         .route("/photos/map", get(photos_on_map))
@@ -89,6 +93,8 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/photos/order/{id}/copies", axum::routing::delete(clear_copies))
         .route("/files/{id}/sort", put(sort_by_hand))
         .route("/files/{id}/alike", get(alike).put(choose_best).delete(stand_alone))
+        .route("/background", get(background).put(choose_background))
+        .route("/photos/day", get(photos_of_the_day))
         .route("/photos/home", get(home_photos).put(keep_on_home))
         .route("/photos/home/never/{id}", put(never_on_home).delete(allow_on_home))
         .route("/search", get(search))
@@ -182,6 +188,10 @@ async fn find_towns(As(files, me): As, Query(q): Query<TownQuery>) -> Reply<Vec<
     Ok(Json(files.find_towns(&me, &q.q, q.near).await?))
 }
 
+async fn restore_version(As(files, me): As, Path((id, version)): Path<(Uuid, Uuid)>) -> Reply<File> {
+    Ok(Json(files.restore_version(&me, id, version).await?))
+}
+
 async fn details(As(files, me): As, Path(id): Path<Uuid>) -> Reply<FileDetails> {
     Ok(Json(files.details(&me, id).await?))
 }
@@ -211,6 +221,10 @@ async fn move_to_trash(
 
 async fn create_folder(As(files, me): As, body: Sent<NewFolder>) -> Reply<File> {
     Ok(Json(files.create_folder(&me, body?.0).await?))
+}
+
+async fn folder_called(As(files, me): As, body: Sent<NewFolder>) -> Reply<File> {
+    Ok(Json(files.folder_called(&me, body?.0).await?))
 }
 
 #[derive(Deserialize)]
@@ -246,6 +260,25 @@ async fn photos_on_map(As(files, me): As, Query(area): Query<MapArea>) -> Reply<
 struct DayQuery {
     /// Where the person is. The hub may be somewhere else.
     today: Date,
+}
+
+async fn background(As(files, me): As) -> Reply<Background> {
+    Ok(Json(files.background(&me).await?))
+}
+
+async fn choose_background(As(files, me): As, body: Sent<Background>) -> Result<StatusCode, ApiError> {
+    files.choose_background(&me, body?.0).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct PhotosOfTheDay {
+    today: Date,
+    kept: Option<Uuid>,
+}
+
+async fn photos_of_the_day(As(files, me): As, Query(q): Query<PhotosOfTheDay>) -> Reply<HomePhotos> {
+    Ok(Json(files.photos_of_the_day(&me, q.kept, q.today).await?))
 }
 
 async fn home_photos(As(files, me): As, Query(q): Query<DayQuery>) -> Reply<HomePhotos> {
@@ -435,9 +468,37 @@ async fn preview(As(files, me): As, Path((id, size)): Path<(Uuid, PreviewSize)>)
     }
 }
 
+/// What a program of the AI gets of it, which runs on the device of whoever asks.
+async fn for_program(As(files, me): As, Path(id): Path<Uuid>) -> Result<Response, ApiError> {
+    let file = files.file(&me, id).await?;
+    if file.home.is_none() {
+        return Ok(files.for_program(&me, id).await?.into_response());
+    }
+    if programs::gets_a_preview(&file) {
+        return Ok(files.preview_elsewhere(id, PreviewSize::Large).await?);
+    }
+    if file.size > programs::LARGEST {
+        return Err(ApiError::bad_request("It is too large for a program"));
+    }
+    Ok(files.fetch(id, Want::Content, &HeaderMap::new()).await?)
+}
+
 /// How large each page of a PDF is.
 async fn pages(As(files, me): As, Path(id): Path<Uuid>) -> Result<Json<Vec<(u32, u32)>>, ApiError> {
     Ok(Json(files.pages(&me, id).await?))
+}
+
+#[derive(Deserialize)]
+struct SomeWords {
+    words: String,
+}
+
+async fn page_that_says(
+    As(files, me): As,
+    Path(id): Path<Uuid>,
+    Query(SomeWords { words }): Query<SomeWords>,
+) -> Result<Json<Option<u32>>, ApiError> {
+    Ok(Json(files.page_that_says(&me, id, &words).await?))
 }
 
 async fn page(As(files, me): As, Path((id, page)): Path<(Uuid, u32)>) -> Result<Response, ApiError> {
@@ -465,13 +526,9 @@ fn jpeg(body: impl Into<Body>) -> Response {
 pub fn between_homes(files: Files, homes: Homes) -> Router {
     Router::new()
         .route("/albums", get(lent))
-        .route("/lent/{thing}", get(lent_photos))
         .route("/lent/{thing}/folders", post(lent_folder))
-        .route("/lent/{thing}/files/{file}", get(lent_file).patch(lent_change).delete(lent_remove))
-        .route("/lent/{thing}/files/{file}/inside", get(lent_inside))
-        .route("/lent/{thing}/files/{file}/content", get(lent_content))
-        .route("/lent/{thing}/files/{file}/motion", get(lent_motion))
-        .route("/lent/{thing}/files/{file}/preview/{size}", get(lent_preview))
+        .route("/lent/{thing}/files/{file}", patch(lent_change).delete(lent_remove))
+        .merge(to_look_at())
         .merge(hub_talk::between_homes::<Files, BetweenHomesState>(ALBUMS))
         .layer(DefaultBodyLimit::max(64 * 1024))
         // As large as it takes. What was announced is the limit.
@@ -479,35 +536,50 @@ pub fn between_homes(files: Files, homes: Homes) -> Router {
         .with_state(BetweenHomesState { files, homes })
 }
 
-async fn lent(State(files): State<Files>, home: FromHome) -> Reply<Vec<Lent>> {
-    Ok(Json(files.lent(home.id).await?))
+/// What a browser with a link can ask for. It gets to one album, folder or file, and only looks at it.
+pub fn for_links(files: Files, homes: Homes) -> Router {
+    to_look_at().with_state(BetweenHomesState { files, homes })
+}
+
+fn to_look_at() -> Router<BetweenHomesState> {
+    Router::new()
+        .route("/lent/{thing}", get(lent_photos))
+        .route("/lent/{thing}/files/{file}", get(lent_file))
+        .route("/lent/{thing}/files/{file}/inside", get(lent_inside))
+        .route("/lent/{thing}/files/{file}/content", get(lent_content))
+        .route("/lent/{thing}/files/{file}/motion", get(lent_motion))
+        .route("/lent/{thing}/files/{file}/preview/{size}", get(lent_preview))
+}
+
+async fn lent(State(files): State<Files>, home: FromHome) -> Reply<List<Lent>> {
+    Ok(Json(List::whole(files.lent(home.id).await?)))
 }
 
 async fn lent_photos(
     State(files): State<Files>,
-    home: FromHome,
+    who: Outsider,
     Path(album): Path<Uuid>,
     Query(q): Query<AfterQuery>,
-) -> Reply<Vec<LentPhoto>> {
-    Ok(Json(files.lent_photos(home.id, album, q.after).await?))
+) -> Reply<List<LentPhoto>> {
+    Ok(Json(files.lent_photos(who, album, q.after).await?))
 }
 
 async fn lent_file(
     State(files): State<Files>,
-    home: FromHome,
+    who: Outsider,
     Path((thing, id)): Path<(Uuid, Uuid)>,
 ) -> Reply<LentPhoto> {
-    let (guest, item) = files.lent_file(home.id, thing, id).await?;
+    let (guest, item) = files.lent_file(who, thing, id).await?;
     Ok(Json(LentPhoto::new(item, &guest.viewer)))
 }
 
 async fn lent_inside(
     State(files): State<Files>,
-    home: FromHome,
+    who: Outsider,
     Path((thing, folder)): Path<(Uuid, Uuid)>,
     Query(q): Query<AfterQuery>,
-) -> Reply<Vec<LentPhoto>> {
-    Ok(Json(files.lent_inside(home.id, thing, folder, q.after).await?))
+) -> Reply<List<LentPhoto>> {
+    Ok(Json(files.lent_inside(who, thing, folder, q.after).await?))
 }
 
 async fn lent_change(
@@ -556,11 +628,11 @@ async fn lent_upload(
 
 async fn lent_content(
     State(files): State<Files>,
-    home: FromHome,
+    who: Outsider,
     Path((thing, id)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (guest, item) = files.lent_content(home.id, thing, id).await?;
+    let (guest, item) = files.lent_content(who, thing, id).await?;
     let is_picture = matches!(item.kind.as_str(), "photo" | "video");
     let size = item.len.unwrap_or_default() as u64;
     send(&item.mime, 0..size, &headers, async |range| match is_picture {
@@ -572,21 +644,21 @@ async fn lent_content(
 
 async fn lent_motion(
     State(files): State<Files>,
-    home: FromHome,
+    who: Outsider,
     Path((thing, id)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (guest, _) = files.lent_content(home.id, thing, id).await?;
+    let (guest, _) = files.lent_content(who, thing, id).await?;
     let motion = files.motion(&guest.viewer, id).await?;
     send(&motion.mime, motion.within, &headers, |range| files.unplaced(&guest.viewer, motion.item, range)).await
 }
 
 async fn lent_preview(
     State(files): State<Files>,
-    home: FromHome,
+    who: Outsider,
     Path((thing, id, size)): Path<(Uuid, Uuid, PreviewSize)>,
 ) -> Result<Response, ApiError> {
-    let (guest, _) = files.lent_content(home.id, thing, id).await?;
+    let (guest, _) = files.lent_content(who, thing, id).await?;
     Ok(picture(files.preview(&guest.viewer, id, size).await?))
 }
 
@@ -680,9 +752,9 @@ async fn choose_cover(As(files, me): As, Path((album, file)): Path<(Uuid, Uuid)>
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn delete_album(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    files.delete_album(&me, id).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn delete_album(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Option<DeletedBy>> {
+    let change = files.delete_album(&me, id).await?;
+    Ok(Json(change.map(|change| DeletedBy { change })))
 }
 
 async fn add_to_album(As(files, me): As, Path((album, file)): Path<(Uuid, Uuid)>) -> Result<StatusCode, ApiError> {

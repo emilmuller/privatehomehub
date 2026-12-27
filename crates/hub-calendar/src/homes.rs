@@ -8,6 +8,8 @@
 //! in line by the same work as calendars in accounts, see [`outside`](super::outside). The list of what homes share says
 //! which one there it belongs to. The row in the database only says what to show.
 
+use std::collections::HashMap;
+
 use axum::{
     Router,
     body::Bytes,
@@ -17,7 +19,7 @@ use axum::{
     routing::any,
 };
 use futures::future::BoxFuture;
-use hub_homes::{FromHome, Gave, HomeNews, Homes, HomesError, Shareable, Sharer, Thing};
+use hub_homes::{FromHome, Gave, HomeNews, Homes, HomesError, Outsider, Shareable, Sharer, Thing};
 use hub_protocol::{
     Audience,
     calendar::{Calendar, CalendarContent, CalendarDetails, EventStatus},
@@ -29,7 +31,7 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 use crate::{
-    CalendarError, Calendars, Result, Viewer, check_calendar, check_icon, dav,
+    CalendarError, Calendars, Result, Viewer, agenda, check_calendar, check_icon, dav,
     items::{Item, Shelf},
     store::{Row, Store},
 };
@@ -77,12 +79,20 @@ impl Shareable for Calendars {
             Ok(Some(Thing {
                 ways: ways(&calendar.details.content),
                 audience: calendar.audience,
-                can_move: !matches!(calendar.details.content, CalendarContent::Shared { .. }),
+                can_move: Calendars::why_stays(self, sharer.account, &calendar)?.is_none(),
                 name: calendar.details.name,
                 icon: calendar.details.icon,
                 state,
                 shows,
             }))
+        })
+    }
+
+    fn why_stays<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async move {
+            let Ok(id) = item.parse() else { return Ok(None) };
+            let calendar = self.stores(sharer.into()).await?.calendar(id).await?;
+            Ok(Calendars::why_stays(self, sharer.account, &calendar)?)
         })
     }
 
@@ -102,6 +112,23 @@ impl Shareable for Calendars {
             })
         })
     }
+
+    /// The calendar of an event, and those that show what is in it.
+    fn around(&self, sharer: Sharer, id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<(String, Uuid)>>> {
+        Box::pin(async move {
+            let stores = self.stores(sharer.into()).await?;
+            let calendar = match stores.event(id).await {
+                Err(CalendarError::NotFound) => return Ok(vec![]),
+                found => found?.1.calendar_id,
+            };
+            let all: HashMap<_, _> = stores.calendars().await?.into_iter().map(|one| (one.id, one)).collect();
+            let shows_it = |id: &Uuid| {
+                *id != calendar && agenda::real_calendars(&all, vec![*id]).iter().any(|part| part.id == calendar)
+            };
+            let shown_in = std::iter::once(calendar).chain(all.keys().copied().filter(shows_it));
+            Ok(shown_in.map(|id| (CALENDARS.to_owned(), id)).collect())
+        })
+    }
 }
 
 /// What an event looks like for another home. Never who is part of it, what it is connected to and when somebody wants
@@ -113,7 +140,6 @@ pub(crate) fn shown(item: Item, access: Access) -> Vec<Item> {
         for row in std::iter::once(&mut item.event).chain(&mut item.changed) {
             row.reminders.clear();
             row.people.clear();
-            row.about.clear();
             row.meeting = None;
         }
     }
@@ -170,9 +196,13 @@ async fn lent(
     body: Bytes,
 ) -> std::result::Result<Response, ApiError> {
     let (id, place) = dav::one_calendar(uri.path()).ok_or_else(ApiError::not_found)?;
-    let given = calendars.homes.given(home.id, CALENDARS, &id.to_string()).await?.ok_or_else(ApiError::not_found)?;
+    let given = calendars
+        .homes
+        .given(Outsider::Home(home.id), CALENDARS, &id.to_string())
+        .await?
+        .ok_or_else(ApiError::not_found)?;
     let shelf = calendars.lent(given.by.into(), id, given.access).await?;
-    calendars.homes.gave(home.id, CALENDARS, &id.to_string(), Gave::ItsState);
+    calendars.homes.gave(Outsider::Home(home.id), CALENDARS, &id.to_string(), Gave::ItsState);
     dav::lent(shelf, given.access == Access::Edit, place, &method, &headers, &body).await
 }
 
@@ -221,7 +251,7 @@ impl Calendars {
         let here: Vec<&Calendar> = there.iter().filter(is_shared).collect();
         for calendar in here.iter().filter(|calendar| !got.iter().any(|got| got.id == calendar.id)) {
             let _turn = self.worker.turn(calendar.id).await;
-            store.delete_calendar(calendar.id).await?;
+            store.forget_calendar(calendar.id).await?;
         }
         for got in got {
             let content = CalendarContent::Shared { home: got.home, name: got.name.clone(), access: got.access() };
@@ -299,7 +329,6 @@ mod tests {
                 reminders: vec![10],
                 people: vec![Participant { person: Uuid::max(), reply: Default::default() }],
                 guests: None,
-                about: vec![Uuid::max()],
                 meeting: Some(Uuid::max()),
             },
             None,

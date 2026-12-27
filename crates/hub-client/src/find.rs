@@ -1,4 +1,4 @@
-use hub_protocol::search::{Entry, Find, Finds, ModelServer, Named, SearchModels, SearchStatus};
+use hub_protocol::search::{Closest, Entry, Find, Finds, ModelServer, Named, SearchModels, SearchStatus};
 use uuid::Uuid;
 
 use crate::{Error, Session};
@@ -7,6 +7,12 @@ impl Session {
     /// Looks through everything in the hub that this person may see.
     pub async fn find(&self, find: &Find) -> Result<Finds, Error> {
         self.post("/search", find).await
+    }
+
+    /// How well each of these things fits to the text by what it means, from 0 to 1 as in what [`find`](Self::find) finds.
+    /// Empty if this hub has no model for that.
+    pub async fn closest(&self, closest: &Closest) -> Result<Vec<f32>, Error> {
+        self.ask("/search/closest", closest).await
     }
 
     /// Everything that the hub can tell about one thing.

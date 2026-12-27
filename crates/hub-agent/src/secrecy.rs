@@ -38,6 +38,11 @@ impl Secrecy {
         }
     }
 
+    /// Whether something that these people see makes it no more secret than it is.
+    pub fn includes(&self, audience: Audience) -> bool {
+        self.clone().and(audience.into()) == *self
+    }
+
     /// The groups, if there is nothing but what these know.
     pub fn groups(&self) -> Vec<Uuid> {
         match self {
@@ -105,6 +110,9 @@ mod tests {
         assert_eq!(of(&[Audience::Home, Audience::Circle(a)]), Secrecy::Groups([a].into()));
         assert_eq!(of(&[Audience::Circle(b), Audience::Circle(a)]).groups(), [a, b]);
         assert_eq!(of(&[Audience::Circle(b), Audience::Private, Audience::Circle(a)]), Secrecy::Own);
+        let of_a = of(&[Audience::Circle(a)]);
+        assert!(of_a.includes(Audience::Home) && of_a.includes(Audience::Circle(a)));
+        assert!(!of_a.includes(Audience::Circle(b)) && !of_a.includes(Audience::Private));
         for one in [Secrecy::Open, Secrecy::Own, Secrecy::Groups([a, b].into())] {
             assert_eq!(Secrecy::read(!one.is_open(), one.groups()), one);
         }

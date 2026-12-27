@@ -18,7 +18,7 @@ impl Messages {
             .fetch_all(&self.0.pool)
             .await?;
         for chat in old {
-            self.drop_files_except(chat, &[]).await?;
+            self.drop_files_except(chat, Some(account), &[]).await?;
             sqlx::query("delete from old_chats where id = $1").bind(chat).execute(&self.0.pool).await?;
         }
 
@@ -91,7 +91,7 @@ impl Messages {
         if !self.is_abandoned(chat).await? {
             return self.tell_chat(chat).await;
         }
-        self.drop_files_except(chat, &[]).await?;
+        self.drop_files_except(chat, None, &[]).await?;
         sqlx::query("delete from chats where id = $1").bind(chat).execute(&self.0.pool).await?;
         Ok(())
     }

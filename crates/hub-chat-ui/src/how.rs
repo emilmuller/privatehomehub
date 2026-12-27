@@ -3,17 +3,22 @@
 use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, change_details, failure, online, turn_back};
+use gpui_kit::{Context, Div, SharedString, Window, div, px};
+use hub_app::{Account, AskHub, Loaded, change_details, failure, turn_back};
 use hub_client::protocol::changes::{CHANGES, Change};
-use hub_ui::{Button, DetailRows, Icon, Kind, Notice, Tone, smooth};
+use hub_ui::{Button, DetailRows, Icon, Kind, Notice, Tone};
+use hub_views::{
+    conversation::{
+        Turn,
+        made::{costs, in_full, read_elsewhere, sent_in_full},
+    },
+    conversations::WayBack,
+};
 use uuid::Uuid;
 
 use crate::{
     acts::draw_page,
-    made::{costs, in_full, read_elsewhere, sent_in_full},
     model_input::{self, Of},
-    talk::Turn,
 };
 
 pub struct How {
@@ -43,22 +48,40 @@ impl How {
         Self { turn, of, changes: Loaded::Loading, busy: HashSet::new(), said: None }
     }
 
+    /// Undoes all that the answer changed, or does it again. Nothing if there is nothing to undo.
+    pub fn way_back(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let WayBack { changes, is_undone, words } = WayBack::of(self.changes.ready()?)?;
+        let is_busy = changes.iter().any(|id| self.busy.contains(id));
+        let button = Button::new("way-back", words)
+            .icon(if is_undone { Icon::Refresh } else { Icon::Undo })
+            .kind(Kind::Subtle)
+            .small()
+            .busy(is_busy)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                for id in &changes {
+                    this.turn_back(*id, is_undone, cx);
+                }
+            }));
+        Some(div().child(button))
+    }
+
+    /// What is to say about the last time that somebody undid something.
+    pub fn said(&self) -> Option<Notice> {
+        self.said.clone().map(|(tone, words)| Notice::new(tone, words))
+    }
+
     fn turn_back(&mut self, id: Uuid, is_undone: bool, cx: &mut Context<Self>) {
         if !self.busy.insert(id) {
             return;
         }
         self.said = None;
-        let answer = online(cx, turn_back(Account::session(cx), id, is_undone));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.busy.remove(&id);
-                this.said = match answer {
-                    Ok(words) => words.map(|words| (Tone::Info, words)),
-                    Err(error) => Some((Tone::Critical, failure(&error, cx))),
-                };
-                cx.notify();
-            })
+        cx.ask(turn_back(Account::session(cx), id, is_undone), move |this, answer, cx| {
+            this.busy.remove(&id);
+            this.said = match answer {
+                Ok(words) => words.map(|words| (Tone::Info, words)),
+                Err(error) => Some((Tone::Critical, failure(&error, cx))),
+            };
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -94,13 +117,11 @@ impl Render for How {
                 .kind(Kind::Subtle)
                 .on_click(move |_, window, cx| model_input::open_answer(of, answer, window, cx))
         });
-        let said = self.said.clone().map(|(tone, words)| Notice::new(tone, words));
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(rows)
-            .child(smooth("said").children(said))
             .children(input.map(|input| div().flex().ml(px(-8.)).child(input)))
     }
 }

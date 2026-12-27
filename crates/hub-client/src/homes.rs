@@ -2,10 +2,28 @@ use hub_protocol::{Audience, homes::*};
 use reqwest::Method;
 use uuid::Uuid;
 
-use crate::{Error, Session};
+use crate::{Error, Session, hub::read};
 
 /// Homes that are connected with this one.
 impl Session {
+    /// Changes who at home sees each of these. Whatever does not work for some of them is still done for the others. Says
+    /// with which it worked, and who saw them before.
+    pub async fn show_all(
+        &self,
+        area: &str,
+        items: Vec<(String, Audience)>,
+        to: impl Fn(&str) -> Audience + Send,
+    ) -> (Vec<(String, Audience)>, Option<Error>) {
+        let (mut done, mut trouble) = (Vec::new(), None);
+        for (item, was) in items {
+            match self.show_to(area, &item, to(&item)).await {
+                Ok(()) => done.push((item, was)),
+                Err(error) => trouble = trouble.or(Some(error)),
+            }
+        }
+        (done, trouble)
+    }
+
     pub async fn homes(&self) -> Result<Homes, Error> {
         self.get("/homes").await
     }
@@ -60,6 +78,23 @@ impl Session {
     pub async fn unshare_with_home(&self, area: &str, item: &str, home: Uuid) -> Result<(), Error> {
         let path = format!("/shares/{area}/{item}/homes/{home}");
         self.send(Method::DELETE, &path, |request| request).await.map(drop)
+    }
+
+    /// Makes a link that opens something in any browser, or changes until when the one that is there works. Says what it is.
+    pub async fn make_link(&self, area: &str, item: &str, link: &MakeLink) -> Result<String, Error> {
+        let path = format!("/shares/{area}/{item}/link");
+        let link: LinkAddress = read(self.send(Method::PUT, &path, |request| request.json(link)).await?).await?;
+        Ok(link.address)
+    }
+
+    /// The link itself. Whoever has it can open the thing.
+    pub async fn link_address(&self, area: &str, item: &str) -> Result<String, Error> {
+        let link: LinkAddress = self.get(&format!("/shares/{area}/{item}/link")).await?;
+        Ok(link.address)
+    }
+
+    pub async fn turn_off_link(&self, area: &str, item: &str) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/shares/{area}/{item}/link"), |request| request).await.map(drop)
     }
 
     /// Takes something that another home shares off the pages here, or shows it again.

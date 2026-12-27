@@ -21,6 +21,7 @@ use windows::{
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook},
             HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             Shell::{
                 DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE,
                 DefSubclassProc, DesktopWallpaper, IDesktopWallpaper, RemoveWindowSubclass, SetWindowSubclass,
@@ -56,6 +57,8 @@ struct Press {
     at: POINT,
     /// Where on the window that was, from 0 to 1.
     share: (f64, f64),
+    /// Whether nothing in the window needs the mouse for itself, see [`lets_drag`].
+    is_free: bool,
     is_drag: bool,
 }
 
@@ -203,14 +206,33 @@ fn set_press(window: HWND, press: Option<Press>) {
     });
 }
 
+/// The mouse went down where nothing else needs it, so it drags the window from now on.
+pub fn lets_drag(window: isize) {
+    let window = HWND(window as *mut _);
+    if let Some(press) = press_of(window) {
+        set_press(window, Some(Press { is_free: true, ..press }));
+    }
+}
+
 /// Whether the mouse drags the window, and has gone far enough for that.
 fn drags(window: HWND, l: LPARAM) -> bool {
-    let (Some(press), Some(seen)) = (press_of(window), seen_place(window.0 as isize)) else { return false };
+    let press = press_of(window).filter(|press| press.is_free);
+    let (Some(press), Some(seen)) = (press, seen_place(window.0 as isize)) else { return false };
     let now = mouse(window, l);
     // SAFETY: only asks.
     let [far_x, far_y] = [SM_CXDRAG, SM_CYDRAG].map(|far| unsafe { GetSystemMetrics(far) }.max(4));
     if !press.is_drag && (now.x - press.at.x).abs() < far_x && (now.y - press.at.y).abs() < far_y {
         return false;
+    }
+    if !press.is_drag {
+        // What is in the window hears that the button was let go somewhere else. So it was no click, and nothing looks
+        // pressed while somebody drags it.
+        set_press(window, None);
+        // SAFETY: the message goes on like all others, and the mouse stays with this window.
+        unsafe {
+            DefSubclassProc(window, WM_LBUTTONUP, WPARAM(0), LPARAM(0x8001_8001_u32 as i32 as isize));
+            SetCapture(window);
+        }
     }
     set_press(window, Some(Press { is_drag: true, ..press }));
     let along = |at: i32, share: f64, length: i32| at - (share * f64::from(length)).round() as i32;
@@ -218,7 +240,7 @@ fn drags(window: HWND, l: LPARAM) -> bool {
     true
 }
 
-unsafe extern "system" fn listen(window: HWND, message: u32, w: WPARAM, mut l: LPARAM, _: usize, _: usize) -> LRESULT {
+unsafe extern "system" fn listen(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
     match message {
         WM_WINDOWPOSCHANGING if tried_out().is_none() => {
             // SAFETY: that is what comes with this message.
@@ -235,17 +257,21 @@ unsafe extern "system" fn listen(window: HWND, message: u32, w: WPARAM, mut l: L
             let press = seen_place(window.0 as isize).map(|seen| Press {
                 at,
                 share: (share(at.x, seen.left, seen.width), share(at.y, seen.top, seen.height)),
+                is_free: false,
                 is_drag: false,
             });
             set_press(window, press);
         }
         WM_MOUSEMOVE if drags(window, l) => return LRESULT(0),
-        // What is in the window hears about the end of it somewhere else, so it was no click.
         WM_LBUTTONUP if press_of(window).is_some_and(|press| press.is_drag) => {
             drags(window, l);
             set_press(window, None);
             tell(window, Told::Dropped);
-            l = LPARAM(0x8001_8001_u32 as i32 as isize);
+            // SAFETY: it was taken when the drag began.
+            if let Err(error) = unsafe { ReleaseCapture() } {
+                tracing::warn!(%error, "a widget keeps the mouse");
+            }
+            return LRESULT(0);
         }
         WM_LBUTTONUP => set_press(window, None),
         WM_CAPTURECHANGED => {

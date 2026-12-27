@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use hub_blobs::Key;
 use hub_home::Entry;
+use hub_index::{Touch, gone, touched};
 use hub_protocol::{Audience, Circle};
 use uuid::Uuid;
 
-use crate::{Files, FilesError, Result};
+use crate::{Files, FilesError, Result, findable::NAME};
 
 /// One person looking at files. Holds the only audiences they belong to: the home, themselves and their circles.
 #[derive(Clone, Debug)]
@@ -71,6 +72,25 @@ impl Viewer {
 
     pub(crate) fn space(&self, audience: Uuid) -> Audience {
         self.sees.iter().find(|one| one.id == audience).map_or(Audience::Private, |one| one.space)
+    }
+
+    /// Where the search has what belongs to this audience.
+    fn shelf(&self, audience: Uuid) -> hub_index::Audience {
+        match self.space(audience) {
+            Audience::Home => hub_index::Audience::Home,
+            Audience::Private => hub_index::Audience::Own(self.user),
+            Audience::Circle(id) => hub_index::Audience::Own(id),
+        }
+    }
+
+    /// Tells whoever watches that something of this audience is new, different or gone.
+    pub(crate) fn touched(&self, id: Uuid, audience: Uuid, how: Touch) {
+        touched(NAME, id, how, Some(self.shelf(audience)));
+    }
+
+    /// The same for what is deleted now, with its kind and its name.
+    pub(crate) fn deleted(&self, id: Uuid, audience: Uuid, was: (&str, &str)) {
+        gone(NAME, id, was, Some(self.shelf(audience)));
     }
 
     /// Whether somebody who can see what is in one of them cannot see what is in the other.
@@ -171,7 +191,11 @@ impl Files {
             self.0.store.cancel_upload(&name).await?;
             sqlx::query("delete from uploads where id = $1").bind(id).execute(&self.0.pool).await?;
         }
-        for wish in ["delete from home_photos where user_id = $1", "delete from never_on_home where user_id = $1"] {
+        for wish in [
+            "delete from home_photos where user_id = $1",
+            "delete from backgrounds where user_id = $1",
+            "delete from never_on_home where user_id = $1",
+        ] {
             sqlx::query(wish).bind(owner).execute(&self.0.pool).await?;
         }
         let audience: Option<Uuid> = sqlx::query_scalar("select id from audiences where owner = $1")

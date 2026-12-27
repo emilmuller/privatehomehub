@@ -6,6 +6,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io::{self, Cursor},
     path::Path,
+    sync::Arc,
 };
 
 use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, SvgRenderer, Task, Window, WindowId};
@@ -81,20 +82,35 @@ pub fn set_window_emoji(emoji: &str, window: &mut Window, cx: &mut App) {
     set(window, cx, move |pixels| paint(&hub_emoji::svg(emoji, pixels)?, pixels, &painter));
 }
 
-/// The icons that are on their way to a window.
-#[derive(Default)]
-struct Bringing(HashMap<WindowId, Task<()>>);
+/// Gives a small window the icon of the one that it belongs to.
+pub(crate) fn share_icon(of: WindowId, window: &mut Window, cx: &mut App) {
+    if let Some((draw, _)) = cx.default_global::<Icons>().0.get(&of) {
+        let draw = draw.clone();
+        set_drawn(window, cx, draw);
+    }
+}
 
-impl Global for Bringing {}
+/// Paints an icon at this many pixels.
+type Draw = Arc<dyn Fn(u32) -> Option<RgbaImage> + Send + Sync>;
+
+/// What paints the icon of each window, and what brings it there.
+#[derive(Default)]
+struct Icons(HashMap<WindowId, (Draw, Task<()>)>);
+
+impl Global for Icons {}
 
 /// Forgets a window that is closed.
 pub(crate) fn forget(window: WindowId, cx: &mut App) {
-    cx.default_global::<Bringing>().0.remove(&window);
+    cx.default_global::<Icons>().0.remove(&window);
 }
 
 /// Paints an icon in the background, and brings it to the window unless that has got another one meanwhile. Words in an
 /// icon need the fonts of the computer, and finding all of them can take a second for the first one.
-fn set(window: &mut Window, cx: &mut App, draw: impl Fn(u32) -> Option<RgbaImage> + Send + 'static) {
+fn set(window: &mut Window, cx: &mut App, draw: impl Fn(u32) -> Option<RgbaImage> + Send + Sync + 'static) {
+    set_drawn(window, cx, Arc::new(draw));
+}
+
+fn set_drawn(window: &mut Window, cx: &mut App, draw: Draw) {
     if !cfg!(target_os = "windows") {
         return;
     }
@@ -102,14 +118,15 @@ fn set(window: &mut Window, cx: &mut App, draw: impl Fn(u32) -> Option<RgbaImage
     let sizes = [16., 24.].map(|size| (size * window.scale_factor()).round() as u32);
     // A new window shows itself with its icon.
     let coming = Coming::new(cx);
-    let painting = cx.background_executor().spawn(async move { sizes.map(draw) });
+    let paint = draw.clone();
+    let painting = cx.background_executor().spawn(async move { sizes.map(|pixels| paint(pixels)) });
     let bringing = window.spawn(cx, async move |cx| {
         let [small, large] = painting.await;
         // One that is closing needs none.
         let _ = cx.update(|window, _| give(small.as_ref(), large.as_ref(), window));
         drop(coming);
     });
-    cx.default_global::<Bringing>().0.insert(window.window_handle().window_id(), bringing);
+    cx.default_global::<Icons>().0.insert(window.window_handle().window_id(), (draw, bringing));
 }
 
 /// What the file of an icon is, for the places where the system only takes a file.
@@ -342,8 +359,6 @@ fn give(_: Option<&RgbaImage>, _: Option<&RgbaImage>, _: &Window) {}
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
 
     #[test]

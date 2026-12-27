@@ -10,11 +10,13 @@
 //! - exports a router whose handlers take [`FromHome`], and asks [`Homes::given`] in every one of them,
 //! - shows what [`Homes::got`] says that others share, and looks again at [`HomeNews::Shared`].
 //!
+//! People without a hub can get a link that opens a thing in their browser, see [`links`].
+//!
 //! What is not a thing of its own, such as who can be found, uses [`Homes::share`] and [`Homes::stop_sharing`] directly.
 //!
 //! To talk to another home it has
 //!
-//! - [`Homes::ask`], [`Homes::get`] and [`Homes::post`] for requests that need an answer now,
+//! - [`Homes::ask`], [`Homes::get`], [`Homes::list`] and [`Homes::post`] for requests that need an answer now,
 //! - [`Homes::post_later`] for what has to arrive one day, in order,
 //! - [`Homes::tell`] to say that something changed, like `hub_live` does for apps,
 //! - [`Homes::news`] to hear when homes come, go and change something,
@@ -23,11 +25,19 @@
 //!
 //! And because people should know what leaves their home, it says so with [`Homes::gave`] and [`Homes::sent`].
 //!
+//! **The other hub is not like this one.** It is older, newer or somebody's own version, and it may not mean well.
+//! `docs/between-homes.md` has the rules that keep them working together, and this crate does most of what they ask for:
+//! hubs say which features they have ([`Homes::knows`]), what is read here leaves out what is unknown, and what is
+//! asked too often has to wait. A feature sends lists as [`hub_protocol::List`], takes what another home says about
+//! itself with [`Told`], and what it wants done with [`hub_web::Body`].
+//!
 //! The hub only goes out into the internet while it is connected with somebody or has an open invitation.
 
 mod activity;
+mod ask;
 mod door;
 mod learn;
+pub mod links;
 mod routes;
 mod sharing;
 mod store;
@@ -35,23 +45,17 @@ mod work;
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
+    fmt,
     sync::{
-        Arc, Mutex, PoisonError, RwLock,
+        Arc,
         atomic::{AtomicUsize, Ordering},
     },
-    task::Poll,
     time::Duration,
 };
 
 use aws_lc_rs::digest::{SHA256, digest};
-use axum::{
-    Router,
-    body::{Body, to_bytes},
-    extract::Request,
-    http::{Method, Uri, header::CONTENT_TYPE},
-    response::Response,
-};
-use futures::{FutureExt, StreamExt, future::BoxFuture, stream};
+use axum::Router;
+use futures::{FutureExt, future::BoxFuture};
 use hub_bridge::{Bridge, BridgeError, Doorkeeper, LAST_WORDS, Place, Reach, Welcome};
 use hub_crypto::secret::new_secret;
 use hub_home::{Circles, Home, Journal};
@@ -62,32 +66,28 @@ use hub_protocol::{
         Access, ConnectHome, HOMES, HomeInvitation, HomeLink, HomeShare, HomeState, INVITATION_DAYS, LetFind,
         OpenInvitation, OtherHome, PEOPLE, PersonElsewhere, Received,
     },
+    known::known,
 };
 use hub_tls::HubIdentity;
 use hub_vault::Vault;
+use hub_web_address::WebAddress;
 use jiff::{SignedDuration, Timestamp};
-use serde::{Serialize, de::DeserializeOwned};
+use parking_lot::{Mutex, RwLock};
 use sqlx::PgPool;
-use tokio::sync::{Notify, broadcast, oneshot};
+use tokio::sync::{Notify, broadcast};
 use uuid::Uuid;
 
 pub use activity::{Content, Gave, Parcel};
-pub use door::{FromHome, between_homes};
-pub use hub_bridge::{Flow, FlowSender, Reach as HowFar, Relays};
+pub use door::{About, FromHome, Told, WithLink, between_homes};
+pub use hub_bridge::{Chosen, Flow, FlowSender, Reach as HowFar, Relays, is_relay};
+pub use links::{Opens, Outsider};
 pub use routes::router;
-pub use sharing::{Given, Got, Shareable, Shared, Sharer, Thing, stays_here};
+pub use sharing::{Around, Extent, Given, Got, Shareable, Shared, Sharer, Thing, stays_here};
 
-use door::{Card, Meet, Resident};
+use ask::{PATIENCE, json};
+use door::{Card, Meet, Paces, Resident};
 use sharing::SHARED;
 use store::{ShareRow, Store};
-
-/// How long another hub gets to begin an answer.
-const PATIENCE: Duration = Duration::from_secs(20);
-/// The same once it has a large file, which it has to put away first.
-const PATIENCE_WITH_FILES: Duration = Duration::from_secs(10 * 60);
-
-/// The largest answer that is read in one piece. What may be larger goes through [`Homes::ask`].
-const LARGEST_ANSWER: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum HomesError {
@@ -103,6 +103,10 @@ pub enum HomesError {
     /// What the other hub answered instead.
     #[error("the other home responded: {0}")]
     Answered(Problem),
+    /// Its hub does not know such a request. It says nothing about the thing itself, and asking again does not help before
+    /// it is another version.
+    #[error("the hub of the other home doesn't support this")]
+    NotSupported,
     #[error("the other home sent an invalid response")]
     Nonsense,
     #[error(transparent)]
@@ -122,6 +126,16 @@ impl HomesError {
     /// Whether it may work later, because the other home was only not there.
     pub fn is_away(&self) -> bool {
         matches!(self, Self::Bridge(_))
+    }
+
+    /// Whether the other hub would say the same tomorrow: it has understood and does not want to, or does not know what it
+    /// was asked for.
+    pub fn is_final(&self) -> bool {
+        match self {
+            Self::NotSupported => true,
+            Self::Answered(problem) => (400..500).contains(&problem.status) && problem.status != 429,
+            _ => false,
+        }
     }
 }
 
@@ -182,6 +196,8 @@ struct Inner {
     /// What the network layer knows this hub by.
     secret: [u8; 32],
     reach: Reach,
+    /// Where links lead to.
+    address: WebAddress,
     /// Taken away when the hub stops, because it holds on to everything that answers.
     router: RwLock<Option<Router>>,
     /// The parts of the hub with things that can be shared, by their areas. Taken away like the router.
@@ -191,8 +207,10 @@ struct Inner {
     needed: AtomicUsize,
     /// Held while the bridge is opened or closed.
     building: tokio::sync::Mutex<()>,
+    /// What this hub tells others about itself.
+    about: RwLock<About>,
     /// The connected ones, without those that have ended it.
-    known: RwLock<HashMap<HubKey, FromHome>>,
+    known: RwLock<HashMap<HubKey, Known>>,
     news: broadcast::Sender<HomeNews>,
     telling: Mutex<HashMap<Uuid, BTreeSet<String>>>,
     /// What somebody looks at in other homes right now, and how to have them look once more.
@@ -200,6 +218,13 @@ struct Inner {
     /// Homes that somebody brings the waiting requests to, and whether there are more by now.
     delivering: Mutex<HashMap<Uuid, bool>>,
     today: Mutex<activity::Today>,
+    paces: Paces,
+}
+
+/// A connected home, and what its hub says about itself.
+struct Known {
+    home: FromHome,
+    about: About,
 }
 
 /// Keeps the bridge open for as long as it is there.
@@ -249,8 +274,9 @@ impl Homes {
         identity: HubIdentity,
         secret: [u8; 32],
         reach: Reach,
+        address: WebAddress,
     ) -> anyhow::Result<Self> {
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         let homes = Self(Arc::new(Inner {
             store: Store(pool),
             vault,
@@ -261,9 +287,11 @@ impl Homes {
             identity: Arc::new(identity),
             secret,
             reach,
+            address,
             router: RwLock::default(),
             kinds: RwLock::default(),
             bridge: RwLock::default(),
+            about: RwLock::default(),
             needed: AtomicUsize::new(0),
             building: tokio::sync::Mutex::default(),
             known: RwLock::default(),
@@ -272,14 +300,25 @@ impl Homes {
             learning: Mutex::default(),
             delivering: Mutex::default(),
             today: Mutex::default(),
+            paces: Paces::default(),
         }));
         homes.remember().await?;
         Ok(homes)
     }
 
-    /// What other homes can ask for, from [`between_homes`]. Nobody is let in before this.
-    pub fn opens(&self, router: Router) {
-        *self.0.router.write().unwrap_or_else(PoisonError::into_inner) = Some(router);
+    /// What other homes can ask for, from [`between_homes`], and what they hear about this hub. Nobody is let in before
+    /// this.
+    pub fn opens(&self, router: Router, about: About) {
+        *self.0.about.write() = about;
+        *self.0.router.write() = Some(router);
+    }
+
+    pub(crate) fn paces(&self) -> &Paces {
+        &self.0.paces
+    }
+
+    pub(crate) fn about(&self) -> About {
+        self.0.about.read().clone()
     }
 
     pub(crate) fn vault(&self) -> &Vault {
@@ -287,7 +326,7 @@ impl Homes {
     }
 
     fn bridge(&self) -> Result<Bridge> {
-        let bridge = self.0.bridge.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let bridge = self.0.bridge.read().clone();
         bridge.ok_or(HomesError::Bridge(BridgeError::Away))
     }
 
@@ -303,23 +342,42 @@ impl Homes {
     async fn remember(&self) -> Result<()> {
         let homes = self.0.store.homes().await?;
         let connected = homes.into_iter().filter(|home| home.ended_at.is_none());
-        let known = connected.map(|home| (home.key.0, FromHome { id: home.id, key: home.key.0, name: home.name }));
-        *self.0.known.write().unwrap_or_else(PoisonError::into_inner) = known.collect();
+        let known = connected.map(|home| {
+            let from = FromHome { id: home.id, key: home.key.0, name: home.name };
+            (home.key.0, Known { home: from, about: home.hub.0 })
+        });
+        *self.0.known.write() = known.collect();
         Ok(())
     }
 
     pub(crate) fn known(&self, hub: HubKey) -> Option<FromHome> {
-        self.0.known.read().unwrap_or_else(PoisonError::into_inner).get(&hub).cloned()
+        self.0.known.read().get(&hub).map(|known| known.home.clone())
     }
 
     /// All homes that are connected, also those that are away.
     pub fn connected(&self) -> Vec<FromHome> {
-        self.0.known.read().unwrap_or_else(PoisonError::into_inner).values().cloned().collect()
+        self.0.known.read().values().map(|known| known.home.clone()).collect()
+    }
+
+    /// Whether the hub of this home says that it has a [`Feature`](hub_protocol::homes::Feature). If it does not, there is
+    /// no use in asking it for anything of that, or in sending it. What it has can be more the next time it comes
+    /// ([`HomeNews::Came`]).
+    pub fn knows(&self, home: Uuid, feature: &str) -> bool {
+        let homes = self.0.known.read();
+        homes.values().any(|known| known.home.id == home && known.about.has(feature))
+    }
+
+    /// A word for how something was when it was copied from another home, to compare it with the next time. It is another
+    /// one after an update of this hub too, because the new version may understand more of the same thing.
+    pub fn as_read_here(&self, version: impl fmt::Display) -> String {
+        let about = self.0.about.read();
+        let here = about.software.as_ref().map(|software| software.version.as_str()).unwrap_or_default();
+        format!("{version} {here}")
     }
 
     fn key(&self, home: Uuid) -> Result<HubKey> {
-        let homes = self.0.known.read().unwrap_or_else(PoisonError::into_inner);
-        homes.values().find(|known| known.id == home).map(|known| known.key).ok_or(HomesError::NotFound)
+        let homes = self.0.known.read();
+        homes.values().find(|known| known.home.id == home).map(|known| known.home.key).ok_or(HomesError::NotFound)
     }
 
     // Talking to them
@@ -338,84 +396,6 @@ impl Homes {
         let mut silent = self.0.store.silent_for(days).await?;
         silent.retain(|home| !self.is_here(*home));
         Ok(silent)
-    }
-
-    /// Sends a request to a route that the other hub opens for homes, such as `/people`. Both bodies can be streams of
-    /// any length. It fails at once if the home is away, and does not look at what the answer says.
-    pub async fn ask(&self, home: Uuid, request: Request) -> Result<Response> {
-        self.ask_hub(self.key(home)?, request, tokio::time::sleep(PATIENCE)).await
-    }
-
-    /// Like [`Self::ask`], for a body that takes a while to get there. The other hub has time until all of it has
-    /// arrived, and to do something with it.
-    pub async fn hand_over(&self, home: Uuid, request: Request) -> Result<Response> {
-        let (last, all_sent) = oneshot::channel::<()>();
-        let mut last = Some(last);
-        let end = stream::poll_fn(move |_| {
-            last.take();
-            Poll::Ready(None)
-        });
-        let request = request.map(|body| Body::from_stream(body.into_data_stream().chain(end)));
-        let too_long = async {
-            _ = all_sent.await;
-            tokio::time::sleep(PATIENCE_WITH_FILES).await;
-        };
-        self.ask_hub(self.key(home)?, request, too_long).await
-    }
-
-    async fn ask_hub(&self, hub: HubKey, mut request: Request, too_long: impl Future) -> Result<Response> {
-        let path = request.uri().path_and_query().map_or("/", |path| path.as_str());
-        *request.uri_mut() = Uri::try_from(format!("/v1{path}")).map_err(|_| HomesError::NotFound)?;
-        let bridge = self.bridge()?;
-        tokio::select! {
-            answer = bridge.request(hub, request) => Ok(answer?),
-            _ = too_long => Err(BridgeError::Away.into()),
-        }
-    }
-
-    /// What another hub answered, or what it says went wrong.
-    pub async fn read<T: DeserializeOwned>(answer: Response) -> Result<T> {
-        let status = answer.status();
-        let body = to_bytes(answer.into_body(), LARGEST_ANSWER).await.map_err(|_| HomesError::Nonsense)?;
-        if status.is_success() {
-            let body: &[u8] = if body.is_empty() { b"null" } else { &body };
-            return serde_json::from_slice(body).map_err(|_| HomesError::Nonsense);
-        }
-        Err(serde_json::from_slice(&body).map_or(HomesError::Nonsense, HomesError::Answered))
-    }
-
-    pub async fn get<T: DeserializeOwned>(&self, home: Uuid, path: &str) -> Result<T> {
-        let request = Request::get(path).body(Body::empty()).map_err(|_| HomesError::NotFound)?;
-        Self::read(self.ask(home, request).await?).await
-    }
-
-    pub async fn post<T: DeserializeOwned>(&self, home: Uuid, path: &str, body: &impl Serialize) -> Result<T> {
-        self.send(home, Method::POST, path, body).await
-    }
-
-    pub async fn send<T: DeserializeOwned>(
-        &self,
-        home: Uuid,
-        method: Method,
-        path: &str,
-        body: &impl Serialize,
-    ) -> Result<T> {
-        let mut request = json(path, serde_json::to_vec(body).expect("plain data"))?;
-        *request.method_mut() = method;
-        Self::read(self.ask(home, request).await?).await
-    }
-
-    /// Like [`Self::post`], but it waits here until the other hub has taken it, also through restarts. What is sent this
-    /// way to one home arrives in order. It can arrive twice, so the other side has to know it again.
-    pub async fn post_later(&self, home: Uuid, path: &str, body: &impl Serialize) -> Result<()> {
-        self.0.store.wait(home, path, &serde_json::to_vec(body).expect("plain data")).await?;
-        self.deliver(home);
-        Ok(())
-    }
-
-    /// Packets that may get lost. Both hubs open the flow with the same number.
-    pub fn flow(&self, home: Uuid, number: u64) -> Result<Flow> {
-        Ok(self.bridge()?.flow(self.key(home)?, number))
     }
 
     // Who may see what
@@ -449,16 +429,36 @@ impl Homes {
     }
 
     pub async fn stop_sharing(&self, home: Uuid, area: &str, item: &str) -> Result<()> {
-        let stopped = self.0.store.stop_sharing(Some(home), area, item).await?;
+        let stopped = self.0.store.stop_sharing(Some(home), area, item, false).await?;
         self.note_all_stopped(stopped, false).await;
         Ok(())
     }
 
+    /// Whoever shared it does not see it any more, usually because it was deleted.
+    async fn stop_sharing_lost(&self, home: Uuid, area: &str, item: &str) -> Result<()> {
+        let stopped = self.0.store.stop_sharing(Some(home), area, item, true).await?;
+        self.note_all_stopped(stopped, false).await;
+        Ok(())
+    }
+
+    /// Somebody restored these things, which were deleted at this moment. The homes that saw them until then see them again,
+    /// unless they are not connected any more.
+    pub async fn share_again(&self, things: &[Uuid], deleted_at: Timestamp) -> Result<()> {
+        for share in self.0.store.take_ended(things, deleted_at).await? {
+            let ShareRow { home, area, item, label, by, audience, access, shows, .. } = &share;
+            let again = Share { area, item, label, by: *by, audience: *audience, access: access.0, shows };
+            if let Err(error) = self.share(*home, again).await {
+                tracing::info!("Something that was restored could not be shared with another home again: {error}");
+            }
+        }
+        self.link_again(things, deleted_at).await
+    }
+
     /// For something that is gone.
     pub async fn stop_sharing_everywhere(&self, area: &str, item: &str) -> Result<()> {
-        let stopped = self.0.store.stop_sharing(None, area, item).await?;
+        let stopped = self.0.store.stop_sharing(None, area, item, true).await?;
         self.note_all_stopped(stopped, true).await;
-        Ok(())
+        self.end_link_of(area, item).await
     }
 
     async fn note_all_stopped(&self, stopped: Vec<ShareRow>, is_gone: bool) {
@@ -559,7 +559,8 @@ impl Homes {
         Ok(people.map(resident).collect())
     }
 
-    pub(crate) async fn picture(&self, person: Uuid) -> Result<Option<Vec<u8>>> {
+    /// The picture that somebody of another home has there.
+    pub async fn picture(&self, person: Uuid) -> Result<Option<Vec<u8>>> {
         self.0.store.picture(person).await
     }
 
@@ -574,10 +575,12 @@ impl Homes {
             known.insert((person.home, person.theirs), person.id);
             people.entry(person.home).or_default().push(person.person());
         }
+        let here = self.about();
         let mut received: HashMap<Uuid, Vec<_>> = HashMap::new();
         for got in store.received().await? {
             received.entry(got.home).or_default().push(Received {
                 id: got.id,
+                is_supported: here.has(&got.area),
                 access: got.access(),
                 by: got.by.and_then(|by| known.get(&(got.home, by)).copied()),
                 since: got.since.to_jiff(),
@@ -591,13 +594,14 @@ impl Homes {
         let family: Vec<Uuid> = self.0.home.people().await?.into_iter().map(|person| person.id).collect();
         let mine = self.0.vault.decides_for(viewer.account, &family).await?;
         let mut shares: HashMap<Uuid, Vec<_>> = HashMap::new();
-        let sees = |share: &ShareRow| match share.audience {
+        let sees = |audience: Audience, by: Uuid| match audience {
             Audience::Home => true,
-            Audience::Private => share.by == viewer.account,
+            Audience::Private => by == viewer.account,
             // Also not whoever shared it, once they are not in there any more.
             Audience::Circle(id) => self.0.circles.for_person(id, viewer.person).is_some(),
         };
-        for share in all_shares.into_iter().filter(sees) {
+        let links = self.all_links().await?.into_iter().filter(|(audience, by, _)| sees(*audience, *by));
+        for share in all_shares.into_iter().filter(|share| sees(share.audience, share.by)) {
             // Whether somebody can be found is their own decision, also if the owner of the hub looks.
             let is_mine = match share.area.as_str() {
                 PEOPLE => share.item.parse().is_ok_and(|person: Uuid| mine.contains(&person)),
@@ -630,6 +634,9 @@ impl Homes {
             shares: shares.remove(&home.id).unwrap_or_default(),
             received: received.remove(&home.id).unwrap_or_default(),
             name: home.name,
+            needs_update: bridge.as_ref().is_some_and(|bridge| bridge.is_other_version(home.key.0)),
+            only: home.hub.0.compared_with(&here),
+            software: home.hub.0.software,
         });
         let homes = homes.collect();
         let mut invitations = Vec::new();
@@ -642,6 +649,7 @@ impl Homes {
         }
         Ok(hub_protocol::homes::Homes {
             homes,
+            links: links.map(|(_, _, link)| link).collect(),
             invitations,
             decides_for: family.into_iter().filter(|person| mine.contains(person)).collect(),
             number: self.0.identity.key().short(),
@@ -651,8 +659,12 @@ impl Homes {
 
     // Connecting
 
+    pub(crate) async fn my_card(&self) -> Result<Card> {
+        self.card(self.bridge()?.place()).await
+    }
+
     async fn card(&self, place: Place) -> Result<Card> {
-        Ok(Card { name: self.0.vault.hub().await?.name, place })
+        Ok(Card { name: self.0.vault.hub().await?.name, place, hub: self.about() })
     }
 
     /// Whom of these people the account can let others find.
@@ -708,8 +720,8 @@ impl Homes {
         if link.is_expired() {
             return Err(HomesError::LinkNotValid);
         }
-        let place: Place = serde_json::from_value(link.place)
-            .map_err(|_| refused("This invitation is incomplete. Ask for a new one"))?;
+        let (place, _) =
+            known::<Place>(link.place).map_err(|_| refused("This invitation is incomplete. Ask for a new one"))?;
         let _needs = self.needs_bridge();
         let bridge = self.open_bridge().await?;
         let id = self.meet(&bridge, by, link.hub_key, link.secret, place, &new.find).await?;
@@ -732,6 +744,10 @@ impl Homes {
             Ok(Ok(_)) => {}
             // No invitation is open there, so this one is used or taken back.
             Ok(Err(BridgeError::TurnedAway)) => return Err(HomesError::LinkNotValid),
+            Ok(Err(BridgeError::OtherVersion)) => {
+                let why = "Your hub and theirs have versions that can't connect. Update both and try again";
+                return Err(HomesError::Refused(why.into()));
+            }
             Ok(Err(error)) => {
                 tracing::info!(%error, "a home that invited this one cannot be reached");
                 return Err(HomesError::Refused(not_there.into()));
@@ -764,7 +780,7 @@ impl Homes {
         is_invited: bool,
     ) -> Result<Uuid> {
         let name = clean_name(&theirs.name).map_err(|_| HomesError::Nonsense)?;
-        let id = self.0.store.connect(hub, &name, &theirs.place, by).await?;
+        let id = self.0.store.connect(hub, &name, &theirs.place, &theirs.hub.checked(), by).await?;
         self.remember().await?;
         let find = self.may_let_find(by, find).await?;
         let found = self.let_people_find(id, by, &find).await?;
@@ -791,7 +807,7 @@ impl Homes {
     pub(crate) async fn met(&self, hub: HubKey, meet: Meet) -> Result<Card> {
         let accepted = self.0.store.accept(&fingerprint(&meet.secret), hub).await?;
         let accepted = accepted.ok_or(HomesError::LinkNotValid)?;
-        let mine = self.card(self.bridge()?.place()).await?;
+        let mine = self.my_card().await?;
         self.now_connected(hub, meet.card, accepted.by, &accepted.find, true).await?;
         Ok(mine)
     }
@@ -801,7 +817,7 @@ impl Homes {
         if let Ok(bridge) = self.bridge() {
             bridge.keep(home.key, card.place.clone());
         }
-        if self.0.store.moved(home.id, &name, &card.place).await? {
+        if self.0.store.moved(home.id, &name, &card.place, &card.hub.checked()).await? {
             self.remember().await?;
             self.changed();
         }
@@ -851,9 +867,4 @@ impl Homes {
         });
         Ok(())
     }
-}
-
-fn json(path: &str, body: Vec<u8>) -> Result<Request> {
-    let request = Request::builder().method(Method::POST).uri(path).header(CONTENT_TYPE, "application/json");
-    request.body(body.into()).map_err(|_| HomesError::NotFound)
 }

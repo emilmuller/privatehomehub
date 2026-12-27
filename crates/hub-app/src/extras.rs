@@ -1,18 +1,15 @@
-//! What the app downloads only when somebody needs it, such as the model that takes noise out of a call, see `hub-extras`. This says
+//! What the app downloads only when somebody needs it, such as the pictures of a background, see `hub-extras`. This says
 //! where it comes from, and what people read about it.
 
-use std::{
-    path::PathBuf,
-    rc::Rc,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::{io, path::PathBuf, rc::Rc, sync::Arc};
 
 use futures::FutureExt;
 use gpui_kit::{App, Context, Global, SharedString};
-use hub_client::Hub;
+use hub_client::{Hub, protocol::background::Scene};
 use hub_extras::{Coming, Extra, Heard};
 use hub_release::{Download, RELEASES, Source, version};
 use hub_ui::{Notice, Tone};
+use parking_lot::Mutex;
 
 use crate::{Account, Doing, HubIs, Online, done_doing, go_to, now_doing};
 
@@ -34,14 +31,14 @@ pub(crate) fn init(cx: &mut App) {
     cx.observe_global::<HubIs>(move |cx| {
         let is_there = *cx.global::<HubIs>() == HubIs::There && Account::is_in(cx);
         let hub = is_there.then(|| Account::session(cx).hub().clone());
-        *reached.lock().unwrap_or_else(PoisonError::into_inner) = hub;
+        *reached.lock() = hub;
         if is_there {
             hub_extras::try_again();
         }
     })
     .detach();
     hub_extras::fetch_with(Online::handle(cx), move |download, file, heard| {
-        let hub = hub.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let hub = hub.lock().clone();
         fetch(hub, download, file, heard).boxed()
     });
     let mut coming = hub_extras::coming();
@@ -63,7 +60,7 @@ async fn fetch(hub: Option<Hub>, download: Download, file: PathBuf, mut heard: H
             Err(error) => tracing::info!(%error, file = download.file, "the hub doesn't have it"),
         }
     }
-    let from: Source = RELEASES.parse().map_err(|error: hub_release::Error| error.to_string())?;
+    let from: Source = RELEASES.parse().map_err(|error: io::Error| error.to_string())?;
     from.fetch(&version(), &download, &file, heard).await.map_err(|error| error.to_string())
 }
 
@@ -89,17 +86,21 @@ fn show(now: Vec<Coming>, cx: &mut App) {
 }
 
 /// What an extra is called in the middle of a sentence.
-fn name(extra: Extra) -> &'static str {
+fn name(extra: Extra) -> String {
     match extra {
-        Extra::NOISE_CANCELLATION => "noise cancellation",
-        Extra::DIAGRAMS => "the diagram viewer",
-        _ => "background effects",
+        Extra::NOISE_CANCELLATION => "noise cancellation".into(),
+        Extra::DIAGRAMS => "the diagram viewer".into(),
+        other => match Scene::named(other.name()) {
+            Some(scene) => format!("the background “{}”", scene.name()),
+            None => "background effects".into(),
+        },
     }
 }
 
 /// What needs something that may have to be downloaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum For {
+    Background(Scene),
     Calls,
     Diagrams,
 }
@@ -108,13 +109,14 @@ impl For {
     fn of(extra: Extra) -> Self {
         match extra {
             Extra::DIAGRAMS => Self::Diagrams,
-            _ => Self::Calls,
+            other => Scene::named(other.name()).map_or(Self::Calls, Self::Background),
         }
     }
 
     /// The [`Section::id`](crate::Section::id) of where it is.
     fn place(self) -> &'static str {
         match self {
+            Self::Background(_) => "background",
             Self::Calls => "calls",
             Self::Diagrams => "assistant",
         }

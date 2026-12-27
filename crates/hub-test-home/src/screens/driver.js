@@ -2,7 +2,7 @@ const adds = {
     "calendar.event"(event) {
         const people = sql`
             select id as value, name as label from entities join people using (id)
-            where birthday is null or birthday < current_date - interval '18 years' order by name`;
+            where at_home and (birthday is null or birthday < current_date - interval '18 years') order by name`;
         const [drive] = sql`select who, seats from drives where id = ${event.id}`;
         return [fields([
             field("who", "Driver", { kind: "choice", options: people, value: drive?.who, placeholder: "Select", optional: true }),

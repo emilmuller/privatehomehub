@@ -7,42 +7,67 @@
 //! This crate only decides how such an endpoint is set up here. What goes over it is up to `hub-bridge`, for hubs of
 //! different homes, and `hub-away`, for devices that are not at home. Both can carry a [`Flow`].
 
+mod bind;
 mod flow;
 mod room;
 
-use std::{
-    fmt,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::Arc,
-    time::Duration,
-};
+use std::{fmt, net::SocketAddr, sync::Arc};
 
+pub use bind::{bind, is_relay, tell_moves};
 pub use flow::{Flow, FlowSender, Flows, FlowsWith};
 use hub_protocol::Place;
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr,
-    endpoint::{BindOpts, PortmapperConfig, QuicTransportConfig, QuicTransportConfigBuilder, presets::Empty},
-    tls::CaTlsConfig,
+    endpoint::{Builder, QuicTransportConfig, QuicTransportConfigBuilder, presets::Empty},
 };
 use noq_proto::congestion::CubicConfig;
-use rustls::crypto::{CryptoProvider, aws_lc_rs};
+use tokio::sync::watch;
 
 /// How far an endpoint may go to be found. `port` is the UDP port to use if it is free: others look there first, and
 /// people can open it in their router.
 #[derive(Debug, Clone)]
 pub enum Reach {
     /// Everywhere, with these relays.
-    Internet { relays: Relays, port: u16 },
+    Internet { relays: Chosen, port: u16 },
     /// Only others on the same computer, to try things out. Nothing leaves it.
     ThisComputer { port: u16 },
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Relays {
     /// The ones of the makers of iroh. Everybody may use them, slowly and without a promise.
     #[default]
     Public,
     Own(Vec<String>),
+}
+
+/// The relays that somebody chose. All copies are the same choice, so an endpoint that is open follows when they choose
+/// others.
+#[derive(Debug, Clone)]
+pub struct Chosen(watch::Sender<Relays>);
+
+impl From<Relays> for Chosen {
+    fn from(relays: Relays) -> Self {
+        Self(watch::Sender::new(relays))
+    }
+}
+
+impl Chosen {
+    pub fn now(&self) -> Relays {
+        self.0.borrow().clone()
+    }
+
+    pub fn choose(&self, relays: Relays) {
+        self.0.send_if_modified(|now| {
+            let is_new = *now != relays;
+            *now = relays;
+            is_new
+        });
+    }
+
+    pub fn changes(&self) -> watch::Receiver<Relays> {
+        self.0.subscribe()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -58,10 +83,6 @@ impl ReachError {
 /// More would only be there to make somebody knock on many doors.
 const MOST: usize = 24;
 
-/// An endpoint that was closed a moment ago lets go of its port only when everything that used it is done.
-const TRIES: usize = 6;
-const BETWEEN_TRIES: Duration = Duration::from_millis(50);
-
 impl Reach {
     /// For a device that wants to get to this place, and nowhere else.
     pub fn to(place: &Place) -> Self {
@@ -69,19 +90,15 @@ impl Reach {
         if is_here {
             Self::ThisComputer { port: 0 }
         } else {
-            Self::Internet { relays: Relays::Own(place.relays.clone()), port: 0 }
+            Self::Internet { relays: Relays::Own(place.relays.clone()).into(), port: 0 }
         }
     }
 
     fn relays(&self) -> Result<RelayMode, ReachError> {
-        Ok(match self {
-            Self::ThisComputer { .. } => RelayMode::Disabled,
-            Self::Internet { relays: Relays::Public, .. } => RelayMode::Default,
-            Self::Internet { relays: Relays::Own(relays), .. } => {
-                let relays = relays.iter().map(|url| url.parse::<RelayUrl>()).collect::<Result<Vec<_>, _>>();
-                RelayMode::custom(relays.map_err(ReachError::new)?)
-            }
-        })
+        match self {
+            Self::ThisComputer { .. } => Ok(RelayMode::Disabled),
+            Self::Internet { relays, .. } => mode(&relays.now()),
+        }
     }
 
     /// Everything that `endpoint` can be found by. It is connected to one of the relays, and that can be another one
@@ -89,14 +106,28 @@ impl Reach {
     pub fn place(&self, endpoint: &Endpoint) -> Place {
         let address = endpoint.addr();
         let mut relays: Vec<_> = address.relay_urls().map(ToString::to_string).collect();
-        let others: Vec<RelayUrl> = self.relays().map(|mode| mode.relay_map().urls()).unwrap_or_default();
-        for relay in others.iter().map(ToString::to_string) {
+        for relay in self.relay_names() {
             if !relays.contains(&relay) {
                 relays.push(relay);
             }
         }
         Place { endpoint: *address.id.as_bytes(), relays, addresses: address.ip_addrs().copied().collect() }
     }
+
+    fn relay_names(&self) -> Vec<String> {
+        let relays: Vec<RelayUrl> = self.relays().map(|mode| mode.relay_map().urls()).unwrap_or_default();
+        relays.iter().map(ToString::to_string).collect()
+    }
+}
+
+fn mode(relays: &Relays) -> Result<RelayMode, ReachError> {
+    Ok(match relays {
+        Relays::Public => RelayMode::Default,
+        Relays::Own(relays) => {
+            let relays = relays.iter().map(|url| url.parse::<RelayUrl>()).collect::<Result<Vec<_>, _>>();
+            RelayMode::custom(relays.map_err(ReachError::new)?)
+        }
+    })
 }
 
 /// Lets connections carry calls, next to everything else and without waiting for it.
@@ -107,59 +138,21 @@ pub fn with_calls(transport: QuicTransportConfigBuilder) -> QuicTransportConfigB
         .datagram_send_buffer_size(128 * 1024)
 }
 
-/// Opens an endpoint. `secret` is what others know it by, so it has to stay the same for them to find it again.
-pub async fn bind(
+/// What is the same wherever it runs.
+fn builder(
     secret: &[u8; 32],
     reach: &Reach,
     protocol: &[u8],
     transport: QuicTransportConfig,
-) -> Result<Endpoint, ReachError> {
-    let (Reach::Internet { port, .. } | Reach::ThisComputer { port }) = *reach;
-    for _ in 0..if port == 0 { 0 } else { TRIES } {
-        match bind_to(port, secret, reach, protocol, transport.clone()).await {
-            Ok(endpoint) => return Ok(endpoint),
-            Err(error) => tracing::debug!(%error, port, "the port is not free"),
-        }
-        tokio::time::sleep(BETWEEN_TRIES).await;
-    }
-    // Something else uses the port. Any other works as well.
-    bind_to(0, secret, reach, protocol, transport).await
-}
-
-async fn bind_to(
-    port: u16,
-    secret: &[u8; 32],
-    reach: &Reach,
-    protocol: &[u8],
-    transport: QuicTransportConfig,
-) -> Result<Endpoint, ReachError> {
-    let builder = Endpoint::builder(Empty)
-        .crypto_provider(cryptography())
+) -> Result<Builder, ReachError> {
+    Ok(Endpoint::builder(Empty)
+        // Prefers what is safe from quantum computers. The other kind is there for relays, which pass on nothing but
+        // what both ends have sealed.
+        .crypto_provider(hub_primitives::tls())
         .secret_key(SecretKey::from_bytes(secret))
         .alpns(vec![protocol.to_vec()])
         .transport_config(transport)
-        .clear_ip_transports()
-        .relay_mode(reach.relays()?);
-    let builder = match reach {
-        Reach::ThisComputer { .. } => {
-            builder.portmapper_config(PortmapperConfig::Disabled).bind_addr((Ipv4Addr::LOCALHOST, port))
-        }
-        Reach::Internet { .. } => {
-            // Whoever runs a relay with a certificate of their own makes the computer trust that.
-            let builder = builder.ca_tls_config(CaTlsConfig::system()).bind_addr((Ipv4Addr::UNSPECIFIED, port));
-            // Not every home has IPv6.
-            let if_possible = BindOpts::default().set_is_required(false);
-            builder.and_then(|builder| builder.bind_addr_with_opts((Ipv6Addr::UNSPECIFIED, port), if_possible))
-        }
-    };
-    builder.map_err(ReachError::new)?.bind().await.map_err(ReachError::new)
-}
-
-/// Prefers what is safe from quantum computers. The other kind is there for relays, which pass on nothing but what both
-/// ends have sealed.
-fn cryptography() -> Arc<CryptoProvider> {
-    let kinds = vec![aws_lc_rs::kx_group::X25519MLKEM768, aws_lc_rs::kx_group::X25519];
-    Arc::new(CryptoProvider { kx_groups: kinds, ..aws_lc_rs::default_provider() })
+        .relay_mode(reach.relays()?))
 }
 
 /// Where to call. Nothing if that is not a place on the internet.
@@ -168,6 +161,15 @@ pub fn address(place: &Place) -> Option<EndpointAddr> {
     let relays = place.relays.iter().filter_map(|url| url.parse::<RelayUrl>().ok()).map(TransportAddr::Relay);
     let addresses = place.addresses.iter().copied().map(TransportAddr::Ip);
     Some(EndpointAddr::from_parts(id, relays.take(MOST).chain(addresses.take(MOST))))
+}
+
+/// Says goodbye to everybody, also when nobody can wait for it.
+pub fn close(endpoint: &Endpoint) {
+    let endpoint = endpoint.clone();
+    let closed = async move { endpoint.close().await };
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(closed);
+    }
 }
 
 /// An address that stands for an endpoint, wherever it is, for what wants to tell callers apart by their address.

@@ -26,6 +26,7 @@ pub mod popup_surface;
 pub mod ready_textures;
 pub(crate) mod rounded_clip;
 pub mod shared_textures;
+pub(crate) mod spark;
 pub mod written_textures;
 
 /// The D3D11 device of a session, for the window side's device-removal wake

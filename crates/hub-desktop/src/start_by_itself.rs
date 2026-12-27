@@ -6,23 +6,23 @@ use std::io;
 
 use auto_launch::{AutoLaunch, AutoLaunchBuilder, WindowsEnableMode};
 use gpui_kit::App;
+use hub_app::QUIET;
+use hub_pages_ui::look;
 
-use crate::{look, remember};
-
-/// How the computer starts the app.
-pub const QUIET: &str = "--quiet";
+use crate::remember;
 
 /// Whether this app can do that. On Linux it needs a window, and an app to try things out is not one to keep.
 pub fn is_possible() -> bool {
     cfg!(any(windows, target_os = "macos"))
         && (!cfg!(debug_assertions) || hub_setup::is_installed())
-        && std::env::var_os("HOMEHUB_APP_DATA").is_none_or(|folder| folder.is_empty())
+        && (!hub_app::is_test_copy() || hub_ui::is_opened_by_another())
 }
 
 /// Turns it on once for whoever stays signed in, and only then: anybody else hears nothing before they come in anyway.
 /// They hear about it when the app goes on without a window, where it is about the same.
 pub fn begin(cx: &mut App) {
-    if !remember::comes_in_quietly() || !is_possible() || !hub_setup::is_to_start_by_itself() {
+    if !remember::comes_in_quietly() || !is_possible() || hub_app::is_test_copy() || !hub_setup::is_to_start_by_itself()
+    {
         return;
     }
     match set(true) {
@@ -44,7 +44,7 @@ pub fn set(on: bool) -> io::Result<()> {
 }
 
 fn entry() -> io::Result<AutoLaunch> {
-    let program = std::env::current_exe()?;
+    let program = hub_ui::program()?;
     let program =
         program.to_str().ok_or_else(|| io::Error::other("this program is in a folder with an unusual name"))?;
     AutoLaunchBuilder::new()

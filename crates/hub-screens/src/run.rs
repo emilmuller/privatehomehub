@@ -23,7 +23,7 @@ use hub_protocol::{
     Audience,
     customize::{SPOTS, built_in, is_spot},
     house::Command,
-    screens::{Dated, Doing, Glance, Look, Noticed, OfElement},
+    screens::{Dated, Doing, Glance, Look, Noticed, OfElement, Question},
 };
 use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use rquickjs::{CatchResultExt, Context, Ctx, Exception, Function, Runtime, context::EvalOptions};
@@ -34,9 +34,12 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::{
-    Brings, ScreenError, check, dates,
+    Brings, ScreenError,
+    brings::Offered,
+    check, dates,
     elements::{self, is_element},
     handed::{There, ask_before_telling, texts_in},
+    uses::{Asked, Found, Use, Uses},
 };
 
 /// People wait for it, so a screen that takes longer is broken.
@@ -44,8 +47,9 @@ const LONGEST: Duration = Duration::from_secs(10);
 const TOO_LONG: &str = "It took too long";
 const LONGEST_STATEMENT: Duration = Duration::from_secs(5);
 const MEMORY: usize = 64 * 1024 * 1024;
-/// How many tabs are tried out before a screen is saved.
-const MOST_TABS: usize = 12;
+/// So much of what somebody can pick is tried out before anybody sees a program, and so many of its widgets.
+const MOST_PICKS: usize = 16;
+const MOST_WIDGETS: usize = 12;
 const MOST_ROWS: usize = 5000;
 /// Making a restore point disconnects everybody for a moment. Nothing has happened then, so it is done again.
 const TRIES: u32 = 4;
@@ -68,6 +72,8 @@ pub struct Reach<'a> {
     /// Where else this person has a program with its name, if it shows [everything](Brings::everything). It can only read
     /// there. What somebody does with something from there is up to the program that it belongs to.
     pub elsewhere: &'a [Elsewhere],
+    /// What it can do with the app, for whoever looks. Nothing where nobody in particular does, or somebody from another home.
+    pub uses: Option<&'a dyn Uses>,
 }
 
 /// Another database with a program of the same name.
@@ -84,7 +90,7 @@ impl<'a> Reach<'a> {
     /// What a program gets to that is kept in `own`, the database of this audience.
     pub fn new(audience: Audience, own: &'a Home, family: &'a Home, house: Option<&'a Plugins>) -> Self {
         let family = (audience != Audience::Home).then_some(family);
-        Self { audience, own, family, house, knows: audience, elsewhere: &[] }
+        Self { audience, own, family, house, knows: audience, elsewhere: &[], uses: None }
     }
 }
 
@@ -116,6 +122,10 @@ pub enum Task {
     Calendar(Date, Date),
     /// What it points out to whoever looks.
     Notices,
+    /// Which widgets it has.
+    Widgets,
+    /// Looks at one of them, after doing something if there is something to do.
+    Widget(String, Option<Doing>),
     Act(Doing),
     /// Does these one after another, looks after each of them, and takes everything back.
     Try(Vec<Attempt>),
@@ -138,6 +148,9 @@ pub struct Result {
     pub doubts: Vec<String>,
     /// What it adds to things of the home, with words for what that is, for each of `looks`. Only for [`Task::Try`].
     pub additions: Vec<Vec<(String, Look)>>,
+    pub offers: Vec<Offered>,
+    /// What is on its widgets, by their names. Only for [`Task::Try`].
+    pub on_widgets: Vec<(String, Look)>,
     /// Everything the program is for. Only for [`Task::Try`].
     pub brings: Brings,
     /// Whether [`Task::Rule`] had anything to put right.
@@ -151,7 +164,7 @@ pub struct Result {
 }
 
 /// A program that runs into the limits may be fine, and only the computer was busy.
-fn trouble(problem: String) -> ScreenError {
+pub(crate) fn trouble(problem: String) -> ScreenError {
     let is_slow = problem == TOO_LONG || problem.contains("statement timeout");
     if is_slow { ScreenError::Slow(problem) } else { ScreenError::Broken(problem) }
 }
@@ -212,7 +225,27 @@ async fn go(
                     slow => slow,
                 });
             }
-            Ok(seen) => return check::read(seen, matches!(*task, Task::Try(_))),
+            Ok(Seen { question: Some(question), .. }) => {
+                let look = Look { state: state.clone(), asks: Some(question), ..Look::default() };
+                return Ok(Result { looks: vec![look], ..Result::default() });
+            }
+            Ok(seen) => {
+                let has_used = seen.has_used;
+                let mut ran = check::read(seen, matches!(*task, Task::Try(_)))?;
+                if has_used {
+                    // It was drawn before the app did anything.
+                    let state = ran.looks.first().map(|look| look.state.clone()).unwrap_or_default();
+                    let now = Box::pin(go(reach, code, viewer, state, task.only_looks(), watched)).await;
+                    if let Ok(mut now) = now {
+                        for (now, then) in now.looks.iter_mut().zip(&mut ran.looks) {
+                            now.say = then.say.take();
+                        }
+                        now.used.append(&mut ran.used);
+                        ran = now;
+                    }
+                }
+                return Ok(ran);
+            }
         }
     }
 }
@@ -242,7 +275,9 @@ pub struct Seen {
     pub said: Option<String>,
     /// Why the program did not do what somebody asked for, in its own words for them.
     pub refused: Option<String>,
-    /// What is behind the tabs. It only has to work.
+    /// Somebody has to say yes to this first, so nothing has happened.
+    pub question: Option<Question>,
+    /// What it looks like once somebody has picked something. It only has to work.
     pub behind: Vec<Value>,
     /// Events, photos and files that it shows and that are not there.
     pub missing: Vec<Uuid>,
@@ -250,22 +285,35 @@ pub struct Seen {
     pub doubts: Vec<String>,
     /// What it adds to things of the home, for each of `looks`.
     pub additions: Vec<Vec<(String, Value)>>,
+    pub offers: Option<Value>,
+    pub on_widgets: Vec<(String, Value)>,
     pub brings: Brings,
     pub has_changed: bool,
     /// What somebody did went well, but showing how things are after it did not. Then nothing is kept of it.
     pub unshown: Option<String>,
     pub used: BTreeSet<String>,
     pub asks: bool,
+    /// The app has done something for it, see [`Uses::go`].
+    pub has_used: bool,
 }
 
 impl Task {
+    /// What somebody looks at after this, without doing it again.
+    fn only_looks(&self) -> Self {
+        match self {
+            Self::Add(on, _) => Self::Add(on.clone(), None),
+            Self::Widget(id, _) => Self::Widget(id.clone(), None),
+            _ => Self::Look,
+        }
+    }
+
     fn changes(&self) -> bool {
-        matches!(self, Self::Act(_) | Self::Try(_) | Self::Rule | Self::Add(_, Some(_)))
+        matches!(self, Self::Act(_) | Self::Try(_) | Self::Rule | Self::Add(_, Some(_)) | Self::Widget(_, Some(_)))
     }
 
     /// What somebody does with an element in the program and not with the program itself.
     fn with_element(&self) -> Option<(&Doing, &OfElement)> {
-        let (Self::Act(doing) | Self::Add(_, Some(doing))) = self else { return None };
+        let (Self::Act(doing) | Self::Add(_, Some(doing)) | Self::Widget(_, Some(doing))) = self else { return None };
         Some((doing, doing.of.as_ref()?))
     }
 }
@@ -278,7 +326,7 @@ async fn once(
     task: &Arc<Task>,
     watched: bool,
 ) -> std::result::Result<Seen, Failure> {
-    let changes = task.changes();
+    let (changes, is_trial) = (task.changes(), matches!(**task, Task::Try(_)));
     let clocks = zone.iana_name().unwrap_or("UTC");
     let mut own = open(reach.own, clocks).await?;
     let mut family = match reach.family {
@@ -307,18 +355,44 @@ async fn once(
     }
     let mut links = Links::new(&mut own_tx, family_tx.as_deref_mut(), reach, changes);
     let others = reach.elsewhere.iter().enumerate().filter(|(_, one)| one.audience != Audience::Home);
+    links.is_trial = is_trial;
     links.elsewhere = others.map(|(index, _)| index).zip(others_tx.iter_mut().map(|other| &mut **other)).collect();
-    let mut seen = serve(&mut links, reach, code, about, zone, task).await?;
-    let orders = links.orders;
+    let mut seen = match serve(&mut links, reach, code, about, zone, task).await {
+        // Whatever it could not look up is no mistake of the program, so it is no reason to go back to an earlier one.
+        Err(Failure::Program(_)) if !is_trial && links.unanswered.is_some() => {
+            return Err(Failure::Refused(links.unanswered.unwrap_or_default()));
+        }
+        seen => seen?,
+    };
+    let (orders, asked) = (links.orders, links.asked);
     let used_by = std::iter::once(&mut *own_tx).chain(family_tx.as_deref_mut());
     for (connection, before) in used_by.zip(&before) {
         seen.used.extend(used(connection, before).await?);
     }
-    if changes && !matches!(**task, Task::Try(_)) && seen.refused.is_none() && seen.unshown.is_none() {
+    let is_through = seen.refused.is_none() && seen.unshown.is_none();
+    if let Some(uses) = reach.uses.filter(|_| is_through && !asked.is_empty()) {
+        let question = uses.question(&asked).await;
+        if is_trial {
+            question.map_err(Failure::Program)?;
+        } else if let Some(question) = question.map_err(Failure::Refused)? {
+            return Ok(Seen { question: Some(question), ..Seen::default() });
+        }
+    }
+    if changes && !is_trial && is_through {
         // First, because if a door is blocked nothing else should look as if it were open.
         for (device, command) in orders {
             let Some(house) = reach.house else { continue };
             house.use_device(device, command, false).await.map_err(|error| Failure::Refused(error.to_string()))?;
+        }
+        for asked in &asked {
+            let Some(uses) = reach.uses else { continue };
+            uses.go(asked).await.map_err(|problem| match seen.has_used {
+                true => Failure::Refused(format!("Part of this is done already. {problem}")),
+                false => Failure::Refused(problem),
+            })?;
+            seen.has_used = true;
+            // Somebody who has pressed something wants to know that it is done.
+            seen.said.get_or_insert_with(|| "Done".into());
         }
         own_tx.commit().await?;
         if let Some(family) = family_tx.filter(|_| can_change_family) {
@@ -353,7 +427,9 @@ pub(crate) async fn still_works(
     attempt.rollback().await?;
     match answer {
         Ok(seen) => check::read(seen, false).map(drop),
-        Err(Failure::Program(problem) | Failure::Refused(problem)) => Err(trouble(problem)),
+        // Something outside of the database did not answer.
+        Err(Failure::Refused(_)) => Ok(()),
+        Err(Failure::Program(problem)) => Err(trouble(problem)),
         Err(Failure::Home(Trouble::Database(error))) => Err(ScreenError::Database(error)),
         Err(Failure::Home(problem)) => Err(trouble(problem.to_string())),
     }
@@ -395,10 +471,17 @@ pub(crate) struct Links<'c> {
     pub own: &'c mut PgConnection,
     pub family: Option<&'c mut PgConnection>,
     house: Option<&'c Plugins>,
-    /// Whether devices can be asked for something.
+    uses: Option<&'c dyn Uses>,
+    /// Who has the program that runs now, or the element, see [`Asked::by`].
+    pub written_by: Audience,
+    /// Whether devices and the app can be asked for something.
     changes: bool,
     /// What devices are to do in the end.
     orders: Vec<(Uuid, Command)>,
+    /// What is to be done with the app in the end.
+    asked: Vec<Asked>,
+    /// Why something could not be looked up.
+    unanswered: Option<String>,
     /// Whether `own` is what everybody at home sees, although not everybody may know what the program says.
     is_own_known: bool,
     /// The ids that the program has read where everybody at home could, unless everybody knows all of it anyway.
@@ -413,6 +496,8 @@ pub(crate) struct Links<'c> {
     others: &'c [Elsewhere],
     /// Elements are drawn, which changes nothing.
     drawing: Option<Drawing>,
+    /// Whether the assistant tries it out, and wants to hear of everything that is wrong.
+    is_trial: bool,
 }
 
 /// What elements read. Many of the same kind often want the same.
@@ -431,6 +516,9 @@ const HAS_DRAWN: &str = "release savepoint drawing";
 /// How the hub itself says from the thread of a program that an element is drawn. Programs have no way to say it.
 const DRAWING: &str = "drawing";
 
+/// How a program asks for something of the app. Who has the element that asks follows after a colon, if it is one.
+pub(crate) const USES: &str = "use";
+
 /// What a program has read where it has read nothing.
 static NOTHING: LazyLock<HashSet<String>> = LazyLock::new(HashSet::new);
 
@@ -443,8 +531,12 @@ impl<'c> Links<'c> {
             own,
             family,
             house: reach.house,
+            uses: reach.uses,
+            written_by: reach.knows,
             changes,
             orders: vec![],
+            asked: vec![],
+            unanswered: None,
             is_own_known: reach.audience == Audience::Home && reach.knows != Audience::Home,
             known_at_home: HashSet::new(),
             seen_at_home: HashSet::new(),
@@ -452,6 +544,7 @@ impl<'c> Links<'c> {
             texts: HashMap::new(),
             others: reach.elsewhere,
             drawing: None,
+            is_trial: false,
         }
     }
 
@@ -494,6 +587,9 @@ impl<'c> Links<'c> {
             }
             self.orders.push(order(self.house, &query.input).await.map_err(Trouble::Other)?);
             return Ok("null".into());
+        }
+        if let Some(place) = query.place.strip_prefix(USES) {
+            return self.use_app(place, &query.input).await.map_err(Trouble::Other);
         }
         if query.place == DRAWING {
             match &*query.input {
@@ -557,6 +653,48 @@ impl<'c> Links<'c> {
         }
     }
 
+    /// Looks something up in the app, or notes what is to be done with it. `place` says who has the element that asks, if it
+    /// is one.
+    async fn use_app(&mut self, place: &str, input: &str) -> std::result::Result<String, String> {
+        #[derive(Deserialize)]
+        struct Using {
+            /// Whether it is in an action. Everywhere else a program only says what a press will do.
+            now: bool,
+            #[serde(flatten)]
+            what: Use,
+        }
+        const NOBODY: &str = "use(…) only works where somebody looks, on a page or in an answer, and not in a rule, a glance or \
+                              the calendar";
+        let Using { now, what } = serde_json::from_str(input).map_err(|error| format!("use: {error}"))?;
+        let by = place.trim_start_matches(':').parse().unwrap_or(self.written_by);
+        let uses = self.uses.ok_or(NOBODY)?;
+        let key = (false, format!("{USES}{place}{input}"));
+        if let Some(answer) = self.drawing.as_ref().and_then(|drawing| drawing.known.get(&key)) {
+            return Ok(answer.clone());
+        }
+        let asked = Asked { by, what };
+        let found = uses.look(&asked).await.inspect_err(|problem| self.unanswered = Some(problem.clone()))?;
+        let said = match found {
+            Found::Answer(answer) => json!({ "answer": answer }),
+            Found::Nothing(problem) if self.is_trial || now => {
+                self.unanswered = Some(problem.clone());
+                return Err(problem);
+            }
+            // It can be back tomorrow, such as a service that somebody has to sign in to again, and the rest still works.
+            Found::Nothing(_) | Found::Changes if !now => json!({ "changes": true }),
+            Found::Nothing(_) | Found::Changes if !self.changes || self.drawing.is_some() => return Err(NOBODY.into()),
+            Found::Nothing(_) | Found::Changes => {
+                self.asked.push(asked);
+                json!({})
+            }
+        };
+        let said = said.to_string();
+        if let Some(drawing) = &mut self.drawing {
+            drawing.known.insert(key, said.clone());
+        }
+        Ok(said)
+    }
+
     /// Until [`Self::end_drawing`], nothing can change, whatever runs.
     pub fn begin_drawing(&mut self) {
         self.drawing = Some(Drawing::default());
@@ -582,6 +720,18 @@ impl<'c> Links<'c> {
     }
 }
 
+/// Takes apart what somebody wants to buy or to pack. Without a text, it tells which words it knows.
+fn things(input: &str) -> std::result::Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Ask {
+        text: Option<String>,
+        words: Vec<String>,
+    }
+    let Ask { text, words } = serde_json::from_str(input).map_err(|error| error.to_string())?;
+    let found = text.map_or_else(hub_dates::task::words_to_buy, |text| hub_dates::task::things(&text, &words));
+    Ok(json!(found).to_string())
+}
+
 /// How a program on its thread asks for something, and waits for the answer.
 #[derive(Clone)]
 pub(crate) struct Ask {
@@ -592,8 +742,10 @@ pub(crate) struct Ask {
 impl Ask {
     pub fn for_program(&self, place: String, input: String) -> std::result::Result<String, String> {
         // Nobody has to be asked for these.
-        if place == "dates" {
-            return dates::answer(&input);
+        match &*place {
+            "dates" => return dates::answer(&input),
+            "things" => return things(&input),
+            _ => {}
         }
         let (reply, answer) = oneshot::channel();
         let sent = self.queries.send(Query { place, input, reply });
@@ -663,7 +815,7 @@ async fn serve(
     let run = links.run(move |ask| execute(&program, &told, &given, &samples, acted, ask));
     let mut seen = run.await?.map_err(Failure::Program)?;
     let is_trial = matches!(**task, Task::Try(_));
-    let added = seen.additions.iter_mut().flatten().map(|(_, look)| look);
+    let added = seen.additions.iter_mut().flatten().chain(&mut seen.on_widgets).map(|(_, look)| look);
     let mut looks: Vec<_> = seen.looks.iter_mut().chain(&mut seen.behind).chain(added).collect();
     let dressed = elements::dress(&mut looks, links, reach, &about, zone, is_trial).await?;
     (seen.doubts, seen.asks) = dressed.map(|dressed| (dressed.doubts, dressed.asks)).map_err(Failure::Program)?;
@@ -688,7 +840,7 @@ async fn serve(
             return Err(Failure::Program(format!("rules: there is no table called “{table}” to wait for")));
         }
         let mut things = Vec::new();
-        let added = seen.additions.iter().flatten().map(|(_, look)| look);
+        let added = seen.additions.iter().flatten().chain(&seen.on_widgets).map(|(_, look)| look);
         seen.looks.iter().chain(&seen.behind).chain(added).for_each(|look| referred_to(&look["parts"], &mut things));
         for connection in std::iter::once(&mut *links.own).chain(links.family.as_deref_mut()) {
             if things.is_empty() {
@@ -754,10 +906,11 @@ async fn used(
     Ok(sqlx::query_scalar(USED).bind(looked).fetch_all(connection).await?.into_iter().collect())
 }
 
-/// How many rows were written since the beginning of the transaction.
+/// How many rows were written since the beginning of the transaction. A question to the assistant puts nothing right yet.
 async fn changed_rows(connection: &mut PgConnection) -> std::result::Result<String, Trouble> {
     const COUNT: &str =
-        "select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint from pg_stat_xact_user_tables";
+        "select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint from pg_stat_xact_user_tables
+         where (schemaname, relname) <> ('public', 'judgments')";
     let count: i64 = sqlx::query_scalar(COUNT).fetch_one(connection).await?;
     Ok(count.to_string())
 }
@@ -799,7 +952,7 @@ fn referred_to(shown: &Value, found: &mut Vec<Uuid>) {
     }
 }
 
-async fn open(home: &Home, zone: &str) -> std::result::Result<HomeConnection, Trouble> {
+pub(crate) async fn open(home: &Home, zone: &str) -> std::result::Result<HomeConnection, Trouble> {
     let mut connection = sql::connect(home, LONGEST_STATEMENT, zone).await?;
     // The values below are written the way this setting has it.
     sqlx::raw_sql("set standard_conforming_strings = on").execute(&mut *connection).await?;
@@ -969,6 +1122,16 @@ fn start<'js>(
         let seen: String = evaluate(ctx, "hub", &ask)?;
         Ok(serde_json::from_str(&seen).unwrap_or_default())
     };
+    let widgets = || -> rquickjs::Result<Option<Value>> {
+        let ask =
+            "typeof widget === 'function' ? __hub.widgets(typeof widgets === 'function' ? widgets : null) : 'null'";
+        let offered: String = evaluate(ctx, "hub", ask)?;
+        Ok(serde_json::from_str(&offered).ok().filter(|offered: &Value| !offered.is_null()))
+    };
+    let widget = |id: &str| -> rquickjs::Result<Value> {
+        let seen: String = evaluate(ctx, "hub", &format!("__hub.widget(widget, {})", json!(id)))?;
+        Ok(serde_json::from_str(&seen).unwrap_or_default())
+    };
     let rule = || -> rquickjs::Result<Option<String>> {
         let said: String = evaluate(ctx, "hub", "__hub.rule(typeof rules === 'undefined' ? null : rules)")?;
         Ok(serde_json::from_str(&said).unwrap_or_default())
@@ -992,6 +1155,16 @@ fn start<'js>(
         }
         Task::Calendar(from, to) => seen.dated = calendar(*from, *to)?,
         Task::Notices => seen.noticed = notices()?,
+        Task::Widgets => seen.offers = widgets()?,
+        Task::Widget(id, doing) => {
+            if let Some(doing) = doing {
+                let answer = act(doing)?;
+                (seen.said, seen.refused) = (answer.said, answer.refused);
+            }
+            if seen.refused.is_none() {
+                seen.show(ctx, doing.is_some(), widget(id))?;
+            }
+        }
         Task::Look => seen.looks.push(look()?),
         Task::Glance => {
             let glance: String = evaluate(ctx, "hub", "typeof glance === 'function' ? __hub.glance(glance) : 'null'")?;
@@ -1048,14 +1221,15 @@ fn start<'js>(
                     )));
                 }
             }
-            let mut tabs = Vec::new();
-            choices(&seen.looks[0]["parts"], &mut tabs);
-            for (name, value) in tabs.into_iter().take(MOST_TABS) {
-                let change = json!({ name.as_str(): value });
-                let peek = format!("__hub.peek({change}, view)");
+            let mut picks = Vec::new();
+            choices(&seen.looks[0]["parts"], &mut picks);
+            for Pick { to, forget } in picks.into_iter().take(MOST_PICKS) {
+                let forget: String = forget.iter().map(|name| format!(", {}: undefined", json!(name))).collect();
+                let to = Value::Object(to);
+                let peek = format!("__hub.peek({{ ...{to}{forget} }}, view)");
                 let behind = evaluate::<String>(ctx, "hub", &peek)
                     .catch(ctx)
-                    .map_err(|error| Exception::throw_message(ctx, &format!("When {name} is “{value}”: {error}")))?;
+                    .map_err(|error| no(&format!("When someone picks {to}: {error}")))?;
                 seen.behind.push(serde_json::from_str(&behind).unwrap_or_default());
             }
             // Only to see that it works, with days that have something in them.
@@ -1063,6 +1237,14 @@ fn start<'js>(
             seen.dated = calendar(today.saturating_sub(1.year()), today.saturating_add(1.year()))?;
             seen.noticed = notices()?;
             let _: String = evaluate(ctx, "hub", "typeof glance === 'function' ? __hub.glance(glance) : 'null'")?;
+            seen.offers = widgets()?;
+            for one in seen.offers.iter().filter_map(Value::as_array).flatten().take(MOST_WIDGETS) {
+                let id = one["id"].as_str().unwrap_or_default();
+                let name = one["name"].as_str().map(|name| format!("“{name}”")).unwrap_or_default();
+                let shown = widget(id).catch(ctx);
+                let shown = shown.map_err(|error| no(&format!("The widget {name}: {error}")))?;
+                seen.on_widgets.push((name, shown));
+            }
         }
     }
     Ok(seen)
@@ -1087,7 +1269,7 @@ impl Seen {
 const BRINGS: &str = "__hub.brings({
     page: typeof view === 'function', glance: typeof glance === 'function', calendar: typeof calendar === 'function',
     plans: typeof calendar === 'function' && typeof actions !== 'undefined' && typeof actions?.plan === 'function',
-    notices: typeof notices === 'function',
+    notices: typeof notices === 'function', widget: typeof widget === 'function',
 }, typeof adds === 'undefined' ? null : adds, typeof replaces === 'undefined' ? null : replaces,
     typeof rules === 'undefined' ? null : rules,
     typeof draw === 'function' && typeof view === 'undefined' && typeof example === 'object' ? example : null,
@@ -1112,8 +1294,9 @@ fn makes_sense(brings: &Brings) -> std::result::Result<(), String> {
     if brings.rules.as_ref().is_some_and(|rules| rules.when.is_empty() && rules.every.is_none()) {
         return Err("rules: say with when or every when it has to run".into());
     }
-    if !brings.page && brings.adds.is_empty() && brings.rules.is_none() && brings.element.is_none() {
-        return Err("It needs a view, adds or rules. Otherwise nobody gets anything from it".into());
+    let has_place = brings.page || brings.widget || !brings.adds.is_empty();
+    if !has_place && brings.rules.is_none() && brings.element.is_none() {
+        return Err("It needs a view, a widget, adds or rules. Otherwise nobody gets anything from it".into());
     }
     Ok(())
 }
@@ -1139,7 +1322,8 @@ fn places_of(brings: &Brings, samples: &[On]) -> Vec<(String, On)> {
 fn complete(code: &str) -> Cow<'_, str> {
     let has_view =
         code.contains("function view") || code.split("view").skip(1).any(|rest| rest.trim_start().starts_with('='));
-    if has_view || crate::defines(code, "adds") || crate::defines(code, "rules") || is_element(code) {
+    let is_whole = ["adds", "rules", "widget"].into_iter().any(|name| crate::defines(code, name));
+    if has_view || is_whole || is_element(code) {
         return code.into();
     }
     let is_statement = ["const ", "let ", "var ", "return ", "if ", "function "];
@@ -1199,17 +1383,49 @@ fn offered(shown: &Value, action: &str) -> Option<Map<String, Value>> {
     }
 }
 
-/// Every tab that can be picked. The AI only sees the first one, and mistakes hide behind the others.
-fn choices(parts: &Value, found: &mut Vec<(String, String)>) {
-    for part in parts.as_array().into_iter().flatten() {
-        choices(&part["parts"], found);
-        choices(&part["inside"], found);
-        let (Some("tabs"), Some(name)) = (part["part"].as_str(), part["name"].as_str()) else { continue };
-        for option in part["options"].as_array().into_iter().flatten() {
-            if let Some(value) = option.as_str().or(option["value"].as_str()).or(option["label"].as_str()) {
-                found.push((name.to_owned(), value.to_owned()));
-            }
+/// What a program remembers once somebody has picked something.
+#[derive(Debug, PartialEq)]
+struct Pick {
+    to: Map<String, Value>,
+    forget: Vec<String>,
+}
+
+/// Everything that somebody can pick there: each tab, both ends of a slider, and whatever a press sets. The AI only sees how
+/// it begins, and mistakes hide behind the rest.
+fn choices(shown: &Value, found: &mut Vec<Pick>) {
+    let mut add = |to: Value, forget: Vec<String>| {
+        let Value::Object(to) = to else { return };
+        let pick = Pick { to, forget };
+        if !found.contains(&pick) {
+            found.push(pick);
         }
+    };
+    match shown {
+        Value::Array(all) => all.iter().for_each(|one| choices(one, found)),
+        Value::Object(all) => {
+            let name = || shown["name"].as_str().unwrap_or_default();
+            match shown["part"].as_str() {
+                Some("tabs") => {
+                    for option in shown["options"].as_array().into_iter().flatten() {
+                        if let Some(value) = option.as_str().or(option["value"].as_str()).or(option["label"].as_str()) {
+                            add(json!({ name(): value }), vec![]);
+                        }
+                    }
+                }
+                Some("slider") => {
+                    for end in ["least", "most"] {
+                        add(json!({ name(): shown[end] }), vec![]);
+                    }
+                }
+                _ => {}
+            }
+            if let Some(set) = shown.get("set").filter(|set| set["to"].is_object()) {
+                let forget = set["forget"].as_array().into_iter().flatten().filter_map(Value::as_str);
+                add(set["to"].clone(), forget.map(str::to_owned).collect());
+            }
+            all.values().for_each(|one| choices(one, found));
+        }
+        _ => {}
     }
 }
 
@@ -1222,6 +1438,8 @@ pub(crate) fn evaluate<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, name: &str
 
 #[cfg(test)]
 mod tests {
+    use hub_protocol::screens::Part;
+
     use super::*;
 
     fn composed(strings: &[&str], values: &[Value]) -> std::result::Result<String, String> {
@@ -1259,8 +1477,34 @@ mod tests {
         Ok((parts[0].clone(), doubts))
     }
 
+    #[test]
+    fn a_program_can_have_one_widget_or_many() {
+        let seen = |code: &str, task: Task| alone(code, r#"{"state":{}}"#, &task).unwrap();
+        let one = "function widget() { return stat('Steps', 4200); }";
+        assert_eq!(seen(one, Task::Widgets).offers, Some(json!([{ "id": "", "open": {} }])));
+        let shown = seen(one, Task::Widget(String::new(), None)).looks;
+        assert_eq!(shown[0]["parts"][0]["label"], "Steps");
+        assert_eq!(seen("function view() { return []; }", Task::Widgets).offers, None);
+
+        let many = "const widgets = () => [{ id: 7, name: 'Emma', open: set({ who: 7 }) }, null && {}];
+            const widget = id => id === '7' ? list([{ title: 'Read', check: 'read', uncheck: act('read', { undo: true }) }]) : nobody;";
+        let offers = json!([{ "id": "7", "name": "Emma", "open": { "who": 7 } }]);
+        assert_eq!(seen(many, Task::Widgets).offers, Some(offers));
+        let trial = seen(many, Task::Try(vec![]));
+        assert!(trial.brings.widget && !trial.brings.page);
+        let (name, look) = &trial.on_widgets[0];
+        assert_eq!(
+            (name.as_str(), &look["parts"][0]["items"][0]["uncheck"]["run"]["with"]["undo"]),
+            ("“Emma”", &json!(true))
+        );
+        // Whoever makes it hears which one doesn't work.
+        let broken = many.replace("id: 7", "id: 8");
+        let error = alone(&broken, r#"{"state":{}}"#, &Task::Try(vec![])).err().unwrap();
+        assert!(error.contains("The widget “Emma”") && error.contains("nobody"), "{error}");
+    }
+
     /// Everything it shows, as the hub writes it and as an app reads it.
-    fn all_parts(code: &str) -> std::result::Result<(Value, Vec<hub_protocol::screens::Part>, Vec<String>), String> {
+    fn all_parts(code: &str) -> std::result::Result<(Value, Vec<Part>, Vec<String>), String> {
         let seen = alone(code, "{}", &Task::Look)?;
         let mut look = seen.looks[0].clone();
         let zone = TimeZone::UTC;
@@ -1349,12 +1593,38 @@ mod tests {
             match all_parts(&std::fs::read_to_string(&file).unwrap()) {
                 Ok((_, parts, doubts)) => {
                     println!("{}: {doubts:#?}", file.display());
-                    let png = hub_snapshot::picture(&parts, &|_| "a ready-made part".into()).unwrap();
+                    let png =
+                        hub_snapshot::picture(&parts, &|_| "a ready-made part".into(), &Default::default()).unwrap();
                     std::fs::write(file.with_extension("png"), png).unwrap();
                 }
                 Err(problem) => println!("{}: {problem}", file.display()),
             }
         }
+    }
+
+    #[test]
+    fn a_program_can_send_another_one_to_the_device() {
+        let code = r#"on_device(async hub => {
+            // A comment with <!-- in it, and `${words}` that belong to the device.
+            hub.box.innerHTML = `<p>${hub.data.name}</p>`;
+            const end = "</script>";
+            await hub.act.save({ score: 3 });
+        }, { data: { name: 'Emma', link: 'x' }, acts: { save: act('save', { game: 1 }), none: null },
+             html: '<canvas id="c"></canvas>', css: 'canvas { width: 100% }', about: 'A game' })"#;
+        let (parts, read, doubts) =
+            all_parts(&format!("[{code}, html`<div class=\"p-4\">${{{code}}}</div>`]")).unwrap();
+        let mut lost = vec![];
+        hub_design::compare(&parts, &serde_json::to_value(&read).unwrap(), "", &mut lost);
+        assert_eq!(lost, [""; 0]);
+        assert_eq!(doubts, [""; 0]);
+        let Part::OnDevice(program) = &read[0] else { panic!("{read:?}") };
+        assert!(program.page.ends_with("</script><style>canvas { width: 100% }</style><canvas id=\"c\"></canvas>"));
+        assert!(program.page.contains("`<p>${hub.data.name}</p>`") && program.page.contains(r"<\/script>"));
+        assert_eq!(program.page.matches("</script>").count(), 1);
+        assert_eq!(program.data, r#"{"name":"Emma","link":"x"}"#);
+        assert_eq!((program.acts.len(), &*program.acts[0].name, program.ratio), (1, "save", Some(1.6)));
+        let Part::Design(design) = &read[1] else { panic!("{read:?}") };
+        assert!(matches!(design.inside[0].part.as_deref(), Some(Part::OnDevice(_))), "{design:?}");
     }
 
     #[test]
@@ -1488,13 +1758,50 @@ mod tests {
         // Nobody said what it returns.
         assert_eq!(title("const n = 2;\nconst many = () => { return n };\n[`${many()} of them`]"), ["2 of them"]);
         assert_eq!(title("const n = 2;\nif (n > 3) return ['many'];"), Vec::<String>::new());
+        // Data is no part, and whoever wrote it has to hear how to make one.
+        let wrong = alone(r#"{ "items": [{ "category": "Light", "items": ["Torch"] }] }"#, "{}", &Task::Look);
+        let wrong = wrong.map(|seen| seen.looks).unwrap_err();
+        assert!(wrong.contains("{ items } is data and not a part") && wrong.contains("list(["), "{wrong}");
+    }
+
+    #[test]
+    fn a_message_goes_out_the_way_people_changed_it() {
+        let card = |text: &str, more: &str, state: Value| {
+            let about = json!({ "state": state }).to_string();
+            let seen = alone(&format!("message_to('Kari', {text:?}, {{ {more} }})"), &about, &Task::Look).unwrap();
+            seen.looks[0]["parts"][0].clone()
+        };
+        let ways = |card: &Value| {
+            let buttons = card["parts"][1]["parts"].as_array().unwrap();
+            buttons.iter().map(|button| (button["label"].clone(), button["press"].clone())).collect::<Vec<_>>()
+        };
+        let first = card("Can you come? 😀", "", json!({}));
+        assert_eq!(first["title"], "To Kari");
+        let link = json!({ "link": "sms:?body=Can%20you%20come%3F%20%F0%9F%98%80" });
+        assert_eq!(
+            ways(&first),
+            [("Text message".into(), link), ("Copy".into(), json!({ "copy": "Can you come? 😀" }))]
+        );
+
+        let field = &first["parts"][0]["fields"][0];
+        assert_eq!(field["value"], "Can you come? 😀");
+        let changed = json!({ field["name"].as_str().unwrap(): "Come at six" });
+        let phone = "phone: '+47 00 00 02 31'";
+        let link = json!({ "link": "sms:+4700000231?body=Come%20at%20six" });
+        assert_eq!(ways(&card("Can you come? 😀", phone, changed.clone()))[0].1, link);
+        // Something else was picked since then, so the message says something else.
+        let other = ways(&card("Can Tom come?", "email: 'kari@friends.example', subject: 'Friday'", changed));
+        let link = json!({ "link": "mailto:kari@friends.example?subject=Friday&body=Can%20Tom%20come%3F" });
+        assert_eq!((other.len(), &other[0]), (2, &("Email".into(), link)));
+        let own = ways(&card("Hi", "send: text => act('tell', { text })", json!({})));
+        assert_eq!((&own[0].0, &own[0].1["run"]["with"]["text"], own.len()), (&json!("Send"), &json!("Hi"), 2));
     }
 
     #[test]
     fn a_program_makes_parts_and_runs_actions() {
         let looks = look(
             "const view = state => [`Hi ${me.name}`, null, [list(sql`select`.map(r => ({ title: r.name, press: 'say' })))],
-                day(today), day('2026-12-26'), day('2027-02-01'), state.said];
+                day(today), day('2026-12-26'), day('2027-02-01'), day('2027-08-01'), state.said];
              const actions = { say(input, state) { state.said = 'yes'; return 'Done' } };",
         )
         .unwrap();
@@ -1502,7 +1809,7 @@ mod tests {
             let parts = look["parts"].as_array().unwrap().iter();
             parts.filter_map(|part| part["text"].as_str().map(str::to_owned)).collect::<Vec<_>>()
         };
-        assert_eq!(texts(&looks[0]), ["Hi Emil", "Today", "Saturday", "1 Feb 2027"]);
+        assert_eq!(texts(&looks[0]), ["Hi Emil", "Today", "Saturday", "1 Feb", "1 Aug 2027"]);
         assert_eq!(texts(&looks[1]).last().unwrap(), "yes");
         assert_eq!(looks[1]["say"], "Done");
         assert_eq!(looks[0]["parts"][1]["items"][0]["press"]["run"]["action"], "say");
@@ -1512,7 +1819,18 @@ mod tests {
         let tabs = "const view = s => [tabs('look', ['A', 'B']), s.look === 'B' ? oops() : 'fine'];
                     const actions = { say() { throw new Error('Not today') } };";
         let wrong = look(tabs).unwrap_err();
-        assert!(wrong.contains("“B”") && wrong.contains("oops"), "{wrong}");
+        assert!(wrong.contains(r#"picks {"look":"B"}"#) && wrong.contains("oops"), "{wrong}");
+        for (pick, way) in [
+            ("slider('look', { least: 1, most: 9 })", r#"{"look":9}"#),
+            ("row(button('More', set({ look: 'all', page: undefined })))", r#"{"look":"all"}"#),
+        ] {
+            let program = format!(
+                "const view = s => [{pick}, s.look === 9 || s.look === 'all' ? oops() : 'fine'];
+                const actions = {{ say() {{}} }};"
+            );
+            let wrong = look(&program).unwrap_err();
+            assert!(wrong.contains(way) && wrong.contains("oops"), "{wrong}");
+        }
         // What a program says on purpose is not a mistake.
         let no = look(&tabs.replace("oops()", "(1234567.5).toLocaleString('en')")).unwrap();
         assert_eq!(no[1]["say"], "Not today");

@@ -14,7 +14,10 @@ use windows::{
         Graphics::{
             Direct2D::ID2D1Device,
             DirectComposition::{IDCompositionDesktopDevice, IDCompositionVisual2},
-            Dwm::DwmUnregisterThumbnail,
+            Dwm::{
+                DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE,
+                DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
+            },
         },
         System::LibraryLoader::{GetProcAddress, LoadLibraryW},
         UI::WindowsAndMessaging::{
@@ -57,9 +60,22 @@ type Create = unsafe extern "system" fn(HWND, *mut c_void, *mut *mut c_void, *mu
 type Update =
     unsafe extern "system" fn(isize, *const HWND, u32, *const HWND, u32, *const RECT, *const SIZE, u32) -> HRESULT;
 
+type CreateOne = unsafe extern "system" fn(
+    HWND,
+    HWND,
+    u32,
+    *const DWM_THUMBNAIL_PROPERTIES,
+    *mut c_void,
+    *mut *mut c_void,
+    *mut isize,
+) -> HRESULT;
+
 /// Everything on the screen without some windows, as something that can be put into a window.
 pub struct Others {
     pub visual: Visual,
+    /// The same, as what others are put into.
+    around: IDCompositionVisual2,
+    desktop: Vec<Desktop>,
     thumbnail: isize,
     update: Update,
     area: RECT,
@@ -68,12 +84,14 @@ pub struct Others {
 }
 
 impl Others {
-    /// `area` is what is seen of the screen, and `less` is how many pixels of it become one in each direction.
+    /// `area` is what is seen of the screen, and `less` is how many pixels of it become one in each direction. `desktop`
+    /// are the windows that the wallpaper and the icons are in, from the back to the front.
     pub fn new(
         asking: &Asking,
         device: &IDCompositionDesktopDevice,
         area: RECT,
         less: i32,
+        desktop: &[HWND],
         without: Vec<HWND>,
     ) -> Result<Self> {
         // DwmpCreateSharedMultiWindowVisual and DwmpUpdateSharedMultiWindowVisual, which have only numbers.
@@ -85,17 +103,36 @@ impl Others {
         };
         let (mut seen, mut thumbnail) = (std::ptr::null_mut(), 0);
         // SAFETY: both the window and the device live during the calls, and the visual that comes is ours.
-        let visual = unsafe {
+        let around = unsafe {
             create(asking.0, device.as_raw(), &mut seen, &mut thumbnail).ok()?;
             let seen = IDCompositionVisual2::from_raw(seen);
             // Only a visual that this device has made can be asked for its size.
             let around = device.CreateVisual()?;
             around.AddVisual(&seen, true, None)?;
-            around.cast::<Visual>()?
+            around
         };
-        let others = Self { visual, thumbnail, update, area, less, without };
+        let visual = around.cast::<Visual>()?;
+        let mut others = Self { visual, around, desktop: Vec::new(), thumbnail, update, area, less, without };
         others.tell()?;
+        others.show_desktop(asking, device, desktop);
         Ok(others)
+    }
+
+    /// Puts the desktop behind the other windows, because Windows leaves it out of a picture of many. Its window is another
+    /// one after Explorer has started again. Whether something had to change.
+    pub fn show_desktop(&mut self, asking: &Asking, device: &IDCompositionDesktopDevice, windows: &[HWND]) -> bool {
+        if self.desktop.iter().map(|desktop| desktop.window).eq(windows.iter().copied()) {
+            return false;
+        }
+        self.desktop.clear();
+        // Each one goes behind those that are there already.
+        for window in windows.iter().rev() {
+            // Without it, one sees the ground of the glass there.
+            if let Ok(desktop) = Desktop::new(asking, device, &self.around, *window, self.area, self.less) {
+                self.desktop.insert(0, desktop);
+            }
+        }
+        true
     }
 
     /// Whether something had to change.
@@ -111,6 +148,10 @@ impl Others {
     fn tell(&self) -> Result<()> {
         let area = self.area;
         let size = SIZE { cx: (area.right - area.left) / self.less, cy: (area.bottom - area.top) / self.less };
+        for desktop in &self.desktop {
+            // The other windows matter more than one that may be gone.
+            let _ = desktop.fit(area, self.less);
+        }
         let (without, count) = (self.without.as_ptr(), self.without.len() as u32);
         // SAFETY: Windows only reads the list and the sizes during the call.
         unsafe { (self.update)(self.thumbnail, std::ptr::null(), 0, without, count, &area, &size, 1).ok()? };
@@ -122,6 +163,76 @@ impl Drop for Others {
     fn drop(&mut self) {
         // SAFETY: it has not been given back before.
         let _ = unsafe { DwmUnregisterThumbnail(self.thumbnail) };
+    }
+}
+
+/// A window that the wallpaper or the icons are in, live.
+struct Desktop {
+    window: HWND,
+    seen: IDCompositionVisual2,
+    around: IDCompositionVisual2,
+    thumbnail: isize,
+}
+
+impl Desktop {
+    fn new(
+        asking: &Asking,
+        device: &IDCompositionDesktopDevice,
+        around: &IDCompositionVisual2,
+        window: HWND,
+        area: RECT,
+        less: i32,
+    ) -> Result<Self> {
+        // DwmpCreateSharedThumbnailVisual, which has only a number as well.
+        // SAFETY: this is how it looks since the first Windows 11.
+        let create = unsafe {
+            let library = LoadLibraryW(w!("dwmapi.dll"))?;
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, CreateOne>(numbered(library, 147)?)
+        };
+        const FOR_A_VISUAL: u32 = 2;
+        let (mut seen, mut thumbnail) = (std::ptr::null_mut(), 0);
+        let how = Self::how(area, less);
+        // SAFETY: the windows and the device live during the call, and the visual that comes is ours.
+        let seen = unsafe {
+            create(asking.0, window, FOR_A_VISUAL, &how, device.as_raw(), &mut seen, &mut thumbnail).ok()?;
+            IDCompositionVisual2::from_raw(seen)
+        };
+        let desktop = Self { window, seen, around: around.clone(), thumbnail };
+        // SAFETY: both are ours. In front of none means behind all of them, and behind none would be in front.
+        unsafe { around.AddVisual(&desktop.seen, true, None)? };
+        Ok(desktop)
+    }
+
+    /// The desktop is as large as all screens together.
+    fn how(area: RECT, less: i32) -> DWM_THUMBNAIL_PROPERTIES {
+        let (wide, high) = (area.right - area.left, area.bottom - area.top);
+        DWM_THUMBNAIL_PROPERTIES {
+            dwFlags: DWM_TNP_RECTDESTINATION
+                | DWM_TNP_RECTSOURCE
+                | DWM_TNP_OPACITY
+                | DWM_TNP_VISIBLE
+                | DWM_TNP_SOURCECLIENTAREAONLY,
+            rcDestination: RECT { left: 0, top: 0, right: wide / less, bottom: high / less },
+            rcSource: RECT { left: 0, top: 0, right: wide, bottom: high },
+            opacity: 255,
+            fVisible: BOOL(1),
+            fSourceClientAreaOnly: BOOL(0),
+        }
+    }
+
+    fn fit(&self, area: RECT, less: i32) -> Result<()> {
+        // SAFETY: the thumbnail is there until this is dropped.
+        unsafe { DwmUpdateThumbnailProperties(self.thumbnail, &Self::how(area, less)) }
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        // SAFETY: it has not been given back before. Its window may be gone already, and the visual may never have got in.
+        unsafe {
+            let _ = self.around.RemoveVisual(&self.seen);
+            let _ = DwmUnregisterThumbnail(self.thumbnail);
+        }
     }
 }
 

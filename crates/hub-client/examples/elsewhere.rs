@@ -11,7 +11,10 @@ use std::{
 };
 
 use futures::StreamExt;
-use hub_client::{Hub, Session, SignUp, protocol::Audience};
+use hub_client::{
+    Hub, Session, SignUp,
+    protocol::{Audience, FromAnywhere},
+};
 
 const PHOTO: usize = 8_000_000;
 
@@ -39,7 +42,7 @@ async fn home(folder: &Path) -> Outcome {
         hub_name: Some("A pretend home".into()),
     };
     let session = Hub::from_link(&link).await?.sign_up(&link, form).await?;
-    session.open_from_anywhere(true).await?;
+    session.set_from_anywhere(FromAnywhere { on: true, browsers: false }).await?;
     let mut changes = Box::pin(session.changes());
     let has_place = |session: &Session| serde_json::to_value(session.save()).is_ok_and(|it| it.get("place").is_some());
     while !has_place(&session) {
@@ -78,10 +81,7 @@ async fn moving(folder: &Path) -> Outcome {
     tokio::spawn(session.changes().for_each(|_| async {}));
     let (mut was_away, mut answered) = (None, Instant::now());
     loop {
-        if tokio::time::timeout(Duration::from_secs(1), session.is_open_from_anywhere())
-            .await
-            .is_ok_and(|it| it.is_ok())
-        {
+        if tokio::time::timeout(Duration::from_secs(1), session.from_anywhere()).await.is_ok_and(|it| it.is_ok()) {
             let (is_away, silence) = (session.hub().address().is_none(), answered.elapsed().as_millis());
             if was_away.replace(is_away) != Some(is_away) || silence > 1000 {
                 println!("the hub answers again after {silence} ms, away: {is_away}");
@@ -125,7 +125,7 @@ async fn waits(session: &Session, count: usize) -> String {
 
 async fn ask(session: &Session) -> Duration {
     let begin = Instant::now();
-    if let Err(error) = session.is_open_from_anywhere().await {
+    if let Err(error) = session.from_anywhere().await {
         println!("there was no answer: {error}");
     }
     let wait = begin.elapsed();

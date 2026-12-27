@@ -2,7 +2,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Role, SharedString, Subscription, Window, div, px};
 use hub_client::protocol::ai::ConversationState;
-use hub_ui::{ActiveStyle, AssistantIcon, StyledText, high};
+use hub_ui::{ActiveStyle, AssistantIcon, Reachable, StyledText, high};
 
 use crate::{assistant::Assistant, page};
 
@@ -27,7 +27,7 @@ impl Render for AtHand {
         let style = cx.style();
         let c = &style.colors;
         let has_room = window.viewport_size().width >= px(960.);
-        let at_hand = self.assistant.read(cx).at_hand().map(|conversation| {
+        let at_hand = self.assistant.read(cx).lists().at_hand().map(|conversation| {
             let is_waiting = conversation.state == ConversationState::Waiting;
             let words = if is_waiting { "The assistant has a question" } else { "The assistant is working" };
             (conversation.id, SharedString::from(words), is_waiting)
@@ -47,6 +47,7 @@ impl Render for AtHand {
                 .hover(|this| this.bg(c.subtle_hover))
                 .active(|this| this.bg(c.subtle_pressed))
                 .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                .reachable(cx)
                 .on_click(move |_, _, cx| page::show(id, cx))
                 .child(AssistantIcon::new("at-hand-light", px(14.)).working(!is_waiting))
                 // Somebody has to do something about a question.

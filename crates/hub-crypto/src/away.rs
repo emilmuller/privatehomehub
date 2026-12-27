@@ -6,11 +6,7 @@
 
 use std::fmt;
 
-use aws_lc_rs::{
-    aead::AES_256_GCM_SIV,
-    hkdf,
-    signature::{Ed25519KeyPair, KeyPair},
-};
+use hub_primitives::{derive, ed25519_public, ed25519_sign, ed25519_verify};
 use zeroize::Zeroizing;
 
 use crate::device::DeviceKey;
@@ -29,13 +25,7 @@ impl AwayKey {
     }
 
     fn from(secret: &[u8], kind: &[u8]) -> Self {
-        let mut bytes = Zeroizing::new([0; 32]);
-        hkdf::Salt::new(hkdf::HKDF_SHA512, b"private home hub away key v1")
-            .extract(secret)
-            .expand(&[kind], &AES_256_GCM_SIV)
-            .and_then(|okm| okm.fill(bytes.as_mut()))
-            .expect("32 bytes is a valid HKDF length");
-        Self(bytes)
+        Self(derive(b"private home hub away key v1", secret, kind))
     }
 
     pub fn as_bytes(&self) -> &[u8; 32] {
@@ -44,9 +34,23 @@ impl AwayKey {
 
     /// What the hub knows the owner of this key by.
     pub fn name(&self) -> [u8; 32] {
-        let pair = Ed25519KeyPair::from_seed_unchecked(self.0.as_slice()).expect("any 32 bytes are a seed");
-        pair.public_key().as_ref().try_into().expect("an Ed25519 key is 32 bytes")
+        ed25519_public(&self.0)
     }
+
+    /// Shows to a hub that this is the owner. It has made up `question` just now. Only a page needs this, because
+    /// everything else gets to the hub through a network that knows its key.
+    pub fn answer(&self, question: &[u8; 32]) -> [u8; 64] {
+        ed25519_sign(&self.0, &in_words(question))
+    }
+}
+
+/// Whether the one with this name has answered.
+pub fn is_answer(name: &[u8; 32], question: &[u8; 32], answer: &[u8; 64]) -> bool {
+    ed25519_verify(name, &in_words(question), answer).is_ok()
+}
+
+fn in_words(question: &[u8; 32]) -> Vec<u8> {
+    [b"private home hub web way v1".as_slice(), question].concat()
 }
 
 impl fmt::Debug for AwayKey {

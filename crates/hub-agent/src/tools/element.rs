@@ -6,14 +6,25 @@ use hub_protocol::{
     ai::{Area, ConversationKind, computer::Picture},
     screens::{Look, Part},
 };
-use hub_screens::{Change, Element, Row, Task, outline};
+use hub_screens::{Change, Element, Reach, Row, Task, outline};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Map;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Work, screen, screen::Trial, sharing, skill::Edit};
-use crate::{books::Talk, unasked::Back};
+use super::{
+    Exactly, Failure, Job, Output, Place, Request, Work,
+    edits::{Edit, new_parts},
+    reading, screen,
+    screen::Trial,
+    sharing,
+};
+use crate::{
+    backs::Back,
+    books::Talk,
+    presses::Presses,
+    programs::{self, Eyes, Step},
+};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct PreviewInput {
@@ -21,6 +32,9 @@ pub struct PreviewInput {
     place: Place,
     /// The same as for show.
     code: String,
+    /// For something that runs on_device: done in it one after another, as people would. You get a picture after each step.
+    #[serde(default)]
+    steps: Vec<Step>,
 }
 
 pub struct PreviewDesign;
@@ -33,7 +47,8 @@ impl Job for PreviewDesign {
         designer would before you show a design that is new or not simple: does the eye land on what matters, is \
         everything in line, does anything break, crowd or get cut off, does what belongs together lie far apart, is \
         there something to leave out? Correct what \
-        you find and then show it. Dashed boxes are ready-made parts, and photos are gray.";
+        you find and then show it. Dashed boxes are ready-made parts, and photos are gray. What runs on_device runs for \
+        real: you hear about its mistakes, and with steps you do in it what people will do.";
 
     fn title(_: &Self::Input) -> String {
         "Checking the design".into()
@@ -49,7 +64,8 @@ impl Job for PreviewDesign {
         work.mark(place.into()).await?;
         let home = account.space(place).await?.home;
         let viewer = screen::viewer(account).await?;
-        let reach = screen::reach_here(account, place, &home);
+        let uses = Presses::here(work, "This");
+        let reach = Reach { uses: Some(&uses), ..screen::reach_here(account, place, &home) };
         let ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), Task::Try(vec![])).await?;
         let look = ran.looks.into_iter().next().unwrap_or_default();
         if look.parts.is_empty() {
@@ -57,42 +73,95 @@ impl Job for PreviewDesign {
                 "It shows nothing. A program ends with what there is to see, such as [html`…`]".into(),
             ));
         }
-        let has_picture = attach(work, &look).await;
+        let drawn = attach(work, &look, &input.steps).await;
         let mut text = String::from("Nobody has seen this. ");
-        text.push_str(if has_picture { "The picture is below." } else { NO_PICTURE });
-        text.push_str(&format!("\n{}", outline(&look)));
-        if !ran.doubts.is_empty() {
-            text.push_str(&format!("\nPlease correct:\n- {}", ran.doubts.join("\n- ")));
-        }
+        text.push_str(match drawn.pictures {
+            0 => NO_PICTURE,
+            1 => "The picture is below.",
+            _ => "The pictures are below: first how it begins, then what each step led to.",
+        });
+        text.push_str(&format!("\n{}{}", outline(&look), drawn.in_words()));
+        text.push_str(&screen::correct(&[ran.doubts, drawn.problems].concat()));
         Ok(Output::new(text, place))
     }
 }
 
 const NO_PICTURE: &str = "There is no picture of it, only this:";
 
-/// Adds a picture of what people would see to the result of the running call. False if there is nothing designed in it, or
-/// nobody could draw it.
-pub async fn attach(work: &Work, look: &Look) -> bool {
-    if !look.parts.iter().any(is_designed) {
-        return false;
+/// What came of drawing something for the AI.
+#[derive(Default)]
+pub struct Drawn {
+    /// How many pictures there are with the result of the call.
+    pub pictures: usize,
+    /// What is wrong with the programs in it.
+    pub problems: Vec<String>,
+    /// How it went to run them.
+    notes: Vec<String>,
+}
+
+impl Drawn {
+    /// What is worth knowing about the programs in it, after the outline.
+    pub fn in_words(&self) -> String {
+        if self.notes.is_empty() { String::new() } else { format!("\n- {}\n", self.notes.join("\n- ")) }
     }
-    let parts = look.parts.clone();
+}
+
+/// Adds a picture of what people would see to the result of the running call. There is none if nothing in it is designed,
+/// or if nobody could draw it. What runs on the device is run, and `steps` are done in it.
+pub async fn attach(work: &Work, look: &Look, steps: &[Step]) -> Drawn {
+    let mut drawn = Drawn::default();
+    if !look.parts.iter().any(is_designed) {
+        return drawn;
+    }
+    let has_programs = !hub_screens::programs(look).is_empty();
+    let eyes = eyes(work, look).await;
+    let tried = work.account.hub.programs.try_out(look, steps, &eyes).await;
+    if has_programs && tried.is_none() {
+        drawn.notes.push("This computer has no browser to try it out with, so nobody knows whether it works".into());
+    }
+    let tried = tried.unwrap_or_default();
+    drawn.problems = tried.problems;
+    drawn.notes.extend(tried.notes);
+    let (parts, shots, story) = (look.parts.clone(), tried.shots, tried.story);
     let draw = move || {
         let words = |part: &Part| outline(&Look { parts: vec![part.clone()], ..Look::default() });
-        hub_snapshot::picture(&parts, &words)
+        let first = hub_snapshot::picture(&parts, &words, &shots);
+        let then = (!story.is_empty()).then(|| hub_snapshot::story(&story));
+        first.into_iter().chain(then.flatten()).collect::<Vec<_>>()
     };
-    let Some(png) = tokio::task::spawn_blocking(draw).await.ok().flatten() else {
+    let pictures = tokio::task::spawn_blocking(draw).await.unwrap_or_default();
+    if pictures.is_empty() {
         tracing::warn!("A design could not be drawn");
-        return false;
-    };
-    let picture = Picture { media_type: "image/png".into(), data: BASE64_STANDARD.encode(png), file: None };
-    work.show(|extras| extras.pictures.push(picture));
-    true
+    }
+    drawn.pictures = pictures.len();
+    let pictures = pictures.into_iter().map(|png| Picture {
+        media_type: "image/png".into(),
+        data: BASE64_STANDARD.encode(png),
+        file: None,
+    });
+    work.show(|extras| extras.pictures.extend(pictures));
+    drawn
+}
+
+/// Whose eyes the programs in it see the family's files with, while the AI tries them out. What it sees there it knows
+/// from then on.
+pub async fn eyes(work: &Work, look: &Look) -> Eyes {
+    let ids: Vec<_> = hub_screens::programs(look).into_iter().flat_map(|program| program.files).collect();
+    let files = &work.account.hub.files;
+    let Ok(viewer) = reading::viewer(work).await else { return programs::nobody() };
+    for id in ids {
+        if let Ok(file) = files.file(&viewer, id).await
+            && work.mark(file.space.into()).await.is_err()
+        {
+            return programs::nobody();
+        }
+    }
+    programs::eyes_of(files, viewer)
 }
 
 fn is_designed(part: &Part) -> bool {
     match part {
-        Part::Design(_) => true,
+        Part::Design(_) | Part::OnDevice(_) => true,
         Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => parts.iter().any(is_designed),
         _ => false,
     }
@@ -100,7 +169,7 @@ fn is_designed(part: &Part) -> bool {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SaveInput {
-    /// How programs call it: small letters with a hyphen between the words, such as "boarding-pass". An element with this
+    /// How programs call it: small letters with a hyphen between the words, such as "two-words". An element with this
     /// tag is changed.
     tag: String,
     /// Who should have it.
@@ -148,11 +217,11 @@ impl Job for SaveElement {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let details = [input.about.as_deref(), Some(&input.why), input.code.as_deref()];
-        let details = details.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+        let details = [input.about.as_deref(), Some(&input.why)].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+        let exactly = Exactly { details, code: input.code.clone().unwrap_or_else(|| new_parts(&input.edits)) };
         let spot = input.place.find(&work.account).await?;
         let name = input.name.as_ref().unwrap_or(&input.tag);
-        sharing(work, &[spot], |who| format!("Add the element “{name}” for {who}?"), details).await
+        sharing(work, &[spot], |who| format!("Add the element “{name}” for {who}?"), exactly).await
     }
 
     async fn look(work: &Work, input: &Self::Input) -> Result<Option<Look>, Failure> {
@@ -167,7 +236,7 @@ impl Job for SaveElement {
         let tag = input.tag.trim().trim_matches(['<', '>', '/', ' ']).to_owned();
         if !hub_screens::is_tag(&tag) {
             return Err(Failure(format!(
-                "“{tag}” cannot be a tag. Use small letters with a hyphen between the words, such as boarding-pass"
+                "“{tag}” cannot be a tag. Use small letters with a hyphen between the words, such as two-words"
             )));
         }
         let place = input.place.find(account).await?.made(account).await?;
@@ -191,7 +260,7 @@ impl Job for SaveElement {
             return Err(Failure(hub_screens::no_icon(&icon)));
         }
         if let Some(before) = before
-            && !work.may_replace()
+            && !work.may_replace(Area::Plans)
             && !work.has_made(before.id).await?
         {
             return Err(Failure(
@@ -202,11 +271,12 @@ impl Job for SaveElement {
         }
 
         let viewer = screen::viewer(account).await?;
+        let uses = Presses::trial_for(work, name.trim(), place);
         let look = async |code: &str| {
-            let reach = screen::reach(account, place, &home);
+            let reach = Reach { uses: Some(&uses), ..screen::reach(account, place, &home) };
             hub_screens::run(reach, code, &viewer, Map::new(), Task::Try(vec![])).await
         };
-        let reach = screen::reach(account, place, &home);
+        let reach = Reach { uses: Some(&uses), ..screen::reach(account, place, &home) };
         let attempts = input.trials.iter().map(Trial::attempt).collect();
         let mut ran = screen::tried(work, reach, &tag, &code, attempts).await?;
         if let Some(element) = &mut ran.brings.element {
@@ -225,21 +295,21 @@ impl Job for SaveElement {
         };
         let version = hub_screens::save(&home, &change).await?;
         screen::keep_draft(work, &tag, None);
-        work.can_go_back(Back::Screen { place, version }).await?;
+        work.can_go_back(Back::Screen { place, version }, vec![]).await?;
 
         let mut text = format!("Saved. Every program and answer can use it now: {}", call(&tag, &ran.brings.element));
         if let Some(look) = ran.looks.first() {
-            let has_picture = attach(work, look).await;
+            let mut drawn = attach(work, look, &[]).await;
             text.push_str("\n\nWith its example it shows ");
-            text.push_str(if has_picture { "what is on the picture below:\n" } else { "this:\n" });
+            text.push_str(if drawn.pictures > 0 { "what is on the picture below:\n" } else { "this:\n" });
             text.push_str(&outline(look));
+            text.push_str(&drawn.in_words());
+            ran.doubts.append(&mut drawn.problems);
         }
         for (trial, look) in input.trials.iter().zip(ran.looks.iter().skip(1)) {
             text.push_str(&format!("\nAfter trying {} (undone now):\n{}", trial.action, outline(look)));
         }
-        if !ran.doubts.is_empty() {
-            text.push_str(&format!("\nPlease correct:\n- {}", ran.doubts.join("\n- ")));
-        }
+        text.push_str(&screen::correct(&ran.doubts));
         if before.is_some() {
             for row in all.iter().filter(|row| hub_screens::uses(&row.code, &tag)) {
                 let problems = match look(&row.code).await {

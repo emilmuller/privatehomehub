@@ -404,9 +404,12 @@ fn body(model: &Model, request: &Request<'_>, features: Features) -> Value {
     let mut body = json!({
         "model": model.name,
         "max_tokens": request.longest(model),
-        "system": [system],
         "messages": messages(model, request.messages, &later),
     });
+    // Claude refuses to remember a text without words.
+    if !request.system.is_empty() {
+        body["system"] = json!([system]);
+    }
     if features.original && request.shared > 0 {
         // Tasks begin many conversations, and most of what is said before each of them is the same.
         let shared = messages(model, &request.messages[..request.shared], &later);
@@ -481,13 +484,8 @@ fn messages(model: &Model, messages: &[Message], later: &[&str]) -> Vec<Value> {
                                 Some(json!({ "type": "text", "text": text }))
                             }
                             Part::Call(call) => {
-                                // Claude insists on an object, other models may have written something else.
-                                let input = if call.input.is_object() {
-                                    call.input.clone()
-                                } else {
-                                    json!({ "input": call.input })
-                                };
-                                Some(json!({ "type": "tool_use", "id": call.id, "name": call.name, "input": input }))
+                                let (id, input) = (id_for_claude(&call.id), call.written_input());
+                                Some(json!({ "type": "tool_use", "id": id, "name": call.name, "input": input }))
                             }
                             _ => None,
                         })
@@ -516,8 +514,9 @@ fn messages(model: &Model, messages: &[Message], later: &[&str]) -> Vec<Value> {
                     std::iter::once(text).chain(pictures).collect()
                 };
                 let is_error = *is_error && content.is_string();
+                let id = id_for_claude(call_id);
                 let result =
-                    json!({ "type": "tool_result", "tool_use_id": call_id, "content": content, "is_error": is_error });
+                    json!({ "type": "tool_result", "tool_use_id": id, "content": content, "is_error": is_error });
                 add("user", vec![result]);
             }
         }
@@ -534,6 +533,11 @@ fn has_searched(content: &[Value]) -> bool {
 pub(crate) fn unfinished(content: &[Value]) -> impl Iterator<Item = &str> {
     let calls = content.iter().filter(|block| block["type"] == "server_tool_use");
     calls.filter_map(|block| block["id"].as_str()).filter(|id| !content.iter().any(|block| block["tool_use_id"] == *id))
+}
+
+/// The id of a call that another model may have made. Claude takes nothing but these signs.
+fn id_for_claude(id: &str) -> String {
+    id.replace(|sign: char| !(sign.is_ascii_alphanumeric() || sign == '_' || sign == '-'), "_")
 }
 
 /// Claude finishes a search of its own only if nothing but the results of our tools comes after it. If somebody said
@@ -608,8 +612,13 @@ mod tests {
     use crate::{Endpoint, ToolDefinition};
 
     fn model() -> Model {
-        let endpoint =
-            Endpoint { protocol: Protocol::Claude, base_url: None, api_key: Some("key".into()), plan: false };
+        let endpoint = Endpoint {
+            protocol: Protocol::Claude,
+            base_url: None,
+            api_key: Some("key".into()),
+            plan: false,
+            passes_on: false,
+        };
         Model {
             endpoint,
             name: "claude-opus-5-6".into(),
@@ -750,6 +759,7 @@ mod tests {
         assert_eq!(sent["tools"][0].get("cache_control"), None);
         assert_eq!(sent["tools"][1]["cache_control"]["type"], "ephemeral");
         assert_eq!(sent["system"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(body(&model, &Request { system: "", ..request }, features).get("system"), None);
         let said = &sent["messages"][0]["content"];
         assert_eq!(said[0]["cache_control"]["type"], "ephemeral");
         assert_eq!((said[1]["text"].as_str(), said[1].get("cache_control")), (Some("Hello"), None));

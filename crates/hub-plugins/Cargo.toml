@@ -15,13 +15,15 @@ hub-home.workspace = true
 hub-icons.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
+hub-migrations.workspace = true
 hub-notice.workspace = true
 hub-postgres.workspace = true
 hub-protocol.workspace = true
 hub-safe.workspace = true
 hub-web.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
-jiff-sqlx.workspace = true
+parking_lot.workspace = true
 reqwest = { workspace = true, features = ["rustls"] }
 rquickjs.workspace = true
 rustls.workspace = true

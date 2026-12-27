@@ -1,17 +1,18 @@
-//! Picks photos from the hub that go into something else, such as a post.
+//! Picks photos from the hub that go into something else, such as a post or a message.
 
 use std::{rc::Rc, time::Duration};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Focusable, Pixels, Role, SharedString, Subscription, Task,
+    Anchor, AnyElement, App, Context, ElementId, Entity, Focusable, Pixels, Role, SharedString, Subscription, Task,
     UniformListScrollHandle, Window, div, px, uniform_list, white,
 };
-use hub_app::{Account, Loaded, online, words};
+use hub_app::{Account, DraggedFiles, Loaded, online, words};
 use hub_client::protocol::WallPhoto;
 use hub_ui::{
-    ActiveStyle, Asked, Button, Field, Icon, StyledText, close_dialog, dialog_buttons, high, open_dialog, with_bar,
+    ActiveStyle, Asked, Button, Field, Icon, Menu, Picked, Reachable, StyledText, close_dialog, dialog_buttons,
+    empty_page, high, menu, open_dialog, with_bar,
 };
 
 use crate::{cover::photo, files::as_photo, pictures::Pictures};
@@ -37,6 +38,8 @@ struct Choose {
     pictures: Entity<Pictures>,
     scroll: UniformListScrollHandle,
     done: Done,
+    /// Whether the first click is all there is to choose.
+    only_one: bool,
     _typing: Subscription,
 }
 
@@ -49,8 +52,108 @@ pub fn choose_photos(
     window: &mut Window,
     cx: &mut App,
 ) {
+    ask(title, chosen, Rc::new(done), false, window, cx);
+}
+
+/// Where photos and files that go with something come from.
+#[derive(Clone, Copy, PartialEq)]
+pub enum AttachFrom {
+    Photos,
+    ThisComputer,
+}
+
+impl AttachFrom {
+    pub const ALL: [Self; 2] = [Self::Photos, Self::ThisComputer];
+
+    pub fn choice(self) -> Picked {
+        match self {
+            Self::Photos => Picked::from("From Photos").icon(Icon::Photos),
+            Self::ThisComputer => Picked::from("From this computer").icon(Icon::Folder),
+        }
+    }
+}
+
+/// A button for photos and files that go with something, wherever they are.
+pub fn attach_menu(
+    id: impl Into<ElementId>,
+    button: Button,
+    anchor: Anchor,
+    choose: impl Fn(AttachFrom, &mut Window, &mut App) + 'static,
+) -> Menu {
+    let choose = move |attach: Attach, window: &mut Window, cx: &mut App| match attach {
+        Attach::From(from) => choose(from, window, cx),
+        Attach::Other(_) => {}
+    };
+    attach_menu_with(id, button, anchor, Vec::new(), choose)
+}
+
+/// What somebody chose in an [`attach_menu_with`].
+#[derive(Clone, Copy, PartialEq)]
+pub enum Attach {
+    From(AttachFrom),
+    /// One of the `others`, by its place.
+    Other(usize),
+}
+
+/// The same with `others` below, for what else can go with it.
+pub fn attach_menu_with(
+    id: impl Into<ElementId>,
+    button: Button,
+    anchor: Anchor,
+    others: Vec<Picked>,
+    choose: impl Fn(Attach, &mut Window, &mut App) + 'static,
+) -> Menu {
+    let choose = Rc::new(choose);
+    let options = AttachFrom::ALL.map(AttachFrom::choice).into_iter().chain(others).collect();
+    menu(id, button, anchor, options, move |index, window, cx| {
+        let choose = choose.clone();
+        let chosen = match AttachFrom::ALL.get(index) {
+            Some(from) => Attach::From(*from),
+            None => Attach::Other(index - AttachFrom::ALL.len()),
+        };
+        // The menu gives the focus back to its button when it closes, and whoever writes wants to go on.
+        window.defer(cx, move |window, cx| choose(chosen, window, cx));
+    })
+}
+
+/// Asks for photos that the hub has, for something that takes them like those that somebody drags there.
+pub fn choose_to_attach(
+    take: impl Fn(&DraggedFiles, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let here = window.window_handle();
+    let done = move |photos: Vec<WallPhoto>, cx: &mut App| {
+        if !photos.is_empty() {
+            let ids: Vec<_> = photos.iter().map(|photo| photo.id).collect();
+            let files = DraggedFiles::new(ids, Icon::Photos, "Photos");
+            _ = here.update(cx, |_, window, cx| take(&files, window, cx));
+        }
+    };
+    choose_photos("Choose photos", Vec::new(), done, window, cx);
+}
+
+/// Asks for a single photo, which a click chooses. A video is none.
+pub fn choose_one_photo(
+    title: impl Into<SharedString>,
+    done: impl Fn(WallPhoto, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let done = move |chosen: Vec<WallPhoto>, cx: &mut App| chosen.into_iter().for_each(|photo| done(photo, cx));
+    ask(title, Vec::new(), Rc::new(done), true, window, cx);
+}
+
+fn ask(
+    title: impl Into<SharedString>,
+    chosen: Vec<WallPhoto>,
+    done: Done,
+    only_one: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let make = move |window: &mut Window, cx: &mut App| {
-        let choose = cx.new(|cx| Choose::new(chosen, Rc::new(done), window, cx));
+        let choose = cx.new(|cx| Choose::new(chosen, done, only_one, window, cx));
         let focus = choose.read(cx).search.focus_handle(cx);
         Asked::focused(choose, focus)
     };
@@ -58,12 +161,12 @@ pub fn choose_photos(
 }
 
 impl Choose {
-    fn new(chosen: Vec<WallPhoto>, done: Done, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(chosen: Vec<WallPhoto>, done: Done, only_one: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(
             cx,
             &["files"],
             |this: &mut Self| &mut this.newest,
-            async |session| Ok(session.photos_since(None, Some(NEWEST)).await?.photos),
+            move |session| async move { Ok(fitting(session.photos_since(None, Some(NEWEST)).await?.photos, only_one)) },
         );
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search, such as beach or snow"));
         let typing = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
@@ -73,7 +176,7 @@ impl Choose {
         });
         let pictures = Pictures::of(cx);
         let (newest, scroll) = (Loaded::Loading, UniformListScrollHandle::new());
-        Self { newest, found: None, search, searching: None, chosen, pictures, scroll, done, _typing: typing }
+        Self { newest, found: None, search, searching: None, chosen, pictures, scroll, done, only_one, _typing: typing }
     }
 
     /// Searches once somebody stops typing for a moment.
@@ -93,7 +196,8 @@ impl Choose {
             // Without an answer there is still what was there.
             let Ok(found) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
-                this.found = Some(Loaded::Ready(found.files.iter().filter_map(as_photo).collect()));
+                let found = found.files.iter().filter_map(as_photo).collect();
+                this.found = Some(Loaded::Ready(fitting(found, this.only_one)));
                 cx.notify();
             });
         }));
@@ -103,7 +207,11 @@ impl Choose {
         self.found.as_ref().unwrap_or(&self.newest)
     }
 
-    fn turn(&mut self, it: &WallPhoto, cx: &mut Context<Self>) {
+    fn turn(&mut self, it: &WallPhoto, window: &mut Window, cx: &mut Context<Self>) {
+        if self.only_one {
+            self.chosen = vec![it.clone()];
+            return self.done(window, cx);
+        }
         match self.chosen.iter().position(|chosen| chosen.id == it.id) {
             Some(at) => drop(self.chosen.remove(at)),
             None => self.chosen.push(it.clone()),
@@ -119,7 +227,7 @@ impl Choose {
         let inset = if place.is_some() { px(8.) } else { px(0.) };
         div()
             .id(it.id)
-            .role(Role::CheckBox)
+            .role(if self.only_one { Role::Button } else { Role::CheckBox })
             .aria_label(format!("Photo, {}", words::ago(it.taken_at)))
             .aria_selected(place.is_some())
             .relative()
@@ -128,8 +236,9 @@ impl Choose {
             .rounded(px(8.))
             .when(place.is_some(), |this| this.bg(c.selected_border))
             .hover(|this| this.opacity(0.9))
-            .on_click(cx.listener(move |this, _, _, cx| this.turn(&photo_of, cx)))
-            .child(div().absolute().inset(inset).child(photo(it, false, px(6.), 1., &self.pictures, window, cx)))
+            .reachable(cx)
+            .on_click(cx.listener(move |this, _, window, cx| this.turn(&photo_of, window, cx)))
+            .child(div().absolute().inset(inset).child(photo(it, false, px(6.), &self.pictures, window, cx)))
             .when(it.video, |this| {
                 let icon = Icon::Play.size(px(16.)).plain().text_color(white());
                 this.child(div().absolute().left(px(9.)).bottom(px(9.)).child(icon))
@@ -146,7 +255,7 @@ impl Choose {
                     .h(high(22.))
                     .px(px(5.))
                     .rounded_full()
-                    .bg(c.accent)
+                    .bg(c.accent_ground)
                     .border_2()
                     .border_color(white())
                     .text_caption(&style)
@@ -163,17 +272,25 @@ impl Choose {
     }
 }
 
+fn fitting(mut photos: Vec<WallPhoto>, only_photos: bool) -> Vec<WallPhoto> {
+    photos.retain(|it| !(only_photos && it.video));
+    photos
+}
+
 impl Render for Choose {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let count = self.photos().ready().map_or(0, Vec::len);
-        let nothing = |words: &'static str| {
-            let words = div().text_body(&style).text_color(style.colors.text_secondary).child(words);
+        let nothing = |icon: Icon, title: &'static str, words: &'static str| {
+            let words = empty_page(icon, title, words, cx).p(px(24.));
             div().size_full().flex().items_center().justify_center().child(words).into_any_element()
         };
         let grid = match self.photos() {
-            Loaded::Ready(photos) if photos.is_empty() && self.found.is_some() => nothing("No matching photos"),
-            Loaded::Ready(photos) if photos.is_empty() => nothing("No photos yet"),
+            Loaded::Ready(photos) if photos.is_empty() && self.found.is_some() => {
+                nothing(Icon::Search, "No results", "Try different words or a person's name.")
+            }
+            Loaded::Ready(photos) if photos.is_empty() => {
+                nothing(Icon::Photos, "No photos yet", "Photos that you add on the Photos page are shown here.")
+            }
             Loaded::Ready(_) => {
                 let rows = cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
                     let photos = this.photos().ready().cloned().unwrap_or_default();
@@ -197,12 +314,16 @@ impl Render for Choose {
         let done =
             Button::new("done", words).primary().on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let buttons = match self.only_one {
+            true => div().flex().justify_end().child(cancel).into_any_element(),
+            false => dialog_buttons(done, cancel, None, cx).into_any_element(),
+        };
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .child(Field::new(&self.search, "Search your photos").bare().icon(Icon::Search))
             .child(div().h(HIGH).w_full().child(grid))
-            .child(dialog_buttons(done, cancel, None, cx))
+            .child(buttons)
     }
 }

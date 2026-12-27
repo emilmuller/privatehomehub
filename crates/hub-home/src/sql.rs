@@ -8,7 +8,8 @@ use std::time::Duration;
 use futures::TryStreamExt;
 use serde_json::Value;
 use sqlx::{
-    AssertSqlSafe, Column, Either, Executor, PgConnection, Row, SqlSafeStr, TypeInfo, ValueRef, postgres::PgRow,
+    AssertSqlSafe, Column, Either, Executor, PgConnection, Row, SqlSafeStr, Statement, TypeInfo, ValueRef,
+    postgres::{PgColumn, PgRow},
 };
 
 use crate::{Home, HomeConnection, HomeError};
@@ -39,8 +40,45 @@ pub async fn execute(connection: &mut PgConnection, statement: &str, most: usize
     Ok(done)
 }
 
-/// The same JSON that a query gives.
-fn typed(kind: &str, text: &str) -> Value {
+/// The rows of a query for whoever reads them, with the columns in their order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Table {
+    pub columns: Vec<TableColumn>,
+    /// Every value the way PostgreSQL writes it.
+    pub rows: Vec<Vec<Option<String>>>,
+    /// Rows that were left out because there were too many.
+    pub more: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableColumn {
+    pub name: String,
+    /// Such as `DATE` or `INT4[]`, see [`typed`].
+    pub kind: String,
+}
+
+/// Runs a single query and returns at most `most` rows. The columns are there without any rows, too.
+pub async fn table(connection: &mut PgConnection, statement: &str, most: usize) -> Result<Table, Trouble> {
+    let prepared = connection.prepare(AssertSqlSafe(statement.to_owned()).into_sql_str()).await?;
+    let column = |column: &PgColumn| TableColumn { name: column.name().into(), kind: column.type_info().name().into() };
+    let mut table = Table { columns: prepared.columns().iter().map(column).collect(), ..Table::default() };
+    let mut rows = sqlx::raw_sql(AssertSqlSafe(statement.to_owned())).fetch(connection);
+    while let Some(row) = rows.try_next().await? {
+        if table.rows.len() == most {
+            table.more += 1;
+            continue;
+        }
+        let cells = (0..row.len()).map(|at| {
+            let value = row.try_get_raw(at)?;
+            if value.is_null() { Ok(None) } else { value.as_str().map(|text| Some(text.to_owned())) }
+        });
+        table.rows.push(cells.collect::<Result<_, sqlx::error::BoxDynError>>().map_err(sqlx::Error::Decode)?);
+    }
+    Ok(table)
+}
+
+/// What a value is that PostgreSQL has written as text, as JSON.
+pub fn typed(kind: &str, text: &str) -> Value {
     match kind {
         "BOOL" => Value::Bool(text == "t"),
         "INT2" | "INT4" | "INT8" | "FLOAT4" | "FLOAT8" | "NUMERIC" | "JSON" | "JSONB" => {

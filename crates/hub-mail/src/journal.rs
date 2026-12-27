@@ -1,12 +1,13 @@
 //! What the hub does with mail when nobody is looking: it gets what is new, sends what somebody scheduled, answers for
 //! whoever is away. Each of these is on the page Activity, with the reason, whom the hub spoke to, and what went wrong.
 //!
-//! Only the person whose mail it is sees any of it. What happened to one conversation is in its [`history`](crate::history).
+//! Only the person whose mail it is sees any of it. What was done to conversations is in [`activity`](crate::activity).
+
+use std::collections::BTreeMap;
 
 use hub_accounts::Account;
 use hub_home::Entry;
 use hub_internet::reqwest::Url;
-use hub_protocol::mail::Rule;
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -16,7 +17,7 @@ use crate::{
 };
 
 /// What everything about one mailbox is under. It is forgotten together with it.
-fn key_of(mailbox: Uuid) -> String {
+pub(crate) fn key_of(mailbox: Uuid) -> String {
     format!("mail:{mailbox}")
 }
 
@@ -166,14 +167,17 @@ impl Mail {
         self.put_down(account.user, entry.because("Automatic replies are on"));
     }
 
-    /// Which rule did what to a conversation is in its history.
-    pub(crate) fn has_applied(&self, user: Uuid, rule: &Rule) {
-        let why = match rule.by_ai {
-            true => "The assistant created rules for new email",
-            false => "You created rules for new email",
-        };
-        let entry = Entry::hub("mail-rules", "Applied rules to new email").because(why);
-        self.put_down(user, entry.counting(1, "time", "times"));
+    /// The websites that the hub asked for a logo, and whether each had one.
+    pub(crate) fn has_looked_for_logos(&self, user: Uuid, asked: &BTreeMap<String, bool>) {
+        if asked.is_empty() {
+            return;
+        }
+        let found = asked.values().filter(|found| **found).count() as u64;
+        let entry = Entry::hub("mail-logos", "Looked for logos of companies that email you")
+            .because("They make it easier to see who an email is from")
+            .counting(found, "logo", "logos");
+        let sent = |entry: Entry, site: &String| entry.sent(site, "Requests for the logo on its website");
+        self.put_down(user, asked.keys().fold(entry, sent));
     }
 
     /// `from` are the addresses of the pictures.

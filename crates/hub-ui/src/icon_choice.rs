@@ -2,14 +2,16 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::{Selectable, popover::Popover};
+use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Entity, EventEmitter, Focusable, Role, SharedString, Window, div, px,
 };
 use hub_emoji::Emoji;
 
-use crate::{ActiveStyle, EmojiPicker, Icon, PickedEmoji, PickedNone, Picture, StyledText, emoji::languages};
+use crate::{
+    ActiveStyle, EmojiPicker, Icon, PickedEmoji, PickedNone, Picture, StyledText, emoji::languages, flyout::flyout,
+};
 
 /// A button with the icon that something has. A click opens all there are, with those first that fit its name. Belongs
 /// in front of the [`Field`](crate::Field) with the name.
@@ -172,17 +174,12 @@ impl Render for IconChoice {
             false => this.close(cx),
         });
         let picker = self.picker.clone();
-        let radius = px(8.);
+        let content = move |_: &mut Window, _: &mut App| div().text_body(&style).child(picker.clone());
         div().child(
-            Popover::new("icon-choice")
-                .trigger(trigger)
-                .anchor(Anchor::TopLeft)
-                .rounded(radius)
-                .p(px(14.))
+            flyout("icon-choice", trigger, Anchor::TopCenter, content)
                 .open(self.is_open)
                 .track_focus(&self.picker.focus_handle(cx))
-                .on_open_change(move |open, window, cx| change(open, window, cx))
-                .content(move |_, _, _| div().text_body(&style).child(picker.clone())),
+                .on_open_change(change),
         )
     }
 }

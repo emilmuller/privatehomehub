@@ -3,10 +3,10 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::Path,
-    sync::Mutex,
 };
 
 use candle_core::{Device, Tensor};
+use parking_lot::Mutex;
 
 use crate::{Result, VisionError};
 
@@ -67,7 +67,7 @@ impl Weights {
 
     fn read(&self, start: u64, shape: &[usize]) -> Result<Tensor> {
         let mut bytes = vec![0; shape.iter().product::<usize>() * size_of::<f32>()];
-        let mut file = self.file.lock().unwrap_or_else(|e| e.into_inner());
+        let mut file = self.file.lock();
         file.seek(SeekFrom::Start(start))?;
         file.read_exact(&mut bytes)?;
         let numbers: Vec<f32> = bytes.as_chunks().0.iter().map(|number| f32::from_le_bytes(*number)).collect();

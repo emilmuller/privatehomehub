@@ -14,14 +14,14 @@ use hub_client::protocol::screens::Screen;
 use hub_ui::{Icon, Toolbar, screen};
 use uuid::Uuid;
 
-pub use hub_elements_ui::{SCREEN, Screens, Whereabouts, icon};
+pub use hub_elements_ui::{Brought, ProgramWidget, SCREEN, Screens, icon};
 pub use ours::section_thing;
 pub use page::ScreenPage;
 
 /// One of them, for a window or a tab. It may still be on its way, because the AI made it only just now.
 pub fn thing(id: Uuid, cx: &mut App) -> Thing {
     let known = Screens::all(cx).read(cx).get(id).cloned();
-    let (title, icon) = known.map_or(("Screen".into(), icon("")), |screen| name_of(&screen));
+    let (title, icon) = known.map_or(("Page".into(), icon("")), |screen| name_of(&screen));
     Thing::new(format!("{SCREEN}:{id}"), title, icon, (720., 680.), move |window, cx| {
         cx.new(|cx| Shown::new(id, window, cx))
     })

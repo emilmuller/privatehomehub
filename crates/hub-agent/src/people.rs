@@ -51,7 +51,7 @@ pub fn is_young(one: &PersonSummary, today: Date) -> bool {
 pub fn names(ids: &[Uuid], people: &[PersonSummary]) -> Option<String> {
     let names: Vec<_> =
         people.iter().filter(|one| ids.contains(&one.person.id)).map(|one| one.person.name.clone()).collect();
-    (!names.is_empty()).then(|| crate::groups::listed(&names))
+    (!names.is_empty()).then(|| hub_words::listed(&names))
 }
 
 pub fn age(born: Date, today: Date) -> Option<i16> {

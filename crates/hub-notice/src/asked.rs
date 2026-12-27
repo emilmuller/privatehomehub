@@ -50,13 +50,7 @@ impl Asked {
 
     /// Such as `16:30`, or `4:30 pm`.
     pub fn clock(&self, moment: Timestamp) -> String {
-        let time = self.zone.to_datetime(moment).time();
-        let format = match (self.clock_24, time.minute()) {
-            (true, _) => "%H:%M",
-            (false, 0) => "%-I %P",
-            (false, _) => "%-I:%M %P",
-        };
-        strtime::format(format, time).unwrap_or_default()
+        hub_words::clock(self.zone.to_datetime(moment).time(), self.clock_24)
     }
 
     /// Such as `today`, `tomorrow`, `on Wednesday` or `on 4 January`.

@@ -5,7 +5,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 
@@ -17,15 +17,13 @@ use hub_protocol::{
         record::{Act, Did, Kept, Record, WebPage},
     },
 };
+use hub_words::shortened;
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::{
-    account::{Account, lock},
-    hidden, journal,
-    tools::first_words,
-};
+use crate::{account::Account, hidden, journal};
 
 /// How often apps hear of what is new. Models write faster than people can read.
 const PACE: Duration = Duration::from_millis(120);
@@ -45,18 +43,18 @@ pub fn about<'a>(names: impl IntoIterator<Item = &'a str>) {
     const MOST: usize = 3;
     let names: Vec<_> = names.into_iter().filter(|name| !name.trim().is_empty()).collect();
     let Some(recorder) = current().filter(|_| !names.is_empty()) else { return };
-    let shown = names.iter().take(MOST).map(|name| first_words(name, 80)).collect::<Vec<_>>().join(", ");
+    let shown = names.iter().take(MOST).map(|name| shortened(name, 80)).collect::<Vec<_>>().join(", ");
     let more = names.len().saturating_sub(MOST);
     let about = if more > 0 { format!("{shown} and {more} more") } else { shown };
-    lock(&recorder.record).about = Some(about);
-    *lock(&recorder.has_news) = true;
+    recorder.record.lock().about = Some(about);
+    *recorder.has_news.lock() = true;
 }
 
 /// Says what the call that this runs in turns out to do, when its input alone does not tell, such as “Reading an email”.
 pub fn doing(what: &str) {
     let Some(recorder) = current() else { return };
-    lock(&recorder.record).title = Some(what.to_owned());
-    *lock(&recorder.has_news) = true;
+    recorder.record.lock().title = Some(what.to_owned());
+    *recorder.has_news.lock() = true;
 }
 
 /// What the calls that run right now have done so far, by the id of the call in the books.
@@ -66,7 +64,7 @@ pub struct Running(Mutex<HashMap<Uuid, Weak<Recorder>>>);
 impl Running {
     /// As people may see it.
     pub fn record(&self, call: Uuid) -> Record {
-        let recorder = lock(&self.0).get(&call).and_then(Weak::upgrade);
+        let recorder = self.0.lock().get(&call).and_then(Weak::upgrade);
         recorder.map(|recorder| hidden::record(&recorder.so_far())).unwrap_or_default()
     }
 }
@@ -94,7 +92,7 @@ impl Recorder {
             call,
             account,
         });
-        let mut running = lock(&recorder.account.running.0);
+        let mut running = recorder.account.running.0.lock();
         running.retain(|_, recorder| recorder.strong_count() > 0);
         running.insert(recorder.call.id, Arc::downgrade(&recorder));
         drop(running);
@@ -116,14 +114,14 @@ impl Recorder {
     }
 
     fn tell(&self) {
-        if std::mem::take(&mut *lock(&self.has_news)) {
+        if std::mem::take(&mut *self.has_news.lock()) {
             let record = hidden::record(&self.so_far());
             self.account.emit(AiEvent::Call { call: Call { record, ..self.call.clone() } });
         }
     }
 
     fn so_far(&self) -> Record {
-        lock(&self.record).clone()
+        self.record.lock().clone()
     }
 
     /// What there is to keep of it. Whatever still went on has ended with the call.
@@ -143,27 +141,27 @@ impl Recorder {
 
     /// Something begins.
     pub fn begin(&self, did: Did) -> Place {
-        let mut record = lock(&self.record);
+        let mut record = self.record.lock();
         record.acts.push(Act { did, at: self.now(), took: None, problem: None });
-        *lock(&self.has_news) = true;
+        *self.has_news.lock() = true;
         Place(record.acts.len() - 1)
     }
 
     /// More is known about it.
     pub fn change(&self, place: Place, change: impl FnOnce(&mut Did)) {
-        if let Some(act) = lock(&self.record).acts.get_mut(place.0) {
+        if let Some(act) = self.record.lock().acts.get_mut(place.0) {
             change(&mut act.did);
-            *lock(&self.has_news) = true;
+            *self.has_news.lock() = true;
         }
     }
 
     /// It is over, with a problem if it didn't work.
     pub fn end(&self, place: Place, problem: Option<String>) {
         let now = self.now();
-        if let Some(act) = lock(&self.record).acts.get_mut(place.0) {
+        if let Some(act) = self.record.lock().acts.get_mut(place.0) {
             act.took.get_or_insert(now.saturating_sub(act.at));
             act.problem = problem.or(act.problem.take());
-            *lock(&self.has_news) = true;
+            *self.has_news.lock() = true;
         }
     }
 
@@ -180,7 +178,7 @@ impl Recorder {
 
     /// Adds the words that an answer is based on to the pages that they are from.
     pub fn cite(&self, cites: Vec<hub_ai::Cite>) {
-        let mut record = lock(&self.record);
+        let mut record = self.record.lock();
         for cite in cites {
             let mut pages = record.acts.iter_mut().rev().filter_map(|act| match &mut act.did {
                 Did::Searched { pages, .. } => pages.iter_mut().find(|page| page.address == cite.page.address),
@@ -196,7 +194,7 @@ impl Recorder {
                 }
             }
         }
-        *lock(&self.has_news) = true;
+        *self.has_news.lock() = true;
     }
 }
 

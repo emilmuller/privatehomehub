@@ -5,11 +5,12 @@ use std::{
     rc::Rc,
 };
 
-use gpui_kit::{AnyView, App, BorrowAppContext, Context, Global, Hsla, SharedString, Task, Window};
-use hub_ui::Icon;
+use gpui_kit::{AnyElement, AnyView, App, BorrowAppContext, Context, Global, IntoElement, SharedString, Task, Window};
+use hub_client::protocol::Audience;
+use hub_ui::{Button, Icon, with_title_sign};
 use uuid::Uuid;
 
-use crate::{Account, Go, Handles, Reference, Taker, Thing};
+use crate::{AccessChip, Account, Fact, Go, Handles, Reference, Taker, Thing};
 
 /// Makes something to look at. It is made anew at every visit. [`Account::session`] gives it the session.
 type Open = fn(&mut Window, &mut App) -> AnyView;
@@ -22,11 +23,19 @@ pub type Find = fn(&str, &mut App) -> Task<Vec<Hit>>;
 pub struct Create {
     pub name: &'static str,
     pub make: fn(&mut Window, &mut App),
+    /// See [`Section::also`].
+    pub also: &'static str,
 }
 
 impl Create {
     pub const fn of(name: &'static str, make: fn(&mut Window, &mut App)) -> Self {
-        Self { name, make }
+        Self { name, make, also: "" }
+    }
+
+    /// What else people type who look for it, see [`Section::also`].
+    pub const fn also(mut self, also: &'static str) -> Self {
+        self.also = also;
+        self
     }
 }
 
@@ -34,12 +43,17 @@ impl Create {
 #[derive(Clone)]
 pub struct Hit {
     pub icon: Icon,
-    pub color: Option<Hsla>,
+    /// Whether the icon has the accent color, because this one matters more than the others.
+    pub is_accent: bool,
     pub title: SharedString,
     pub note: SharedString,
+    /// Who can see it, if it is something that the hub keeps for somebody.
+    pub seen_by: Option<Audience>,
     /// The words around what was found, and where the words are that somebody typed.
     pub text: SharedString,
     pub marks: Vec<Range<usize>>,
+    /// How good it is, on the scale of what the hub finds. It stands among that then, and not in a group of its own.
+    pub good: Option<f32>,
     /// The photo to show in place of the icon.
     pub picture: Option<Uuid>,
     /// Whether it leads to a page or an app, whose icon has its own colors.
@@ -48,6 +62,8 @@ pub struct Hit {
     pub open: Go,
     /// Whether it does something with that window. Otherwise it is the same from anywhere, also if there is none.
     pub needs_window: bool,
+    /// What else people type who look for it, see [`Section::also`].
+    pub also: SharedString,
 }
 
 impl Hit {
@@ -59,15 +75,18 @@ impl Hit {
     ) -> Self {
         Self {
             icon,
-            color: None,
+            is_accent: false,
             title: title.into(),
             note: note.into(),
+            seen_by: None,
             text: "".into(),
             marks: Vec::new(),
+            good: None,
             picture: None,
             is_place: false,
             open: Rc::new(open),
             needs_window: true,
+            also: "".into(),
         }
     }
 
@@ -83,6 +102,17 @@ impl Hit {
 
     pub fn place(mut self) -> Self {
         self.is_place = true;
+        self
+    }
+
+    pub fn also(mut self, also: impl Into<SharedString>) -> Self {
+        self.also = also.into();
+        self
+    }
+
+    /// See [`Self::good`].
+    pub fn good(mut self, good: f32) -> Self {
+        self.good = Some(good);
         self
     }
 }
@@ -101,6 +131,8 @@ pub struct Section {
     pub name: &'static str,
     /// What it is for, in a few words, see [`Self::about`].
     pub about: &'static str,
+    /// See [`Self::also`].
+    pub also: &'static str,
     pub icon: Icon,
     /// The page. It may use everything between the navigation and the edge of the window.
     pub open: Open,
@@ -123,6 +155,22 @@ pub struct Section {
     pub more: &'static [Create],
     pub within: Option<Within>,
     pub parts: &'static [Part],
+    /// See [`Self::seen`].
+    pub seen: Option<Seen>,
+}
+
+/// Who can see what is on a page. Every section says so, and nobody should have to guess.
+#[derive(Clone, Copy)]
+pub enum Seen {
+    /// Everything there is for the same people, such as somebody's mail. A sign beside the title says who that is, and the
+    /// card behind it has these facts as well, such as who can change something.
+    By(Audience, &'static [(Icon, &'static str)]),
+    /// The same where it depends on who looks, such as on a page that others can see for a child.
+    Sign(fn(&App) -> AccessChip),
+    /// It differs from one thing there to the next, so each of them says it itself, or the heading above them.
+    Each,
+    /// Nobody keeps anything there that others could see. It is about the app or this computer, and the page says so.
+    App,
 }
 
 /// What people look for by its own name although it is a part of a page, such as a view of the calendar or a setting. The
@@ -135,12 +183,15 @@ pub struct Part {
     pub enter: Option<fn(&mut Window, &mut App)>,
     /// What stands above it there. See [`hub_ui::place`].
     pub title: &'static str,
+    /// See [`Section::also`].
+    pub also: &'static str,
+    pub administrators_only: bool,
 }
 
 impl Part {
     /// One that is in view as soon as the page is.
     pub const fn of(name: &'static str, icon: Icon) -> Self {
-        Self { name, icon, enter: None, title: name }
+        Self { name, icon, enter: None, title: name, also: "", administrators_only: false }
     }
 
     /// Where the page calls it something else than what most people look for.
@@ -149,8 +200,20 @@ impl Part {
         self
     }
 
+    /// What else people type who look for it, see [`Section::also`].
+    pub const fn also(mut self, also: &'static str) -> Self {
+        self.also = also;
+        self
+    }
+
     pub const fn entered(mut self, enter: fn(&mut Window, &mut App)) -> Self {
         self.enter = Some(enter);
+        self
+    }
+
+    /// Only for whoever takes care of the hub, on a page that everybody has.
+    pub const fn for_administrators(mut self) -> Self {
+        self.administrators_only = true;
         self
     }
 }
@@ -170,6 +233,7 @@ impl Section {
             id,
             name,
             about: "",
+            also: "",
             icon,
             open,
             administrators_only: false,
@@ -188,13 +252,43 @@ impl Section {
             more: &[],
             within: None,
             parts: &[],
+            seen: None,
         }
+    }
+
+    /// Who can see what is on it. See [`Self::signed`].
+    pub const fn seen(mut self, seen: Seen) -> Self {
+        self.seen = Some(seen);
+        self
+    }
+
+    /// Its page, with a sign beside each of its titles that says who can see what is there, if that is the same people for
+    /// all of it.
+    pub fn signed(&self, page: impl IntoElement) -> AnyElement {
+        let id = self.id;
+        let draw: Rc<dyn Fn(&App) -> AccessChip> = match self.seen {
+            Some(Seen::By(audience, facts)) => Rc::new(move |cx| {
+                let facts = facts.iter().map(|(icon, words)| Fact::new(*icon, *words));
+                AccessChip::for_all_of(id, audience, facts.chain([Fact::in_the_database()]), cx)
+            }),
+            Some(Seen::Sign(sign)) => Rc::new(sign),
+            _ => return page.into_any_element(),
+        };
+        with_title_sign(id, move |_, cx| draw(cx).into_any_element(), page).into_any_element()
     }
 
     /// Says what it is for in a few words, for whoever sees it for the first time. It stands under the name in the list of
     /// everything, which everybody has from the first day, so that nothing comes as a surprise.
     pub const fn about(mut self, about: &'static str) -> Self {
         self.about = about;
+        self
+    }
+
+    /// What else people type who look for it, separated by commas: `font size, bigger text`. Most of them do not know what
+    /// the app calls a thing, and not finding it looks as if it was not there. The words are in English and Norwegian, and
+    /// nobody sees them. See [`hub_views::called`] for what fits.
+    pub const fn also(mut self, also: &'static str) -> Self {
+        self.also = also;
         self
     }
 
@@ -285,9 +379,9 @@ impl Section {
         self
     }
 
-    /// Makes something new in it, such as an event. `name` says what, and Ctrl+N does it.
-    pub const fn creates(mut self, name: &'static str, make: fn(&mut Window, &mut App)) -> Self {
-        self.create = Some(Create { name, make });
+    /// Makes something new in it, such as an event. Its name says what, and Ctrl+N does it.
+    pub const fn creates(mut self, create: Create) -> Self {
+        self.create = Some(create);
         self
     }
 
@@ -312,6 +406,11 @@ impl Section {
     pub fn is_for_me(&self, cx: &App) -> bool {
         self.possible && (!self.administrators_only || cx.global::<Account>().me.role.is_in_charge())
     }
+
+    /// The [`parts`](Self::parts) that somebody can go to, who takes care of the hub or not.
+    pub fn parts_for(&self, is_in_charge: bool) -> impl Iterator<Item = &'static Part> + use<> {
+        self.parts.iter().filter(move |part| is_in_charge || !part.administrators_only)
+    }
 }
 
 /// Where somebody can ask to go.
@@ -335,21 +434,30 @@ pub struct Destination(pub Option<(Goal, Option<Then>)>);
 
 impl Global for Destination {}
 
+/// Whose things the assistant does something with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Whose {
+    Mine,
+    /// What everyone at home shares.
+    Household,
+}
+
 /// See [`offer_access`].
 #[derive(Default)]
-struct AccessRows(BTreeMap<&'static str, fn(&mut App) -> AnyView>);
+struct AccessRows(BTreeMap<(Whose, &'static str), fn(&mut App) -> AnyView>);
 
 impl Global for AccessRows {}
 
-/// Adds something to the page where people say how much the assistant does: what it may do in this section, as a
-/// [`row`](hub_ui::row). Call it when the section [starts](Section::starts).
-pub fn offer_access(section: &'static str, make: fn(&mut App) -> AnyView, cx: &mut App) {
-    cx.default_global::<AccessRows>().0.insert(section, make);
+/// Adds something to the page where people say how much the assistant does: how much it does in this section, as
+/// a [`row_within`](hub_ui::row_within). Call it when the section [starts](Section::starts).
+pub fn offer_access(section: &'static str, whose: Whose, make: fn(&mut App) -> AnyView, cx: &mut App) {
+    cx.default_global::<AccessRows>().0.insert((whose, section), make);
 }
 
 /// What the sections have offered.
-pub fn access_rows(cx: &mut App) -> Vec<AnyView> {
-    let all: Vec<_> = cx.default_global::<AccessRows>().0.values().copied().collect();
+pub fn access_rows(whose: Whose, cx: &mut App) -> Vec<AnyView> {
+    let all = cx.default_global::<AccessRows>().0.iter();
+    let all: Vec<_> = all.filter(|((one, _), _)| *one == whose).map(|(_, make)| *make).collect();
     all.into_iter().map(|make| make(cx)).collect()
 }
 
@@ -445,8 +553,27 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
 /// there.
 pub const BRING: &str = "bring";
 
+/// The [`Section::id`] of the page with everything that the hub is connected with, see
+/// [`Connected`](crate::Connected).
+pub const CONNECTIONS: &str = "connections";
+
 /// The [`Section::id`] of the page where people decide what the assistant may do, see [`offer_access`].
 pub const ASSISTANT_MAY: &str = "assistant-mind";
+
+/// The [`Section::id`] of the page with all AI models, and its [`Part`]s that say which model does what, for everyone at
+/// home and for whoever looks.
+pub const AI_MODELS: &str = "ai-models";
+pub const MODELS_BY_TASK: &str = "Models by task";
+pub const OWN_MODELS_BY_TASK: &str = "Your models by task";
+
+/// The [`Section::id`] of the page with everybody, and its [`Part`] that asks whom somebody wants to add.
+pub const PEOPLE: &str = "people";
+pub const INVITE: &str = "Invite";
+
+/// Asks whom to invite. It is the same question wherever somebody begins: someone at home, another home or a guest.
+pub fn invite(cx: &mut App) {
+    go_to_part(PEOPLE, INVITE, cx);
+}
 
 /// Opens another section, from anywhere in the app.
 pub fn go_to(section: &'static str, cx: &mut App) {
@@ -456,6 +583,12 @@ pub fn go_to(section: &'static str, cx: &mut App) {
 /// The same, and then does something in the window that shows it. [`keep_in`](crate::keep_in) finds the page there.
 pub fn go_to_and(section: &'static str, then: impl FnOnce(&mut Window, &mut App) + 'static, cx: &mut App) {
     go(Goal::Section(section), Some(Box::new(then)), cx);
+}
+
+/// The button in an app that opens its page under Settings.
+pub fn app_settings(page: Section) -> Button {
+    Button::icon_only("app-settings", Icon::Settings, format!("{} settings", page.name))
+        .on_click(move |_, _, cx| go_to(page.id, cx))
 }
 
 /// Opens one of the [`parts`](Section::parts) of a section.
@@ -471,4 +604,9 @@ pub fn go_to_screen(screen: Uuid, cx: &mut App) {
 /// Opens a screen that the AI made and that people know by this name.
 pub fn go_to_screen_called(name: SharedString, cx: &mut App) {
     go(Goal::ScreenCalled(name), None, cx);
+}
+
+/// The same, and does something there as soon as it is open.
+pub fn go_to_screen_called_and(name: SharedString, then: impl FnOnce(&mut Window, &mut App) + 'static, cx: &mut App) {
+    go(Goal::ScreenCalled(name), Some(Box::new(then)), cx);
 }

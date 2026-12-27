@@ -9,7 +9,7 @@ use gpui_kit::{
     div, px,
 };
 use hub_app::{
-    Account, Loaded, failure, online,
+    Account, Loaded, failure, online, passkeys,
     words::{ago, explain},
 };
 use hub_client::{
@@ -19,14 +19,11 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Field, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog, dialog_buttons,
-    heading, in_order, open_dialog, row, smooth,
+    heading, in_order, open_dialog, row, row_icon, smooth,
 };
 use uuid::Uuid;
 
-use crate::{
-    passkeys,
-    remember::{self, WayIn},
-};
+use crate::remember::{self, WayIn};
 
 pub(super) struct Passkeys {
     passkeys: Loaded<Vec<Passkey>>,
@@ -81,7 +78,7 @@ impl Passkeys {
             let (passkey, keeper) = (passkey.clone(), keeper.clone());
             let _ = this.update(cx, |this, cx| this.remove_now(passkey, keeper, cx));
         };
-        Sure::ask(title, words, "Remove", "Cancel", act, window, cx);
+        Sure::lose(title, words, "Remove", act, window, cx);
     }
 
     fn remove_now(&mut self, passkey: Passkey, keeper: Option<Arc<dyn Authenticator>>, cx: &mut Context<Self>) {
@@ -134,7 +131,7 @@ impl Passkeys {
                 .on_click(cx.listener(move |this, _, window, cx| this.remove(remove.clone(), window, cx)))
                 .into_any_element(),
         ];
-        let front = Icon::Key.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let front = row_icon(Icon::Key, cx);
         row(front, passkey.name.clone(), words, actions, first, cx)
     }
 }
@@ -175,6 +172,7 @@ impl Render for Passkeys {
             .flex()
             .flex_col()
             .gap(px(10.))
+            .pt(px(12.))
             .child(div().flex().items_end().gap(px(16.)).child(heading).children(create))
             .child(
                 smooth("trouble")

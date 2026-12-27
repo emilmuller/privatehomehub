@@ -3,14 +3,13 @@
 use gpui_kit::component::date_picker::DatePickerState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, PlacePicked, PlaceSearch, can_undo, failure, online, words};
+use hub_app::{Account, AskHub, PlacePicked, PlaceSearch, can_undo, failure, words};
 use hub_client::{
     Session,
     protocol::{Location, PhotoFacts, WallPhoto},
 };
 use hub_ui::{
-    ActiveStyle, Button, DateField, Kind, Notice, StyledText, Tone, close_dialog, date_state, dialog_buttons,
-    open_dialog, smooth,
+    Button, DateField, FormGroup, Kind, Notice, Tone, close_dialog, date_state, dialog_buttons, open_dialog, smooth,
 };
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use uuid::Uuid;
@@ -76,20 +75,16 @@ impl WhenAndWhere {
         }
         self.saving = true;
         let session = Account::session(cx);
-        let call = online(cx, async move { session.set_facts(&facts).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
-                this.saving = false;
-                match answer {
-                    Ok(before) => {
-                        can_undo(async move |session: Session| session.set_facts(&before).await.map(drop), cx);
-                        close_dialog(window, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask_in(window, async move { session.set_facts(&facts).await }, |this, answer, window, cx| {
+            this.saving = false;
+            match answer {
+                Ok(before) => {
+                    can_undo(async move |session: Session| session.set_facts(&before).await.map(drop), cx);
+                    close_dialog(window, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -98,7 +93,6 @@ impl WhenAndWhere {
 
 impl Render for WhenAndWhere {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let others = self.photos.len() - 1;
         let label = if others > 0 { "First photo taken" } else { "Date taken" };
         let words = match others {
@@ -106,9 +100,11 @@ impl Render for WhenAndWhere {
             1 => Some("The other photo is shifted by the same amount.".to_owned()),
             _ => Some(format!("The other {} photos are shifted by the same amount.", words::count(others as u64))),
         };
-        let when = div().flex().flex_col().gap(px(6.)).child(DateField::new(&self.when, label)).children(
-            words.map(|words| div().text_caption(&style).text_color(style.colors.text_secondary).child(words)),
-        );
+        let when = FormGroup::new().child(DateField::new(&self.when, label));
+        let when = match words {
+            Some(words) => when.note(words),
+            None => when,
+        };
         div()
             .flex()
             .flex_col()

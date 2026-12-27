@@ -1,4 +1,4 @@
-//! The shortcut that opens [quick add](crate::quick_add) from every program, for as long as the app runs. Everyone who
+//! The shortcut that opens [the search](crate::search) from every program, for as long as the app runs. Everyone who
 //! uses this computer has the same one.
 
 use std::{fs, io, path::PathBuf};
@@ -76,7 +76,7 @@ pub fn init(cx: &mut App) {
     }));
     cx.spawn(async move |cx| {
         while said.recv().await.is_some() {
-            cx.update(|cx| desk::does(Ask::QuickAdd, cx));
+            cx.update(|cx| desk::does(Ask::Search, cx));
         }
     })
     .detach();
@@ -96,7 +96,7 @@ impl Anywhere {
             match system.register(self.keys) {
                 Ok(()) => self.is_held = true,
                 Err(error) => {
-                    tracing::warn!(%error, keys = %self.keys, "the shortcut for quick add does not work");
+                    tracing::warn!(%error, keys = %self.keys, "the shortcut for the search does not work");
                     let is_taken = matches!(error, Error::AlreadyRegistered(_));
                     self.trouble = Some(if is_taken { Trouble::Taken } else { Trouble::Failed });
                 }
@@ -215,7 +215,7 @@ fn save(anywhere: &Anywhere) {
         fs::write(file, serde_json::to_vec_pretty(&kept)?)
     };
     if let Err(error) = write() {
-        tracing::warn!(%error, "the shortcut for quick add could not be saved");
+        tracing::warn!(%error, "the shortcut for the search could not be saved");
     }
 }
 
@@ -225,7 +225,7 @@ fn load() -> Kept {
 }
 
 fn file() -> Option<PathBuf> {
-    Some(hub_app::folder()?.join("quick-add.json"))
+    Some(hub_app::folder()?.join("search-shortcut.json"))
 }
 
 #[cfg(test)]

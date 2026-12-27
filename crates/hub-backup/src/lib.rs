@@ -23,7 +23,7 @@ mod words;
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc,
         atomic::{
             AtomicBool,
             Ordering::{Relaxed, SeqCst},
@@ -38,7 +38,10 @@ use hub_files::Files;
 use hub_home::Journal;
 use hub_live::{Live, To};
 use hub_postgres::Snapshots;
-use hub_protocol::{Backup, BackupOverview, Era, FoundBackup, NewBackup, Offer, PlaceConfig, Returning, clean_name};
+use hub_protocol::{
+    Backup, BackupOverview, Era, FilesHome, FoundBackup, NewBackup, Offer, PlaceConfig, Returning, clean_name,
+};
+use parking_lot::{Mutex, MutexGuard};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -127,11 +130,11 @@ impl Backups {
     }
 
     fn settings(&self) -> MutexGuard<'_, Settings> {
-        self.0.settings.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.settings.lock()
     }
 
     fn returning(&self) -> MutexGuard<'_, Option<Returning>> {
-        self.0.returning.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.returning.lock()
     }
 
     /// Keeps all copies up to date, and everything where it should be, for as long as the hub runs.
@@ -166,6 +169,11 @@ impl Backups {
         away.retain(|target| target.ensure_connected().is_err());
         while Instant::now() < next {
             let is_asked = tokio::time::timeout(LOOK, self.0.wake.notified()).await.is_ok();
+            let mut missing: Vec<PlaceConfig> = away.iter().map(|target| target.place.clone()).collect();
+            missing.extend(self.missing_disks_with_files());
+            if !missing.is_empty() {
+                disks::take_back(missing).await;
+            }
             if is_asked || away.iter().any(|target| target.ensure_connected().is_ok()) {
                 return;
             }
@@ -204,6 +212,11 @@ impl Backups {
         Ok(all)
     }
 
+    /// Where files are now, and what the places are called that get a copy of everything.
+    pub fn places(&self) -> (FilesHome, Vec<String>) {
+        (self.files_home(), self.settings().targets.iter().map(|target| target.name.clone()).collect())
+    }
+
     pub async fn overview(&self) -> anyhow::Result<BackupOverview> {
         let inventory = self.inventory().await?;
         let home = self.files_home();
@@ -226,6 +239,7 @@ impl Backups {
         ensure!(!self.is_main(&target.place), "Your files are stored there. Choose a different place for the backup");
         if let PlaceConfig::Folder(folder) = &mut target.place {
             ensure!(folder.path.is_absolute(), "Enter the full path of the folder");
+            disks::take(&folder.path).await?;
             folder.path = disks::own_folder(&folder.path);
             ensure!(!folder.path.starts_with(&self.0.data), "The hub already uses this folder for its files");
             // A place that already holds this hub's backup keeps being the same place.

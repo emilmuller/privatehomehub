@@ -11,10 +11,11 @@ use std::{
 use hub_files::LentPhoto;
 use hub_homes::HomeNews;
 use hub_live::Changed;
-use hub_protocol::{LONGEST_POST, MOST_IN_A_POST, POSTS, clean_name};
+use hub_protocol::{Extra, LONGEST_POST, List, MOST_IN_A_POST, POSTS, clean_name, known::all_known};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
+use sqlx::types::Json;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
@@ -39,10 +40,15 @@ pub(crate) struct LentPost {
     /// Somebody of the home that it comes from.
     pub author: Uuid,
     pub name: String,
+    #[serde(default)]
     pub text: String,
     pub at: Timestamp,
+    #[serde(default)]
     pub edited: bool,
+    #[serde(default, deserialize_with = "all_known")]
     pub photos: Vec<LentPhoto>,
+    #[serde(default, deserialize_with = "all_known", skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<Extra>,
 }
 
 impl LentPost {
@@ -65,8 +71,8 @@ impl Posts {
         }
         type Row = (Uuid, Uuid, String, String, SqlTimestamp, bool);
         let rows: Vec<Row> = sqlx::query_as(
-            "select id, author, name, text, at, edited_at is not null from posts where id = any($1) order by at desc, \
-             id",
+            "select id, author, name, text, at, edited_at is not null from posts where id = any($1) and not is_note \
+             order by at desc, id",
         )
         .bind(&shared)
         .fetch_all(&self.0.pool)
@@ -74,7 +80,7 @@ impl Posts {
         let mut photos = self.0.files.lent_sets(&shared).await?;
         let posts = rows.into_iter().map(|(id, author, name, text, at, edited)| {
             let photos = photos.remove(&id).unwrap_or_default();
-            LentPost { id, author, name, text, at: at.to_jiff(), edited, photos }
+            LentPost { id, author, name, text, at: at.to_jiff(), edited, photos, extras: Vec::new() }
         });
         // What was left of it is gone.
         Ok(posts.filter(|post| !post.text.is_empty() || !post.photos.is_empty()).collect())
@@ -159,8 +165,10 @@ impl Posts {
     }
 
     async fn learn(&self, home: Uuid) -> Result<()> {
-        let mut there: Vec<Outline> = self.0.homes.get(home, "/posts").await?;
-        there.truncate(MOST_POSTS);
+        let mut there: Vec<Outline> = self.0.homes.list(home, "/posts", MOST_POSTS).await?;
+        for outline in &mut there {
+            outline.version = self.0.homes.as_read_here(&outline.version);
+        }
         let ids: Vec<Uuid> = there.iter().map(|outline| outline.id).collect();
         let known: Vec<(Uuid, String)> = sqlx::query_as("select theirs, version from posts_elsewhere where home = $1")
             .bind(home)
@@ -178,9 +186,9 @@ impl Posts {
         let new: Vec<&Outline> = there.iter().filter(|outline| !known.contains(outline)).collect();
         for some in new.chunks(BATCH) {
             let some: HashMap<Uuid, &str> = some.iter().map(|it| (it.id, it.version.as_str())).collect();
-            let wanted: Vec<Uuid> = some.keys().copied().collect();
-            let posts: Vec<LentPost> = self.0.homes.post(home, "/posts", &wanted).await?;
-            for post in posts {
+            let wanted: List<Uuid> = some.keys().copied().collect();
+            let posts: List<LentPost> = self.0.homes.post(home, "/posts", &wanted).await?;
+            for post in posts.items {
                 let Some(version) = some.get(&post.id) else { continue };
                 self.keep(home, version, post).await?;
             }
@@ -196,10 +204,10 @@ impl Posts {
         // First, so that nobody sees the post without them.
         self.0.files.keep_set(POSTS, home, post.id, post.photos).await?;
         sqlx::query(
-            "insert into posts_elsewhere (home, theirs, version, author, name, text, at, edited)
-             values ($1, $2, $3, $4, $5, $6, least($7, now()), $8)
+            "insert into posts_elsewhere (home, theirs, version, author, name, text, at, edited, extras)
+             values ($1, $2, $3, $4, $5, $6, least($7, now()), $8, $9)
              on conflict (home, theirs) do update set version = excluded.version, name = excluded.name,
-                 text = excluded.text, edited = excluded.edited",
+                 text = excluded.text, edited = excluded.edited, extras = excluded.extras",
         )
         .bind(home)
         .bind(post.id)
@@ -209,6 +217,7 @@ impl Posts {
         .bind(text.trim())
         .bind(post.at.to_sqlx())
         .bind(post.edited)
+        .bind(Json(Extra::checked(post.extras)))
         .execute(&self.0.pool)
         .await?;
         Ok(())

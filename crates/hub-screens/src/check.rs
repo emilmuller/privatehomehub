@@ -1,7 +1,12 @@
 //! Reads what a program returned, and says exactly what is wrong with it. The AI corrects itself with that.
 
+use std::collections::HashSet;
+
 use hub_design::compare;
-use hub_protocol::screens::{Look, Part};
+use hub_protocol::{
+    design::Node,
+    screens::{Look, OnDevice, Part},
+};
 use serde_json::Value;
 
 use crate::{
@@ -10,6 +15,10 @@ use crate::{
 };
 
 const LARGEST_DRAWING: usize = 200_000;
+/// Whatever is larger than this has a picture or a library written into it.
+const LARGEST_PAGE: usize = 1_500_000;
+/// Each one is loaded once the program asks for it.
+const MOST_FILES: usize = 200;
 
 pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError> {
     let mut looks = Vec::new();
@@ -22,7 +31,11 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
         if doubt {
             compare(&value["parts"], &serde_json::to_value(&look.parts).unwrap_or_default(), "", &mut doubts);
         }
+        let mut look = look;
+        // Only the hub asks this.
+        look.asks = None;
         drawings(&look.parts)?;
+        programs(&mut look.parts)?;
         Ok(look)
     };
     let mut additions = Vec::new();
@@ -33,6 +46,11 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
         });
         additions.push(looks.collect::<std::result::Result<Vec<_>, _>>()?);
     }
+    let mut on_widgets = Vec::new();
+    for (name, value) in &seen.on_widgets {
+        let look = one(value).map_err(|problem| ScreenError::Broken(format!("The widget {name}: {problem}")))?;
+        on_widgets.push((name.clone(), look));
+    }
     for value in seen.looks {
         let mut look = one(&value).map_err(ScreenError::Broken)?;
         look.say = look.say.or_else(|| seen.said.clone());
@@ -41,13 +59,14 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
     for behind in seen.behind {
         let look = serde_json::from_value::<Look>(behind.clone()).map_err(|error| {
             let place = innermost(&behind["parts"]).map(|(place, error)| format!("{place}: {error}"));
-            ScreenError::Broken(format!("Behind a tab, {}", place.unwrap_or_else(|| error.to_string())))
+            ScreenError::Broken(format!("After a pick, {}", place.unwrap_or_else(|| error.to_string())))
         })?;
         drawings(&look.parts).map_err(ScreenError::Broken)?;
     }
     if doubt {
         doubts.extend(seen.doubts);
-        doubts.extend(looks.iter().flat_map(|look| hub_snapshot::unread(&look.parts)));
+        let all = looks.iter().chain(on_widgets.iter().map(|(_, look)| look));
+        doubts.extend(all.flat_map(|look| hub_snapshot::unread(&look.parts)));
     }
     doubts.extend(seen.missing.iter().map(|id| format!("There is no event, photo, file or device {id} here")));
     doubts.sort();
@@ -59,8 +78,12 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
     let dated = dated.map_err(|error| ScreenError::Broken(format!("calendar: {error}")))?.unwrap_or_default();
     let noticed = seen.noticed.map(serde_json::from_value).transpose();
     let noticed = noticed.map_err(|error| ScreenError::Broken(format!("notices: {error}")))?.unwrap_or_default();
+    let offers = seen.offers.map(serde_json::from_value).transpose();
+    let offers = offers.map_err(|error| ScreenError::Broken(format!("widgets: {error}")))?.unwrap_or_default();
     Ok(Result {
         looks,
+        offers,
+        on_widgets,
         glance,
         dated,
         noticed,
@@ -117,6 +140,52 @@ pub(crate) fn drawings(parts: &[Part]) -> std::result::Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Gives everything that runs on devices a name of its own.
+fn programs(parts: &mut [Part]) -> std::result::Result<(), String> {
+    let mut names = HashSet::new();
+    each_on_device(parts, &mut |program| {
+        if program.page.trim().is_empty() {
+            return Err("on_device: It needs a function or HTML, such as on_device(hub => { … })".into());
+        }
+        if program.page.len() > LARGEST_PAGE {
+            return Err("on_device: It is too large. Hand over what it shows as data, and import libraries".into());
+        }
+        if program.files.len() > MOST_FILES {
+            return Err(format!("on_device: It can have {MOST_FILES} files at most"));
+        }
+        let mut number = 1;
+        let given = std::mem::take(&mut program.id);
+        program.id.clone_from(&given);
+        while !names.insert(program.id.clone()) {
+            number += 1;
+            program.id = format!("{given}#{number}");
+        }
+        Ok(())
+    })
+}
+
+/// Visits everything that runs on devices, also in designs.
+pub fn each_on_device<E>(
+    parts: &mut [Part],
+    visit: &mut impl FnMut(&mut OnDevice) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    fn in_node<E>(
+        node: &mut Node,
+        visit: &mut impl FnMut(&mut OnDevice) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
+        if let Some(part) = &mut node.part {
+            each_on_device(std::slice::from_mut(part), visit)?;
+        }
+        node.inside.iter_mut().try_for_each(|node| in_node(node, visit))
+    }
+    parts.iter_mut().try_for_each(|part| match part {
+        Part::OnDevice(program) => visit(program),
+        Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => each_on_device(parts, visit),
+        Part::Design(node) => in_node(node, visit),
+        _ => Ok(()),
+    })
 }
 
 /// Where the smallest part is that cannot be read.

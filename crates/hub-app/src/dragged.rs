@@ -31,6 +31,14 @@ impl DraggedFiles {
         Self { held, ..self.clone() }
     }
 
+    pub fn icon(&self) -> Icon {
+        self.icon
+    }
+
+    pub fn name(&self) -> &SharedString {
+        &self.name
+    }
+
     /// Some of them.
     pub fn only(&self, ids: impl Into<Arc<[Uuid]>>) -> Self {
         Self { ids: ids.into(), ..self.clone() }
@@ -48,7 +56,7 @@ impl DraggedFiles {
                     continue;
                 }
                 let folder = for_a_moment().join(id.to_string());
-                tokio::fs::create_dir_all(&folder).await.map_err(|_| Error::Protocol)?;
+                hub_disk::create_dir_all(&folder).await.map_err(|_| Error::Protocol)?;
                 let path = folder.join(crate::open::safe_name(&file.name));
                 session.download(id, &path).await?;
                 paths.push(path);
@@ -61,12 +69,12 @@ impl DraggedFiles {
 
 /// Where files are that only have to be on this computer for a moment.
 pub fn for_a_moment() -> PathBuf {
-    std::env::temp_dir().join("PrivateHomeHub").join("dragged")
+    hub_disk::for_now().join("PrivateHomeHub").join("dragged")
 }
 
 /// What was brought to this computer is of no use any more once somebody leaves, and nobody else should find it.
 pub(crate) fn clean() {
-    let _ = std::fs::remove_dir_all(for_a_moment());
+    hub_disk::forget(for_a_moment());
 }
 
 impl Render for DraggedFiles {
@@ -98,7 +106,7 @@ pub fn drag_label(icon: Icon, name: SharedString, count: usize, held: Point<Pixe
                     .flex_none()
                     .px(px(6.))
                     .rounded_full()
-                    .bg(c.accent)
+                    .bg(c.accent_ground)
                     .text_color(c.on_accent)
                     .text_caption(&style)
                     .font_weight(FontWeight::SEMIBOLD)

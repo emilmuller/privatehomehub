@@ -14,6 +14,11 @@ pub use pictures::{has_picture, svg, svg_on_dark};
 #[cfg(feature = "pictures")]
 pub use words::{Languages, best, search, suggest};
 
+/// Every one, without the variants for skin tones.
+pub fn all() -> impl Iterator<Item = &'static Emoji> {
+    emojis::iter()
+}
+
 /// The one way to write an emoji, if this is one and nothing else.
 pub fn find(text: &str) -> Option<&'static Emoji> {
     emojis::get(text.trim())

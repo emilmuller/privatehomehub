@@ -5,7 +5,9 @@ use gpui_kit::{App, Div, FontWeight, SharedString, div, px};
 use hub_client::protocol::ai::computer::RunningCommand;
 use hub_ui::{ActiveStyle, Style};
 
-use crate::{code::Code, look};
+use hub_views::conversation::code::Code;
+
+use crate::{code::draw, look};
 
 /// What is in view while it runs. Always as many, so that nothing moves with each line.
 const LIVE: usize = 8;
@@ -41,7 +43,7 @@ fn typed(command: &str, cx: &App) -> Div {
                 .max_h(style.metrics.code.line * 4.)
                 .overflow_hidden()
                 .text_color(c.text)
-                .child(Code::command(command).draw("typed", cx)),
+                .child(draw(&Code::command(command), "typed", cx)),
         )
 }
 
@@ -66,7 +68,7 @@ pub fn done(command: &str, printed: &str, cx: &App) -> Div {
     let end = &lines[if hidden > 1 { hidden } else { 0 }..];
     let code = Code::of(&end.join("\n"));
     let printed = match code.language {
-        Some(_) => div().child(code.draw("printed", cx)),
+        Some(_) => div().child(draw(&code, "printed", cx)),
         None => div().children(end.iter().map(|text| line(text, &style))),
     };
     look::exact(&style)

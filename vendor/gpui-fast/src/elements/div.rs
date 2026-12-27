@@ -50,6 +50,7 @@ type StackSafe<T> = stacksafe::StackSafe<T>;
 type StackSafe<T> = T;
 
 const DRAG_THRESHOLD: f64 = 2.;
+#[cfg(test)]
 const DEFAULT_TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(500);
 const HOVERABLE_TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(500);
 
@@ -2393,6 +2394,11 @@ pub struct Interactivity {
 }
 
 impl Interactivity {
+    /// The handle given with `track_scroll`, for an element that wraps this one.
+    pub fn tracked_scroll(&self) -> Option<&ScrollHandle> {
+        self.tracked_scroll_handle.as_ref()
+    }
+
     /// Layout this element according to this interactivity state's configured styles
     pub fn request_layout(
         &mut self,
@@ -2619,7 +2625,13 @@ impl Interactivity {
 
                             let scroll_offset =
                                 self.clamp_scroll_position(bounds, &style, window, cx);
-                            let result = window.with_element_opacity(style.opacity, |window| {
+                            let opacity = crate::fast::hover_look::opacity_to_come(
+                                self,
+                                style.opacity,
+                                window,
+                                cx,
+                            );
+                            let result = window.with_element_opacity(opacity, |window| {
                                 f(&style, scroll_offset, hitbox, window, cx)
                             });
                             (result, element_state)
@@ -4112,7 +4124,6 @@ pub(crate) fn register_tooltip_mouse_handlers(
     window: &mut Window,
 ) {
     let current_view = window.current_view();
-    let show_delay = show_delay.unwrap_or(DEFAULT_TOOLTIP_SHOW_DELAY);
 
     window.on_mouse_event({
         let active_tooltip = active_tooltip.clone();
@@ -4128,7 +4139,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
                 tooltip_id,
                 current_view,
                 phase,
-                show_delay,
+                crate::fast::tooltip::delay(show_delay, window, cx),
                 window,
                 cx,
             )
@@ -4140,6 +4151,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
         move |_: &MouseDownEvent, _phase, window: &mut Window, _cx| {
             if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
                 clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
+                crate::fast::tooltip::drop_at_once(window);
             }
         }
     });
@@ -4615,6 +4627,8 @@ pub(crate) struct ScrollHandleState {
     pub(crate) offset: Rc<RefCell<Point<Pixels>>>,
     ongoing_scroll: Rc<RefCell<OngoingScroll>>,
     bounds: Bounds<Pixels>,
+    /// How much of it is above where its content begins, see [`ScrollHandle::goes_on_above`].
+    above: Pixels,
     pub(crate) max_offset: Point<Pixels>,
     child_bounds: ChildBounds,
     pub(crate) scroll_to_bottom: bool,
@@ -4773,9 +4787,22 @@ impl ScrollHandle {
         self.logical_scroll_bottom().0
     }
 
-    /// Return the bounds into which this child is painted
+    /// Return the bounds into which this child is painted, without what is [above](Self::goes_on_above) its content.
     pub fn bounds(&self) -> Bounds<Pixels> {
-        crate::fast::layers::input::moved(&self.0, Some(self.0.borrow().bounds)).unwrap_or_default()
+        let (mut bounds, above) = {
+            let state = self.0.borrow();
+            (state.bounds, state.above.min(state.bounds.size.height))
+        };
+        bounds.origin.y += above;
+        bounds.size.height -= above;
+        crate::fast::layers::input::moved(&self.0, Some(bounds)).unwrap_or_default()
+    }
+
+    /// Says that this much of the box is behind something, such as the tools of a page, and that its content only begins
+    /// below that. Whoever asks for its [bounds](Self::bounds) wants to know where things are and how many fit, and gets
+    /// the part below.
+    pub fn goes_on_above(&self, by: Pixels) {
+        self.0.borrow_mut().above = by;
     }
 
     /// Get the bounds for a specific child.

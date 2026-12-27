@@ -14,8 +14,8 @@ use std::{
 use hub_client::{
     Error,
     protocol::{
-        Audience,
-        wiki::{LinePart, WikiCard, WikiPage, WikiSource, with_notes},
+        Audience, Bytes,
+        wiki::{AppliesTo, LinePart, WikiCard, WikiFileCopy, WikiPage, WikiSource, WikiValueNow, with_notes},
     },
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -35,21 +35,33 @@ const IN_A_LINK: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(
 
 impl Export<'_> {
     /// Every page as Markdown, with an index. `notes` are files that are there already.
-    pub async fn wiki(&mut self, to: &Path, notes: &[Place]) -> Result<(), Error> {
+    /// Returns the pages as the hub knows them, with what is in their files.
+    pub async fn wiki(&mut self, to: &Path, notes: &[Place]) -> Result<Vec<(WikiPage, Vec<WikiFileCopy>)>, Error> {
         let mut cards = self.session.wiki().await?;
         cards.retain(|card| card.of != Audience::Home || self.wanted.shared);
         if cards.is_empty() && notes.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
+        let mut pages = Vec::new();
         let places = Places::new(&cards, &self.tops().await?, notes);
         for (done, card) in cards.iter().enumerate() {
             self.tell(Part::Wiki, done, cards.len());
-            let page = self.session.wiki_page(card.of, card.id).await?;
-            if let Some(place) = places.of(card.of, card.id) {
-                self.write(to.join(place.path()), markdown(&page, place, &places)).await?;
+            let page = self.session.wiki_page_as_text(card.of, card.id).await?;
+            let Some(place) = places.of(card.of, card.id) else { continue };
+            self.write(to.join(place.path()), markdown(&page, place, &places)).await?;
+            // Beside the page, in a folder with its name.
+            let mut files = Vec::new();
+            for file in &page.files {
+                let mut path = to.join(place.path()).with_extension("");
+                path.extend(file.path.split('/').map(|step| Names::default().folder(step)));
+                let content = self.session.wiki_file(card.of, card.id, &file.path).await?;
+                self.write(path, &content).await?;
+                files.push(WikiFileCopy { path: file.path.clone(), content: Bytes(content) });
             }
+            pages.push((page, files));
         }
-        self.write(to.join(RESERVED[0]), index(&cards, &places, notes)).await
+        self.write(to.join(RESERVED[0]), index(&cards, &places, notes)).await?;
+        Ok(pages)
     }
 
     /// What the assistant noted down for the pages of the wiki. Says where the files are.
@@ -187,7 +199,12 @@ fn in_words(page: &WikiPage) -> Vec<&str> {
 
 fn head(page: &WikiPage, names: &[String], in_words: &[&str]) -> String {
     let card = &page.card;
-    let mut head = String::from("---\ntype: Wiki page\n");
+    let kind = match card.applies_to {
+        None => "Wiki page",
+        Some(AppliesTo::WhenItFits) => "Skill",
+        Some(_) => "Instructions",
+    };
+    let mut head = format!("---\ntype: {kind}\n");
     let mut put = |name: &str, value: &str| head += &format!("{name}: {value}\n");
     put("title", &quoted(&card.name));
     if !card.about.is_empty() {
@@ -196,6 +213,16 @@ fn head(page: &WikiPage, names: &[String], in_words: &[&str]) -> String {
     let tags: Vec<String> = card.folder.split('/').filter(|part| !part.is_empty()).map(quoted).collect();
     if !tags.is_empty() {
         put("tags", &format!("[{}]", tags.join(", ")));
+    }
+    if let Some(AppliesTo::Topic(topic)) = &card.applies_to {
+        put("applies_to", &quoted(topic.to_string()));
+    }
+    if let Some(origin) = &page.origin {
+        put("origin", &quoted(&origin.from));
+        put("version", &quoted(&origin.version));
+        if let Some(license) = &origin.license {
+            put("license", &quoted(license));
+        }
     }
     let by = card.changed_by.as_deref().map_or_else(|| ASSISTANT.to_owned(), human);
     put("generated", &format!("{{ by: {}, at: \"{}\" }}", quoted(&by), card.changed_at));
@@ -235,6 +262,8 @@ fn with_links(page: &WikiPage, line: usize, place: &Place, places: &Places) -> S
             }
             None => words.to_owned(),
         },
+        LinePart::Value { is: Some(WikiValueNow::Text(now)), .. } => now.clone(),
+        LinePart::Value { asks, .. } => format!("`= {asks}`"),
     };
     page.parts(&page.lines[line]).into_iter().map(in_markdown).collect()
 }
@@ -347,8 +376,9 @@ mod tests {
             at: Some(Timestamp::UNIX_EPOCH),
             talk: None,
             message: None,
-            is_chat: false,
+            said_in: Default::default(),
             outside: false,
+            version: None,
         }
     }
 
@@ -411,6 +441,9 @@ mod tests {
             text: "Leo [^1]\n\n[^1]: Invoice no. 12 (file)\n[^2]: “Ask him”, Emma Berg\n[^3]: boiler.example\n".into(),
             links: vec![WikiLink { name: "Bills".into(), of: Audience::Private, page: BILL }],
             linked_from: vec![],
+            files: vec![],
+            origin: None,
+            values: vec![],
         };
         let wanted = r#"---
 type: Wiki page

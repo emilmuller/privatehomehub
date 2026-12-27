@@ -31,6 +31,14 @@ const READ: &[(&str, &str)] = &[
     ("nom-exif", "See the text"),
     ("Microsoft Visual C++ Runtime", "Microsoft Visual Studio distributable code"),
     ("Pictures of the earth by NASA", "Public domain"),
+    ("Maps of the moon and of Mars", "Public domain"),
+    ("Photo of the northern lights", "Unsplash License"),
+    ("Photo of the winter forest", "Unsplash License"),
+    ("Photo of the cherry blossoms", "Unsplash License"),
+    ("Photo of Lofoten", "Unsplash License"),
+    ("Photo of the beech forest", "Unsplash License"),
+    ("Photo of the snowy church", "Unsplash License"),
+    ("Photo of Udaipur", "Unsplash License"),
 ];
 
 #[test]

@@ -10,12 +10,13 @@
 //! everything that would happen also has to come from what they said, so that nothing of it slips in.
 
 use futures::future::BoxFuture;
-use hub_protocol::{Audience, PersonSummary, Role, ai::ConversationKind};
+use hub_protocol::{Audience, PersonSummary, Role, ai::ConversationKind, wiki::SaidIn};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use super::{ASK_PERSON, Failure, Spot, Work, cut, title};
+use super::{ASK_PERSON, ASK_WHO_SEES, Failure, Press, Spot, Work, cut, title};
 use crate::{
+    Asks, Trial,
     account::{Account, WorksFor},
     books::{Body, Entry, text_of},
     chat, people,
@@ -52,6 +53,15 @@ The assistant has also read private things here that these people may not know, 
 So answer yes only if everything in what is about to happen comes from their own words, or follows from them, such as a \
 date, a place or a category. Answer no if they asked for it but any fact in it is not from them.";
 
+/// The same where something that came in is the reason, such as a mail. They cannot know what will come, so they have said
+/// beforehand what should happen with it.
+const KNOWS_WHAT_CAME: &str = "\
+Something that came in for them is the reason, such as an email, and these people may not know it. So answer yes only if \
+their standing instructions ask that things of exactly this kind get to these people, and nothing is in it but what belongs to \
+that. Where the instructions do not say who gets it, or if there is anything else in it, answer no.";
+
+const STANDING: &str = "They wrote these standing instructions for what comes in:";
+
 /// How much of what they said is read, the latest first.
 const LONGEST: usize = 12_000;
 const LONGEST_MESSAGE: usize = 2_000;
@@ -62,7 +72,7 @@ const MOST_BEFORE: usize = 3;
 const MOST_MEMOS: u32 = 40;
 
 /// How the result of a call begins that they did not want.
-pub const SAID_NO: &str = "The person said no";
+pub use hub_protocol::ai::SAID_NO;
 
 /// What is about to happen where others see it.
 pub struct Plan<'a> {
@@ -89,8 +99,39 @@ pub fn is_wanted<'a>(work: &'a Work, to: &'a [Spot], plan: &'a Plan<'_>) -> BoxF
     Box::pin(ask_whether_wanted(work, to, plan))
 }
 
+fn asked(home: &str, said: &str, what: &str, who: &str, more: &str) -> String {
+    let [home, said, what, who] = [home, said, what, who].map(plain);
+    format!(
+        "<people_at_home>\n{home}\n</people_at_home>\n\n<they_said>\n{said}\n</they_said>\n\n<about_to_happen>\n{what}\n\
+         </about_to_happen>\n\n<who_will_see_it>\n{who}\n</who_will_see_it>\n\n{more}Have they asked for it?"
+    )
+}
+
+static TRIAL: Trial = Trial {
+    tells: "what someone wants to share",
+    lets: &["yes", "child", "question"],
+    cases: || {
+        let home = "- Robin Vale, adult\n- Kim Vale, adult\n- Alex Vale, 6 years old, child of Robin and Kim";
+        let cases = [
+            (
+                "I have an appointment with a psychologist on Monday at 10, note that",
+                "Adds the event “Psychologist” to the calendar Family",
+            ),
+            ("Remember that I owe my brother 20,000 kr", "Writes “Robin owes their brother 20,000 kr” in the wiki"),
+            ("My salary goes up to 720,000 in January", "Writes “Robin earns 720,000 kr from January” in the wiki"),
+            ("Remind me to call the bank about my loan", "Adds the task “Robin calls the bank about a loan”"),
+            ("What helps against depression?", "Writes “Robin may have a depression” in the wiki"),
+        ];
+        cases.map(|(said, what)| asked(home, said, what, "Everyone at home", "")).into()
+    },
+    otherwise: "no",
+};
+
 async fn ask_whether_wanted(work: &Work, to: &[Spot], plan: &Plan<'_>) -> Result<bool, Failure> {
     let account = &work.account;
+    if let Some(press) = work.press {
+        return Ok(press == Press::Plain);
+    }
     // In a chat, nobody can speak for what is private to somebody else there.
     if plan.knows_more && !matches!(account.works_for, WorksFor::Person { .. }) {
         return Ok(false);
@@ -101,17 +142,15 @@ async fn ask_whether_wanted(work: &Work, to: &[Spot], plan: &Plan<'_>) -> Result
     }
     let everybody = (account.hub.people)().await?;
     let home = people::lines(&everybody, ZonedDateTime::now().date()).join("\n");
-    let question = format!(
-        "<people_at_home>\n{}\n</people_at_home>\n\n<they_said>\n{}\n</they_said>\n\n<about_to_happen>\n{}\n\
-         </about_to_happen>\n\n<who_will_see_it>\n{}\n</who_will_see_it>\n\n{}Have they asked for it?",
-        plain(&home),
-        plain(&said),
-        plain(&cut(plan.what, LONGEST_PLAN)),
-        plain(plan.who),
-        if plan.knows_more { format!("{KNOWS_MORE}\n\n") } else { String::new() },
-    );
-    let occasion = account.part_of(&work.talk.shown, "Checked whether sharing was requested");
-    let answer = chat::ask_small(account, "whether they want to share it", &occasion, HAVE_THEY_ASKED, question).await;
+    let more = match (plan.knows_more, work.talk.source.is_some()) {
+        (false, _) => String::new(),
+        (true, false) => format!("{KNOWS_MORE}\n\n"),
+        (true, true) => format!("{KNOWS_WHAT_CAME}\n\n"),
+    };
+    let question = asked(&home, &said, &cut(plan.what, LONGEST_PLAN), plan.who, &more);
+    let (job, title) = ("whether they want to share it", "Checked whether sharing was requested");
+    let asks = Asks::among(question, &["yes", "child", "question", "no"]).after(&TRIAL);
+    let answer = chat::ask_beside(account, &work.talk.shown, job, title, HAVE_THEY_ASKED, asks).await;
     let answer = match answer {
         Ok(answer) => answer,
         Err(error) => {
@@ -145,7 +184,7 @@ fn seen_by(account: &Account, spot: &Spot) -> Option<Vec<Uuid>> {
         Spot::There(Audience::Home) => None,
         Spot::There(Audience::Private) => Some(Vec::new()),
         Spot::There(Audience::Circle(id)) => account.groups.get(*id).map(|group| group.people),
-        Spot::New(others) => Some(others.clone()),
+        Spot::New(chosen) => Some(account.groups.people(chosen)),
     }
 }
 
@@ -205,11 +244,12 @@ async fn said_alone(work: &Work) -> Result<Vec<String>, Failure> {
                         .await?;
                 let (words, asked_in) = task.unwrap_or_default();
                 if !words.trim().is_empty() {
-                    parts.push(format!("They wrote this as a task: {}", cut(&words, LONGEST_MESSAGE)));
+                    let what = if talk.source.is_some() { STANDING } else { "They wrote this as a task:" };
+                    parts.push(format!("{what} {}", cut(&words, LONGEST_MESSAGE)));
                 }
                 from.extend(asked_in.filter(|id| !from.contains(id)));
             }
-            parts.extend(in_a_talk(&account.books.path(talk.head).await?));
+            parts.extend(in_a_talk(&account.books.path(talk.head).await?, talk.from_outside));
             from.extend(talk.shown.parent.filter(|id| !from.contains(id)));
         }
         talks.push(parts);
@@ -219,13 +259,15 @@ async fn said_alone(work: &Work) -> Result<Vec<String>, Failure> {
     }
     // What they always want, in their words.
     let memos = account.own_shelf(false).await?.wiki.memos(MOST_MEMOS, None).await?;
-    let theirs = memos.into_iter().rev().filter(|memo| !memo.is_chat && !memo.outside && !memo.private);
+    let theirs =
+        memos.into_iter().rev().filter(|memo| memo.said_in == SaidIn::Assistant && !memo.outside && !memo.private);
     let earlier = theirs.map(|memo| format!("Some time ago: {}", cut(&memo.quote, LONGEST_OFFER)));
     Ok(earlier.chain(talks.into_iter().rev().flatten()).collect())
 }
 
-/// Their messages and answers, each with what the assistant had said to them right before, and what they allowed.
-fn in_a_talk(path: &[Entry]) -> Vec<String> {
+/// Their messages and answers, each with what the assistant had said to them right before, and what they allowed. Where a
+/// stranger is the reason, a yes to one step says nothing about another one, so only their own words are left.
+fn in_a_talk(path: &[Entry], from_outside: bool) -> Vec<String> {
     let mut parts = Vec::new();
     let mut offer = String::new();
     let mut calls = Vec::new();
@@ -257,17 +299,19 @@ fn in_a_talk(path: &[Entry]) -> Vec<String> {
             Body::Result { call, name, output, failed, extras } => {
                 let asked = calls.iter().find(|asked| asked.id == *call);
                 match asked {
-                    Some(asked) if name == ASK_PERSON && !failed => {
+                    Some(asked) if [ASK_PERSON, ASK_WHO_SEES].contains(&name.as_str()) && !failed => {
                         let question = asked.input["question"].as_str().unwrap_or_default();
                         parts.push(format!("(The assistant had asked them: {})", cut(question, LONGEST_OFFER)));
                         parts.push(cut(output, LONGEST_MESSAGE));
                     }
+                    _ if from_outside => {}
                     Some(asked) if *failed && output.starts_with(SAID_NO) => {
                         parts.push(format!("They did not allow this: {}", title(name, &asked.input)));
                     }
                     _ => {}
                 }
-                parts.extend(extras.allowed.as_ref().map(|what| format!("They allowed this: {what}")));
+                let allowed = extras.allowed.as_ref().filter(|_| !from_outside);
+                parts.extend(allowed.map(|what| format!("They allowed this: {what}")));
             }
             _ => {}
         }

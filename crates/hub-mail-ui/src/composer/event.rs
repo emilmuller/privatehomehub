@@ -2,7 +2,6 @@
 
 use hub_calendar_ui::{Tint, when as said_when};
 use hub_client::protocol::calendar::{Calendar, CalendarContent};
-use jiff::ZonedDateTime;
 
 use super::*;
 
@@ -57,7 +56,7 @@ impl Composer {
         let event = self.draft.content.event.as_ref()?;
         let style = cx.style();
         let c = &style.colors;
-        let tint = |calendar: &Calendar| Tint::of(&calendar.details.color, &style).solid;
+        let tint = |calendar: &Calendar| Tint::of(&calendar.details.color, &style).plain;
         let its = self.calendars.iter().find(|calendar| calendar.id == event.calendar);
         let calendar = its.map(|its| {
             let options = self.calendars.iter().map(|one| Picked::from(one.details.name.clone()).color(tint(one)));
@@ -79,7 +78,7 @@ impl Composer {
         let remove = Button::icon_only("no-event", Icon::Close, "Don't add to calendar")
             .small()
             .on_click(cx.listener(|this, _, _, cx| this.change_event(|event| *event = None, cx)));
-        let when = said_when(&event.when, ZonedDateTime::now().date());
+        let when = said_when(&event.when);
         let line = div()
             .flex()
             .items_center()

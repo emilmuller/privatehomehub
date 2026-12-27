@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, hash_map::Entry};
 
-use hub_home::{Home, HomeError};
+use hub_home::{ForPeople, Home, HomeError, made_by};
 use hub_protocol::{
     Audience,
     customize::{Customization, CustomizationState},
@@ -106,22 +106,39 @@ pub struct Maker {
 
 /// Puts the table for screens into a database.
 pub async fn furnish(home: &Home) -> Result<(), HomeError> {
-    home.brings(&["screens", "customizations", "to_do_lists", "to_dos"]);
+    let sql = [include_str!("screens.sql"), include_str!("arrange.sql"), include_str!("to_do.sql")];
+    home.brings("screens", || made_by(sql));
+    home.shows(&[
+        ForPeople { table: "to_dos", title: "Tasks", about: "The tasks on your lists", kind: "task" },
+        ForPeople {
+            table: "to_do_lists",
+            title: "Lists",
+            about: "Your to-do lists and shopping lists",
+            kind: "to_dos",
+        },
+    ]);
     // The AI can delete it like any other table. This brings it back, and does nothing when all is well.
     let mut connection = home.connection().await?;
-    sqlx::raw_sql(include_str!("screens.sql")).execute(&mut *connection).await?;
-    sqlx::raw_sql(include_str!("arrange.sql")).execute(&mut *connection).await?;
+    sqlx::raw_sql(sql[0]).execute(&mut *connection).await?;
+    sqlx::raw_sql(sql[1]).execute(&mut *connection).await?;
+    sqlx::raw_sql(include_str!("former_add_ons.sql")).execute(&mut *connection).await?;
     home.announce_new_tables(&mut connection).await?;
     drop(connection);
+    home.leave_out_of_changes(&["judgments"]).await?;
     // The apps list them all, and what is shown on them has tables of its own.
-    home.leave_out_of_search(&[("screens", &["*"]), ("customizations", &["*"])]).await
+    home.leave_out_of_search(&[("screens", &["*"]), ("customizations", &["*"]), ("judgments", &["*"])]).await?;
+    // Only the page To-do can read these.
+    const NOTED_BY_THE_PAGE: [&str; 7] =
+        ["away", "by_hand", "first_due", "moved_from", "repeat_of", "turn_of", "turns"];
+    home.leave_out_of_search(&[("to_dos", &NOTED_BY_THE_PAGE)]).await
 }
 
-/// The newest version of each, the ones that were there first in front, so that they keep their places.
+/// The newest version of each, the ones that were there first in front, so that they keep their places. An old restore point
+/// or export can have pages of other homes, which nothing would hold back here, see `former_add_ons.sql`.
 const NEWEST: &str = "select id, screen, name, icon, about, code, broken, brings from (
         select distinct on (screen) *, min(created_at) over (partition by screen) as first from screens
         where screen is not null order by screen, id desc
-    ) newest where not removed order by first, screen";
+    ) newest where not removed and not coalesce(brings ? 'add_on', false) order by first, screen";
 
 /// The screens in one database.
 pub async fn list(home: &Home) -> Result<Vec<Row>, ScreenError> {
@@ -370,7 +387,7 @@ async fn copy(
 
 /// The page of the apps that somebody wants to replace for everyone is one that the others count on.
 pub const ONLY_ADMINISTRATORS_REPLACE: &str =
-    "Only administrators can replace a page for everyone. You can replace it for yourself.";
+    "Only administrators can replace a page for everyone at home. You can replace it for yourself.";
 
 #[cfg(test)]
 mod tests {

@@ -60,6 +60,7 @@ pub(crate) fn rasterize(
     tile: &TileRaster,
     scene_index: usize,
     graph: &DrawGraph,
+    spark: &mut hub_glass::spark::Painter,
 ) {
     let layer = &layers.frames[tile.layer];
     let Some(view) = state.layers.texture(layer.key, tile.tile) else {
@@ -82,5 +83,6 @@ pub(crate) fn rasterize(
         },
         // A tile doesn't know what will be behind it.
         None,
+        spark,
     );
 }

@@ -39,6 +39,19 @@ const MONTHS: [[&str; 2]; 12] = [
     ["december", "desember"],
 ];
 
+const WEEKDAYS: [[&str; 2]; 7] = [
+    ["monday", "mandag"],
+    ["tuesday", "tirsdag"],
+    ["wednesday", "onsdag"],
+    ["thursday", "torsdag"],
+    ["friday", "fredag"],
+    ["saturday", "lordag"],
+    ["sunday", "sondag"],
+];
+
+/// Whoever says “next Friday” or “last summer” means a day that is not far from when they said it.
+pub const DAYS_AROUND: i32 = 400;
+
 /// Words that make a statement weaker, or turn it around.
 const DOUBTS: &[&str] = &[
     "maybe",
@@ -119,41 +132,100 @@ pub fn proven(line: &str, grounds: &[Ground]) -> Result<(), String> {
     if grounds.is_empty() {
         return Err("It has no source. Every line needs one, except headings, which begin with ##".into());
     }
-    let mut numbers = HashSet::new();
-    let mut has_quote = false;
-    for ground in grounds {
-        let says = Folded::new(ground.says).text;
-        let quote = Folded::new(ground.quote).text;
-        if !quote.is_empty() {
-            if quote.chars().count() < SHORTEST_QUOTE || !has_words(&says, &quote) {
-                return Err(format!(
-                    "The source does not say “{}”. Quote its own words, without leaving any out",
-                    ground.quote.trim()
-                ));
-            }
-            has_quote = true;
+    for ground in grounds.iter().filter(|ground| !ground.quote.trim().is_empty()) {
+        says_quote(ground)?;
+    }
+    if grounds.iter().all(|ground| Folded::new(ground.quote).text.is_empty()) {
+        return Err("Quote the words of the source that say it".into());
+    }
+    if let Some(number) = unknown_number(&without_worked_out_days(line, grounds), grounds) {
+        if has_id(line) {
+            return Err("There is an id in the text. Ids only belong into sources".into());
         }
-        numbers.extend(numbers_in(&says));
+        return Err(format!(
+            "The number {number} is in none of the sources that you named. If you read it somewhere else, name that too. \
+             Write numbers and days as they were said. A day that you worked out from them goes in brackets behind the \
+             words, such as “next Friday (6 March 2026)”"
+        ));
+    }
+    Ok(())
+}
+
+/// The line without the days in brackets that somebody has worked out from words like “next Friday”. Whoever reads the
+/// line sees both. If the words have a number themselves, it is that one that counts.
+fn without_worked_out_days(line: &str, grounds: &[Ground]) -> String {
+    let has_words_only = |ground: &&Ground| {
+        let quote = Folded::new(ground.quote).text;
+        !quote.is_empty() && numbers_in(&quote).next().is_none()
+    };
+    let said: Vec<Date> = grounds.iter().filter(has_words_only).filter_map(|ground| ground.on).collect();
+    let (mut left, mut rest) = (String::new(), line);
+    while let Some((before, (inside, after))) = rest.split_once('(').and_then(|(a, b)| Some((a, b.split_once(')')?))) {
+        left += before;
+        if !said.iter().any(|on| is_a_day_around(inside, *on)) {
+            left += &format!(" {inside} ");
+        }
+        rest = after;
+    }
+    left + rest
+}
+
+/// Whether this is a day and nothing else, such as “Friday 6 March 2026”, and not far from when it was said.
+fn is_a_day_around(words: &str, on: Date) -> bool {
+    let words = Folded::new(words).text;
+    let weekday_of = |word: &str| WEEKDAYS.iter().position(|names| names.contains(&word));
+    let (weekdays, others): (Vec<&str>, Vec<&str>) = words.split(' ').partition(|word| weekday_of(word).is_some());
+    let is_part = |word: &&str| word.parse::<i16>().is_ok() || MONTHS.iter().any(|names| names.contains(word));
+    if !others.iter().all(is_part) {
+        return false;
+    }
+    let numbers: Vec<i16> = numbers_in(&others.join(" ")).filter_map(|number| number.parse().ok()).collect();
+    let days: Vec<[i16; 3]> = match numbers[..] {
+        [a, b, c] => vec![[a, b, c], [c, b, a], [c, a, b]],
+        [a, b] => (-1..=1).map(|more| on.year() + more).flat_map(|year| [[year, a, b], [year, b, a]]).collect(),
+        _ => vec![],
+    };
+    days.into_iter().any(|[year, month, day]| {
+        let day = Date::new(year, month.try_into().unwrap_or_default(), day.try_into().unwrap_or_default());
+        day.is_ok_and(|day| {
+            let is_near = on.until(day).is_ok_and(|span| span.get_days().abs() <= DAYS_AROUND);
+            let named = usize::try_from(day.weekday().to_monday_zero_offset()).ok();
+            is_near && weekdays.iter().all(|word| weekday_of(word) == named)
+        })
+    })
+}
+
+/// Whether the words that somebody quotes are in the source.
+pub fn says_quote(ground: &Ground) -> Result<(), String> {
+    let quote = Folded::new(ground.quote).text;
+    if quote.chars().count() < SHORTEST_QUOTE || !has_words(&Folded::new(ground.says).text, &quote) {
+        return Err(format!(
+            "The source does not say “{}”. Quote its own words, without leaving any out",
+            ground.quote.trim()
+        ));
+    }
+    Ok(())
+}
+
+/// The first number in a text that none of the sources has.
+pub fn unknown_number(text: &str, grounds: &[Ground]) -> Option<String> {
+    let mut numbers = HashSet::new();
+    for ground in grounds {
+        numbers.extend(numbers_in(&Folded::new(ground.says).text));
         if let Some(on) = ground.on {
             // Whoever says “1 March” in December means the next one.
             let year = i32::from(on.year());
             numbers.extend([year, year + 1, i32::from(on.month()), i32::from(on.day())].map(|n| n.to_string()));
         }
     }
-    if !has_quote {
-        return Err("Quote the words of the source that say it".into());
-    }
-    let folded = Folded::new(line).text;
-    if let Some(number) = numbers_in(&folded).find(|number| !numbers.contains(number)) {
-        if has_id(line) {
-            return Err("There is an id in the text. Ids only belong into sources".into());
-        }
-        return Err(format!(
-            "The number {number} is in none of the sources. Write numbers and days as they were said, such as “next \
-             Friday”, said on 3 March"
-        ));
-    }
-    Ok(())
+    let folded = Folded::new(text).text;
+    numbers_in(&folded).find(|number| !numbers.contains(number))
+}
+
+/// The numbers of a text that are not among these words, without the zeros in front, and with months as numbers.
+pub fn numbers_not_in(words: &str, text: &str) -> Vec<String> {
+    let there: HashSet<String> = numbers_in(&Folded::new(words).text).collect();
+    numbers_in(&Folded::new(text).text).filter(|number| !there.contains(number)).collect()
 }
 
 /// A word that makes the source less sure than the line, and what is said there.
@@ -254,6 +326,34 @@ mod tests {
         let why = proven(&format!("The check is on 3 March ({id})."), &ground("The check is on 3 March")).unwrap_err();
         assert!(why.contains("an id in the text"), "{why}");
         assert!(has_id(id) && !has_id("a-b-c 019b3c5e") && !has_id(&"a".repeat(36)));
+    }
+
+    #[test]
+    fn a_day_that_was_worked_out_stands_beside_the_words() {
+        let said = "We have a party on New Year's Eve, and Oskar swims next Friday. The dentist is on 15 March.";
+        let is_fine = |line: &str, quote| {
+            let on = Some(jiff::civil::date(2026, 12, 26));
+            proven(line, &[Ground { says: said, quote, on }]).is_ok()
+        };
+        let eve = "party on New Year's Eve";
+        for day in ["Thursday 31 December 2026", "31 December", "2026-12-31", "31.12.2026", "torsdag 31. desember 2026"]
+        {
+            assert!(is_fine(&format!("The party is on New Year's Eve ({day})."), eve), "{day}");
+        }
+        assert!(is_fine("Oskar svømmer neste fredag (lørdag 2. januar 2027).", "swims next Friday"));
+        for line in [
+            "The party is on 31 December 2026.",
+            "The party is on New Year's Eve (Friday 31 December 2026).",
+            "The party is on New Year's Eve (31 December 2028).",
+            "The party is on New Year's Eve (31 February 2026).",
+            "The party is on New Year's Eve (31 guests).",
+            "The party is on New Year's Eve (31 December 2026) with 40 guests.",
+        ] {
+            assert!(!is_fine(line, eve), "{line}");
+        }
+        assert!(!is_fine("The dentist is on 15 March (16 March).", "The dentist is on 15 March"));
+        let why = proven("On 31 December.", &[Ground { says: said, quote: eve, on: None }]).unwrap_err();
+        assert!(why.contains("in brackets behind the words"), "{why}");
     }
 
     #[test]

@@ -6,7 +6,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window, div, px};
 use hub_client::protocol::weather::{SunDay, Warning, WeatherDay};
 use hub_dates::sun_on;
-use hub_ui::{ActiveStyle, Icon, StyledText, high, region};
+use hub_ui::{ActiveStyle, Icon, Reachable, StyledText, high, region};
+use hub_views::weather::short_day;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{notes, words};
@@ -64,9 +65,11 @@ pub fn draw(
                 true => this.bg(c.control),
                 false => this.hover(|this| this.bg(c.control_pressed)),
             })
+            .as_button(short_day(date, today), cx)
+            .aria_selected(date == shown)
             .on_click(move |_, window, cx| on_pick(date, window, cx))
             .children(warning)
-            .child(div().text_strong(&style).child(name(date, today)))
+            .child(div().text_strong(&style).child(short_day(date, today)))
             .child(
                 div()
                     .flex()
@@ -84,14 +87,4 @@ pub fn draw(
             )
     });
     div().flex().gap(px(2.)).h(px(height())).children(cells.collect::<Vec<_>>()).into_any_element()
-}
-
-/// Short enough to have ten of them side by side.
-fn name(day: Date, today: Date) -> String {
-    if day == today {
-        return "Today".into();
-    }
-    // The same weekday comes again after a week.
-    let is_far = today.until(day).is_ok_and(|ahead| ahead.get_days() >= 7);
-    day.strftime(if is_far { "%a %-d" } else { "%a" }).to_string()
 }

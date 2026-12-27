@@ -17,8 +17,8 @@ use hub_calendar::{
 use hub_protocol::{
     calendar::{EventDetails, EventStatus, When},
     mail::{
-        Answer, AnswerInvitation, Did, DraftContent, DraftState, Invitation, InvitationState, MAIL, MailAccess, Party,
-        SendDraft, Told,
+        Answer, AnswerInvitation, Did, DraftContent, DraftState, Invitation, InvitationState, MAIL, Party, SendDraft,
+        Told,
     },
 };
 use jiff::{
@@ -341,7 +341,7 @@ impl Store {
     async fn changed_lately(&self) -> Result<Vec<(Uuid, Uuid)>> {
         let rows: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(concat!(
             "select m.thread, m.id, m.mailbox from mails m join invitations i on i.mail = m.id join mailboxes b on b.id = m.mailbox
-             where b.access <> 'off' and not m.seen and not m.is_mine and not i.is_new and not i.is_set_aside and m.at > now() - interval '3 days'
+             where b.assistant and not m.seen and not m.is_mine and not i.is_new and not i.is_set_aside and m.at > now() - interval '3 days'
                  and (i.ends_at is null or i.ends_at > now()) and exists (
                      select from answers a where a.mailbox = i.mailbox and a.uid = i.uid and a.answer <> 'no')
                  and not (",
@@ -627,7 +627,7 @@ impl Mail {
         let shown = self.invitation(reader, &store, mail).await?;
         match shown.state {
             InvitationState::Asks => {
-                self.allow(reader, &store, &[row.mailbox], MailAccess::Send).await?;
+                self.allow(reader, &store, &[row.mailbox]).await?;
                 self.stop_answer(reader, &store, mail).await?;
                 let Some(to) = shown.from else { return Err(MailError::NotFound) };
                 let content = DraftContent {
@@ -645,7 +645,7 @@ impl Mail {
                 }
             }
             InvitationState::Offers => {
-                self.allow(reader, &store, &[row.mailbox], MailAccess::Organize).await?;
+                self.allow(reader, &store, &[row.mailbox]).await?;
                 let viewer = Viewer { user: reader.user, person: reader.person };
                 self.settle_invitation(viewer, &store, &row, said.answer, &reader.into()).await?;
             }
@@ -674,7 +674,7 @@ impl Mail {
     pub async fn take_back_answer(&self, reader: Reader, mail: Uuid) -> Result<Invitation> {
         let store = self.open(reader).await?;
         let row = store.invitation(mail).await?;
-        self.allow(reader, &store, &[row.mailbox], MailAccess::Organize).await?;
+        self.allow(reader, &store, &[row.mailbox]).await?;
         if !self.stop_answer(reader, &store, mail).await? {
             if self.invitation(reader, &store, mail).await?.state == InvitationState::Asks {
                 return invalid("Your reply was already sent. You can still change your answer");
@@ -820,7 +820,7 @@ mod tests {
             address: "bob@bergs.example".into(),
             name: "Bob Berg".into(),
             signature: String::new(),
-            access: "off".into(),
+            assistant: false,
             away: None,
             loads_pictures: false,
             syncs_drafts: false,

@@ -113,9 +113,9 @@ pub(crate) fn kind_name(kind: HomeKind) -> &'static str {
         HomeKind::Weather => "weather",
         HomeKind::House => "house",
         HomeKind::Screen => "screen",
+        HomeKind::Wall => "wall",
         HomeKind::Photo => "photo",
-        HomeKind::Earth => "earth",
-        HomeKind::SetUp => "set_up",
+        HomeKind::Background => "background",
         HomeKind::Other => "other",
     }
 }

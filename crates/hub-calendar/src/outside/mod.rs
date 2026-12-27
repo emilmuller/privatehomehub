@@ -193,6 +193,26 @@ impl Calendars {
         Ok(())
     }
 
+    /// Which account of this person a calendar comes from.
+    fn connected_with(&self, user: Uuid, calendar: Uuid) -> Result<Option<Uuid>> {
+        let mut mine = self.accounts.of(user)?.into_iter();
+        let account = mine.find(|account| account.used_for::<Uses>(PART).contains_key(&calendar));
+        Ok(account.map(|account| account.id))
+    }
+
+    /// Why this person can't choose who sees a calendar.
+    pub(crate) fn why_stays(&self, user: Uuid, calendar: &Calendar) -> Result<Option<String>> {
+        Ok(match &calendar.details.content {
+            CalendarContent::Shared { .. } => {
+                Some("This calendar belongs to another home. They share it with everyone at home".into())
+            }
+            CalendarContent::Connected { service, .. } if self.connected_with(user, calendar.id)?.is_none() => {
+                Some(format!("Only the person who connected this calendar from {service} can choose who sees it"))
+            }
+            _ => None,
+        })
+    }
+
     /// Moves a calendar with everything in it to where these people can see it, and nobody else.
     pub async fn share(&self, viewer: Viewer, id: Uuid, audience: Audience) -> Result<Calendar> {
         let stores = self.stores(viewer).await?;
@@ -200,24 +220,12 @@ impl Calendars {
         if calendar.audience == audience {
             return Ok(calendar);
         }
-        if let CalendarContent::Shared { .. } = calendar.details.content {
-            return invalid("This calendar belongs to another home. They share it with everyone at home");
+        if let Some(why) = self.why_stays(viewer.user, &calendar)? {
+            return invalid(why);
         }
         let _turn = self.worker.turn(id).await;
         let (from, to) = (stores.of(calendar.audience)?, stores.of(audience)?);
-        let mut owner = None;
-        if let CalendarContent::Connected { service, .. } = &calendar.details.content {
-            let mine = self.accounts.of(viewer.user)?.into_iter();
-            owner = mine
-                .filter(|account| account.used_for::<Uses>(PART).contains_key(&id))
-                .map(|account| account.id)
-                .next();
-            if owner.is_none() {
-                return invalid(format!(
-                    "Only the person who connected this calendar from {service} can choose who sees it"
-                ));
-            }
-        }
+        let owner = self.connected_with(viewer.user, id)?;
         let rows = from.events_of(id).await?;
         let people: Vec<Uuid> = rows.iter().flat_map(|row| row.people.iter().map(|person| person.person)).collect();
         to.know_people(&self.family, &people).await?;
@@ -241,7 +249,7 @@ impl Calendars {
             })?;
         }
         // Last: an interruption leaves it twice, but never loses it.
-        from.delete_calendar(id).await?;
+        from.forget_calendar(id).await?;
         Ok(moved)
     }
 

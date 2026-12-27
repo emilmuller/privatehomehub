@@ -6,7 +6,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{Audience, Location, accounts::Service, homes::Access, sky::SkyScene};
+use crate::{
+    Audience,
+    accounts::Service,
+    attachments::{Attachable, ChangeAttachments},
+    homes::Access,
+    sky::SkyScene,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Calendar {
@@ -27,7 +33,7 @@ pub struct CalendarDetails {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// Such as `#3F7AE0`. Apps adjust it to their light and dark looks.
+    /// Such as `#0088FF`, best one of [`COLORS`](crate::colors::COLORS). Apps adjust it to their light and dark looks.
     pub color: String,
     /// One emoji, such as `⚽`, that stands for its events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -443,9 +449,6 @@ pub struct EventDetails {
     /// and so does everybody whom they cannot see.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guests: Option<Vec<Guest>>,
-    /// Anything else in the hub it has to do with: a person, a photo, a list.
-    #[serde(default)]
-    pub about: Vec<Uuid>,
     /// The chat in which people have a video meeting about it. Whoever is not in that chat needs its meeting link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meeting: Option<Uuid>,
@@ -503,9 +506,27 @@ pub struct EditEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<Uuid>,
     pub details: EventDetails,
+    /// Belongs to the same change, and to the same occurrences.
+    #[serde(default, skip_serializing_if = "ChangeAttachments::is_empty")]
+    pub attachments: ChangeAttachments,
 }
 
+/// An event to add, with what is attached to it from the start.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewEvent {
+    #[serde(flatten)]
+    pub details: EventDetails,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachable>,
+}
+
+impl From<EventDetails> for NewEvent {
+    fn from(details: EventDetails) -> Self {
+        Self { details, attachments: Vec::new() }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DeleteEvent {
     #[serde(default)]
     pub scope: Scope,
@@ -586,6 +607,12 @@ impl Occurrence {
             _ => vec![],
         }
     }
+
+    /// Who can see it. In a calendar for everyone at home there can be something that only one of them knows, see
+    /// [`Self::audience`]. Without the calendar it counts as private.
+    pub fn seen_by(&self, calendar: Option<&Calendar>) -> Audience {
+        self.audience.or(calendar.map(|calendar| calendar.audience)).unwrap_or(Audience::Private)
+    }
 }
 
 /// Ticks off, moves or adds something in a calendar that another part of the hub fills. That part does it, so it is one
@@ -633,17 +660,6 @@ impl Look {
     pub fn is_happening(&self) -> bool {
         matches!(self, Self::Event | Self::Task { .. })
     }
-}
-
-/// A place elsewhere whose time and daylight somebody sees next to their own hours.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct WorldPlace {
-    pub id: Uuid,
-    /// Such as `Jaipur`.
-    pub name: String,
-    pub location: Location,
-    /// Such as `Asia/Kolkata`.
-    pub time_zone: String,
 }
 
 /// A part of the hub that can fill a calendar, and what there is to choose about it.
@@ -779,21 +795,6 @@ pub enum Meaning {
     When,
     Repeat,
     Place,
-}
-
-/// Shows what a repeat would do before it is saved.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PreviewRepeat {
-    pub when: When,
-    pub repeat: Repeat,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepeatPreview {
-    /// Such as `Every full moon` or `Every Tuesday`.
-    pub description: String,
-    /// The first few times it happens.
-    pub next: Vec<When>,
 }
 
 /// A day in the catalogue: a feast, a moon phase, the start of summer.

@@ -17,7 +17,10 @@ use jiff::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::known::{Known, Plan, Somebody, Span};
+use crate::{
+    absences,
+    known::{Known, Plan, Somebody, Span},
+};
 
 /// So far ahead there is something to notice, in days.
 pub const AHEAD: i32 = 8;
@@ -34,6 +37,8 @@ pub enum Deed {
     Join { event: Uuid, original: Option<DateTime>, when: When },
     /// They answer an invitation.
     Answer { event: Uuid, original: Option<DateTime>, when: When, reply: Reply },
+    /// These are the ones who go.
+    Going { event: Uuid, people: Vec<Uuid> },
 }
 
 /// Everything there is to notice.
@@ -42,6 +47,7 @@ pub fn all(known: &Known) -> Vec<Notice> {
     who_takes_the_child(known, &mut found);
     two_at_once(known, &mut found);
     nobody_home(known, &mut found);
+    who_is_away(known, &mut found);
     bad_weather_for_plans(known, &mut found);
     invitations(known, &mut found);
     birthdays(known, &mut found);
@@ -145,7 +151,7 @@ fn who_takes_the_child(known: &Known, found: &mut Vec<Notice>) {
             found.push(Notice {
                 at: Some(plan.it.starts_at),
                 people: vec![child.id],
-                private: plan.private,
+                private: plan.is_private(),
                 about: plan.thing(),
                 ..made
             });
@@ -195,7 +201,7 @@ fn reasons<'a>(known: &Known, takers: &[Uuid], keeps: impl Fn(Uuid) -> Option<&'
     let reason = |taker: &Uuid| {
         let plan = keeps(*taker)?;
         let who = if *taker == me { "You have".into() } else { format!("{} has", known.first_name(*taker)) };
-        Some(format!("{who} {}", if plan.private { "a private event" } else { &plan.it.title }))
+        Some(format!("{who} {}", if plan.is_private() { "a private event" } else { &plan.it.title }))
     };
     and(takers.iter().filter_map(reason).collect())
 }
@@ -249,7 +255,7 @@ fn two_at_once(known: &Known, found: &mut Vec<Notice>) {
                 made.weight = if is_soon { weight(known, other.start) } else { Weight::Matters };
                 made.at = Some(other.start);
                 made.people = vec![person];
-                made.private = first.private || second.private;
+                made.private = first.is_private() || second.is_private();
                 made.about = second.thing();
                 if known.has_ai {
                     let have = if person == me { "have" } else { "has" };
@@ -268,12 +274,7 @@ fn two_at_once(known: &Known, found: &mut Vec<Notice>) {
 
 /// Somebody comes to the house, and nobody is there to open.
 fn nobody_home(known: &Known, found: &mut Vec<Notice>) {
-    let grown_ups: Vec<Uuid> =
-        known.people.iter().filter(|person| known.is_grown_up(person)).map(|person| person.id).collect();
-    // A grandmother with an account does not live here. Those who look after somebody do.
-    let carers: HashSet<Uuid> = known.people.iter().flat_map(|person| person.carers.iter().copied()).collect();
-    let here: Vec<Uuid> =
-        if carers.is_empty() { grown_ups } else { grown_ups.into_iter().filter(|id| carers.contains(id)).collect() };
+    let here = known.at_home();
     if !here.contains(&known.me()) {
         return;
     }
@@ -291,7 +292,7 @@ fn nobody_home(known: &Known, found: &mut Vec<Notice>) {
         let mut made = notice("nobody-home", plan.name(), plan.it.icon.as_deref().unwrap_or("🚪"), title, text);
         made.weight = weight(known, plan.it.starts_at);
         made.at = Some(plan.it.starts_at);
-        made.private = plan.private;
+        made.private = plan.is_private();
         made.about = plan.thing();
         if known.has_ai {
             let ask = format!(
@@ -301,6 +302,41 @@ fn nobody_home(known: &Known, found: &mut Vec<Notice>) {
             );
             made.presses.push(Press { label: "Get suggestions".into(), does: Does::Ask(ask) });
         }
+        found.push(made);
+    }
+}
+
+/// Somebody is away for some days, and the event does not say who. Whatever repeats at home depends on it, so this is for
+/// whoever lives here.
+fn who_is_away(known: &Known, found: &mut Vec<Notice>) {
+    let here = known.at_home();
+    if !here.contains(&known.me()) {
+        return;
+    }
+    let mut said = HashSet::new();
+    for plan in ahead(known).filter(|plan| absences::is_open(known, plan)) {
+        let Some(event) = plan.it.event.filter(|event| said.insert(*event)) else { continue };
+        let press =
+            |label: &str, people: Vec<Uuid>| Press { label: label.into(), does: touch(&Deed::Going { event, people }) };
+        let is_ill = plan.nature.unwell;
+        let title = if is_ill {
+            format!("Who is “{}” about?", plan.it.title)
+        } else {
+            format!("Who's going to {}?", plan.it.title)
+        };
+        let text =
+            format!("Starts {}. Their tasks at home can then wait or go to someone else.", known.asked.on(plan.day()));
+        let mut made = notice("who-is-away", event, plan.it.icon.as_deref().unwrap_or("🧳"), title, text);
+        made.weight = Weight::Matters;
+        made.at = Some(plan.it.starts_at);
+        made.about = plan.thing();
+        if !is_ill {
+            made.presses
+                .push(press("Everyone", here.iter().copied().chain(known.children().map(|one| one.id)).collect()));
+        }
+        // More faces than this are better chosen in the event itself, which opens with a press on the notice.
+        let one = |id: &Uuid| press(if *id == known.me() { "Just me" } else { known.first_name(*id) }, vec![*id]);
+        made.presses.extend(here.iter().take(2).map(one));
         found.push(made);
     }
 }
@@ -338,7 +374,7 @@ fn bad_weather_for_plans(known: &Known, found: &mut Vec<Notice>) {
             notice("weather-for-plan", plan.name(), icon, title, format!("{}.", known.asked.at(plan.it.starts_at)));
         made.weight = if worst.sky.thunder { Weight::Matters } else { Weight::Note };
         made.at = Some(plan.it.starts_at);
-        made.private = plan.private;
+        made.private = plan.is_private();
         made.about = plan.thing();
         if known.has_ai && !plan.repeats() {
             let ask = format!(
@@ -375,7 +411,7 @@ fn invitations(known: &Known, found: &mut Vec<Notice>) {
         made.weight = if plan.it.starts_at < known.asked.hours_ahead(72) { Weight::Matters } else { Weight::Note };
         made.at = Some(plan.it.starts_at);
         made.people = vec![*by];
-        made.private = plan.private;
+        made.private = plan.is_private();
         made.about = plan.thing();
         made.presses = vec![answer("Yes", Reply::Yes), answer("No", Reply::No)];
         found.push(made);
@@ -449,7 +485,13 @@ fn weather_to_mind(known: &Known, found: &mut Vec<Notice>) {
         let Some(begins) = hours.iter().position(|hour| is_it(hour)) else { continue };
         let ends = hours[begins..].iter().find(|hour| !is_it(hour)).map(|hour| hour.from);
         let from = hours[begins].from;
-        let title = if from <= now { words.to_owned() } else { format!("{words} from {}", known.asked.clock(from)) };
+        // Everybody knows which night a time tonight belongs to. That of tomorrow afternoon could be over already.
+        let is_tomorrow = from > known.asked.hours_ahead(12) && known.asked.day_of(from) != known.asked.day_of(now);
+        let title = match known.asked.clock(from) {
+            _ if from <= now => words.to_owned(),
+            clock if is_tomorrow => format!("{words} tomorrow from {clock}"),
+            clock => format!("{words} from {clock}"),
+        };
         let text = match ends {
             Some(ends) if kind == "ice" => format!("Until {}. Roads may be slippery.", known.asked.clock(ends)),
             Some(ends) => format!("Until {}.", known.asked.clock(ends)),

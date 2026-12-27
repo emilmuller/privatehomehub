@@ -6,8 +6,9 @@ use std::{collections::HashMap, time::Duration};
 use gpui_kit::{App, AppContext, Context, Entity, SharedString, Subscription};
 use hub_app::keep;
 use hub_client::messenger::Position;
-use hub_map_ui::Pieces;
+use hub_map_ui::Names;
 use hub_position::Problem;
+use hub_views::locations::in_short;
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -99,12 +100,12 @@ impl<T: PartialEq + 'static> Steady<T> {
                 });
             }
         };
-        let (chats, places, pieces) = (Chats::of(cx), Places::of(cx), Pieces::of(cx));
+        let (chats, places, names) = (Chats::of(cx), Places::of(cx), Names::of(cx));
         let (first, second, third) = (again.clone(), again.clone(), again);
         let changes = [
             cx.observe(&chats, move |_, _, cx| first(cx)),
             cx.observe(&places, move |_, _, cx| second(cx)),
-            cx.observe(&pieces, move |_, _, cx| third(cx)),
+            cx.observe(&names, move |_, _, cx| third(cx)),
         ];
         Self { now, _changes: changes }
     }
@@ -124,8 +125,7 @@ pub fn where_people_are(cx: &mut App) -> InShort {
     let mut short = InShort::new();
     for (person, somebody) in people {
         let words = somebody.words(cx);
-        let first = words.split([',', '·']).next().unwrap_or(&words).trim().to_owned();
-        short.insert(person, first.into());
+        short.insert(person, in_short(&words).to_owned().into());
     }
     short
 }

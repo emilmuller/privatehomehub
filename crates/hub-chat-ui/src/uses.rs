@@ -1,48 +1,21 @@
-//! Which model does which kind of work: for the home on the page with the models, and for each person next to what the
-//! assistant may do.
+//! Which model does which kind of work, for everyone at home and for each person. Both are on the page with the models.
 
 use std::{collections::BTreeMap, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online};
-use hub_client::protocol::ai::{AiChoice, AiEvent, AiUse, AiUseNow, AiUses, ChooseForUse, ChosenBy};
-use hub_ui::{ActiveStyle, Card, Choice, Icon, Notice, Picked, Tone, row};
+use hub_app::{Account, AskHub, Loaded, failure};
+use hub_client::protocol::ai::{AiEvent, AiUse, AiUseNow, AiUses, ChooseForUse, ChosenBy};
+use hub_ui::{Card, Choice, Icon, Notice, Picked, Tone, row, row_icon};
+use hub_views::models::{
+    picker::{cost, why},
+    uses::{Pays, about, name},
+};
 
 use crate::assistant::Assistant;
 
 /// Wide enough for the longest name of a model behind the word for the usual choice.
 const CHOICE: f32 = 270.;
-
-pub fn name(what: AiUse) -> &'static str {
-    match what {
-        AiUse::Assistant => "Chats",
-        AiUse::Coding => "Coding",
-        AiUse::Messages => "Messages",
-        AiUse::Tasks => "Scheduled tasks",
-        AiUse::Suggestions => "Suggestions",
-        AiUse::Reading => "Email and documents",
-        AiUse::Photos => "Photos",
-        AiUse::Wiki => "Wiki",
-        AiUse::Small => "Small tasks",
-        AiUse::Other => "Other",
-    }
-}
-
-fn about(what: AiUse) -> &'static str {
-    match what {
-        AiUse::Assistant => "Answers in chats with the assistant",
-        AiUse::Coding => "Chats that work in a folder on a computer",
-        AiUse::Messages => "Replies in chats between people",
-        AiUse::Tasks => "Run on a schedule or when something happens",
-        AiUse::Suggestions => "Looks for things to help with",
-        AiUse::Reading => "Sorts and summarizes email, and reads documents",
-        AiUse::Photos => "Names albums and picks the best photos",
-        AiUse::Wiki => "Keeps the pages up to date",
-        AiUse::Small => "Titles and yes or no decisions",
-        AiUse::Other => "",
-    }
-}
 
 fn icon(what: AiUse) -> Icon {
     match what {
@@ -55,26 +28,6 @@ fn icon(what: AiUse) -> Icon {
         AiUse::Photos => Icon::Photos,
         AiUse::Wiki => Icon::Notes,
         AiUse::Small | AiUse::Other => Icon::Chip,
-    }
-}
-
-/// Who pays for a model.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Pays {
-    Home,
-    /// This person, for what they use.
-    Person,
-    /// This person has a subscription there that includes it.
-    Plan(String),
-}
-
-impl From<&AiChoice> for Pays {
-    fn from(choice: &AiChoice) -> Self {
-        match (choice.own, choice.plan) {
-            (true, true) => Self::Plan(choice.provider.clone()),
-            (true, false) => Self::Person,
-            (false, _) => Self::Home,
-        }
     }
 }
 
@@ -95,7 +48,6 @@ pub struct Shown<'a> {
 
 pub fn list(shown: Shown, cx: &App) -> Card {
     let Shown { uses, now, by, models, spent, on_pick } = shown;
-    let accent = cx.style().colors.accent_text;
     let rows = now.iter().enumerate().map(|(index, AiUseNow { what, model, chosen_by })| {
         let what = *what;
         let is_chosen = *chosen_by == by;
@@ -104,16 +56,14 @@ pub fn list(shown: Shown, cx: &App) -> Card {
             true => uses.home.iter().find(|home| home.what == what && by == ChosenBy::Person),
             false => Some(&now[index]),
         };
-        let usual_by = usual.map(|usual| usual.chosen_by);
-        let usual = usual.and_then(|usual| usual.model.as_ref());
-        let default = usual.map_or("Default".into(), |usual| format!("Default: {}", usual.name));
-        let default = Picked::from(default).note(match what.is_small() {
-            _ if usual_by == Some(ChosenBy::Home) => "Set for everyone at home",
-            true => "Model for small tasks",
-            false => "Default model",
-        });
+        let default = usual.and_then(|usual| usual.model.as_ref());
+        let default = Picked::from(default.map_or("Default".into(), |model| format!("Default: {}", model.name)));
+        let default = match usual {
+            Some(usual) => default.note(why(usual)),
+            None => default,
+        };
         let options = models.iter().map(|(name, pays)| {
-            let cost = uses.hundred.get(name).map_or("Free".into(), |dollars| cost_in_words(*dollars));
+            let cost = cost(uses.hundred.get(name).copied());
             Picked::from(name.clone()).note(match pays {
                 Pays::Home => cost,
                 Pays::Person => format!("Your account. {cost}"),
@@ -132,14 +82,9 @@ pub fn list(shown: Shown, cx: &App) -> Card {
             Some(dollars) => format!("{}. ${dollars:.2} this month", about(what)),
             None => about(what).into(),
         };
-        let icon = icon(what).size(px(20.)).text_color(accent);
-        row(icon, name(what), words, vec![choice.into_any_element()], index == 0, cx)
+        row(row_icon(icon(what), cx), name(what), words, vec![choice.into_any_element()], index == 0, cx)
     });
     Card::new().flush().children(rows.collect::<Vec<_>>())
-}
-
-fn cost_in_words(dollars: f64) -> String {
-    format!("About ${dollars:.2} for 100 messages")
 }
 
 /// The choice of one person, on top of what the home uses.
@@ -170,16 +115,12 @@ impl OwnUses {
     fn choose(&mut self, what: AiUse, model: Option<String>, cx: &mut Context<Self>) {
         self.trouble = None;
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.choose_for_use(&ChooseForUse { what, model }).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(uses) => this.uses = Loaded::Ready(uses),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { ai.choose_for_use(&ChooseForUse { what, model }).await }, |this, answer, cx| {
+            match answer {
+                Ok(uses) => this.uses = Loaded::Ready(uses),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

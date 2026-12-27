@@ -1,5 +1,4 @@
-//! A meeting with a pretend family, for working on the page without a hub and an app. It needs a relay on this computer
-//! (`cargo install iroh-relay --features server`, then `iroh-relay --dev`), and ffmpeg for the pictures:
+//! A meeting with a pretend family, for working on the page without a hub and an app. It needs ffmpeg for the pictures:
 //!
 //!     cargo run -p hub-guests --example pretend
 //!
@@ -15,14 +14,13 @@ use std::{
     f32::consts::TAU,
     fs::File,
     io::Write,
-    net::{IpAddr, Ipv4Addr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
     process::{Command, Stdio},
     sync::mpsc,
     time::{Duration, Instant},
 };
 
-use axum::Router;
 use hub_call::{
     budget::Showing,
     keys::{CallKey, Kind, Part, new_part},
@@ -46,11 +44,9 @@ use hub_sound::{FRAME, RATE, SILENCE};
 use hub_video::Coding;
 use jiff::Timestamp;
 use tokio::{sync::mpsc::unbounded_channel, time::sleep};
-use tower_http::services::ServeDir;
 use uuid::Uuid;
 
-const PAGE: &str = "http://localhost:4180/";
-const RELAY: &str = "http://127.0.0.1:3340/";
+const PAGE: &str = "http://localhost:4180/meet/";
 const PICTURES: u32 = 30;
 /// Name, how high the voice is, and what the camera shows.
 const FAMILY: [(&str, f32, &str); 2] = [
@@ -200,21 +196,12 @@ async fn main() {
     let (changed, mut calls_changed) = unbounded_channel();
     let calls = Calls::start(changed, Some(here())).unwrap();
     let (changed, mut guests_changed) = unbounded_channel();
-    let setup =
-        Setup { secret: [5; 32], relays: vec![RELAY.into()], servers: Vec::new(), calls: calls.clone(), changed };
-    let guests = Guests::start(setup);
-    let link = Link { secret: new_secret(), door: guests.key(), relay: RELAY.into() };
+    let guests = Guests::start(Setup { servers: Vec::new(), calls: calls.clone(), changed });
+    let link = Link { page: PAGE.into(), secret: new_secret() };
     let Keys { id, door, room } = link.keys();
     let card = Card { title: title.into(), host: "Anna".into() }.seal(&room);
     let now = Timestamp::now().as_second();
-    guests.keep(vec![hub_guests::Link {
-        id,
-        chat,
-        key: door,
-        card,
-        relay: RELAY.into(),
-        works: Works::Until(now + 86_400),
-    }]);
+    guests.keep(vec![hub_guests::Link { id, chat, key: door, card, works: Works::Until(now + 86_400) }]);
 
     let key = [9; 32];
     let mut folder = std::env::args_os().nth(1).map(PathBuf::from);
@@ -228,10 +215,10 @@ async fn main() {
         Person { part: part.to_vec().into(), name: name.into(), who: Uuid::new_v4(), is_guest: false, gives }
     });
 
-    let page = ServeDir::new(concat!(env!("CARGO_MANIFEST_DIR"), "/page"));
+    let page = guests.router().into_make_service_with_connect_info::<SocketAddr>();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:4180").await.unwrap();
-    tokio::spawn(async move { axum::serve(listener, Router::new().fallback_service(page)).await });
-    println!("{}", link.write(PAGE));
+    tokio::spawn(async move { axum::serve(listener, page).await });
+    println!("{}", link.write());
 
     // What the app does for the family.
     let mut told: HashMap<Uuid, Room> = HashMap::new();

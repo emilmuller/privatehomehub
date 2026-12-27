@@ -23,7 +23,7 @@ use crate::{
     colors::Colors,
     outside::{Place, Sky, Weather},
     scroll::bars,
-    system::{self, Accent, System},
+    system::{self, Accent, AccentColor, System},
     window_glass::{self, Transparency, wants_through},
 };
 
@@ -244,7 +244,7 @@ pub struct Metrics {
 }
 
 /// Keeps a window in the style of the app, see [`Style::follow_system`].
-pub type Follows = [Subscription; 10];
+pub type Follows = [Subscription; 11];
 
 /// How large letters are, and how high a line of them is. The two belong together: neither changes alone.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -301,6 +301,8 @@ pub struct Style {
     pub dark: bool,
     /// Whether a picture is behind all of it, see [`over_photo`](crate::over_photo).
     pub on_photo: bool,
+    /// Whether this is on a pane of glass. Nothing there is glass itself.
+    pub on_glass: bool,
     /// How much comes through windows, if anything does.
     pub(crate) through: Option<Transparency>,
     pub colors: Colors,
@@ -395,6 +397,7 @@ pub(crate) fn init(cx: &mut App) {
     cx.set_global(Outside::default());
     cx.set_global(Night::default());
     cx.set_global(Transparency::default());
+    cx.set_global(AccentColor::default());
     cx.set_global(IconStyle::default());
     system::init(Platform::current(), cx);
     apply(cx.window_appearance(), cx);
@@ -444,6 +447,7 @@ impl Style {
             cx.observe_global_in::<Outside>(window, again),
             cx.observe_global_in::<System>(window, again),
             cx.observe_global_in::<Transparency>(window, again),
+            cx.observe_global_in::<AccentColor>(window, again),
             cx.observe_global_in::<IconStyle>(window, again),
             // Its glass depends on the screen that it is on.
             cx.observe_window_bounds(window, |_, window, cx| window_glass::fit(window, cx)),
@@ -470,6 +474,7 @@ impl Style {
             platform,
             dark,
             on_photo: false,
+            on_glass: false,
             through,
             colors: Colors::new(platform, dark, accent, through),
             app_icons: Look::Default,
@@ -553,8 +558,12 @@ impl Style {
 
     /// The same style when it is dark.
     pub(crate) fn by_night(&self, cx: &App) -> Self {
-        let colors = Colors::new(self.platform, true, cx.global::<System>().accent, self.through);
-        Self { dark: true, colors, ..self.clone() }
+        self.when(true, cx)
+    }
+
+    fn when(&self, dark: bool, cx: &App) -> Self {
+        let colors = Colors::new(self.platform, dark, AccentColor::now(cx), self.through);
+        Self { dark, colors, ..self.clone() }
     }
 }
 
@@ -572,22 +581,33 @@ pub fn set_night(is_night: bool, cx: &mut App) {
     }
 }
 
-fn apply(system: WindowAppearance, cx: &mut App) {
-    cx.set_reduce_motion(!system::wants_motion());
+/// The style that people chose, if the app is dark for another reason right now, see [`set_night`]. For whatever is not on
+/// the way to the earth, such as what stays on the desktop.
+pub(crate) fn beside_night(cx: &App) -> Option<Arc<Style>> {
+    let is_other = cx.global::<Night>().0 && !wants_dark(cx.window_appearance(), cx);
+    is_other.then(|| Arc::new(own(cx).when(false, cx)))
+}
+
+/// Whether the app is dark because of what people chose here or in the system.
+fn wants_dark(system: WindowAppearance, cx: &App) -> bool {
     let wanted = match std::env::var("HUB_THEME").as_deref() {
         Ok("dark") => Appearance::Dark,
         Ok("light") => Appearance::Light,
         _ => *cx.global::<Appearance>(),
     };
     let is_dark = matches!(system, WindowAppearance::Dark | WindowAppearance::VibrantDark);
-    let dark = match wanted {
-        _ if cx.global::<Night>().0 => true,
+    match wanted {
         Appearance::Dark => true,
         Appearance::Light => false,
         Appearance::System => is_dark,
         Appearance::Sky => is_dark || Sky::at(&jiff::ZonedDateTime::now(), Outside::get(cx).place).is_dark(),
-    };
-    let accent = cx.global::<System>().accent;
+    }
+}
+
+fn apply(system: WindowAppearance, cx: &mut App) {
+    cx.set_reduce_motion(!system::wants_motion());
+    let dark = cx.global::<Night>().0 || wants_dark(system, cx);
+    let accent = AccentColor::now(cx);
     let scale = cx.global::<TextSize>().scale(cx);
     TEXT_SCALE.store(scale.to_bits(), Relaxed);
     let fonts = cx.text_system().all_font_names();
@@ -619,6 +639,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         theme.colors.background = colors.window;
         theme.colors.caret = colors.accent_text;
         theme.colors.selection = colors.selected_text;
+        (theme.colors.link, theme.colors.link_hover) = (colors.accent_text, colors.accent_text);
         theme.colors.border = colors.flyout_border;
         theme.colors.popover = colors.flyout;
         theme.colors.popover_foreground = colors.text;
@@ -626,8 +647,15 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         theme.colors.accent_foreground = colors.text;
         theme.colors.switch = colors.text_disabled;
         theme.colors.overlay = Hsla { a: if style.dark { 0.55 } else { 0.3 }, ..gpui_kit::black() };
-        theme.colors.primary = colors.accent;
+        theme.colors.primary = colors.accent_ground;
         theme.colors.primary_foreground = colors.on_accent;
+        theme.colors.table = gpui_kit::transparent_black();
+        theme.colors.table_head = gpui_kit::transparent_black();
+        theme.colors.table_head_foreground = colors.text_secondary;
+        theme.colors.table_hover = colors.subtle_hover;
+        theme.colors.table_active = colors.selected;
+        theme.colors.table_active_border = colors.accent;
+        theme.colors.table_row_border = colors.divider;
         // The colors of changed lines.
         theme.colors.success = colors.added_line;
         theme.colors.danger = colors.removed_line;
@@ -715,8 +743,8 @@ pub trait StyledText: Styled + Sized {
         self.text_size(whole * part).line_height(whole)
     }
 
-    /// Another size than usual, for a headline or a large number. With a line as high as the fonts of all systems are. In a lower one the end of a g is
-    /// missing where something is cut to fit.
+    /// Another size than usual, for a headline or a large number. With a line as high as the fonts of all systems are. In a
+    /// lower one the end of a g is missing where something is cut to fit.
     fn text_as_large_as(self, size: Pixels) -> Self {
         self.text_size(size).line_height((size * 1.36).ceil())
     }

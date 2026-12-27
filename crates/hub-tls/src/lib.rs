@@ -8,137 +8,34 @@
 //! Between hubs of different homes, where the connection is made by something else, a hub proves with a [`Proof`] who it
 //! is.
 
-use std::{
-    fmt,
-    sync::{Arc, Mutex},
-};
+//!
+//! A browser is only ever an app, so there is no [`HubIdentity`] there.
 
-use aws_lc_rs::digest::{SHA256, digest};
+mod app;
+#[cfg(not(target_family = "wasm"))]
+mod hub;
+mod proof;
+
+use std::sync::Arc;
+
+use hub_primitives::sha256;
 use hub_protocol::HubKey;
-use rcgen::{CertificateParams, DnType, KeyPair, PKCS_ML_DSA_65, PublicKeyData, SignatureAlgorithm, SigningKey};
-use rustls::{
-    CertificateError, ClientConfig, DigitallySignedStruct, DistinguishedName, Error, ServerConfig, SignatureScheme,
-    client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-    crypto::{CryptoProvider, aws_lc_rs as tls, verify_tls13_signature},
-    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
-    server::ParsedCertificate,
-};
-use zeroize::Zeroizing;
+use rustls::{CipherSuite, NamedGroup, crypto::CryptoProvider};
+
+pub use app::{LearnedKey, Trust, client_config};
+#[cfg(not(target_family = "wasm"))]
+pub use hub::HubIdentity;
+pub use proof::Proof;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TlsError {
     #[error("this hub was made by an older version that had another kind of identity key, and has to be set up again")]
     OldIdentity,
+    #[cfg(not(target_family = "wasm"))]
     #[error("the hub's identity key is damaged")]
     Identity(#[from] rcgen::Error),
     #[error("encrypted connections could not be set up")]
-    Setup(#[from] Error),
-}
-
-/// The secret half of a hub's identity. Whoever has it can pretend to be the hub.
-pub struct HubIdentity {
-    pair: KeyPair,
-}
-
-impl HubIdentity {
-    /// Creates the secret for a new hub, to be stored and passed to [`HubIdentity::from_secret`].
-    pub fn generate_secret() -> Result<Zeroizing<Vec<u8>>, TlsError> {
-        Ok(Zeroizing::new(KeyPair::generate_for(&PKCS_ML_DSA_65)?.serialize_der()))
-    }
-
-    pub fn from_secret(pkcs8: &[u8]) -> Result<Self, TlsError> {
-        let der = PrivatePkcs8KeyDer::from(pkcs8.to_vec());
-        match KeyPair::from_pkcs8_der_and_sign_algo(&der, &PKCS_ML_DSA_65) {
-            Ok(pair) => Ok(Self { pair }),
-            Err(_) if KeyPair::try_from(&der).is_ok() => Err(TlsError::OldIdentity),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    pub fn key(&self) -> HubKey {
-        fingerprint(&self.pair.subject_public_key_info())
-    }
-
-    /// Proves to somebody that `message` comes from this hub. Begin it with words that nothing else is signed with.
-    pub fn prove(&self, message: &[u8]) -> Result<Proof, TlsError> {
-        Ok(Proof { key: self.pair.der_bytes().to_vec(), signature: self.pair.sign(message)? })
-    }
-
-    /// TLS settings for the hub. The certificate only exists because TLS wants one. Apps look at nothing but its key.
-    pub fn server_config(&self) -> Result<ServerConfig, TlsError> {
-        let mut params = CertificateParams::new(vec!["homehub.local".into()])?;
-        params.distinguished_name.push(DnType::CommonName, "Private Home Hub");
-        let certificate = params.self_signed(&self.pair)?;
-        let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(self.pair.serialize_der()));
-        let mut config = ServerConfig::builder_with_provider(provider())
-            .with_protocol_versions(&[&rustls::version::TLS13])?
-            .with_no_client_auth()
-            .with_single_cert(vec![certificate.der().clone()], key)?;
-        config.alpn_protocols = protocols();
-        Ok(config)
-    }
-}
-
-/// A message was signed by a hub.
-pub struct Proof {
-    pub key: Vec<u8>,
-    pub signature: Vec<u8>,
-}
-
-impl Proof {
-    /// The hub that signed `message`, or nothing if none did.
-    pub fn of(&self, message: &[u8]) -> Option<HubKey> {
-        let algorithms = tls::default_provider().signature_verification_algorithms;
-        let (_, kinds) = algorithms.mapping.iter().find(|(scheme, _)| *scheme == SignatureScheme::ML_DSA_65)?;
-        kinds.first()?.verify_signature(&self.key, message, &self.signature).ok()?;
-        Some(fingerprint(&PublicKey(&self.key).subject_public_key_info()))
-    }
-}
-
-struct PublicKey<'a>(&'a [u8]);
-
-impl PublicKeyData for PublicKey<'_> {
-    fn der_bytes(&self) -> &[u8] {
-        self.0
-    }
-
-    fn algorithm(&self) -> &'static SignatureAlgorithm {
-        &PKCS_ML_DSA_65
-    }
-}
-
-/// Which hub an app is willing to talk to.
-#[derive(Clone)]
-pub enum Trust {
-    /// Only the hub with this key.
-    Only(HubKey),
-    /// Any hub, and note its key. Only for asking an unknown address who it is: afterwards connect again with
-    /// [`Trust::Only`], and let sign-in prove that the key belongs to the real hub.
-    Learn(LearnedKey),
-}
-
-/// Filled in when a connection with [`Trust::Learn`] is made.
-#[derive(Clone, Default)]
-pub struct LearnedKey(Arc<Mutex<Option<HubKey>>>);
-
-impl LearnedKey {
-    pub fn get(&self) -> Option<HubKey> {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-}
-
-/// TLS settings for an app.
-pub fn client_config(trust: Trust) -> Result<ClientConfig, TlsError> {
-    let provider = provider();
-    let verifier = Arc::new(HubVerifier { trust, provider: provider.clone() });
-    let mut config = ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13])?
-        .dangerous() // "Dangerous" is rustls's name for any custom check. Ours is stricter than the usual one.
-        .with_custom_certificate_verifier(verifier)
-        .with_no_client_auth();
-    config.enable_sni = false;
-    config.alpn_protocols = protocols();
-    Ok(config)
+    Setup(#[from] rustls::Error),
 }
 
 /// HTTP/2 needs only one connection for everything an app does at the same time.
@@ -146,90 +43,27 @@ fn protocols() -> Vec<Vec<u8>> {
     vec![b"h2".to_vec(), b"http/1.1".to_vec()]
 }
 
+/// Only what is safe from quantum computers.
 fn provider() -> Arc<CryptoProvider> {
-    Arc::new(CryptoProvider {
-        cipher_suites: vec![
-            tls::cipher_suite::TLS13_AES_256_GCM_SHA384,
-            tls::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
-        ],
-        kx_groups: vec![tls::kx_group::X25519MLKEM768],
-        ..tls::default_provider()
-    })
-}
-
-struct HubVerifier {
-    trust: Trust,
-    provider: Arc<CryptoProvider>,
-}
-
-impl fmt::Debug for HubVerifier {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("HubVerifier")
-    }
-}
-
-impl ServerCertVerifier for HubVerifier {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, Error> {
-        let key = hub_key(end_entity)?;
-        match &self.trust {
-            Trust::Only(expected) if *expected != key => {
-                return Err(CertificateError::ApplicationVerificationFailure.into());
-            }
-            Trust::Only(_) => {}
-            Trust::Learn(learned) => *learned.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(key),
-        }
-        Ok(ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        _message: &[u8],
-        _certificate: &CertificateDer<'_>,
-        _signature: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, Error> {
-        Err(Error::General("only TLS 1.3 is allowed".into()))
-    }
-
-    // Proves that the other side holds the secret half of the key checked above.
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        certificate: &CertificateDer<'_>,
-        signature: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, Error> {
-        verify_tls13_signature(message, certificate, signature, &self.provider.signature_verification_algorithms)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        vec![SignatureScheme::ML_DSA_65]
-    }
-
-    fn root_hint_subjects(&self) -> Option<&[DistinguishedName]> {
-        None
-    }
-}
-
-/// What apps know the owner of this certificate by.
-fn hub_key(certificate: &CertificateDer<'_>) -> Result<HubKey, Error> {
-    Ok(fingerprint(&ParsedCertificate::try_from(certificate)?.subject_public_key_info()))
+    let mut provider = Arc::unwrap_or_clone(hub_primitives::tls());
+    provider.cipher_suites.retain(|suite| {
+        matches!(suite.suite(), CipherSuite::TLS13_AES_256_GCM_SHA384 | CipherSuite::TLS13_CHACHA20_POLY1305_SHA256)
+    });
+    provider.kx_groups.retain(|group| group.name() == NamedGroup::X25519MLKEM768);
+    Arc::new(provider)
 }
 
 /// `key` is in the form certificates have it in, which says what kind of key it is.
 fn fingerprint(key: &[u8]) -> HubKey {
-    HubKey(digest(&SHA256, key).as_ref().try_into().expect("SHA-256 is 32 bytes"))
+    HubKey(sha256(key))
 }
 
 #[cfg(test)]
 mod tests {
+    use rcgen::KeyPair;
+    use rustls::{ClientConnection, Error, ServerConnection, pki_types::ServerName};
+
     use super::*;
-    use rustls::{ClientConnection, ServerConnection};
 
     fn handshake(identity: &HubIdentity, trust: Trust) -> Result<(), Error> {
         let name = ServerName::try_from("127.0.0.1").unwrap();

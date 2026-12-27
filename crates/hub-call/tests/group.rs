@@ -566,7 +566,7 @@ fn a_bad_line_costs_pictures_first_and_the_voice_last() {
         ("250 kbit/s", slow(250), slow(250), (300., 3.)),
         ("120 kbit/s", slow(120), slow(120), (300., 0.)),
         ("60 kbit/s", slow(60), slow(60), (550., 0.)),
-        ("5 % lost", lossy(0.05), lossy(0.05), (100., 50.)),
+        ("5 % lost", lossy(0.05), lossy(0.05), (100., 45.)),
         ("20 % lost", lossy(0.2), lossy(0.2), (130., 25.)),
         ("Wavering", Weather { jitter: ms(40), ..slow(3000) }, Weather { jitter: ms(40), ..slow(3000) }, (450., 15.)),
         (

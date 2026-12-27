@@ -9,7 +9,7 @@ use std::{
     fs, io,
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
@@ -17,7 +17,9 @@ use hub_client::{
     Error as HubError, Session, Source as Local,
     protocol::{FileKind, PreviewSize},
 };
+use hub_tasks::wait_here;
 use image::{DynamicImage, ImageFormat, RgbaImage};
+use parking_lot::Mutex;
 use tokio::{
     runtime::Handle,
     time::{sleep, timeout},
@@ -42,7 +44,7 @@ use windows::{
 use windows_registry::LOCAL_MACHINE;
 
 use super::{
-    Label, WindowsDisk, is_as_it_came, lock, plain,
+    Label, WindowsDisk, is_as_it_came, plain,
     tell::{Told, tell},
 };
 use crate::place::Node;
@@ -66,7 +68,7 @@ struct Source {
 impl Source {
     /// Windows asks again when it hears that something is different.
     fn wait_for(self: &Arc<Self>, id: Uuid, path: PathBuf) {
-        if !lock(&self.awaited).insert(id) {
+        if !self.awaited.lock().insert(id) {
             return;
         }
         let this = self.clone();
@@ -82,7 +84,7 @@ impl Source {
                     Err(_) => break,
                 }
             }
-            lock(&this.awaited).remove(&id);
+            this.awaited.lock().remove(&id);
         });
     }
 }
@@ -181,7 +183,7 @@ impl IInitializeWithItem_Impl for Preview_Impl {
             CoTaskMemFree(Some(name.as_ptr().cast()));
             PathBuf::from(path.to_os_string())
         };
-        *lock(&self.of) = Some((which(&path)?, path));
+        *self.of.lock() = Some((which(&path)?, path));
         Ok(())
     }
 }
@@ -192,7 +194,7 @@ impl IThumbnailProvider_Impl for Preview_Impl {
             return Err(E_POINTER.into());
         }
         let size = size.max(1);
-        let (id, path) = lock(&self.of).clone().ok_or(WTS_E_FAILEDEXTRACTION)?;
+        let (id, path) = self.of.lock().clone().ok_or(WTS_E_FAILEDEXTRACTION)?;
         let from_hub = match id {
             Some(id) => self.ask_hub(id, &path, size),
             None => Err(WTS_E_FAILEDEXTRACTION.into()),
@@ -223,18 +225,18 @@ impl Preview {
                 jpeg => jpeg.map(Ok),
             }
         };
-        let jpeg = match self.source.runtime.block_on(async { timeout(PATIENCE, ask).await }) {
-            Ok(Ok(Ok(jpeg))) => jpeg,
-            Ok(Ok(Err(true))) => {
+        let jpeg = match wait_here(&self.source.runtime, async { timeout(PATIENCE, ask).await }) {
+            Some(Ok(Ok(Ok(jpeg)))) => jpeg,
+            Some(Ok(Ok(Err(true)))) => {
                 self.source.wait_for(id, path.into());
                 return Err(WTS_E_EXTRACTIONPENDING.into());
             }
-            Ok(Ok(Err(false)) | Err(HubError::Refused(_))) => return Err(WTS_E_FAILEDEXTRACTION.into()),
-            Ok(Err(error)) => {
+            Some(Ok(Ok(Err(false)) | Err(HubError::Refused(_)))) => return Err(WTS_E_FAILEDEXTRACTION.into()),
+            Some(Ok(Err(error))) => {
                 tracing::debug!(%id, %error, "a preview does not arrive");
                 return Err(WTS_E_EXTRACTIONPENDING.into());
             }
-            Err(_) => return Err(WTS_E_EXTRACTIONPENDING.into()),
+            Some(Err(_)) | None => return Err(WTS_E_EXTRACTIONPENDING.into()),
         };
         image::load_from_memory_with_format(&jpeg, ImageFormat::Jpeg).map_err(|error| {
             tracing::debug!(%id, %error, "a preview makes no sense");

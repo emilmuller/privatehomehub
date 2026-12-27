@@ -1,5 +1,5 @@
 //! What the pretend AI designs itself, to see that a design looks right in the app: a ticket and a week to tick off, which
-//! it saves, a timer, times that count down, sliders, shapes to press and words on a photo.
+//! it saves, a timer, times that count down, sliders, shapes to press, words on a photo, and buttons that do things in the app.
 
 use hub_client::{
     Session,
@@ -9,18 +9,37 @@ use serde_json::{Value, json};
 
 use crate::{pretend_ai::Say, projects::wait};
 
-/// One chat with all of them.
+/// One chat with all of them, and one with programs that run on the device.
 pub async fn fill(owner: &Session) -> anyhow::Result<()> {
-    let id = owner.ai().start(&NewConversation::default()).await?.id;
-    for question in [
+    ask_all(
+        owner,
+        &[
+            "Can you make a game of snake?",
+            "I want to make a beat",
+            "How does gravity work?",
+            "Does the new sofa fit in the living room?",
+            "Can you make a puzzle out of our photo from the Alps?",
+            "Can you make a really cool animation?",
+        ],
+    )
+    .await?;
+    let questions = [
         "Can you show our flight to Lisbon like a boarding pass?",
         "How long does the bread need?",
         "When is the next bus?",
         "What would the mortgage cost us each month?",
+        "What do we need for pancakes for eight on Sunday?",
         "Who sits where on Saturday?",
+        "Leo is ill, so we can't go to Rose on Saturday. Who needs to know?",
         "Write a postcard to Grandma",
         "Can you help Emma keep up her reading?",
-    ] {
+    ];
+    ask_all(owner, &questions).await
+}
+
+async fn ask_all(owner: &Session, questions: &[&str]) -> anyhow::Result<()> {
+    let id = owner.ai().start(&NewConversation::default()).await?.id;
+    for &question in questions {
         owner.ai().say(id, question).await?;
         wait(owner, id).await?;
         // It asks before everyone at home gets something. More than once for a table, an element and what uses it.
@@ -55,11 +74,47 @@ pub fn turn(question: &str, turn: usize) -> Option<Say> {
             "The mortgage",
             include_str!("designs/mortgage.js"),
         ),
+        () if about("pancakes") => (
+            "This is enough for eight. Tick what you have, and add the rest to the list or ask Alice.",
+            "Pancakes on Sunday",
+            include_str!("designs/pancakes.js"),
+        ),
         () if about("sits where") => {
             ("Here's a first plan, with the children next to each other.", "Who sits where", {
                 include_str!("designs/table.js")
             })
         }
+        () if about("game of snake") => {
+            ("Click the board and use the arrow keys.", "Snake", include_str!("programs/snake.js"))
+        }
+        () if about("make a beat") => {
+            ("Tap the squares. It remembers your beat.", "Beat maker", include_str!("programs/beat.js"))
+        }
+        () if about("gravity work") => (
+            "Everything pulls on everything else. Launch a planet of your own to see what happens.",
+            "Planets",
+            include_str!("programs/planets.js"),
+        ),
+        () if about("new sofa fit") => (
+            "It fits. Drag the furniture to try other places, and drag the floor to look around.",
+            "The living room",
+            include_str!("programs/room.js"),
+        ),
+        () if about("cool animation") => (
+            "Northern lights over a cabin. Move the pointer across them.",
+            "Northern lights",
+            include_str!("programs/aurora.js"),
+        ),
+        () if about("puzzle out of") => (
+            "Here it is, with 24 pieces. Every piece you place stays there until you shuffle them.",
+            "A puzzle from the Alps",
+            include_str!("programs/puzzle.js"),
+        ),
+        () if about("who needs to know") => (
+            "Rose, and Tom if they still get the cake. Both messages are ready.",
+            "Messages about Saturday",
+            include_str!("designs/cancel.js"),
+        ),
         () if about("postcard") => ("", "A postcard", include_str!("designs/postcard.js")),
         () => return None,
     };
@@ -120,7 +175,7 @@ fn habit_week(turn: usize) -> Say {
                 and an element that looks after its own days.",
             calls: one(
                 "change_data",
-                json!({ "database": "home", "summary": "Create a table for habits", "statements": tables }),
+                json!({ "database": "home", "summary": "Keep track of habits", "statements": tables }),
             ),
             ..Say::default()
         },

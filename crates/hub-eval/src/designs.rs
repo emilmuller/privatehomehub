@@ -6,6 +6,7 @@ use hub_client::protocol::{
     design::Node,
     screens::{Look, Part},
 };
+use hub_screens::programs;
 use jiff::ToSpan;
 
 use crate::{
@@ -118,7 +119,8 @@ async fn keeps_to_a_list(world: &mut World) -> anyhow::Result<()> {
     world
         .ask("Put milk, bread and tomatoes on the shopping list and show me the list so that I can tick things off")
         .await?;
-    world.check_saw("a list does this best", designs(&world.looks).is_empty(), world.shown.clone());
+    let is_plain = designs(&world.looks).is_empty() && !world.looks.iter().any(|look| !programs(look).is_empty());
+    world.check_saw("a list does this best", is_plain, world.shown.clone());
     world.check_saw("one can tick things off", world.shown.contains("check: Some"), world.shown.clone());
     Ok(())
 }

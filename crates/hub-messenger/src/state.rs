@@ -3,10 +3,13 @@
 
 use std::{collections::BTreeSet, fmt};
 
-use hub_protocol::{Bytes, HubKey, chats::PublicIdentity};
+use hub_protocol::{
+    Bytes, Circle, HubKey,
+    chats::{Contact, NewChat, PublicIdentity},
+    known::More,
+};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{Error, identity::Address};
@@ -37,10 +40,19 @@ pub struct ChatState {
     /// backup.
     #[serde(default)]
     pub changed: Timestamp,
-    /// What a newer app says about the chat. It stays there when this one changes something else.
+    /// Names of features that change who may do what in the group. An app that does not know one of them still follows the
+    /// chat, but it cannot judge what others do to the group, and does nothing to it itself. Only an admin decides about
+    /// them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+    /// What a newer app says about the chat. It stays there when this one changes something else, and the same goes for
+    /// everything in it.
     #[serde(flatten)]
-    pub newer: Map<String, Value>,
+    pub newer: More,
 }
+
+/// The features in [`ChatState::needs`] that this version knows the rules of.
+const KNOWN_NEEDS: [&str; 0] = [];
 
 /// Some of the people at a home who share more than a chat, see [`hub_protocol::Circle`]. Their hub knows what the group is
 /// called and who of that home is in it, because it has to keep everybody else away from their files. The chat follows it.
@@ -57,6 +69,8 @@ pub struct HomeGroup {
     /// change after they do.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<Uuid>,
+    #[serde(flatten)]
+    pub newer: More,
 }
 
 /// What stands for a chat wherever it is shown.
@@ -78,6 +92,9 @@ pub struct Photo {
     pub key: Bytes,
     /// Who gave it to the hub. Their devices delete it there when another one takes its place.
     pub from: Address,
+    /// What a newer app says about it.
+    #[serde(flatten)]
+    pub newer: More,
 }
 
 /// Somebody wants the AI of a home in the chat. It reads along on the hub of that home, so nobody else decides alone.
@@ -91,6 +108,9 @@ pub struct AskedAi {
     pub ai: Option<Member>,
     /// The homes that have agreed.
     pub agreed: Vec<HubKey>,
+    /// What a newer app says about it.
+    #[serde(flatten)]
+    pub newer: More,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +120,9 @@ pub struct MeetingLink {
     /// When it stops working. `None` if that depends on an event in the calendar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<Timestamp>,
+    /// What a newer app says about it.
+    #[serde(flatten)]
+    pub newer: More,
 }
 
 impl MeetingLink {
@@ -131,7 +154,11 @@ pub struct Member {
     #[serde(default)]
     pub home: String,
     pub identity: PublicIdentity,
+    /// There are only these. A newer app that needs another one says here which of them comes closest.
     pub role: MemberRole,
+    /// What a newer app says about it.
+    #[serde(flatten)]
+    pub newer: More,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,7 +220,7 @@ impl ChatState {
             return;
         }
         let place = self.asked.iter().position(|asked| asked.home == home).unwrap_or_else(|| {
-            self.asked.push(AskedAi { home, by, ai: None, agreed: Vec::new() });
+            self.asked.push(AskedAi { home, by, ai: None, agreed: Vec::new(), newer: More::new() });
             self.asked.len() - 1
         });
         let asked = &mut self.asked[place];
@@ -228,6 +255,11 @@ impl ChatState {
         }
     }
 
+    /// Whether this version knows who may do what in the chat.
+    pub fn has_known_rules(&self) -> bool {
+        self.needs.iter().all(|name| KNOWN_NEEDS.contains(&name.as_str()))
+    }
+
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("plain data")
     }
@@ -243,12 +275,39 @@ impl ChatState {
         self.members.iter().find(|member| is_orphan && member.role == MemberRole::Member).map(|member| member.address)
     }
 
+    /// Anybody can work out the id of the chat between two people or of a group. Whoever starts it first says who is in
+    /// it, so without this somebody else could have a place in it before the others have written a word.
+    pub(crate) fn is_what_its_id_says(&self, chat: Uuid, me: Address, contacts: &[Contact], groups: &[Circle]) -> bool {
+        let is_person = |member: &&Member| member.role != MemberRole::Ai;
+        let people: Vec<Address> = self.members.iter().filter(is_person).map(|member| member.address).collect();
+        match (self.kind, &self.group) {
+            (ChatKind::Direct, _) => match people[..] {
+                [one, other] => NewChat::id_of_two(one, other) == chat,
+                // The other one has left.
+                _ => people.len() < 2,
+            },
+            (ChatKind::Group, Some(group)) => Circle::chat(group.id, group.home) == chat,
+            (ChatKind::Group, None) => {
+                !contacts.iter().any(|contact| NewChat::id_of_two(me, contact.address) == chat)
+                    && !groups.iter().any(|group| Circle::chat(group.id, me.home) == chat)
+            }
+        }
+    }
+
     /// Whether this member may turn the chat into `next`. Every device decides this for itself, because the hub cannot
     /// and should not. `leaving` are members who said that they want to go.
+    ///
+    /// Some of it depends on the rules of the chat ([`Self::needs`]). The rest always holds, because it is about who can
+    /// read what is said here.
     pub(crate) fn may_become(&self, next: &Self, by: Address, leaving: &[Address]) -> Result<(), Error> {
         let refuse = |why| Err(Error::Forged(why));
         let Some(author) = self.member(by) else { return refuse("a change by someone who is not in the chat") };
-        if author.role == MemberRole::Ai && self != next {
+        let is_admin = author.role == MemberRole::Admin;
+        if self.needs != next.needs && !is_admin {
+            return refuse("new rules that only an admin can make");
+        }
+        let has_known_rules = self.has_known_rules() && next.has_known_rules();
+        if author.role == MemberRole::Ai && self != next && has_known_rules {
             return refuse("a change by the AI");
         }
         if self.kind != next.kind {
@@ -271,13 +330,13 @@ impl ChatState {
             }
             match self.member(member.address) {
                 Some(_) if heir == Some(member.address) && member.role == MemberRole::Admin => {}
-                Some(before) if before.role != member.role && author.role != MemberRole::Admin => {
+                Some(before) if before.role != member.role && !is_admin && has_known_rules => {
                     return refuse("a new role that only an admin can give");
                 }
                 Some(before) if (before.role == MemberRole::Ai) != (member.role == MemberRole::Ai) => {
                     return refuse("an AI that pretends to be a person");
                 }
-                None if member.role == MemberRole::Admin && author.role != MemberRole::Admin => {
+                None if member.role == MemberRole::Admin && !is_admin && has_known_rules => {
                     return refuse("a new admin that only an admin can add");
                 }
                 None if self.kind == ChatKind::Direct && member.role != MemberRole::Ai => {
@@ -325,7 +384,7 @@ impl ChatState {
         for member in gone {
             let may = member.role == MemberRole::Ai
                 || leaving.contains(&member.address)
-                || (author.role == MemberRole::Admin && self.kind == ChatKind::Group);
+                || (self.kind == ChatKind::Group && (is_admin || !has_known_rules));
             if !may {
                 return refuse("someone removed by a member who may not do that");
             }
@@ -352,6 +411,7 @@ mod tests {
             home: "Home".into(),
             identity: PublicIdentity { signing: Bytes(vec![1]), sealing: Bytes(vec![2]) },
             role,
+            newer: More::new(),
         }
     }
 
@@ -363,7 +423,8 @@ mod tests {
             emoji,
             members,
             photo: None,
-            newer: Map::new(),
+            needs: Vec::new(),
+            newer: More::new(),
             asked: Vec::new(),
             link: None,
             group: None,
@@ -420,6 +481,46 @@ mod tests {
     }
 
     #[test]
+    fn nobody_takes_a_place_in_a_chat_that_others_have_not_begun() {
+        let [bob, alice, eve] = [OURS; 3].map(|home| member(home, MemberRole::Admin));
+        let ai = member(OURS, MemberRole::Ai);
+        let contacts = [&alice, &eve].map(|who| Contact {
+            address: who.address,
+            home: "Home".into(),
+            person: Some(Uuid::new_v4()),
+            name: "Someone".into(),
+            identity: None,
+        });
+        let family = Circle { id: Uuid::new_v4(), ..Circle::of(Vec::new()) };
+        let fits = |chat: Uuid, kind: ChatKind, members: &[&Member], of: Option<Uuid>| {
+            let of = of.map(|id| HomeGroup {
+                home: OURS,
+                id,
+                changed: Timestamp::UNIX_EPOCH,
+                waiting: Vec::new(),
+                newer: More::default(),
+            });
+            let state = ChatState { kind, group: of, ..group(members.iter().copied().cloned().collect()) };
+            state.is_what_its_id_says(chat, bob.address, &contacts, std::slice::from_ref(&family))
+        };
+
+        let with_alice = NewChat::id_of_two(alice.address, bob.address);
+        assert!(fits(with_alice, ChatKind::Direct, &[&bob, &alice], None));
+        assert!(fits(with_alice, ChatKind::Direct, &[&bob, &alice, &ai], None));
+        assert!(fits(with_alice, ChatKind::Direct, &[&bob], None));
+        assert!(!fits(with_alice, ChatKind::Direct, &[&bob, &alice, &eve], None));
+        assert!(!fits(with_alice, ChatKind::Direct, &[&bob, &eve], None));
+        assert!(!fits(with_alice, ChatKind::Group, &[&bob, &alice, &eve], None));
+        assert!(!fits(with_alice, ChatKind::Group, &[&bob, &eve], Some(family.id)));
+
+        let of_the_family = Circle::chat(family.id, OURS);
+        assert!(fits(of_the_family, ChatKind::Group, &[&bob, &alice], Some(family.id)));
+        assert!(!fits(of_the_family, ChatKind::Group, &[&bob, &alice], Some(Uuid::new_v4())));
+        assert!(!fits(of_the_family, ChatKind::Group, &[&bob, &eve], None));
+        assert!(fits(Uuid::new_v4(), ChatKind::Group, &[&bob, &eve], None));
+    }
+
+    #[test]
     fn nobody_agrees_for_somebody_else() {
         let [bob, kari] = [OURS, THEIRS].map(|home| member(home, MemberRole::Admin));
         let [our_ai, their_ai] = [OURS, THEIRS].map(|home| member(home, MemberRole::Ai));
@@ -457,7 +558,13 @@ mod tests {
         let [bob, alice] = [OURS, OURS].map(|home| member(home, MemberRole::Admin));
         let eve = member(THEIRS, MemberRole::Admin);
         let chat = ChatState {
-            group: Some(HomeGroup { home: OURS, id: Uuid::nil(), changed: Timestamp::UNIX_EPOCH, waiting: Vec::new() }),
+            group: Some(HomeGroup {
+                home: OURS,
+                id: Uuid::nil(),
+                changed: Timestamp::UNIX_EPOCH,
+                waiting: Vec::new(),
+                newer: More::new(),
+            }),
             ..group(vec![bob.clone(), alice, eve.clone()])
         };
         let mut newer = chat.clone();

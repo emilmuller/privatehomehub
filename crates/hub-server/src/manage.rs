@@ -8,12 +8,14 @@ use axum::{
     response::IntoResponse,
     routing::{delete, get, post, put},
 };
-use hub_home::{ASSISTANT, Home, RestorePoints};
+use hub_contacts::{MovedIn, NewPicture};
+use hub_home::{ASSISTANT, Home, RestorePoints, Someone};
 use hub_live::{Live, To};
 use hub_protocol::{
-    Carers, ChangeRole, Device, HubLink, InviteCreated, NewHubName, NewInvite, NewPerson, NewRestorePoint, Person,
-    PersonPicture, PersonSummary, Place, ProblemCode, RestorePoint, RestorePointReason, Role, clean_name,
-    contacts::Ways,
+    Carers, ChangeRole, Device, HubLink, InviteCreated, NewDeviceName, NewHubName, NewInvite, NewPerson,
+    NewRestorePoint, Person, PersonPicture, PersonSummary, Place, ProblemCode, RestorePoint, RestorePointReason, Role,
+    clean_name,
+    contacts::{AtHome, PictureFrom, Ways},
 };
 use hub_vault::{DEVICES, SignedInDevice, Vault, VaultError};
 use hub_web::{Administrator, ApiError, Owner, SignedIn};
@@ -29,6 +31,7 @@ pub fn router() -> Router<App> {
     Router::new()
         .route("/devices", get(devices))
         .route("/devices/{id}", delete(sign_out_device))
+        .route("/devices/{id}/name", put(rename_device))
         .route("/hub/name", put(rename_hub))
         .route("/assistant", get(assistant))
         .route("/assistant/name", put(name_assistant))
@@ -36,6 +39,7 @@ pub fn router() -> Router<App> {
         .route("/people/{id}", delete(remove_person))
         .route("/people/{id}/name", put(rename_person))
         .route("/people/{id}/ways", put(save_ways))
+        .route("/people/{id}/at-home", put(set_at_home))
         .route("/people/{id}/carers", put(look_after).delete(hand_over))
         .route("/people/{id}/role", put(change_role))
         .route("/people/{id}/invite", post(invite))
@@ -61,6 +65,18 @@ async fn devices(State(vault): State<Vault>, me: SignedIn) -> Result<Json<Vec<De
 
 async fn sign_out_device(State(app): State<App>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
     app.vault.sign_out(&me, id).await?;
+    app.devices_changed(me.user_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn rename_device(
+    State(app): State<App>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Json(new): Json<NewDeviceName>,
+) -> Result<StatusCode, ApiError> {
+    app.vault.rename_device(me.user_id, id, &clean_name(&new.name)?).await?;
+    app.agents.devices_renamed(me.user_id, me.person_id).await.map_err(ApiError::internal)?;
     app.devices_changed(me.user_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -124,13 +140,91 @@ async fn add_person(
     Json(new): Json<NewPerson>,
 ) -> Result<(StatusCode, Json<Person>), ApiError> {
     let id = Uuid::now_v7();
-    let carers = match me.role {
-        Role::Child => vault.carers().await?.remove(&me.person_id).unwrap_or_default(),
-        _ => vec![me.person_id],
-    };
-    vault.look_after(id, &carers).await?;
+    vault.look_after(id, &carers_for(&vault, &me).await?).await?;
     let person = home.ensure_person(id, &clean_name(&new.name)?).await?;
     Ok((StatusCode::CREATED, Json(person)))
+}
+
+async fn carers_for(vault: &Vault, me: &SignedInDevice) -> Result<Vec<Uuid>, ApiError> {
+    Ok(match me.role {
+        Role::Child => vault.carers().await?.remove(&me.person_id).unwrap_or_default(),
+        _ => vec![me.person_id],
+    })
+}
+
+/// Somebody whom people know moves in, or somebody at home moves out. They stay the same person, with everything about them.
+async fn set_at_home(
+    State(app): State<App>,
+    me: SignedIn,
+    Path(person): Path<Uuid>,
+    Json(AtHome { at_home }): Json<AtHome>,
+) -> Result<StatusCode, ApiError> {
+    if at_home == app.home.person(person).await?.is_some() {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    // On its own task, so that all of it is done even if the app hangs up in the meantime.
+    let moving = tokio::spawn(async move {
+        if at_home { move_in(&app, &me, person).await } else { move_out(&app, &me, person).await }
+    });
+    moving.await.map_err(ApiError::internal)??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Whoever says so looks after them, like somebody who is new.
+async fn move_in(app: &App, me: &SignedIn, person: Uuid) -> Result<(), ApiError> {
+    let MovedIn { person, picture, comes_to } = app.contacts.move_in(me.into(), person).await?;
+    app.vault.look_after(person.id, &carers_for(&app.vault, me).await?).await?;
+    if let Some(picture) = picture {
+        app.vault.set_picture(person.id, &picture).await?;
+    }
+    app.files.moved_in(&person).await?;
+    hub_calendar::moved_in(&app.home, &person, &comes_to).await?;
+    for owner in owners(app).await? {
+        if let Some(own) = app.private_homes.open_if_there(owner).await? {
+            hub_calendar::moved_in(&own.home, &person, &comes_to).await?;
+        }
+    }
+    app.live.tell(To::Everyone, ACCOUNTS);
+    Ok(())
+}
+
+/// Only for those without an account. Everyone at home still knows them, but they are in no group any more, and nobody
+/// recognizes their face.
+async fn move_out(app: &App, me: &SignedIn, person: Uuid) -> Result<(), ApiError> {
+    may_look_after(app, me, person).await?;
+    if app.vault.account_of(person).await?.is_some() {
+        return Err(ApiError::refused("Remove the account first"));
+    }
+    app.vault.has_no_removed_account(person).await?;
+    let there = app.home.person(person).await?.ok_or(VaultError::NotFound)?;
+    let picture = app.vault.picture(person).await?;
+    app.contacts.move_out(&there).await?;
+    app.files.moved_out(person).await?;
+    leave_groups(app, person).await?;
+    if let Some(content) = picture {
+        let contact = app.contacts.one(me.into(), person).await?;
+        let picture = NewPicture { content, from: PictureFrom::Chosen };
+        app.contacts.keep_picture(me.into(), &contact, picture).await?;
+    }
+    app.vault.forget_person(person).await?;
+    app.live.tell(To::Everyone, ACCOUNTS);
+    Ok(())
+}
+
+/// Whoever has a private database, and every group.
+async fn owners(app: &App) -> Result<Vec<Uuid>, ApiError> {
+    let accounts = app.vault.owners().await?.into_iter().map(|(user, _)| user);
+    Ok(accounts.chain(app.private_homes.circles().all().into_iter().map(|circle| circle.id)).collect())
+}
+
+async fn leave_groups(app: &App, person: Uuid) -> Result<(), ApiError> {
+    let circles = app.private_homes.circles();
+    circles.forget(person).await?;
+    // Nobody could ever get to what is in these again.
+    for circle in circles.expired(Timestamp::now()) {
+        erase::group(app, circle).await?;
+    }
+    Ok(())
 }
 
 async fn rename_person(
@@ -140,13 +234,9 @@ async fn rename_person(
     Json(new): Json<NewPerson>,
 ) -> Result<StatusCode, ApiError> {
     may_decide_for(&app, &me, person).await?;
-    let renamed = [Person { id: person, name: clean_name(&new.name)? }];
-    app.home.rename_people(&renamed).await?;
-    // Private databases know people as well, if something in there is about them. The ones that nobody has opened yet
-    // hear of it when somebody does.
-    for private in app.private_homes.opened() {
-        private.home.rename_people(&renamed).await?;
-    }
+    let name = clean_name(&new.name)?;
+    app.home.rename_person(person, &name).await?;
+    app.private_homes.follow(&[Someone::at_home(person, name)]).await?;
     app.live.tell(To::Everyone, ACCOUNTS);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -171,16 +261,10 @@ async fn remove_person(State(app): State<App>, me: SignedIn, Path(person): Path<
     }
     app.vault.has_no_removed_account(person).await?;
     app.files.forget_person(person).await?;
-    let circles = app.private_homes.circles();
-    let owners = app.vault.owners().await?.into_iter().map(|(user, _)| user);
-    for owner in owners.chain(circles.all().into_iter().map(|circle| circle.id)) {
+    for owner in owners(&app).await? {
         app.private_homes.open(owner).await?.home.remove_person(person).await?;
     }
-    // Nobody could ever get to what is in these again.
-    circles.forget(person).await?;
-    for circle in circles.expired(Timestamp::now()) {
-        erase::group(&app, circle).await?;
-    }
+    leave_groups(&app, person).await?;
     app.home.remove_person(person).await?;
     app.vault.forget_person(person).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -261,7 +345,7 @@ async fn name_of(app: &App, me: &SignedInDevice) -> Result<String, ApiError> {
 }
 
 /// Tells somebody what was done with their account. It is done either way.
-async fn say(app: &App, user: Uuid, person: Uuid, title: &str, words: &str) {
+pub(crate) async fn say(app: &App, user: Uuid, person: Uuid, title: &str, words: &str) {
     if let Err(error) = app.agents.tell(user, person, title, words).await {
         tracing::warn!("Somebody was not told about their account: {error:#}");
     }
@@ -299,6 +383,7 @@ async fn remove_account(
     app.agents.let_go(user);
     app.mail.let_go(user);
     app.sources.set_resting(user, true);
+    app.connectors.set_resting(user, true);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -310,6 +395,7 @@ async fn restore_account(
     let user = app.vault.restore_account(&me, person).await?;
     app.mail.take_up(user).await;
     app.sources.set_resting(user, false);
+    app.connectors.set_resting(user, false);
     app.agents.clone().resume(vec![(user, person)]).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -451,7 +537,7 @@ async fn restore(
     _: Administrator,
     Path(id): Path<Uuid>,
 ) -> Result<Json<RestorePoint>, ApiError> {
-    let replaced = tokio::spawn(async move { points.restore(id).await }).await.map_err(ApiError::internal)??;
+    let replaced = points.restore(id).await?;
     live.tell_everything(To::Everyone);
     tracing::info!("Went back to restore point {id}");
     Ok(Json(replaced))

@@ -9,16 +9,15 @@ use hub_app::words;
 use hub_client::protocol::{File, FileKind};
 use hub_ui::{
     ActiveStyle, Button, FileIcon, Icon, Kind, Platform, StyledText, floats,
-    motion::{Glide, mix, spring},
-    on_photo, page_bounds,
+    motion::{Moving, PHOTO_CLOSES, PHOTO_OPENS, USUAL, follow, mix},
+    over_photo, page_bounds,
 };
+use hub_viewer_ui::between;
+use hub_views::files::{deeds::Deed, order, places::Where, things};
 use uuid::Uuid;
 
-use super::{Explorer, as_photo, deeds::Deed, habits::View, order, pages::Pages, places::Where, things};
-use crate::{
-    cover::{between, whole},
-    text::Reader,
-};
+use super::{Explorer, as_photo, habits::View, pages::Pages};
+use crate::{cover::whole, text::Reader};
 
 /// The row with the name.
 const HEAD: f32 = 46.;
@@ -32,14 +31,11 @@ const TEXT: (f32, f32) = (720., 900.);
 /// What has nothing to look at says what it is.
 const FACTS: (f32, f32) = (520., 200.);
 
-const GROWS: u64 = 280;
-const GOES: u64 = 200;
-
 pub struct Preview {
     /// What it shows, also while it goes away.
     file: File,
     /// 0 where the file is in the list, 1 when it's open.
-    open: Glide,
+    open: Moving,
     text: Option<Entity<Reader>>,
     pages: Option<Entity<Pages>>,
 }
@@ -57,8 +53,7 @@ impl Explorer {
             self.look_aside(cx);
         }
         let Some(file) = self.to_preview() else { return };
-        let mut open = Glide::still(0.);
-        open.send(1., GROWS, cx);
+        let open = Moving::begins(PHOTO_OPENS);
         let (text, pages) = (self.text_of(&file, cx), self.pages_of(&file, cx));
         self.preview = Some(Preview { file, open, text, pages });
         window.focus(&self.focus, cx);
@@ -71,7 +66,7 @@ impl Explorer {
 
     pub fn end_preview(&mut self, cx: &mut Context<Self>) {
         if let Some(preview) = &mut self.preview {
-            preview.open.send(0., GOES, cx);
+            preview.open.send(0., PHOTO_CLOSES, cx);
             cx.notify();
         }
     }
@@ -159,8 +154,8 @@ impl Explorer {
             (None, None) => (FACTS.0.min(most.0), FACTS.1),
         };
         // It takes the shape of the next file while somebody goes through them.
-        let width = spring("preview-width", width, window, cx);
-        let height = spring("preview-height", height + HEAD, window, cx);
+        let width = follow("preview-width", width, USUAL, window, cx);
+        let height = follow("preview-height", height + HEAD, USUAL, window, cx);
         let middle = point(page.width / 2., page.height / 2.);
         let there = Bounds::centered_at(middle, size(px(width), px(height)));
         let place = match self.place_of(file.id, window, cx) {
@@ -245,7 +240,7 @@ impl Explorer {
                 this.act(Deed::Open, std::slice::from_ref(&file), window, cx);
             }));
         let middle = div().absolute().inset_0().flex().items_center().justify_center();
-        middle.child(on_photo(play)).into_any_element()
+        middle.child(over_photo(cx, |_| play)).into_any_element()
     }
 
     fn facts(&self, file: &File, cx: &mut Context<Self>) -> AnyElement {

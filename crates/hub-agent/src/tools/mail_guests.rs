@@ -3,18 +3,19 @@
 
 use hub_protocol::{
     calendar::Event,
-    mail::{Changed, EventGuest, GuestList, MailAccess, Mailbox, News, TellGuests},
+    mail::{Changed, EventGuest, GuestList, Mailbox, News, TellGuests},
 };
+use hub_words::{listed, shortened};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Work, first_words, is_helper,
+    Failure, Job, Output, Request, Sent, Work, is_helper,
     mail::{get, may_send, post},
     mail_invitation::told,
 };
-use crate::{books::Talk, groups::listed, secrecy::Secrecy};
+use crate::{books::Talk, secrecy::Secrecy};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct InviteGuestsInput {
@@ -26,7 +27,7 @@ pub struct InviteGuestsInput {
 }
 
 fn called<'a>(guests: impl IntoIterator<Item = &'a EventGuest>) -> String {
-    let mut names: Vec<String> = guests.into_iter().map(|guest| first_words(&guest.name, 60)).collect();
+    let mut names: Vec<String> = guests.into_iter().map(|guest| shortened(&guest.name, 60)).collect();
     names.dedup();
     listed(&names)
 }
@@ -56,7 +57,7 @@ impl Plan {
             Some(id) => mailboxes.find(|mailbox| mailbox.id == id),
             None => {
                 let all: Vec<_> = mailboxes.collect();
-                let first = all.iter().find(|mailbox| mailbox.details.access >= MailAccess::Send).or(all.first());
+                let first = all.iter().find(|mailbox| mailbox.details.assistant).or(all.first());
                 first.cloned()
             }
         };
@@ -77,20 +78,20 @@ impl Plan {
     }
 
     fn title(&self) -> String {
-        first_words(&self.list.title, 100)
+        shortened(&self.list.title, 100)
     }
 }
 
 /// Why there is nothing to send.
 fn nobody(list: &GuestList) -> String {
     if list.guests.is_empty() {
-        return "Nobody from the contacts comes to this event yet. Add them to its people first".into();
+        return "No guests come to this event yet. Add them to its people first".into();
     }
     let without: Vec<_> = list.guests.iter().filter(|guest| guest.party.is_none()).collect();
     if without.is_empty() {
         return "All of them know the event as it is, or get an email in a moment".into();
     }
-    format!("There is no email address for {} in the contacts. Everyone else knows the event as it is", called(without))
+    format!("There is no email address for {}. Everyone else knows the event as it is", called(without))
 }
 
 pub struct InviteGuests;
@@ -98,7 +99,7 @@ pub struct InviteGuests;
 impl Job for InviteGuests {
     type Input = InviteGuestsInput;
     const NAME: &'static str = "invite_guests";
-    const ABOUT: &'static str = "Emails the contacts who come to an event what they do not know yet: an invitation, or an \
+    const ABOUT: &'static str = "Emails the guests of an event what they do not know yet: an invitation, or an \
         update or a cancellation if they were invited and the event was changed or deleted. Saving an event tells them \
         nothing. The hub writes the email with everything about the event, their calendars understand it, and what they \
         answer shows up at the event automatically. It shows the person what goes out and asks, so do not ask as well.";
@@ -149,7 +150,7 @@ impl Job for InviteGuests {
         // Nothing in a title or a name can look like another line.
         let lines: Vec<_> = lines.iter().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
         let details = format!("{}\n\n{}", lines.join("\n"), input.note.trim());
-        Ok(Some(Request { question, details, keys: vec![], can_always: false, always: None }))
+        Ok(Some(Request { question, details, ..Request::default() }))
     }
 
     async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
@@ -179,7 +180,7 @@ impl Job for InviteGuests {
         );
         let without: Vec<_> = list.guests.iter().filter(|guest| guest.party.is_none()).collect();
         if !without.is_empty() {
-            text += &format!(" There is no email address for {} in the contacts, so they get none.", called(without));
+            text += &format!(" There is no email address for {}, so they get none.", called(without));
         }
         let has_meeting = match &list.when {
             Some(_) => get::<Event>(work, format!("/calendar/events/{}", input.event)).await?.details.meeting.is_some(),

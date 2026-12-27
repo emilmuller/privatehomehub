@@ -10,7 +10,10 @@ use windows::{
             StructuredStorage::PROPVARIANT,
         },
         UI::Shell::{IShellLinkW, PropertiesSystem::IPropertyStore, ShellLink},
-        UI::WindowsAndMessaging::{IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MessageBoxW},
+        UI::WindowsAndMessaging::{
+            IDCANCEL, IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MB_YESNOCANCEL,
+            MESSAGEBOX_STYLE, MessageBoxW,
+        },
     },
     core::{HSTRING, Interface},
 };
@@ -58,8 +61,9 @@ pub fn enter(programs: &Path, app: &Path, id: &str, opens: &[Opens]) -> io::Resu
     offer(&entry, app, id, opens)
 }
 
-/// Puts the shortcut to the app into its folder in the Start menu, where those to its parts are too.
-fn enter_start_menu(app: &Path, id: &str) -> io::Result<()> {
+/// Puts the shortcut to the app into its folder in the Start menu, where those to its parts are too. `id` is how the
+/// system knows it.
+pub fn enter_start_menu(app: &Path, id: &str) -> io::Result<()> {
     let folder = start_folder()?;
     fs::create_dir_all(&folder)?;
     let link = format!("{}.lnk", name());
@@ -122,6 +126,7 @@ pub fn take_away(programs: &Path) -> io::Result<()> {
     }
     remove_parts(programs)?;
     opens::withdraw()?;
+    forget_names();
     for (place, names) in STARTS.iter().flat_map(|place| [name(), key()].map(|name| (place, name))) {
         if let Ok(place) = CURRENT_USER.options().read().write().open(place) {
             let _ = place.remove_value(names);
@@ -141,6 +146,27 @@ pub fn take_away(programs: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The app tells Windows what its parts are called and who hears about clicks, for their notifications.
+fn forget_names() {
+    const NAMES: &str = r"Software\Classes\AppUserModelId";
+    let Ok(names) = CURRENT_USER.options().read().write().open(NAMES) else { return };
+    let ours: Vec<_> = names.keys().into_iter().flatten().filter(|id| is_of(id, key())).collect();
+    for id in ours {
+        if let Ok(number) = names.open(&id).and_then(|name| name.get_string("CustomActivator"))
+            && number.starts_with('{')
+        {
+            let _ = CURRENT_USER.remove_tree(format!(r"Software\Classes\CLSID\{number}"));
+        }
+        let _ = names.remove_tree(id);
+    }
+}
+
+/// Whether this is the app that Windows knows by `key`, or a part of it. A test copy is another app.
+fn is_of(id: &str, key: &str) -> bool {
+    let part = id.strip_prefix(key).filter(|part| part.is_empty() || part.starts_with('.'));
+    part.is_some_and(|part| part != ".Test" && !part.starts_with(".Test."))
+}
+
 /// Windows remembers that a file came from the internet, and would ask about the app every time it starts.
 pub fn forget_origin(file: &Path) {
     let mut stream = file.as_os_str().to_owned();
@@ -149,13 +175,25 @@ pub fn forget_origin(file: &Path) {
 }
 
 pub fn ask(title: &str, question: &str) -> Answer {
+    ask_with(MB_YESNO, title, question)
+}
+
+pub fn ask_or_cancel(title: &str, question: &str) -> Answer {
+    ask_with(MB_YESNOCANCEL, title, question)
+}
+
+fn ask_with(answers: MESSAGEBOX_STYLE, title: &str, question: &str) -> Answer {
     // SAFETY: both texts live longer than the window.
     #[allow(unsafe_code)]
     let answer = unsafe {
-        let look = MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND;
+        let look = answers | MB_ICONQUESTION | MB_SETFOREGROUND;
         MessageBoxW(None, &HSTRING::from(question), &HSTRING::from(title), look)
     };
-    if answer == IDYES { Answer::Yes } else { Answer::No }
+    match answer {
+        IDYES => Answer::Yes,
+        IDCANCEL => Answer::Cancel,
+        _ => Answer::No,
+    }
 }
 
 pub fn tell(title: &str, words: &str) {
@@ -212,5 +250,20 @@ impl Shortcut<'_> {
             shortcut.cast::<IPersistFile>()?.Save(&HSTRING::from(link), true)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_of;
+
+    #[test]
+    fn a_test_copy_is_another_app() {
+        assert!(is_of("PrivateHomeHub", "PrivateHomeHub"));
+        assert!(is_of("PrivateHomeHub.messages", "PrivateHomeHub"));
+        assert!(!is_of("PrivateHomeHub.Test.messages", "PrivateHomeHub"));
+        assert!(!is_of("PrivateHomeHub.Test", "PrivateHomeHub"));
+        assert!(!is_of("PrivateHomeHubs", "PrivateHomeHub"));
+        assert!(is_of("PrivateHomeHub.Test.messages", "PrivateHomeHub.Test"));
     }
 }

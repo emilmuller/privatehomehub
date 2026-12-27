@@ -2,17 +2,20 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role,
-    SharedString, Size, SpringAnimation, TextLayout, TimedTransformation, Transformation, Window, black, canvas, div,
-    fill, percentage, point, px, svg,
+    AnimationExt, AnyElement, App, Bounds, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels,
+    Point, Role, SharedString, Size, SpringAnimation, TextLayout, TimedTransformation, Transformation, Window, black,
+    canvas, div, fill, linear_color_stop, linear_gradient, percentage, point, px, svg, transparent_black, white,
 };
 
 use crate::{
     ActiveStyle, AppIcon, Icon, Style, StyledText,
     button::OnClick,
     focus::KeyboardFocus,
+    frame::TitleSign,
     glass::paper,
-    motion::{GLIDE, Late, Lights, moves_in_lists},
+    motion::{Late, Lights, USUAL_SPRING, moves_in_lists},
+    page::CARD_EDGE,
+    people::colors_of,
     pt,
 };
 
@@ -51,7 +54,7 @@ impl RenderOnce for Card {
             .w_full()
             .rounded(radius)
             .child(paper(radius))
-            .when(!self.flush, |this| this.p(px(18.)).gap(px(12.)))
+            .when(!self.flush, |this| this.px(CARD_EDGE).py(px(14.)).gap(px(12.)))
             .children(self.children)
     }
 }
@@ -62,6 +65,7 @@ pub struct Tile {
     id: ElementId,
     name: SharedString,
     children: Vec<AnyElement>,
+    is_whole: bool,
     on_click: OnClick,
 }
 
@@ -72,7 +76,13 @@ impl Tile {
         name: impl Into<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), name: name.into(), children: Vec::new(), on_click: Rc::new(on_click) }
+        Self { id: id.into(), name: name.into(), children: Vec::new(), is_whole: false, on_click: Rc::new(on_click) }
+    }
+
+    /// For one that is all there is in a [`Card`] that is `flush`, so that all of the card lights up.
+    pub fn whole(mut self) -> Self {
+        self.is_whole = true;
+        self
     }
 }
 
@@ -86,7 +96,10 @@ impl RenderOnce for Tile {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let radius = style.metrics.control_radius;
+        let (radius, [side, above]) = match self.is_whole {
+            true => (style.metrics.card_radius, [CARD_EDGE, px(14.)]),
+            false => (style.metrics.control_radius, [px(12.), px(8.)]),
+        };
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let on_click = self.on_click;
         div()
@@ -97,8 +110,8 @@ impl RenderOnce for Tile {
             .flex()
             .flex_col()
             .w_full()
-            .px(px(12.))
-            .py(px(8.))
+            .px(side)
+            .py(above)
             .rounded(radius)
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
@@ -172,7 +185,8 @@ pub fn head(
         .text_color(style.colors.text_secondary)
         .child(more.into());
     let name = div().flex_none().heading(&style, pt(21.)).child(name.into());
-    let words = div().flex().flex_1().min_w_0().items_end().gap(px(10.)).child(name).child(more);
+    let words = div().flex().min_w_0().items_end().gap(px(10.)).child(name).child(more);
+    let words = div().flex().flex_1().min_w_0().items_center().child(words).child(TitleSign);
     div().flex().items_center().gap(px(12.)).child(words).child(tools)
 }
 
@@ -187,6 +201,35 @@ pub fn front(picture: impl IntoElement) -> gpui_kit::Div {
 /// The same with a colour behind it, for what has no shape of its own beside faces.
 pub fn plate(picture: impl IntoElement, color: Hsla) -> gpui_kit::Div {
     front(picture).rounded(FRONT * 0.26).bg(color)
+}
+
+/// The light under the pointer has the corners of the card, where the row touches them.
+pub fn edges<E: Styled>(row: E, is_first: bool, is_last: bool, style: &Style) -> E {
+    let round = |row: E, is_there: bool, with: fn(E, Pixels) -> E| {
+        if is_there { with(row, style.metrics.card_radius) } else { row }
+    };
+    round(round(row, is_first, |row, radius| row.rounded_t(radius)), is_last, |row, radius| row.rounded_b(radius))
+}
+
+/// Something that somebody else made, such as an app or a service, as a rounded tile with its first letter. The same name
+/// always gets the same colour. The hub draws no logos of others.
+pub fn letter_tile(name: &str, size: Pixels, cx: &App) -> impl IntoElement + use<> {
+    let (light, deep) = colors_of(name);
+    let letter: String = name.chars().find(|c| c.is_alphanumeric()).into_iter().flat_map(char::to_uppercase).collect();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(size)
+        .rounded(size * 0.26)
+        .bg(linear_gradient(150., linear_color_stop(light, 0.), linear_color_stop(deep, 1.)))
+        .shadow(vec![BoxShadow::new(px(0.), px(1.), white().opacity(0.35)).inset()])
+        .font_family(cx.style().text_font.clone())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_as_sign(0.48, size)
+        .text_color(white())
+        .child(letter)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -309,7 +352,7 @@ impl RenderOnce for Door {
         let radius = style.metrics.control_radius + px(5.);
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let opens = self.on_click.is_some();
-        let rest = (c.control, c.card_border);
+        let rest = (c.control, transparent_black());
         let lit = if opens { (c.selected, c.selected_border) } else { rest };
         let lamp = div()
             .flex()
@@ -318,7 +361,7 @@ impl RenderOnce for Door {
             .justify_center()
             .size(px(44.))
             .rounded_full()
-            .when(opens, |this| this.bg(c.accent).text_color(c.on_accent))
+            .when(opens, |this| this.bg(c.accent_ground).text_color(c.on_accent))
             .when(!opens, |this| this.bg(c.subtle_hover).text_color(c.text_secondary))
             .child(self.icon.size(px(20.)));
         let words = div()
@@ -475,7 +518,7 @@ impl RenderOnce for Launcher {
 
 /// How many new things there are, in a list.
 pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
-    number(count, style.colors.accent, style.colors.on_accent, style)
+    number(count, style.colors.accent_ground, style.colors.on_accent, style)
 }
 
 /// The same on the icon of an app, where it is red as everywhere else.
@@ -515,19 +558,21 @@ pub fn fold_arrow(is_open: bool, size: Pixels, cx: &App) -> AnyElement {
         .flex_none()
         .size(size)
         .text_color(cx.style().colors.text_tertiary)
-        .with_spring("fold-arrow", SpringAnimation::new(GLIDE).to(if is_open { DOWN } else { 0. }), |this, turn| {
-            this.with_transformation(Transformation::rotate(percentage(turn.clamp(0., 1.))))
-        })
+        .with_spring(
+            "fold-arrow",
+            SpringAnimation::new(USUAL_SPRING).to(if is_open { DOWN } else { 0. }),
+            |this, turn| this.with_transformation(Transformation::rotate(percentage(turn.clamp(0., 1.)))),
+        )
         .into_any_element()
 }
 
 /// A name and a value, for people who like to know exactly.
-pub fn details_row(label: impl Into<SharedString>, value: impl Into<SharedString>, style: &Style) -> impl IntoElement {
+pub fn details_row(label: impl Into<SharedString>, value: impl IntoElement, style: &Style) -> impl IntoElement {
     div()
         .flex()
         .gap(px(16.))
         .child(div().flex_none().w(px(112.)).text_caption(style).child(label.into()))
-        .child(div().flex_1().min_w_0().text_caption(style).text_color(style.colors.text).child(value.into()))
+        .child(div().flex_1().min_w_0().text_caption(style).text_color(style.colors.text).child(value))
 }
 
 /// A ground of its own for words, as wide as the longest of their lines. The box around words that wrap would be as wide

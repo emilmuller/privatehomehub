@@ -18,7 +18,7 @@ pub(crate) fn is_glass(texture_id: AtlasTextureId) -> bool {
 /// The panes that these sprites are.
 pub(crate) fn panes(sprites: &[PolychromeSprite]) -> impl Iterator<Item = Pane> {
     sprites.iter().filter_map(|sprite| {
-        let glass = hub_glass::glass_of(sprite.tile.texture_id.index)?;
+        let glass = hub_glass::glass_of(sprite.tile.texture_id.index)?.times(sprite.scale());
         let sides =
             |bounds: &Bounds<ScaledPixels>| [bounds.left().0, bounds.top().0, bounds.right().0, bounds.bottom().0];
         Some(Pane::new(&glass, sides(&sprite.bounds), sides(&sprite.content_mask.bounds), sprite.opacity))

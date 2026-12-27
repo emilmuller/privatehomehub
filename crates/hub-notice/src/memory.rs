@@ -5,11 +5,12 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
 };
 
 use hub_protocol::notices::Notice;
 use jiff::{SignedDuration, Timestamp};
+use parking_lot::{Mutex, MutexGuard};
 use uuid::Uuid;
 
 use crate::Asked;
@@ -36,7 +37,7 @@ struct Said {
 
 impl Memory {
     fn everybody(&self) -> MutexGuard<'_, Everybody> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.lock()
     }
 
     pub fn keep(&self, asked: &Asked, part: &'static str, notices: &[Notice]) {

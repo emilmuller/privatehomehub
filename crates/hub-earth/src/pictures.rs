@@ -6,8 +6,16 @@ use jiff::{Timestamp, tz::TimeZone};
 
 use hub_gpu::{Gpu, wgpu};
 
-const NIGHT: &[u8] = include_bytes!("../pictures/night.jpg");
-const CLOUDS: &[u8] = include_bytes!("../pictures/clouds.jpg");
+/// One of the pictures. A page only shows stills of the earth, and people would wait for all of these to download, so it
+/// has none.
+macro_rules! picture {
+    ($name:expr) => {
+        const { if cfg!(target_family = "wasm") { &[] as &[u8] } else { include_bytes!($name) } }
+    };
+}
+
+const NIGHT: &[u8] = picture!("../pictures/night.jpg");
+const CLOUDS: &[u8] = picture!("../pictures/clouds.jpg");
 
 pub(crate) struct Pictures {
     sampler: wgpu::Sampler,
@@ -57,10 +65,7 @@ impl Pictures {
 fn season(moment: Timestamp) -> [&'static [u8]; 2] {
     macro_rules! of {
         ($name:literal) => {
-            [
-                include_bytes!(concat!("../pictures/", $name, "-light.jpg")),
-                include_bytes!(concat!("../pictures/", $name, ".jpg")),
-            ]
+            [picture!(concat!("../pictures/", $name, "-light.jpg")), picture!(concat!("../pictures/", $name, ".jpg"))]
         };
     }
     match moment.to_zoned_datetime(TimeZone::UTC).month() {

@@ -1042,6 +1042,7 @@ pub struct App {
     pub(crate) pending_global_notifications: crate::fast::observers::GlobalNotices,
     pub(crate) dependencies: crate::fast::dependencies::AppDependencies,
     pub(crate) look_glides: crate::LookGlides,
+    pub(crate) tooltip_times: crate::TooltipTimes,
     pub(crate) restart_path: Option<PathBuf>,
     pub(crate) restart_arguments: Vec<OsString>,
     pub(crate) layout_id_buffer: Vec<LayoutId>, // We recycle this memory across layout requests.
@@ -1150,6 +1151,7 @@ impl App {
                 pending_global_notifications: crate::fast::observers::GlobalNotices::default(),
                 dependencies: crate::fast::dependencies::AppDependencies::default(),
                 look_glides: crate::LookGlides::default(),
+                tooltip_times: crate::TooltipTimes::default(),
                 observers: SubscriberSet::new(),
                 tracked_entities: FxHashMap::default(),
                 window_invalidators_by_entity: FxHashMap::default(),
@@ -1556,8 +1558,16 @@ impl App {
 
     /// Schedules all windows in the application to be redrawn. This can be called
     /// multiple times in an update cycle and still result in a single redraw.
+    #[cfg_attr(feature = "profiler", track_caller)]
     pub fn refresh_windows(&mut self) {
+        #[cfg(feature = "profiler")]
+        crate::fast::why::note_refreshed(std::panic::Location::caller());
         self.pending_effects.push_back(Effect::RefreshWindows);
+    }
+
+    /// Draws what changed in every window on the next frame, see [`Window::draw_changed`].
+    pub fn draw_changed(&mut self) {
+        self.defer(crate::fast::retained::draw_next_frames);
     }
 
     /// Returns whether a window's last frame read this entity without drawing it as a view.
@@ -2832,6 +2842,8 @@ impl App {
     #[track_caller]
     pub fn global_mut<G: Global>(&mut self) -> &mut G {
         let global_type = TypeId::of::<G>();
+        #[cfg(feature = "profiler")]
+        crate::fast::why::note_global::<G>();
         self.push_effect(Effect::NotifyGlobalObservers { global_type });
         self.globals_by_type
             .get_mut(&global_type)
@@ -2843,6 +2855,8 @@ impl App {
     /// yet been assigned.
     pub fn default_global<G: Global + Default>(&mut self) -> &mut G {
         let global_type = TypeId::of::<G>();
+        #[cfg(feature = "profiler")]
+        crate::fast::why::note_global::<G>();
         self.push_effect(Effect::NotifyGlobalObservers { global_type });
         crate::fast::dependencies::note_global_inserted::<G>(self);
         self.globals_by_type
@@ -2855,6 +2869,8 @@ impl App {
     /// Sets the value of the global of the given type.
     pub fn set_global<G: Global>(&mut self, global: G) {
         let global_type = TypeId::of::<G>();
+        #[cfg(feature = "profiler")]
+        crate::fast::why::note_global::<G>();
         self.push_effect(Effect::NotifyGlobalObservers { global_type });
         crate::fast::dependencies::note_global_inserted::<G>(self);
         self.globals_by_type.insert(global_type, Box::new(global));

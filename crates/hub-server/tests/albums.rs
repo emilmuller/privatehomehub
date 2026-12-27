@@ -66,6 +66,11 @@ async fn an_album_for_friends() {
         kari.preview(beach.id, PreviewSize::Small).await.unwrap(),
         emil.preview(photo.id, PreviewSize::Small).await.unwrap()
     );
+    // The cover is the same in both homes.
+    for (ours, theirs) in [(photo.id, beach.id), (video.id, waves.id)] {
+        emil.choose_cover(album.id, ours).await.unwrap();
+        sees(&kari, "the cover", |albums| albums[0].cover == Some(theirs)).await;
+    }
 
     // But not where it was, and neither in any part of it.
     let whole = kari.content(waves.id, 0..waves.size).await.unwrap();
@@ -145,8 +150,12 @@ async fn an_album_for_friends() {
     assert_eq!(anna.homes().await.unwrap().homes[0].shares.len(), 2);
 
     // Deleted here, gone there.
-    anna.delete_album(gifts.id).await.unwrap();
+    let gone = anna.delete_album(gifts.id).await.unwrap().unwrap().change;
     sees(&kari, "one album", |albums| albums.len() == 1).await;
+    anna.undo_change(gone).await.unwrap();
+    sees(&kari, "both again", |albums| albums.len() == 2).await;
+    anna.redo_change(gone).await.unwrap();
+    sees(&kari, "one album again", |albums| albums.len() == 1).await;
     // Anybody at home can take back what belongs to all.
     anna.unshare_with_home(ALBUMS, &album.id.to_string(), kari_home).await.unwrap();
     sees(&kari, "nothing", <[Album]>::is_empty).await;
@@ -158,7 +167,7 @@ async fn an_album_for_friends() {
     sees(&kari, "it again", |albums| albums.len() == 1).await;
     emil.end_home(kari_home).await.unwrap();
     sees(&kari, "nothing at all", <[Album]>::is_empty).await;
-    tokio::join!(async { hub.running.stop().await.unwrap() }, async { other.running.stop().await.unwrap() });
+    tokio::join!(async { hub.running.stop().await.unwrap() }, other.stop());
 }
 
 /// Small copies of what somebody has looked at stay for a while, and go with the sharing.
@@ -177,7 +186,7 @@ async fn photos_of_a_home_that_is_offline() {
     })
     .await;
     let kept = || {
-        let folder = other.folder.path().join("cache/from-other-homes/blobs");
+        let folder = other.folder().join("cache/from-other-homes/blobs");
         let folders = std::fs::read_dir(folder).into_iter().flatten().flatten();
         folders.flat_map(|folder| std::fs::read_dir(folder.path()).into_iter().flatten()).count()
     };
@@ -194,5 +203,5 @@ async fn photos_of_a_home_that_is_offline() {
     sees(&kari, "nothing at all", <[Album]>::is_empty).await;
     assert_eq!(refusal(kari.preview(beach.id, PreviewSize::Small).await.unwrap_err()), ProblemCode::NotFound);
     until("no copies", || async { (kept() == 0).then_some(()) }).await;
-    other.running.stop().await.unwrap();
+    other.stop().await;
 }

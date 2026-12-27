@@ -3,12 +3,10 @@
 //! Such an answer travels as signals. Each one has all of it so far and replaces the one before, so it does not matter
 //! when one is lost. It has the id that its letter gets in the end, and the letter takes its place.
 
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, time::Duration};
 
 use hub_protocol::ai::ChatAnswer;
+use hub_tasks::Instant;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

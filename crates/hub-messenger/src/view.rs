@@ -1,12 +1,12 @@
 //! What a person gets to see: letters put together into messages with their edits, reactions and answers.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
 use hub_protocol::{
-    Circle, HubKey,
+    Circle, Extra, HubKey,
     ai::ChatAnswer,
     chats::{ChatOptions, Contact, PublicIdentity},
 };
@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
-    content::{AiMark, Attachment, CallEnd, Content, Event, Item, What},
+    content::{AiMark, AiModels, Attachment, CallEnd, Content, Event, Item, Poll, What},
     core::{ChatRow, Job, Task},
     growing::Growing,
     identity::Address,
@@ -80,6 +80,8 @@ pub struct ChatView {
     pub messages: Arc<Vec<Message>>,
     /// The memos that somebody here took back.
     pub forgotten: Vec<Uuid>,
+    /// Which models the AIs use here, as they said themselves.
+    pub ai_models: HashMap<Address, AiModels>,
     /// What the AIs are writing right now. Each of these messages gets the same id. AIs also see it when another one is
     /// thinking about whether to say something, and then there is no answer in it.
     pub growing: Vec<Message>,
@@ -93,6 +95,8 @@ pub struct ChatView {
     pub gone: bool,
     /// It was started on this device, and the hub does not know it yet.
     pub is_new: bool,
+    /// An admin with a newer app gave the group rules that this version does not know, so it cannot be changed here.
+    pub has_other_rules: bool,
     /// The home that keeps the chat. Only people of this one, of that one, and whom it knows can come in.
     pub keeper: HubKey,
     /// The home that keeps the chat does not answer, so what is written waits on this device. Its name.
@@ -130,6 +134,16 @@ impl ChatView {
 
     pub fn member(&self, address: Address) -> Option<&MemberView> {
         self.members.iter().find(|member| member.address == address)
+    }
+
+    /// Whether anybody lives in another home than the person who looks at this.
+    pub fn has_guests(&self) -> bool {
+        self.homes.len() > 1
+    }
+
+    /// Whether this person can change anything about the chat itself from here.
+    pub fn can_be_changed(&self) -> bool {
+        !self.gone && !self.has_other_rules
     }
 
     pub fn me(&self) -> Option<&MemberView> {
@@ -226,8 +240,14 @@ pub enum Body {
         answer: Option<Arc<ChatAnswer>>,
         /// Every emoji with those who chose it.
         reactions: Vec<(String, Vec<Address>)>,
+        /// What people can choose, if it asks them.
+        poll: Option<PollView>,
         /// What the AIs keep of it.
         kept: Vec<Kept>,
+        /// What is said in its voice messages, by the id of the file, once an AI has written it down.
+        heard: Vec<(Uuid, String)>,
+        /// What else is in it that this version does not know, in the words of whoever sent it.
+        unknown: Vec<String>,
         delivery: Delivery,
     },
     /// Somebody shares, or shared, where they are.
@@ -243,8 +263,73 @@ pub enum Body {
     TakenBack,
     /// Something that happened to the chat.
     Event(Event),
+    /// An AI uses other models than before, because somebody has chosen one or because others get to read something now.
+    AiModels {
+        models: AiModels,
+        /// The name of the person who has chosen it.
+        by: Option<String>,
+    },
     /// Sealed with keys this device never had.
     Unreadable,
+    /// Something that this version does not know, and its app did not say what it is.
+    Unknown,
+}
+
+/// A poll as it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PollView {
+    /// Each with those who chose it.
+    pub options: Vec<(String, Vec<Address>)>,
+    /// Whether everybody can choose more than one.
+    pub several: bool,
+}
+
+impl PollView {
+    fn new(Poll { options, several }: Poll) -> Self {
+        Self { options: options.into_iter().map(|option| (option, Vec::new())).collect(), several }
+    }
+
+    /// The places of what somebody chose.
+    pub fn chosen_by(&self, who: Address) -> Vec<usize> {
+        let mine = self.options.iter().enumerate().filter(|(_, (_, people))| people.contains(&who));
+        mine.map(|(place, _)| place).collect()
+    }
+
+    /// What somebody has chosen after a click on one of the options. The same one again takes it away.
+    pub fn after_click(&self, who: Address, place: usize) -> Vec<usize> {
+        let mut chosen = self.chosen_by(who);
+        match chosen.iter().position(|other| *other == place) {
+            Some(at) => drop(chosen.remove(at)),
+            None if self.several => chosen.push(place),
+            None => chosen = vec![place],
+        }
+        chosen
+    }
+
+    /// How many people have voted.
+    pub fn voters(&self) -> usize {
+        self.options.iter().flat_map(|(_, people)| people).collect::<HashSet<_>>().len()
+    }
+
+    /// A line for each option, with who chose it.
+    pub fn in_words(&self, chat: &ChatView) -> String {
+        let name = |who: &Address| chat.member(*who).map_or("someone who left", |member| member.name.as_str());
+        let lines = self.options.iter().map(|(option, people)| match people.as_slice() {
+            [] => format!("• {option}"),
+            people => format!("• {option}: {}", people.iter().map(name).collect::<Vec<_>>().join(", ")),
+        });
+        lines.collect::<Vec<_>>().join("\n")
+    }
+
+    fn vote(&mut self, who: Address, options: &[usize]) {
+        let most = if self.several { options.len() } else { 1 };
+        for (place, (_, people)) in self.options.iter_mut().enumerate() {
+            people.retain(|person| *person != who);
+            if options.iter().take(most).any(|option| *option == place) {
+                people.push(who);
+            }
+        }
+    }
 }
 
 /// Something that an AI has made a memo of.
@@ -400,15 +485,21 @@ pub(crate) fn chat<'a>(
         .min()
         .unwrap_or(i64::MAX);
     let read = members.iter().find(|member| member.is_me).map_or(0, |member| member.read).max(row.read);
-    let (messages, forgotten) = messages(names, items, jobs, shares, read_by_all);
+    let Folded { messages, forgotten, ai_models } = messages(names, items, jobs, shares, read_by_all);
     let is_new = |message: &&Message| {
         !message.is_mine
             && message.number.is_some_and(|number| number > read)
             && matches!(
                 message.body,
-                Body::Text { .. } | Body::Location { .. } | Body::Call { end: CallEnd::Missed, .. } | Body::Unreadable
+                Body::Text { .. }
+                    | Body::Location { .. }
+                    | Body::Call { end: CallEnd::Missed, .. }
+                    | Body::Unreadable
+                    | Body::Unknown
             )
     };
+    // The same on all devices, also on one that has only now come in. Before it is in, it doesn't know better.
+    let quiet_since = Some(row.state.changed).filter(|changed| *changed != Timestamp::default()).unwrap_or(row.since);
     ChatView {
         id: row.id,
         kind: row.state.kind,
@@ -424,6 +515,7 @@ pub(crate) fn chat<'a>(
         options: row.hub.as_ref().filter(|_| !row.gone).map(|hub| hub.options).unwrap_or_default(),
         gone: row.gone,
         is_new: row.start.is_some(),
+        has_other_rules: !row.state.has_known_rules(),
         keeper: match (&row.hub, &row.start) {
             (Some(hub), _) => hub.keeper,
             (None, start) => start.as_ref().map_or(me.home, |start| start.keeper),
@@ -431,11 +523,18 @@ pub(crate) fn chat<'a>(
         waits_for: (row.hub.as_ref().filter(|hub| hub.is_out_of_reach()))
             .and_then(|hub| names.home_with(hub.keeper))
             .filter(|_| !row.gone),
-        at: messages.last().map_or(row.since, |message| message.at),
+        at: messages.last().map_or(quiet_since, |message| message.at),
         messages: messages.into(),
         forgotten,
+        ai_models,
         growing: Vec::new(),
     }
+}
+
+struct Folded {
+    messages: Vec<Message>,
+    forgotten: Vec<Uuid>,
+    ai_models: HashMap<Address, AiModels>,
 }
 
 fn messages<'a>(
@@ -444,7 +543,7 @@ fn messages<'a>(
     jobs: impl Iterator<Item = &'a Job>,
     shares: &Shares,
     read_by_all: i64,
-) -> (Vec<Message>, Vec<Uuid>) {
+) -> Folded {
     let mut all = Folding {
         names,
         shares,
@@ -453,6 +552,7 @@ fn messages<'a>(
         messages: Vec::new(),
         places: HashMap::new(),
         forgotten: Vec::new(),
+        ai_models: HashMap::new(),
     };
     for item in items.values() {
         match &item.what {
@@ -464,9 +564,8 @@ fn messages<'a>(
                     all.push(item.letter, Some(item.number), item.at, item.from, Body::Event(event.clone()));
                 }
             }
-            What::Unreadable | What::Unknown(_) => {
-                all.push(item.letter, Some(item.number), item.at, item.from, Body::Unreadable);
-            }
+            What::Unreadable => all.push(item.letter, Some(item.number), item.at, item.from, Body::Unreadable),
+            What::Unknown(_) => all.push(item.letter, Some(item.number), item.at, item.from, Body::Unknown),
         }
     }
     for message in &mut all.messages {
@@ -477,7 +576,7 @@ fn messages<'a>(
             all.add(job.id, None, job.at, names.me, content, job.failed);
         }
     }
-    (all.messages, all.forgotten)
+    Folded { messages: all.messages, forgotten: all.forgotten, ai_models: all.ai_models }
 }
 
 struct Folding<'a> {
@@ -490,6 +589,7 @@ struct Folding<'a> {
     /// Where each message is, for those that come later and are about it.
     places: HashMap<Uuid, usize>,
     forgotten: Vec<Uuid>,
+    ai_models: HashMap<Address, AiModels>,
 }
 
 impl Folding<'_> {
@@ -522,6 +622,9 @@ impl Folding<'_> {
         match content {
             Content::Text(said) => {
                 let answers = said.answers.and_then(|message| self.quote(message));
+                let mut extras = Extra::checked(said.extras.clone());
+                let place = extras.iter().position(|extra| Poll::read(extra).is_some());
+                let poll = place.and_then(|place| Poll::read(&extras.remove(place))).map(PollView::new);
                 let body = Body::Text {
                     text: said.text.clone(),
                     edited: false,
@@ -529,7 +632,10 @@ impl Folding<'_> {
                     files: said.files.clone(),
                     answer: None,
                     reactions: Vec::new(),
+                    poll,
                     kept: Vec::new(),
+                    heard: Vec::new(),
+                    unknown: extras.into_iter().map(|extra| extra.text).collect(),
                     delivery,
                 };
                 self.push(id, number, at, from, body);
@@ -563,6 +669,11 @@ impl Folding<'_> {
                     reactions.retain(|(_, people)| !people.is_empty());
                 }
             }
+            Content::Vote { message, options, .. } => {
+                if let Some(Body::Text { poll: Some(poll), .. }) = self.body_of(*message, None) {
+                    poll.vote(from, options);
+                }
+            }
             Content::Location(_) => self.location(id, id, number, at, from, delivery),
             Content::LocationAgain { share, .. } => self.location(*share, id, number, at, from, delivery),
             Content::Call { video, end } => self.push(id, number, at, from, Body::Call { video: *video, end: *end }),
@@ -576,6 +687,16 @@ impl Folding<'_> {
                     kept.push(Kept { memo: *memo, by: from, text: text.clone() });
                 }
             }
+            Content::Heard { message, file, text } => {
+                // Nobody can put words in somebody else's mouth.
+                if self.is_ai(from)
+                    && let Some(Body::Text { files, heard, .. }) = self.body_of(*message, None)
+                    && files.iter().any(|known| known.id == *file)
+                    && heard.iter().all(|(known, _)| known != file)
+                {
+                    heard.push((*file, text.clone()));
+                }
+            }
             Content::Forget { memo } => {
                 for message in &mut self.messages {
                     if let Body::Text { kept, .. } = &mut message.body {
@@ -586,11 +707,41 @@ impl Folding<'_> {
                     self.forgotten.push(*memo);
                 }
             }
+            Content::AiModels(models) => {
+                if self.is_ai(from) {
+                    let before = self.ai_models.insert(from, models.clone());
+                    // When it comes in, it says what it uses, which everybody finds with the members.
+                    let has_other_readers = before.is_some_and(|before| before.sends_to != models.sends_to);
+                    if models.by.is_some() || has_other_readers {
+                        let by = models.by.map(|by| self.names.of(by));
+                        self.push(id, number, at, from, Body::AiModels { models: models.clone(), by });
+                    }
+                }
+            }
             Content::LocationUntil { .. }
             | Content::LocationForAi { .. }
             | Content::LocationEnds { .. }
             | Content::Leave => {}
-            Content::Unknown(_) => self.push(id, number, at, from, Body::Unreadable),
+            Content::Unknown(all) => match all["text"].as_str() {
+                Some(words) if words.trim().is_empty() => {}
+                Some(words) => {
+                    let body = Body::Text {
+                        text: String::new(),
+                        edited: false,
+                        answers: None,
+                        files: Vec::new(),
+                        answer: None,
+                        reactions: Vec::new(),
+                        poll: None,
+                        kept: Vec::new(),
+                        heard: Vec::new(),
+                        unknown: vec![words.into()],
+                        delivery,
+                    };
+                    self.push(id, number, at, from, body);
+                }
+                None => self.push(id, number, at, from, Body::Unknown),
+            },
         }
     }
 
@@ -635,7 +786,9 @@ fn ais_that_were_here(items: &BTreeMap<(i64, Uuid), Item>) -> HashMap<Address, &
 
 fn quote(original: &Message) -> Option<Quote> {
     let text = match &original.body {
-        Body::Text { text, files, .. } if text.is_empty() => files.first()?.name.clone(),
+        Body::Text { text, files, unknown, .. } if text.is_empty() => {
+            files.first().map(|file| &file.name).or(unknown.first())?.clone()
+        }
         Body::Text { text, .. } => text.chars().take(200).collect(),
         _ => return None,
     };
@@ -650,7 +803,10 @@ fn replied(answers: Option<Quote>, reply: &ChatAnswer, delivery: Delivery) -> Bo
         files: Vec::new(),
         answer: Some(Arc::new(reply.clone())),
         reactions: Vec::new(),
+        poll: None,
         kept: Vec::new(),
+        heard: Vec::new(),
+        unknown: Vec::new(),
         delivery,
     }
 }

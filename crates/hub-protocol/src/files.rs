@@ -87,9 +87,27 @@ pub struct File {
     /// Set for [`FileKind::Enclosed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within: Option<Within>,
+    /// What it is, in a sentence that the assistant or a person wrote. Everybody who sees the file sees it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    /// See [`NewUpload::unsorted`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsorted: bool,
     pub uploaded_by: Uuid,
     pub added_at: Timestamp,
     pub trashed_at: Option<Timestamp>,
+    /// Set if it is in the trash because another file has its content now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub became: Option<Became>,
+}
+
+/// The file that something turned out to be a newer version of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Became {
+    pub file: Uuid,
+    /// That one held the same already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_same: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +138,57 @@ pub struct NewUpload {
     /// Set for something that comes along from another service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<History>,
+    /// Whoever uploads it has not said where it belongs, so the assistant puts it away. Until then it is in `space` and
+    /// `parent`, and apps choose [`Audience::Private`] there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsorted: bool,
+    /// What happens if there is a file of this name in the folder already.
+    #[serde(default, skip_serializing_if = "SameName::is_usual")]
+    pub same_name: SameName,
+}
+
+/// See [`NewUpload::same_name`]. Upper and lower case don't matter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SameName {
+    /// Both have it. Cameras use the same names again and again.
+    #[default]
+    Both,
+    /// The new one gets a number, such as `Menu (2).pdf`.
+    Number,
+    /// The file that is there gets the new content. What it held is in its version history.
+    Replace,
+}
+
+impl SameName {
+    pub fn is_usual(&self) -> bool {
+        *self == Self::Both
+    }
+}
+
+/// Where something goes that is in the hub already but not among the files, such as a file from an email.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keep {
+    #[serde(flatten)]
+    pub to: Destination,
+    /// Nobody has said where it belongs, see [`NewUpload::unsorted`]. Then it is not added again either if the person
+    /// sees a file with the same content already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsorted: bool,
+}
+
+impl Keep {
+    /// The assistant finds a place for it.
+    pub const UNSORTED: Self = Self { to: Destination { space: Audience::Private, parent: None }, unsorted: true };
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Kept {
+    #[serde(flatten)]
+    pub file: File,
+    /// It is the one that the person had already, maybe with another name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_there: bool,
 }
 
 /// The file that gets new content, and what it held when the person began to change it. If somebody else was quicker, the
@@ -250,9 +319,16 @@ pub struct ChangeFile {
     /// Whether a photo that moves takes its video along. In Photos the two are one, among the files they are not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// See [`File::about`]. Nothing takes it away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    /// True asks the assistant to put it away, like something new that is [unsorted](NewUpload::unsorted). False says that
+    /// it stays where it is, and so does moving it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsorted: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Destination {
     pub space: Audience,
     pub parent: Option<Uuid>,
@@ -411,6 +487,9 @@ pub struct FileDetails {
     pub edited: Option<Edited>,
     #[serde(default)]
     pub parts: Vec<File>,
+    /// What it held before, the newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<FileVersion>,
     /// The pictures, charts and files in a document, in its order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inside: Vec<File>,
@@ -419,11 +498,20 @@ pub struct FileDetails {
     pub talk: Talk,
 }
 
+/// What a file held before it got new content. `GET /files/{id}/content` has it, like that of any other file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileVersion {
+    pub id: Uuid,
+    pub size: u64,
+    /// When something else took its place.
+    pub until: Timestamp,
+}
+
 impl FileDetails {
     /// For a file about which only this is known.
     pub fn only(file: File, talk: Talk) -> Self {
-        let (parts, inside, tags, albums) = Default::default();
-        Self { file, edited: None, parts, inside, tags, albums, talk }
+        let (parts, versions, inside, tags, albums) = Default::default();
+        Self { file, edited: None, parts, versions, inside, tags, albums, talk }
     }
 }
 

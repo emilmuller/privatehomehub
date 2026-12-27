@@ -7,17 +7,21 @@
 //! - `tune` tries other weights on the ones to practise on, and says which are better. With several models, such as
 //!   `with bge-m3,bekko-embedding-v1-a25m`, for all of them together.
 
+#[path = "../tests/room/mod.rs"]
+mod room;
+
 use std::{
     collections::{BTreeMap, HashMap},
     error::Error,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use data_encoding::BASE64;
 use hub_search::{Center, Centered, Hit, Key, Model, Part, Question, Shelf, Thing, Weights, search_with};
+use room::Room;
 use serde::Deserialize;
-use tempfile::TempDir;
 use uuid::Uuid;
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
@@ -114,8 +118,7 @@ impl Model for ByHeart {
 struct Place {
     home: Home,
     shelves: BTreeMap<String, Shelf>,
-    model: Option<Centered<ByHeart>>,
-    _folder: TempDir,
+    models: Vec<Arc<dyn Model>>,
 }
 
 #[derive(Default)]
@@ -149,20 +152,20 @@ impl Count {
 const WITHOUT_ANSWER: [&str; 2] = ["none", "elses"];
 
 impl Place {
-    fn open(name: &str, model: Option<&str>) -> Result<Self> {
+    async fn open(room: &Room, name: &str, model: Option<&str>) -> Result<Self> {
         let home = Home::open(name)?;
+        let database = format!("{name} {}", model.unwrap_or_default());
         let model = model.map(|model| {
             // The pairs come from this one.
             let center = Center::find(&ByHeart::open(model, "practice")?)?;
             let center = center.ok_or("this model does not know what belongs together")?;
-            Ok::<_, Box<dyn Error>>(Centered::new(ByHeart::open(model, name)?, center))
+            Ok::<_, Box<dyn Error>>(Arc::new(Centered::new(ByHeart::open(model, name)?, center)) as Arc<dyn Model>)
         });
-        let model = model.transpose()?;
-        let place = tempfile::tempdir()?;
+        let models: Vec<Arc<dyn Model>> = model.transpose()?.into_iter().collect();
         let mut shelves = BTreeMap::new();
         for audience in home.viewers.values().flatten() {
             if !shelves.contains_key(audience) {
-                shelves.insert(audience.clone(), Shelf::open(&place.path().join(audience.replace(':', "-")))?);
+                shelves.insert(audience.clone(), room.shelf(&format!("{database} {audience}")).await);
             }
         }
         for (n, text) in home.texts.iter().enumerate() {
@@ -182,28 +185,27 @@ impl Place {
                 labels: Vec::new(),
                 with: Vec::new(),
             };
-            shelves[&text.audience].change(&[thing], &[])?;
+            shelves[&text.audience].change(&[thing], &[]).await?;
         }
-        if let Some(model) = &model {
+        for model in &models {
             for shelf in shelves.values() {
-                while shelf.read_some(model)? > 0 {}
+                while shelf.read_some(model.clone()).await? {}
             }
         }
-        Ok(Self { home, shelves, model, _folder: place })
+        Ok(Self { home, shelves, models })
     }
 
     fn text(&self, hit: &Hit) -> &Text {
         &self.home.texts[hit.key.id.as_u128() as usize]
     }
 
-    fn ask(&self, weights: &Weights, show: bool) -> Result<BTreeMap<&str, Count>> {
-        let Self { home, shelves, model, .. } = self;
-        let models: Vec<&dyn Model> = model.iter().map(|model| model as &dyn Model).collect();
+    async fn ask(&self, weights: &Weights, show: bool) -> Result<BTreeMap<&str, Count>> {
+        let Self { home, shelves, models } = self;
         let mut counts: BTreeMap<&str, Count> = BTreeMap::new();
         for asked in &home.questions {
             let own: Vec<_> = home.viewers[&asked.who].iter().map(|audience| &shelves[audience]).collect();
             let question = Question { text: &asked.words, most: 8, ..Question::default() };
-            let hits = search_with(weights, &own, &question, &models)?.hits;
+            let hits = search_with(weights, &own, &question, models).await?.hits;
             let found: Vec<&Text> = hits.iter().map(|hit| self.text(hit)).collect();
             for text in &found {
                 assert!(home.viewers[&asked.who].contains(&text.audience), "{} must not see {}", asked.who, text.id);
@@ -275,16 +277,16 @@ fn worth(counts: &BTreeMap<&str, Count>) -> f32 {
 const PRACTICE: [&str; 3] = ["practice", "names", "lived_in"];
 
 /// Changes one number at a time for as long as that helps.
-fn tune(places: &[Place]) -> Result<()> {
-    let worth_of = |weights: &Weights| -> Result<f32> {
+async fn tune(places: &[Place]) -> Result<()> {
+    let worth_of = async |weights: &Weights| -> Result<f32> {
         let mut sum = 0.0;
         for place in places {
-            sum += worth(&place.ask(weights, false)?) / places.len() as f32;
+            sum += worth(&place.ask(weights, false).await?) / places.len() as f32;
         }
         Ok(sum)
     };
     let mut best = Weights::default();
-    let mut most = worth_of(&best)?;
+    let mut most = worth_of(&best).await?;
     println!("{most:.4} with {best:?}");
     let numbers: [fn(&mut Weights) -> &mut f32; 8] = [
         |weights| &mut weights.apart,
@@ -302,7 +304,7 @@ fn tune(places: &[Place]) -> Result<()> {
             for step in [-0.2, -0.1, -0.05, -0.02, 0.02, 0.05, 0.1, 0.2] {
                 let mut other = best;
                 *number(&mut other) = (*number(&mut other) + step).clamp(0.0, 1.0);
-                let worth = worth_of(&other)?;
+                let worth = worth_of(&other).await?;
                 if worth > most + 0.0005 {
                     (best, most) = (other, worth);
                 }
@@ -315,14 +317,21 @@ fn tune(places: &[Place]) -> Result<()> {
     }
 }
 
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let has = |word: &str| words.iter().any(|known| known == word);
     let model = words.iter().position(|word| word == "with").and_then(|at| words.get(at + 1)).map(String::as_str);
+    let room = Room::new().await;
     if has("tune") {
         let models: Vec<_> = model.map_or(vec![None], |models| models.split(',').map(Some).collect());
-        let homes = models.iter().flat_map(|model| PRACTICE.map(|home| Place::open(home, *model)));
-        return tune(&homes.collect::<Result<Vec<_>>>()?);
+        let mut places = Vec::new();
+        for (model, home) in models.iter().flat_map(|model| PRACTICE.map(|home| (*model, home))) {
+            places.push(Place::open(&room, home, model).await?);
+        }
+        tune(&places).await?;
+        room.end().await;
+        return Ok(());
     }
     // Any weight can be tried out, such as `least=0.2`.
     let mut weights = Weights::default();
@@ -340,9 +349,10 @@ fn main() -> Result<()> {
         }
     }
     for name in PRACTICE.into_iter().chain(["held_out"]) {
-        let place = Place::open(name, model)?;
-        let counts = place.ask(&weights, has("show") && name != "held_out")?;
+        let place = Place::open(&room, name, model).await?;
+        let counts = place.ask(&weights, has("show") && name != "held_out").await?;
         show(name, &place, counts);
     }
+    room.end().await;
     Ok(())
 }

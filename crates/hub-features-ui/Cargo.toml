@@ -1,0 +1,18 @@
+[package]
+name = "hub-features-ui"
+description = "The features that people want: a list of them, each one with who asked for it, and the way to GitHub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+hub-app.workspace = true
+hub-chat-ui.workspace = true
+hub-client.workspace = true
+hub-ui.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

@@ -187,7 +187,8 @@ impl Composer {
     async fn piece(&mut self, path: &[Entry], id: &str, allowed: &[Uuid]) -> Option<AnswerPart> {
         let input = &find(path, id)?.input;
         if !self.looks.contains_key(id) {
-            let look = tools::touch(&self.account, (id, input), allowed, Touch::default(), None).await.ok()??;
+            let look =
+                tools::touch(&self.account, (self.talk, id, input), allowed, Touch::default(), None).await.ok()??;
             self.looks.insert(id.into(), look);
         }
         let title = tools::shown_title(tools::SHOW, input).unwrap_or_default().into();
@@ -265,6 +266,7 @@ pub async fn step(account: &Account, talk: Uuid, id: &str) -> anyhow::Result<Opt
         failed: result.as_ref().is_some_and(|(_, failed, _)| *failed),
         sent: result.as_ref().map(|(.., extras)| extras.sent.clone()).unwrap_or_default(),
         deed: result.as_ref().and_then(|(.., extras)| extras.deed),
+        saved: result.as_ref().map(|(.., extras)| hidden::saved(&extras.saved)).unwrap_or_default(),
         output: result.map(|(output, ..)| output),
         record,
     }))

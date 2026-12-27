@@ -11,11 +11,15 @@ mod chart;
 mod page;
 mod ready_made;
 
-use std::sync::{Arc, LazyLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock},
+};
 
 use hub_design::Scheme;
 use hub_page::{Look, Paper, Reading};
 use hub_protocol::screens::Part;
+use hub_words::cut;
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use jiff::Timestamp;
 use resvg::{
@@ -40,12 +44,57 @@ const LETTERS: [&[u8]; 3] = [
     include_bytes!("../../hub-ui/fonts/Inter-SemiBold.ttf"),
 ];
 
+/// Which side of a picture something is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Side {
+    /// On a computer by day.
+    Day,
+    /// On a phone by night.
+    Night,
+}
+
+impl Side {
+    pub const BOTH: [Self; 2] = [Self::Day, Self::Night];
+
+    /// How much room an answer has there, in points.
+    pub fn width(self) -> f32 {
+        if self == Self::Day { COMPUTER } else { PHONE }
+    }
+
+    pub fn scheme(self) -> Scheme {
+        Scheme::usual(self == Self::Night)
+    }
+}
+
+/// What programs look like that run on the device, by their id. They only run in a browser, so somebody else has to take
+/// these.
+pub type Shots = HashMap<(String, Side), Shot>;
+
+/// A picture that fills all of the width.
+#[derive(Debug, Clone)]
+pub struct Shot {
+    pub png: Vec<u8>,
+    /// How tall it is, in points.
+    pub height: f32,
+}
+
+impl Shot {
+    /// A PNG with so many pixels for each point.
+    pub fn new(png: Vec<u8>, scale: f32) -> Self {
+        // It begins with its size.
+        let height = png.get(20..24).and_then(|size| size.try_into().ok()).map_or(0, u32::from_be_bytes);
+        Self { png, height: height as f32 / scale }
+    }
+}
+
 /// Draws what somebody would see now, as a PNG. `outline` says in words what a ready-made part shows, because only the apps
 /// know how those look. It takes some tenths of a second.
-pub fn picture(parts: &[Part], outline: &dyn Fn(&Part) -> String) -> Option<Vec<u8>> {
+pub fn picture(parts: &[Part], outline: &dyn Fn(&Part) -> String, shots: &Shots) -> Option<Vec<u8>> {
     let now = Timestamp::now();
-    let sides = [(COMPUTER, false), (PHONE, true)].map(|(width, dark)| {
-        let page = page::write(parts, &Scheme::usual(dark), (width, EDGE), now, Some(outline));
+    let sides = Side::BOTH.map(|side| {
+        let width = side.width();
+        let ready = page::Ready { outline, shots, side };
+        let page = page::write(parts, &side.scheme(), (width, EDGE), now, Some(ready));
         let look = place(width, SCALE);
         std::thread::spawn(move || hub_page::whole(page.html, look, page.pictures, LETTERS.to_vec(), HIGHEST))
     });
@@ -75,7 +124,7 @@ pub fn picture(parts: &[Part], outline: &dyn Fn(&Part) -> String) -> Option<Vec<
 /// The words in designs that nobody can read, because there is no room for them or they are cut off, in words for the AI.
 /// It takes some milliseconds, because nothing is drawn.
 pub fn unread(parts: &[Part]) -> Vec<String> {
-    if !parts.iter().any(page::has_design) {
+    if !parts.iter().any(|part| page::has(part, &|part| matches!(part, Part::Design(_)))) {
         return vec![];
     }
     let now = Timestamp::now();
@@ -94,7 +143,7 @@ pub fn unread(parts: &[Part]) -> Vec<String> {
         .map(|(place, mut words)| {
             words.dedup();
             let more = words.len().saturating_sub(MOST_NAMED);
-            let named: Vec<_> = words.iter().take(MOST_NAMED).map(|words| format!("“{}”", start(words))).collect();
+            let named: Vec<_> = words.iter().take(MOST_NAMED).map(|words| format!("“{}”", cut(words, 40))).collect();
             let more = if more > 0 { format!(" and {more} more") } else { String::new() };
             format!(
                 "Nobody can read {}{more}{place}, because there is no room for it or it is cut off. Look at the widths \
@@ -105,16 +154,41 @@ pub fn unread(parts: &[Part]) -> Vec<String> {
         .collect()
 }
 
+/// Several pictures of the same thing, one after another, with what has happened before each of them. Nothing if one of
+/// them can't be read.
+pub fn story(shots: &[(String, Shot)]) -> Option<Vec<u8>> {
+    let page = page::story(shots, &Side::Day.scheme(), EDGE);
+    let look = place(page::STORY, SCALE);
+    let (width, height, pixels) = hub_page::whole(page.html, look, page.pictures, LETTERS.to_vec(), HIGHEST)?;
+    let mut png = Vec::new();
+    PngEncoder::new(&mut png).write_image(&pixels, width, height, ExtendedColorType::Rgba8).ok()?;
+    Some(png)
+}
+
+/// Whether there is nothing to see on a picture, because all of it has the same color.
+pub fn is_empty(png: &[u8]) -> bool {
+    image::load_from_memory(png).is_ok_and(|picture| {
+        let picture = picture.into_rgb8();
+        let first = picture.pixels().next().copied();
+        picture.pixels().all(|pixel| Some(*pixel) == first)
+    })
+}
+
+/// One of the fonts of the app by the name of its file, for programs that run on a device.
+pub fn font(file: &str) -> Option<&'static [u8]> {
+    const BOLD: &[u8] = include_bytes!("../../hub-ui/fonts/Inter-Bold.ttf");
+    let [regular, medium, semibold] = LETTERS;
+    let all = [
+        ("Inter-Regular.ttf", regular),
+        ("Inter-Medium.ttf", medium),
+        ("Inter-SemiBold.ttf", semibold),
+        ("Inter-Bold.ttf", BOLD),
+    ];
+    all.into_iter().find_map(|(name, font)| (name == file).then_some(font))
+}
+
 /// So many texts are enough to find what is wrong.
 const MOST_NAMED: usize = 4;
-
-fn start(words: &str) -> String {
-    const LONGEST: usize = 40;
-    match words.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", &words[..end]),
-        None => words.to_owned(),
-    }
-}
 
 /// Where a design is shown that is this wide.
 fn place(width: f32, scale: f32) -> Look {
@@ -123,7 +197,13 @@ fn place(width: f32, scale: f32) -> Look {
         scale,
         text: 1.,
         // Only matters without paper.
-        reading: Reading { size: hub_design::BODY, small: hub_design::BODY / 2., line: width, font: None },
+        reading: Reading {
+            size: hub_design::BODY,
+            small: hub_design::BODY / 2.,
+            line: width,
+            font: None,
+            link: [0; 3],
+        },
         paper: Paper::White,
         hides_earlier: false,
     }
@@ -198,7 +278,7 @@ mod tests {
     fn icons_are_painted_where_the_app_paints_them() {
         let colors = |class: &str| {
             let icon = json!({ "tag": "icon", "attrs": { "name": "fire", "class": class }, "inside": [] });
-            let png = picture(&parts(icon), &|_| "text".into()).unwrap();
+            let png = picture(&parts(icon), &|_| "text".into(), &Shots::new()).unwrap();
             let seen = image::load_from_memory(&png).unwrap().to_rgb8();
             seen.pixels().any(|pixel| pixel.0[0] > pixel.0[2].saturating_add(80))
         };
@@ -227,7 +307,7 @@ mod tests {
         let mut parts = json!([{ "part": "html", "inside": [card] }, { "part": "text", "text": "Below it" }]);
         settle(&mut parts, &mut Reader::new(&TimeZone::UTC)).unwrap();
         let parts: Vec<Part> = serde_json::from_value(parts).unwrap();
-        let png = picture(&parts, &|_| "text".into()).unwrap();
+        let png = picture(&parts, &|_| "text".into(), &Shots::new()).unwrap();
         if let Ok(folder) = std::env::var("KEEP") {
             std::fs::write(format!("{folder}/design.png"), &png).unwrap();
         }

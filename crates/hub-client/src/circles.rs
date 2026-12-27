@@ -1,4 +1,4 @@
-use hub_protocol::{Circle, DeletedCircle, EditCircle, NewCircle};
+use hub_protocol::{Chosen, Circle, DeletedCircle, EditCircle, NewCircle};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -13,12 +13,19 @@ impl Session {
 
     /// The circle of exactly these people and whoever asks, or with a name a new one.
     pub async fn choose_people(&self, name: Option<String>, people: Vec<Uuid>) -> Result<Circle, Error> {
-        self.post("/circles", &NewCircle { name, people, starts_chat: false }).await
+        self.post("/circles", &NewCircle { name, people, groups: Vec::new(), starts_chat: false }).await
+    }
+
+    /// The circle of everyone in these groups and of these people besides. For one group alone it is the group. Whoever
+    /// comes into one of the groups later is in it, too.
+    pub async fn choose(&self, chosen: Chosen) -> Result<Circle, Error> {
+        let [groups, people] = [chosen.groups, chosen.people].map(|ids| ids.into_iter().collect());
+        self.post("/circles", &NewCircle { name: None, people, groups, starts_chat: false }).await
     }
 
     /// A new group whose chat this device starts right after.
     pub async fn add_group(&self, name: String, people: Vec<Uuid>) -> Result<Circle, Error> {
-        self.post("/circles", &NewCircle { name: Some(name), people, starts_chat: true }).await
+        self.post("/circles", &NewCircle { name: Some(name), people, groups: Vec::new(), starts_chat: true }).await
     }
 
     pub async fn change_circle(&self, id: Uuid, name: String, people: Vec<Uuid>) -> Result<Circle, Error> {

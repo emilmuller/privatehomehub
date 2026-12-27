@@ -1,11 +1,7 @@
 //! People without an account who join calls with a link: making the link, seeing who knocks, and telling them what they
 //! need. `hub-meet` says how the keys work, and `hub-call` decides who gets the one of a call.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use hub_calls::{Caller, Coding, Giving, Guest, ToGuest};
 use hub_client::{
@@ -22,6 +18,7 @@ use hub_meet::{
     talk::{Card, Gives, Person, Room, Visitor},
 };
 use jiff::{SignedDuration, Timestamp};
+use parking_lot::Mutex;
 use tokio::sync::{
     Notify,
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -29,9 +26,6 @@ use tokio::sync::{
 };
 use uuid::Uuid;
 
-/// The page that guests open, unless the hub names another one. It is the same for everybody and learns nothing: a
-/// browser keeps what is behind the `#` of a link to itself.
-const PAGE: &str = "https://emilmuller.github.io/privatehomehub/meet/";
 /// How long a link works that belongs to no event.
 const WORKS: SignedDuration = SignedDuration::from_hours(24);
 /// Whoever gets a link that worked before should have this much time left.
@@ -79,10 +73,6 @@ struct Known {
     keys: Arc<Keys>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 fn giving(gives: Gives) -> Giving {
     Giving { voice: gives.voice, camera: gives.camera, screen: gives.screen }
 }
@@ -126,7 +116,8 @@ impl Guests {
     }
 
     /// The link with which people without an account join the calls of a chat. Makes one if there is none, and lets the
-    /// one there is work for longer if it is about to stop. `title` is what guests see before they join.
+    /// one there is work for longer if it is about to stop. When the hub has got another address, the link leads there.
+    /// `title` is what guests see before they join.
     ///
     /// A link that is `planned` belongs to a meeting in the calendar, and the hub knows when that is.
     pub async fn link(&self, chat: Uuid, title: &str, planned: bool) -> Result<String, Error> {
@@ -134,18 +125,20 @@ impl Guests {
         let view = self.chat(chat).ok_or(Error::Protocol)?;
         let before = link_of(&view);
         let lasts = |link: &&MeetingLink| link.until.is_none_or(|until| !planned && until > now + LEFT);
-        if let Some(link) = before.filter(lasts) {
+        let known = before.and_then(|link| Link::read(&link.link).ok());
+        let GuestDoor { page } = self.0.session.guest_door(chat).await?;
+        if let (Some(link), Some(known)) = (before.filter(lasts), &known)
+            && known.page == page
+        {
             return Ok(link.link.clone());
         }
-        let GuestDoor { page, key, relay } = self.0.session.guest_door(chat).await?;
-        let door: [u8; 32] = key.0.try_into().map_err(|_| Error::Protocol)?;
         // One that people have already goes on.
-        let known = before.and_then(|link| Link::read(&link.link).ok()).filter(|link| link.door == door);
-        let link = known.unwrap_or_else(|| Link { secret: new_secret(), door, relay });
+        let secret = known.map_or_else(new_secret, |link| link.secret);
+        let link = Link { page, secret };
         let until = (!planned).then(|| now + WORKS);
         self.tell_hub(&view, &link, title, until).await?;
-        let text = link.write(page.as_deref().unwrap_or(PAGE));
-        let link = MeetingLink { link: text.clone(), until };
+        let text = link.write();
+        let link = MeetingLink { link: text.clone(), until, newer: Default::default() };
         self.0.client.change(chat, Wish::Link(Some(link))).map_err(|error| {
             tracing::error!(%error, "a chat does not take its meeting link");
             Error::Protocol
@@ -169,7 +162,6 @@ impl Guests {
             id: keys.id,
             key: keys.door.bytes(),
             card: Card { title: title.into(), host }.seal(&keys.room),
-            relay: link.relay.clone(),
             until,
         };
         self.0.session.keep_guest_link(chat.id, &new).await
@@ -191,7 +183,7 @@ impl Guests {
 
     /// Tells the hub that a guest may come in or not. It takes the word of the devices in the call for who gets the key.
     pub async fn decide(&self, guest: Uuid, is_in: bool) {
-        let Some(known) = lock(&self.0.known).get(&guest).cloned() else { return };
+        let Some(known) = self.0.known.lock().get(&guest).cloned() else { return };
         let decision = if is_in { Decision::Admit } else { Decision::Deny };
         for turn in 1..=TRIES {
             match self.0.session.decide_guest(known.chat, known.at_hub, decision).await {
@@ -222,7 +214,7 @@ impl Guests {
     async fn tell_one(&self, what: &ToGuest) -> Result<(), Error> {
         let ToGuest { chat, guest, epoch, key, people } = what;
         // Whoever has left in the meantime does not have to know anything.
-        let Some(known) = lock(&self.0.known).get(guest).cloned() else { return Ok(()) };
+        let Some(known) = self.0.known.lock().get(guest).cloned() else { return Ok(()) };
         let Some(view) = self.chat(*chat) else { return Ok(()) };
         let name = |account: Uuid| {
             let member = view.members.iter().find(|member| member.address.mark() == account);
@@ -295,7 +287,7 @@ impl Guests {
     /// Opens what guests say about themselves.
     fn open(&self, guests: Vec<AtHub>) -> HashMap<Uuid, Vec<Guest>> {
         let view = self.0.client.view().borrow().clone();
-        let mut all_keys = lock(&self.0.keys);
+        let mut all_keys = self.0.keys.lock();
         for link in view.chats.iter().filter_map(|chat| chat.link.as_ref()) {
             if let Ok(link) = Link::read(&link.link) {
                 let keys = link.keys();
@@ -327,7 +319,7 @@ impl Guests {
             known.insert(guest.id, Known { chat, at_hub: id, visitor, keys });
             by_chat.entry(chat).or_default().push(guest);
         }
-        *lock(&self.0.known) = known;
+        *self.0.known.lock() = known;
         self.0.waiting.send_if_modified(|before| {
             let is_new = *before != waiting;
             *before = waiting;

@@ -90,12 +90,59 @@ pub struct Found {
     pub score: f32,
 }
 
+/// Asks how well each of these things fits to what somebody looks for. The hub does not keep them: an app looks through its
+/// own pages with that. The answers can be compared with [`Found::score`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Closest {
+    pub text: String,
+    /// All that each of them is called.
+    pub among: Vec<Vec<String>>,
+}
+
 /// Asks for one thing, which another part of the hub or a search has named.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Named {
     /// The part of the hub that keeps it, as in [`Found::source`].
     pub source: String,
     pub id: Uuid,
+}
+
+impl Named {
+    fn of(source: &str, id: Uuid) -> Self {
+        Self { source: source.into(), id }
+    }
+
+    /// Everything in the databases of the home, which is most of what there is: events, people, contacts, lists and
+    /// whatever the assistant has made up.
+    pub fn thing(id: Uuid) -> Self {
+        Self::of("home", id)
+    }
+
+    /// A photo, file, folder or album.
+    pub fn file(id: Uuid) -> Self {
+        Self::of("files", id)
+    }
+
+    pub fn post(id: Uuid) -> Self {
+        Self::of("posts", id)
+    }
+
+    pub fn mail(id: Uuid) -> Self {
+        Self::of("mail", id)
+    }
+
+    pub fn wiki_page(id: Uuid) -> Self {
+        Self::of("wiki", id)
+    }
+
+    pub fn memory(id: Uuid) -> Self {
+        Self::of("memos", id)
+    }
+
+    /// Of somebody with the assistant.
+    pub fn conversation(id: Uuid) -> Self {
+        Self::of("conversations", id)
+    }
 }
 
 /// Everything that the hub can tell about one thing.

@@ -20,15 +20,18 @@ use futures::future::BoxFuture;
 use hub_home::Home;
 use hub_homes::{HomesError, Shareable, Sharer, Thing};
 use hub_index::{Audience, Key};
-use hub_protocol::{self as protocol, homes::WIKI, wiki::WikiMemo};
+use hub_protocol::{
+    self as protocol,
+    homes::WIKI,
+    wiki::{WikiMemo, private_lines},
+};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use uuid::Uuid;
 
 use crate::{
     MEMOS, PAGES, Person, Result, Wiki, WikiError, Wikis,
-    edit::{Draft, NewLine, Why, without_trace},
-    finds::private_part,
+    edit::{Draft, Kind, NewLine, Why, without_trace},
     page::{Cited, Line, PageRow, Seen, Sight, Source},
     person::again,
     refused, sources,
@@ -53,7 +56,10 @@ impl Shareable for SharedPages {
             let (name, audience, can_move) = match pages.first() {
                 Some(wiki) => (wiki.page_row(id).await?.cover.name, wiki.of(), true),
                 None => match self.wikis.seen_memo(id, sharer.account, sharer.person).await? {
-                    Some((memo, audience)) => (memo.text, audience, memo.said_by == Some(sharer.account)),
+                    Some((memo, audience)) => {
+                        let is_theirs = theirs_alone(&memo, sharer.account).is_none();
+                        (memo.text, audience, is_theirs)
+                    }
                     None => return Ok(None),
                 },
             };
@@ -66,6 +72,24 @@ impl Shareable for SharedPages {
                 state: String::new(),
                 shows: Vec::new(),
             }))
+        })
+    }
+
+    fn why_stays<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async move {
+            let Ok(id) = item.parse() else { return Ok(None) };
+            let pages = self.wikis.with_page(id, sharer.account, sharer.person).await?;
+            for wiki in &pages {
+                let seen = wiki.seen(wiki.lines_on(&[id]).await?, Sight::All, false).await?;
+                if let Some(why) = why_stays(&wiki.page_row(id).await?, &seen, sharer.account) {
+                    return Ok(Some(why));
+                }
+            }
+            if !pages.is_empty() {
+                return Ok(None);
+            }
+            let memo = self.wikis.seen_memo(id, sharer.account, sharer.person).await?;
+            Ok(memo.and_then(|(memo, _)| theirs_alone(&memo, sharer.account)).map(str::to_owned))
         })
     }
 
@@ -113,6 +137,13 @@ impl Wikis {
             return self.show_memo_to(who, person, page, audience).await;
         }
         let to = self.of(audience, who.id, person).await?;
+        for wiki in from.iter().filter(|wiki| wiki.audience != to.audience) {
+            if !wiki.shows_as_well(&to, page).await? {
+                return Err(refused(
+                    "This page shows data that these people can't see. Remove that from the page before you share it.",
+                ));
+            }
+        }
         let mut hides = false;
         for wiki in from.iter().filter(|wiki| wiki.audience != to.audience) {
             hides |= wiki.hand_over(&to, who, page).await?;
@@ -170,19 +201,11 @@ impl Wikis {
         Ok(all.pop().map(|(wiki, memo)| (memo, wiki.of())))
     }
 
-    /// Takes back what this person has said, wherever it is kept. What others have said only goes from this one wiki.
-    pub async fn forget_here(&self, who: Uuid, wiki: &Wiki, id: Uuid) -> Result<()> {
-        match wiki.memo_rows(Some(&[id])).await?.first() {
-            Some(memo) if memo.said_by == Some(who) => self.forget_memo(id).await,
-            _ => wiki.forget(id).await,
-        }
-    }
-
     async fn show_memo_to(&self, who: &Person, person: Uuid, id: Uuid, audience: protocol::Audience) -> Result<()> {
         let from = self.with_memo(id, who.id, person).await?;
         let Some((first, memo)) = from.first() else { return Err(WikiError::NotFound) };
-        if memo.said_by != Some(who.id) {
-            return Err(refused("Only the person who said this can change who sees it"));
+        if let Some(why) = theirs_alone(memo, who.id) {
+            return Err(refused(why));
         }
         let to = self.of(audience, who.id, person).await?;
         if !from.iter().any(|(wiki, _)| wiki.audience == to.audience) {
@@ -200,8 +223,25 @@ impl Wikis {
     }
 }
 
+/// Why this person can't hide a page from anyone who reads it.
+fn why_stays(page: &PageRow, seen: &Seen, who: Uuid) -> Option<String> {
+    let name = &page.cover.name;
+    if page.added_by != Some(who) {
+        Some(format!("Only the person who added or shared “{name}” can hide it from others"))
+    } else if seen.lines.iter().any(|line| line.by_person.is_some_and(|by| by != who)) {
+        Some(format!("Someone else added lines to “{name}”. Remove them before you hide the page from others"))
+    } else {
+        None
+    }
+}
+
+/// Why this person can't choose at all who sees what somebody said.
+fn theirs_alone(memo: &Source, who: Uuid) -> Option<&'static str> {
+    (memo.said_by != Some(who)).then_some("Only the person who said this can change who sees it")
+}
+
 /// For an order in which those that more people read come first.
-fn from_most(audience: protocol::Audience) -> u8 {
+pub(crate) fn from_most(audience: protocol::Audience) -> u8 {
     match audience {
         protocol::Audience::Home => 0,
         protocol::Audience::Circle(_) => 1,
@@ -215,7 +255,9 @@ impl Wiki {
     async fn keep_as_well(&self, memo: &Source, from: &Self) -> Result<()> {
         let whose = |wiki: &Self| if let Audience::Own(whose) = wiki.audience { Some(whose) } else { None };
         sqlx::query(
-            "insert into kept (memo, talk, message, whose)
+            "with there as (
+                 update kept set deleted_at = null where memo = $1 and whose is not distinct from $3)
+             insert into kept (memo, talk, message, whose)
              select memo, talk, message, $3 from kept where memo = $1 and whose is not distinct from $2
              on conflict do nothing",
         )
@@ -226,9 +268,10 @@ impl Wiki {
         .await?;
         // The keeper there has not seen it yet.
         sqlx::query(
-            "insert into sources (id, kind, text, quote, said_by, said_by_name, said_at, talk, message, is_chat, private,
+            "insert into sources (id, kind, text, quote, said_by, said_by_name, said_at, talk, message, said_in, private,
                                   outside)
-             values ($1, 'memo', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) on conflict (id) do nothing",
+             values ($1, 'memo', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             on conflict (id) do update set deleted_at = null",
         )
         .bind(memo.id)
         .bind(&memo.text)
@@ -238,7 +281,7 @@ impl Wiki {
         .bind(memo.said_at)
         .bind(memo.talk)
         .bind(memo.message)
-        .bind(memo.is_chat)
+        .bind(memo.said_in.as_str())
         .bind(memo.private)
         .bind(memo.outside)
         .execute(&self.pool)
@@ -281,19 +324,8 @@ impl Wiki {
             return Err(WikiError::NotFound);
         }
         let hides = !to.is_read_by_all_of(self);
-        if hides {
-            if here.page.added_by != Some(who.id) {
-                return Err(refused(format!(
-                    "Only the person who added or shared “{}” can hide it from others",
-                    here.page.cover.name
-                )));
-            }
-            if seen.lines.iter().any(|line| line.by_person.is_some_and(|by| by != who.id)) {
-                return Err(refused(format!(
-                    "Someone else added lines to “{}”. Remove them before you hide the page from others",
-                    here.page.cover.name
-                )));
-            }
+        if hides && let Some(why) = why_stays(&here.page, &seen, who.id) {
+            return Err(refused(why));
         }
         // Nobody added what a keeper wrote. Then whoever shares it can take it back.
         let arrives = PageRow { added_by: here.page.added_by.or(Some(who.id)), ..here.page.clone() };
@@ -301,14 +333,15 @@ impl Wiki {
         let mut moving = Moving::new(self, to, who, &seen, &mut there).await?;
         let memos = moving.all(&seen, &mut there).await?;
         there.cover_with(here.page.cover.clone()).await?;
+        there.has_files(&here.files(None).await?).await?;
         // First there and then gone here, so that an interruption can only leave it twice.
         let says = if hides { "Hidden from others" } else { "Shared" };
-        there.finish(to, Some(who), Why { says, private: !to.is_shared, sources: &[] }).await?;
+        there.finish(to, Some(who), Why { says, private: !to.is_shared, kind: Kind::Move, ..Why::default() }).await?;
         match hides {
             true => here.leave_nothing().await?,
             false => here.leave_for(to.of()).await?,
         }
-        self.all.changed(self.audience, PAGES, [page, private_part(page)]);
+        self.all.changed(self.audience, PAGES, [page, private_lines(page)]);
         if hides {
             // What somebody said goes with the only page that rests on it.
             for memo in memos {

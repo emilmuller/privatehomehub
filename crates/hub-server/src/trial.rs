@@ -45,21 +45,14 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-accounts", &["/accounts/services"]),
     (
         "hub-agent",
-        &[
-            "/ai/status",
-            "/ai/conversations",
-            "/ai/schedules",
-            "/ai/ideas",
-            "/ai/skills",
-            "/ai/permissions",
-            "/ai/notifications",
-        ],
+        &["/ai/status", "/ai/conversations", "/ai/schedules", "/ai/ideas", "/ai/permissions", "/ai/notifications"],
     ),
     ("hub-apps", &["/apps"]),
+    ("hub-attachments", &["/attachments"]),
     ("hub-calendar", &["/calendars", "/calendar/providers"]),
     ("hub-changes", &["/activity?time_zone=UTC", "/changes?time_zone=UTC"]),
     ("hub-contacts", &["/contacts"]),
-    ("hub-facts", &["/facts?person=00000000-0000-0000-0000-000000000000"]),
+    ("hub-features", &["/features"]),
     // Asking for the day makes the AI write about it. What it is made of comes from the others.
     ("hub-day", &[]),
     (
@@ -72,6 +65,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
             "/files/tree",
             "/trash",
             "/photos",
+            "/background",
             "/photos/home?today=2026-12-24",
             "/photos/order",
             "/photos/people",
@@ -82,6 +76,8 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-front", &["/home/page?time_zone=UTC&is_check=true"]),
     ("hub-home", &["/people", "/home/location", "/restore-points"]),
     ("hub-homes", &["/homes"]),
+    // They belong to the programs of the assistant, which ask for them by themselves.
+    ("hub-libraries", &[]),
     ("hub-mail", &["/mail/mailboxes", "/mail/counts", "/mail/drafts"]),
     ("hub-messages", &["/chats", "/chats/archive", "/chats/contacts", "/chats/calls", "/old-chats"]),
     ("hub-notice", &["/notices?time_zone=UTC"]),
@@ -91,8 +87,10 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-projects", &["/ai/projects"]),
     ("hub-screens", &["/screens", "/arrangement", "/customizations"]),
     ("hub-sources", &["/sources"]),
+    // Its tasks are on the page To-do, which belongs to the screens, and the mail shows them as well.
+    ("hub-to-dos", &[]),
     ("hub-vault", &["/me", "/devices", "/people/pictures"]),
-    ("hub-wiki", &["/wiki", "/wiki/history", "/wiki/memos?of=home", "/wiki/memos?of=private", "/wiki/questions"]),
+    ("hub-wiki", &["/wiki", "/wiki/memos?of=home", "/wiki/memos?of=private", "/wiki/questions"]),
 ];
 
 /// Paths that show something of every part of the home, to whoever asks.

@@ -26,23 +26,6 @@ pub struct Deed {
     pub request: Option<Uuid>,
 }
 
-/// What happened to all the mail of somebody without them, the newest first.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct MailActivity {
-    pub deeds: Vec<MailDeed>,
-    /// Ask for what was before this. `None` if there is no more.
-    pub next: Option<i64>,
-}
-
-/// One of them, with the conversation it happened to.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MailDeed {
-    pub thread: Uuid,
-    pub mailbox: Uuid,
-    pub subject: String,
-    pub deed: Deed,
-}
-
 /// Who did something to a conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "who", rename_all = "snake_case")]
@@ -159,7 +142,7 @@ impl Did {
             Self::Sorted(kind) => format!("Sorted into {}", kind.name()),
             Self::NeedsReply(true) => "Marked as needs reply".into(),
             Self::NeedsReply(false) => "Marked as doesn't need a reply".into(),
-            Self::ToDo(what) => format!("Added a to-do: {what}"),
+            Self::ToDo(what) => format!("Added a task: {what}"),
             Self::Summarized => "Summarized the conversation".into(),
             Self::Suggested(1) => "Suggested a reply".into(),
             Self::Suggested(count) => format!("Suggested {count} replies"),

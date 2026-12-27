@@ -1,17 +1,19 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Window, div, px};
-use hub_app::{Part, Section, app_id};
+use hub_app::{Part, Section, Seen, app_id};
 use hub_sync::{
     drive::{Drive, Going, Now},
     engine::{Gone, Why},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, on_off, page, row};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, on_off, page, row, row_icon};
 
 use crate::drives::{self, Drives};
 
 pub const FILES_HERE: Section =
     Section::new("files-here", "File Explorer", Icon::Folder, |_, cx| cx.new(FilesHere::new).into())
+        .seen(Seen::App)
         .setting()
+        .also("google drive, dropbox, onedrive, sync folder, hub drive, filutforsker")
         .parts(&[
             Part::of("Show in File Explorer", Icon::Folder),
             Part::of("Available offline", Icon::Folder),
@@ -69,7 +71,7 @@ impl FilesHere {
         actions.push(turn.into_any_element());
         Card::new()
             .flush()
-            .child(row(Icon::Folder.size(px(24.)), "Show in File Explorer", words, actions, true, cx))
+            .child(row(row_icon(Icon::Folder, cx), "Show in File Explorer", words, actions, true, cx))
             .child(
                 div()
                     .px(px(16.))
@@ -94,7 +96,7 @@ impl FilesHere {
         });
         let turn = on_off("send-to", "Show in “Send to”", on, cx, move |on, window, cx| turn(&on, window, cx));
         Card::new().flush().child(row(
-            Icon::Send.size(px(24.)),
+            row_icon(Icon::Send, cx),
             "Show in “Send to”",
             "Right-click files in File Explorer and choose “Send to” to share them in a chat or an email, or ask the \
              assistant about them.",
@@ -128,14 +130,15 @@ impl FilesHere {
                 .primary()
                 .on_click(|_, _, cx| drives::with_mine(cx, Drive::bring_them_back))
                 .into_any_element(),
-            Button::new("delete", "Delete for everyone")
+            Button::new("delete", "Delete everywhere")
                 .kind(Kind::Danger)
                 .on_click(|_, _, cx| drives::with_mine(cx, Drive::delete_them))
                 .into_any_element(),
         ];
-        let words = "They were deleted from the folder. They stay on the hub until you decide.";
+        let words =
+            "They were deleted from the folder. They stay on the hub, for everyone who can see them, until you decide.";
         let title = format!("{} were deleted", drives::how_much(gone));
-        Card::new().flush().child(row(Icon::Delete.size(px(24.)), title, words, actions, true, cx))
+        Card::new().flush().child(row(row_icon(Icon::Delete, cx), title, words, actions, true, cx))
     }
 
     fn troubles(now: &Now, cx: &mut Context<Self>) -> Option<Card> {
@@ -148,7 +151,14 @@ impl FilesHere {
                     format!("This file can't be opened right now. Another program may be using it. {why}")
                 }
             };
-            row(Icon::Error.size(px(24.)), problem.name.clone(), words, Vec::new(), index == 0, cx)
+            row(
+                row_icon(Icon::Error, cx).text_color(cx.style().colors.critical),
+                problem.name.clone(),
+                words,
+                Vec::new(),
+                index == 0,
+                cx,
+            )
         });
         let rows: Vec<_> = rows.collect();
         let forget = Button::new("forget", "OK").on_click(|_, _, cx| drives::with_mine(cx, Drive::forget_notices));
@@ -183,7 +193,7 @@ impl Render for FilesHere {
         let now = mine.as_ref().map(|(_, now)| now);
         let mut how = Card::new().flush();
         for (index, (icon, title, words)) in HOW.into_iter().enumerate() {
-            how = how.child(row(icon.size(px(24.)), title, words, Vec::new(), index == 0, cx));
+            how = how.child(row(row_icon(icon, cx), title, words, Vec::new(), index == 0, cx));
         }
         page(
             "files-here",

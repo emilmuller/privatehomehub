@@ -3,10 +3,11 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{LazyLock, Mutex},
+    sync::LazyLock,
 };
 
 use emojis::{Emoji, Group};
+use parking_lot::Mutex;
 
 use crate::{find, has_picture, unpack};
 
@@ -81,7 +82,7 @@ impl Languages {
 /// Reads a language when it is needed for the first time.
 fn language(name: &'static str) -> Option<&'static Language> {
     static READ: LazyLock<Mutex<HashMap<&'static str, &'static Language>>> = LazyLock::new(Mutex::default);
-    let mut read = READ.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut read = READ.lock();
     if let Some(language) = read.get(name) {
         return Some(language);
     }
@@ -240,7 +241,7 @@ pub fn best(name: &str) -> Option<&'static Emoji> {
     /// More are not worth the memory.
     const MOST: usize = 2000;
     static KNOWN: LazyLock<Mutex<HashMap<String, Option<&'static Emoji>>>> = LazyLock::new(Mutex::default);
-    let known = || KNOWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let known = || KNOWN.lock();
     if let Some(emoji) = known().get(name) {
         return *emoji;
     }
@@ -262,8 +263,8 @@ fn is_plain(emoji: &Emoji) -> bool {
 
 /// Small words that some emoji are found by, such as an egg that is fried "over easy". They say nothing about an event,
 /// and are the beginning of many words in other languages.
-const SMALL: [&str; 12] =
-    ["over", "under", "with", "from", "down", "into", "onto", "after", "before", "about", "that", "this"];
+const SMALL: [&str; 13] =
+    ["over", "under", "with", "from", "down", "into", "onto", "after", "before", "about", "that", "this", "empty"];
 
 /// How well a word stands for a text it is in, from 0 to 1.
 fn fits(text: &str, word: &str) -> f64 {
@@ -347,6 +348,15 @@ mod tests {
             ("Beekeeping", &["🐝"]),
             ("Fishing", &["🎣"]),
             ("Museum", &["🏛️", "🖼️"]),
+            ("Empty the dishwasher", &["🧽"]),
+            ("Water the plants", &["🌱"]),
+            ("Milk", &["🥛"]),
+            ("Cheese", &["🧀"]),
+            ("Ice cream", &["🍨"]),
+            ("Take out the bins", &["🗑️"]),
+            ("Vacuum the stairs", &["🧹"]),
+            ("Mow the lawn", &["🌱"]),
+            ("Change the sheets", &["🛏️"]),
             ("Sleepover", &["🛏️"]),
             ("Overnatting", &["🛏️"]),
             ("Undertegning", &[]),

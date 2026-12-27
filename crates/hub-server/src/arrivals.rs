@@ -5,7 +5,6 @@
 use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
-    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -18,12 +17,13 @@ use axum::{
 use hub_crypto::secret::new_secret;
 use hub_live::To;
 use hub_protocol::{
-    Bytes, ProblemCode,
+    Bytes, DeviceKind, ProblemCode,
     arrival::{
         ARRIVING, Arrival, Arrive, Arrived, ArrivingComputer, ChooseComputer, ChosenComputer, ShowNumber, WaitToArrive,
     },
 };
 use hub_web::{ApiError, SignedIn};
+use parking_lot::{Mutex, MutexGuard};
 use tokio::{sync::watch, time::timeout};
 use uuid::Uuid;
 
@@ -88,7 +88,7 @@ impl Waiting {
 
 impl Arrivals {
     fn lock(&self) -> MutexGuard<'_, HashMap<Uuid, Waiting>> {
-        self.all.lock().unwrap_or_else(PoisonError::into_inner)
+        self.all.lock()
     }
 
     /// What the computer itself asks for.
@@ -120,7 +120,7 @@ async fn arrive(
         return Err(slow_down());
     }
     let public_key = body.device.public_key.clone();
-    let device = CheckedDevice::new(body.device)?;
+    let device = CheckedDevice::new(body.device, DeviceKind::Helper)?;
     let (id, secret, now) = (Uuid::new_v4(), new_secret(), Instant::now());
     {
         let mut all = app.arrivals.lock();
@@ -248,7 +248,7 @@ async fn allow(State(app): State<App>, me: SignedIn, Path(id): Path<Uuid>) -> Re
         let mut all = app.arrivals.of(id, me.user_id)?;
         all.remove(&id).filter(|waiting| waiting.number.is_some()).ok_or_else(ApiError::not_found)?
     };
-    let token = app.vault.sign_in(me.user_id, waiting.device.as_helper()).await?;
+    let token = app.vault.sign_in(me.user_id, waiting.device.as_new()).await?;
     let device = app.vault.device_for_token(&token).await?;
     let device_id = device.ok_or_else(|| ApiError::internal("a computer that was just allowed is missing"))?.device_id;
     let hub = app.hub_info().await?;

@@ -7,7 +7,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
@@ -15,19 +15,25 @@ use hub_protocol::{
     activity::{Amount, Filter, InputPart, ModelRequest, Sent, State},
     ai::Made,
 };
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::{Connection, FromRow, PgConnection, types::Json};
+use tokio::time::timeout;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
-use crate::{Doer, Home, Preview, PrivateHomes, Result};
+use crate::{Doer, Home, PartOf, Preview, PrivateHomes, Result};
 
 /// What says more than that is not read by anybody.
 const MOST: usize = 40;
 const MOST_DEEDS: usize = 400;
 /// What [`Journal::add`] hears within this time is written down together.
 const TOGETHER: Duration = Duration::from_secs(10);
+/// How long the hub waits for it when it stops. By then a database that does not answer never will.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 const TABLES: &str = "
     create table if not exists hub.activity (
@@ -58,7 +64,19 @@ const TABLES: &str = "
     create index if not exists activity_request on hub.activity_requests (request);
     comment on table hub.activity_requests is
         'What models were asked outside of the chats with the assistant, and what they answered.';
+    create table if not exists hub.taken_back (at timestamptz not null);
+    comment on table hub.taken_back is
+        'When somebody took something back that these people could see. Nothing in hub.activity_requests began before that and after the thing was there.';
+    create table if not exists hub.forgotten (thing uuid primary key, at timestamptz not null default now());
+    comment on table hub.forgotten is
+        'What these people should not see any more, since yesterday. Whoever hears that it is gone can look here whether to forget it as well.';
 ";
+
+/// The clock of whoever makes a thing can be this much ahead of the one here.
+const CLOCKS_DIFFER: SignedDuration = SignedDuration::from_hours(24);
+
+/// Putting together what a model gets to read takes less than this.
+const GETS_READY: SignedDuration = SignedDuration::from_mins(1);
 
 /// Says what this is to the AI, also in databases that had it before.
 const ABOUT_CHANGES: &str = "
@@ -304,43 +322,68 @@ impl From<KeptRow> for Kept {
     }
 }
 
-/// Where every part of the hub writes down what it does. Cheap to clone.
+/// Where every part of the hub writes down what it does. There is one, so that nothing is lost when the hub stops. Cheap
+/// to clone.
 #[derive(Clone)]
 pub struct Journal {
     family: Home,
     private: PrivateHomes,
     /// What waits to be written down, by whom it is for and its key.
     waiting: Arc<Mutex<HashMap<(Option<Uuid>, String), Entry>>>,
+    /// Everything that is being written down, or waits for it.
+    tasks: TaskTracker,
+    stopping: CancellationToken,
 }
 
 impl Journal {
     pub fn new(family: Home, private: PrivateHomes) -> Self {
-        Self { family, private, waiting: Arc::default() }
+        let (waiting, tasks, stopping) = Default::default();
+        Self { family, private, waiting, tasks, stopping }
     }
 
     /// Writes down what happened. `owner` is the account or the group that it is about, and nobody else sees it. `None` is
     /// for everyone at home. A problem with this is no reason not to go on, so nobody hears of it.
     pub async fn write(&self, owner: Option<Uuid>, entry: Entry) {
         let (family, private) = (self.family.clone(), self.private.clone());
-        // It happened, whatever the one who writes it is trying out.
-        let written = Doer::nobody(Preview::none(async move {
+        self.keep(async move {
             let day = family.today().await?;
             match owner {
                 None => family.write_activity(&entry, day).await,
                 Some(owner) => private.open(owner).await?.home.write_activity(&entry, day).await,
             }
-        }));
-        said(written.await);
+        })
+        .await;
     }
 
     /// The same for whoever has the database that it is about, and not its owner.
     pub async fn write_into(&self, home: &Home, entry: Entry) {
         let (family, home) = (self.family.clone(), home.clone());
-        let written = Doer::nobody(Preview::none(async move {
+        self.keep(async move {
             let day = family.today().await?;
             home.write_activity(&entry, day).await
-        }));
-        said(written.await);
+        })
+        .await;
+    }
+
+    /// In a task of its own, because it happened, whatever the one who writes it is trying out, and also if that one is
+    /// stopped before it is written down.
+    async fn keep(&self, written: impl Future<Output = Result<()>> + Send + 'static) {
+        let task = self.tasks.spawn(async move {
+            if let Err(error) = written.await {
+                tracing::error!("What happened could not be written down: {error}");
+            }
+        });
+        // It only fails if it panics, and that is in the log.
+        let _ = task.await;
+    }
+
+    /// Writes down what still waits for it. Call it when the hub stops, before the databases close.
+    pub async fn finish(&self) {
+        self.stopping.cancel();
+        self.tasks.close();
+        if timeout(PATIENCE, self.tasks.wait()).await.is_err() {
+            tracing::error!("The hub stops before everything that happened is written down");
+        }
     }
 
     /// The same for what happens many times in a row, such as looking at each of a thousand new photos. It becomes a single
@@ -348,7 +391,7 @@ impl Journal {
     pub fn add(&self, owner: Option<Uuid>, entry: Entry) {
         let key = (owner, entry.key.clone());
         {
-            let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut waiting = self.waiting.lock();
             let earlier = waiting.remove(&key);
             let is_first = earlier.is_none();
             // Something new among what is always the same is still new.
@@ -360,9 +403,9 @@ impl Journal {
             }
         }
         let this = self.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(TOGETHER).await;
-            let entry = this.waiting.lock().unwrap_or_else(PoisonError::into_inner).remove(&key);
+        self.tasks.spawn(async move {
+            let _ = timeout(TOGETHER, this.stopping.cancelled()).await;
+            let entry = this.waiting.lock().remove(&key);
             if let Some(entry) = entry {
                 this.write(owner, entry).await;
             }
@@ -377,12 +420,37 @@ impl Journal {
         }
     }
 
+    /// Everything with this key, for [`Self::bring_back`].
+    pub async fn lines(&self, owner: Option<Uuid>, key: &str) -> Result<Vec<Value>> {
+        let Some(home) = self.home(owner).await? else { return Ok(Vec::new()) };
+        let lines = "select to_json(a) from hub.activity a where key = $1";
+        Ok(sqlx::query_scalar(lines).bind(key).fetch_all(&mut *home.connection().await?).await?)
+    }
+
+    /// Writes down again what was forgotten, because what it was about is restored.
+    pub async fn bring_back(&self, owner: Option<Uuid>, lines: &[Value]) -> Result<()> {
+        match self.home(owner).await? {
+            Some(home) => Doer::nobody(Preview::none(home.bring_activity_back(lines))).await,
+            None => Ok(()),
+        }
+    }
+
     /// Forgets everything with this key, because what it was about is deleted.
     pub async fn forget(&self, owner: Option<Uuid>, key: &str) -> Result<()> {
         match self.home(owner).await? {
             Some(home) => Doer::nobody(Preview::none(home.forget_activity(key))).await,
             None => Ok(()),
         }
+    }
+
+    /// Forgets what models were asked for these people since these things were there, because some of them cannot see them
+    /// any more. See [`forget_requests`].
+    pub async fn take_back(&self, owner: Option<Uuid>, things: &[Uuid]) -> Result<()> {
+        let Some(home) = self.home(owner).await? else { return Ok(()) };
+        let mut connection = home.connection().await?;
+        let mut tx = connection.begin().await?;
+        forget_requests(&mut tx, things).await?;
+        Ok(tx.commit().await?)
     }
 
     /// `None` if nothing can be in it yet.
@@ -468,8 +536,9 @@ impl Home {
         .await?;
         for (request_id, request) in &entry.requests {
             sqlx::query(
+                // What began before something was taken back can still have it in it.
                 "insert into hub.activity_requests (activity, at, made, input, output, request)
-                 values ($1, $2, $3, $4, $5, $6)",
+                 select $1, $2, $3, $4, $5, $6 where not exists (select from hub.taken_back where at > $7)",
             )
             .bind(id)
             .bind(request.at.to_sqlx())
@@ -478,6 +547,7 @@ impl Home {
             // PostgreSQL has no text with a zero in it.
             .bind(request.output.replace('\0', ""))
             .bind(request_id)
+            .bind(began(request).to_sqlx())
             .execute(&mut *tx)
             .await?;
         }
@@ -499,6 +569,14 @@ impl Home {
         tell(&mut connection).await
     }
 
+    async fn bring_activity_back(&self, lines: &[Value]) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let back = "insert into hub.activity select * from jsonb_populate_recordset(null::hub.activity, $1)
+            on conflict (id) do nothing";
+        sqlx::query(back).bind(Json(lines)).execute(&mut *connection).await?;
+        tell(&mut connection).await
+    }
+
     async fn forget_activity(&self, key: &str) -> Result<()> {
         let mut connection = self.connection().await?;
         sqlx::query("delete from hub.activity where key = $1").bind(key).execute(&mut *connection).await?;
@@ -506,7 +584,13 @@ impl Home {
     }
 
     /// The newest of what the assistant and the hub did, or what was before `before`.
-    pub async fn activity(&self, before: Option<Timestamp>, most: usize, filter: Filter) -> Result<Vec<Kept>> {
+    pub async fn activity(
+        &self,
+        before: Option<Timestamp>,
+        most: usize,
+        filter: Filter,
+        part: Option<&PartOf>,
+    ) -> Result<Vec<Kept>> {
         let by = match filter {
             Filter::People => Some("person"),
             Filter::Assistant => Some("assistant"),
@@ -520,12 +604,14 @@ impl Home {
              where ($1::timestamptz is null or a.at < $1) and ($2::text is null or $2 = case
                      when a.by_assistant then 'assistant' when a.entry ? 'person' then 'person' else 'hub' end)
                and (a.is_outside or not $3)
+               and ($5::text[] is null or exists (select from unnest($5) part where starts_with(a.key, part)))
              order by a.at desc, a.id desc limit $4",
         )
         .bind(before.map(|at| at.to_sqlx()))
         .bind(by)
         .bind(filter == Filter::Outside)
         .bind(most as i64)
+        .bind(part.map(|part| part.keys))
         .fetch_all(&mut *self.connection().await?)
         .await?;
         Ok(rows.into_iter().map(Kept::from).collect())
@@ -568,10 +654,38 @@ impl Home {
     }
 }
 
-fn said(written: Result<()>) {
-    if let Err(error) = written {
-        tracing::error!("What happened could not be written down: {error}");
+/// Forgets what models were asked since these things were there. What a model read for everybody at home has all kinds of
+/// things in it, and what it said about a photo does not even name it, so nobody can tell which of the requests are about
+/// one of them. What happened stays in Activity, only without the exact words.
+pub(crate) async fn forget_requests(connection: &mut PgConnection, things: &[Uuid]) -> Result<()> {
+    if things.is_empty() {
+        return Ok(());
     }
+    sqlx::query("delete from hub.activity_requests where $1::timestamptz is null or at >= $1")
+        .bind(there_since(things).map(|since| since.to_sqlx()))
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query("delete from hub.taken_back").execute(&mut *connection).await?;
+    sqlx::query("insert into hub.taken_back values (clock_timestamp())").execute(&mut *connection).await?;
+    tell(connection).await
+}
+
+/// Since when one of these can have been there, as far as their ids say so. If one of them does not, it can have been there
+/// all the time.
+pub fn there_since(things: &[Uuid]) -> Option<Timestamp> {
+    let made: Option<Vec<Timestamp>> = things.iter().map(|id| made_at(*id)).collect();
+    made?.into_iter().min()?.checked_sub(CLOCKS_DIFFER).ok()
+}
+
+/// When somebody began to put together what the model read. A request is noted down once it is answered.
+fn began(request: &ModelRequest) -> Timestamp {
+    let took = SignedDuration::from_millis(request.made.milliseconds.try_into().unwrap_or(i64::MAX));
+    request.at.checked_sub(GETS_READY.saturating_add(took)).unwrap_or(Timestamp::MIN)
+}
+
+fn made_at(id: Uuid) -> Option<Timestamp> {
+    let (seconds, nanoseconds) = id.get_timestamp()?.to_unix();
+    Timestamp::new(seconds.try_into().ok()?, nanoseconds.try_into().ok()?).ok()
 }
 
 /// Lets the apps know.
@@ -589,6 +703,17 @@ mod tests {
 
     fn made(name: &str, dollars: f64) -> Made {
         Made { by: AiChoice { name: name.into(), ..AiChoice::default() }, dollars, ..Made::default() }
+    }
+
+    #[test]
+    fn a_thing_cannot_have_been_there_before_its_id() {
+        let now = Timestamp::now();
+        let new = Uuid::now_v7();
+        let since = there_since(&[new]).unwrap();
+        assert!(since < now && now.duration_since(since) <= CLOCKS_DIFFER + SignedDuration::from_mins(1));
+        // One that says nothing can have been there all the time.
+        assert_eq!(there_since(&[new, Uuid::new_v4()]), None);
+        assert_eq!(there_since(&[Uuid::nil()]), None);
     }
 
     #[test]

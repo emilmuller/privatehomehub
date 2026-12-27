@@ -3,11 +3,9 @@
 //!
 //! Like the calls, links are on the hub that keeps the chat. Other homes ask it.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::PoisonError,
-};
+use std::collections::{HashMap, HashSet};
 
+use axum::Router;
 use hub_guests::{Link, Works};
 use hub_homes::FromHome;
 use hub_meet::sealed::Key;
@@ -17,9 +15,13 @@ use hub_protocol::{
 };
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{Messages, MessagesError, Result, Sender, between::By};
+use crate::{
+    Messages, MessagesError, Result, Sender,
+    between::{By, MOST_PEOPLE},
+};
 
 /// Whoever opens an old link within this time learns that it has expired.
 const KEEP_DAYS: i32 = 30;
@@ -30,7 +32,7 @@ const LARGEST_CARD: usize = 4 * 1024;
 /// The key of a call and who is in it.
 const LARGEST_ROOM: usize = 64 * 1024;
 
-type LinkRow = (Uuid, Uuid, Vec<u8>, Vec<u8>, String, Option<SqlTimestamp>);
+type LinkRow = (Uuid, Uuid, Vec<u8>, Vec<u8>, Option<SqlTimestamp>);
 
 /// What somebody in a chat wants to do about guests.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,9 +50,17 @@ pub enum GuestWish {
         guest: Uuid,
         room: Bytes,
     },
+    /// Something that only newer versions can do.
+    #[serde(untagged)]
+    Unknown(Value),
 }
 
 impl Messages {
+    /// The page for people who open a link, and where it connects.
+    pub fn for_guests(&self) -> Router {
+        self.0.guests.router()
+    }
+
     /// What a device needs to make a link for a chat.
     pub async fn guest_door(&self, me: Sender, chat: Uuid) -> Result<GuestDoor> {
         self.require_member(me, chat).await?;
@@ -58,9 +68,11 @@ impl Messages {
             let path = format!("/chats/{chat}/guests/door");
             return Ok(self.0.homes.post(keeper, &path, &By { by: me, what: () }).await?);
         }
-        let relay = self.0.guests.relay().await;
-        let relay = relay.ok_or(MessagesError::bad("The hub isn't connected to the internet"))?;
-        Ok(GuestDoor { page: self.0.guest_page.clone(), key: self.0.guests.key().to_vec().into(), relay })
+        let page = self.0.web_address.of(hub_guests::PATH);
+        let page = page.ok_or(MessagesError::bad(
+            "Meeting links need a web address. An administrator can set one up in Settings > Your home.",
+        ))?;
+        Ok(GuestDoor { page })
     }
 
     /// Everybody who wants to join a chat of this person with a link, or did.
@@ -68,7 +80,7 @@ impl Messages {
         let here = self.guests_here().into_iter().map(|guest| (self.0.key, guest));
         let mut guests: Vec<(HubKey, Guest)> = here.collect();
         {
-            let far = self.0.far_guests.lock().unwrap_or_else(PoisonError::into_inner);
+            let far = self.0.far_guests.lock();
             for home in self.0.homes.connected() {
                 guests.extend(far.get(&home.id).into_iter().flatten().map(|guest| (home.key, guest.clone())));
             }
@@ -96,7 +108,7 @@ impl Messages {
 
     /// Asks another home who is at the door there.
     pub(crate) async fn learn_guests(&self, home: Uuid) -> Result<()> {
-        let guests: Vec<Guest> = self.0.homes.get(home, "/chats/guests").await?;
+        let guests: Vec<Guest> = self.0.homes.list(home, "/chats/guests", MOST_PEOPLE).await?;
         self.keep_guests(home, guests).await;
         Ok(())
     }
@@ -104,7 +116,7 @@ impl Messages {
     /// Notes who is at the door of another home, which is nobody if it cannot be reached.
     pub(crate) async fn keep_guests(&self, home: Uuid, guests: Vec<Guest>) {
         let mut chats: HashSet<Uuid> = guests.iter().map(|guest| guest.chat).collect();
-        let before = self.0.far_guests.lock().unwrap_or_else(PoisonError::into_inner).insert(home, guests);
+        let before = self.0.far_guests.lock().insert(home, guests);
         chats.extend(before.into_iter().flatten().map(|guest| guest.chat));
         for chat in chats {
             if let Err(error) = self.tell_here(chat, GUESTS).await {
@@ -131,13 +143,14 @@ impl Messages {
                 return Err(MessagesError::bad("This is too large"));
             }
             GuestWish::Tell { guest, room } => self.0.guests.tell(chat, guest, room),
+            GuestWish::Unknown(_) => return Err(MessagesError::NotSupported),
         };
         if is_done { Ok(()) } else { Err(MessagesError::NotFound) }
     }
 
     async fn keep_link(&self, chat: Uuid, link: &NewGuestLink) -> Result<()> {
-        let NewGuestLink { id, key, card, relay, until } = link;
-        if key.0.len() != 32 || card.0.len() > LARGEST_CARD || !self.0.guests.uses(relay) {
+        let NewGuestLink { id, key, card, until } = link;
+        if key.0.len() != 32 || card.0.len() > LARGEST_CARD {
             return Err(MessagesError::bad("This isn't a meeting link"));
         }
         let others: i64 = sqlx::query_scalar(
@@ -152,14 +165,13 @@ impl Messages {
         }
         // Nobody can take over the link of another chat.
         let kept = sqlx::query(
-            "insert into guest_links (id, chat, key, card, relay, until) values ($1, $2, $3, $4, $5, $6)
-             on conflict (id) do update set key = $3, card = $4, relay = $5, until = $6 where guest_links.chat = $2",
+            "insert into guest_links (id, chat, key, card, until) values ($1, $2, $3, $4, $5)
+             on conflict (id) do update set key = $3, card = $4, until = $5 where guest_links.chat = $2",
         )
         .bind(id)
         .bind(chat)
         .bind(&key.0)
         .bind(&card.0)
-        .bind(relay)
         .bind(until.map(|until| until.to_sqlx()))
         .execute(&self.0.pool)
         .await?;
@@ -217,13 +229,13 @@ impl Messages {
             meetings.entry(chat).or_default().push((starts.to_jiff().as_second(), ends.to_jiff().as_second()));
         }
         let links: Vec<LinkRow> =
-            sqlx::query_as("select id, chat, key, card, relay, until from guest_links").fetch_all(&self.0.pool).await?;
-        let links = links.into_iter().filter_map(|(id, chat, key, card, relay, until)| {
+            sqlx::query_as("select id, chat, key, card, until from guest_links").fetch_all(&self.0.pool).await?;
+        let links = links.into_iter().filter_map(|(id, chat, key, card, until)| {
             let works = match until {
                 Some(until) => Works::Until(until.to_jiff().as_second()),
                 None => Works::AtMeetings(meetings.get(&chat).cloned().unwrap_or_default()),
             };
-            Some(Link { id, chat, key: Key::read(&key.into())?, card: card.into(), relay, works })
+            Some(Link { id, chat, key: Key::read(&key.into())?, card: card.into(), works })
         });
         self.0.guests.keep(links.collect());
         Ok(())

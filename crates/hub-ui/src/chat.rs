@@ -24,7 +24,8 @@ const AROUND: Pixels = px(10.);
 #[derive(Clone, Copy, PartialEq, Default)]
 pub struct Below(Pixels);
 
-fn height_below(window: &Window) -> Pixels {
+/// How much of a page is behind what floats in front of its lower end.
+pub fn height_below(window: &Window) -> Pixels {
     window.surroundings::<Below>().map_or(px(0.), |below| below.0)
 }
 
@@ -223,11 +224,14 @@ impl Element for Messages {
     ) -> Behind {
         let above = goes_behind(bounds, window, cx).unwrap_or_default();
         let behind = Behind { above, below: height_below(window) };
-        let is_new = id
-            .is_none_or(|id| window.with_element_state(id, |known: Option<Behind>, _| (known != Some(behind), behind)));
-        if is_new {
+        let before = id.and_then(|id| window.with_element_state(id, |known: Option<Behind>, _| (known, behind)));
+        if before != Some(behind) {
             // The first and the last message make room for it, and they were measured without.
             self.scroller.update(cx, |scroller, cx| {
+                // Whoever sees the last message still does when what is in front of it gets higher.
+                if before.is_some() && !scroller.is_scrolled_up() {
+                    scroller.scroll_to_end(cx);
+                }
                 let count = scroller.item_count();
                 if count > 0 {
                     scroller.remeasure_items(0..1, cx);
@@ -268,12 +272,12 @@ impl Element for Messages {
             tools_veil(tools, gone, window, cx);
         }
         if *below > px(0.) {
-            // Words that go by behind the field don't mix with those in it. With words above the field as well, less of
+            // Words that go by behind the field don't mix with those in it. With words above the field as well, nothing of
             // the messages is seen there.
-            let full = if *below > px(80.) { px(20.) / *below } else { 0.8 };
+            let (full, most) = if *below > px(80.) { (px(20.) / *below, 1.) } else { (0.8, 0.92) };
             let page = cx.style().colors.pane;
             let under = Bounds::from_corners(point(bounds.left(), bounds.bottom() - *below), bounds.bottom_right());
-            let (start, end) = (linear_color_stop(page.opacity(0.), 0.), linear_color_stop(page.opacity(0.92), full));
+            let (start, end) = (linear_color_stop(page.opacity(0.), 0.), linear_color_stop(page.opacity(most), full));
             window.paint_quad(fill(under, linear_gradient(180., start, end)));
         }
     }

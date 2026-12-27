@@ -8,10 +8,11 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::{App, Context, Global, RenderImage, SharedString};
+use hub_tasks::Instant;
 use hub_ui::Icon;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,7 @@ use crate::{
     Account, Says, all_doing,
     doing::{Doing, when_doing},
     own_folder,
-    windows::has_home_window,
+    windows::{has_home_window, is_looked_at},
 };
 
 type Then = Rc<dyn Fn(&mut App)>;
@@ -80,6 +81,8 @@ pub struct Live {
     pub file: Option<PathBuf>,
     /// Home says it as well, so it is only there while that is not open.
     pub only_without_home: bool,
+    /// The [`Section::id`](crate::Section::id) of a page that says it as well, so whoever looks at that doesn't see it here.
+    pub place: Option<&'static str>,
 }
 
 impl Live {
@@ -104,6 +107,7 @@ impl Live {
             deeds: vec![],
             file: None,
             only_without_home: false,
+            place: None,
         }
     }
 }
@@ -199,8 +203,15 @@ pub fn close_live(id: &SharedString, cx: &mut App) {
 /// Everything that there is to see right now, the oldest first.
 pub fn all_live(cx: &App) -> Vec<Shown> {
     let has_home = has_home_window(cx);
-    let is_seen = |shown: &&Shown| !(has_home && shown.live.only_without_home);
+    let is_there = |place| is_looked_at(place, cx);
+    let is_seen =
+        |shown: &&Shown| !(has_home && shown.live.only_without_home || shown.live.place.is_some_and(is_there));
     cx.global::<All>().shown.iter().filter(is_seen).cloned().collect()
+}
+
+/// Whether there is something to see here, now or once somebody looks at something else.
+pub fn has_live(cx: &App) -> bool {
+    !cx.global::<All>().shown.is_empty()
 }
 
 /// Draws a view again whenever something begins, changes or ends.
@@ -258,12 +269,13 @@ fn follow_doing(cx: &mut App) {
     if !cx.global::<All>().kept.closed.iter().all(|(id, (about, _))| is_closed(id, *about)) {
         cx.global_mut::<All>().kept.closed.retain(|id, (about, _)| is_closed(id, *about));
     }
-    for Doing { id, name, words, share, open, .. } in now {
+    for Doing { id, name, words, share, place, open } in now {
         let live = Live {
             short: share.map_or_else(|| "…".into(), |share| format!("{:.0} %", share * 100.).into()),
             large_for: Duration::from_secs(4),
             stays: true,
             only_without_home: true,
+            place: Some(place),
             ..Live::new(id, LiveAbout::Progress, Front::Share(share), Says::openly(name, words), move |cx| open(cx))
         };
         show_live(live, cx);

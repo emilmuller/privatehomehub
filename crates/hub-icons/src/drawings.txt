@@ -198,6 +198,16 @@ picture: image photo file-image
   white circle 8,8.5 1.9
   sky shape 2,17.5 8,11.5~0.9 13,16.5 15.5,14~0.8 22,20 22,21~2.4 2,21~2.4
   on pink
+wallpaper: background backdrop
+  *ink rect 2,3.5 22,17 2.5
+  !accent circle 7.2,8.2 1.5
+  accent line 2.6,15 8,10.3~0.8 12,14 14.8,11.6~0.8 21.4,16.2
+  ink line 8,20.5 16,20.5
+  slate rect 6.5,19 17.5,21.6 0.9
+  blue rect 1.5,2.5 22.5,17.5 2.2
+  white circle 7.4,7.6 1.7
+  sky shape 1.5,14 7.6,9.4~0.9 12.2,13.6 15,11.2~0.8 22.5,16.4 22.5,17.5~2.2 1.5,17.5~2.2
+  on pink
 album: library-big library photo-album
   *ink rect 4,3 20,21 2.5
   ink line 8,3 8,21

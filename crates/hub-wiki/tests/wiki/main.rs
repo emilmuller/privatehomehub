@@ -1,16 +1,20 @@
 //! The wiki with a real database, and a drawer of papers that stands for the rest of the hub.
 
+mod data;
+mod deleted;
+mod filing;
 mod history;
 mod instructions;
 mod mentions;
 mod overtaken;
 mod share;
+mod skills;
 mod sources;
 
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
@@ -23,10 +27,11 @@ use hub_postgres::{AccountDatabases, Database, Engine};
 use hub_protocol::{
     self as protocol,
     search::{Find, Found},
-    wiki::{SaveWikiPage, WikiCite, WikiLink, WikiPage},
+    wiki::{SaidIn, SaveWikiPage, WikiCite, WikiLink, WikiPage},
 };
 use hub_wiki::{Cite, Evidence, For, NewMemo, Origin, Person, Place, Sight, Step, Wiki, WikiError, Wikis, Write};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 type Papers = HashMap<(Audience, Uuid), Thing>;
@@ -55,11 +60,11 @@ impl Drawer {
             with: Vec::new(),
         };
         thing.version = version_of(&thing);
-        self.0.lock().unwrap().insert((audience, key.id), thing);
+        self.0.lock().insert((audience, key.id), thing);
     }
 
     fn take(&self, audience: Audience, key: &Key) -> Thing {
-        self.0.lock().unwrap().remove(&(audience, key.id)).unwrap()
+        self.0.lock().remove(&(audience, key.id)).unwrap()
     }
 }
 
@@ -69,20 +74,20 @@ impl Source for Drawer {
     }
 
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
-        let papers = self.0.lock().unwrap();
+        let papers = self.0.lock();
         let all = papers.iter().filter(|((of, _), _)| *of == audience).map(|((_, id), thing)| (*id, thing.version));
         let all = all.collect();
         Box::pin(async move { Ok(all) })
     }
 
     fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
-        let papers = self.0.lock().unwrap();
+        let papers = self.0.lock();
         let read = ids.iter().filter_map(|id| papers.get(&(audience, *id)).cloned()).collect();
         Box::pin(async move { Ok(read) })
     }
 
     fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
-        let papers = self.0.lock().unwrap();
+        let papers = self.0.lock();
         let there = ids.iter().filter(|id| papers.contains_key(&(audience, **id))).copied().collect();
         Box::pin(async move { Ok(there) })
     }
@@ -122,7 +127,7 @@ impl Kit {
         groups.ensure(&administrator).await.unwrap();
         administrator.close().await;
         let accounts = AccountDatabases::new(admin.clone(), |role| Ok(role.to_owned()));
-        let index = Index::new(folder.path().join("index"));
+        let index = Index::new();
         let live = Live::default();
         let circles = Circles::open(groups.pool(&admin), live.clone()).await.unwrap();
         let internet = Internet::new(false).unwrap();
@@ -163,7 +168,7 @@ fn memo(text: &str, quote: &str) -> NewMemo {
         by: Some(ANNA),
         by_name: "Anna".into(),
         at: "2026-12-24T12:00:00Z".parse().unwrap(),
-        origin: Some(Origin { talk: CHAT, message: Uuid::now_v7(), is_chat: true }),
+        origin: Some(Origin { talk: CHAT, message: Uuid::now_v7(), said_in: SaidIn::Chat }),
         also_from: Vec::new(),
         outside: false,
     }
@@ -178,6 +183,7 @@ fn write(page: Option<Uuid>, steps: Vec<Step>) -> Write {
         always: None,
         applies_to: None,
         about: None,
+        text: None,
         steps,
         why: "Something new came in".into(),
         private: false,
@@ -631,7 +637,7 @@ async fn people_have_the_last_word() {
     // Back to the first version, also after somebody has removed the page.
     wiki.remove_page(&anna(), id).await.unwrap();
     assert!(matches!(wiki.page_called("Home sweet home", Sight::All).await, Err(WikiError::NotFound)));
-    let edits = wiki.history(None, 100, Sight::All).await.unwrap();
+    let edits = wiki.history(id, 100, Sight::All).await.unwrap();
     assert_eq!((edits[0].why.as_str(), edits[0].by.as_deref(), edits[0].page), ("Deleted", Some("Anna"), id));
     assert!(edits[0].is_gone);
     let back = wiki.go_back(&emil(), id, 1).await.unwrap();
@@ -666,7 +672,7 @@ async fn nothing_rests_on_what_is_gone() {
     assert!(!page(&wiki, "Emma").await.text.contains("Teeth"));
     let found = kit.find(Reader::home(), "dentist cost kroner").await;
     assert!(found.iter().all(|found| !found.text.contains("900")), "{found:?}");
-    kit.drawer.0.lock().unwrap().insert((Audience::Home, bill.id), paper);
+    kit.drawer.0.lock().insert((Audience::Home, bill.id), paper);
     assert!(page(&wiki, "Emma").await.text.contains("900 kroner"));
 
     // Somebody takes back what they said. It goes from every version, and what the other memo says is looked at again.
@@ -701,14 +707,14 @@ async fn nothing_rests_on_what_is_gone() {
     assert_eq!(texts(&page(&wiki, "Emma").await), ["## Pets", "Is nine"]);
     let only = kit.remember(&[Audience::Home], "There is a party", "a party for her", false).await;
     let party = new_page("Surprise party", vec![add("There is a party", from(Evidence::Source(only), "a party"))]);
-    wiki.write(party).await.unwrap();
+    let party = wiki.write(party).await.unwrap().page;
     kit.wikis.forget_talk(CHAT).await.unwrap();
-    assert!(wiki.history(None, 100, Sight::All).await.unwrap().iter().all(|edit| edit.name != "Surprise party"));
+    assert!(wiki.history(party, 100, Sight::All).await.unwrap().iter().all(|edit| edit.name != "Surprise party"));
 
     // A question and its answer are kept together, and go when either of them does.
     let mut heard = kit.wikis.hear_what_is_kept();
     let (question, answer) = (Uuid::now_v7(), Uuid::now_v7());
-    let origin = Some(Origin { talk: CHAT, message: answer, is_chat: true });
+    let origin = Some(Origin { talk: CHAT, message: answer, said_in: SaidIn::Chat });
     let trip = NewMemo {
         origin,
         also_from: vec![question],
@@ -757,7 +763,7 @@ async fn what_is_private_stays_there() {
     assert_eq!(mine.page(id, None, Sight::All).await.unwrap().lines.len(), 2);
     let seen = mine.page(id, None, Sight::Open).await.unwrap();
     assert_eq!(texts(&seen), ["Likes sailing"]);
-    assert_eq!(mine.history(Some(id), 10, Sight::Open).await.unwrap().len(), 1);
+    assert_eq!(mine.history(id, 10, Sight::Open).await.unwrap().len(), 1);
     let mind = mine.in_mind(Sight::Open).await.unwrap();
     assert_eq!((mind.memos.len(), mind.hidden), (1, 2));
 
@@ -814,6 +820,25 @@ async fn what_is_private_stays_there() {
     for wiki in [&mine, &hers] {
         assert!(!wiki.memos(10, None).await.unwrap().iter().any(|memo| memo.id == cabin));
     }
+    kit.end().await;
+}
+
+#[tokio::test]
+async fn a_new_line_is_not_taken_for_one_that_was_there_before() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    let id = wiki.save(&emil(), &by_hand("Plans", "- plan 1\n- plan 2")).await.unwrap().page.card.id;
+    let party = kit.remember(&[Audience::Home], "There is a party", "a party for her", false).await;
+    let party_line = add("There is a party", from(Evidence::Source(party), "a party"));
+    wiki.write(write(Some(id), vec![party_line])).await.unwrap();
+
+    // While somebody has the page open, its last line is taken out of the wiki and somebody else adds one.
+    let open = page(&wiki, "Plans").await;
+    kit.wikis.forget_memo(party).await.unwrap();
+    let change = changed(&page(&wiki, "Plans").await, |text| format!("Bring a cake\n{text}"));
+    wiki.save(&emil(), &change).await.unwrap();
+    wiki.save(&emil(), &changed(&open, |text| text.replace("plan 2", "plan 3"))).await.unwrap();
+    assert_eq!(texts(&page(&wiki, "Plans").await), ["Bring a cake", "- plan 1", "- plan 3"]);
     kit.end().await;
 }
 
@@ -903,7 +928,7 @@ async fn a_storm_of_changes() {
     numbers.dedup();
     assert_eq!(numbers.len(), page.lines.len());
     // Every version can be shown, and none is missing.
-    let edits = wiki.history(Some(id), 1000, Sight::All).await.unwrap();
+    let edits = wiki.history(id, 1000, Sight::All).await.unwrap();
     let mut versions: Vec<u32> = edits.iter().map(|edit| edit.version).collect();
     versions.reverse();
     assert_eq!(versions, (1..=page.version).collect::<Vec<_>>());

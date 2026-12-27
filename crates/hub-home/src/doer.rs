@@ -40,6 +40,11 @@ impl Doer {
         DOER.try_with(|doer| doer.get().cloned()).ok().flatten()
     }
 
+    /// The change in the history that everything belongs to that is done right now.
+    pub fn change() -> Uuid {
+        Self::now().map_or_else(Uuid::now_v7, |doer| doer.deed)
+    }
+
     /// Does this work in their name.
     pub fn does<F: Future>(&self, work: F) -> impl Future<Output = F::Output> + use<F> {
         DOER.scope(OnceLock::from(self.clone()), work)

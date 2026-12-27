@@ -20,8 +20,11 @@ use hub_client::{
             AiModel, AiProtocol, AiProvider, AiSettings, Content, ConversationState, EntryBody, NewConversation,
             NewMessage,
         },
+        contacts::Is,
         notices::{Thing, ThingKind},
         papers::{Accept, Page, Paper, PaperState, ProposalState, Suggested},
+        search::Named,
+        to_dos::Listed,
     },
 };
 use serde_json::{Value, json};
@@ -45,6 +48,7 @@ async fn reader(owner: &Session, form: Value) -> Seen {
             key: None,
             has_key: false,
             account: None,
+            passes_on: false,
         }],
         models: vec![AiModel {
             name: "Fake".into(),
@@ -175,8 +179,12 @@ fn thing(paper: &Paper, index: usize) -> Uuid {
     }
 }
 
+fn task(paper: &Paper, index: usize) -> Listed {
+    paper.proposals[index].task.clone().expect("it is on a list")
+}
+
 #[tokio::test]
-async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
+async fn a_letter_becomes_an_event_and_tasks() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let seen = reader(&emil, trip_and_bill()).await;
@@ -213,10 +221,27 @@ async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
     assert!(!paper.waits());
     assert_eq!(anna.search_events("Museum with the class").await.unwrap().len(), 1);
     let trip = anna.event(thing(&paper, 2)).await.unwrap();
-    assert!(trip.details.about.is_empty(), "nobody else can open the letter yet");
+    let attached = async |session: &Session| -> Vec<Uuid> {
+        let there = session.attachments(&Named::thing(trip.id)).await.unwrap().attachments;
+        there.iter().filter_map(|one| Some(one.what.thing()?.id)).collect()
+    };
+    assert_eq!(attached(&emil).await, [paper.originals[0].file]);
+    assert!(attached(&anna).await.is_empty(), "nobody else can open the letter yet");
     // What has to be paid is only for Emil until they decide otherwise.
-    assert!(anna.event(thing(&paper, 0)).await.is_err());
-    assert_eq!(emil.event(thing(&paper, 0)).await.unwrap().details.title, "Betal turen, 150\u{a0}kr");
+    let pay = task(&paper, 0);
+    assert_eq!((pay.task.name.as_str(), pay.audience), ("Betal turen, 150\u{a0}kr", Audience::Private));
+    let from_the_letter = Thing::new(ThingKind::Paper, paper.id);
+    let names = |tasks: Vec<Listed>| -> Vec<String> { tasks.into_iter().map(|one| one.task.name).collect() };
+    let listed = names(emil.tasks_of(&from_the_letter).await.unwrap());
+    assert_eq!(listed, ["Betal turen, 150\u{a0}kr", "Merk matboksen"]);
+    assert!(anna.tasks_of(&from_the_letter).await.unwrap().is_empty(), "nobody else hears of the letter");
+    assert!(anna.tick_task(pay.id, true).await.is_err());
+
+    // Whoever checks it off in To-do or anywhere else sees that at the letter.
+    emil.tick_task(pay.id, true).await.unwrap();
+    assert!(task(&emil.paper(paper.id).await.unwrap(), 0).task.is_done);
+    emil.tick_task(pay.id, false).await.unwrap();
+    assert!(!task(&emil.paper(paper.id).await.unwrap(), 0).task.is_done);
 
     // The chore is on the list that everybody sees.
     let mut home = hub.home().await;
@@ -230,15 +255,7 @@ async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
     assert!(shared.is_shared());
     let letter = shared.originals[0].file;
     assert_eq!(anna.file(letter).await.unwrap().space, Audience::Home);
-    let mut connected = false;
-    for _ in 0..100 {
-        connected = anna.event(thing(&paper, 2)).await.unwrap().details.about.contains(&letter);
-        if connected {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(connected);
+    assert_eq!(attached(&anna).await, [letter]);
 
     // Taking back removes it for everybody, and it can be added again.
     let paper = emil.take_back_proposal(paper.id, paper.proposals[2].id).await.unwrap();
@@ -248,10 +265,29 @@ async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
     let left: i64 = sqlx::query_scalar("select count(*) from to_dos").fetch_one(&mut home).await.unwrap();
     assert_eq!(left, 0);
 
-    // Forgetting the letter keeps what came out of it, and the shared original.
-    emil.remove_paper(paper.id).await.unwrap();
+    // What somebody deletes in To-do can be put back from here.
+    emil.take_back_task(pay.id).await.unwrap();
+    let paper = emil.paper(paper.id).await.unwrap();
+    assert!(matches!(paper.proposals[0].state, ProposalState::Added { .. }) && paper.proposals[0].task.is_none());
+    let paper = emil.take_back_proposal(paper.id, paper.proposals[0].id).await.unwrap();
+    assert_eq!(paper.proposals[0].state, ProposalState::Waiting);
+    let again = [Accept { proposal: paper.proposals[0].id, changed: None }];
+    let paper = emil.accept_proposals(paper.id, &again).await.unwrap();
+    let pay = task(&paper, 0);
+
+    // Deleting the letter keeps what came out of it, and the shared original. Until somebody undoes that, there is no letter
+    // to lead to.
+    let tasks = emil.tasks_of(&from_the_letter).await.unwrap();
+    assert!(!tasks.is_empty());
+    let deleted = emil.delete_paper(paper.id).await.unwrap().change;
     assert!(emil.papers().await.unwrap().is_empty());
-    assert_eq!(emil.event(thing(&paper, 0)).await.unwrap().details.title, "Betal turen, 150\u{a0}kr");
+    assert!(emil.tasks_of(&from_the_letter).await.unwrap().is_empty());
+    emil.undo_change(deleted).await.unwrap();
+    assert_eq!(emil.paper(paper.id).await.unwrap(), paper);
+    assert_eq!(emil.tasks_of(&from_the_letter).await.unwrap(), tasks);
+    emil.redo_change(deleted).await.unwrap();
+    assert_eq!(refusal(emil.paper(paper.id).await.unwrap_err()), ProblemCode::NotFound);
+    emil.tick_task(pay.id, true).await.unwrap();
     assert!(anna.file(letter).await.is_ok());
     hub.running.stop().await.unwrap();
 }
@@ -269,7 +305,20 @@ async fn both_parents_can_hand_in_the_same_letter() {
     let paper = hand_in(&anna, "tur.txt", b"Tur").await;
     let paper = once_read(&anna, paper.id).await;
     assert_eq!(paper.proposals[2].already.as_deref(), Some("Tur til museet"));
-    // The reminder is only in the private calendar of the other one, and nothing may say so.
+    assert_eq!(paper.proposals[1].already.as_deref(), Some("Merk matboksen"));
+
+    // Its original goes to the trash with it, and both are back at once.
+    let original = paper.originals[0].file;
+    let is_in_trash = async || anna.file(original).await.unwrap().trashed_at.is_some();
+    let deleted = anna.delete_paper(paper.id).await.unwrap().change;
+    assert!(is_in_trash().await && anna.papers().await.unwrap().is_empty());
+    let change = anna.change(deleted).await.unwrap();
+    assert!(change.things.iter().any(|thing| thing.kind == "paper" && thing.name == paper.title), "{change:#?}");
+    assert_eq!((change.audience, change.can_undo), (Audience::Private, true));
+    anna.undo_change(deleted).await.unwrap();
+    assert!(!is_in_trash().await);
+    assert_eq!(anna.paper(paper.id).await.unwrap(), paper);
+    // What has to be paid is only on the private list of the other one, and nothing may say so.
     assert_eq!(paper.proposals[0].already, None);
 
     let dismissed = anna.dismiss_proposal(paper.id, paper.proposals[2].id).await.unwrap();
@@ -281,6 +330,36 @@ async fn both_parents_can_hand_in_the_same_letter() {
     hub.running.stop().await.unwrap();
 }
 
+/// The number of the school is worth keeping, once.
+#[tokio::test]
+async fn whoever_sent_a_letter_can_be_added() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let mut letter = trip_and_bill();
+    letter["organization"] = json!({
+        "name": "Bakken skole", "about": "Emmas skole", "phones": ["22 33 44 55"], "hours": "Man–fre 08:00–15:30",
+    });
+    reader(&emil, letter.clone()).await;
+    let paper = hand_in(&emil, "tur.txt", b"Tur").await;
+    let paper = once_read(&emil, paper.id).await;
+    let proposal = &paper.proposals[3];
+    let Suggested::Contact(school) = &proposal.what else { panic!("{proposal:?}") };
+    // The trip is in the calendar of the family.
+    assert_eq!((school.is, school.audience, &proposal.already), (Is::Organization, Audience::Home, &None));
+    assert!(emil.contacts().await.unwrap().contacts.is_empty(), "nothing is added before somebody says yes");
+    let accept = [Accept { proposal: proposal.id, changed: None }];
+    let paper = emil.accept_proposals(paper.id, &accept).await.unwrap();
+    assert_eq!(thing(&paper, 3), school.id);
+    let there = anna.contacts().await.unwrap().contacts;
+    assert_eq!((there.len(), &*there[0].name, &*there[0].hours), (1, "Bakken skole", "Man–fre 08:00–15:30"));
+
+    let next = hand_in(&anna, "tur.txt", b"Tur").await;
+    assert_eq!(once_read(&anna, next.id).await.proposals.len(), 3, "it is there already");
+    emil.take_back_proposal(paper.id, proposal.id).await.unwrap();
+    assert!(anna.contacts().await.unwrap().contacts.is_empty());
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn what_cannot_be_read_says_why_and_can_be_tried_again() {
     let hub = TestHub::start().await;
@@ -288,7 +367,7 @@ async fn what_cannot_be_read_says_why_and_can_be_tried_again() {
     let paper = hand_in(&emil, "tur.txt", b"Tur").await;
     let paper = once_read(&emil, paper.id).await;
     let PaperState::Failed { reason } = &paper.state else { panic!("{paper:?}") };
-    assert!(reason.contains("has chosen an AI yet"), "{reason}");
+    assert!(reason.contains("no AI model is available"), "{reason}");
     assert!(paper.waits());
 
     reader(&emil, trip_and_bill()).await;

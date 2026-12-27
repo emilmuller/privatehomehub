@@ -1,14 +1,13 @@
 //! The copy that is being made, whichever page people are on.
 
-use std::{path::PathBuf, pin::pin, rc::Rc, sync::Arc, time::Duration};
+use std::{path::PathBuf, rc::Rc, sync::Arc};
 
-use futures::Stream;
 use gpui_kit::{App, Context, SharedString, Task, Window};
 use hub_app::{
-    Account, Doing, ask_folder, done_doing, failure, follow, go_to, keep, now_doing, open::safe_name, words,
+    Account, Doing, Step, ask_folder, done_doing, failure, follow_work, go_to, keep, now_doing, open::safe_name,
 };
-use hub_client::{Error, Session, messenger::ChatView};
-use hub_export::{Outcome, Part, Progress, Wanted, export, export_in_an_emergency};
+use hub_client::{Error, messenger::ChatView};
+use hub_export::{Outcome, Progress, Wanted, export, export_in_an_emergency};
 use hub_messages_ui::all_chats;
 use jiff::ZonedDateTime;
 use tokio::sync::watch;
@@ -17,9 +16,6 @@ use uuid::Uuid;
 use crate::EXPORT;
 
 const DOING: &str = "export";
-
-/// Nobody can read faster.
-const TELL: Duration = Duration::from_millis(200);
 
 pub enum Now {
     Nothing,
@@ -44,11 +40,6 @@ enum What {
     InAnEmergency(Uuid),
 }
 
-enum Step {
-    Now(Progress),
-    Ended(Result<Outcome, Error>),
-}
-
 impl Exporter {
     pub fn new(_: &mut Context<Self>) -> Self {
         Self { now: Now::Nothing, trouble: None, shared: false, work: None }
@@ -67,11 +58,20 @@ impl Exporter {
     fn start(&mut self, what: What, folder: PathBuf, cx: &mut Context<Self>) {
         self.trouble = None;
         self.tell(None, cx);
-        let mut steps = follow(cx, steps(Account::session(cx), what, folder.clone()));
+        let (say, progress) = watch::channel(None);
+        let tell = move |now| _ = say.send_replace(Some(now));
+        let (session, into) = (Account::session(cx), folder.clone());
+        let work = async move {
+            match what {
+                What::Own { chats, shared } => export(&session, &chats, &Wanted { folder: into, shared }, tell).await,
+                What::InAnEmergency(person) => export_in_an_emergency(&session, person, into, tell).await,
+            }
+        };
+        let mut steps = follow_work(cx, progress, work);
         self.work = Some(cx.spawn(async move |this, cx| {
             while let Some(step) = steps.recv().await {
                 let told = this.update(cx, |this, cx| match step {
-                    Step::Now(progress) => this.tell(Some(progress), cx),
+                    Step::Now(progress) => this.tell(progress, cx),
                     Step::Ended(outcome) => this.ended(outcome, folder.clone(), cx),
                 });
                 if told.is_err() {
@@ -82,7 +82,7 @@ impl Exporter {
     }
 
     fn ended(&mut self, outcome: Result<Outcome, Error>, folder: PathBuf, cx: &mut Context<Self>) {
-        let done = outcome.as_ref().ok().map(|outcome| ("Export complete".into(), saved(outcome).into()));
+        let done = outcome.as_ref().ok().map(|outcome| ("Export complete".into(), outcome.in_words().into()));
         done_doing(DOING, done, cx);
         self.now = match outcome {
             Ok(outcome) => Now::Done { outcome, folder },
@@ -99,7 +99,7 @@ impl Exporter {
             id: DOING,
             name: EXPORT.name.into(),
             words: how_far(progress).into(),
-            share: progress.and_then(share),
+            share: progress.and_then(|progress| progress.share()),
             place: EXPORT.id,
             open: Rc::new(|cx| go_to(EXPORT.id, cx)),
         };
@@ -149,51 +149,6 @@ fn ask_where(
     .detach();
 }
 
-/// Runs for as long as somebody reads it.
-fn steps(session: Session, what: What, folder: PathBuf) -> impl Stream<Item = Step> + Send {
-    async_stream::stream! {
-        let (say, mut progress) = watch::channel(None);
-        let mut tick = tokio::time::interval(TELL);
-        let tell = move |now| _ = say.send_replace(Some(now));
-        let mut run = pin!(async move {
-            match what {
-                What::Own { chats, shared } => export(&session, &chats, &Wanted { folder, shared }, tell).await,
-                What::InAnEmergency(person) => export_in_an_emergency(&session, person, folder, tell).await,
-            }
-        });
-        loop {
-            tokio::select! {
-                outcome = &mut run => {
-                    yield Step::Ended(outcome);
-                    return;
-                }
-                _ = tick.tick() => {}
-            }
-            let news = progress.has_changed().unwrap_or(false);
-            let now = *progress.borrow_and_update();
-            if let Some(now) = now.filter(|_| news) {
-                yield Step::Now(now);
-            }
-        }
-    }
-}
-
-/// Files take the most time by far, so only they count.
-pub fn share(progress: Progress) -> Option<f32> {
-    (progress.part == Part::Files && progress.all > 0).then(|| (progress.done as f64 / progress.all as f64) as f32)
-}
-
 pub fn how_far(progress: Option<Progress>) -> String {
-    let Some(progress) = progress else { return "Starting".into() };
-    match progress.part {
-        Part::Calendars => "Saving calendars".into(),
-        Part::Wiki => "Saving the wiki".into(),
-        Part::Assistant => "Saving chats with the assistant".into(),
-        Part::Messages => "Saving messages".into(),
-        Part::Files => format!("{} remaining", words::size(progress.all.saturating_sub(progress.done) as i64)),
-    }
-}
-
-pub fn saved(outcome: &Outcome) -> String {
-    format!("{} saved", words::many(outcome.files, "file", "files"))
+    progress.map_or_else(|| "Starting".into(), |progress| progress.in_words())
 }

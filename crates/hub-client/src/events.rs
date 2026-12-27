@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use eventsource_stream::Eventsource;
 use futures::{FutureExt, Stream, StreamExt, future::BoxFuture, stream::BoxStream};
@@ -39,7 +39,7 @@ impl Session {
             // Whatever it says first after connecting is about everything.
             if event.as_ref().is_ok_and(|changed: &Changed| changed.concerns(&[AWAY])) {
                 let session = session.clone();
-                tokio::spawn(async move {
+                hub_tasks::spawn(async move {
                     if let Err(error) = session.line().learn_way().await {
                         tracing::debug!(%error, "the hub did not say how to find it from elsewhere");
                     }
@@ -51,7 +51,7 @@ impl Session {
     /// Follows a stream of events for as long as this device is signed in, through any number of connections.
     pub(crate) fn events<T: DeserializeOwned + Send + 'static>(
         &self,
-        path: &'static str,
+        path: &str,
     ) -> impl Stream<Item = T> + Send + use<T> {
         self.line().events(path)
     }
@@ -61,26 +61,27 @@ impl Line {
     /// Follows a stream of events for as long as this device is signed in, through any number of connections.
     pub(crate) fn events<T: DeserializeOwned + Send + 'static>(
         &self,
-        path: &'static str,
+        path: &str,
     ) -> impl Stream<Item = T> + Send + use<T> {
         self.events_and_silences(path).filter_map(|event| std::future::ready(event.ok()))
     }
 
     fn events_and_silences<T: DeserializeOwned + Send + 'static>(
         &self,
-        path: &'static str,
+        path: &str,
     ) -> impl Stream<Item = Result<T, Error>> + Send + use<T> {
-        let connect = move |line: Line, failures: u32| async move {
+        let path: Arc<str> = path.into();
+        let connect = move |path: Arc<str>, line: Line, failures: u32| async move {
             if failures > 0 {
-                tokio::time::sleep(pause(failures)).await;
+                hub_tasks::sleep(pause(failures)).await;
             }
             let turned = line.hub().road.turned();
-            match line.send(false, Method::GET, path, |request| request).await {
+            match line.send(false, Method::GET, &path, |request| request).await {
                 Ok(response) => {
                     let bytes = Box::pin(response.bytes_stream());
                     let bytes = futures::stream::unfold((bytes, turned), |(mut bytes, mut turned)| async {
                         let next = tokio::select! {
-                            next = tokio::time::timeout(SILENCE, bytes.next()) => next.ok()??,
+                            next = hub_tasks::timeout(SILENCE, bytes.next()) => next.ok()??,
                             // The way that this came is not the best one any more.
                             _ = turned.changed() => return None,
                         };
@@ -99,16 +100,20 @@ impl Line {
                 }
             }
         };
-        let connections = futures::stream::unfold(Next::Connect(self.clone(), 0), move |next| async move {
+        let connections = futures::stream::unfold(Next::Connect(self.clone(), 0), move |next| {
             let (mut attempt, is_new) = match next {
-                Next::Connect(line, failures) => (connect(line, failures).boxed(), true),
+                Next::Connect(line, failures) => (connect(path.clone(), line, failures).boxed(), true),
                 Next::Wait(attempt) => (attempt, false),
             };
-            let connected =
-                if is_new { tokio::time::timeout(SOON, &mut attempt).await } else { Ok(attempt.as_mut().await) };
-            match connected {
-                Ok(connected) => connected.map(|(events, (line, failures))| (events, Next::Connect(line, failures))),
-                Err(_) => Some((silence(Error::Unreachable), Next::Wait(attempt))),
+            async move {
+                let connected =
+                    if is_new { hub_tasks::timeout(SOON, &mut attempt).await } else { Ok(attempt.as_mut().await) };
+                match connected {
+                    Ok(connected) => {
+                        connected.map(|(events, (line, failures))| (events, Next::Connect(line, failures)))
+                    }
+                    Err(_) => Some((silence(Error::Unreachable), Next::Wait(attempt))),
+                }
             }
         });
         connections.flatten().boxed()

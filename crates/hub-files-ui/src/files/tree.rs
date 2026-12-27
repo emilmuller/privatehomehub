@@ -5,18 +5,16 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ExternalPaths, MouseButton, MouseDownEvent, Role, SharedString, Stateful,
     Task, Window, div, px,
 };
-use hub_app::{
-    Circles, DraggedFiles, ToShare, add_group, edit_group, faces, go_to, group_face, named_group, open_group, share,
-};
-use hub_client::protocol::{Audience, Circle, homes::FILES};
+use hub_app::{Circles, DraggedFiles, ToShare, add_group, edit_group, go_to, group_face, open_group, share};
+use hub_client::protocol::{Audience, Circle, Destination, homes::FILES};
 use hub_ui::{
     ActiveStyle, AskName, Branch, Edge, FileIcon, Icon, ListKey, Picked, Scrolls, Side, Tools, branches, fold_arrow,
     home_sign, in_order, open_menu, shortcut, side, side_heading, side_item, side_title,
 };
+use hub_views::files::{deeds::Deed, places::Where};
 use uuid::Uuid;
 
-use super::{Explorer, TREE, deeds::Deed, places::Where};
-use crate::uploads::Target;
+use super::{Explorer, TREE, places::icon};
 
 const DEEPER: f32 = 14.;
 
@@ -56,7 +54,7 @@ impl Explorer {
         let pinned: Vec<Uuid> = pinned.filter(|id| folders.get(**id).is_some()).copied().collect();
 
         let named = |row: Row| {
-            let name = folders.name(&row.place());
+            let name = SharedString::from(folders.name(&row.place()));
             (row, name)
         };
         let mut all = vec![(Row::To(Where::Recent), "Recent".into())];
@@ -91,7 +89,9 @@ impl Explorer {
         let trash = self
             .tree_keys
             .item("trash-place", Icon::Delete, "Trash", is_at(Where::Trash), cx)
-            .drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(c.critical_background).text_color(c.critical))
+            .drag_over::<DraggedFiles>(move |this, _, _, _| {
+                this.bg(c.critical_control).text_color(c.on_critical_control)
+            })
             .on_drop(cx.listener(|this, dragged: &DraggedFiles, window, cx| {
                 this.with_dropped(dragged, window, cx, |this, files, window, cx| {
                     this.act(Deed::Trash, &files, window, cx)
@@ -250,14 +250,11 @@ impl Explorer {
                 let sign = shared_by.map(|home| div().flex_none().ml_auto().child(home_sign(&home, px(16.))));
                 self.tree_keys.item_with(id, FileIcon::folder(), name, None, is_here, cx).children(sign)
             }
-            Where::Top(space) if let Some(group) = named_group(space, cx) => {
-                self.tree_keys.item_with(id, group_face(group, px(18.), cx), name, None, is_here, cx)
+            Where::Top(Audience::Circle(id_of_circle)) if let Some(circle) = Circles::get(id_of_circle, cx) => {
+                let face = div().text_color(c.accent_sign).child(group_face(circle, px(18.), cx));
+                self.tree_keys.item_with(id, face, name, None, is_here, cx)
             }
-            Where::Top(space) => {
-                let faces = faces(space, 16., c.window, cx);
-                self.tree_keys.item(id, place.icon(), name, is_here, cx).children(faces)
-            }
-            _ => self.tree_keys.item(id, place.icon(), name, is_here, cx),
+            _ => self.tree_keys.item(id, icon(&place), name, is_here, cx),
         };
         let item = item.pl(px(DEEPER * depth as f32 + 22.)).child(arrow);
         self.place(item, Row::To(place), cx).into_any_element()
@@ -294,8 +291,8 @@ impl Explorer {
             .on_drop(
                 cx.listener(move |this, dragged: &DraggedFiles, window, cx| this.drop_on(dragged, target, window, cx)),
             )
-            .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                this.bring(paths.paths().to_vec(), target, cx);
+            .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                this.bring(paths.paths().to_vec(), target, window, cx);
             }))
     }
 
@@ -306,7 +303,7 @@ impl Explorer {
             Tab,
             Window,
             NewFolder,
-            Paste(Target),
+            Paste(Destination),
             Pin(Uuid, bool),
             Share(ToShare),
             Rename,
@@ -359,7 +356,7 @@ impl Explorer {
                     page.go(place.clone(), window, cx);
                     page.make_folder(cx);
                 }
-                Act::Paste(target) => page.paste(target, cx),
+                Act::Paste(target) => page.paste(target, window, cx),
                 Act::Share(thing) => share(thing, window, cx),
                 Act::Rename => page.rename_place(&place, window, cx),
                 Act::Trash => page.trash_place(&place, window, cx),

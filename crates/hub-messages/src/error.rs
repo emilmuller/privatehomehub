@@ -17,6 +17,9 @@ pub enum MessagesError {
     /// Another home has to answer first, and its hub is not there.
     #[error("the other home is away")]
     Away,
+    /// The hub of the other home is older, or somebody's own version, and cannot do this.
+    #[error("the other home does not support this")]
+    NotSupported,
     #[error("{0}")]
     BadRequest(Cow<'static, str>),
     #[error(transparent)]
@@ -44,6 +47,7 @@ impl From<HomesError> for MessagesError {
             error if error.is_away() => Self::Away,
             // Not connected any more, or not yet.
             HomesError::NotFound => Self::NotFound,
+            HomesError::NotSupported => Self::NotSupported,
             HomesError::Answered(problem) => match problem.code {
                 ProblemCode::NotFound => Self::NotFound,
                 ProblemCode::Conflict => Self::Conflict,
@@ -56,12 +60,27 @@ impl From<HomesError> for MessagesError {
     }
 }
 
+/// What stops this home from learning what is new in another one.
+impl From<MessagesError> for HomesError {
+    fn from(error: MessagesError) -> Self {
+        match error {
+            MessagesError::Homes(error) => error,
+            MessagesError::NotFound => Self::NotFound,
+            MessagesError::NotSupported => Self::NotSupported,
+            other => Self::Thing(other.into()),
+        }
+    }
+}
+
 impl From<MessagesError> for ApiError {
     fn from(error: MessagesError) -> Self {
         match error {
             MessagesError::NotFound => Self::not_found(),
             MessagesError::Conflict => Self::new(ProblemCode::Conflict, "The chat has changed in the meantime"),
             MessagesError::Away => Self::new(ProblemCode::Away, "The hub of the other home isn't responding"),
+            MessagesError::NotSupported => {
+                Self::new(ProblemCode::NotSupported, "The other home's hub doesn't support this")
+            }
             MessagesError::BadRequest(why) => Self::bad_request(why),
             other => Self::internal(other),
         }

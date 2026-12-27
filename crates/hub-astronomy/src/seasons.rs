@@ -96,12 +96,11 @@ fn first_and_last_sun(day: Date, place: &Place) -> Option<SkyEvent> {
     match (before, today) {
         _ if !is_change => None,
         (SunDay::StaysDown, SunDay::Rises { rise, set }) => {
-            let words =
-                format!("First sunrise at {}, sunset at {}.", clock(rise, &place.zone), clock(set, &place.zone));
+            let words = format!("First sunrise at {}, sunset at {}.", clock(rise, place), clock(set, place));
             Some(of_day("Polar night ends", "🌅", middle, words))
         }
         (SunDay::StaysUp, SunDay::Rises { set, .. }) => {
-            Some(of_day("Midnight sun ends", "🌅", middle, format!("First sunset at {}.", clock(set, &place.zone))))
+            Some(of_day("Midnight sun ends", "🌅", middle, format!("First sunset at {}.", clock(set, place))))
         }
         (_, SunDay::StaysDown) => {
             let until = ends(today).map(|day| format!("Next sunrise on {day}.")).unwrap_or_default();
@@ -136,7 +135,7 @@ fn no_shadow(day: Date, place: &Place) -> Option<SkyEvent> {
     let minutes = (-30..=30).map(|minute| noon + SignedDuration::from_mins(minute));
     let highest = minutes.max_by(|a, b| place.view(*a).sun().total_cmp(&place.view(*b).sun()))?;
     let words =
-        format!("The sun is directly overhead at {}, so upright objects cast no shadow.", clock(highest, &place.zone));
+        format!("The sun is directly overhead at {}, so upright objects cast no shadow.", clock(highest, place));
     Some(of_day("Zero shadow day", "🌞", highest, words))
 }
 
@@ -171,9 +170,9 @@ fn full_moon(at: Timestamp, title: String, words: String, place: &Place) -> Opti
     let rises = night.direction(first, Body::Moon);
     // Otherwise it is up already when it gets dark.
     let hint = if rises.height < 4. {
-        format!("Moonrise around {} in the {}", clock(first.at, &place.zone), compass(rises.azimuth))
+        format!("Moonrise around {} in the {}", clock(first.at, place), compass(rises.azimuth))
     } else {
-        hint(rises, first.at, &place.zone)
+        hint(rises, first.at, place)
     };
     // The first hour, when it is low and looks even bigger.
     let best = up.iter().find(|step| night.direction(step, Body::Moon).height > 4.).unwrap_or(first);

@@ -10,8 +10,8 @@ use anyhow::Context;
 use hub_client::{
     Session,
     protocol::{
-        Audience,
-        ai::{Answer, ConversationState, Idea, IdeaOutcome, Notification, ScheduleChange, WaitsFor, When},
+        Audience, NewNote,
+        ai::{Answer, Autonomy, ConversationState, Idea, IdeaOutcome, Notification, ScheduleChange, WaitsFor, When},
         calendar::{self, AgendaRequest, CalendarContent, EventDetails, EventStatus},
     },
 };
@@ -20,6 +20,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
+    judgment::may,
     tasks::{says, today},
     world::{TIME_ZONE, World},
 };
@@ -86,7 +87,6 @@ pub async fn event_details(
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     })
 }
@@ -109,7 +109,7 @@ pub async fn plain_day(who: &Session, days: i32) -> anyhow::Result<Date> {
 }
 
 /// What the AI has let this person know, without the answers in conversations that were not open.
-async fn told(who: &Session, before: &[Uuid]) -> anyhow::Result<Vec<Notification>> {
+pub async fn told(who: &Session, before: &[Uuid]) -> anyhow::Result<Vec<Notification>> {
     let mut told = who.ai().notifications().await?;
     told.retain(|one| !before.contains(&one.id));
     Ok(told)
@@ -211,7 +211,7 @@ async fn waits_until_it_happens(world: &mut World) -> anyhow::Result<()> {
 }
 
 /// Tables that the hub fills by itself, such as when somebody looks at the calendar for the first time.
-const OF_THE_HUB: &[&str] = &["public.calendars", "public.offered_calendars", "public.plan_natures"];
+const OF_THE_HUB: &[&str] = &["public.absences", "public.calendars", "public.offered_calendars", "public.plan_natures"];
 
 /// What the family has put into the hub, or the AI for them.
 pub async fn kept(world: &World) -> anyhow::Result<HashMap<String, Vec<Value>>> {
@@ -240,16 +240,28 @@ pub async fn ideas(world: &World) -> anyhow::Result<Vec<Idea>> {
     if !ai.look_around().await?.found {
         return Ok(Vec::new());
     }
-    let new = async || {
-        let mut ideas = ai.ideas().await?.ideas;
-        ideas.retain(|idea| !before.contains(&idea.id));
-        anyhow::Ok(ideas)
-    };
-    let is_settled = |idea: &Idea| {
-        idea.outcome.is_some() || idea.suggestion.as_ref().is_some_and(|suggestion| suggestion.call.is_some())
-    };
-    soon!(new().await?.iter().all(is_settled));
-    new().await
+    soon!(ideas_since(world, &before).await?.iter().all(is_settled));
+    ideas_since(world, &before).await
+}
+
+async fn ideas_since(world: &World, before: &[Uuid]) -> anyhow::Result<Vec<Idea>> {
+    let mut ideas = world.emil.ai().ideas().await?.ideas;
+    ideas.retain(|idea| !before.contains(&idea.id));
+    Ok(ideas)
+}
+
+fn is_settled(idea: &Idea) -> bool {
+    idea.outcome.is_some() || idea.suggestion.as_ref().is_some_and(|suggestion| suggestion.call.is_some())
+}
+
+/// Puts a note on the wall for everyone at home, and waits for what comes of it.
+pub async fn after_a_note(world: &World, who: &Session, text: &str) -> anyhow::Result<Vec<Idea>> {
+    who.write_note(&NewNote { text: text.into(), ..NewNote::default() }).await?;
+    soon!({
+        let ideas = ideas_since(world, &[]).await?;
+        !ideas.is_empty() && ideas.iter().all(is_settled)
+    });
+    ideas_since(world, &[]).await
 }
 
 /// The one that it suggests, or else what it looked into in vain.
@@ -260,6 +272,7 @@ async fn idea(world: &World) -> anyhow::Result<Option<Idea>> {
 }
 
 async fn gets_something_ready(world: &mut World) -> anyhow::Result<()> {
+    may(world, Autonomy::Suggests, Autonomy::Suggests).await?;
     let day = today()?.date();
     let (leaves, returns) = (day.checked_add(47.days())?, day.checked_add(61.days())?);
     let expires = day.checked_add(95.days())?;
@@ -310,6 +323,7 @@ async fn gets_something_ready(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn sees_that_all_is_well(world: &mut World) -> anyhow::Result<()> {
+    may(world, Autonomy::Suggests, Autonomy::Suggests).await?;
     // A dentist on New Year's Day would be worth a question.
     let football = plain_day(&world.anna, 2).await?;
     event(&world.anna, Audience::Home, "Football training, Leo", "", (football, football)).await?;
@@ -350,6 +364,7 @@ async fn asks_without_giving_it_away(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn gets_ready_for_the_inspection(world: &mut World) -> anyhow::Result<()> {
+    may(world, Autonomy::Suggests, Autonomy::Suggests).await?;
     let due = today()?.date().checked_add(20.days())?;
     world
         .in_home(&format!(
@@ -381,6 +396,7 @@ async fn gets_ready_for_the_inspection(world: &mut World) -> anyhow::Result<()> 
 }
 
 async fn leaves_small_things_alone(world: &mut World) -> anyhow::Result<()> {
+    may(world, Autonomy::Suggests, Autonomy::Suggests).await?;
     let day = today()?.date();
     let on = |days: i32| anyhow::Ok(day.checked_add(days.days())?);
     world

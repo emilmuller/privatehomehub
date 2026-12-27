@@ -30,6 +30,54 @@ pub enum Filter {
     Outside,
 }
 
+/// An app, for whoever only wants to see what happened there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Area {
+    Calendar,
+    ToDo,
+    People,
+    Mail,
+    /// Photos too.
+    Files,
+    Posts,
+    Wiki,
+    /// The app itself: its pages, and those that the assistant made.
+    App,
+}
+
+impl Area {
+    pub const ALL: [Self; 8] =
+        [Self::Calendar, Self::ToDo, Self::People, Self::Mail, Self::Files, Self::Posts, Self::Wiki, Self::App];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Calendar => "Calendar",
+            Self::ToDo => "To-do",
+            Self::People => "People",
+            Self::Mail => "Mail",
+            Self::Files => "Files and photos",
+            Self::Posts => "Posts",
+            Self::Wiki => "Wiki",
+            Self::App => "Pages of the app",
+        }
+    }
+
+    /// As it is in an address.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Calendar => "calendar",
+            Self::ToDo => "to_do",
+            Self::People => "people",
+            Self::Mail => "mail",
+            Self::Files => "files",
+            Self::Posts => "posts",
+            Self::Wiki => "wiki",
+            Self::App => "app",
+        }
+    }
+}
+
 /// One thing that happened. What happens again and again is one of them for each day.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {

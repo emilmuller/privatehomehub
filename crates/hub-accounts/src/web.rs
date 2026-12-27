@@ -6,7 +6,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -21,6 +21,7 @@ use hub_internet::{
 };
 use hub_protocol::accounts::{BeginSignIn, FinishSignIn, Part, Registration, SignInPage};
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::{Url, form_urlencoded};
@@ -233,7 +234,7 @@ impl Accounts {
     /// the family.
     fn host(&self) -> Result<String> {
         const NAME: &str = "host";
-        let _one = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = self.changing.lock();
         if let Some(known) = self.safe.get(NAME)? {
             return Ok(known.to_string());
         }
@@ -297,7 +298,7 @@ impl Accounts {
         let since = Instant::now();
         let visit =
             Visit { user, service, parts, again, state: state.clone(), nonce, client, verifier, redirect, since };
-        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waiting = self.waiting.lock();
         waiting.retain(|_, visit| visit.since.elapsed() < PATIENCE);
         waiting.insert(id, visit);
         Ok(SignInPage { id, address: address.into(), state })
@@ -306,7 +307,7 @@ impl Accounts {
     /// Takes what the page answered.
     pub(crate) async fn finish(&self, user: Uuid, finish: &FinishSignIn) -> Result<SignedInTo> {
         let visit = {
-            let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut waiting = self.waiting.lock();
             let is_theirs = waiting.get(&finish.id).is_some_and(|visit| visit.user == user);
             waiting.remove(&finish.id).filter(|visit| is_theirs && visit.since.elapsed() < PATIENCE)
         };

@@ -1,9 +1,6 @@
 //! What goes on without anybody asking: staying in touch, passing on what changed, and delivering what waits.
 
-use std::{
-    sync::{PoisonError, atomic::Ordering},
-    time::Duration,
-};
+use std::{sync::atomic::Ordering, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
@@ -17,7 +14,11 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 use crate::{
-    FromHome, HomeNews, Homes, HomesError, Porter, Result, door::Resident, json, learn::MOST_TOPICS, sharing::SHARED,
+    FromHome, HomeNews, Homes, HomesError, Porter, Result,
+    ask::json,
+    door::{Card, Resident},
+    learn::{FIRST_PAUSE, LONGEST_PAUSE, MOST_TOPICS},
+    sharing::SHARED,
 };
 
 /// Looks after what nobody noticed.
@@ -38,9 +39,18 @@ impl Homes {
         if let Err(error) = self.0.store.forget_old_invitations().await {
             tracing::warn!(%error, "old invitations could not be thrown away");
         }
+        if let Err(error) = self.0.store.forget_ended().await {
+            tracing::warn!(%error, "what was shared a long time ago could not be thrown away");
+        }
         let rounds = async {
             loop {
                 self.tend().await;
+                match self.0.store.forget_links().await {
+                    // One that is over disappears from the screen.
+                    Ok(true) => self.changed(),
+                    Ok(false) => {}
+                    Err(error) => tracing::warn!(%error, "links that are over could not be thrown away"),
+                }
                 tokio::time::sleep(ROUND).await;
             }
         };
@@ -48,14 +58,14 @@ impl Homes {
     }
 
     pub async fn stop(&self) {
-        self.0.router.write().unwrap_or_else(PoisonError::into_inner).take();
+        self.0.router.write().take();
         self.offers(Vec::new());
         let _building = self.0.building.lock().await;
         self.close_bridge().await;
     }
 
     async fn close_bridge(&self) {
-        let bridge = self.0.bridge.write().unwrap_or_else(PoisonError::into_inner).take();
+        let bridge = self.0.bridge.write().take();
         if let Some(bridge) = bridge {
             bridge.close().await;
         }
@@ -91,11 +101,11 @@ impl Homes {
         if let Ok(bridge) = self.bridge() {
             return Ok(bridge);
         }
-        let router = self.0.router.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let router = self.0.router.read().clone();
         let router = router.ok_or(BridgeError::Setup("the hub is starting or stopping".into()))?;
         let porter = std::sync::Arc::new(Porter(self.clone()));
         let bridge = Bridge::open(self.0.identity.clone(), &self.0.secret, &self.0.reach, porter, router).await?;
-        *self.0.bridge.write().unwrap_or_else(PoisonError::into_inner) = Some(bridge.clone());
+        *self.0.bridge.write() = Some(bridge.clone());
         tokio::spawn(self.clone().follow_bridge(bridge.clone()));
         for home in self.0.store.homes().await?.into_iter().filter(|home| home.ended_at.is_none()) {
             bridge.keep(home.key.0, home.place.0);
@@ -120,7 +130,7 @@ impl Homes {
                         tracing::warn!(%error, "it could not be noted that a connection has ended");
                     }
                 }
-                Ok(News::Rerouted(_)) => self.changed(),
+                Ok(News::Rerouted(_) | News::OtherVersion(_)) => self.changed(),
                 Ok(News::Moved) => self.introduce_everywhere(),
                 Err(RecvError::Lagged(_)) => {
                     self.changed();
@@ -152,15 +162,15 @@ impl Homes {
         }
     }
 
-    /// Says what this home is called and where it is now.
+    /// Says what this home is called, where it is now and what its hub can do, and hears the same from them.
     async fn introduce(&self, home: &FromHome) {
         let Ok(bridge) = self.bridge() else { return };
         if !bridge.is_here(home.key) {
             return;
         }
         let introduced = async {
-            let card = self.card(bridge.place()).await?;
-            self.post::<()>(home.id, "/card", &card).await
+            let theirs: Card = self.post(home.id, "/card", &self.card(bridge.place()).await?).await?;
+            self.introduced(home, theirs).await
         };
         match introduced.await {
             Ok(()) => self.note_introduced(home),
@@ -224,8 +234,7 @@ impl Homes {
     }
 
     async fn try_learn_people(&self, home: &FromHome) -> Result<()> {
-        let mut people: Vec<Resident> = self.get(home.id, "/people").await?;
-        people.truncate(MOST_PEOPLE);
+        let mut people: Vec<Resident> = self.list(home.id, "/people", MOST_PEOPLE).await?;
         people.retain_mut(|person| {
             let name = hub_protocol::clean_name(&person.name);
             name.map(|name| person.name = name).is_ok()
@@ -252,7 +261,7 @@ impl Homes {
 
     /// Brings a home everything that waits for it, unless somebody does already.
     pub(crate) fn deliver(&self, home: Uuid) {
-        let mut delivering = self.0.delivering.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut delivering = self.0.delivering.lock();
         if let Some(more) = delivering.get_mut(&home) {
             *more = true;
             return;
@@ -260,14 +269,27 @@ impl Homes {
         delivering.insert(home, false);
         let homes = self.clone();
         tokio::spawn(async move {
+            let mut pause = FIRST_PAUSE;
             loop {
-                if let Err(error) = homes.deliver_all(home).await {
+                let failed = homes.deliver_all(home).await.err();
+                if let Some(error) = &failed {
                     tracing::debug!(%error, "something still waits for another home");
                 }
-                let mut delivering = homes.0.delivering.lock().unwrap_or_else(PoisonError::into_inner);
-                if !delivering.insert(home, false).unwrap_or(false) {
-                    delivering.remove(&home);
-                    return;
+                // Once they are back, somebody begins again.
+                let is_again = failed.is_some() && homes.is_here(home);
+                {
+                    let mut delivering = homes.0.delivering.lock();
+                    if !delivering.insert(home, false).unwrap_or(false) && !is_again {
+                        delivering.remove(&home);
+                        return;
+                    }
+                }
+                match is_again {
+                    true => {
+                        tokio::time::sleep(pause).await;
+                        pause = (pause * 2).min(LONGEST_PAUSE);
+                    }
+                    false => pause = FIRST_PAUSE,
                 }
             }
         });
@@ -275,12 +297,14 @@ impl Homes {
 
     async fn deliver_all(&self, home: Uuid) -> Result<()> {
         while let Some(first) = self.0.store.first_waiting(home).await? {
-            match Self::read::<serde_json::Value>(self.ask(home, json(&first.path, first.body)?).await?).await {
-                // It understood, and does not want it. Asking again would only hold up the rest.
-                Err(HomesError::Answered(problem)) if (400..500).contains(&problem.status) && problem.status != 429 => {
-                    tracing::warn!(id = %first.id, path = first.path, %problem, "another home refused something");
+            let answer = self.ask(home, json(&first.path, first.body)?).await?;
+            if let Err(error) = Self::read::<()>(answer).await {
+                // It understood and does not want it, or it will not understand it tomorrow either. Asking again would only
+                // hold up the rest. So would a hub that is broken for good, or pretends to be.
+                if !error.is_final() && !self.0.store.fails(first.number).await? {
+                    return Err(error);
                 }
-                other => drop(other?),
+                tracing::warn!(id = %first.id, path = first.path, %error, "another home did not take something");
             }
             self.0.store.arrived(first.number).await?;
         }

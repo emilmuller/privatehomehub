@@ -4,8 +4,10 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
+use hub_home::Doer;
 use hub_protocol::{
     Destination,
+    changes::DeletedBy,
     notices::Thing,
     papers::{Accept, NewPaper, Page, Paper},
 };
@@ -26,7 +28,7 @@ pub fn router(gate: Gate, papers: Papers) -> Router {
         .route("/papers", get(all_papers).post(hand_in))
         .route("/papers/place", post(place))
         .route("/papers/at", get(at))
-        .route("/papers/{id}", get(paper).delete(remove))
+        .route("/papers/{id}", get(paper).delete(delete))
         .route("/papers/{id}/pages", get(pages))
         .route("/papers/{id}/again", post(read_again))
         .route("/papers/{id}/share", post(share))
@@ -43,7 +45,10 @@ impl From<PapersError> for ApiError {
             PapersError::Invalid(why) => Self::bad_request(why),
             PapersError::Calendar(error) => error.into(),
             PapersError::Files(error) => error.into(),
+            PapersError::ToDo(error) => error.into(),
+            PapersError::Contacts(error) => error.into(),
             PapersError::Home(error) => error.into(),
+            PapersError::Attachments(error) => error.into(),
             PapersError::Database(error) => error.into(),
         }
     }
@@ -83,9 +88,9 @@ async fn pages(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>)
     Ok(Json(papers.pages(reader(&me), id).await?))
 }
 
-async fn remove(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    papers.remove(reader(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn delete(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    papers.delete(reader(&me), id).await?;
+    Ok(Json(DeletedBy { change: Doer::change() }))
 }
 
 async fn read_again(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Paper> {

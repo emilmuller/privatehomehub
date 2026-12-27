@@ -520,21 +520,24 @@ pub(crate) struct FocusRef {
 impl FocusId {
     /// Obtains whether the element associated with this handle is currently focused.
     pub fn is_focused(&self, window: &Window) -> bool {
+        crate::fast::focus_reads::has(window, *self);
         window.focus == Some(*self)
     }
 
     /// Obtains whether the element associated with this handle contains the focused
     /// element or is itself focused.
     pub fn contains_focused(&self, window: &Window, cx: &App) -> bool {
+        crate::fast::focus_reads::contains(window, *self);
         window
-            .focused(cx)
+            .focused_handle(cx)
             .is_some_and(|focused| self.contains(focused.id, window))
     }
 
     /// Obtains whether the element associated with this handle is contained within the
     /// focused element or is itself focused.
     pub fn within_focused(&self, window: &Window, cx: &App) -> bool {
-        let focused = window.focused(cx);
+        crate::fast::focus_reads::within(window);
+        let focused = window.focused_handle(cx);
         focused.is_some_and(|focused| focused.id.contains(*self, window))
     }
 
@@ -1102,6 +1105,7 @@ pub(crate) struct Frame {
     pub(crate) tab_stops: TabStopMap,
     pub(crate) retained: crate::fast::retained::RetainedSubtrees,
     pub(crate) looks: crate::fast::hover_look::FrameLooks,
+    pub(crate) poses: crate::fast::pose::FramePoses,
 }
 
 #[derive(Clone, Default)]
@@ -1169,6 +1173,7 @@ impl Frame {
             tab_stops: TabStopMap::default(),
             retained: crate::fast::retained::RetainedSubtrees::default(),
             looks: Default::default(),
+            poses: Default::default(),
         }
     }
 
@@ -1190,6 +1195,7 @@ impl Frame {
         self.tab_stops.clear();
         crate::fast::retained::RetainedSubtrees::clear(&mut self.retained);
         self.looks.clear();
+        self.poses.clear();
         self.focus = None;
 
         #[cfg(any(test, feature = "test-support"))]
@@ -2650,9 +2656,8 @@ impl Window {
             let mut cx = cx.to_async();
             move |active| {
                 handle
-                    .update(&mut cx, |_, window, _| {
-                        window.hovered.set(active);
-                        window.refresh();
+                    .update(&mut cx, |_, window, cx| {
+                        crate::fast::pointer::came_or_went(active, window, cx);
                     })
                     .with_context(|| {
                         format!(
@@ -2679,9 +2684,7 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move || {
                 handle
-                    .update(&mut cx, |_, window, _cx| {
-                        window.window_control_at_pointer()
-                    })
+                    .update(&mut cx, |_, window, _cx| window.window_control_at_pointer())
                     .with_context(|| {
                         format!(
                             "hit-testing window controls for window {:?}",
@@ -3137,6 +3140,12 @@ impl Window {
         }
     }
 
+    /// Draws this window on the next frame, where only those views are built again that read something that changed, such as
+    /// a global. [`Self::refresh`] builds everything in it, which is only right for what no view can tell that it read.
+    pub fn draw_changed(&mut self) {
+        crate::fast::retained::draw_next_frame(self);
+    }
+
     /// Close this window.
     pub fn remove_window(&mut self) {
         self.removed = true;
@@ -3144,6 +3153,12 @@ impl Window {
 
     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.
     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
+        crate::fast::focus_reads::which(self);
+        self.focused_handle(cx)
+    }
+
+    /// The same, but the view that is drawn doesn't depend on it.
+    fn focused_handle(&self, cx: &App) -> Option<FocusHandle> {
         self.focus
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
     }
@@ -3166,12 +3181,10 @@ impl Window {
         }
 
         self.end_composition_before_focusing_native_view(handle.id, cx);
-        self.focus = Some(handle.id);
+        crate::fast::focus_reads::go(self, Some(handle.id));
         self.sync_native_view_focus();
         self.focus_generation = self.focus_generation.wrapping_add(1);
         self.clear_pending_keystrokes(cx);
-
-        self.refresh();
     }
 
     /// Remove focus from all elements within this context's window.
@@ -3185,9 +3198,8 @@ impl Window {
         if self.focus.is_some() {
             self.focus_generation = self.focus_generation.wrapping_add(1);
         }
-        self.focus = None;
+        crate::fast::focus_reads::go(self, None);
         self.sync_native_view_focus();
-        self.refresh();
     }
 
     /// Blur the window and don't allow anything in it to be focused again.
@@ -3495,6 +3507,9 @@ impl Window {
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
         let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
         self.rendered_frame.scene.advance_animations(elapsed);
+        // A texture that moves by itself knows when it has come to rest.
+        self.scene_animation_interval
+            .set(self.rendered_frame.scene.animation_frame_interval());
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
@@ -3769,6 +3784,7 @@ impl Window {
     /// that currently owns the mouse cursor.
     /// On mac, this is equivalent to `is_window_active`.
     pub fn is_window_hovered(&self) -> bool {
+        crate::fast::dependencies::read_hovered(self);
         if cfg!(any(
             target_os = "windows",
             target_os = "linux",
@@ -4384,7 +4400,9 @@ impl Window {
             } else if self.sprite_atlas.take_glyphs_invalidated() {
                 self.glyph_cache.clear();
             }
+            crate::fast::texts::begin_frame(self);
             self.draw_roots(cx);
+            crate::fast::texts::end_frame(self);
             #[cfg(feature = "profiler")]
             {
                 let viewport_size = self.viewport_size;
@@ -4433,7 +4451,7 @@ impl Window {
         crate::fast::layout_key::WindowLayout::end_frame(&mut self.fast_layout);
         self.text_system().finish_frame();
         crate::fast::global_id::GlobalIdCache::finish_frame(&mut self.global_ids);
-        crate::fast::retained::finish_retained_frame(self);
+        crate::fast::retained::finish_retained_frame(self, cx);
         crate::fast::hover_look::present(self);
         self.next_frame.finish(&mut self.rendered_frame);
 
@@ -4451,6 +4469,7 @@ impl Window {
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
         let mut focus_before_listeners = self.focus;
+        let is_new_path = crate::fast::focus_reads::follow(self); // fast
 
         if previous_focus_path != current_focus_path
             || previous_window_active != current_window_active
@@ -4495,8 +4514,8 @@ impl Window {
         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
         // schedule another frame here to render the new focus state and dispatch the
         // resulting focus events.
-        if self.focus != focus_before_listeners {
-            self.refresh();
+        if is_new_path || self.focus != focus_before_listeners {
+            crate::fast::focus_reads::draw(self);
         }
         self.needs_present.set(true);
 
@@ -4683,6 +4702,8 @@ impl Window {
         crate::fast::composition::finish_input(self);
         self.mouse_hit_test = crate::fast::pointer::hit_test(self, &self.next_frame);
 
+        crate::fast::pose::find_leaving(self);
+
         // Now actually paint the elements.
         #[cfg(feature = "profiler")]
         let paint_start = self.window_profiler.now();
@@ -4695,6 +4716,7 @@ impl Window {
 
         crate::fast::composition::begin_overlay(self);
         self.paint_deferred_draws(cx);
+        crate::fast::pose::last_layer(self);
 
         if let Some(mut prompt_element) = prompt_element {
             prompt_element.paint(self, cx);
@@ -4755,7 +4777,8 @@ impl Window {
                 log::error!("Unexpectedly absent TooltipRequest");
                 continue;
             };
-            let mut element = tooltip_request.tooltip.view.clone().into_any_element();
+            let element = tooltip_request.tooltip.view.clone().into_any_element();
+            let mut element = crate::fast::tooltip::element(element, cx);
             let mouse_position = tooltip_request.tooltip.mouse_position;
             let tooltip_size = element.layout_as_root(AvailableSpace::min_size(), self, cx);
 
@@ -4802,6 +4825,7 @@ impl Window {
             self.with_absolute_element_offset(tooltip_bounds.origin, |window| {
                 element.prepaint(window, cx)
             });
+            crate::fast::tooltip::note_seen(self, cx);
 
             self.tooltip_bounds = Some(TooltipBounds {
                 id: tooltip_request.id,
@@ -4920,6 +4944,7 @@ impl Window {
                 .dispatch_tree
                 .set_active_node(deferred_draw.parent_node);
 
+            crate::fast::pose::next_layer(self);
             let paint_start = self.paint_index();
             let content_mask = deferred_draw.content_mask;
             if let Some(element) = deferred_draw.element.as_mut() {
@@ -5042,6 +5067,7 @@ impl Window {
 
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
         crate::fast::retained::reuse_paint_records(self, &range);
+        crate::fast::pose::reuse(self, &range);
         crate::fast::hover_look::reuse(self, &range);
         crate::fast::composition::reuse_starts(self, &range);
         // Cached elements still exist in the frame even when their paint methods don't run.
@@ -6070,6 +6096,13 @@ impl Window {
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
+        crate::fast::texts::note(
+            self,
+            "icon",
+            if path.is_empty() { "icon" } else { &path },
+            bounds,
+            color,
+        );
         let element_opacity = self.element_opacity();
         let bounds = self.snap_bounds(bounds);
 
@@ -6527,7 +6560,7 @@ impl Window {
     /// Which control area of the window the pointer is on. What lies in front of one and does
     /// something with a press keeps that press: a button on a drag area is clicked, and doesn't
     /// move the window.
-    pub(crate) fn window_control_at_pointer(&self) -> Option<WindowControlArea> {
+    pub fn window_control_at_pointer(&self) -> Option<WindowControlArea> {
         let controls = &self.rendered_frame.window_control_hitboxes;
         if controls.is_empty() {
             return None;
@@ -8064,6 +8097,7 @@ impl Window {
 
     /// Returns the current context stack.
     pub fn context_stack(&self) -> Vec<KeyContext> {
+        crate::fast::focus_reads::which(self); // fast
         let node_id = self.focus_node_id_in_rendered_frame(self.focus);
         let dispatch_tree = &self.rendered_frame.dispatch_tree;
         dispatch_tree
@@ -8075,6 +8109,7 @@ impl Window {
 
     /// Returns all available actions for the focused element.
     pub fn available_actions(&self, cx: &App) -> Vec<Box<dyn Action>> {
+        crate::fast::focus_reads::which(self); // fast
         let node_id = self.focus_node_id_in_rendered_frame(self.focus);
         let mut actions = self.rendered_frame.dispatch_tree.available_actions(node_id);
         for action_type in cx.global_action_listeners.keys() {
@@ -12251,15 +12286,16 @@ mod tests {
         let inside = point(px(50.), px(50.));
         let beside = point(px(250.), px(50.));
 
-        // Changing the wrapper's opacity redraws the child; unchanged opacity reuses it.
+        // The wrapper is painted as it is under the mouse, and shows less of that at rest (see `fast::hover_look`), so
+        // the child is not drawn again when that changes.
         let move_outside = |_: &mut Root, window: &mut Window, cx: &mut Context<Root>| {
             window.simulate_mouse_move(outside, cx)
         };
         assert_eq!(update_and_draw(window, &child, cx, move_outside), (1., 1));
         assert_eq!(update_and_draw(window, &child, cx, |_, _, _| {}), (1., 1));
         let fade = |root: &mut Root, _: &mut Window, _: &mut Context<Root>| root.opacity = 0.5;
-        assert_eq!(update_and_draw(window, &child, cx, fade), (0.5, 2));
-        assert_eq!(update_and_draw(window, &child, cx, |_, _, _| {}), (0.5, 2));
+        assert_eq!(update_and_draw(window, &child, cx, fade), (0.5, 1));
+        assert_eq!(update_and_draw(window, &child, cx, |_, _, _| {}), (0.5, 1));
 
         // Hover opacity applies when the mouse enters and leaves.
         let move_inside = |_: &mut Root, window: &mut Window, cx: &mut Context<Root>| {

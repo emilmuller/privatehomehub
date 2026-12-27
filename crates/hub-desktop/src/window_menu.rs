@@ -5,6 +5,7 @@ use hub_app::{
     bring_back, can_bring_back, forget_window_set, gather, is_on_top, new_tab, open_window_set, save_window_set,
     show_twice, shown_in, stay_on_top, tab_count, tab_to_window, window_count, window_sets,
 };
+use hub_pages_ui::leads;
 use hub_ui::{AskName, CAN_STAY_ON_TOP, Icon, Picked, WindowMenu, open_menu, shortcut};
 
 use crate::{commands, desk, search, shortcuts};
@@ -75,7 +76,7 @@ fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     );
     add(
         Picked::from("Settings").icon(Icon::Settings).keys(shortcut("Ctrl+,")),
-        Box::new(|_, cx| desk::open_settings(None, cx)),
+        Box::new(|_, cx| leads::open_settings(None, cx)),
     );
     if is_home {
         add(Picked::from("Quit").icon(Icon::Power).divided(), Box::new(|_, cx| commands::quit(cx)));

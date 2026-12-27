@@ -8,10 +8,11 @@ use hub_client::{
 };
 use uuid::Uuid;
 
-use super::{TestHub, family, form};
+use super::{TestHub, family, form, program::OtherHub};
 
 pub async fn until<T, F: Future<Output = Option<T>>>(what: &str, look: impl Fn() -> F) -> T {
-    for _ in 0..400 {
+    // A minute, because the computers that run all tests at once are slow.
+    for _ in 0..2400 {
         if let Some(found) = look().await {
             return found;
         }
@@ -23,7 +24,7 @@ pub async fn until<T, F: Future<Output = Option<T>>>(what: &str, look: impl Fn()
 /// Two families whose homes know each other, and the id that each has for the other.
 pub struct Friends {
     pub hub: TestHub,
-    pub other: TestHub,
+    pub other: OtherHub,
     pub emil: Session,
     pub anna: Session,
     pub kari: Session,
@@ -40,7 +41,7 @@ pub async fn is_here(session: &Session) -> Uuid {
 }
 
 pub async fn friends() -> Friends {
-    let (hub, other) = tokio::join!(TestHub::start(), TestHub::start());
+    let (hub, other) = tokio::join!(TestHub::start(), OtherHub::start());
     let (emil, anna) = family(&hub).await;
     let link = other.setup_link();
     let form = hub_client::SignUp { hub_name: Some("Kari's place".into()), ..form("kari", "Kari", "horse correct") };

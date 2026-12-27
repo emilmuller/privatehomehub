@@ -1,8 +1,9 @@
 //! Which part of the map is in view, and how it gets from one to another.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hub_map::{Frame, Spot, World};
+use hub_tasks::Instant;
 
 pub const FARTHEST: f64 = 1.2;
 pub const CLOSEST: f64 = 19.;

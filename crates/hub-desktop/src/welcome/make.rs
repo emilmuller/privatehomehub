@@ -9,11 +9,11 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Task, Window, div, px};
-use hub_app::{online, words::capital};
+use hub_app::{AskHub, online, words::capital};
 use hub_client::{Error, Hub, protocol::HubLink};
 use hub_setup::{Computer, Done, Place, Stage};
 use hub_ui::{
-    ActiveStyle, Button, Door, Icon, Link, Notice, StyledText, Tone, high, motion::Rise, progress_ring, share_ring,
+    ActiveStyle, Button, Door, Icon, Link, Notice, StyledText, Tone, high, motion::Appears, progress_ring, share_ring,
     smooth, switch,
 };
 use tokio::sync::mpsc::unbounded_channel;
@@ -203,37 +203,33 @@ impl Welcome {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let hub = online(cx, hub);
-        cx.spawn_in(window, async move |this, cx| {
-            let hub = hub.await;
-            this.update_in(cx, |this, window, cx| {
-                match hub {
-                    // Nobody goes back from here to where it was made.
-                    Ok((hub, link)) => {
-                        this.step = Step::Looking;
-                        this.before.clear();
-                        this.has_made_hub = true;
-                        match link {
-                            Some((link, details)) => this.open_link(hub, link, details, window, cx),
-                            None => this.show_sign_in(hub, window, cx),
-                        }
-                    }
-                    Err(error) => {
-                        this.leave_making(window, cx);
-                        let words = "The hub was installed, but this computer can't connect to it. Check that both \
-                                     are on the same network, and try again.";
-                        tracing::warn!(%error, "the new hub does not answer");
-                        this.trouble = Some(words.into());
+        cx.ask_in(window, hub, |this, hub, window, cx| {
+            match hub {
+                // Nobody goes back from here to where it was made.
+                Ok((hub, link)) => {
+                    this.step = Step::Looking;
+                    this.before.clear();
+                    this.has_made_hub = true;
+                    match link {
+                        Some((link, details)) => this.open_link(hub, link, details, window, cx),
+                        None => this.show_sign_in(hub, window, cx),
                     }
                 }
-                cx.notify();
-            })
+                Err(error) => {
+                    this.leave_making(window, cx);
+                    let words = "The hub was installed, but this computer can't connect to it. Check that both \
+                                     are on the same network, and try again.";
+                    tracing::warn!(%error, "the new hub does not answer");
+                    this.trouble = Some(words.into());
+                }
+            }
+            cx.notify();
         })
         .detach();
     }
 
     fn cannot_make(&mut self, error: &hub_setup::Error, window: &mut Window, cx: &mut Context<Self>) {
-        use hub_setup::Error::{Hub, NotSuited, Release, Unreachable, WrongPassword};
+        use hub_setup::Error::{Hub, NotSuited, Refused, Release, Unreachable, WrongPassword};
         tracing::warn!(%error, "the hub could not be set up");
         match error {
             Unreachable => {
@@ -244,6 +240,10 @@ impl Welcome {
             WrongPassword => {
                 self.form.set(Ask::Password, "", window, cx);
                 self.complain(Ask::Password, "Wrong username or password.", window, cx);
+            }
+            Refused => {
+                let words = "Windows needs administrator permission to install the hub. Try again and choose Yes.";
+                self.stumble(words, None, cx);
             }
             // Says it in words for people.
             NotSuited(why) => self.stumble(sentence(why), None, cx),
@@ -279,9 +279,11 @@ impl Welcome {
         column()
             .child(heading("Where do you want to install the hub?", text, cx))
             .child(self.notice(cx))
-            .child(div().flex().flex_col().gap(px(10.)).children(
-                doors.into_iter().enumerate().map(|(turn, door)| div().child(door).rise(("place", turn), turn)),
-            ))
+            .child(
+                div().flex().flex_col().gap(px(10.)).children(
+                    doors.into_iter().enumerate().map(|(turn, door)| div().child(door).appears(("place", turn))),
+                ),
+            )
             .child(
                 div().text_caption(&cx.style()).child("You can move the hub and its data to another computer later."),
             )
@@ -304,6 +306,12 @@ impl Welcome {
                 toggle(&on, window, cx)
             }))
             .child(self.go_on("Install", cx))
+            .when(cfg!(windows), |this| {
+                this.child(div().text_caption(&cx.style()).child(
+                    "Windows asks for administrator permission, because the hub gets its own account on this computer. \
+                     That way, other programs can't read your home's data.",
+                ))
+            })
     }
 
     pub(super) fn there(&self, cx: &mut Context<Self>) -> Div {
@@ -376,22 +384,16 @@ impl Welcome {
                 .when(part > now, |this| this.text_color(style.colors.text_secondary))
                 .child(front)
                 .child(div().flex_1().min_w_0().truncate().child(words))
-                .rise(("part", turn), turn)
+                .appears(("part", turn))
         });
         let words: SharedString = match &making.stage {
             Stage::Doing(words) => format!("{words}.").into(),
             _ if there.is_some() => "You can keep using your computer in the meantime.".into(),
             _ => "This takes a few minutes the first time.".into(),
         };
-        let asks_first = cfg!(windows) && there.is_none();
         column()
             .child(heading("Installing your hub", words, cx))
             .child(div().flex().flex_col().gap(px(10.)).children(parts))
-            .when(asks_first, |this| {
-                this.child(div().text_caption(&style).child(
-                    "If Windows asks to allow network access, choose Allow. Otherwise other devices can't connect.",
-                ))
-            })
     }
 
     /// The hub on this very computer is installed, but nobody started it.
@@ -447,7 +449,7 @@ fn numbered<const N: usize>(steps: [&'static str; N], cx: &Context<Welcome>) -> 
             .text_body(&style)
             .child(number)
             .child(div().flex_1().min_w_0().pt(px(4.)).child(words))
-            .rise(("step", turn), turn)
+            .appears(("step", turn))
     }))
 }
 

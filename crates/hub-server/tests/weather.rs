@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::{
     Router,
@@ -21,6 +21,7 @@ use hub_client::{
     },
 };
 use jiff::{SignedDuration, Timestamp, ToSpan, Unit};
+use parking_lot::Mutex;
 use serde_json::json;
 
 /// What it was asked for: the path with the question, and the name of who asked.
@@ -29,7 +30,7 @@ type Asked = Arc<Mutex<Vec<(String, String)>>>;
 async fn pretend_yr() -> (String, Asked) {
     async fn answer(State(asked): State<Asked>, uri: Uri, headers: HeaderMap) -> impl IntoResponse {
         let name = headers["user-agent"].to_str().unwrap().to_owned();
-        asked.lock().unwrap().push((uri.to_string(), name));
+        asked.lock().push((uri.to_string(), name));
         let start = Timestamp::now().round(Unit::Hour).unwrap() - SignedDuration::from_hours(1);
         let entry = |ahead| {
             json!({ "time": start + SignedDuration::from_hours(ahead), "data": {
@@ -42,7 +43,7 @@ async fn pretend_yr() -> (String, Asked) {
         axum::Json(answer)
     }
     async fn warnings(State(asked): State<Asked>, uri: Uri) -> impl IntoResponse {
-        asked.lock().unwrap().push((uri.to_string(), String::new()));
+        asked.lock().push((uri.to_string(), String::new()));
         let around = |north: f64, east: f64| {
             json!([[
                 [east - 1., north - 1.],
@@ -72,7 +73,7 @@ async fn pretend_yr() -> (String, Asked) {
 }
 
 fn forecasts(asked: &Asked) -> Vec<(String, String)> {
-    asked.lock().unwrap().iter().filter(|(path, _)| path.starts_with("/locationforecast")).cloned().collect()
+    asked.lock().iter().filter(|(path, _)| path.starts_with("/locationforecast")).cloned().collect()
 }
 
 async fn add(session: &Session, name: &str, options: serde_json::Value) -> uuid::Uuid {
@@ -92,7 +93,7 @@ async fn the_weather_is_asked_for_once_and_only_when_allowed() {
     // Nobody outside hears of the home until the owner says so.
     assert_eq!(emil.forecast(None).await.unwrap(), None);
     assert_eq!(emil.forecast(Some((28.1, -15.4))).await.unwrap(), None);
-    assert!(!emil.outside().await.unwrap().allowed && asked.lock().unwrap().is_empty());
+    assert!(!emil.outside().await.unwrap().allowed && asked.lock().is_empty());
 
     emil.allow_weather(true).await.unwrap();
     let (one, two) = tokio::join!(emil.forecast(None), emil.outside());
@@ -119,7 +120,7 @@ async fn the_weather_is_asked_for_once_and_only_when_allowed() {
     }
     assert_eq!(warnings.iter().map(|warning| warning.id.as_str()).collect::<Vec<_>>(), ["oslo"]);
     let alerts = |(path, _): &&(String, String)| path.starts_with("/metalerts");
-    assert_eq!(asked.lock().unwrap().iter().find(alerts).unwrap().0, "/metalerts/2.0/current.json?lang=en");
+    assert_eq!(asked.lock().iter().find(alerts).unwrap().0, "/metalerts/2.0/current.json?lang=en");
     let noticed = emil.notices().await.unwrap();
     assert!(noticed.iter().any(|notice| notice.title == "Orange warning: Heavy snow"), "{noticed:?}");
 
@@ -186,6 +187,6 @@ async fn the_night_sky_has_a_calendar_without_asking_anybody() {
     assert!(eclipse.notes.contains("14%") && eclipse.sky.is_some() && !eclipse.busy);
     assert_eq!(find("Jupiter at its brightest").look, Look::Mark);
     assert!(find("Winter solstice").moment.is_some() && find("Winter solstice").sky.is_none());
-    assert!(asked.lock().unwrap().is_empty());
+    assert!(asked.lock().is_empty());
     hub.running.stop().await.unwrap();
 }

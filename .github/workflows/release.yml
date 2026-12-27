@@ -34,12 +34,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Otherwise the hubs of a fork would take the next version from somebody else.
+      - name: Check who publishes this
+        run: |
+          publisher="$(sed -n 's/^repository = "\(.*\)"$/\1/p' publisher.toml)"
+          if [ "$publisher" != "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" ]; then
+            echo "::error file=publisher.toml::This file names $publisher. Enter your own repository and key, see docs/your-own-version.md"
+            exit 1
+          fi
+
       - name: Make a draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! grep -qxF "## $VERSION" NEWS.md; then
-            echo "::error::NEWS.md has no version $VERSION"
+          news="$(sed -n 's/^news = "\(.*\)"$/\1/p' publisher.toml)"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! grep -qxF "## $VERSION" "$news"; then
+            echo "::error::$news has no version $VERSION"
             exit 1
           fi
           case "$(gh release view "v$VERSION" --json isDraft --jq .isDraft || true)" in
@@ -53,10 +63,16 @@ jobs:
           gh release create "v$VERSION" --draft --target "$GITHUB_SHA" \
             --title "Private Home Hub $VERSION" --notes "Not signed yet."
 
+  # Without a cache as well, see below.
+  web:
+    uses: ./.github/workflows/web.yml
+    with:
+      cache: false
+
   build:
-    needs: draft
+    needs: [draft, web]
     # A test build has no draft.
-    if: ${{ !cancelled() && needs.draft.result != 'failure' }}
+    if: ${{ !cancelled() && needs.draft.result != 'failure' && needs.web.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -71,6 +87,9 @@ jobs:
           - { part: helper, on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
           - { part: helper, on: macos-15, target: aarch64-apple-darwin }
           - { part: helper, on: macos-15-intel, target: x86_64-apple-darwin }
+          # For servers, which have Linux.
+          - { part: relay, on: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { part: relay, on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 150
     env:
@@ -112,6 +131,10 @@ jobs:
         if: matrix.part == 'helper'
         run: cargo build --release --locked --bin homehub-helper
 
+      - name: Build the relay
+        if: matrix.part == 'relay'
+        run: cargo build --release --locked --bin homehub-relay
+
       - name: Get the libraries of Microsoft that PostgreSQL needs
         if: matrix.part == 'hub' && runner.os == 'Windows'
         run: |
@@ -119,7 +142,21 @@ jobs:
           libraries="$(ls -d "$(cygpath "$studio")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)"
           cp "$libraries"/{msvcp140,vcruntime140,vcruntime140_1}.dll target/release/
 
-      # On a computer that never had one, the way people do it.
+      - name: Get what the hub has for browsers
+        if: matrix.part == 'hub'
+        uses: actions/download-artifact@v7
+        with:
+          name: web
+          path: web
+      - name: Put it beside the hub
+        if: matrix.part == 'hub'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cp web/homehub-site.tar "web/$TARGET"/homehub-funnel* target/release/
+          chmod +x target/release/homehub-funnel*
+
+      # On a computer that never had one.
       - name: Install, start and stop a hub
         if: matrix.part == 'hub'
         env:
@@ -137,6 +174,23 @@ jobs:
           cat "$HOMEHUB_DATA"/logs/*
           "$HOMEHUB_PROGRAMS/homehub-server" stop
 
+      # As a service with an account of its own. What it does after that is tested in service.yml.
+      - name: Install and uninstall it for the whole computer
+        if: matrix.part == 'hub'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            as_administrator=sudo programs=/opt/private-home-hub/bin logs=/var/lib/private-home-hub/data/logs
+          else
+            as_administrator= programs="/c/Program Files/Private Home Hub" logs=/c/ProgramData/PrivateHomeHub/data/logs
+          fi
+          how="--no-automatic-start --unlisted --homes-only-here"
+          if ! $as_administrator target/release/homehub-server install $how > "$RUNNER_TEMP/output" 2>&1; then
+            grep -v homehub: "$RUNNER_TEMP/output"
+            $as_administrator sh -c "cat $logs/*"
+            exit 1
+          fi
+          $as_administrator "$programs/homehub-server" uninstall
+
       - name: Pack the hub
         if: matrix.part == 'hub'
         env:
@@ -153,6 +207,15 @@ jobs:
         run: |
           target/release/homehub-release pack --part helper --target "$TARGET" --from target/release --to out
           gzip -9 < target/release/homehub-helper > "out/homehub-helper-$TARGET.gz"
+          ls -l out
+
+      - name: Pack the relay
+        if: matrix.part == 'relay'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          target/release/homehub-release pack --part relay --target "$TARGET" --from target/release --to out
+          gzip -9 < target/release/homehub-relay > "out/homehub-relay-$TARGET.gz"
           ls -l out
 
       # The installer has the package in it.
@@ -175,15 +238,23 @@ jobs:
           HOMEHUB_APP_DATA: ${{ runner.temp }}\app\data
         run: |
           $app = "$env:HOMEHUB_PROGRAMS\homehub.exe"
-          Start-Process out\PrivateHomeHubSetup.exe
+          $errors = "$env:RUNNER_TEMP\app-errors.txt"
+          Start-Process out\PrivateHomeHubSetup.exe -RedirectStandardError $errors
           $window = $null
           foreach ($second in 1..60) {
               Start-Sleep 1
               $window = Get-Process homehub -ErrorAction Ignore | Where-Object { $_.Path -eq $app -and $_.MainWindowHandle }
               if ($window) { break }
           }
+          if (-not $window) {
+              # A message can be open that nobody sees here.
+              Get-Process homehub* | Format-Table Path, MainWindowTitle, StartTime
+              Get-Content $errors
+              Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error' } -ErrorAction Ignore |
+                  Select-Object -First 3 | Format-List TimeCreated, Message
+              throw 'The app did not open'
+          }
           Get-ChildItem $env:HOMEHUB_PROGRAMS | Format-Table Name, Length
-          if (-not $window) { throw 'The app did not open' }
           Write-Host "The window was there after $second s"
           Start-Process $app '--quit' -Wait
           Start-Process $app '--uninstall', '--quiet' -Wait

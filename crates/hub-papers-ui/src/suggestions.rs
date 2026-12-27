@@ -5,18 +5,22 @@ use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, EventEmitter, SharedString, Task, Window, div, px};
-use hub_app::{Account, Loaded, can_undo, failure, on_change, online, online_aside, open};
+use hub_app::{
+    Account, AskHub, Loaded, can_restore, can_undo, failure, on_change, online, online_aside, open, tick_task,
+};
 use hub_client::{
     Error, Session,
     protocol::{
         Person,
         calendar::Calendar,
+        changes::DeletedBy,
         notices::Thing,
         papers::{Accept, Paper, PaperState, Proposal, ProposalState},
+        to_dos::TaskList,
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, Notice, Picked, StyledText, Sure, Tone, menu, motion::Rise, progress_ring, smooth,
+    ActiveStyle, Button, Icon, Notice, Picked, StyledText, Sure, Tone, menu, motion::Appears, progress_ring, smooth,
 };
 use uuid::Uuid;
 
@@ -24,9 +28,11 @@ use crate::{LETTER, TOPICS, edit::Edit};
 
 pub struct Suggestions {
     id: Uuid,
-    paper: Loaded<Paper>,
+    /// Nothing once somebody has deleted it.
+    paper: Loaded<Option<Paper>>,
     pub calendars: Arc<Vec<Calendar>>,
     pub people: Vec<Person>,
+    pub lists: Vec<TaskList>,
     pub edit: Option<Edit>,
     /// Proposals and the paper itself, while the hub is busy with them.
     pub busy: HashSet<Uuid>,
@@ -41,14 +47,20 @@ impl EventEmitter<Resizes> for Suggestions {}
 impl Suggestions {
     pub fn new(paper: Uuid, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
-            let load = move |session: Session| async move { session.paper(paper).await };
+            let load = move |session: Session| async move {
+                match session.paper(paper).await {
+                    Err(error) if error.is_not_found() => Ok(None),
+                    paper => paper.map(Some),
+                }
+            };
             Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.paper, load);
-            on_change(cx, &["calendars", "people", "entities"], |this, cx| this.load_home(cx));
+            on_change(cx, &["calendars", "people", "entities", "to_do_lists"], |this, cx| this.load_home(cx));
             let mut this = Self {
                 id: paper,
                 paper: Loaded::Loading,
                 calendars: Arc::default(),
                 people: vec![],
+                lists: vec![],
                 edit: None,
                 busy: HashSet::new(),
                 trouble: None,
@@ -59,21 +71,22 @@ impl Suggestions {
     }
 
     /// The newest letter that somebody finds in this place, such as a conversation by mail.
-    pub fn of(place: Thing, cx: &mut App) -> Task<Option<Uuid>> {
+    pub fn of(place: Thing, cx: &mut App) -> Task<Result<Option<Uuid>, Error>> {
         let session = Account::session(cx);
-        let answer = online_aside(cx, async move { session.paper_at(&place).await });
-        cx.background_executor().spawn(async move { answer.await.ok().flatten() })
+        online_aside(cx, async move { session.paper_at(&place).await })
     }
 
     fn load_home(&mut self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { tokio::try_join!(session.calendars(), session.people()) });
+        let answer =
+            online(cx, async move { tokio::try_join!(session.calendars(), session.people(), session.task_lists()) });
         cx.spawn(async move |this, cx| {
             // Without an answer, what was there stays. The letter says what is wrong.
-            let Ok((calendars, people)) = answer.await else { return };
+            let Ok((calendars, people, lists)) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
                 this.calendars = Arc::new(calendars);
                 this.people = people.into_iter().map(|person| person.person).collect();
+                this.lists = lists;
                 cx.notify();
             });
         })
@@ -104,20 +117,16 @@ impl Suggestions {
     {
         self.busy.extend(&busy);
         self.trouble = None;
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.busy.retain(|id| !busy.contains(id));
-                match answer {
-                    Ok(paper) => {
-                        this.paper = Loaded::Ready(paper);
-                        then(this, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(call(Account::session(cx)), move |this, answer, cx| {
+            this.busy.retain(|id| !busy.contains(id));
+            match answer {
+                Ok(paper) => {
+                    this.paper = Loaded::Ready(Some(paper));
+                    then(this, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -127,7 +136,12 @@ impl Suggestions {
     pub fn accept(&mut self, proposals: &[Uuid], cx: &mut Context<Self>) {
         let paper = self.id;
         let edit = self.edit.as_ref().filter(|edit| proposals.contains(&edit.proposal));
-        let changed = edit.map(|edit| (edit.proposal, edit.done(cx)));
+        let changed = match edit.map(|edit| (edit.proposal, edit.done(cx))) {
+            // It has no name.
+            Some((_, None)) => return,
+            Some((edited, Some(what))) => Some((edited, what)),
+            None => None,
+        };
         let accept = proposals.iter().map(|id| Accept {
             proposal: *id,
             changed: changed.as_ref().filter(|(edited, _)| edited == id).map(|(_, what)| what.clone()),
@@ -159,6 +173,27 @@ impl Suggestions {
         self.ask(vec![proposal], call, |_, _| {}, cx);
     }
 
+    /// Marks a task as done that was added from here, or not any more.
+    pub fn tick(&mut self, proposal: Uuid, is_done: bool, cx: &mut Context<Self>) {
+        let mark = move |this: &mut Self, is_done, cx: &mut Context<Self>| {
+            let Loaded::Ready(Some(paper)) = &mut this.paper else { return None };
+            let proposal = paper.proposals.iter_mut().find(|one| one.id == proposal)?;
+            let task = proposal.task.as_mut()?;
+            task.task.is_done = is_done;
+            cx.notify();
+            Some(task.id)
+        };
+        // Shown right away. The hub has the last word.
+        let Some(task) = mark(self, is_done, cx) else { return };
+        let worked = tick_task(task, is_done, cx);
+        cx.spawn(async move |this, cx| {
+            if !worked.await {
+                _ = this.update(cx, |this, cx| mark(this, !is_done, cx));
+            }
+        })
+        .detach();
+    }
+
     fn read_again(&mut self, cx: &mut Context<Self>) {
         let paper = self.id;
         self.ask(vec![paper], async move |session| session.read_paper_again(paper).await, |_, _| {}, cx);
@@ -173,6 +208,25 @@ impl Suggestions {
         };
         let words = "Everyone at home will be able to open it, including from events in a shared calendar.";
         Sure::ask("Share this document?", words, "Share", "Cancel", share, window, cx);
+    }
+
+    fn delete(&mut self, cx: &mut Context<Self>) {
+        let paper = self.id;
+        self.busy.insert(paper);
+        let session = Account::session(cx);
+        cx.ask(async move { session.delete_paper(paper).await }, move |this, answer, cx| {
+            this.busy.remove(&paper);
+            match answer {
+                Ok(DeletedBy { change }) => {
+                    this.paper = Loaded::Ready(None);
+                    can_restore("Document deleted", change, cx);
+                }
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.notify();
     }
 
     fn open_original(&mut self, paper: &Paper, cx: &mut Context<Self>) {
@@ -199,6 +253,7 @@ impl Suggestions {
         if !paper.is_shared() {
             options.push((Picked::from("Share with everyone at home").icon(Icon::People), Deed::Share));
         }
+        options.push((Picked::from("Delete").icon(Icon::Delete).divided(), Deed::Delete));
         let (options, deeds): (Vec<_>, Vec<_>) = options.into_iter().unzip();
         let (this, original) = (cx.weak_entity(), paper.clone());
         let trigger = Button::icon_only("letter-more", Icon::More, "More");
@@ -207,6 +262,7 @@ impl Suggestions {
                 Deed::Open => this.open_original(&original, cx),
                 Deed::ReadAgain => this.read_again(cx),
                 Deed::Share => this.ask_to_share(window, cx),
+                Deed::Delete => this.delete(cx),
             });
         })
     }
@@ -277,11 +333,11 @@ impl Suggestions {
                 let waits = paper.proposals.iter().filter(|proposal| proposal.state == ProposalState::Waiting);
                 // With a button for all of them, the others are quieter.
                 let is_only = waits.count() < 2;
-                let cards = paper.proposals.iter().enumerate().map(|(turn, proposal)| {
+                let cards = paper.proposals.iter().map(|proposal| {
                     let id = proposal.id;
                     let card = smooth(SharedString::from(format!("card-{id}")));
                     let card = div().child(card.child(self.proposal(proposal, is_only, cx)));
-                    card.rise(SharedString::from(format!("proposal-{id}")), turn).into_any_element()
+                    card.appears(SharedString::from(format!("proposal-{id}"))).into_any_element()
                 });
                 let cards: Vec<_> = cards.collect();
                 div().flex().flex_col().gap(px(8.)).children(cards).into_any_element()
@@ -295,6 +351,7 @@ enum Deed {
     Open,
     ReadAgain,
     Share,
+    Delete,
 }
 
 async fn take_back(session: Session, paper: Uuid, proposals: Vec<Uuid>) -> Result<(), Error> {
@@ -307,7 +364,12 @@ async fn take_back(session: Session, paper: Uuid, proposals: Vec<Uuid>) -> Resul
 impl Render for Suggestions {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.paper {
-            Loaded::Ready(paper) => {
+            Loaded::Ready(None) => {
+                let style = cx.style();
+                let words = div().text_caption(&style).text_color(style.colors.text_tertiary);
+                words.child("Document deleted").into_any_element()
+            }
+            Loaded::Ready(Some(paper)) => {
                 let paper = paper.clone();
                 let head = self.head(&paper, cx);
                 let below = self.below(&paper, cx);

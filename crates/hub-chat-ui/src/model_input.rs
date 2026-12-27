@@ -6,7 +6,7 @@ use futures::future::BoxFuture;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online};
+use hub_app::{Account, Loaded, failure, online, words::shortened};
 use hub_client::{
     Ai, Error, Session,
     protocol::{
@@ -15,14 +15,12 @@ use hub_client::{
     },
 };
 use hub_ui::{ActiveStyle, Button, Choice, Icon, Picked, Segmented, StyledText, open_beside, region};
+use hub_views::conversation::{code::Code, made::in_full};
+
 use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{
-    code::Code,
-    exactly::{draw, editor, height},
-    made::in_full,
-};
+use crate::exactly::{draw, editor, height};
 
 /// Whose answer it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,12 +151,7 @@ fn open(title: SharedString, ask: impl FnOnce(Session) -> Asking + 'static, wind
 
 /// How an answer begins, because several requests can have the same model and minute.
 fn beginning(output: &str) -> Option<String> {
-    const MOST: usize = 60;
-    let line = output.lines().map(str::trim).find(|line| !line.is_empty())?;
-    match line.char_indices().nth(MOST) {
-        Some((end, _)) => Some(format!("{}…", line[..end].trim_end())),
-        None => Some(line.to_owned()),
-    }
+    output.lines().find(|line| !line.trim().is_empty()).map(|line| shortened(line, 60))
 }
 
 impl ModelInput {

@@ -1,12 +1,16 @@
 //! Writing to people, and reading what they wrote in chats that the AI is in as well.
 
-use hub_protocol::ai::{AnswerWatch, Area, Schedule, Watch, When};
+use hub_protocol::{
+    Chosen,
+    ai::{AnswerWatch, Area, Schedule, Watch, When},
+};
+use hub_words::shortened;
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Spot, Work, consent, cut, first_words, is_helper,
+    Failure, Job, Output, Request, Sent, Spot, Work, consent, cut, is_helper,
     open::{Asked, Opened},
     screen,
 };
@@ -66,7 +70,7 @@ fn chat_called(chats: Vec<SharedChat>, name: &str) -> Result<Option<SharedChat>,
 fn list(chats: &[SharedChat]) -> String {
     let lines = chats.iter().map(|chat| {
         let who = if chat.is_group { format!("with {}", chat.others.join(", ")) } else { "just the two".into() };
-        let last = chat.lines.last().map(|line| format!(", last: {}: {}", line.name, first_words(&line.text, 80)));
+        let last = chat.lines.last().map(|line| format!(", last: {}: {}", line.name, shortened(&line.text, 80)));
         format!("- “{}” ({who}){}", chat.title, last.unwrap_or_default())
     });
     lines.collect::<Vec<_>>().join("\n")
@@ -194,7 +198,7 @@ impl Job for SendMessage {
 
     fn title(input: &Self::Input) -> String {
         let does = if input.answer.is_some() { "Asking" } else { "Telling" };
-        format!("{does} {}: {}", input.to, first_words(&input.text, 80))
+        format!("{does} {}: {}", input.to, shortened(&input.text, 80))
     }
 
     fn is_offered(talk: &Talk) -> bool {
@@ -216,7 +220,7 @@ impl Job for SendMessage {
         if !is_sure && needs_consent {
             let to = match &way {
                 Way::Chat(_) => vec![],
-                Way::Assistant(neighbour) => vec![Spot::New(vec![neighbour.person])],
+                Way::Assistant(neighbour) => vec![Spot::New(Chosen::people([neighbour.person]))],
             };
             let what = format!("A message to {name}: {}", input.text);
             let plan = consent::Plan { who: name, what: &what, is_question: input.answer.is_some(), knows_more };
@@ -229,7 +233,7 @@ impl Job for SendMessage {
             question: format!("Send this to {name}?"),
             details: input.text.clone(),
             can_always: !work.is_private(),
-            always: None,
+            ..Request::default()
         }))
     }
 
@@ -237,7 +241,7 @@ impl Job for SendMessage {
         Ok(match way(work, &input.to)? {
             Way::Chat(chat) if chat.has_guests => {
                 let to = format!("The chat “{}”, with people from other homes", chat.title);
-                vec![Sent { to, what: format!("Message: {}", first_words(&input.text, 500)) }]
+                vec![Sent { to, what: format!("Message: {}", shortened(&input.text, 500)) }]
             }
             Way::Chat(_) | Way::Assistant(_) => vec![],
         })
@@ -285,7 +289,7 @@ impl Job for SendMessage {
             }
             (Err(error), waits) => {
                 if let Some(waits) = waits {
-                    timer::remove(&work.account, waits.id).await?;
+                    timer::unplan(&work.account, waits.id).await?;
                 }
                 Err(error.into())
             }
@@ -315,6 +319,7 @@ async fn wait_for_answer(work: &Work, way: &Way, question: &str, answer: &Answer
         model: None,
         project: None,
         asked_in: None,
+        part_of: None,
     };
     Ok(timer::create(&work.account, new, Some(work.talk.shown.id)).await?)
 }

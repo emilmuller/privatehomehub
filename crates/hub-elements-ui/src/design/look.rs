@@ -3,11 +3,12 @@
 //! Whatever changes, because somebody pressed something, because the data is different or because the pointer is over it,
 //! gets there in a moment instead of at once. Nobody who designs something has to ask for that.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::Hsla;
 use hub_design::{Rgba, Scheme};
-use hub_ui::{Style, motion::settle};
+use hub_tasks::Instant;
+use hub_ui::{Style, motion::ease};
 
 /// For what follows the pointer.
 pub const QUICK: Duration = Duration::from_millis(110);
@@ -33,7 +34,7 @@ pub fn scheme(style: &Style) -> Scheme {
         text: rgba(c.text),
         quiet: rgba(c.text_secondary),
         faint: rgba(c.text_tertiary),
-        accent: rgba(c.accent),
+        accent: rgba(c.accent_ground),
         on_accent: rgba(c.on_accent),
         accent_text: rgba(c.accent_text),
         selected: rgba(c.selected),
@@ -173,7 +174,7 @@ impl<T: Clone + PartialEq> Change<T> {
         if self.lasts.is_zero() || self.from == self.to {
             return 1.;
         }
-        settle((self.begun.elapsed().as_secs_f32() / self.lasts.as_secs_f32()).min(1.))
+        ease((self.begun.elapsed().as_secs_f32() / self.lasts.as_secs_f32()).min(1.))
     }
 
     pub fn ends(&self) -> (&T, &T) {

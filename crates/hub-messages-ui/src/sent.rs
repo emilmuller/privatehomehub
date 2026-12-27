@@ -1,26 +1,40 @@
 //! The files of a chat: how they look in it, and what happens when somebody clicks one. New and old chats share it.
 
-use std::{cell::Cell, collections::HashSet, rc::Rc, time::Duration};
+use std::{cell::Cell, collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, ClickEvent, Context, Entity, FontWeight, Hsla, Pixels, Point, Role, SharedString, Window,
-    anchored, canvas, deferred, div, fill, point, px, size,
+    AnyElement, Bounds, ClickEvent, Context, Entity, FontWeight, Hsla, Pixels, Role, SharedString, WeakEntity, Window,
+    canvas, div, fill, point, px, size,
 };
-use hub_app::{Account, failure, online, open, words::length};
-use hub_chat_ui::bubble::{self, Side};
+use hub_app::{
+    Account, AskHub, failure, open, show,
+    words::{length, playback_time},
+};
 use hub_client::messenger::Attachment;
-use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText, high, motion::Rise, progress_ring, progress_ring_on};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Reachable, Style, StyledText, high, motion::Appears, progress_ring, progress_ring_on,
+};
+use hub_words::cut;
 use uuid::Uuid;
 
-use crate::{photo, pictures::Pictures, voices::Voices};
+use crate::{
+    album::{Place, picture_of},
+    old::OldTalk,
+    photo,
+    pictures::Pictures,
+    voices::Voices,
+};
 
 pub struct Files {
     chat: Uuid,
+    /// Set for a chat from another app.
+    old: Option<WeakEntity<OldTalk>>,
     pictures: Entity<Pictures>,
     voices: Entity<Voices>,
-    viewing: Option<Attachment>,
     saving: HashSet<Uuid>,
+    /// Long voice messages of which somebody wants to read everything.
+    unfolded: HashSet<Uuid>,
     trouble: Option<SharedString>,
 }
 
@@ -30,12 +44,12 @@ pub fn number(id: Uuid) -> u64 {
 }
 
 impl Files {
-    pub fn new(chat: Uuid, cx: &mut Context<Self>) -> Self {
+    pub fn new(chat: Uuid, old: Option<WeakEntity<OldTalk>>, cx: &mut Context<Self>) -> Self {
         let pictures = Pictures::of(cx);
         cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
         let voices = Voices::of(cx);
         cx.observe(&voices, |_, _, cx| cx.notify()).detach();
-        Self { chat, pictures, voices, viewing: None, saving: HashSet::new(), trouble: None }
+        Self { chat, old, pictures, voices, saving: HashSet::new(), unfolded: HashSet::new(), trouble: None }
     }
 
     /// Saves a file among the downloads and shows it there.
@@ -44,23 +58,21 @@ impl Files {
             return;
         }
         let (session, chat, id, sent) = (Account::session(cx), self.chat, file.id, file.into());
-        let folder = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir);
-        let path = free_path(&folder, &file.name);
-        let answer = online(cx, async move {
-            session.save_chat_file(chat, &sent, &path).await?;
-            Ok::<_, hub_client::Error>(path)
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        let path = open::to_downloads(&file.name);
+        cx.ask(
+            async move {
+                session.save_chat_file(chat, &sent, &path).await?;
+                Ok::<_, hub_client::Error>(path)
+            },
+            move |this, answer, cx| {
                 this.saving.remove(&id);
                 match answer {
                     Ok(path) => cx.reveal_path(&path),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }
@@ -89,12 +101,29 @@ impl Files {
         cx.notify();
     }
 
-    /// The files of one message, pictures first. `id` stands for the message, and `room` is how wide the whole chat is.
+    /// Shows a picture in a window of its own, with all the others of the chat next to it.
+    fn look_at(&self, file: &Attachment, cx: &mut Context<Self>) {
+        let place = match &self.old {
+            Some(talk) => talk.upgrade().map(Place::Old),
+            None => Some(Place::Chat(self.chat)),
+        };
+        let file = file.id;
+        // The chat is being drawn while somebody clicks in it, and the window reads it.
+        cx.defer(move |cx| {
+            if let Some(place) = place {
+                show(picture_of(place, file, cx), cx);
+            }
+        });
+    }
+
+    /// The files of one message, pictures first. `heard` is what is said in some of them, `id` stands for the message, and
+    /// `room` is how wide the whole chat is.
+    #[allow(clippy::too_many_arguments)]
     pub fn of(
         &self,
         files: &[Attachment],
+        heard: &[(Uuid, String)],
         id: u64,
-        side: Side,
         room: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -102,21 +131,64 @@ impl Files {
         let (pictures, others): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.is_picture() || file.is_video());
         let photos = (!pictures.is_empty()).then(|| self.photos(&pictures, id, room, window, cx));
         let others = others.into_iter().map(|file| match file.is_voice() {
-            true => self.voice(file, side, cx),
-            false => self.file(file, side, cx),
+            true => {
+                let said = heard.iter().find(|(id, text)| *id == file.id && !text.is_empty());
+                let voice = self.voice(file, cx);
+                let said = said.map(|(_, text)| self.said(file.id, text, cx));
+                div().flex().flex_col().child(voice).children(said).into_any_element()
+            }
+            false => self.file(file, cx),
         });
         photos.into_iter().chain(others).collect()
     }
 
+    /// What somebody says in a voice message. Of a long one only the beginning, until somebody wants to read on.
+    fn said(&self, id: Uuid, text: &str, cx: &mut Context<Self>) -> AnyElement {
+        /// Characters that are always there. A few more make no difference.
+        const SHORT: usize = 280;
+        let style = cx.style();
+        let c = &style.colors;
+        let is_long = text.chars().count() > SHORT + SHORT / 4;
+        let is_whole = !is_long || self.unfolded.contains(&id);
+        let shown = match is_whole {
+            true => text.to_owned(),
+            false => cut(text, SHORT),
+        };
+        let more = is_long.then(|| {
+            div()
+                .id(("more-said", number(id)))
+                .role(Role::Button)
+                .cursor_pointer()
+                .pt(px(2.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .reachable(cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if !this.unfolded.remove(&id) {
+                        this.unfolded.insert(id);
+                    }
+                    cx.notify();
+                }))
+                .child(if is_whole { "Show less" } else { "Show more" })
+        });
+        div()
+            .w(px(292.))
+            .px(px(14.))
+            .pb(px(10.))
+            .text_caption(&style)
+            .text_color(c.text_secondary)
+            .child(shown)
+            .children(more)
+            .appears(("said-in", number(id)))
+            .into_any_element()
+    }
+
     /// A voice message: a button to play it, how loud it is over time, and where it is.
-    fn voice(&self, file: &Attachment, side: Side, cx: &mut Context<Self>) -> AnyElement {
+    fn voice(&self, file: &Attachment, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let voicing = self.voices.read(cx).voicing(file);
-        let (ink, button, on_button) = match side {
-            Side::Mine => (c.on_said, c.on_said.opacity(0.18), c.on_said),
-            _ => (c.text, c.accent, c.on_accent),
-        };
+        let (ink, on_button) = (c.text, c.on_accent);
         let (chat, id) = (self.chat, number(file.id));
         let icon = if voicing.is_loading {
             progress_ring_on(("voice-comes", id), px(18.), on_button).into_any_element()
@@ -137,9 +209,10 @@ impl Files {
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(button)
+            .bg(c.accent_ground)
             .hover(|this| this.opacity(0.9))
             .active(|this| this.opacity(0.75))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.voices.update(cx, |voices, cx| voices.play_or_pause(chat, &played, cx));
@@ -177,7 +250,7 @@ impl Files {
 
         let time = match (voicing.trouble, voicing.seconds) {
             (Some(words), _) => words,
-            (None, Some(seconds)) if voicing.share.is_some() => clock(share * seconds).into(),
+            (None, Some(seconds)) if voicing.share.is_some() => playback_time(share * seconds).into(),
             (None, Some(seconds)) => length(seconds).into(),
             (None, None) => SharedString::default(),
         };
@@ -188,9 +261,10 @@ impl Files {
                 .aria_label("Playback speed")
                 .px(px(8.))
                 .rounded_full()
-                .bg(ink.opacity(0.1))
-                .hover(|this| this.bg(ink.opacity(0.18)))
+                .bg(c.control)
+                .hover(|this| this.bg(c.control_hover))
                 .font_weight(FontWeight::SEMIBOLD)
+                .reachable(cx)
                 .on_click(cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
                     this.voices.update(cx, Voices::faster);
@@ -215,7 +289,7 @@ impl Files {
                         .items_center()
                         .justify_between()
                         .text_fine(&style)
-                        .text_color(ink.opacity(bubble::QUIET))
+                        .text_color(c.text_secondary)
                         .child(time)
                         .children(speed),
                 ),
@@ -238,7 +312,7 @@ impl Files {
         let chat = self.chat;
         let round = px(16.);
         let one = |index: usize, file: &Attachment, width: f32, height: f32, cx: &mut Context<Self>| {
-            let picture = photo::photo(chat, file, false, round, &self.pictures, window, cx);
+            let picture = photo::photo(chat, file, round, &self.pictures, window, cx);
             let play = file.is_video().then(|| self.play_mark(file, height, &cx.style()));
             let file = file.clone();
             div()
@@ -252,14 +326,14 @@ impl Files {
                 .rounded(round)
                 .overflow_hidden()
                 .hover(|this| this.opacity(0.92))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if file.is_video() {
                         this.open(&file, cx);
                     } else {
-                        this.viewing = Some(file.clone());
+                        this.look_at(&file, cx);
                     }
-                    cx.notify();
                 }))
                 .child(picture)
                 .children(play)
@@ -292,7 +366,7 @@ impl Files {
     /// Says that a tile is a video, how long it is, and that it is on its way to the player.
     fn play_mark(&self, file: &Attachment, height: f32, style: &Style) -> AnyElement {
         let size = if height > 200. { 64. } else { 48. };
-        let ink = gpui_kit::hsla(0.07, 0.2, 0.12, 1.);
+        let ink = gpui_kit::hsla(0., 0., 0.12, 1.);
         let face = if self.saving.contains(&file.id) {
             div().child(progress_ring_on(("coming", number(file.id)), px(size * 0.42), ink))
         } else {
@@ -334,10 +408,9 @@ impl Files {
             .into_any_element()
     }
 
-    fn file(&self, file: &Attachment, side: Side, cx: &mut Context<Self>) -> AnyElement {
+    fn file(&self, file: &Attachment, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let ink = if side == Side::Mine { c.on_said } else { c.text };
         let icon = match file.media.split('/').next() {
             Some("video") => Icon::Video,
             Some("image") => Icon::Attach,
@@ -358,8 +431,9 @@ impl Files {
             .pr(px(6.))
             .h(high(58.))
             .rounded(px(15.))
-            .bg(ink.opacity(0.07))
-            .hover(|this| this.bg(ink.opacity(0.12)))
+            .bg(c.control)
+            .hover(|this| this.bg(c.control_hover))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.open(&open, cx);
@@ -368,18 +442,9 @@ impl Files {
                 true => progress_ring(("saving", number(file.id)), px(22.), cx).into_any_element(),
                 false => icon.size(px(20.)).into_any_element(),
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().letters(style.metrics.body).truncate().child(file.name.clone()))
-                    .child(
-                        div()
-                            .letters(style.metrics.caption)
-                            .text_color(ink.opacity(bubble::QUIET))
-                            .child(hub_app::words::size(file.size as i64)),
-                    ),
-            )
+            .child(div().flex_1().min_w_0().child(div().text_body(&style).truncate().child(file.name.clone())).child(
+                div().text_caption(&style).text_color(c.text_secondary).child(hub_app::words::size(file.size as i64)),
+            ))
             .child(Button::icon_only(("save", number(file.id)), Icon::Download, "Download").on_click(cx.listener(
                 move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -399,6 +464,8 @@ impl Files {
             .pb(px(8.))
             .text_caption(&style)
             .text_color(style.colors.critical)
+            .as_button("Dismiss", cx)
+            .aria_description(words.clone())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.trouble = None;
                 cx.notify();
@@ -406,72 +473,6 @@ impl Files {
             .child(words);
         Some(trouble.into_any_element())
     }
-
-    /// The picture that somebody looks at, over everything else.
-    pub fn viewer(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let file = self.viewing.clone()?;
-        let size = window.viewport_size();
-        let (width, height) = file.shape.unwrap_or((4, 3));
-        let (width, height) = (width.max(1) as f32, height.max(1) as f32);
-        let room = (size.width / px(1.) - 120., size.height / px(1.) - 150.);
-        let scale = (room.0 / width).min(room.1 / height).min(1.5);
-        let picture = photo::photo(self.chat, &file, true, px(14.), &self.pictures, window, cx);
-        let close = cx.listener(|this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
-            this.viewing = None;
-            cx.notify();
-        });
-        let again = cx.listener(|this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
-            this.viewing = None;
-            cx.notify();
-        });
-        let style = cx.style();
-        let saved = file.clone();
-        let content = div()
-            .id("viewer")
-            .occlude()
-            .w(size.width)
-            .h(size.height)
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(18.))
-            .bg(gpui_kit::black().opacity(0.86))
-            .on_click(close)
-            .child(
-                div()
-                    .id("viewed")
-                    .relative()
-                    .w(px(width * scale))
-                    .h(px(height * scale))
-                    .rounded(px(14.))
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(picture),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .text_body(&style)
-                    .text_color(gpui_kit::white().opacity(0.75))
-                    .child(file.name.clone())
-                    .child(Button::new("save-viewed", "Download").icon(Icon::Download).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.save(&saved, cx);
-                        },
-                    )))
-                    .child(Button::new("close-viewer", "Close").on_click(again)),
-            );
-        let content = content.rise_for(Duration::from_millis(160), 0., ("viewer", number(file.id)), 0);
-        Some(deferred(anchored().position(Point::default()).child(content)).with_priority(3).into_any_element())
-    }
-}
-
-/// Where a voice message is at the moment.
-fn clock(seconds: f32) -> String {
-    format!("{}:{:02}", seconds as u32 / 60, seconds as u32 % 60)
 }
 
 /// The bars of a voice message, in the middle of the line. What was heard already is stronger.
@@ -485,16 +486,4 @@ pub fn bars(waves: &[u8], share: f32, room: Bounds<Pixels>, ink: Hsla) -> impl I
         let heard = (share * count - index as f32).clamp(0., 1.);
         (Bounds::new(corner, size(width, height)), ink.opacity(0.32 + 0.63 * heard))
     })
-}
-
-/// A name that is not taken yet in this folder.
-fn free_path(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
-    let name = &open::safe_name(name);
-    let (stem, ending) = match name.rsplit_once('.') {
-        Some((stem, ending)) => (stem, format!(".{ending}")),
-        None => (name.as_str(), String::new()),
-    };
-    let names = (1..).map(|count| if count == 1 { name.clone() } else { format!("{stem} ({count}){ending}") });
-    let mut paths = names.map(|name| folder.join(name));
-    paths.find(|path| !path.exists()).unwrap_or_else(|| folder.join(name))
 }

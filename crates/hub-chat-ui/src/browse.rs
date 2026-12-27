@@ -1,11 +1,11 @@
 //! Picks a folder on another computer. For the one that somebody sits at, the system has a dialog of its own.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, FocusHandle, KeyDownEvent, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, FocusHandle, KeyDownEvent, Role, SharedString, Task, Window, div, px};
 use hub_client::protocol::ai::computers::{Ask, FolderThere, FoldersThere};
 use hub_ui::{
-    ActiveStyle, AskName, Asked, Button, FileIcon, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    high, open_dialog, progress_ring, smooth,
+    ActiveStyle, AskName, Asked, Button, FileIcon, Icon, Kind, Notice, Reachable, StyledText, Tone, close_dialog,
+    dialog_buttons, high, open_dialog, progress_ring, smooth,
 };
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -150,6 +150,8 @@ impl Browse {
         });
         div()
             .id(("folder", index))
+            .role(Role::Button)
+            .aria_label(folder.name.clone())
             .flex()
             .items_center()
             .gap(px(10.))
@@ -157,6 +159,7 @@ impl Browse {
             .px(px(10.))
             .rounded(px(8.))
             .hover(|this| this.bg(c.subtle_hover))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| this.go(Some(path.clone()), cx)))
             .child(div().flex_none().child(FileIcon::folder().size(px(18.))))
             .child(div().flex_1().min_w_0().truncate().text_body(&style).child(folder.name.clone()))
@@ -224,7 +227,7 @@ impl Render for Browse {
                     .overflow_hidden()
                     .child(folders),
             )
-            .child(smooth("trouble").children(trouble))
+            .child(smooth("trouble").in_gap(px(12.)).children(trouble))
             .child(dialog_buttons(choose, cancel, None, cx))
     }
 }

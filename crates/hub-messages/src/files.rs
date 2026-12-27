@@ -58,15 +58,18 @@ impl Messages {
     pub async fn file(&self, me: Sender, chat: Uuid, id: Uuid) -> Result<(u64, ByteStream)> {
         let may: bool = sqlx::query_scalar(
             "select exists (select from members where (chat, home, account) = ($1, $3, $2))
-                 or exists (select from archive where chat = $1 and account = $2)
-                 or exists (select from old_chats where id = $1 and account = $2)",
+                 or exists (select from archive where chat = $1 and account = $2)",
         )
         .bind(chat)
         .bind(me.address.account)
         .bind(&me.address.home.0[..])
         .fetch_one(&self.0.pool)
         .await?;
-        if may { self.open_file(chat, id).await } else { Err(MessagesError::NotFound) }
+        if may || self.has_old_chat(me, chat).await? {
+            self.open_file(chat, id).await
+        } else {
+            Err(MessagesError::NotFound)
+        }
     }
 
     /// The same without asking who wants it. A file that is still on its way here comes straight from where it is.
@@ -179,14 +182,16 @@ impl Messages {
         Ok(())
     }
 
-    /// Deletes all files of a chat but these.
-    pub(crate) async fn drop_files_except(&self, chat: Uuid, keep: &[Uuid]) -> Result<()> {
-        let blobs: Vec<Option<Vec<u8>>> =
-            sqlx::query_scalar("delete from files where chat = $1 and id <> all($2) returning blob")
-                .bind(chat)
-                .bind(keep)
-                .fetch_all(&self.0.pool)
-                .await?;
+    /// Deletes all files of a chat but these. Only those from one person, or everybody's.
+    pub(crate) async fn drop_files_except(&self, chat: Uuid, from: Option<Uuid>, keep: &[Uuid]) -> Result<()> {
+        let blobs: Vec<Option<Vec<u8>>> = sqlx::query_scalar(
+            "delete from files where chat = $1 and ($2 is null or account = $2) and id <> all($3) returning blob",
+        )
+        .bind(chat)
+        .bind(from)
+        .bind(keep)
+        .fetch_all(&self.0.pool)
+        .await?;
         for blob in blobs.into_iter().flatten() {
             let blob = blob_id(&blob)?;
             if !self.is_used(&blob).await? {

@@ -3,29 +3,25 @@
 
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     rc::Rc,
     time::{Duration, Instant},
 };
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyWindowHandle, App, Bounds, Context, Div, Entity, Global, MouseButton, Pixels,
-    PlatformDisplay, Size, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, px,
-    size,
+    AnyWindowHandle, App, Bounds, Context, Div, Entity, Global, MouseButton, Pixels, PlatformDisplay, Size, Window,
+    WindowKind, WindowOptions, div, point, px, size,
 };
 use hub_ui::{
-    ActiveStyle, FLOATING_SHADOW, StyledText, floating_sheet, glides, menu_layer,
-    motion::{PAGE, settle},
-    remove_system_shadow, screen_in_use, see_through, window_options,
+    ActiveStyle, FLOATING_SHADOW, StyledText, closes_by_itself, floating_options, floating_sheet, glides, menu_layer,
+    remove_system_shadow, screen_in_use, see_through, waits_for_a_dialog,
 };
 
 /// Those that are open, by their kind.
 #[derive(Default)]
 struct Open {
     windows: HashMap<&'static str, AnyWindowHandle>,
-    /// Those that a click elsewhere does not close.
-    stay: HashSet<&'static str>,
     /// When a click elsewhere closed one.
     left: HashMap<&'static str, Instant>,
 }
@@ -86,34 +82,28 @@ pub fn toggle_at<V: Render + 'static>(
         let whole = size(largest.width + FLOATING_SHADOW * 2., largest.height + FLOATING_SHADOW * 2.);
         let (bounds, display, is_above) = place(stand, whole, from, cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: None,
+            focus: true,
             // X11 gives no keys to windows that pop up.
             kind: if cfg!(target_os = "linux") { WindowKind::Floating } else { WindowKind::PopUp },
-            is_movable: false,
-            is_resizable: false,
-            is_minimizable: false,
-            display_id: display.map(|display| display.id()),
-            window_background: WindowBackgroundAppearance::Transparent,
-            ..window_options()
+            ..floating_options(bounds, display)
         };
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             remove_system_shadow(window);
             see_through(window, cx);
+            closes_by_itself(window, cx);
             cx.new(|cx| {
                 let was_active = Cell::new(false);
                 cx.observe_window_activation(window, move |_, window, cx| {
                     if window.is_window_active() {
                         was_active.set(true);
                     } else if was_active.get() {
-                        let this = window.window_handle();
                         // It takes a moment until the next window is in front.
                         window.defer(cx, move |window, cx| {
-                            let is_ours = cx.active_window().is_some_and(|active| active != this);
-                            if is_ours || !stays(kind, cx) {
-                                cx.default_global::<Open>().left.insert(kind, Instant::now());
-                                close(kind, window, cx);
+                            if waits_for_a_dialog(window, cx) {
+                                return;
                             }
+                            cx.default_global::<Open>().left.insert(kind, Instant::now());
+                            close(kind, window, cx);
                         });
                     }
                 })
@@ -151,7 +141,12 @@ fn place(
     };
     let (mut origin, display, is_above) = match stand {
         Stand::Over => {
-            let (over, display) = bounds_of(from, cx).unwrap_or_else(|| {
+            // Windows keeps a minimized window far away from all screens.
+            let is_seen = |at: &Bounds<Pixels>, cx: &App| {
+                cx.displays().iter().any(|display| display.bounds().contains(&at.center()))
+            };
+            let over = bounds_of(from, cx).filter(|(at, _)| is_seen(at, cx));
+            let (over, display) = over.unwrap_or_else(|| {
                 let display = screen_in_use(cx);
                 (free(&display), display)
             });
@@ -196,23 +191,6 @@ fn is_open(kind: &'static str, cx: &mut App) -> bool {
     open.is_some_and(|open| cx.windows().contains(&open))
 }
 
-/// Leaves the one of this kind open when somebody goes to another program. It needs a button to close it then. Another
-/// window of the app takes its place as always.
-pub fn stay(kind: &'static str, cx: &mut App) {
-    cx.default_global::<Open>().stay.insert(kind);
-}
-
-pub fn stays(kind: &'static str, cx: &App) -> bool {
-    cx.try_global::<Open>().is_some_and(|open| open.stay.contains(kind))
-}
-
-/// Brings the one of this kind to the front. Says whether there is one.
-pub fn show_again(kind: &'static str, cx: &mut App) -> bool {
-    let open = cx.default_global::<Open>().windows.get(kind).copied();
-    let shown = open.map(|open| open.update(cx, |_, window, _| window.activate_window()));
-    shown.is_some_and(|shown| shown.is_ok())
-}
-
 /// Closes the one of this kind, if there is one, to open it for something else.
 pub fn close_kind(kind: &'static str, cx: &mut App) {
     if let Some(open) = forget(kind, cx) {
@@ -221,9 +199,7 @@ pub fn close_kind(kind: &'static str, cx: &mut App) {
 }
 
 fn forget(kind: &'static str, cx: &mut App) -> Option<AnyWindowHandle> {
-    let open = cx.default_global::<Open>();
-    open.stay.remove(kind);
-    open.windows.remove(kind)
+    cx.default_global::<Open>().windows.remove(kind)
 }
 
 /// Closes the one that this window is.
@@ -272,7 +248,6 @@ impl<V: Render> Render for Around<V> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let kind = self.kind;
-        let from = px(if self.is_above { 8. } else { -8. });
         div()
             .size_full()
             .flex()
@@ -286,8 +261,5 @@ impl<V: Render> Render for Around<V> {
             .child(self.inside.clone())
             .children(menu_layer(window, cx))
             .child(glides())
-            .with_animation("comes-in", Animation::new(PAGE).with_easing(settle), move |this, t| {
-                this.opacity(t).relative().top(from * (1. - t))
-            })
     }
 }

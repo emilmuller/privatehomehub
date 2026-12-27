@@ -7,15 +7,17 @@
 //! This crate brings two things together: `hub-messenger`, which opens and seals letters, and `hub-agent`, which
 //! decides whether there is something to say.
 
+mod models;
 mod post;
 mod routes;
 mod shared;
 mod turns;
+mod voices;
 
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -24,7 +26,7 @@ use hub_agent::{Agents, Amends, Happening, Kind, Located, Member, Minute, OtherA
 use hub_crypto::account::AccountKey;
 use hub_live::{Live, To};
 use hub_map::Spot;
-use hub_messages::{AiRoom, Messages, PositionForAi, Sender};
+use hub_messages::{AiRoom, AiWish, Messages, PositionForAi, Sender};
 use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, MemberRole, MemberView, Message, Messenger};
 use hub_protocol::{
     Changed, Circle, HubKey,
@@ -32,6 +34,7 @@ use hub_protocol::{
     chats::{CHATS, CONTACTS, POSITIONS, Writing},
 };
 use hub_vault::Vault;
+use parking_lot::{Mutex, MutexGuard};
 use tokio::{
     sync::{
         Mutex as Slow,
@@ -76,8 +79,12 @@ struct Inner {
     busy: Mutex<HashSet<Uuid>>,
     turns: Mutex<JoinSet<()>>,
     rooms: Slow<HashMap<Uuid, AiRoom>>,
+    /// Which model people want in each chat, where somebody has chosen one, and what the AI has told them about its models.
+    wishes: Slow<HashMap<Uuid, AiWish>>,
     /// What each chat showed of what is kept from it, the last time that was compared with what is.
     shown: Slow<HashMap<Uuid, Shown>>,
+    /// Voice messages that it is listening to right now.
+    ears: Mutex<HashSet<Uuid>>,
 }
 
 impl ChatAi {
@@ -99,9 +106,11 @@ impl ChatAi {
         let file = folder.join(format!("{device}.letters"));
         let messenger =
             Messenger::open(post, &file, address, device, &key).context("the AI's chats cannot be opened")?;
-        let rooms = messages.ai_rooms().await?.into_iter().map(|room| (room.chat, room)).collect();
-        let (busy, turns, rooms, shown) = (Mutex::default(), Mutex::default(), Slow::new(rooms), Slow::default());
-        let this = Self(Arc::new(Inner { messenger, messages, me, agents, vault, live, busy, turns, rooms, shown }));
+        let rooms = Slow::new(messages.ai_rooms().await?.into_iter().map(|room| (room.chat, room)).collect());
+        let wishes = Slow::new(messages.ai_wishes().await?.into_iter().collect());
+        let (busy, turns, shown, ears) = (Mutex::default(), Mutex::default(), Slow::default(), Mutex::default());
+        let inner = Inner { messenger, messages, me, agents, vault, live, busy, turns, rooms, wishes, shown, ears };
+        let this = Self(Arc::new(inner));
         this.0.agents.join(Arc::new(shared::SharedChats::new(&this)));
         Ok(this)
     }
@@ -110,7 +119,8 @@ impl ChatAi {
     pub async fn work(self) {
         let (spoken, kept) = (self.0.agents.spoken(), self.0.agents.hear_what_is_kept());
         self.resume().await;
-        tokio::join!(self.0.messenger.run(), self.keep_up(), self.listen(), self.pass_on(spoken), self.minutes(kept));
+        let (letters, spoken, kept) = (self.0.messenger.run(), self.pass_on(spoken), self.minutes(kept));
+        tokio::join!(letters, self.keep_up(), self.listen(), spoken, kept, self.catch_up());
     }
 
     async fn keep_up(&self) {
@@ -202,11 +212,11 @@ impl ChatAi {
     }
 
     fn busy(&self) -> MutexGuard<'_, HashSet<Uuid>> {
-        self.0.busy.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.busy.lock()
     }
 
     fn turns(&self) -> MutexGuard<'_, JoinSet<()>> {
-        self.0.turns.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.turns.lock()
     }
 
     /// Stops in the middle of whatever it is doing. [`ChatAi::work`] has to be over already. Afterwards the file with
@@ -320,6 +330,10 @@ impl ChatAi {
             self.0.messenger.think(id, letter);
         }
         self.pause(id).await;
+        if let Some(chat) = self.chat(id) {
+            let after = self.know(&chat).await?.1;
+            self.write_down(&chat, after).await;
+        }
         let done = self.listen_and_answer(id, letter).await;
         // Nothing, if it has said something.
         self.0.messenger.drop_reply(id, letter);
@@ -342,6 +356,7 @@ impl ChatAi {
         // Before anything else: whatever goes wrong with these, hearing them twice would be worse.
         let known = AiRoom { heard: until, ..known };
         self.remember(known.clone()).await?;
+        self.say_who_reads(&chat, &known).await?;
 
         let is_new = |message: &&Message| message.number.is_some_and(|number| number > after && number <= until);
         let me = self.0.messenger.me();
@@ -560,6 +575,7 @@ impl ChatAi {
 
     /// Somebody sent the AI away. It keeps nothing.
     async fn forget(&self, chat: Uuid) {
+        self.0.wishes.lock().await.remove(&chat);
         let Some(room) = self.0.rooms.lock().await.remove(&chat) else { return };
         let forgotten = async {
             self.0.agents.forget_all_of(room.memory).await?;
@@ -593,6 +609,7 @@ impl ChatAi {
             is_whole_home: at_home.iter().all(is_in),
             // Whoever started the chat could say anything about it, but the id only fits the one group.
             group: chat.group.as_ref().map(|group| group.id).filter(|id| Circle::chat(*id, me.home) == chat.id),
+            wish: self.wish(chat.id).await,
         })
     }
 }
@@ -646,7 +663,8 @@ fn name_of(message: &Message) -> String {
 fn said(chat: &ChatView, message: &Message, me: Address) -> Option<Said> {
     let (text, note, is_deed) = match &message.body {
         _ if message.is_mine => return None,
-        Body::Text { text, files, answers, .. } => {
+        Body::Text { text, files, answers, heard, poll, unknown, .. } => {
+            let poll = poll.iter().map(|poll| format!("(asks everybody to vote)\n{}", poll.in_words(chat)));
             let answers = answers.iter().map(|quote| {
                 let start: String = quote.text.chars().take(80).collect();
                 let answered = chat.messages.iter().rfind(|message| message.id == quote.message);
@@ -654,13 +672,24 @@ fn said(chat: &ChatView, message: &Message, me: Address) -> Option<Said> {
                 format!("(replies to {name}: “{}”)", start.replace('\n', " "))
             });
             let files = files.iter().map(|file| match file {
-                file if file.is_voice() => "(sent a voice message that you cannot hear)".to_owned(),
+                file if file.is_voice() => match heard.iter().find(|(id, _)| *id == file.id) {
+                    Some((_, text)) if text.is_empty() => "(sent a voice message in which nobody speaks)".to_owned(),
+                    Some((_, text)) => format!("(says in a voice message, which was transcribed: “{text}”)"),
+                    None => format!("(sent a voice message: open the id {} to read what they say)", file.id),
+                },
                 file if file.is_picture() => format!("(sent a photo: {}, id {})", file.name, file.id),
                 file if file.is_video() => format!("(sent a video: {}, id {})", file.name, file.id),
                 file => format!("(sent a file: {}, id {})", file.name, file.id),
             });
+            let unknown = unknown
+                .iter()
+                .map(|words| format!("(sent something from another version of the app that only shows as: “{words}”)"));
             // It was answered long ago. Only the hub does not know that any more.
-            (text.clone(), answers.chain(files).collect::<Vec<_>>().join("\n"), message.again)
+            (
+                text.clone(),
+                answers.chain(poll).chain(files).chain(unknown).collect::<Vec<_>>().join("\n"),
+                message.again,
+            )
         }
         Body::Location { .. } => (String::new(), "(started sharing their live location in this chat)".into(), true),
         _ => return None,
@@ -689,11 +718,16 @@ fn shown(chat: &ChatView, me: Address) -> Shown {
     let mut shown = Shown { forgotten: chat.forgotten.clone(), ..Shown::default() };
     for message in chat.messages.iter() {
         match &message.body {
-            Body::Text { text, edited, kept, .. } => {
+            Body::Text { text, edited, kept, poll, .. } => {
                 // The AIs of other homes look after theirs.
                 shown.kept.extend(kept.iter().filter(|kept| kept.by == me).map(|kept| kept.memo));
-                if *edited {
-                    shown.changed.push((message.id, Some(text.clone())));
+                match poll.as_ref().filter(|poll| poll.voters() > 0) {
+                    Some(poll) => {
+                        let text = format!("{text}\n(how everybody has voted so far)\n{}", poll.in_words(chat));
+                        shown.changed.push((message.id, Some(text)));
+                    }
+                    None if *edited => shown.changed.push((message.id, Some(text.clone()))),
+                    None => {}
                 }
             }
             Body::TakenBack => shown.changed.push((message.id, None)),

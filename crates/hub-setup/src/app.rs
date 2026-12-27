@@ -7,7 +7,7 @@ use std::{
 use hub_keeper::{KEEPER, SERVER, file_name};
 use hub_release::Version;
 
-use crate::{Opens, programs_folder};
+use crate::{Opens, Result, hub::remove_hub, programs_folder};
 
 const APP: &str = "homehub";
 
@@ -39,7 +39,7 @@ pub fn is_installed() -> bool {
 
 /// Whether the hub is on this computer too.
 pub fn has_hub() -> bool {
-    programs_folder().is_ok_and(|programs| programs.join(file_name(SERVER)).exists())
+    hub_service::state().is_some() || programs_folder().is_ok_and(|programs| programs.join(file_name(SERVER)).exists())
 }
 
 /// Puts this app in its place for whoever uses this computer, and into the Start menu. Nobody may be using it there.
@@ -72,10 +72,14 @@ pub fn keep_entry(id: &str, opens: &[Opens]) {
     }
 }
 
-/// Takes all programs away from this computer, and stops the hub before that. What people keep in the app and in the hub
-/// stays. Only for the installed app, and nobody may be using it any more.
-pub fn take_away() -> io::Result<()> {
+/// Takes the app away from this computer, and the hub before that if somebody wants that too. What people keep in the app
+/// and in the hub stays. Only for the installed app, and nobody may be using it any more.
+pub fn take_away(with_hub: bool) -> Result<()> {
+    if with_hub && hub_service::state().is_some() {
+        remove_hub()?;
+    }
     let programs = programs_folder()?;
+    // One that belongs to the same user goes with the app, because it is in the same folder.
     if programs.join(file_name(KEEPER)).exists() {
         let mut stop = Command::new(programs.join(file_name(SERVER)));
         stop.arg("stop").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
@@ -84,7 +88,7 @@ pub fn take_away() -> io::Result<()> {
         let stopped = stop.output()?;
         if !stopped.status.success() {
             let words = String::from_utf8_lossy(&stopped.stderr).trim().to_owned();
-            return Err(io::Error::other(format!("The hub can't be stopped: {words}")));
+            return Err(io::Error::other(format!("The hub can't be stopped: {words}")).into());
         }
     }
     #[cfg(windows)]

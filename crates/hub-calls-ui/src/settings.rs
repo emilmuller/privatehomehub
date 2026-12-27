@@ -7,9 +7,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, Entity, Hsla, Subscription, Task, Window, canvas, div, fill, point, px, size,
 };
-use hub_app::{For, Section, awaited, on_awaited};
+use hub_app::{For, Section, Seen, awaited, on_awaited};
 use hub_calls::{Devices, SoundTest, Testing, Trouble};
-use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Link, Notice, StyledText, Tone, on_off, page, row, smooth};
+use hub_ui::{
+    ActiveStyle, Button, CARD_EDGE, Card, Choice, Icon, Link, Notice, StyledText, Tone, on_off, page, row, row_icon,
+    smooth,
+};
 
 use crate::{
     Calls, Now, chosen,
@@ -21,11 +24,13 @@ use crate::{
 
 pub const CALL_SETTINGS: Section =
     Section::new("calls", "Calls", Icon::Named("call"), |window, cx| cx.new(|cx| CallSettings::new(window, cx)).into())
+        .seen(Seen::App)
         .setting()
         .parts(&[
-            hub_app::Part::of("Microphone", Icon::Named("call")),
-            hub_app::Part::of("Speakers", Icon::Named("call")),
-            hub_app::Part::of("Camera", Icon::Named("call")),
+            hub_app::Part::of("Microphone", Icon::Named("call")).also("mic, nobody hears me, mikrofon"),
+            hub_app::Part::of("Speakers", Icon::Named("call"))
+                .also("headset, headphones, volume, i hear nothing, høyttaler"),
+            hub_app::Part::of("Camera", Icon::Named("call")).also("webcam, nobody sees me, kamera"),
             hub_app::Part::of("Noise cancellation", Icon::Named("call")),
             hub_app::Part::of(SOUND, Icon::Named("call")),
         ]);
@@ -225,7 +230,7 @@ impl CallSettings {
                 _ => this.start(part, cx),
             }));
         actions.push(div().w(px(64.)).flex().justify_end().child(test).into_any_element());
-        let line = row(part.icon().size(px(24.)), part.name(), words, actions, first, cx);
+        let line = row(row_icon(part.icon(), cx), part.name(), words, actions, first, cx);
         div().flex().flex_col().child(line).child(smooth(("more", part as usize)).children(self.more(part, cx)))
     }
 
@@ -243,15 +248,15 @@ impl CallSettings {
             this.update(cx, |this, cx| this.change(|devices| change(devices, on), cx));
         };
         let pick = on_off(id, name, on, cx, turn);
-        row(icon.size(px(24.)), name, words, vec![pick.into_any_element()], false, cx)
+        row(row_icon(icon, cx), name, words, vec![pick.into_any_element()], false, cx)
     }
 
     /// What a test shows and what came out of it, under the line that it belongs to.
     fn more(&self, part: Part, cx: &App) -> Option<AnyElement> {
         let style = cx.style();
-        let inset = || div().px(px(16.)).pb(px(14.));
+        let inset = || div().px(CARD_EDGE).pb(CARD_EDGE);
         if let Some(mirror) = self.mirror.as_ref().filter(|_| part == Part::Camera) {
-            let mirror = div().ml(px(40.)).max_w(px(480.)).child(mirror.clone());
+            let mirror = div().ml(px(34.)).max_w(px(480.)).child(mirror.clone());
             return Some(inset().child(mirror).into_any_element());
         }
         if let Some(test) = self.test.as_ref().filter(|test| test.part == part) {
@@ -267,7 +272,7 @@ impl CallSettings {
                 _ => None,
             };
             let content = div()
-                .pl(px(40.))
+                .pl(px(34.))
                 .flex()
                 .flex_col()
                 .gap(px(6.))
@@ -356,7 +361,7 @@ impl Render for CallSettings {
             .disabled(self.calls.is_none())
             .on_click(|_, window, cx| open_effects(window, cx));
         let effects = row(
-            Icon::Named("effects").size(px(24.)),
+            row_icon(Icon::Named("effects"), cx),
             EFFECTS,
             in_words(&look),
             vec![choose.into_any_element()],
@@ -376,7 +381,11 @@ impl Render for CallSettings {
                     Notice::new(Tone::Critical, "This computer can't make calls").text("Restart the app to try again."),
                 )
             })
-            .child(smooth("awaited").children(awaited(For::Calls, cx).map(|it| it.notice().into_any_element())))
+            .child(
+                smooth("awaited")
+                    .in_gap(px(16.))
+                    .children(awaited(For::Calls, cx).map(|it| it.notice().into_any_element())),
+            )
             .child(camera)
             .child(sound);
         page("calls", "Calls", "Choose your camera, microphone and speakers for calls on this computer.", body, cx)

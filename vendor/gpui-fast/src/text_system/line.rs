@@ -142,6 +142,9 @@ impl ShapedLine {
             &mut Window,
         ),
     ) -> Result<()> {
+        let x = aligned_origin_x(origin, align_width.unwrap_or(self.layout.width), px(0.), &align, &self.layout, None);
+        let shown = Bounds::new(point(x, origin.y), size(self.layout.width, line_height));
+        crate::fast::texts::note_line(window, &self.text, &self.decoration_runs, shown);
         paint_line(
             origin,
             &self.layout,
@@ -472,6 +475,8 @@ impl WrappedLine {
             None => self.layout.wrap_width,
         };
 
+        let shown = Bounds::new(origin, self.layout.size(line_height));
+        crate::fast::texts::note_line(window, &self.text, &self.decoration_runs, shown);
         paint_line(
             origin,
             &self.layout.unwrapped_layout,

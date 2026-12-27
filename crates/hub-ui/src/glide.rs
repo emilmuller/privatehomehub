@@ -1,12 +1,13 @@
 //! The wheel of a mouse turns in steps. Here each of them becomes a short glide, for everything in a window that scrolls.
 
-use std::{collections::HashMap, time::Instant};
+use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, DispatchPhase, Global, HitboxBehavior, PlatformInput, Point, ScrollDelta, ScrollEvent, Window, WindowId,
     canvas, point,
 };
+use web_time::Instant;
 
 /// After so many seconds, a little more than a third of the way is left. It begins fast, so that nobody waits for it.
 const SETTLES: f32 = 0.05;

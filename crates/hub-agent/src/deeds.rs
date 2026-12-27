@@ -5,6 +5,8 @@
 //! with people: passwords, keys, who may sign in, and everything that needs a screen.
 //!
 //! A new feature adds its lines to [`DEEDS`], and needs a tool of its own only if the AI has to get it in another form.
+//! `deeds/left_out.txt` says why the rest is not here. A test compares both with everything that the hub answers, so no
+//! feature is left out by mistake.
 //!
 //! The AI pays for every line that it reads, so it never gets all of them. The first word of a name says to which of the
 //! [`PARTS`] a deed belongs, and each part is a tool.
@@ -63,7 +65,7 @@ pub struct Deed {
     pub name: &'static str,
     pub method: &'static str,
     /// Names in braces, and those after a question mark, are taken from what the AI gives. The ones in braces are ids, or
-    /// a plain word if they say so, as in `{area:word}`. `time_zone` is known.
+    /// a plain word if they say so, as in `{area:word}`. `time_zone` is known, and `packing=true` is always the same.
     pub path: &'static str,
     /// What it does and how to take it back, for the AI.
     pub about: &'static str,
@@ -76,6 +78,8 @@ pub struct Deed {
     pub says_who: bool,
     /// Whom it tells something in words of the AI, when what it takes does not say so.
     pub tells: Tells,
+    /// How to say who gets to see it, or whatever else it lets them do.
+    pub seen_as: &'static str,
     /// Where the hub says who sees it until now. Showing it to anybody else needs a yes.
     pub so_far: Option<&'static str>,
     /// Where the hub says how it is now, if it wants to hear all of it again. The AI only says what should be different.
@@ -84,6 +88,10 @@ pub struct Deed {
     pub shorten: Option<fn(Value) -> Value>,
     /// It changes nothing that anybody would want to undo, so the AI may also do it without being asked.
     pub is_harmless: bool,
+    /// It only adds something if this is true of what it takes. The hub can undo that, whatever is there already stays as
+    /// it is, and nothing comes in from the internet later because of it. So the AI may also do it when nobody asked for
+    /// exactly this, such as because of a mail. Whether others may see it is a question of its own.
+    pub adds: Option<fn(&Map<String, Value>) -> bool>,
 }
 
 const fn deed(
@@ -105,14 +113,22 @@ const fn deed(
         private: true,
         says_who: false,
         tells: Tells::Nobody,
+        seen_as: "Visible to",
         so_far: None,
         onto: None,
         shorten: None,
         is_harmless,
+        adds: None,
     }
 }
 
 impl Deed {
+    /// Whether it lets somebody in for good, or a program or another home. A browser is no place to say yes to that.
+    pub fn is_lasting(&self) -> bool {
+        let path = self.path.split('?').next().unwrap_or_default();
+        self.effect == Final && hub_web::is_lasting(self.method, &format!("/v1{path}"))
+    }
+
     /// Everybody at home gets the same answer.
     const fn open(self) -> Self {
         Self { private: false, ..self }
@@ -124,6 +140,10 @@ impl Deed {
 
     const fn tells(self, tells: Tells) -> Self {
         Self { tells, ..self }
+    }
+
+    const fn says(self, seen_as: &'static str) -> Self {
+        Self { seen_as, ..self }
     }
 
     const fn so_far(self, path: &'static str) -> Self {
@@ -141,9 +161,95 @@ impl Deed {
     const fn harmless(self) -> Self {
         Self { is_harmless: true, ..self }
     }
+
+    const fn adds(self) -> Self {
+        self.adds_if(|_| true)
+    }
+
+    const fn adds_if(self, adds: fn(&Map<String, Value>) -> bool) -> Self {
+        Self { adds: Some(adds), ..self }
+    }
+
+    /// What nobody has written down here could do something else, so it counts only without that.
+    pub fn only_adds(&self, input: &Map<String, Value>) -> bool {
+        self.adds.is_some_and(|adds| adds(input)) && input.keys().all(|name| self.takes(name))
+    }
+
+    /// Whether this is one of the things to give, and not only a part of one.
+    pub fn takes(&self, name: &str) -> bool {
+        given_names(self.input).any(|given| given == name)
+    }
+
+    /// What says who sees something, or takes the place of everything else, has to be what the hub goes by as well. It leaves
+    /// out what it does not know, so otherwise somebody could be asked about one thing and get another.
+    pub fn check(&self, input: &Map<String, Value>) -> Result<(), String> {
+        for name in SEEN_BY.into_iter().chain([BODY]) {
+            if input.contains_key(name) && !self.takes(name) {
+                let why = if name == BODY {
+                    "Give each thing by its own name"
+                } else {
+                    "Who sees it is decided where it is kept, so leave that out"
+                };
+                return Err(format!("{} does not take {name}. {why}", self.name));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Where the input says who gets to see something.
+pub const SEEN_BY: [&str; 2] = ["audience", "space"];
+
+/// What the hub gets instead of an object with everything else, such as a date.
+const BODY: &str = "body";
+
+/// The names of what to give, from the notation of TypeScript. What is inside of another thing is left out.
+fn given_names(input: &'static str) -> impl Iterator<Item = &'static str> {
+    let (mut depth, mut starts, mut rest) = (0, false, input);
+    std::iter::from_fn(move || {
+        loop {
+            let first = rest.chars().next()?;
+            // Words and examples between quotes, and remarks.
+            let quoted = match first {
+                '"' => Some(rest[1..].find('"').map_or(rest.len(), |end| end + 2)),
+                '/' if rest.starts_with("/*") => Some(rest.find("*/").map_or(rest.len(), |end| end + 2)),
+                _ => None,
+            };
+            if let Some(end) = quoted {
+                rest = &rest[end..];
+                continue;
+            }
+            let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            if starts && is_name(first) {
+                let (name, after) = rest.split_at(rest.find(|c| !is_name(c)).unwrap_or(rest.len()));
+                (starts, rest) = (false, after);
+                // Anything else is a sentence.
+                if after.trim_start().starts_with(['?', ':', ',', '}']) {
+                    return Some(name);
+                }
+                continue;
+            }
+            match first {
+                '{' | '[' | '(' => depth += 1,
+                '}' | ']' | ')' => depth -= 1,
+                _ => {}
+            }
+            starts = depth == 1 && (matches!(first, '{' | ',') || starts && first.is_whitespace());
+            rest = &rest[first.len_utf8()..];
+        }
+    })
 }
 
 use Effect::{Final, Looks, Mine, Shared};
+
+/// Whether what is in a new calendar comes from people here or from the hub, and not from an address that somebody else
+/// could have chosen.
+fn is_filled_at_home(calendar: &Map<String, Value>) -> bool {
+    let content = calendar.get("content").filter(|content| !content.is_null());
+    content.is_none_or(|content| {
+        matches!(content["type"].as_str(), Some("events" | "combined" | "special_days" | "holidays"))
+    })
+}
 
 /// The deeds about one thing, which are a tool of their own.
 pub struct Part {
@@ -165,25 +271,33 @@ pub const LETTERS: usize = 7;
 pub const MAILBOXES: usize = 8;
 pub const HOUSE: usize = 9;
 pub const APP: usize = 10;
+pub const HUB: usize = 11;
+pub const ASSISTANT: usize = 12;
+pub const TO_DOS: usize = 13;
+pub const GROUPS: usize = 14;
 
-pub const PARTS: [Part; 11] = [
+pub const PARTS: [Part; 15] = [
     Part {
         tool: "use_people",
-        about: "the people at home, what is good to know about them, contacts and groups",
-        names: &["people", "facts", "contacts", "groups"],
+        about: "the people at home, everyone else they know, and organizations",
+        names: &["people", "contacts"],
     },
     Part {
         tool: "use_calendars",
-        about: "whole calendars, and with contacts who come to an event",
+        about: "whole calendars, and guests who come to an event",
         names: &["calendars", "guests"],
     },
-    Part { tool: "use_posts", about: "posts", names: &["posts"] },
+    Part { tool: "use_posts", about: "notes on the wall and posts", names: &["wall", "posts"] },
     Part {
         tool: "use_photos",
-        about: "single photos, and how photos are organized",
-        names: &["photos", "photo_sources"],
+        about: "single photos, how photos are organized, reading documents for the wiki, and the trash",
+        names: &["photos", "photo_sources", "files"],
     },
-    Part { tool: "use_sharing", about: "what others see, at home and in other homes", names: &["share", "homes"] },
+    Part {
+        tool: "use_sharing",
+        about: "what others see, at home, in other homes and with a link",
+        names: &["share", "homes"],
+    },
     Part { tool: "use_places", about: "the weather and addresses", names: &["weather", "places"] },
     Part {
         tool: "use_history",
@@ -195,9 +309,28 @@ pub const PARTS: [Part; 11] = [
     Part { tool: "use_house", about: "the devices in the house and plugins", names: &["house", "plugins"] },
     Part {
         tool: "use_app",
-        about: "the app itself: its pages, Home, notices, backups and where they are signed in",
-        names: &["app", "assistant", "home", "notices", "projects", "backups", "devices", "apps"],
+        about: "the app itself: its pages, feature requests, Home, the background, notices, projects and muted chats",
+        names: &["app", "features", "home", "background", "notices", "projects", "chats"],
     },
+    Part {
+        tool: "use_hub",
+        about: "the hub: its name, updates, backups, reaching it from anywhere, signed-in devices, computers and \
+                who can use them, connected accounts, apps and connectors",
+        names: &["hub", "backups", "devices", "accounts", "apps", "connectors"],
+    },
+    Part {
+        tool: "use_assistant",
+        about: "you: your name, which models you use and what they cost, how much you do without being asked, your \
+                conversations, and websites where you are signed in",
+        names: &["assistant", "conversations", "websites"],
+    },
+    Part {
+        tool: "use_to_dos",
+        about: "to-dos and lists of people, such as for packing or shopping. A to-do can lead back to an email, a letter, \
+                an event, a file, a message or anything else in the app",
+        names: &["to_dos"],
+    },
+    Part { tool: "use_groups", about: "groups of people at home", names: &["groups"] },
 ];
 
 impl Part {
@@ -230,7 +363,20 @@ pub static DEEDS: &[Deed] = &[
         Shared,
         "{ name: string }",
         "Adds someone who lives here and has no account, such as a child. Everyone at home sees them. Anyone else, such as \
-         a colleague, a friend or a doctor, is a contact: contacts.add.",
+         a colleague, a friend or a doctor, goes into contacts.add. If they are in contacts.find already, use \
+         people.at_home instead.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "people.at_home",
+        "PUT",
+        "/people/{id}/at-home",
+        Shared,
+        "{ id: id from contacts.find or people.list, at_home: boolean }",
+        "Says that someone lives here now, or no longer does. They stay the same person, with everything that is about \
+         them. Everyone at home sees whoever lives here. Someone with an account can only move out once it is removed. \
+         Undo it with the opposite.",
     )
     .tells(Tells::Home)
     .open(),
@@ -256,43 +402,32 @@ pub static DEEDS: &[Deed] = &[
     .open(),
     deed("people.remove", "DELETE", "/people/{id}", Final, "{ id }", "Only for someone without an account.").open(),
     deed(
-        "facts.list",
-        "GET",
-        "/facts?person",
-        Looks,
-        "{ person?: id }",
-        "What is good to know about someone at home, or about everyone, such as numbers, sizes and allergies, and who \
-         can see each.",
-    )
-    .says_who(),
-    deed(
-        "facts.add",
-        "POST",
-        "/facts",
-        Shared,
-        "{ audience: \"home\" | \"private\" | names of the others, about: id of the person, name: \"Shoe size\", value: \"34\", category?: \"Sizes\" }",
-        "Puts one on the page of that person. Only whoever may see it can tell that it exists. Undo it with facts.delete.",
-    )
-    .says_who(),
-    deed(
-        "facts.change",
+        "people.ways",
         "PUT",
-        "/facts/{id}",
+        "/people/{id}/ways",
         Shared,
-        "{ id, audience, and what should be different of what facts.add takes }",
-        "Give the audience it has now, or the one it should have. What is left out stays. Undo it with the old values.",
+        "{ id, phones?: [{ label: \"Mobile\", value: \"+47 900 00 000\" }], emails?, addresses?, links?: the same way }",
+        "How to reach someone who lives here, for everyone at home. Give all of it, because it replaces what is there. \
+         people.list shows it.",
     )
-    .says_who()
-    .so_far("/facts/{id}")
-    .onto("/facts/{id}"),
-    deed("facts.delete", "DELETE", "/facts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "people.invite",
+        "POST",
+        "/people/{id}/invite",
+        Final,
+        "{ id, is_child: boolean /* whether their parents go on looking after them */ }",
+        "Makes a link with which someone who lives here creates their own account. Whoever has the link can use it once.",
+    ),
     deed(
         "contacts.find",
         "GET",
         "/contacts/find?text",
         Looks,
         "{ text?: string /* words from the name, the description or an address */ }",
-        "People and businesses outside the home, how to reach them, who added them and who can see each.",
+        "Everyone they know who doesn't live here, and organizations such as a dentist, a school or a plumber: how to \
+         reach them, who belongs to which organization, who added them and who can see each.",
     )
     .says_who(),
     deed(
@@ -300,9 +435,14 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/contacts",
         Shared,
-        "{ audience: \"private\" | \"home\" | names of the others, name: string, about?: \"Works with me at the clinic\", birthday?: \"1990-05-04\", phones?: [{ label: \"Work\", value: \"+47 22 33 44 55\" }], emails?, addresses?, links?: the same way }",
-        "Adds someone from outside the home. Whoever someone knows from work or elsewhere is private, until they share \
-         them. Only what the whole family needs, such as the dentist or the school, is for home. Undo it with \
+        "{ audience: \"private\" | \"home\" | names of the others, is?: \"organization\", name: string, about?: \"Works with me at the clinic\", birthday?: \"1990-05-04\", hours?: \"Mon–Fri 08:00–16:00\", phones?: [{ label: \"Work\", value: \"+47 22 33 44 55\" }], emails?, addresses?, links?: the same way }",
+        "Adds someone who doesn't live here, or an organization: whatever is no person but can be reached, such as a \
+         doctor's office, a school, a club, a plumber, a shop or an authority. Look first whether it is there. Someone \
+         who works there is a person of their own, see contacts.belongs. Whoever someone knows from work or elsewhere is \
+         private, until they share them. An organization is for home if the family deals with it, such as the dentist, \
+         the school or the power company. It is private if that someone deals with it is personal, such as a clinic for \
+         an illness, or if you only know of it from something private. If the phone number, the address or the hours are \
+         missing, get them from its own website, and tell the person where they are from. Never guess one. Undo it with \
          contacts.delete.",
     )
     .says_who(),
@@ -313,11 +453,74 @@ pub static DEEDS: &[Deed] = &[
         Shared,
         "{ id, audience, and what should be different of what contacts.add takes }",
         "Give the audience it has now, or the one it should have. What is left out stays, and a list is replaced as a \
-         whole. Only whoever added a contact can hide it from others. Undo it with the old values.",
+         whole. Only whoever added a contact can hide it from others. What someone keeps privately about them stays \
+         private when they are shared. Undo it with the old values.",
     )
     .says_who()
     .so_far("/contacts/{id}"),
     deed("contacts.delete", "DELETE", "/contacts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
+    deed(
+        "contacts.belongs",
+        "PUT",
+        "/contacts/{id}/people/{person}",
+        Shared,
+        "{ id: id of the organization, person: id of someone at home or from contacts.find, role?: \"teacher\" }",
+        "Says that someone belongs to an organization, such as a teacher or a child to a school, and what they do there. \
+         Only those who can see both of them see it. Undo it with contacts.leaves.",
+    ),
+    deed(
+        "contacts.leaves",
+        "DELETE",
+        "/contacts/{id}/people/{person}",
+        Shared,
+        "{ id: id of the organization, person: id }",
+        "Says that someone doesn't belong to an organization any more. Undo it with contacts.belongs.",
+    ),
+    deed(
+        "contacts.pictures",
+        "GET",
+        "/contacts/pictures",
+        Looks,
+        "",
+        "Who of those in contacts.find has a picture, and where it is from. All others are shown with their initials.",
+    ),
+    deed(
+        "contacts.picture",
+        "PUT",
+        "/contacts/{id}/picture/found",
+        Shared,
+        "{ id, page: address of a page about them, picture?: address of one of the pictures on it, called?: the name on the page if it is another one }",
+        "Gives someone from contacts.find a picture that you found on the web, if someone asked for one. The page has to be about exactly \
+         this person, such as the team page of where they work or their own website. Many people have the same name: \
+         unless something else that you know about them is on the page too, such as where they work, link the page \
+         and ask if it's them first. It never replaces a picture that someone chose. For an organization, add its website with \
+         contacts.change instead, and the hub gets the logo from there. Undo it with contacts.remove_picture.",
+    ),
+    deed(
+        "contacts.remove_picture",
+        "DELETE",
+        "/contacts/{id}/picture",
+        Final,
+        "{ id }",
+        "Takes away the picture that someone from contacts.find has now. One that someone chose is gone for good.",
+    ),
+    deed(
+        "contacts.known",
+        "PUT",
+        "/contacts/known",
+        Mine,
+        "{ address?: string, who?: { known: id } | { new: { id: a new UUID, name: string } }, relation?: \"mother\" }",
+        "Says whose an email address is, and what they are to the person. Only the person sees it. Someone new is \
+         private too.",
+    ),
+    deed(
+        "contacts.import",
+        "POST",
+        "/contacts/import",
+        Shared,
+        "{ audience: \"private\" | \"home\" | names of the others, text: string /* vCards, one after the other */ }",
+        "Adds everyone in a vCard file at once, and leaves out those who are there already.",
+    ),
     deed(
         "groups.list",
         "GET",
@@ -332,10 +535,11 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/circles",
         Mine,
-        "{ name?: string, people: ids of the others, from people.list }",
+        "{ name?: string, people: ids of the others, from people.list, groups?: ids of groups, from groups.list, only without a name }",
         "With a name, a new group: it gets its own chat, files, photos, calendars and wiki, and everyone in it is told. \
-         Without a name, only the space for exactly these people, for sharing something with them once. Nobody sees \
-         anything because of that until something is put into it. Undo a new group with groups.delete.",
+         Without a name, only the space for exactly these people and groups, for sharing something with them once. \
+         Whoever joins one of these groups later sees it, too. Nobody sees anything because of that until something is \
+         put into it. Undo a new group with groups.delete.",
     ),
     deed(
         "groups.change",
@@ -344,7 +548,8 @@ pub static DEEDS: &[Deed] = &[
         Final,
         "{ id, name: string, people: ids of everyone in it from then on }",
         "Renames a group, or changes who is in it. Whoever comes in sees all files, photos, events and pages that are \
-         there already, and only new messages in its chat. Its chat follows automatically.",
+         there already, also what is shared with the group and others together, and only new messages in its chat. Its \
+         chat follows automatically.",
     ),
     deed(
         "groups.delete",
@@ -357,9 +562,218 @@ pub static DEEDS: &[Deed] = &[
     ),
     deed("groups.deleted", "GET", "/circles/deleted", Looks, "", "The deleted groups that this person can restore."),
     deed("groups.restore", "POST", "/circles/{id}/restore", Shared, "{ id }", "Restores a deleted group with everything in it."),
+    // The assistant itself
     deed("assistant.rename", "PUT", "/assistant/name", Shared, "{ name: string }", "What the whole family calls you.")
-    .tells(Tells::Home)
+        .tells(Tells::Home)
         .open(),
+    deed(
+        "assistant.models",
+        "GET",
+        "/ai/uses",
+        Looks,
+        "",
+        "Which model does which kind of work for this person and for the home, who chose it, and about how many dollars a \
+         hundred messages with each cost.",
+    ),
+    deed(
+        "assistant.choose_model",
+        "PUT",
+        "/ai/uses",
+        Mine,
+        "{ what: a kind of work from assistant.models, model: string | null /* null for the choice of the home */ }",
+        "Another model for one kind of work, only for this person. Undo it with the old one.",
+    ),
+    deed(
+        "assistant.choose_home_model",
+        "PUT",
+        "/ai/uses/home",
+        Final,
+        "{ what: a kind of work from assistant.models, model: string | null /* null for the usual one */ }",
+        "The same for everyone who has not chosen another one, and for what people share. Undo it with the old one. Only for \
+         administrators.",
+    ),
+    deed(
+        "assistant.chat_models",
+        "GET",
+        "/chats/{id}/ai/model",
+        Looks,
+        "{ id: id of a chat }",
+        "Which model the assistant uses in a chat between people, who chose that, which providers get to read the messages, \
+         and what else there is. The home pays for all of them.",
+    ),
+    deed(
+        "assistant.choose_chat_model",
+        "PUT",
+        "/chats/{id}/ai/model",
+        Final,
+        "{ id: id of a chat, model: string | null /* null for the choice of the home */ }",
+        "Another model for the assistant in one chat between people. Everyone in the chat sees who changed it. Undo it with \
+         the old one.",
+    ),
+    deed(
+        "assistant.choose_chat_effort",
+        "PUT",
+        "/chats/{id}/ai/effort",
+        Shared,
+        "{ id: id of a chat, effort: \"low\" | \"medium\" | \"high\" | \"highest\" | null /* null for the usual effort of the model */ }",
+        "How hard the assistant thinks in one chat between people.",
+    ),
+    deed(
+        "assistant.model",
+        "PUT",
+        "/ai/model",
+        Mine,
+        "{ model: string | null /* null for the choice of the home */ }",
+        "The model for everything that you do for this person. conversations.change is for only one conversation.",
+    ),
+    deed(
+        "assistant.effort",
+        "PUT",
+        "/ai/effort",
+        Mine,
+        "{ effort: \"low\" | \"medium\" | \"high\" | \"highest\" | null /* null for the usual effort of each model */ }",
+        "How hard you think about everything that this person says. More takes longer and costs more. conversations.change \
+         is for only one conversation.",
+    ),
+    deed(
+        "assistant.autonomy",
+        "PUT",
+        "/ai/autonomy",
+        Final,
+        "{ level: \"only_when_asked\" | \"suggests\" | \"helps_out\" | \"works_freely\", areas?: { [area]: level } }",
+        "How much the assistant does without being asked: in everything, and in the areas that have a level of their own, \
+         which are plans, files and mail/{id of a mailbox}. Give all of them, as assistant.suggestions shows them.",
+    ),
+    deed(
+        "assistant.area_autonomy",
+        "PUT",
+        "/ai/autonomy/area",
+        Final,
+        "{ topic: \"plans\" | \"files\" | \"mail/{id of a mailbox}\", level: \"only_when_asked\" | \"suggests\" | \"helps_out\" | \"works_freely\" | null }",
+        "The same for one area only. null is as in everything else. In a mailbox, suggests means that the assistant reads \
+         and summarizes new email, and works_freely that it handles each new email by itself and only notifies the person \
+         when it matters. How they want that goes into their wiki, as instructions for this topic.",
+    ),
+    deed(
+        "assistant.household_autonomy",
+        "PUT",
+        "/ai/autonomy/household",
+        Final,
+        "{ shared: { level, areas }, most: level }",
+        "The same as assistant.autonomy for what everyone shares, with the areas plans, files, messages and devices, and \
+         the most that anyone can choose. Only for administrators.",
+    ),
+    deed(
+        "assistant.handling",
+        "GET",
+        "/ai/handling?topic",
+        Looks,
+        "{ topic: \"mail/{id of a mailbox}\" }",
+        "Whether the assistant handles what comes in there by itself, such as new email, what became of each, and why.",
+    ),
+    deed(
+        "assistant.suggestions",
+        "GET",
+        "/ai/ideas",
+        Looks,
+        "",
+        "What the assistant has noticed or done without being asked, what people answered, and how much it does now.",
+    ),
+    deed(
+        "assistant.permissions",
+        "GET",
+        "/ai/permissions",
+        Looks,
+        "",
+        "What the person has allowed the assistant from now on, with the keys.",
+    ),
+    deed(
+        "assistant.forget_permission",
+        "POST",
+        "/ai/permissions/remove",
+        Mine,
+        "{ key: string }",
+        "The assistant asks again for what one of assistant.permissions allows.",
+    ),
+    deed(
+        "assistant.spending",
+        "GET",
+        "/ai/spending",
+        Looks,
+        "",
+        "What the models have cost the home each month, by model, kind of work and person. Only for administrators.",
+    ),
+    deed("assistant.own_spending", "GET", "/ai/own/spending", Looks, "", "The same for what this person has used."),
+    deed(
+        "assistant.settings",
+        "GET",
+        "/ai/settings",
+        Looks,
+        "",
+        "How the models of the home are set up: providers, models, stand-ins, web search and limits. Only for administrators.",
+    ),
+    deed(
+        "assistant.change_settings",
+        "PUT",
+        "/ai/settings",
+        Final,
+        "{ what should be different of what assistant.settings shows, such as uses, standins, small_model, daily_tokens or people_dollars }",
+        "Changes how the models are set up for the whole home. A list is replaced as a whole. Keys stay as they are, and \
+         new ones are up to people. Only for administrators.",
+    )
+    .onto("/ai/settings"),
+    deed(
+        "conversations.change",
+        "PATCH",
+        "/ai/conversations/{id}",
+        Mine,
+        "{ id, title?: string, archived?: boolean, model?: string /* empty for the usual one */, effort?: \"low\" | \"medium\" | \
+         \"high\" | \"highest\" | null /* how hard it thinks, null for the usual effort of the model */ }",
+        "Renames or archives a conversation of the person with the assistant, or takes another model or effort for it. Undo \
+         it with the old values.",
+    ),
+    deed(
+        "conversations.helpers",
+        "GET",
+        "/ai/conversations/{id}/helpers",
+        Looks,
+        "{ id }",
+        "The helpers of a conversation: what each one does right now, its model and effort, how long it has worked, and what \
+         that cost in dollars.",
+    ),
+    deed(
+        "conversations.stop",
+        "POST",
+        "/ai/conversations/{id}/stop",
+        Mine,
+        "{ id }",
+        "Stops what the assistant or a helper does in a conversation right now. What it did until then stays.",
+    ),
+    deed(
+        "conversations.delete",
+        "DELETE",
+        "/ai/conversations/{id}?with_memories",
+        Mine,
+        "{ id, with_memories?: boolean }",
+        "Deletes a conversation of the person with the assistant. What was made in it stays, and so does what you remember \
+         from it, unless with_memories is true. Undo it with changes.undo within 30 days.",
+    ),
+    deed(
+        "websites.list",
+        "GET",
+        "/ai/websites",
+        Looks,
+        "",
+        "Websites on which the person has signed in for the assistant.",
+    ),
+    deed(
+        "websites.sign_out",
+        "DELETE",
+        "/ai/websites/{id}",
+        Final,
+        "{ id }",
+        "Signs the assistant out of a website. Signing in again is up to the person.",
+    ),
     // What happened, and what everybody changed
     deed(
         "activity.list",
@@ -377,6 +791,7 @@ pub static DEEDS: &[Deed] = &[
         "{ before?: string /* next of the last answer, for older ones */ }",
         "Who changed what in the last 30 days, the newest first, whether it was a person or you: events, tasks, contacts, people, places, pages and everything else in the databases. Mail, files, photos, posts, messages and the wiki are not in it.",
     ),
+    deed("changes.open", "GET", "/changes/{id}?time_zone", Looks, "{ id }", "Everything that one change changed, if changes.list says that there is more."),
     deed(
         "changes.undo",
         "POST",
@@ -386,6 +801,16 @@ pub static DEEDS: &[Deed] = &[
         "Undoes everything of one change of changes.list. What someone has changed since stays, and stayed says how much that is. Take it back with changes.redo.",
     ),
     deed("changes.redo", "POST", "/changes/{id}/redo", Shared, "{ id }", "Does again what someone has undone."),
+    // Chats
+    deed(
+        "chats.options",
+        "PUT",
+        "/chats/{id}/options",
+        Mine,
+        "{ id: id of a chat, pinned: boolean, mute?: \"always\" | { until: \"2026-01-31T08:00:00Z\" } }",
+        "Keeps a chat at the top for the person, and says nothing about new messages in it for a while or for good. What \
+         is left out is off.",
+    ),
     // The app itself
     deed(
         "app.pages",
@@ -428,14 +853,44 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Does an undone change again, or brings back this version of a screen.",
     ),
+    // Feature requests, which request_feature adds
+    deed(
+        "features.list",
+        "GET",
+        "/features",
+        Looks,
+        "",
+        "What is missing in the app and was requested, with what became of it. The person sees it in Settings > Customize and can take a request to GitHub there. Only they can do that, because it is public.",
+    ),
+    deed(
+        "features.change",
+        "PUT",
+        "/features/{id}",
+        Shared,
+        "{ id, title?: string, missing?: string, idea?: string }",
+        "Changes the text of a feature request. No private details in it. Undo it with changes.undo.",
+    )
+    .tells(Tells::WhoeverSeesIt("/features/{id}"))
+    .onto("/features/{id}"),
+    deed(
+        "features.settle",
+        "PUT",
+        "/features/{id}/state",
+        Shared,
+        "{ id, state: \"open\" | \"done\" | \"declined\" }",
+        "Marks a feature request as done, such as when you have built it, or opens it again.",
+    )
+    .tells(Tells::WhoeverSeesIt("/features/{id}")),
+    deed("features.delete", "DELETE", "/features/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     // Projects
     deed(
         "projects.remove",
         "DELETE",
         "/ai/projects/{id}",
-        Final,
+        Shared,
         "{ id }",
-        "Deletes a project. Its conversations stay, and so does everything that belongs to it.",
+        "Deletes a project. Its conversations stay, and so does everything that belongs to it. Undo it with changes.undo \
+         within 30 days.",
     ),
     // Calendars
     deed(
@@ -470,11 +925,14 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/calendars",
         Shared,
-        "{ audience: \"home\" | \"private\" | names of the others, name: string, description?: string, color: \"#3F7AE0\", icon?: one emoji, content?: \
+        "{ audience: \"home\" | \"private\" | names of the others, name: string, description?: string, color: \"#0088FF\" (blue) or \
+         another of the app: #FF383C red, #FF8D28 orange, #FFCC00 yellow, #34C759 green, #00C8B3 mint, #00C3D0 teal, \
+         #00C0E8 cyan, #6155F5 indigo, #CB30E0 purple, #FF2D55 pink, #AC7F5E brown, #8E8E93 gray, icon?: one emoji, content?: \
          { type: \"events\" } | { type: \"followed\", address: string } | { type: \"combined\", calendars: id[] } | \
          { type: \"special_days\", days: id[] } | { type: \"holidays\", country?: \"NO\", region?: string } }",
         "Undo it with calendars.delete.",
-    ),
+    )
+    .adds_if(is_filled_at_home),
     deed(
         "calendars.change",
         "PUT",
@@ -484,15 +942,38 @@ pub static DEEDS: &[Deed] = &[
         "Give all of it as calendars.list shows it, with what should be different. Undo it the same way.",
     )
     .tells(Tells::WhoeverSeesIt("/shares/calendars/{id}")),
-    deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
+    deed(
+        "calendars.delete",
+        "DELETE",
+        "/calendars/{id}",
+        Shared,
+        "{ id }",
+        "With all events in it. Undo it with changes.undo within 30 days. One of an account has to be connected again.",
+    ),
+    deed(
+        "calendars.of_account",
+        "GET",
+        "/calendar/accounts/{id}/calendars",
+        Looks,
+        "{ id: id of an account, from accounts.list }",
+        "The calendars that are in a connected account, such as Google, with their addresses.",
+    ),
+    deed(
+        "calendars.connect",
+        "POST",
+        "/calendar/accounts/{id}/calendars",
+        Shared,
+        "{ id: id of an account, audience: \"private\" | \"home\" | names of the others, addresses: string[] }",
+        "Shows calendars of a connected account in the hub. Changes go both ways. Undo it with calendars.delete.",
+    ),
     deed(
         "guests.add",
         "PUT",
         "/calendar/events/{id}/guests/{contact}",
         Shared,
         "{ id: id of the event, contact: id from contacts.find }",
-        "Adds a contact to an event that is there already. Of one that repeats, it is every time. Only those who can see \
-         both the event and the contact see that they come. For people at home, use save_event instead. Undo it with \
+        "Adds someone who doesn't live here to an event that is there already. Of one that repeats, it is every time. Only \
+         those who can see both the event and the contact see that they come. For people at home, use save_event instead. Undo it with \
          guests.remove.",
     )
     .says_who()
@@ -506,6 +987,15 @@ pub static DEEDS: &[Deed] = &[
         "Undo it with guests.add.",
     )
     .says_who()
+    .tells(Tells::WhoeverSeesIt("/calendar/events/{id}/guests/{contact}")),
+    deed(
+        "guests.reply",
+        "PUT",
+        "/calendar/events/{id}/guests/{contact}/reply",
+        Shared,
+        "{ id: id of the event, contact: id, body: \"waiting\" | \"yes\" | \"maybe\" | \"no\" }",
+        "Notes whether a guest comes, for those who see the event. Nothing is sent to the guest. Undo it with the old reply.",
+    )
     .tells(Tells::WhoeverSeesIt("/calendar/events/{id}/guests/{contact}")),
     // What the hub noticed
     deed(
@@ -548,6 +1038,7 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Shows a notice again that was waved off.",
     ),
+    deed("notices.kinds", "GET", "/notices/kinds", Looks, "", "Which sorts of notices there are, and which the person wants."),
     deed(
         "notices.want",
         "PUT",
@@ -556,6 +1047,71 @@ pub static DEEDS: &[Deed] = &[
         "{ kind: string, wanted: boolean }",
         "Whether the person wants to hear of a sort of notice at all. Only when they say so.",
     ),
+    // To-dos. The tables behind the page To-do are also there for change_data.
+    deed(
+        "to_dos.lists",
+        "GET",
+        "/to-dos/lists?packing=true",
+        Looks,
+        "",
+        "The lists that the person can add to, what is open on each, and who can see it.",
+    )
+    .says_who()
+    .shortened(lists),
+    deed(
+        "to_dos.make_list",
+        "POST",
+        "/to-dos/lists",
+        Shared,
+        "{ audience: \"home\" | \"private\" | names of the others, name: string, kind?: \"tasks\" | \"shopping\" | \"packing\", \
+         tasks?: (string | { name: string, due?, notes?, who? } as to_dos.add takes them)[], event?: id of the trip in the \
+         calendar, for a packing list, starts?: \"2027-01-14\", ends?: the days of a trip that is not in the calendar }",
+        "Makes a list with everything that is on it, for whatever they tick off. Undo it with changes.undo.",
+    )
+    .adds(),
+    deed(
+        "to_dos.list",
+        "GET",
+        "/to-dos?kind&id",
+        Looks,
+        "{ kind?: \"mail\" | \"paper\" | \"event\" | \"file\" | \"post\" | \"conversation\" | \"chat\" | \"person\", id? }",
+        "Everything on the lists that the person can see, or only what there is to do because of an email conversation, a \
+         letter, an event, a file, a post or a note, a chat between people, a conversation with you or a person. Without an id, \
+         it is about all of that kind.",
+    ),
+    deed(
+        "to_dos.add",
+        "POST",
+        "/to-dos",
+        Shared,
+        "{ list: id, name: \"Pay the invoice\", due?: \"2027-01-14\", notes?: string, who?: id of the person who does it, \
+         source?: { thing: { kind, id } as to_dos.list takes it, title: what people know it by, such as the subject, \
+         audience: \"private\" | \"home\" | the one of a group /* who can open it */ } }",
+        "Adds a task that leads back to its source, and shows it there too. Whoever can't open the source doesn't hear of \
+         it. Undo it with to_dos.remove.",
+    )
+    .tells(Tells::WhoeverSeesIt("/to-dos/lists/{list}"))
+    .adds(),
+    deed(
+        "to_dos.tick",
+        "POST",
+        "/to-dos/{id}/tick",
+        Shared,
+        "{ id, is_done: boolean }",
+        "Checks a task off, or opens it again.",
+    )
+    .tells(Tells::WhoeverSeesIt("/to-dos/{id}")),
+    deed(
+        "to_dos.judge",
+        "POST",
+        "/to-dos/{id}/judge",
+        Mine,
+        "{ id, is_wrong: boolean }",
+        "Takes a task off the list that the hub found by itself and that is nothing to do, and the hub learns from it. \
+         Undo it with is_wrong: false.",
+    ),
+    deed("to_dos.remove", "DELETE", "/to-dos/{id}", Shared, "{ id }", "Removes a task. Undo it with changes.undo.")
+        .tells(Tells::WhoeverSeesIt("/to-dos/{id}")),
     // Letters
     deed(
         "letters.list",
@@ -584,6 +1140,23 @@ pub static DEEDS: &[Deed] = &[
     ),
     // Mail, for which there are also tools of its own
     deed(
+        "letters.read_again",
+        "POST",
+        "/papers/{id}/again",
+        Mine,
+        "{ id }",
+        "Reads a letter again and proposes again what to add, such as when something was wrong the first time.",
+    )
+    .harmless(),
+    deed(
+        "letters.delete",
+        "DELETE",
+        "/papers/{id}",
+        Mine,
+        "{ id }",
+        "Deletes a letter with its files. What was added because of it stays. Undo it with changes.undo within 30 days.",
+    ),
+    deed(
         "mail.mailboxes",
         "GET",
         "/mail/mailboxes",
@@ -593,6 +1166,76 @@ pub static DEEDS: &[Deed] = &[
     )
     .shortened(mailboxes),
     deed("mail.drafts", "GET", "/mail/drafts", Looks, "", "Mail that the person has begun to write or that did not go out."),
+    deed(
+        "mail.look",
+        "POST",
+        "/mail/look",
+        Mine,
+        "",
+        "Asks the mail services now whether there is something new, without waiting for the next time.",
+    )
+    .harmless(),
+    deed(
+        "mail.settings",
+        "PUT",
+        "/mail/mailboxes/{id}",
+        Final,
+        "{ id, name: string, signature: string, assistant: boolean /* whether you get to see its mail */, loads_pictures: boolean, syncs_drafts: boolean, follows_up: boolean }",
+        "Changes the settings of a mailbox, such as the signature or whether the assistant can see it. Give all of them, \
+         as mail.mailboxes shows them.",
+    ),
+    deed("mail.labels", "GET", "/mail/labels", Looks, "", "The labels with their ids."),
+    deed("mail.templates", "GET", "/mail/templates", Looks, "", "The texts that emails can begin with, with their ids."),
+    deed(
+        "mail.change_label",
+        "PUT",
+        "/mail/labels/{id}",
+        Mine,
+        "{ id, name: string, color?: \"#3F7AE0\" }",
+        "Renames a label or gives it another color. The mail keeps it. Undo it with the old values.",
+    ),
+    deed(
+        "mail.delete_label",
+        "DELETE",
+        "/mail/labels/{id}",
+        Mine,
+        "{ id }",
+        "The mail stays, without the label. Undo it with changes.undo.",
+    ),
+    deed(
+        "mail.add_template",
+        "POST",
+        "/mail/templates",
+        Mine,
+        "{ name: string, subject?: string, text: string }",
+        "Saves a text that the person writes often, to begin emails with. Undo it with mail.delete_template.",
+    ),
+    deed(
+        "mail.change_template",
+        "PUT",
+        "/mail/templates/{id}",
+        Mine,
+        "{ id, name: string, subject?: string, text: string }",
+        "Undo it with the old values.",
+    ),
+    deed("mail.delete_template", "DELETE", "/mail/templates/{id}", Mine, "{ id }", "Undo it with changes.undo."),
+    deed("mail.restore_draft", "POST", "/mail/drafts/{id}/restore", Mine, "{ id }", "Brings back a deleted draft."),
+    deed(
+        "mail.stop_sending",
+        "POST",
+        "/mail/drafts/{id}/stop",
+        Mine,
+        "{ id }",
+        "Stops an email that is about to be sent or that is scheduled. It is a draft again.",
+    ),
+    deed(
+        "mail.show_pictures",
+        "POST",
+        "/mail/mails/{id}/pictures",
+        Final,
+        "{ id: id of one email }",
+        "Gets the pictures that an email loads from the internet. The sender can notice that someone has opened it.",
+    ),
     deed(
         "mail.remember",
         "POST",
@@ -626,22 +1269,146 @@ pub static DEEDS: &[Deed] = &[
     deed("photos.heart", "PUT", "/files/{id}/heart", Shared, "{ id }", "Undo it with photos.no_heart."),
     deed("photos.no_heart", "DELETE", "/files/{id}/heart", Shared, "{ id }", "Removes the person's like."),
     deed(
+        "photos.comment",
+        "POST",
+        "/files/{id}/comments",
+        Final,
+        "{ id, text: string }",
+        "Comments on a photo in the name of the person, for everyone who sees it.",
+    ),
+    deed(
+        "photos.remove_comment",
+        "DELETE",
+        "/files/{id}/comments/{comment}",
+        Shared,
+        "{ id, comment: id from photos.details }",
+        "Deletes a comment of the person on a photo. Undo it with changes.undo within 30 days.",
+    ),
+    deed(
+        "photos.people",
+        "GET",
+        "/photos/people",
+        Looks,
+        "",
+        "Who is recognized in photos, and in how many. Those of one are in search.",
+    ),
+    deed(
+        "photos.recognize",
+        "PUT",
+        "/people/{id}/face",
+        Final,
+        "{ id: id of a person at home }",
+        "Recognizes someone in photos from now on. Up to them, or whoever manages their account.",
+    ),
+    deed(
+        "photos.forget_face",
+        "DELETE",
+        "/people/{id}/face",
+        Final,
+        "{ id: id of a person at home }",
+        "Forgets their face, and does not recognize them any more.",
+    ),
+    deed("photos.alike", "GET", "/files/{id}/alike", Looks, "{ id }", "Photos that are nearly the same, of which only one is shown."),
+    deed(
         "photos.details",
         "GET",
         "/files/{id}/details",
         Looks,
         "{ id }",
-        "Hearts and comments on a photo, and what is known about it.",
+        "Hearts and comments on a photo, and what is known about it. Also the earlier versions of any other file.",
     ),
-    // Posts
+    // The wall and posts
+    deed(
+        "wall.list",
+        "GET",
+        "/wall",
+        Looks,
+        "",
+        "The notes on the wall now, which everyone at home reads in passing: where someone is, what is in the oven, what \
+         someone has to do. Until is when a note is removed automatically, and why the reason for it.",
+    )
+    .open()
+    .shortened(wall),
+    deed(
+        "wall.removed",
+        "GET",
+        "/wall/removed",
+        Looks,
+        "",
+        "The notes that were on the wall in the last 30 days, and who removed them. Nobody if their time was over.",
+    )
+    .open()
+    .shortened(wall),
+    deed(
+        "wall.write",
+        "POST",
+        "/wall",
+        Shared,
+        "{ text: string, photos?: ids of photos, stays?: \"automatically\" | \"until_removed\" | { until: time with offset, \
+         such as 2027-03-14T18:30:00+01:00 } }",
+        "Puts a note on the wall in the name of the person. Only for people at home, who all see it at once, and never \
+         for other homes. Automatically is right unless they said how long. Undo it with wall.remove.",
+    )
+    .tells(Tells::Home),
+    deed(
+        "wall.change",
+        "PATCH",
+        "/wall/{id}",
+        Shared,
+        "{ id, text?: string, photos?: ids, stays?: as in wall.write }",
+        "Changes a note that the person wrote.",
+    )
+    .tells(Tells::Home),
+    deed(
+        "wall.remove",
+        "DELETE",
+        "/wall/{id}",
+        Shared,
+        "{ id }",
+        "Removes any note from the wall, such as when what it asks for is done. Undo it with wall.put_back.",
+    ),
+    deed(
+        "wall.put_back",
+        "PUT",
+        "/wall/{id}",
+        Shared,
+        "{ id }",
+        "Puts a note back on the wall. With the id of a post of the person, that post becomes a note, and other homes \
+         don't see it any more.",
+    ),
+    deed(
+        "files.restore_version",
+        "POST",
+        "/files/{id}/versions/{version}/restore",
+        Shared,
+        "{ id, version: id from photos.details }",
+        "Gives a file the content that it had before. What it holds now stays in its version history, so the same undoes it.",
+    ),
+    deed(
+        "files.add_to_wiki",
+        "POST",
+        "/ai/documents/{id}",
+        Shared,
+        "{ id }",
+        "Has a document read from the first page to the last, and puts what people will want to know again into the wiki of \
+         those who can see it. New documents about them and what is theirs are read automatically. Takes a few minutes.",
+    ),
+    deed(
+        "files.erase",
+        "DELETE",
+        "/trash/{id}",
+        Final,
+        "{ id }",
+        "Deletes a file, photo or folder in the trash for good, with everything in it. open shows the trash at files/trash.",
+    ),
     deed(
         "posts.list",
         "GET",
         "/posts?count",
         Looks,
         "{ count?: number }",
-        "The newest posts of the family and of friends in other homes, with what people said about them. Homes are \
-         those that see a post apart from this one.",
+        "The newest posts of the family and of friends in other homes, with what people said about them. The audience \
+         is who sees a post at home, and homes are the other homes that do.",
     )
     .shortened(posts),
     deed(
@@ -649,18 +1416,46 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/posts",
         Final,
-        "{ text: string, photos?: ids of photos, homes?: ids of other homes that see it too, from homes.list }",
-        "Writes a post in the name of the person. Everyone at home sees it at once, also photos that were private.",
+        "{ text: string, audience?: \"home\" | names of the others, photos?: ids of photos, homes?: ids of other homes that \
+         see it too, from homes.list }",
+        "Writes a post in the name of the person. Everyone at home sees it at once, or the audience if you give one, \
+         also photos that were private.",
     ),
     deed(
         "posts.change",
         "PATCH",
         "/posts/{id}",
         Final,
-        "{ id, text?: string, photos?: ids, homes?: ids }",
+        "{ id, text?: string, audience?: as in posts.write, photos?: ids, homes?: ids }",
         "Changes a post of the person. What you give takes the place of what was there.",
     ),
-    deed("posts.remove", "DELETE", "/posts/{id}", Final, "{ id }", "Deletes a post, with all that was said about it."),
+    deed(
+        "posts.remove",
+        "DELETE",
+        "/posts/{id}",
+        Shared,
+        "{ id }",
+        "Deletes a post, with all that was said about it. Undo it with changes.undo within 30 days.",
+    ),
+    deed("posts.talk", "GET", "/posts/{id}/talk", Looks, "{ id }", "The comments on a post, and who liked it."),
+    deed(
+        "posts.comment",
+        "POST",
+        "/posts/{id}/comments",
+        Final,
+        "{ id, text: string }",
+        "Comments on a post in the name of the person, for everyone who sees it.",
+    ),
+    deed(
+        "posts.remove_comment",
+        "DELETE",
+        "/posts/{id}/comments/{comment}",
+        Shared,
+        "{ id, comment: id from posts.talk }",
+        "Deletes a comment of the person. Undo it with changes.undo within 30 days.",
+    ),
+    deed("posts.heart", "PUT", "/posts/{id}/heart", Shared, "{ id }", "The person likes a post. Undo it with posts.no_heart."),
+    deed("posts.no_heart", "DELETE", "/posts/{id}/heart", Shared, "{ id }", "Undo it with posts.heart."),
     deed(
         "photos.clear_copies",
         "DELETE",
@@ -679,14 +1474,44 @@ pub static DEEDS: &[Deed] = &[
          tilt 0 and the whole crop restore it.",
     ),
     deed(
+        "home.never",
+        "PUT",
+        "/photos/home/never/{id}",
+        Mine,
+        "{ id }",
+        "Never shows a photo on Home again. Undo it with home.show_again.",
+    ),
+    deed("home.show_again", "DELETE", "/photos/home/never/{id}", Mine, "{ id }", "Shows a photo on Home again."),
+    deed(
         "home.photo",
         "PUT",
         "/photos/home",
         Mine,
         "{ photo: id | null }",
-        "Keeps one photo on the person's Home and in their photo widget. With null the hub chooses another one of the \
-         best every day, as usual. Whether there is a photo at all on Home, or the earth, or neither, is decided with \
-         home.wish for the things `photo` and `earth`.",
+        "Keeps one photo in the person's photo widget. With null the hub chooses another one of the best every day, as \
+         usual. For the picture behind everything on Home, use background.choose.",
+    ),
+    deed(
+        "background.get",
+        "GET",
+        "/background",
+        Looks,
+        "",
+        "The person's background: what is behind the start window on a PC, which opens with the app and has all their \
+         apps, behind Home on other computers and on a tablet on the wall, and what they see when they sign in.",
+    ),
+    deed(
+        "background.choose",
+        "PUT",
+        "/background",
+        Mine,
+        "{ kind: \"photo_of_the_day\" } | { kind: \"photo\", id: id of a photo } | { kind: \"scene\", id: \"earth\" | \
+         \"snowy-church\" | \"northern-lights\" | \"winter-forest\" | \"lofoten\" | \"udaipur\" | \"cherry-blossoms\" | \
+         \"beech-forest\" | \"moon\" | \"mars\" }",
+        "Chooses the person's background on all their devices. Something moves in every scene, such as falling snow. The \
+         photo of the day is one of the best photos that everyone at home can see, and another one every day. Anyone in \
+         the room can see it, so ask before you use a private photo. home.wish with the thing `background` hides it \
+         everywhere but at the sign-in, which is None in Settings > Background.",
     ),
     deed(
         "home.page",
@@ -732,6 +1557,62 @@ pub static DEEDS: &[Deed] = &[
     )
     .open()
     .shortened(weather),
+    deed(
+        "places.list",
+        "GET",
+        "/places",
+        Looks,
+        "",
+        "Places with a name, such as Grandma's, that the map and shared locations know.",
+    )
+    .says_who(),
+    deed(
+        "places.add",
+        "POST",
+        "/places",
+        Shared,
+        "{ audience: \"private\" | \"home\" | names of the others, name: \"School\", address?: string, latitude: number, longitude: number, icon?: one emoji }",
+        "Gives a place a name. places.find knows where an address is. Undo it with places.remove.",
+    )
+    .says_who()
+    .adds(),
+    deed(
+        "places.change",
+        "PUT",
+        "/places/{id}",
+        Shared,
+        "{ id, name: string, icon?: one emoji }",
+        "Give both, as places.list shows them. Undo it with the old values.",
+    ),
+    deed("places.remove", "DELETE", "/places/{id}", Shared, "{ id }", "Undo it with changes.undo."),
+    deed(
+        "places.show",
+        "PUT",
+        "/places/{id}/shown",
+        Mine,
+        "{ id, clock: boolean, weather: boolean }",
+        "Whether the person sees a saved place in the world clock of their calendar (up to 4) and in the Weather app. Give \
+         both, as shown_in of places.list has them. Undo it with the old values.",
+    ),
+    deed(
+        "places.show_town",
+        "POST",
+        "/places/shown",
+        Mine,
+        "{ place: { address: \"Jaipur, Rajasthan, India\", latitude: number, longitude: number, country?: \"IN\" }, \
+         shown_in: { clock?: boolean, weather?: boolean } }",
+        "The same for a place that isn't saved yet. It saves it, only for this person. places.find knows where it is. Undo it \
+         with places.remove if is_new, and otherwise with places.show.",
+    ),
+    deed(
+        "weather.allow",
+        "PUT",
+        "/home/weather",
+        Final,
+        "{ allowed: boolean }",
+        "Whether the hub asks a weather service for the weather at home, which tells it roughly where that is. Only for \
+         administrators.",
+    ),
     deed("places.home", "GET", "/home/location", Looks, "", "Where the home is.").open(),
     deed(
         "places.find",
@@ -763,6 +1644,22 @@ pub static DEEDS: &[Deed] = &[
     deed("photo_sources.look", "POST", "/sources/{id}/look", Mine, "{ id }", "Asks one of them now what is new."),
     // The house. use_devices switches things, and look_at_plugins knows the plugins
     deed(
+        "photo_sources.change",
+        "POST",
+        "/sources/{id}",
+        Mine,
+        "{ id, stay_connected?: boolean, paused?: boolean }",
+        "Whether new photos come over from one of them automatically. Undo it with the old values.",
+    ),
+    deed(
+        "photo_sources.remove",
+        "DELETE",
+        "/sources/{id}",
+        Final,
+        "{ id }",
+        "Disconnects one. The photos that came over stay. Connecting it again takes its key.",
+    ),
+    deed(
         "house.change",
         "PATCH",
         "/house/{id}",
@@ -787,6 +1684,23 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Takes a plugin out, with its devices and everything it wrote. Only for administrators.",
     ),
+    deed(
+        "connectors.list",
+        "GET",
+        "/connectors",
+        Looks,
+        "",
+        "The connectors of the person: servers elsewhere such as GitHub's that you can use, what each can do, what you may \
+         do there and what is wrong with it. Only people add and change them, in Settings › Connections.",
+    ),
+    deed(
+        "connectors.refresh",
+        "POST",
+        "/connectors/{id}/refresh",
+        Mine,
+        "{ id }",
+        "Connects to one again and asks it what it can do.",
+    ),
     // Safety
     deed(
         "backups.list",
@@ -798,6 +1712,14 @@ pub static DEEDS: &[Deed] = &[
     ),
     deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now, without waiting for the next time. Only for administrators.")
         .harmless(),
+    deed(
+        "backups.remove",
+        "DELETE",
+        "/backups/{id}",
+        Final,
+        "{ id }",
+        "Stops making copies there. What is there already stays. Only for administrators.",
+    ),
     deed(
         "restore_points.list",
         "GET",
@@ -816,12 +1738,163 @@ pub static DEEDS: &[Deed] = &[
         "Keeps the state of this moment, before something risky. Only for administrators.",
     ),
     deed(
+        "restore_points.restore",
+        "POST",
+        "/restore-points/{id}/restore",
+        Final,
+        "{ id }",
+        "Puts everything the family shares back to how it was then. The hub keeps the state of now as a restore point \
+         first. Only for administrators. For a single change, take changes.undo.",
+    ),
+    deed(
+        "restore_points.remove",
+        "DELETE",
+        "/restore-points/{id}",
+        Final,
+        "{ id }",
+        "Deletes a restore point. Only for administrators.",
+    ),
+    deed(
+        "restore_points.private",
+        "GET",
+        "/ai/restore-points",
+        Looks,
+        "",
+        "Earlier states of what only this person sees.",
+    ),
+    deed(
+        "restore_points.restore_private",
+        "POST",
+        "/ai/restore-points/{id}/restore",
+        Final,
+        "{ id: id from restore_points.private }",
+        "Puts everything that only this person sees back to how it was then. The hub keeps the state of now first.",
+    ),
+    deed("hub.rename", "PUT", "/hub/name", Shared, "{ name: string }", "What the home is called, here and in connected homes. Only for administrators.")
+        .tells(Tells::Home)
+        .open(),
+    deed("hub.updates", "GET", "/hub/updates", Looks, "", "Which version the hub has, and whether there is a newer one.").open(),
+    deed("hub.look_for_updates", "POST", "/hub/updates/look", Mine, "", "Looks now whether there is a newer version. Only for administrators.")
+        .harmless(),
+    deed(
+        "hub.update",
+        "POST",
+        "/hub/updates/install",
+        Final,
+        "",
+        "Installs the newer version. The hub is gone for a moment, and what you are doing here goes on afterwards. Only \
+         for administrators.",
+    ),
+    deed(
+        "hub.automatic_updates",
+        "PUT",
+        "/hub/updates/automatic",
+        Final,
+        "{ on: boolean }",
+        "Whether the hub installs new versions automatically. Only for administrators.",
+    ),
+    deed(
+        "hub.from_anywhere",
+        "GET",
+        "/hub/away",
+        Looks,
+        "",
+        "Whether apps reach the hub when they are not at home (Remote access), and whether people can sign in with a browser (Browser access).",
+    ),
+    deed(
+        "hub.switch_from_anywhere",
+        "PUT",
+        "/hub/away",
+        Final,
+        "{ on?: boolean /* Remote access */, browsers?: boolean /* Browser access */ }",
+        "Remote access: whether the apps of the family reach the hub from anywhere, or only at home. Browser access: \
+         whether people can also sign in with a browser. Only for administrators.",
+    )
+    .onto("/hub/away"),
+    deed(
+        "hub.web_address",
+        "GET",
+        "/hub/web-address",
+        Looks,
+        "",
+        "The web address of the home, for links to albums, files and meetings, for signing in with a browser and for \
+         connected apps, and whether it works. Administrators set it up in Settings > Your home. Only for administrators.",
+    ),
+    deed(
+        "hub.start_with_computer",
+        "PUT",
+        "/hub/start-by-itself",
+        Final,
+        "{ on: boolean }",
+        "Whether the hub starts with the computer that it runs on. Only for administrators.",
+    ),
+    deed("hub.search_models", "GET", "/search/models", Looks, "", "Which models make search work. Another one is up to administrators, in the app."),
+    deed(
         "devices.list",
         "GET",
         "/devices",
         Looks,
         "",
-        "Where the person is signed in, such as to find a lost phone. Signing one out is up to them, in the settings.",
+        "Where the person is signed in, such as to find a lost phone. ",
+    ),
+    deed(
+        "devices.rename",
+        "PUT",
+        "/devices/{id}/name",
+        Mine,
+        "{ id, name: string }",
+        "Gives one of the person's devices another name, also a computer that you work on. Undo it with the old name.",
+    ),
+    deed(
+        "devices.sign_out",
+        "DELETE",
+        "/devices/{id}",
+        Final,
+        "{ id }",
+        "Signs the person out on one of their devices, such as a phone that is lost.",
+    ),
+    deed(
+        "devices.computers",
+        "GET",
+        "/ai/computers",
+        Looks,
+        "",
+        "Computers that you can work on: whether each is on, who else can use it (open_to), what it is used for now, and who shares it with the person (lent_by).",
+    )
+    .shortened(computers),
+    deed(
+        "devices.share_computer",
+        "PUT",
+        "/ai/computers/{id}/open-to",
+        Final,
+        "{ id: one of the person's own computers, audience: \"home\" | \"private\" | names of the others }",
+        "Who else at home can use a computer with their assistant. Each of them gets a separate space there and can't get to anyone else's files. With \"private\", nobody else can, and what they run there stops.",
+    )
+    .says("Can be used by"),
+    deed(
+        "accounts.list",
+        "GET",
+        "/accounts",
+        Looks,
+        "",
+        "Accounts of other services that the person has connected, such as Google, and what the hub uses each for.",
+    ),
+    deed(
+        "accounts.turn_off",
+        "DELETE",
+        "/accounts/{id}/parts/{part:word}",
+        Final,
+        "{ id, part: \"mail\" | \"calendars\" | \"models\" }",
+        "The hub does not use an account for this any more, and what came from there goes away here. The service keeps it.",
+    ),
+    deed(
+        "accounts.remove",
+        "DELETE",
+        "/accounts/{id}",
+        Final,
+        "{ id }",
+        "Disconnects an account. What came from there goes away here, and the service keeps it. Connecting it again takes \
+         a new sign-in by the person.",
     ),
     deed(
         "apps.list",
@@ -830,6 +1903,22 @@ pub static DEEDS: &[Deed] = &[
         Looks,
         "",
         "Apps that other people made and that the person connected to the hub.",
+    ),
+    deed(
+        "apps.change",
+        "PUT",
+        "/apps/{id}",
+        Final,
+        "{ id, areas: { [area from apps.list]: \"read\" | \"write\" }, private: boolean /* also what only this person sees */ }",
+        "What an app can do in the hub. What is left out is closed to it.",
+    ),
+    deed(
+        "apps.disconnect",
+        "DELETE",
+        "/apps/{id}",
+        Final,
+        "{ id }",
+        "Disconnects an app, so that it cannot use the hub any more.",
     ),
     deed(
         "homes.list",
@@ -873,12 +1962,20 @@ pub static DEEDS: &[Deed] = &[
     )
     .so_far("/shares/{area:word}/{item}"),
     deed(
+        "share.who_can_see",
+        "POST",
+        "/access",
+        Looks,
+        "{ source: \"files\" | \"mail\" | \"posts\" | \"wiki\" | \"memos\" | \"conversations\" | \"home\" /* \"home\" for events, contacts, lists and everything else in entities */, id: string }",
+        "Who can see one thing at home and in other homes, whether the assistant and connected apps can read it, where it is kept and who added it. For whoever asks who can see something, instead of a guess.",
+    ),
+    deed(
         "homes.shared_with",
         "GET",
         "/shares/{area:word}/{item}",
         Looks,
         "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\", item: string /* the id of a calendar, an album, a folder or file, or a screen */ }",
-        "Which homes see something, and what they can be allowed to do with it (`ways`).",
+        "Which homes see something, what they can be allowed to do with it (`ways`), and whether anyone can open it with a link.",
     ),
     deed(
         "homes.share",
@@ -889,6 +1986,22 @@ pub static DEEDS: &[Deed] = &[
         "Lets another home see something, with everything that is added later, or changes what it may do. \"busy\" is for calendars and says only when there is something. \"edit\" lets everyone there change it too. Where photos were taken is never shared. A screen is shared with what it shows, but without events, photos, files and devices on it. homes.list knows the homes.",
     ),
     deed(
+        "share.create_link",
+        "PUT",
+        "/shares/{area:word}/{item}/link",
+        Final,
+        "{ area: \"photos\" | \"files\", item: string /* the id of an album, a folder or a file */, until: string | null /* such as 2026-08-01T00:00:00Z */ }",
+        "Makes a link that opens an album, a folder or a file in any browser, for people without an account. Everyone who gets the link can view and download all of it, also what is added later, but not where photos were taken. Says what the link is. If there is one already, it is that one, and only until when it works can be different. Give it to whoever asked for it as it is. homes.shared_with says whether there is a link.",
+    ),
+    deed(
+        "share.turn_off_link",
+        "DELETE",
+        "/shares/{area:word}/{item}/link",
+        Shared,
+        "{ area: \"photos\" | \"files\", item: string }",
+        "The link to something doesn't work any more. A new one is another link.",
+    ),
+    deed(
         "homes.stop_sharing",
         "DELETE",
         "/homes/{home}/shares/{share}",
@@ -896,6 +2009,16 @@ pub static DEEDS: &[Deed] = &[
         "{ home: string, share: string }",
         "Stops sharing something with another home.",
     ),
+    deed("homes.take_back", "DELETE", "/homes/invitations/{id}", Mine, "{ id }", "An invitation for another home that nobody has used yet does not work any more. Only for administrators."),
+    deed(
+        "homes.hide_received",
+        "DELETE",
+        "/homes/received/{id}",
+        Shared,
+        "{ id: id of something that another home shares }",
+        "Takes it off the pages here. The other home does not hear of it. Undo it with homes.show_received.",
+    ),
+    deed("homes.show_received", "PUT", "/homes/received/{id}", Shared, "{ id }", "Undo it with homes.hide_received."),
     deed(
         "homes.end",
         "DELETE",
@@ -911,6 +2034,16 @@ pub fn find(name: &str) -> Option<&'static Deed> {
 }
 
 impl Deed {
+    /// The tool that it belongs to.
+    pub fn part(&self) -> &'static Part {
+        PARTS.iter().find(|part| part.has(self)).expect("a test makes sure that every deed has a part")
+    }
+
+    /// Whether it changes nothing. It can still ask a service on the internet for something.
+    pub fn only_gets(&self) -> bool {
+        self.effect == Effect::Looks || self.method == "GET"
+    }
+
     /// The request that does it. An error says what is missing, for the AI.
     pub fn request(&self, mut input: Map<String, Value>, time_zone: &str) -> Result<HubRequest, String> {
         let (path, asked) = self.path.split_once('?').unwrap_or((self.path, ""));
@@ -929,7 +2062,9 @@ impl Deed {
                 Some(name) => {
                     let given = input.remove(name).and_then(|given| given.as_str()?.trim().parse::<Uuid>().ok());
                     whole.push_str(
-                        &given.ok_or_else(|| format!("{} needs {name}, which is an id", self.name))?.to_string(),
+                        &given
+                            .ok_or_else(|| format!("{} needs {name}, which is an id and not a name", self.name))?
+                            .to_string(),
                     );
                 }
                 None => whole.push_str(part),
@@ -937,6 +2072,10 @@ impl Deed {
         }
         let mut query = Vec::new();
         for name in asked.split('&').filter(|name| !name.is_empty()) {
+            if name.contains('=') {
+                query.push(name.to_owned());
+                continue;
+            }
             let given = if name == "time_zone" { Some(json!(time_zone)) } else { input.remove(name) };
             let given = given.and_then(|given| match given {
                 Value::Null => None,
@@ -948,7 +2087,7 @@ impl Deed {
         if !query.is_empty() {
             whole += &format!("?{}", query.join("&"));
         }
-        let body = match input.remove("body") {
+        let body = match self.takes(BODY).then(|| input.remove(BODY)).flatten() {
             Some(body) => Some(body),
             None if self.method == "GET" || self.input.is_empty() => None,
             None => Some(Value::Object(input)),
@@ -971,6 +2110,26 @@ fn mailboxes(mut all: Value) -> Value {
             mailbox["folders"].as_array().into_iter().flatten().map(|folder| folder["name"].clone()).collect();
         mailbox["folders"] = Value::Array(folders);
         mailbox["service"] = mailbox["service"]["name"].clone();
+    }
+    all
+}
+
+/// Without the words by which the app recognizes what belongs on a list.
+fn lists(mut all: Value) -> Value {
+    for list in all.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        list.retain(|name, _| !["words", "tasks", "page"].contains(&name.as_str()));
+    }
+    all
+}
+
+/// What each has installed is in the instructions for working there.
+fn computers(mut all: Value) -> Value {
+    for computer in all.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        let shared = computer["about"]["is_shared"].take();
+        computer.retain(|name, _| {
+            ["id", "name", "is_on", "last_seen_at", "lent_by", "open_to", "used_now"].contains(&name.as_str())
+        });
+        computer.insert("other_devices_may_use_it".into(), shared);
     }
     all
 }
@@ -1013,19 +2172,33 @@ fn weather(mut forecast: Value) -> Value {
 
 /// Without what only an app needs to draw the photos.
 fn posts(mut page: Value) -> Value {
-    for post in page["posts"].as_array_mut().into_iter().flatten() {
-        for photo in post["photos"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
-            photo.retain(|name, _| ["id", "taken_at", "video"].contains(&name.as_str()));
-        }
-    }
+    page["posts"].as_array_mut().into_iter().flatten().for_each(post);
     page
 }
 
+/// Just the notes.
+fn wall(mut answer: Value) -> Value {
+    let mut notes = if answer.is_array() { answer } else { answer["notes"].take() };
+    for note in notes.as_array_mut().into_iter().flatten() {
+        post(note);
+        note["note"].as_object_mut().and_then(|note| note.remove("color"));
+    }
+    notes
+}
+
+fn post(post: &mut Value) {
+    for photo in post["photos"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        photo.retain(|name, _| ["id", "taken_at", "video"].contains(&name.as_str()));
+    }
+}
+
 /// Set once the hub has started, and empty again when it stops.
-pub type Held = std::sync::RwLock<Option<Arc<dyn Hands>>>;
+pub type Held = parking_lot::RwLock<Option<Arc<dyn Hands>>>;
 
 #[cfg(test)]
 mod tests {
+    use std::{collections::BTreeSet, fs, path::Path};
+
     use super::*;
 
     fn given(value: Value) -> Map<String, Value> {
@@ -1043,6 +2216,154 @@ mod tests {
             let length = part.list().len();
             assert!((1..6_000).contains(&length), "{} has {length}", part.tool);
         }
+    }
+
+    /// All that the hub answers, such as `PUT /people/{}/name`, straight from the sources.
+    fn answered() -> BTreeSet<String> {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut answered = BTreeSet::new();
+        let is_real = |part: &fs::DirEntry| {
+            let name = part.file_name().to_string_lossy().into_owned();
+            name != "hub-test-home" && !name.starts_with("hub-pretend-")
+        };
+        for part in fs::read_dir(crates).unwrap().flatten().filter(is_real) {
+            let mut folders = vec![part.path().join("src")];
+            while let Some(folder) = folders.pop() {
+                for path in fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
+                    if path.is_dir() {
+                        folders.push(path);
+                        continue;
+                    }
+                    let source = fs::read_to_string(&path).unwrap_or_default();
+                    // What a test answers by itself, such as in place of a website, is none of it.
+                    let source = source
+                        .split(
+                            "#[cfg(test)]
+mod ",
+                        )
+                        .next()
+                        .unwrap_or_default();
+                    // Everything about the AI is under one path, which the file itself says.
+                    let within = if source.contains(".nest(\"/ai\", ") { "/ai" } else { "" };
+                    for call in source.split(".route(").skip(1) {
+                        answered
+                            .extend(routes(call).into_iter().map(|(method, path)| format!("{method} {within}{path}")));
+                    }
+                }
+            }
+        }
+        answered
+    }
+
+    /// Those of one call, from behind its first parenthesis: `"/people/{id}/name", put(rename).get(name))`.
+    fn routes(call: &str) -> Vec<(String, String)> {
+        let start = call.trim_start();
+        let start = start.strip_prefix("&format!(").unwrap_or(start);
+        let Some((path, rest)) = start.strip_prefix('"').and_then(|start| start.split_once('"')) else { return vec![] };
+        // The pages for the guests of a meeting and for links are no part of what people do in the app.
+        if path.starts_with("{PATH}") || path.starts_with("{PAGE}") {
+            return vec![];
+        }
+        let mut open = 1;
+        let mut is_open = |c: char| {
+            open += i32::from(c == '(') - i32::from(c == ')');
+            open > 0
+        };
+        let rest: String = rest.strip_prefix(')').unwrap_or(rest).chars().take_while(|c| is_open(*c)).collect();
+        // What people say about something is answered in the same way for each of these.
+        let paths = match path.strip_prefix("{things}") {
+            Some(path) => ["/posts", "/files"].map(|things| format!("{things}{path}")).into(),
+            None => vec![path.to_owned()],
+        };
+        let has = |method: &&str| {
+            rest.match_indices(&format!("{method}("))
+                .any(|(at, _)| !rest[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+        };
+        let methods = ["get", "post", "put", "patch", "delete", "any"].into_iter().filter(has);
+        methods.flat_map(|method| paths.iter().map(|path| (method.to_uppercase(), plain(path)))).collect()
+    }
+
+    /// Without the names of what goes into a path, and without what is asked.
+    fn plain(path: &str) -> String {
+        let path = path.split('?').next().unwrap_or_default().replace("{{", "{").replace("}}", "}");
+        let parts = path.split('/').map(|part| if part.starts_with('{') { "{}" } else { part });
+        parts.collect::<Vec<_>>().join("/")
+    }
+
+    #[test]
+    fn it_can_do_everything_that_people_can() {
+        let mut known: BTreeSet<String> =
+            DEEDS.iter().map(|deed| format!("{} {}", deed.method, plain(deed.path))).collect();
+        for line in include_str!("deeds/left_out.txt").lines() {
+            if let Some(tool) = line.strip_prefix("# With the tool ") {
+                assert!(crate::tools::own(tool).is_some(), "there is no tool {tool} any more");
+            }
+            let Some((methods, path)) = line.split_once(" /") else { continue };
+            for method in methods.split(',') {
+                let route = format!("{method} {}", plain(&format!("/{path}")));
+                assert!(known.insert(route.clone()), "{route} is a deed already, or in the list twice");
+            }
+        }
+        let answered = answered();
+        let gone: Vec<_> = known.difference(&answered).collect();
+        assert!(gone.is_empty(), "the hub does not answer these any more: {gone:#?}");
+        let missing: Vec<_> = answered.difference(&known).collect();
+        assert!(
+            missing.is_empty(),
+            "How does the AI do this? Add a deed for it, or say in deeds/left_out.txt which tool does it or why nothing \
+             does: {missing:#?}"
+        );
+    }
+
+    #[test]
+    fn the_colors_of_the_app_are_known() {
+        let add = find("calendars.add").unwrap();
+        for color in hub_protocol::colors::COLORS {
+            assert!(add.input.contains(color), "{color} is missing");
+        }
+    }
+
+    #[test]
+    fn only_what_is_written_down_counts() {
+        let names = |name| given_names(find(name).unwrap().input).collect::<Vec<_>>();
+        assert_eq!(names("to_dos.add"), ["list", "name", "due", "notes", "who", "source"]);
+        assert_eq!(names("calendars.add"), ["audience", "name", "description", "color", "icon", "content"]);
+        assert_eq!(names("calendars.change"), ["id", "version"]);
+        assert_eq!(names("people.birthday"), ["id", "body"]);
+        let check = |name, input| find(name).unwrap().check(&given(input));
+        assert!(check("calendars.add", json!({ "audience": "private", "name": "Trips" })).is_ok());
+        assert!(check("people.birthday", json!({ "id": Uuid::nil(), "body": null })).is_ok());
+        // It would be kept in the list, for whoever sees that.
+        assert!(check("to_dos.add", json!({ "list": Uuid::nil(), "audience": "private" })).is_err());
+        assert!(check("calendars.add", json!({ "audience": "private", "body": { "audience": "home" } })).is_err());
+        let adds = |input| find("to_dos.add").unwrap().only_adds(&given(input));
+        assert!(adds(json!({ "list": Uuid::nil(), "name": "Pay" })));
+        assert!(!adds(json!({ "list": Uuid::nil(), "name": "Pay", "instead_of": Uuid::nil() })));
+        // Whoever sees something can only be known if it is among what to give.
+        for deed in DEEDS {
+            let names: Vec<_> = given_names(deed.input).collect();
+            let of_the_path =
+                deed.path.split(['/', '?', '&']).filter_map(|part| part.strip_prefix('{')?.strip_suffix('}'));
+            for name in of_the_path.map(|name| name.trim_end_matches(":word")) {
+                assert!(names.contains(&name), "{} does not say that it takes {name}: {names:?}", deed.name);
+            }
+        }
+    }
+
+    #[test]
+    fn nobody_in_a_browser_lets_somebody_in() {
+        let (lasting, others): (Vec<_>, Vec<_>) = DEEDS
+            .iter()
+            .filter(|deed| hub_web::is_lasting(deed.method, &format!("/v1{}", deed.path)))
+            .partition(|deed| deed.is_lasting());
+        let names = |deeds: Vec<&Deed>| deeds.iter().map(|deed| deed.name).collect::<Vec<_>>();
+        let lasting = names(lasting);
+        for name in ["people.invite", "homes.connect", "share.create_link", "apps.change", "hub.switch_from_anywhere"] {
+            assert!(lasting.contains(&name), "{name}");
+        }
+        // They let nobody in. The hub keeps notices about sign-ins from the assistant.
+        let harmless = ["notices.want", "plugins.pause", "connectors.refresh", "homes.show_received"];
+        assert_eq!(names(others), harmless);
     }
 
     #[test]

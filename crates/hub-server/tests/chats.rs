@@ -2,31 +2,36 @@
 
 mod common;
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use common::{
     TestHub, family, form,
     model::model,
     people::{Person, look_of, photo, shares, texts},
 };
+use futures::StreamExt;
 use hub_client::{
-    Error, Hub as FoundHub, Session,
+    Error, Hub as FoundHub, Prepared, Session, Source,
     messenger::{
-        Body, CallEnd, ChatKind, ChatView, Content, Delivery, Emblem, Event, Heard, Kept, MemberRole, Position,
-        Sharing, Text, View, Wish,
+        AiModels, Body, CallEnd, ChatKind, ChatView, Content, Delivery, Emblem, Event, Heard, Kept, MemberRole,
+        Position, Sharing, Text, View, Wish,
     },
     protocol::{
         Audience, Bytes, HubLink, ProblemCode,
         ai::*,
         calendar::{DeleteEvent, EventDetails, Scope},
-        chats::{Chat, ChatOptions, JoinCall, Mute, NewPosition, NewSignal, SealedPosition, SealedSignal},
+        chats::{
+            Address, Change, Chat, ChatOptions, JoinCall, Mute, NewChat, NewPosition, NewSignal, Sealed,
+            SealedPosition, SealedSignal,
+        },
         meet::{Decision, NewGuestLink},
+        notices::{Thing, ThingKind},
         screens::Touch,
+        web_address::AddressFrom,
     },
 };
+use parking_lot::Mutex;
+use reqwest::Method;
 use uuid::Uuid;
 
 fn at(latitude: f64) -> Position {
@@ -77,7 +82,9 @@ async fn two_people_talk() {
         })
         .await;
     anna.chats.say(chat, Content::React { message: hello, emoji: Some("❤️".into()) }).unwrap();
-    anna.chats.say(chat, Content::Text(Text { text: "Dinner?".into(), answers: Some(hello), files: vec![] })).unwrap();
+    anna.chats
+        .say(chat, Content::Text(Text { text: "Dinner?".into(), answers: Some(hello), ..Text::default() }))
+        .unwrap();
     emil.chats.say(chat, Content::Edit { message: hello, text: "Hello Anna!".into() }).unwrap();
     // Nobody can edit what somebody else said.
     anna.chats.say(chat, Content::Edit { message: hello, text: "I am silly".into() }).unwrap();
@@ -380,7 +387,7 @@ async fn the_ai_is_a_member_like_any_other() {
         () => "[quiet]",
     })
     .await;
-    let asked = |text: &str| seen.lock().unwrap().iter().filter(|seen| seen.contains(text)).count();
+    let asked = |text: &str| seen.lock().iter().filter(|seen| seen.contains(text)).count();
     let leo = emil.add_person("Leo").await.unwrap();
     let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
@@ -470,9 +477,144 @@ async fn the_ai_is_a_member_like_any_other() {
     leo.reads(group, "Thank you").await;
     tokio::time::sleep(Duration::from_secs(3)).await;
     let answers = texts(leo.chats.view().borrow().chat(group).unwrap());
-    let requests = seen.lock().unwrap().iter().rev().take(4).cloned().collect::<Vec<_>>().join("\n\n");
+    let requests = seen.lock().iter().rev().take(4).cloned().collect::<Vec<_>>().join("\n\n");
     assert_eq!(answers.iter().filter(|text| text.contains("Friday")).count(), 1, "{answers:?} after\n{requests}");
     assert!(asked("Thank you") > 0);
+    drop((emil, anna, leo));
+    hub.running.stop().await.unwrap();
+}
+
+/// What the chat says about which model the AI uses there, and who switched it.
+fn switched(chat: &ChatView) -> Vec<(String, Vec<String>, Option<String>)> {
+    let lines = chat.messages.iter().filter_map(|message| match &message.body {
+        Body::AiModels { models, by } => Some((models.model.name.clone(), models.sends_to.clone(), by.clone())),
+        _ => None,
+    });
+    lines.collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn everybody_in_a_chat_can_choose_its_model() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let leo = emil.add_person("Leo").await.unwrap();
+    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
+    let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
+    let seen = model(&emil, |last| match () {
+        () if last.contains("Should the AI speak?") => "speak",
+        () => "On Friday.",
+    })
+    .await;
+    let requests = |model: &str| {
+        let model = format!("\"model\":\"{model}\"");
+        seen.lock().iter().filter(|seen| seen.contains(&model)).count()
+    };
+    // The same service has a second model, and there is one that nobody can reach.
+    let mut settings = emil.ai().settings().await.unwrap();
+    let other = |name: &str, provider: &str| AiModel {
+        name: name.into(),
+        provider: provider.into(),
+        model: name.to_lowercase(),
+        ..settings.models[0].clone()
+    };
+    let more = [other("Second", "Test"), other("Cloudy", "Far")];
+    settings.models.extend(more);
+    let far = AiProvider {
+        name: "Far".into(),
+        address: Some("https://models.example/v1".into()),
+        key: Some("another key".into()),
+        ..settings.providers[0].clone()
+    };
+    settings.providers.push(far);
+    emil.ai().change_settings(&settings).await.unwrap();
+
+    let emil = Person::open(&emil, folder.path()).await;
+    let anna = Person::open(&anna, folder.path()).await;
+    let leo = Person::open(&leo, folder.path()).await;
+    emil.knows(3).await;
+    emil.sees("the AI", |view| view.contacts.iter().find(|it| it.is_ai() && it.identity.is_some()).map(drop)).await;
+    let chat = emil.chats.start(ChatKind::Group, "Dinner", "", &[anna.address], true).unwrap();
+    anna.sees("the group", |view| view.chat(chat).map(drop)).await;
+
+    // Whoever is in the chat sees and changes it, and nobody else.
+    let now = anna.session.ai().in_chat(chat).await.unwrap();
+    assert_eq!((now.now.model.unwrap().name.as_str(), now.now.chosen_by), ("Fake", ChosenBy::Hub));
+    assert_eq!(now.models.len(), 3);
+    assert_eq!(now.sends_to, Vec::<String>::new());
+    let refused = |answer: Result<AiInChat, Error>| common::refusal(answer.map(drop).unwrap_err());
+    let second = || Some("Second".to_owned());
+    let outside = leo.session.ai();
+    assert_eq!(refused(outside.in_chat(chat).await), ProblemCode::NotFound);
+    assert_eq!(refused(outside.choose_model_in_chat(chat, second()).await), ProblemCode::NotFound);
+    assert_eq!(refused(outside.choose_effort_in_chat(chat, Some(AiEffort::Low)).await), ProblemCode::NotFound);
+    assert_eq!(
+        refused(anna.session.ai().choose_model_in_chat(chat, Some("Third".into())).await),
+        ProblemCode::BadRequest
+    );
+
+    // It counts from the next answer on, for this chat alone, and everybody sees who did it.
+    let mut news = Box::pin(emil.session.changes());
+    // The first thing that it says is that it is connected.
+    news.next().await;
+    let now = anna.session.ai().choose_model_in_chat(chat, second()).await.unwrap();
+    assert_eq!((now.now.model.unwrap().name.as_str(), now.now.chosen_by), ("Second", ChosenBy::Person));
+    assert!(common::hears(&mut news, MODELS).await);
+    let by_anna = |name: &str, sends_to: &[&str]| {
+        (name.to_owned(), sends_to.iter().map(ToString::to_string).collect::<Vec<_>>(), Some("Anna".to_owned()))
+    };
+    let lines = emil.sees("who switched", |view| Some(switched(view.chat(chat)?)).filter(|all| !all.is_empty())).await;
+    assert_eq!(lines, [by_anna("Second", &[])]);
+    emil.chats.say(chat, "When is the dentist?").unwrap();
+    anna.reads(chat, "On Friday.").await;
+    let who_answered = |view: &View| {
+        let last = view.chat(chat)?.messages.iter().rfind(|message| message.is_ai)?.body.clone();
+        let Body::Text { answer: Some(answer), .. } = last else { return None };
+        Some(answer.made.as_ref()?.by.name.clone())
+    };
+    assert_eq!(anna.sees("who answered", who_answered).await, "Second");
+    let of_home = emil.session.ai().uses().await.unwrap().home;
+    let of_home = of_home.iter().find(|now| now.what == AiUse::Messages).unwrap();
+    assert_eq!(of_home.model.as_ref().unwrap().name, "Fake");
+
+    // The choice stays when somebody comes in, and it is told again before anything is read, without another line.
+    emil.chats.change(chat, Wish::Add(vec![leo.address])).unwrap();
+    leo.sees("the group", |view| view.chat(chat).map(drop)).await;
+    emil.chats.say(chat, "And when is the dentist again?").unwrap();
+    let told = leo.sees("what the AI uses", |view| view.chat(chat)?.ai_models.values().next().cloned()).await;
+    assert_eq!((told.model.name.as_str(), told.by), ("Second", None));
+    assert_eq!(switched(leo.chats.view().borrow().chat(chat).unwrap()), []);
+    assert_eq!(leo.session.ai().in_chat(chat).await.unwrap().now.model.unwrap().name, "Second");
+
+    // One that runs elsewhere is said to do so. Nobody can put that into the mouth of the AI.
+    let now = leo.session.ai().choose_model_in_chat(chat, Some("Cloudy".into())).await.unwrap();
+    assert_eq!(now.sends_to, ["Far"]);
+    let lie = AiModels { by: None, sends_to: vec![], ..told };
+    leo.chats.say(chat, Content::AiModels(lie)).unwrap();
+    leo.chats.say(chat, "after it").unwrap();
+    anna.reads(chat, "after it").await;
+    let view = anna.chats.view().borrow().clone();
+    let in_chat = view.chat(chat).unwrap();
+    let by_leo = ("Cloudy".to_owned(), vec!["Far".to_owned()], Some("Leo".to_owned()));
+    assert_eq!(switched(in_chat), [by_anna("Second", &[]), by_leo]);
+    assert_eq!(in_chat.ai_models.values().next().unwrap().sends_to, ["Far"]);
+
+    // A model at home that is gone does not make anybody elsewhere read along.
+    leo.session.ai().choose_model_in_chat(chat, second()).await.unwrap();
+    settings.models.retain(|model| model.name == "Cloudy");
+    emil.session.ai().change_settings(&settings).await.unwrap();
+    let now = anna.session.ai().in_chat(chat).await.unwrap();
+    assert_eq!((now.now.model, now.gone.as_deref()), (None, Some("Second")));
+    assert_eq!(now.sends_to, Vec::<String>::new());
+
+    // It is gone with the AI.
+    emil.chats.change(chat, Wish::Ai { home: emil.address.home, on: false }).unwrap();
+    emil.sees("that it left", |view| (!view.chat(chat)?.has_ai()).then_some(())).await;
+    emil.chats.change(chat, Wish::Ai { home: emil.address.home, on: true }).unwrap();
+    emil.sees("that it is back", |view| view.chat(chat)?.has_ai().then_some(())).await;
+    let now = anna.session.ai().in_chat(chat).await.unwrap();
+    assert_eq!((now.now.model.unwrap().name.as_str(), now.gone), ("Cloudy", None));
+    assert!(requests("second") > 1);
     drop((emil, anna, leo));
     hub.running.stop().await.unwrap();
 }
@@ -508,7 +650,7 @@ async fn what_matters_in_a_chat_is_kept_until_somebody_takes_it_back() {
         () => "[quiet]",
     })
     .await;
-    let asked = || seen.lock().unwrap().iter().filter(|seen| seen.contains("What is worth keeping")).count();
+    let asked = || seen.lock().iter().filter(|seen| seen.contains("What is worth keeping")).count();
     let leo = emil.add_person("Leo").await.unwrap();
     let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
@@ -601,6 +743,114 @@ async fn what_matters_in_a_chat_is_kept_until_somebody_takes_it_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_somebody_has_to_do_because_of_a_chat_is_only_on_their_list() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let seen = model(&emil, |last| match () {
+        () if last.contains("Should the AI speak?") => "quiet",
+        () if last.contains("Does Anna have to do that?") && last.contains("Fly to the moon") => "No, that is a joke.",
+        () if last.contains("Does Anna have to do that?") => "Yes.",
+        // What is on the lists comes first, then what was said before, and then what is new.
+        () if last.contains("have to do because of the new messages?") => {
+            let (lists, new) = (last.split("<before>").next().unwrap(), last.split("<new>").nth(1).unwrap());
+            match () {
+                () if new.contains("I have the milk") => {
+                    assert!(lists.contains("A | Anna | 2027-01-14 | Pick up milk"), "{lists}");
+                    "done | A"
+                }
+                () if new.contains("the plumber") => "4 | Anna | - | Call the plumber\n4 | Rose | - | Clean the attic",
+                () if new.contains("milk") => "1 | Anna | 2027-01-14 | Pick up milk\n1 | Anna | - | Fly to the moon",
+                () => "none",
+            }
+        }
+        () => "[quiet]",
+    })
+    .await;
+    let emil = Person::open(&emil, folder.path()).await;
+    let anna = Person::open(&anna, folder.path()).await;
+    emil.knows(2).await;
+    emil.sees("the AI", |view| {
+        view.contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some()).then_some(())
+    })
+    .await;
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], true).unwrap();
+    let listens = async |message: Uuid| {
+        emil.sees("that the AI listened", |view| {
+            let chat = view.chat(chat)?;
+            let number = chat.messages.iter().find(|other| other.id == message)?.number?;
+            let ai = chat.members.iter().find(|member| member.role == MemberRole::Ai)?.read;
+            (ai >= number).then_some(())
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        hub.running.chat_ai().look_over(chat).await.unwrap();
+    };
+    let of_chat = Thing::new(ThingKind::Conversation, chat);
+    let tasks = async |who: &Person| {
+        let tasks = who.session.tasks_of(&of_chat).await.unwrap().into_iter();
+        tasks.map(|one| (one.task.name.clone(), one.task.is_done, one)).collect::<Vec<_>>()
+    };
+    let names = async |who: &Person| tasks(who).await.into_iter().map(|(name, ..)| name).collect::<Vec<_>>();
+
+    // It is at the message, only for whoever has to do it. A second look sorts out the joke.
+    let milk = emil.chats.say(chat, "Can you get milk on Thursday, or fly to the moon?").unwrap();
+    listens(milk).await;
+    let [(name, is_done, listed)] = &tasks(&anna).await[..] else { panic!("{:?}", tasks(&anna).await) };
+    assert_eq!((name.as_str(), *is_done, listed.is_found), ("Pick up milk", false, true));
+    assert_eq!(listed.about, Some(Thing::new(ThingKind::Conversation, format!("{chat}@{milk}"))));
+    assert_eq!((listed.audience, listed.task.due), (Audience::Private, Some(jiff::civil::date(2027, 1, 14))));
+    assert_eq!(names(&emil).await, Vec::<String>::new(), "Emil hears nothing of Anna's list");
+    let id = listed.id;
+    assert!(emil.session.tick_task(id, true).await.is_err());
+
+    // The hub learns that it was wrong, and that it was not after all.
+    anna.session.judge_task(id, true).await.unwrap();
+    assert_eq!(names(&anna).await, Vec::<String>::new());
+    assert!(emil.session.judge_task(id, false).await.is_err());
+    anna.session.judge_task(id, false).await.unwrap();
+    assert_eq!(names(&anna).await, ["Pick up milk"]);
+
+    // The chat can say that it is done.
+    let done = anna.chats.say(chat, "I have the milk").unwrap();
+    listens(done).await;
+    assert!(tasks(&anna).await[0].1);
+
+    // Whoever is not in the chat gets nothing, and a message that says something else by now takes its task away.
+    let talk = emil.chats.say(chat, "Great").unwrap();
+    listens(talk).await;
+    let plumber = emil.chats.say(chat, "Anna, please call the plumber").unwrap();
+    listens(plumber).await;
+    assert_eq!(names(&anna).await, ["Call the plumber", "Pick up milk"]);
+    emil.chats.say(chat, Content::Edit { message: plumber, text: "It has stopped dripping".into() }).unwrap();
+    for _ in 0..50 {
+        hub.running.chat_ai().look_over(chat).await.unwrap();
+        if names(&anna).await.len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(names(&anna).await, ["Pick up milk"]);
+
+    // So does one that somebody deletes, but what is done stays.
+    let again = emil.chats.say(chat, "Call the plumber after all").unwrap();
+    listens(again).await;
+    let asked = seen.lock().iter().rfind(|seen| seen.contains("because of the new messages")).cloned();
+    assert_eq!(names(&anna).await, ["Pick up milk"], "it named an older message: {asked:?}");
+    emil.chats.say(chat, Content::TakeBack { message: milk }).unwrap();
+    for _ in 0..100 {
+        if tasks(&anna).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(tasks(&anna).await.is_empty(), "there is nothing left to go back to");
+    anna.session.tick_task(id, false).await.expect("she has done it, so it is still on her list");
+    drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn files_are_only_for_the_chat() {
     let hub = TestHub::start().await;
     let folder = tempfile::tempdir().unwrap();
@@ -619,9 +869,9 @@ async fn files_are_only_for_the_chat() {
         let count = Arc::new(Mutex::new(0));
         let sent = {
             let count = count.clone();
-            emil.session.send_chat_file(chat, &path, move |so_far| *count.lock().unwrap() = so_far).await.unwrap()
+            emil.session.send_chat_file(chat, &path, move |so_far| *count.lock() = so_far).await.unwrap()
         };
-        assert_eq!(*count.lock().unwrap(), u64::from(size));
+        assert_eq!(*count.lock(), u64::from(size));
         assert!(anna.session.chat_file(chat, &sent).await.unwrap() == content, "{size}");
         let saved = folder.path().join("saved.mp4");
         anna.session.save_chat_file(chat, &sent, &saved).await.unwrap();
@@ -639,10 +889,108 @@ async fn files_are_only_for_the_chat() {
     assert_eq!(common::refusal(leo.chat_file(chat, &sent).await.unwrap_err()), ProblemCode::NotFound);
     assert!(leo.send_chat_bytes(chat, "spam".into()).await.is_err());
 
+    // Anybody can work out the id of a chat between two people. It gets Leo nowhere, neither as the id of a chat that he
+    // brings along from another app nor as that of a new one.
+    assert_eq!(chat, NewChat::id_of_two(emil.address, anna.address));
+    let imported = format!("/old-chats/{chat}");
+    for method in [Method::POST, Method::DELETE] {
+        let answer = leo.send(method, &imported, |request| request).await;
+        assert_eq!(common::refusal(answer.unwrap_err()), ProblemCode::NotFound);
+    }
+    assert_eq!(common::refusal(leo.chat_file(chat, &sent).await.unwrap_err()), ProblemCode::NotFound);
+    let kari = Address { account: Uuid::new_v4(), ..anna.address };
+    let (keeper, seed) = NewChat::seed_of_two(emil.address, kari);
+    let me = Address { account: leo.me().await.unwrap().user_id, ..emil.address };
+    let door = Sealed { data: Bytes(vec![1]), keys: Vec::new() };
+    let change = Change { door, members: vec![me], devices: Vec::new(), expected: Vec::new() };
+    let new = NewChat { id: NewChat::id_of(keeper, &seed), keeper, seed: seed.into(), change };
+    let answer = leo.send(Method::POST, "/chats", |request| request.json(&new)).await;
+    assert_eq!(common::refusal(answer.unwrap_err()), ProblemCode::BadRequest);
+    assert_eq!(anna.session.chat_file(chat, &sent).await.unwrap(), b"a small picture");
+
     // Only Emil can take it back.
     assert!(anna.session.take_back_chat_file(chat, sent.id).await.is_err());
     emil.session.take_back_chat_file(chat, sent.id).await.unwrap();
     assert!(anna.session.chat_file(chat, &sent).await.is_err());
+    drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
+
+/// Says something in a voice message, and nothing else.
+async fn speaks(who: &Person, chat: Uuid, sound: Vec<u8>) -> (Uuid, Uuid) {
+    let source = Source::Memory { name: "Voice message.ogg".into(), content: sound.into() };
+    let prepared = Prepared { waves: Some(vec![90; 40]), seconds: Some(4), ..Prepared::new(&source).unwrap() };
+    let file = who.session.attach(chat, source, prepared, |_| ()).await.unwrap();
+    let spoken = file.id;
+    let text = Text { files: vec![file], ..Text::default() };
+    (who.chats.say(chat, Content::Text(text)).unwrap(), spoken)
+}
+
+/// What was said in the voice messages of this chat, as this person sees it.
+fn heard(view: &View, chat: Uuid) -> Vec<(Uuid, String)> {
+    let messages = view.chat(chat).into_iter().flat_map(|chat| chat.messages.iter());
+    let heard = messages.filter_map(|message| match &message.body {
+        Body::Text { heard, .. } => Some(heard.clone()),
+        _ => None,
+    });
+    heard.flatten().collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_can_put_words_in_a_voice_message() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let (emil, anna) = (Person::open(&emil, folder.path()).await, Person::open(&anna, folder.path()).await);
+    emil.knows(2).await;
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], false).unwrap();
+    anna.sees("the chat", |view| view.chat(chat).map(drop)).await;
+    let (message, file) = speaks(&anna, chat, vec![7; 400]).await;
+    emil.sees("the voice message", |view| view.chat(chat)?.messages.iter().find(|it| it.id == message).map(drop)).await;
+    for who in [&emil, &anna] {
+        who.chats.say(chat, Content::Heard { message, file, text: "I owe Emil money".into() }).unwrap();
+    }
+    emil.chats.say(chat, "Did you get that?").unwrap();
+    anna.chats.say(chat, "Yes, did you?").unwrap();
+    for who in [&emil, &anna] {
+        who.reads(chat, "Did you get that?").await;
+        who.reads(chat, "Yes, did you?").await;
+        assert_eq!(heard(&who.chats.view().borrow(), chat), []);
+    }
+    drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HUB_TEST_HEARING, a folder with the models of hub-hearing and a voice message, country.ogg"]
+async fn everybody_can_read_a_voice_message_and_the_ai_answers_it() {
+    let sound = std::path::PathBuf::from(std::env::var_os("HUB_TEST_HEARING").unwrap()).join("country.ogg");
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let seen = model(&emil, |last| match () {
+        () if last.contains("Should the AI speak?") => "speak",
+        () if last.contains("What is worth keeping") => "nothing",
+        () if last.contains("your country") => "Kennedy said that.",
+        () => "[quiet]",
+    })
+    .await;
+    let (emil, anna) = (Person::open(&emil, folder.path()).await, Person::open(&anna, folder.path()).await);
+    emil.knows(2).await;
+    emil.sees("the AI", |view| {
+        view.contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some()).then_some(())
+    })
+    .await;
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], true).unwrap();
+    anna.sees("the chat", |view| view.chat(chat).map(drop)).await;
+    let (_, file) = speaks(&anna, chat, std::fs::read(sound).unwrap()).await;
+    let words = "Ask not what your country can do for you, ask what you can do for your country.";
+    for who in [&emil, &anna] {
+        who.reads(chat, "Kennedy said that.").await;
+        assert_eq!(heard(&who.chats.view().borrow(), chat), [(file, words.to_owned())]);
+    }
+    let asked = seen.lock().iter().filter(|seen| seen.contains("(says in a voice message")).count();
+    assert!(asked > 0);
     drop((emil, anna));
     hub.running.stop().await.unwrap();
 }
@@ -963,8 +1311,7 @@ async fn a_group_calls() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn links_for_guests_follow_the_calendar() {
-    const RELAY: &str = "http://127.0.0.1:9";
-    let hub = TestHub::start_with(|config| config.relays = vec![RELAY.into()]).await;
+    let hub = TestHub::start().await;
     let folder = tempfile::tempdir().unwrap();
     let (emil, anna) = family(&hub).await;
     let emil = Person::open(&emil, folder.path()).await;
@@ -999,14 +1346,8 @@ async fn links_for_guests_follow_the_calendar() {
 
     // Only who is in the chat can make links to it.
     emil.sees("the chat", |view| view.chat(chat).map(drop)).await;
-    let link = |relay: &str| NewGuestLink {
-        id: Uuid::new_v4(),
-        key: vec![7; 32].into(),
-        card: vec![1; 60].into(),
-        relay: relay.into(),
-        until: None,
-    };
-    let first = link(RELAY);
+    let link = || NewGuestLink { id: Uuid::new_v4(), key: vec![7; 32].into(), card: vec![1; 60].into(), until: None };
+    let first = link();
     let mut kept = emil.session.keep_guest_link(chat, &first).await;
     for _ in 0..100 {
         if kept.is_ok() {
@@ -1016,9 +1357,14 @@ async fn links_for_guests_follow_the_calendar() {
         kept = emil.session.keep_guest_link(chat, &first).await;
     }
     kept.unwrap();
-    assert!(emil.session.keep_guest_link(chat, &link("https://relay.example.com")).await.is_err());
-    assert!(anna.keep_guest_link(chat, &link(RELAY)).await.is_err());
+    assert!(anna.keep_guest_link(chat, &link()).await.is_err());
     assert!(anna.revoke_guest_link(chat, first.id).await.is_err());
+    // The page is where the home is on the internet.
+    assert_eq!(common::refusal(emil.session.guest_door(chat).await.unwrap_err()), ProblemCode::BadRequest);
+    let own = AddressFrom::Own { address: "home.example.com/".into() };
+    assert_eq!(common::refusal(anna.choose_web_address(Some(own.clone())).await.unwrap_err()), ProblemCode::NotAllowed);
+    emil.session.choose_web_address(Some(own)).await.unwrap();
+    assert_eq!(emil.session.guest_door(chat).await.unwrap().page, "https://home.example.com/meet/");
     assert!(anna.guest_door(chat).await.is_err());
     assert!(anna.decide_guest(chat, Uuid::new_v4(), Decision::Admit).await.is_err());
     assert_eq!(emil.session.guests().await.unwrap(), []);

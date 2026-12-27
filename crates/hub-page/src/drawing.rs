@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
-    sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, LazyLock, OnceLock},
 };
 
 use anyrender::ImageRenderer;
@@ -16,13 +16,15 @@ use blitz_traits::{
 };
 use bytes::Bytes;
 use kurbo::Rect;
+use parking_lot::{Mutex, MutexGuard};
 use peniko::Blob;
 
 use crate::{Link, Look, Over, PIECE, Paper, Piece, Said, dark::Dark};
 
-/// Nobody writes an email with more than this in it, or with as much inside each other.
+/// Nobody writes an email with more than this in it.
 const MOST_NODES: usize = 60_000;
-const DEEPEST: usize = 600;
+/// Nor with as much inside each other. A browser has less room for that, and nobody can ask it for more.
+const DEEPEST: usize = if cfg!(target_family = "wasm") { 200 } else { 600 };
 /// How high the window is that a page believes to be in, in points.
 const WINDOW: f32 = 800.;
 /// The highest page, in points.
@@ -73,14 +75,14 @@ fn with_fonts(mut fonts: FontContext, added: &[&'static [u8]]) -> FontContext {
 
 /// Looks for the fonts now, so that the first page doesn't have to wait for that.
 pub fn get_ready() {
-    // Whoever draws a page finds out if there is no thread to be had.
+    // Whoever draws a page finds out if there is no thread to be had. A browser has none, and no fonts to look for.
     let _ = std::thread::Builder::new().name("fonts".into()).spawn(|| {
         LazyLock::force(&FONTS);
     });
 }
 
 /// What a page on [`Paper::Clear`] looks like for whoever reads it. A line may be so long, in points of the page.
-fn as_read(line: f32, font: Option<&str>) -> String {
+fn as_read(line: f32, font: Option<&str>, [red, green, blue]: [u8; 3]) -> String {
     let font = font.map(|name| {
         let name: String =
             name.chars().filter(|letter| !matches!(letter, '"' | '\\') && !letter.is_control()).collect();
@@ -88,7 +90,8 @@ fn as_read(line: f32, font: Option<&str>) -> String {
         let words = "body, body *:not(code, code *, pre, pre *, kbd, samp, tt)";
         format!("{words} {{ font-family: \"{name}\", sans-serif !important; }}")
     });
-    format!("body {{ max-width: {line}px; }} {}", font.unwrap_or_default())
+    let links = format!("a[href] {{ color: rgb({red}, {green}, {blue}); }}");
+    format!("body {{ max-width: {line}px; }} {links} {}", font.unwrap_or_default())
 }
 
 /// Hands out the pictures that somebody gave to the page, now or later. There is no way from here into the internet.
@@ -106,7 +109,7 @@ fn number_of(address: &str) -> Option<u32> {
 
 impl Pictures {
     fn places(&self) -> MutexGuard<'_, HashMap<u32, Place>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.lock()
     }
 
     fn put(&self, number: u32, content: Option<Bytes>) {
@@ -172,7 +175,7 @@ impl Drawing {
             ua_stylesheets: vec![UserAgentStylesheet::default_sheet(), UserAgentStylesheet::parse(PLAIN)],
             net_provider: Some(pictures.clone()),
             font_ctx: Some(match letters {
-                [] => FONTS.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+                [] => FONTS.lock().clone(),
                 letters => with_fonts(FontContext::default(), letters),
             }),
             ..Default::default()
@@ -247,7 +250,8 @@ impl Drawing {
             });
             // Whoever wrote in large letters wanted them large.
             self.zoom = larger.clamp(look.text, look.text * LARGEST);
-            wanted = Some(as_read(look.reading.line / self.zoom, look.reading.font.as_deref()));
+            let reading = &look.reading;
+            wanted = Some(as_read(reading.line / self.zoom, reading.font.as_deref(), reading.link));
         }
         if wanted == self.as_read.as_ref().map(|(rules, _)| rules.clone()) {
             return;
@@ -562,7 +566,7 @@ mod tests {
     use super::*;
     use crate::Reading;
 
-    const READING: Reading = Reading { size: 16., small: 8.7, line: 500., font: None };
+    const READING: Reading = Reading { size: 16., small: 8.7, line: 500., font: None, link: [200, 0, 100] };
     const LOOK: Look =
         Look { width: 600., scale: 1., text: 1., reading: READING, paper: Paper::White, hides_earlier: false };
 
@@ -666,6 +670,24 @@ mod tests {
         page.look(Look { paper: Paper::Clear([250, 250, 252]), ..LOOK });
         page.lay_out().unwrap().unwrap();
         assert!((page.zoom - 1.).abs() < 0.01, "{}", page.zoom);
+    }
+
+    #[test]
+    fn links_among_other_text_look_like_all_links() {
+        // A line in the color of the words is easier to find than the words.
+        let line = "display:block; border-top:60px solid";
+        let html = format!(
+            "<body style='margin:0'><a href='https://a.example' style='{line}'></a>
+            <a href='https://a.example' style='{line}; color:#336699'></a>"
+        );
+        let mut page = open(&html);
+        assert_eq!(colour(&mut page, &LOOK, 100, 30), [0, 0, 238]);
+        let look = Look { paper: Paper::Clear([250, 250, 252]), ..LOOK };
+        page.look(look.clone());
+        page.lay_out().unwrap().unwrap();
+        assert_eq!(colour(&mut page, &look, 100, 30), READING.link);
+        // The sender wanted this one.
+        assert_eq!(colour(&mut page, &look, 100, 90), [0x33, 0x66, 0x99]);
     }
 
     #[test]

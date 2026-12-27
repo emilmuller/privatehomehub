@@ -2,14 +2,13 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, words::explain};
+use hub_app::{Account, passkeys, words::explain};
 use hub_client::Session;
 use hub_ui::{ActiveStyle, Button, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_dialog, smooth};
 
 use crate::{
     code::ChooseCode,
-    passkeys,
-    remember::{self, WayIn},
+    remember::{self, WayIn, about_way_in, choose_way_in},
 };
 
 struct Share {
@@ -84,7 +83,7 @@ impl Render for Share {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let words = match self.choose {
-            Some(_) => "Choose a PIN for this computer.",
+            Some(_) => "Use a 4-digit PIN to sign in on this computer. Your password stays the same.",
             None => {
                 "Everyone who uses this computer gets their own account in the app. To switch, open Private Home Hub \
                  and click your name."
@@ -102,8 +101,10 @@ impl Render for Share {
                 .flex_col()
                 .gap(px(6.))
                 .child(div().text_label(&style).child("Next time on this computer"))
-                .child(div().flex().child(self.way_in.choice(move |way_in, window, cx| pick(&way_in, window, cx))))
-                .child(div().text_caption(&style).child(self.way_in.words()))
+                .child(
+                    div().flex().child(choose_way_in(self.way_in, move |way_in, window, cx| pick(&way_in, window, cx))),
+                )
+                .child(div().text_caption(&style).child(about_way_in(self.way_in)))
                 .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
         };
         let go_on = self.choose.is_none().then(|| {

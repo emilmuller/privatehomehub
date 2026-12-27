@@ -13,28 +13,43 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, Animation, AnimationExt, AnyElement, ClipboardEntry, ClipboardItem, Context, EntityId, EventEmitter,
-    ExternalPaths, Focusable, Pixels, Role, SharedString, Subscription, Task, Window, div, img, px, white,
+    Anchor, Animation, AnimationExt, AnyElement, App, ClipboardEntry, ClipboardItem, Context, EntityId, EventEmitter,
+    ExternalPaths, Focusable, Image, Pixels, Role, SharedString, Subscription, Task, Window, div, img, px, white,
 };
-use hub_app::{Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, online, seen_by_icon};
+use hub_app::{
+    Account, AskHub, DraggedFiles, HomeAssistant, ask_files, failure, half_written, keep_half_written, online,
+    seen_by_icon,
+};
 use hub_client::protocol::{
     Audience, FileKind,
-    ai::{Computer, Content, Freedom, computers::Ask},
+    ai::{
+        Computer, Content, Freedom,
+        computers::{Ask, THE_HUB},
+    },
 };
+use hub_files_ui::{AttachFrom, choose_to_attach};
 use hub_ui::{
-    ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Picked, SendButton, Sends, StyledText, go_on_with, halo, high,
-    menu,
-    motion::{mix, settle},
-    progress_ring, smooth, writing_bar, writing_field, writing_line, writing_tool,
+    ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Picked, Reachable, SendButton, Sends, StyledText, go_on_with,
+    halo, high, menu,
+    motion::{Moves as _, USUAL, ease, mix},
+    progress_ring, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
-
+use hub_views::{
+    conversation::{
+        Doing,
+        begin::is_picture,
+        listening,
+        mention::{find, typed},
+    },
+    conversations::{FREEDOMS, freedom_in_words},
+};
 use uuid::Uuid;
 
 use crate::{
     attached::{self, Attached, AttachedFile, Found},
     hands::{self, Where, name},
     mention::{self, Mention},
-    motion::{quick, smooth as smooth_motion},
+    signs::mood,
     transcript::WIDTH,
     workplace::Workplace,
 };
@@ -46,19 +61,11 @@ pub struct Composer {
     /// Somebody pressed Send while a file was still being uploaded.
     sends_when_ready: bool,
     trouble: Option<SharedString>,
-    /// The AI is busy, so the button stops it as long as nothing is written.
-    pub is_working: bool,
-    /// It is all that a small window has, which looks like a field then.
-    pub is_bare: bool,
-    /// The AI asked something, and what is written here is the answer.
-    pub is_answering: bool,
-    /// Where the AI may work.
-    pub computer: Option<Computer>,
-    /// Where what somebody has begun to write waits for them, and what goes along in the places that are not in view.
-    place: Place,
+    now: Now,
+    /// What the assistant does, where its icon stands in the field.
+    icon: Option<(Doing, usize)>,
+    /// What goes along in the places that are not in view.
     aside: HashMap<SharedString, Vec<Attached>>,
-    /// What the empty field says when nothing is going on.
-    pub invites: SharedString,
     hint: SharedString,
     /// A file of the folder that somebody is about to mention.
     mention: Option<Mention>,
@@ -70,13 +77,18 @@ pub struct Composer {
     _typing: Subscription,
 }
 
+#[derive(Clone)]
 pub enum Said {
     Send(Vec<Content>),
     Stop,
     /// The person wants the AI to work in a folder on one of their computers.
     WorkIn(Where),
-    /// How much the AI may do there without a question.
-    Freely(Freedom),
+    /// The same for a folder on another computer than the one where it mainly works.
+    AlsoWorkIn(Where),
+    /// Not there any more.
+    Leave(Computer),
+    /// How much the AI may do in one of its places without a question.
+    Freely(Computer, Freedom),
 }
 
 /// What somebody writes about: a chat, or one that they are about to begin.
@@ -85,6 +97,25 @@ pub struct Place {
     /// What tells it apart from others. A chat has no name of its own at first, but it is the same one before and after.
     pub is: Option<EntityId>,
     pub name: SharedString,
+}
+
+/// What the page around the field tells it.
+#[derive(Clone, PartialEq)]
+pub struct Now {
+    /// Where what somebody has begun to write waits for them.
+    pub place: Place,
+    /// Where the AI may work.
+    pub computer: Option<Computer>,
+    /// The other computers that it uses.
+    pub also_on: Vec<Computer>,
+    /// The AI is busy, so the button stops it as long as nothing is written.
+    pub is_working: bool,
+    /// The AI asked something, and what is written here is the answer.
+    pub is_answering: bool,
+    /// What the empty field says when nothing is going on.
+    pub invites: SharedString,
+    /// It is all that a small window has, which looks like a field then.
+    pub is_bare: bool,
 }
 
 impl EventEmitter<Said> for Composer {}
@@ -101,8 +132,8 @@ pub(crate) const ROUND: f32 = 18.;
 
 impl Composer {
     /// It gets higher with what somebody writes, up to so many lines.
-    pub fn new(place: Place, lines: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let begun = half_written(&place.name, cx).unwrap_or_default();
+    pub fn new(now: Now, lines: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let begun = half_written(&now.place.name, cx).unwrap_or_default();
         let text = cx.new(|cx| {
             let mut text = TextareaState::new(window, cx).auto_grow(1, lines).submit_on_enter(true);
             go_on_with(begun, &mut text, window, cx);
@@ -113,7 +144,7 @@ impl Composer {
             InputEvent::PressEnter { .. } => {}
             InputEvent::Change => {
                 let text = this.text.read(cx).value();
-                keep_half_written(&this.place.name, text, cx);
+                keep_half_written(&this.now.place.name, text, cx);
                 this.look_for_mention(cx);
                 cx.notify();
             }
@@ -128,13 +159,9 @@ impl Composer {
             attached: Vec::new(),
             sends_when_ready: false,
             trouble: None,
-            is_working: false,
-            is_answering: false,
-            is_bare: false,
-            computer: None,
-            place,
+            now,
+            icon: None,
             aside: HashMap::new(),
-            invites: "Ask anything".into(),
             hint: SharedString::default(),
             mention: None,
             looked_up: None,
@@ -144,24 +171,37 @@ impl Composer {
         }
     }
 
+    pub fn set(&mut self, now: Now, window: &mut Window, cx: &mut Context<Self>) {
+        self.stand_at(now.place.clone(), window, cx);
+        self.now = now;
+        cx.notify();
+    }
+
+    /// Shows in the field what the assistant does.
+    pub fn show_icon(&mut self, doing: (Doing, usize), cx: &mut Context<Self>) {
+        if self.icon.replace(doing) != Some(doing) {
+            cx.notify();
+        }
+    }
+
     /// Whoever looks at something else finds what they have begun to write there.
     pub fn stand_at(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        if self.place == place {
+        if self.now.place == place {
             return;
         }
-        let before = std::mem::replace(&mut self.place, place);
+        let before = std::mem::replace(&mut self.now.place, place);
         let text = self.text.read(cx).value();
-        if before.is.is_some() && before.is == self.place.is {
+        if before.is.is_some() && before.is == self.now.place.is {
             // It only has another name now.
             keep_half_written(before.name, "", cx);
-            return keep_half_written(&self.place.name, text, cx);
+            return keep_half_written(&self.now.place.name, text, cx);
         }
-        let attached = self.aside.remove(&self.place.name).unwrap_or_default();
+        let attached = self.aside.remove(&self.now.place.name).unwrap_or_default();
         self.aside.insert(before.name, std::mem::replace(&mut self.attached, attached));
         // Whoever goes somewhere else before a file is there decides again when they are back.
         self.sends_when_ready = false;
         self.trouble = None;
-        let begun = half_written(&self.place.name, cx).unwrap_or_default();
+        let begun = half_written(&self.now.place.name, cx).unwrap_or_default();
         if text != begun {
             self.text.update(cx, |text, cx| go_on_with(begun, text, window, cx));
         }
@@ -189,18 +229,18 @@ impl Composer {
 
     /// The folder that the AI works in.
     fn workplace(&self, cx: &mut Context<Self>) -> Option<Workplace> {
-        self.computer.as_ref().map(|computer| Workplace::of(computer, cx))
+        self.now.computer.as_ref().map(|computer| Workplace::of(computer, cx))
     }
 
     /// Whether files go into the folder instead of along with the message. The one that a chat has got for itself is for what
     /// the AI makes.
     fn takes_files(&self) -> bool {
-        self.computer.as_ref().is_some_and(|computer| !computer.is_own)
+        self.now.computer.as_ref().is_some_and(|computer| !computer.is_own)
     }
 
     /// A draft is kept as plain text, so whoever comes back to it has its files looked up again.
     fn look_up_mentions(&mut self, cx: &mut Context<Self>) {
-        let place = self.workplace(cx).map(|workplace| (self.place.name.clone(), workplace));
+        let place = self.workplace(cx).map(|workplace| (self.now.place.name.clone(), workplace));
         if self.looked_up == place {
             return;
         }
@@ -220,7 +260,7 @@ impl Composer {
         let text = self.text.read(cx);
         let value = text.value();
         let is_new = |at: usize| !text.tokens().iter().any(|token| token.range().start == at);
-        let range = mention::typed(&value, text.cursor()).filter(|range| is_new(range.start));
+        let range = typed(&value, text.cursor()).filter(|range| is_new(range.start));
         if range.as_ref().map(|range| range.start) != self.left_alone {
             self.left_alone = None;
         }
@@ -237,7 +277,7 @@ impl Composer {
         self._looks = Some(cx.spawn(async move |this, cx| {
             let found = cx.background_executor().spawn(async move {
                 let files = known.unwrap_or_else(|| workplace.names());
-                (mention::find(&files, &words), files)
+                (find(&files, &words, mention::MOST), files)
             });
             let (offers, files) = found.await;
             let _ = this.update(cx, |this, cx| {
@@ -294,6 +334,11 @@ impl Composer {
         }
     }
 
+    /// How many letters somebody has written, and not sent.
+    pub fn written(&self, cx: &App) -> usize {
+        self.text.read(cx).value().len()
+    }
+
     fn is_empty(&self, cx: &Context<Self>) -> bool {
         self.attached.is_empty() && self.text.read(cx).value().trim().is_empty()
     }
@@ -310,11 +355,12 @@ impl Composer {
         self.trouble = None;
         let words = self.text.read(cx).value().trim().to_owned();
         let attached = std::mem::take(&mut self.attached);
+        attached.iter().filter_map(Attached::new_file).for_each(|file| find_place(file, cx));
         let attached: Vec<_> = attached.iter().filter_map(Attached::content).collect();
         let words = (!words.is_empty()).then_some(Content::Text { text: words });
         cx.emit(Said::Send(attached.into_iter().chain(words).collect()));
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
-        keep_half_written(&self.place.name, "", cx);
+        keep_half_written(&self.now.place.name, "", cx);
         cx.notify();
     }
 
@@ -323,11 +369,8 @@ impl Composer {
         for entry in item.entries() {
             match entry {
                 ClipboardEntry::Image(image) => {
-                    match attached::pasted(image) {
-                        Some(Found::Picture(picture)) => self.attached.push(Attached::Picture(picture)),
-                        Some(Found::File(path)) => self.upload(path, window, cx),
-                        None => continue,
-                    }
+                    let Some(name) = attached::name_of_pasted(image) else { continue };
+                    self.add_pasted(name, image.clone(), window, cx);
                     found = true;
                 }
                 ClipboardEntry::ExternalPaths(paths) if paths.paths().iter().any(|path| path.is_file()) => {
@@ -344,6 +387,14 @@ impl Composer {
         found
     }
 
+    fn choose_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let take = move |files: &DraggedFiles, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.add_known(files, window, cx));
+        };
+        choose_to_attach(take, window, cx);
+    }
+
     pub fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = ask_files("Add photos and files", None, window);
         cx.spawn_in(window, async move |this, cx| {
@@ -356,52 +407,66 @@ impl Composer {
     /// Pictures are for the AI to look at right away. Everything else is uploaded, and it reads that when it has to.
     fn add_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         self.trouble = None;
+        let found = online(cx, attached::read(paths));
         cx.spawn_in(window, async move |this, cx| {
-            let found = cx.background_executor().spawn(async move { attached::read(paths) }).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                for one in found {
-                    match one {
-                        Found::Picture(picture) => this.attached.push(Attached::Picture(picture)),
-                        Found::File(path) => this.upload(path, window, cx),
-                    }
-                }
-                cx.notify();
-            });
+            let found = found.await;
+            let _ = this.update_in(cx, |this, window, cx| found.into_iter().for_each(|one| this.add(one, window, cx)));
         })
         .detach();
+    }
+
+    fn add_pasted(&mut self, name: String, image: Image, window: &mut Window, cx: &mut Context<Self>) {
+        self.trouble = None;
+        let pasted = online(cx, attached::pasted(name, image));
+        cx.spawn_in(window, async move |this, cx| {
+            let pasted = pasted.await;
+            this.update_in(cx, |this, window, cx| match pasted {
+                Ok(found) => this.add(found, window, cx),
+                Err(error) => {
+                    this.trouble = Some(format!("Couldn't paste the picture. {error}").into());
+                    cx.notify();
+                }
+            })
+        })
+        .detach();
+    }
+
+    fn add(&mut self, found: Found, window: &mut Window, cx: &mut Context<Self>) {
+        match found {
+            Found::Picture(picture) => self.attached.push(Attached::Picture(picture)),
+            Found::File(path) => self.upload(path, window, cx),
+        }
+        cx.notify();
     }
 
     fn upload(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let file = AttachedFile::on_its_way(&path);
         let (key, name) = (file.key, file.name.clone());
         self.attached.push(Attached::File(file));
-        let answer = online(cx, attached::upload(Account::session(cx), path));
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
-                match (answer, this.on_its_way(key)) {
-                    (Ok(id), Some((all, place))) => {
-                        if let Attached::File(file) = &mut all[place] {
-                            file.id = Some(id);
-                        }
-                        if this.sends_when_ready {
-                            this.send(window, cx);
-                        }
+        let session = Account::session(cx);
+        cx.ask_in(window, async move { session.attach_file(&path).await }, move |this, answer, window, cx| {
+            match (answer, this.on_its_way(key)) {
+                (Ok(id), Some((all, place))) => {
+                    if let Attached::File(file) = &mut all[place] {
+                        file.id = Some(id);
                     }
-                    // Taken out while it was on its way.
-                    (Ok(id), None) => throw_away(id, cx),
-                    (Err(error), place) => {
-                        if let Some((all, place)) = place {
-                            all.remove(place);
-                        }
-                        // Nothing goes out without what was meant to go along.
-                        this.sends_when_ready = false;
-                        let why = failure(&error, cx);
-                        this.trouble = Some(format!("Couldn't upload {name}. {why}").into());
+                    if this.sends_when_ready {
+                        this.send(window, cx);
                     }
                 }
-                cx.notify();
-            })
+                // Taken out while it was on its way.
+                (Ok(id), None) => throw_away(id, cx),
+                (Err(error), place) => {
+                    if let Some((all, place)) = place {
+                        all.remove(place);
+                    }
+                    // Nothing goes out without what was meant to go along.
+                    this.sends_when_ready = false;
+                    let why = failure(&error, cx);
+                    this.trouble = Some(format!("Couldn't upload {name}. {why}").into());
+                }
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -454,8 +519,7 @@ impl Composer {
                     }
                 };
                 let known = known.into_iter().filter(|file| file.kind != FileKind::Folder);
-                let (pictures, files): (Vec<_>, Vec<_>) =
-                    known.partition(|file| attached::is_picture(&file.name, file.size));
+                let (pictures, files): (Vec<_>, Vec<_>) = known.partition(|file| is_picture(&file.name, file.size));
                 this.attached
                     .extend(files.into_iter().map(|file| Attached::File(AttachedFile::known(file.id, file.name))));
                 if !pictures.is_empty() {
@@ -500,13 +564,13 @@ impl Composer {
         let (computer, folder, is_here) = (workplace.computer, workplace.folder.clone(), workplace.is_here);
         let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let called = name.clone();
-        let packed = cx.background_spawn(async move {
+        let packed = online(cx, async move {
             if is_here {
                 return Ok(Ask::BringIn { folder, file: file.to_string_lossy().into_owned() });
             }
-            match std::fs::metadata(&file).map(|about| about.len()) {
+            match hub_disk::size(&file).await {
                 Ok(size) if size > LARGEST_FILE => Err("It's larger than 16 MB.".into()),
-                _ => match std::fs::read(&file) {
+                _ => match hub_disk::read(&file).await {
                     Ok(data) => Ok(Ask::AddFile { folder, name, data: data.into() }),
                     Err(error) => Err(SharedString::from(error.to_string())),
                 },
@@ -537,18 +601,23 @@ impl Composer {
     /// What can go along with the words: photos and files, or a folder to work in.
     fn more_menu(&self, cx: &mut Context<Self>) -> Menu {
         enum More {
-            Files,
+            Attach(AttachFrom),
             Mention,
             Work(Where),
+            AlsoWork(Where),
         }
-        let mut options = vec![(Picked::from("Add photos and files").icon(Icon::Attach), More::Files)];
-        if self.computer.is_some() {
+        let mut options = Vec::from(AttachFrom::ALL.map(|from| (from.choice(), More::Attach(from))));
+        if self.now.computer.is_some() {
             options.push((Picked::from("Mention a file").icon(Icon::Named("at")).note("Or type @"), More::Mention));
         }
         let name = if self.takes_files() {
-            "Add photos and files"
+            // The AI goes there itself when that is better. Somebody can also decide it, and in which folder.
+            let there: Vec<_> = self.places().map(|place| place.device_id).collect();
+            let others = hands::folders_to_pick("Also work in a folder", &there, cx);
+            options.extend(others.into_iter().map(|(option, place)| (option, More::AlsoWork(place))));
+            "Add photos, files or a computer"
         } else {
-            let places = hands::places_to_work(true, cx);
+            let places = hands::folders_to_pick("Work in a folder", &[], cx);
             options.extend(places.into_iter().map(|(option, place)| (option, More::Work(place))));
             "Add photos, files or a folder"
         };
@@ -556,18 +625,29 @@ impl Composer {
         let this = cx.weak_entity();
         let trigger = Button::icon_only("more", Icon::Add, name);
         menu("more", trigger, Anchor::BottomLeft, options, move |index, window, cx| {
-            if let Some(More::Work(place)) = picks.get(index) {
-                let place = place.clone();
-                let _ = this.update(cx, |_, cx| cx.emit(Said::WorkIn(place)));
+            let work = match picks.get(index) {
+                Some(More::Work(place)) => Some(Said::WorkIn(place.clone())),
+                Some(More::AlsoWork(place)) => Some(Said::AlsoWorkIn(place.clone())),
+                _ => None,
+            };
+            if let Some(said) = work {
+                let _ = this.update(cx, |_, cx| cx.emit(said));
                 return;
             }
-            let mentions = matches!(picks.get(index), Some(More::Mention));
+            let pick = match picks.get(index) {
+                Some(More::Attach(from)) => Some(*from),
+                _ => None,
+            };
             // The menu gives the focus back to its button when it closes, and people want to write now.
             let this = this.clone();
             window.defer(cx, move |window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.focus(window, cx);
-                    if mentions { this.begin_mention(window, cx) } else { this.choose_files(window, cx) }
+                    match pick {
+                        Some(AttachFrom::Photos) => this.choose_photos(window, cx),
+                        Some(AttachFrom::ThisComputer) => this.choose_files(window, cx),
+                        None => this.begin_mention(window, cx),
+                    }
                 });
             });
         })
@@ -589,6 +669,7 @@ impl Composer {
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.remove(index, cx);
@@ -635,23 +716,37 @@ impl Composer {
         }
     }
 
+    /// The main one first.
+    fn places(&self) -> impl Iterator<Item = &Computer> {
+        self.now.computer.iter().chain(&self.now.also_on)
+    }
+
     /// Says where the AI works, for as long as it may.
-    fn place(&self, computer: &Computer, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn place(&self, at: usize, computer: &Computer, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
         let is_here = hands::is_here(computer, cx);
         // Nobody has chosen the folder of a chat, so what counts is the computer.
+        let is_the_hub = computer.device_id == THE_HUB;
         let (icon, words, note) = match computer.is_own {
-            true => (Icon::Laptop, hands::name_of(computer, cx), None),
+            true => (if is_the_hub { Icon::Home } else { Icon::Laptop }, hands::name_of(computer, cx), None),
             false => (Icon::Folder, name(&computer.folder), Some(hands::on_which(computer, cx))),
         };
-        let place = if computer.is_own { "Files from this chat are in" } else { "The assistant works in" };
-        let hint = SharedString::from(format!("{place} {}", computer.folder));
-        let off = (!hands::is_on(computer.device_id, cx))
-            .then(|| div().flex_none().text_color(c.waiting_text).child(hands::OFF));
+        let place = match computer.is_own {
+            // Where exactly is nothing that anybody could open.
+            true if is_the_hub => "Files from this chat are on the hub".to_owned(),
+            true => format!("Files from this chat are in {}", computer.folder),
+            false => format!("The assistant works in {}", computer.folder),
+        };
+        let is_off = !hands::is_on(computer.device_id, cx);
+        let hint = match is_off {
+            true => hands::what_helps(computer.device_id, cx).into(),
+            false => SharedString::from(place),
+        };
+        let off = is_off.then(|| div().flex_none().text_color(c.waiting_text).child(hands::OFF));
         let shown = computer.clone();
         div()
-            .id("place")
+            .id(("place", at))
             .flex()
             .items_center()
             .max_w_full()
@@ -675,30 +770,46 @@ impl Composer {
             .children(off)
     }
 
-    /// How much the AI may do without a question. That computer decides, so it has to be on.
-    fn freedom(&self, computer: &Computer, cx: &Context<Self>) -> AnyElement {
+    /// How much the AI may do in one of its places without a question, and the way out of those that aren't the main one.
+    /// That computer decides, so it has to be on.
+    fn freedom(&self, at: usize, computer: &Computer, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
-        let now = LEVELS.iter().position(|(level, ..)| *level == computer.freedom).unwrap_or(1);
-        let (_, icon, words, _) = LEVELS[now];
-        if !hands::is_on(computer.device_id, cx) {
+        let has_sandbox = hands::has_sandbox(computer.device_id, cx);
+        let (words, _) = freedom_in_words(computer.freedom, has_sandbox);
+        let mut options = Vec::new();
+        if hands::is_on(computer.device_id, cx) {
+            options.extend(FREEDOMS.into_iter().enumerate().map(|(at, freedom)| {
+                let (name, note) = freedom_in_words(freedom, has_sandbox);
+                let one = Picked::from(name).icon(icon(freedom)).note(note).chosen(freedom == computer.freedom);
+                let one = if at == 0 { one.heading("What the assistant can do without asking") } else { one };
+                (one, Said::Freely(computer.clone(), freedom))
+            }));
+            if at > 0 {
+                let other = Picked::from("Use another folder").icon(Icon::Folder).divided();
+                options.push((other, Said::AlsoWorkIn(Where::Existing(computer.device_id))));
+            }
+        }
+        if at > 0 {
+            let leave = format!("Stop using {}", hands::name_in_text(computer, cx));
+            options.push((Picked::from(leave).icon(Icon::Close), Said::Leave(computer.clone())));
+        }
+        if options.is_empty() {
             let words = div().pl(px(6.)).text_caption(&style).text_color(style.colors.text_secondary).child(words);
             return words.into_any_element();
         }
-        let options = LEVELS.iter().enumerate().map(|(at, (_, icon, name, note))| {
-            let one = Picked::from(*name).icon(*icon).note(*note).chosen(at == now);
-            if at == 0 { one.heading("What the assistant can do without asking") } else { one }
-        });
+        let (options, picks): (Vec<_>, Vec<_>) = options.into_iter().unzip();
         let this = cx.weak_entity();
-        let trigger = Button::new("freedom", words).icon(icon).kind(Kind::Subtle).small().opens_menu();
-        menu("freedom-menu", trigger, Anchor::BottomLeft, options.collect(), move |index, _, cx| {
-            let _ = this.update(cx, |_, cx| cx.emit(Said::Freely(LEVELS[index].0)));
+        let trigger =
+            Button::new(("freedom", at), words).icon(icon(computer.freedom)).kind(Kind::Subtle).small().opens_menu();
+        menu(("freedom-menu", at), trigger, Anchor::BottomLeft, options, move |index, _, cx| {
+            let _ = this.update(cx, |_, cx| cx.emit(picks[index].clone()));
         })
         .into_any_element()
     }
 
     fn button(&self, is_empty: bool, there: f32, cx: &mut Context<Self>) -> SendButton {
         let sends = match is_empty {
-            true if self.is_working => Sends::Stop,
+            true if self.now.is_working => Sends::Stop,
             true => Sends::Nothing,
             false => Sends::Message,
         };
@@ -709,6 +820,17 @@ impl Composer {
         );
         SendButton::new(sends, click).there(there)
     }
+}
+
+/// It went out with a message, so it is worth keeping.
+fn find_place(file: Uuid, cx: &mut gpui_kit::App) {
+    let session = Account::session(cx);
+    let answer = online(cx, async move { session.attached_file_was_sent(file).await });
+    cx.spawn(async move |_| {
+        // Then it stays with the letters, where people can move it themselves.
+        let _ = answer.await;
+    })
+    .detach();
 }
 
 /// Somebody took it out of the message again.
@@ -723,17 +845,14 @@ fn throw_away(file: Uuid, cx: &mut gpui_kit::App) {
 }
 
 /// How freely the AI may work in a folder.
-const LEVELS: [(Freedom, Icon, &str, &str); 4] = [
-    (Freedom::Look, Icon::Eye, "Read only", "Reads files and makes a plan, but changes nothing"),
-    (Freedom::Ask, Icon::Shield, "Ask before changes", "Asks before each change and each command"),
-    (Freedom::Files, Icon::Edit, "Edit files", "Edits files without asking, asks before running commands"),
-    (
-        Freedom::Everything,
-        Icon::Laptop,
-        "Full access",
-        "Edits files and runs commands, asks before leaving this folder",
-    ),
-];
+fn icon(freedom: Freedom) -> Icon {
+    match freedom {
+        Freedom::Look => Icon::Eye,
+        Freedom::Ask => Icon::Shield,
+        Freedom::Files => Icon::Edit,
+        Freedom::Everything => Icon::Laptop,
+    }
+}
 
 impl Composer {
     /// Where a new chat begins, a light goes around the field once and stays there faintly.
@@ -742,25 +861,25 @@ impl Composer {
         /// How long it takes until it's the brightest, as a part of that, and how much of it stays.
         const RISES: f32 = 0.3;
         const STAYS: f32 = 0.55;
-        let is_new = if self.place.is.is_none() { 1.0_f32 } else { 0. };
-        let light = transition("light", is_new, smooth_motion(), window, cx);
+        let is_new = if self.now.place.is.is_none() { 1.0_f32 } else { 0. };
+        let light = transition("light", is_new, USUAL.transition(), window, cx);
         let is_still = cx.reduce_motion();
         (light > 0.).then(|| {
             let whole = div().absolute().inset_0();
             whole.with_animation("goes-around", Animation::new(GOES_AROUND), move |this, t| {
                 let t = if is_still { 1. } else { t };
                 let bright = match t < RISES {
-                    true => settle(t / RISES),
+                    true => ease(t / RISES),
                     false => mix(1., STAYS, (t - RISES) / (1. - RISES)),
                 };
-                this.child(halo(RADIUS, light * bright, settle(t) * 0.7))
+                this.child(halo(RADIUS, light * bright, ease(t) * 0.7))
             })
         })
     }
 }
 
 impl Focusable for Composer {
-    fn focus_handle(&self, cx: &gpui_kit::App) -> gpui_kit::FocusHandle {
+    fn focus_handle(&self, cx: &App) -> gpui_kit::FocusHandle {
         self.text.focus_handle(cx)
     }
 }
@@ -771,11 +890,11 @@ impl Render for Composer {
         let style = cx.style();
         let c = &style.colors;
         let is_empty = self.is_empty(cx);
-        let bare = transition("bare", if self.is_bare { 1.0_f32 } else { 0. }, quick(), window, cx);
-        let hint: SharedString = match (self.is_answering, self.is_working) {
+        let bare = transition("bare", if self.now.is_bare { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
+        let hint: SharedString = match (self.now.is_answering, self.now.is_working) {
             (true, _) => "Your answer".into(),
             (_, true) => "Send a follow-up".into(),
-            _ => self.invites.clone(),
+            _ => self.now.invites.clone(),
         };
         if self.hint != hint {
             self.hint = hint.clone();
@@ -795,20 +914,24 @@ impl Render for Composer {
                 .text_caption(&style)
                 .text_color(c.text_secondary)
                 .child(seen_by_icon(Audience::Private).size(px(12.)).flex_none())
-                .child("Saved to your private files, in the folder “Paperwork”")
+                .child("Saved to your private files, in the folder “Paperwork” until it's organized")
         });
         let more = self.more_menu(cx);
-        let place = self.computer.as_ref().map(|computer| {
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(4.))
-                .pt(px(6.))
-                .px(px(8.))
-                .child(self.place(computer, cx))
-                .child(self.freedom(computer, cx))
+        // It stands where people look for who listens.
+        let icon = self.icon.map(|doing| {
+            let (mood, letters) = mood(listening(doing, self.written(cx)));
+            let icon = HomeAssistant::face("icon", px(26.), cx).mood(mood).letters(letters);
+            div().flex().flex_none().items_center().h(writing_height(&style)).pl(px(8.)).child(icon)
         });
+        let places = self.places().enumerate().map(|(at, computer)| {
+            let both = div().flex().items_center().max_w_full().gap(px(4.));
+            // On the hub there is nothing to choose, because nothing there gets out of its sandbox.
+            let freedom = (computer.device_id != THE_HUB).then(|| self.freedom(at, computer, cx));
+            both.child(self.place(at, computer, cx)).children(freedom)
+        });
+        let places: Vec<_> = places.collect();
+        let places = (!places.is_empty())
+            .then(|| div().flex().flex_wrap().items_center().gap(px(4.)).pt(px(6.)).px(px(8.)).children(places));
         let trouble = self
             .trouble
             .clone()
@@ -826,9 +949,12 @@ impl Render for Composer {
             .py(px(0.))
             .text_reading(&style);
 
+        let line = writing_line(text, &style).pl(px(if icon.is_some() { 9. } else { 14. })).pr(px(14.));
+
         let there = 1. - bare;
         let field = writing_field(there, cx)
             .id("composer")
+            .block_mouse_except_scroll()
             .children(self.light(window, cx))
             .gap(px(10.))
             .cursor_text()
@@ -849,7 +975,7 @@ impl Render for Composer {
                 }
             }))
             .children(self.mention.as_ref().and_then(|mention| mention.list(top, cx)))
-            .child(smooth("place").in_gap(px(10.)).children(place))
+            .child(smooth("place").in_gap(px(10.)).children(places))
             .child(smooth("attached").in_gap(px(10.)).children((!attached.is_empty()).then(|| {
                 div()
                     .flex()
@@ -862,7 +988,7 @@ impl Render for Composer {
                     .children(saved)
             })))
             .child(smooth("trouble").in_gap(px(10.)).children(trouble))
-            .child(writing_line(text, &style).px(px(14.)));
+            .child(div().flex().items_end().children(icon).child(line));
         writing_bar(writing_tool(more, there, cx), field, self.button(is_empty, there, cx)).max_w(px(WIDEST))
     }
 }

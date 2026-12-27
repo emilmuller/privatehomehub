@@ -8,7 +8,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use hub_crypto::account::AccountKey;
@@ -18,6 +18,7 @@ use hub_protocol::{
     chats::{ARCHIVE, CHATS, CONTACTS, ChatOptions, POSITIONS, SIGNALS, Sealed, SealedSignal, Writing},
     homes::HOMES,
 };
+use hub_tasks::{Instant, sleep, timeout};
 use jiff::Timestamp;
 use tokio::sync::{Notify, broadcast, watch};
 use uuid::Uuid;
@@ -360,7 +361,7 @@ impl<P: Post> Messenger<P> {
             // The chat has changed, and the loop finds out how.
             lock(&self.0.news).chats = true;
             self.0.wake.notify_one();
-            _ = tokio::time::timeout(Duration::from_secs(2), view.changed()).await;
+            _ = timeout(Duration::from_secs(2), view.changed()).await;
         }
         Err(PostError::Conflict)
     }
@@ -470,10 +471,10 @@ impl<P: Post> Messenger<P> {
                     if let Err(error) = self.signal_about(Some(letter), chat, &data).await {
                         tracing::debug!("An answer could not be shown while it grows: {error}");
                     }
-                    tokio::time::sleep(growing::EVERY).await;
+                    sleep(growing::EVERY).await;
                 }
                 None if is_idle => self.0.grows.notified().await,
-                None => _ = tokio::time::timeout(growing::STILL_THERE, self.0.grows.notified()).await,
+                None => _ = timeout(growing::STILL_THERE, self.0.grows.notified()).await,
             }
         }
     }
@@ -490,11 +491,11 @@ impl<P: Post> Messenger<P> {
                     tokio::select! {
                         () = self.0.wake.notified() => {}
                         // Nobody else has told a chat what is new about its group.
-                        () = tokio::time::sleep(turn.unwrap_or_default()), if turn.is_some() => {
+                        () = sleep(turn.unwrap_or_default()), if turn.is_some() => {
                             lock(&self.0.news).groups = true;
                         }
                         // Nobody else says when the time of a share is up.
-                        () = tokio::time::sleep(over) => self.show(&mut lock(&self.0.core)),
+                        () = sleep(over) => self.show(&mut lock(&self.0.core)),
                     }
                 }
                 Err(PostError::SignedOut) => return,
@@ -506,7 +507,7 @@ impl<P: Post> Messenger<P> {
                     failures = (failures + 1).min(6);
                     // Whoever hears first that the hub is back wakes this up.
                     let pause = Duration::from_millis(250 << failures);
-                    _ = tokio::time::timeout(pause, self.0.wake.notified()).await;
+                    _ = timeout(pause, self.0.wake.notified()).await;
                 }
             }
         }

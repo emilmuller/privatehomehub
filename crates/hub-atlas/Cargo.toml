@@ -18,6 +18,7 @@ hub-places.workspace = true
 hub-protocol.workspace = true
 hub-search.workspace = true
 hub-web.workspace = true
+parking_lot.workspace = true
 parquet.workspace = true
 reqwest.workspace = true
 serde.workspace = true

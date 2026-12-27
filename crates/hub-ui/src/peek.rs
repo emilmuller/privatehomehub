@@ -8,18 +8,18 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle,
-    choose::{floats, is_menu_open},
+    choose::is_menu_open,
+    flyout::{APART, sheet},
     focus::KeyboardFocus,
     in_front::in_front,
-    motion::Opens,
+    motion::{Appears, Opener},
+    on_photo::on_glass,
 };
 
 /// How long the pointer rests on something before the card comes. Whoever only passes by should not see it.
 const REST: Duration = Duration::from_millis(400);
 /// Enough to get from what opened it to the card.
 const WAY: Duration = Duration::from_millis(220);
-/// Between what opened it and the card.
-const GAP: f32 = 6.;
 
 /// Something small that says more about itself on a card: when the pointer rests on it, with a click, or from the
 /// keyboard. The card can have buttons. It goes away when the pointer leaves both. After a click it stays until somebody
@@ -104,11 +104,17 @@ impl Peeking {
                 return;
             }
         };
+        let front = |cx: &App| cx.active_window().map(|window| window.window_id());
+        let before = front(cx);
         self._next = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if is_near {
-                    this.open(Stage::Glance, window, cx);
+                    // A window that has come in the meantime, such as from a menu that was over this, is what the pointer
+                    // is on now.
+                    if front(cx) == before {
+                        this.open(Stage::Glance, window, cx);
+                    }
                 } else if !is_menu_open(window, cx) {
                     this.close(cx);
                 }
@@ -172,19 +178,22 @@ impl RenderOnce for Peek {
                     peeking.close(cx);
                 }
             });
-            let card = floats()
-                .id("card")
-                .occlude()
-                .on_hover(over_card)
-                .on_mouse_down_out(elsewhere)
-                // What is under the card has nothing to do with clicks on it.
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .child((self.card)(&close, window, cx))
-                .opens(false);
+            // It has a ground of its own, also if what opened it lies on a photo.
+            let card = on_glass(cx, |cx| {
+                sheet(Some(trigger))
+                    .id("card")
+                    .occlude()
+                    .on_hover(over_card)
+                    .on_mouse_down_out(elsewhere)
+                    // What is under the card has nothing to do with clicks on it.
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child((self.card)(&close, window, cx))
+                    .pops_out_of(Opener::at(trigger), "card-opens")
+            });
             let place = anchored()
-                .attach(trigger, Anchor::BottomLeft)
-                .anchor(Anchor::TopLeft)
-                .offset(point(px(0.), px(GAP)))
+                .attach(trigger, Anchor::BottomCenter)
+                .anchor(Anchor::TopCenter)
+                .offset(point(px(0.), APART))
                 .snap_to_window_with_margin(px(8.));
             in_front(place.child(card), size(px(380.), px(420.)), window)
         });

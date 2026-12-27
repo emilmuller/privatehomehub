@@ -1,10 +1,17 @@
+use hub_changes::who_deletes_for;
+use hub_index::Touch;
+use hub_postgres::trash::{self, Unwanted};
 use hub_protocol::{Album, Face, File, HubKey, NewAlbum, NewTag, Tag, Tagged, clean_name};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
     Files, FilesError, Result, Viewer,
     items::{Item, PAGE, items},
 };
+
+/// What an album is called in the trash.
+pub(crate) const ALBUM: &str = "album";
 
 #[derive(sqlx::FromRow)]
 struct AlbumRow {
@@ -82,14 +89,15 @@ impl Files {
     }
 
     pub async fn create_album(&self, viewer: &Viewer, album: NewAlbum) -> Result<Album> {
-        let name = clean_name(&album.name)?;
+        let (name, audience) = (clean_name(&album.name)?, viewer.audience(album.space)?);
         let id: Uuid =
             sqlx::query_scalar("insert into albums (audience, name, created_by) values ($1, $2, $3) returning id")
-                .bind(viewer.audience(album.space)?)
+                .bind(audience)
                 .bind(&name)
                 .bind(viewer.user)
                 .fetch_one(&self.0.pool)
                 .await?;
+        viewer.touched(id, audience, Touch::Added);
         self.home_changed();
         Ok(Album { id, home: None, space: album.space, name, count: 0, cover: None, front: None })
     }
@@ -104,12 +112,13 @@ impl Files {
     }
 
     pub async fn rename_album(&self, viewer: &Viewer, album: Uuid, name: &str) -> Result<()> {
-        self.album_audience(viewer, album).await?;
+        let audience = self.album_audience(viewer, album).await?;
         sqlx::query("update albums set name = $2, named_by_hub = false where id = $1")
             .bind(album)
             .bind(clean_name(name)?)
             .execute(&self.0.pool)
             .await?;
+        viewer.touched(album, audience, Touch::Changed);
         self.home_changed();
         Ok(())
     }
@@ -128,15 +137,49 @@ impl Files {
         if changed.rows_affected() == 0 { Err(FilesError::NotFound) } else { Ok(()) }
     }
 
-    /// Deletes the album. The photos stay. One of another home only disappears here.
-    pub async fn delete_album(&self, viewer: &Viewer, album: Uuid) -> Result<()> {
-        match self.album_audience(viewer, album).await {
-            Err(FilesError::NotFound) => return self.hide_album(album).await,
+    /// Deletes the album. The photos stay. Returns the change that restores it. One of another home only disappears here,
+    /// where it can be shown again.
+    pub async fn delete_album(&self, viewer: &Viewer, album: Uuid) -> Result<Option<Uuid>> {
+        let audience = match self.album_audience(viewer, album).await {
+            Err(FilesError::NotFound) => return self.hide_album(album).await.map(|()| None),
             audience => audience?,
         };
-        sqlx::query("delete from albums where id = $1").bind(album).execute(&self.0.pool).await?;
+        let mut tx = self.0.pool.begin().await?;
+        let name: Option<String> =
+            sqlx::query_scalar("select name from albums where id = $1").bind(album).fetch_optional(&mut *tx).await?;
+        let name = name.ok_or(FilesError::NotFound)?;
+        let by = who_deletes_for(viewer.person, viewer.space(audience)).at_once(&mut tx).await?;
+        let unwanted = Unwanted { table: Some("albums"), id: album, kind: ALBUM, name: &name, about: &Value::Null };
+        if !trash::throw_away(&mut tx, by, unwanted).await? {
+            return Err(FilesError::NotFound);
+        }
+        tx.commit().await?;
+        viewer.deleted(album, audience, (ALBUM, &name));
+        self.show_deleted(viewer, audience);
         self.home_changed();
-        Ok(())
+        Ok(Some(by.deed))
+    }
+
+    /// Restores an album with the photos that were in it, for everyone who saw it, also in other homes. False if it is not in
+    /// the trash any more, or if they do not see any more what is where it was.
+    pub async fn restore_album(&self, viewer: &Viewer, album: Uuid) -> Result<bool> {
+        let mut tx = self.0.pool.begin().await?;
+        let deleted = match trash::restore(&mut tx, album, viewer.person).await {
+            Ok(Some(deleted)) => deleted,
+            Ok(None) | Err(sqlx::Error::RowNotFound) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let audience: Uuid =
+            sqlx::query_scalar("select audience from albums where id = $1").bind(album).fetch_one(&mut *tx).await?;
+        if !viewer.audiences().contains(&audience) {
+            return Ok(false);
+        }
+        tx.commit().await?;
+        self.0.homes.share_again(&[album], deleted.at.to_jiff()).await?;
+        viewer.touched(album, audience, Touch::Added);
+        self.show_deleted(viewer, audience);
+        self.home_changed();
+        Ok(true)
     }
 
     /// Without photos that are nearly equal to a better one in it.
@@ -199,11 +242,12 @@ impl Files {
             .bind(item.id)
             .execute(&self.0.pool)
             .await?;
+        viewer.touched(album, audience, Touch::Changed);
         Ok(())
     }
 
     pub async fn remove_from_album(&self, viewer: &Viewer, album: Uuid, item: Uuid) -> Result<()> {
-        match self.album_audience(viewer, album).await {
+        let audience = match self.album_audience(viewer, album).await {
             Err(FilesError::NotFound) => return self.remove_from_album_elsewhere(album, item).await,
             audience => audience?,
         };
@@ -216,6 +260,7 @@ impl Files {
         .bind(item)
         .execute(&self.0.pool)
         .await?;
+        viewer.touched(album, audience, Touch::Changed);
         Ok(())
     }
 
@@ -241,9 +286,12 @@ impl Files {
             return Err(FilesError::BadRequest("The face is outside the photo".into()));
         }
         let (person, home, name) = match tag.who {
-            Tagged::Person(id) => (id, None, self.0.home.person(id).await?.ok_or(FilesError::NotFound)?.name),
+            // Whoever tags somebody doesn't have to know whether they are at home.
+            Tagged::Person(id) | Tagged::Contact(id) => match self.0.home.person(id).await? {
+                Some(person) => (id, None, person.name),
+                None => return self.tag_contact(viewer, &photo, id, tag.face).await,
+            },
             Tagged::Elsewhere { home, person } => (person, Some(home), clean_name(&tag.name)?),
-            Tagged::Contact(contact) => return self.tag_contact(viewer, &photo, contact, tag.face).await,
         };
         let row: TagRow = sqlx::query_as(
             "insert into tags (item, person, home, name, face_x, face_y, face_w, face_h, confirmed, tagged_by)

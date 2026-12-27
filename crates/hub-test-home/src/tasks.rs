@@ -1,5 +1,6 @@
 //! Tasks that somebody has written down in their own words, and what the pretended AI makes of them. It looks after what
-//! is new on the family calendar: one event gets a note, and another one needs an answer first.
+//! is new on the family calendar: one event gets a note, and another one needs an answer first. Every Sunday it helps with the
+//! dinners of the week, because that is among the instructions of somebody.
 
 use std::time::Duration;
 
@@ -11,6 +12,9 @@ use crate::{calendar, pretend_ai::Say};
 
 const WORDS: &str = "When something new is on the family calendar, note what we have to bring. Ask me before you sign us up for \
     anything that costs money.";
+
+/// What one of the instructions is about, see [`crate::wiki`].
+const DINNERS: &str = "help me plan the week's dinners";
 
 pub async fn fill(owner: &Session) -> anyhow::Result<()> {
     let ai = owner.ai();
@@ -35,32 +39,55 @@ pub async fn fill(owner: &Session) -> anyhow::Result<()> {
 /// Somebody has written it down or changed it. Everything here is in small letters.
 pub fn set_up(question: &str, turn: usize) -> Say {
     let words = question.split_once('“').and_then(|(_, rest)| rest.split_once('”')).map_or("", |(words, _)| words);
-    let is_about_mail = words.contains("mail");
-    if turn > 0 {
-        let text = match is_about_mail {
-            true => "I'll check every new email from now on.",
-            false => {
-                "I'll check every new event on the family calendar from now on and note what to bring. I'll ask before I \
-                 sign you up for anything."
-            }
-        };
-        return Say { text, ..Say::default() };
-    }
-    let instructions = match is_about_mail {
-        true => "Keep answers short and friendly. Leave advertising alone.",
-        false => "Write it into the notes of the event. Leave out what is always in the kids' bags.",
+    let id = after(question, "this is your task ").unwrap_or_default();
+    let (says, input) = match () {
+        () if words.contains("mail") => (
+            "I'll check every new email from now on.",
+            json!({
+                "id": id,
+                "title": "New mail",
+                "instructions": "Keep answers short and friendly. Leave advertising alone.",
+                "ask_first": words.contains("ask me"),
+                "time": { "every_minutes": 2 },
+                "only_when_changed": { "new": ["mail"] },
+                "about": ["mail"]
+            }),
+        ),
+        () if words.contains(DINNERS) => (
+            "I'll suggest seven dinners every Sunday at 18:00.",
+            json!({
+                "id": id,
+                "title": "Dinners for the week",
+                "instructions": "Look at the calendar first. On busy days, suggest something quick.",
+                "ask_first": false,
+                "time": { "cron": "0 18 * * SUN" }
+            }),
+        ),
+        () => (
+            "I'll check every new event on the family calendar from now on and note what to bring. I'll ask before I \
+             sign you up for anything.",
+            json!({
+                "id": id,
+                "title": "What to bring",
+                "instructions": "Write it into the notes of the event. Leave out what is always in the kids' bags.",
+                "ask_first": false,
+                "time": { "every_minutes": 2 },
+                "only_when_changed": { "new": ["event"] },
+                "about": ["event"]
+            }),
+        ),
     };
-    let title = if is_about_mail { "New mail" } else { "What to bring" };
-    let input = json!({
-        "id": after(question, "this is your task ").unwrap_or_default(),
-        "title": title,
-        "instructions": instructions,
-        "ask_first": is_about_mail && words.contains("ask me"),
-        "time": { "every_minutes": 2 },
-        "only_when_changed": { "new": [if is_about_mail { "mail" } else { "event" }] },
-        "about": [if is_about_mail { "mail" } else { "event" }]
-    });
+    if turn > 0 {
+        return Say { text: says, ..Say::default() };
+    }
     Say { thinking: "When does this task have to run?", calls: vec![("change_schedule", input)], ..Say::default() }
+}
+
+/// Which of somebody's instructions need a task.
+pub fn which_need_one(question: &str) -> String {
+    let needs = |line: &&str| line.contains(DINNERS);
+    let number = |line: &str| Some(format!("{}: all", line.split_once(": ")?.0));
+    question.lines().filter(needs).filter_map(number).collect::<Vec<_>>().join("\n")
 }
 
 /// One of the times that it does its work. None if this is about something else.
@@ -79,6 +106,10 @@ pub fn work(question: &str, turn: usize) -> Option<Say> {
             },
             _ => Say { text: "I noted the answer for the climbing course.", ..Say::default() },
         });
+    }
+    if question.contains(DINNERS) {
+        let text = "Lentil soup on Monday, because Leo has judo until six. The other six days are in the list.";
+        return Some(Say { text, ..Say::default() });
     }
     let trip = question.lines().find(|line| line.contains("): class trip"));
     let course = question.lines().find(|line| line.contains("): climbing course"));

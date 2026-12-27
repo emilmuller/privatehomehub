@@ -92,14 +92,19 @@ impl PathTiles {
     /// move what they reuse. Curves keep their shape: only their end points
     /// carry a position.
     pub(crate) fn translated(&self, delta: Point<f32>) -> Self {
-        let mv = |p: Point<f32>| point(p.x + delta.x, p.y + delta.y);
+        self.posed(1., delta)
+    }
+
+    /// The same path `scale` times as large, with the origin moved by `delta`.
+    pub(crate) fn posed(&self, scale: f32, delta: Point<f32>) -> Self {
+        let mv = |p: Point<f32>| point(p.x * scale + delta.x, p.y * scale + delta.y);
         Self {
             bounds: Bounds {
                 origin: point(
-                    self.bounds.origin.x + ScaledPixels(delta.x),
-                    self.bounds.origin.y + ScaledPixels(delta.y),
+                    self.bounds.origin.x * scale + ScaledPixels(delta.x),
+                    self.bounds.origin.y * scale + ScaledPixels(delta.y),
                 ),
-                size: self.bounds.size,
+                size: self.bounds.size.map(|length| length * scale),
             },
             tiles: self
                 .tiles
@@ -119,6 +124,8 @@ impl PathTiles {
                 .map(|curve| PathCurve {
                     p0: mv(curve.p0),
                     p1: mv(curve.p1),
+                    a: curve.a * scale,
+                    b: curve.b * scale,
                     ..*curve
                 })
                 .collect(),

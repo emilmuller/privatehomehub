@@ -19,6 +19,8 @@ use mail_builder::{
 };
 use serde_json::{Value, json};
 
+pub mod arrivals;
+
 use crate::{
     family::{Family, PASSWORD},
     guests, photos,
@@ -29,7 +31,7 @@ const BOB: (&str, &str) = ("Bob Berg", "bob@bergs.example");
 const ALICE: (&str, &str) = ("Alice Berg", "alice@bergs.example");
 
 /// One mail, and what the pretend AI thinks of it.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Letter {
     /// Of the first mail of a conversation. Everything with the same one belongs together.
     talk: &'static str,
@@ -53,6 +55,7 @@ struct Letter {
 }
 
 /// What somebody is asked to come to, as the calendar of whoever asks sends it.
+#[derive(Clone, Copy)]
 struct Invite {
     title: &'static str,
     /// Days from now, and the hours.
@@ -107,6 +110,12 @@ const THOUGHTS: &[(&str, &str, &str, bool, bool)] = &[
     ("Everything for the slopes, 40% off", "news", "Sale on skis until Sunday", false, false),
     ("This week in open source", "news", "A new Rust release and five projects to look at", false, false),
     ("The garden in January", "news", "What to prune while it freezes", false, false),
+    // Those that come while the assistant handles new mail by itself.
+    ("Our flights to Lisbon", "for_you", "Has booked the flights and sends the tickets", false, false),
+    ("Your car is ready", "for_you", "The brakes are done, and Lars asks when you pick up the car", true, false),
+    ("Forest trip on Thursday", "for_you", "Leo needs rubber boots, lunch and something to sit on", false, false),
+    ("Your parcel is ready for pickup", "updates", "At Extra Skogveien for seven days", false, false),
+    ("Twenty soups for January", "news", "A soup for every weekday", false, false),
 ];
 
 /// What somebody sends who is after the money of the family.
@@ -515,8 +524,7 @@ async fn arrange(bob: &Session, post: &PretendMail, now: &ZonedDateTime) -> anyh
 }
 
 async fn connect(person: &Session, address: &str) -> anyhow::Result<()> {
-    let mailbox = person.add_mailbox(&NewAccount::mailbox(address, PASSWORD)).await?;
-    person.change_mailbox(mailbox.id, &MailboxDetails { access: MailAccess::Organize, ..mailbox.details }).await?;
+    person.add_mailbox(&NewAccount::mailbox(address, PASSWORD)).await?;
     Ok(())
 }
 
@@ -591,7 +599,10 @@ impl Letter {
         for (name, photo) in photos::of(self.album, samples).into_iter().take(3) {
             mail = mail.attachment("image/jpeg", name, fs::read(photo)?);
         }
-        Ok(mail.write_to_string()?)
+        let (_, site) = self.from.1.split_once('@').context("no address")?;
+        // The service of the mailbox says so for all of them. Even one that pretends to be somebody has a name of its own.
+        let proof = format!("Authentication-Results: mx.bergs.example; dmarc=pass header.from={site}\r\n");
+        Ok(proof + &mail.write_to_string()?)
     }
 }
 
@@ -767,8 +778,8 @@ pub fn tell_erik(last: Option<String>, turn: usize) -> Say {
                 Say { calls: vec![("send_mail", json!({ "draft": draft, "version": version }))], ..Say::default() }
             }
             _ => Say {
-                text: "I can't write emails for you yet. To change that, go to Mail, open your mailbox and set \
-                       “Assistant access” to “Organize”.",
+                text: "I can't write emails for you yet. To change that, go to Mail, open your mailbox and turn on \
+                       “Assistant access”.",
                 ..Say::default()
             },
         },

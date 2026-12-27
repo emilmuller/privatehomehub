@@ -1,22 +1,23 @@
 //! What people read about other homes on the page Activity, see [`hub_home::activity`]: who shares what with them, and
-//! what left this home for another one.
+//! what left this home for another one, or for somebody with a link.
 //!
 //! Everything about it is said here, in the same words for all parts of the hub. A part that gives something to another
 //! home calls [`Homes::gave`], and one that sends something calls [`Homes::sent`]. What homes ask of each other all the
 //! time is one line a day for each home, with everything that went there. Whoever cannot see a thing does not read about
 //! it here either: a line is written where the thing itself is.
 
-use std::{collections::HashMap, sync::PoisonError};
+use std::collections::HashMap;
 
 use hub_home::{Doer, Entry};
 use hub_protocol::{
     Audience, POSTS,
     homes::{ALBUMS, Access, CALENDARS, FILES, PEOPLE, SCREENS},
 };
+use hub_words::capital;
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
-use crate::{FromHome, Homes, Share, store::ShareRow};
+use crate::{FromHome, Homes, Outsider, Share, links::LinkRow, store::ShareRow};
 
 /// Something that another home got because it is shared with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +74,7 @@ pub enum Parcel {
 #[derive(Default)]
 pub(crate) struct Today {
     day: Date,
-    /// By home, file and thing: in which hour.
+    /// By home or link, file and thing: in which hour.
     given: HashMap<(Uuid, Uuid, String), i8>,
 }
 
@@ -86,11 +87,6 @@ fn thing(area: &str, label: &str) -> String {
         POSTS => format!("the post “{label}”"),
         _ => label.to_owned(),
     }
-}
-
-fn capital(words: &str) -> String {
-    let mut letters = words.chars();
-    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 /// What a home gets of something all the time.
@@ -124,35 +120,47 @@ fn owner(audience: Audience, by: Uuid) -> Option<Uuid> {
 }
 
 impl Homes {
-    /// A home got something that is shared with it. Costs next to nothing, however often it is said.
-    pub fn gave(&self, home: Uuid, area: &str, item: &str, what: Gave) {
-        if !self.is_news(home, item, what) {
+    /// Somebody outside got something that is shared with them. Costs next to nothing, however often it is said.
+    pub fn gave(&self, to: Outsider, area: &str, item: &str, what: Gave) {
+        let (Outsider::Home(who) | Outsider::Link(who)) = to;
+        if !self.is_news(who, item, what) {
             return;
         }
         let (homes, area, item) = (self.clone(), area.to_owned(), item.to_owned());
         tokio::spawn(async move {
-            let Some(home) = homes.connected_among([home]).pop() else { return };
-            match homes.0.store.given(home.id, &area, &item).await {
-                Ok(Some(share)) => homes.0.journal.add(owner(share.audience, share.by), given(&home, &share, what)),
+            let store = &homes.0.store;
+            let noted = match to {
+                Outsider::Home(home) => {
+                    let Some(home) = homes.connected_among([home]).pop() else { return };
+                    let share = store.given(home.id, &area, &item).await;
+                    share.map(|share| share.map(|share| (owner(share.audience, share.by), given(&home, &share, what))))
+                }
+                Outsider::Link(id) => {
+                    let link = store.link(id).await;
+                    link.map(|link| link.map(|link| (owner(link.audience, link.by), opened(&link, what))))
+                }
+            };
+            match noted {
+                Ok(Some((owner, entry))) => homes.0.journal.add(owner, entry),
                 Ok(None) => {}
-                Err(error) => tracing::warn!(%error, "it could not be noted what another home got"),
+                Err(error) => tracing::warn!(%error, "it could not be noted what left the home"),
             }
         });
     }
 
     /// Each file counts once a day. The journal itself knows what else it has heard today, so it is enough not to ask it
     /// all the time.
-    fn is_news(&self, home: Uuid, item: &str, what: Gave) -> bool {
+    fn is_news(&self, who: Uuid, item: &str, what: Gave) -> bool {
         let now = ZonedDateTime::now();
         let (file, hour) = match what {
             Gave::ItsState => (Uuid::nil(), now.hour()),
             Gave::File(file, _) => (file, 0),
         };
-        let mut today = self.0.today.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut today = self.0.today.lock();
         if today.day != now.date() {
             *today = Today { day: now.date(), ..Today::default() };
         }
-        today.given.insert((home, file, item.to_owned()), hour) != Some(hour)
+        today.given.insert((who, file, item.to_owned()), hour) != Some(hour)
     }
 
     /// Whoever is behind what runs right now sends something to other homes. `owner` is the account that hears of it.
@@ -222,6 +230,19 @@ impl Homes {
         self.0.journal.write(owner(audience, by), said).await;
     }
 
+    /// There is a link to something from now on, or none any more. `is_gone` if whoever made it doesn't see the thing now.
+    pub(crate) async fn note_link(&self, link: &LinkRow, is_on: bool, is_gone: bool) {
+        let what = thing(&link.area, &link.label);
+        let title = if is_on { format!("Created a link to {what}") } else { format!("Turned off the link to {what}") };
+        let said = Entry::hub(format!("link:{}:{is_on}", link.id), title).by(Doer::now().as_ref());
+        let said = match (is_on, is_gone) {
+            (true, _) => said.sent("Anyone with the link", allowed(&link.area, &link.label, Access::Read)),
+            (false, true) => said.because("It was deleted, or the person who created the link can't see it anymore"),
+            (false, false) => said,
+        };
+        self.0.journal.write(owner(link.audience, link.by), said).await;
+    }
+
     pub(crate) fn note_introduced(&self, home: &FromHome) {
         self.0.journal.add(None, updates(home).sent(&home.name, ADDRESS));
     }
@@ -256,8 +277,8 @@ fn is_doer(person: &str) -> bool {
     Doer::now().is_some_and(|doer| !doer.is_assistant && doer.person.is_some_and(|doer| doer.to_string() == person))
 }
 
-/// What every connected home has to know, so that it can find this one.
-const ADDRESS: &str = "The name of this home and its address on the internet";
+/// What every connected home has to know, so that it can find this one and knows what the two can do together.
+const ADDRESS: &str = "The name of this home, its address on the internet, and the version and features of its hub";
 
 fn updates(home: &FromHome) -> Entry {
     Entry::hub(format!("updates:{}", home.id), format!("Sent updates to {}", home.name))
@@ -278,6 +299,22 @@ fn given(home: &FromHome, share: &ShareRow, what: Gave) -> Entry {
         .because("Someone there viewed them")
         .counting(1, one, more)
         .sent(&home.name, format!("{what}{}", content.without()))
+}
+
+fn opened(link: &LinkRow, what: Gave) -> Entry {
+    const WHO: &str = "Someone with the link";
+    let LinkRow { id, area, item, label, .. } = link;
+    let thing = thing(area, label);
+    let Gave::File(file, content) = what else {
+        return Entry::hub(format!("opened:{id}"), format!("Someone opened the link to {thing}"))
+            .sent(WHO, state_of(area, label, Access::Read));
+    };
+    let (one, more) = content.words();
+    let what = if *item == file.to_string() { label.clone() } else { format!("{} in {thing}", capital(more)) };
+    Entry::hub(format!("{more}:{id}"), format!("Sent {more} to someone with a link"))
+        .because(format!("They opened the link to {thing}"))
+        .counting(1, one, more)
+        .sent(WHO, format!("{what}{}", content.without()))
 }
 
 fn changed(home: &FromHome, area: &str, name: &str, added: Option<Content>, doer: Option<&Doer>) -> Entry {

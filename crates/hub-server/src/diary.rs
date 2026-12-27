@@ -1,12 +1,14 @@
 //! What the rest of the hub knows about a day, and the AI that looks at the photos, for the albums that photos get by
 //! themselves.
 
+use std::sync::Arc;
+
 use anyhow::Context;
 use base64::{Engine, prelude::BASE64_STANDARD};
 use futures::future::BoxFuture;
 use hub_agent::{Agents, AskError, Occasion};
-use hub_ai::{Content, Message, Stop, ToolDefinition};
-use hub_calendar::{Own, Providers, Ties, Viewer};
+use hub_ai::{Content, Message, ToolDefinition, fill_in};
+use hub_calendar::{Linked, Own, Providers, Viewer};
 use hub_files::{Diary, DiaryDay, Form, Judge, Judging, Look, Shown, Verdict};
 use hub_home::{Home, PrivateHomes};
 use hub_protocol::{
@@ -25,7 +27,7 @@ pub struct HomeDiary {
     pub private_homes: PrivateHomes,
     pub vault: Vault,
     pub providers: Providers,
-    pub ties: Ties,
+    pub linked: Linked,
 }
 
 impl HomeDiary {
@@ -56,7 +58,7 @@ impl HomeDiary {
             calendars: Vec::new(),
         };
         let found = {
-            let filled_by = (self.providers.clone(), self.ties.clone());
+            let filled_by = (self.providers.clone(), self.linked.clone());
             hub_calendar::overview(self.home.clone(), own, filled_by, request, matters).await?
         };
         let mut days: Vec<(u8, DiaryDay)> = Vec::new();
@@ -124,9 +126,6 @@ pub struct PhotoJudge {
     pub private_homes: PrivateHomes,
 }
 
-/// Small models sometimes answer in words the first time.
-const TRIES: usize = 2;
-
 impl PhotoJudge {
     /// Whose AI it is: that of a person for what only they see, and that of the home for everybody and for groups. An error
     /// if nobody can say, because then no other one may see the photos.
@@ -144,31 +143,19 @@ impl PhotoJudge {
                 Content::Image { media_type: "image/jpeg".into(), data: BASE64_STANDARD.encode(jpeg) }
             }
         });
-        let mut messages = vec![Message::User { content: content.collect() }];
+        let messages = vec![Message::User { content: content.collect() }];
         let Form { name, about, fields } = look.form;
-        let tool = ToolDefinition { name: name.into(), description: about.into(), input: fields, on_request: false };
-        let mut dollars = 0.;
-        for _ in 0..TRIES {
-            let ask = self.agents.ask_about_photos(
-                whose,
-                &occasion,
-                look.instructions,
-                std::slice::from_ref(&tool),
-                &messages,
-            );
-            let answered = ask.await?;
-            dollars += answered.dollars;
-            let call = answered.reply.calls().find(|call| call.name == name && call.input.is_object());
-            if let Some(call) = call {
-                return Ok(Verdict::Is(call.input.clone(), dollars));
-            }
-            if answered.reply.stop != Stop::Done {
-                break;
-            }
-            messages.push(Message::Assistant(answered.reply));
-            messages.push(Message::user(format!("Nothing was written down. Call {name}.")));
-        }
-        Ok(Verdict::Never(dollars))
+        let form = ToolDefinition { name: name.into(), description: about.into(), input: fields, on_request: false };
+        let (occasion, tools) = (&occasion, std::slice::from_ref(&form));
+        let ask = |messages: Arc<Vec<Message>>| async move {
+            self.agents.ask_about_photos((owner, whose), occasion, look.instructions, tools, &messages).await
+        };
+        let filled = fill_in::<serde_json::Map<_, _>, _, _, _>(&form, messages, ask, |_| None).await?;
+        let dollars = filled.answers.iter().map(|answered| answered.dollars).sum();
+        Ok(match filled.form {
+            Ok(said) => Verdict::Is(said.into(), dollars),
+            Err(_) => Verdict::Never(dollars),
+        })
     }
 }
 
@@ -177,10 +164,10 @@ impl Judge for PhotoJudge {
         Box::pin(async move {
             let whose = self.whose(owner).await;
             let whose = whose.inspect_err(|error| tracing::warn!("Cannot say whose photos these are: {error}")).ok()?;
-            let (choice, price) = self.agents.looks_at_photos(whose).await?;
+            let (choice, price) = self.agents.looks_at_photos((owner, whose)).await?;
             let dollars = |million: Option<f64>| million.unwrap_or_default() / 1e6;
             let (reading, writing) = (dollars(price.map(|it| it.input)), dollars(price.map(|it| it.output)));
-            Some(Judging { name: choice.name, reading, writing })
+            Some(Judging { name: choice.name, reading, writing, is_shared: whose.is_none() })
         })
     }
 

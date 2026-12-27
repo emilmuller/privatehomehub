@@ -4,17 +4,18 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, ClickEvent, Context, Div, FontWeight, Role, SharedString, Window, div, px};
-use hub_app::Loaded;
+use hub_app::{Leaf, Loaded};
 use hub_client::{
     Error, Session,
     protocol::{Person, ProblemCode, calendar::*, colors::GRAY, screens::Part},
 };
 use hub_elements_ui::Live;
-use hub_ui::{ActiveStyle, Icon, Style, StyledText, pt, region};
+use hub_ui::{ActiveStyle, Icon, Style, StyledText, region};
+use hub_views::calendar::ahead::says_where;
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{TOPICS, details::Details, layout, page::Known, quick::faces, tint::Tint, words};
+use crate::{TOPICS, details::Details, layout, page::Known, tint::Tint, to_add::faces, words};
 
 /// How far ahead the next one of a repeating event is looked for.
 const AHEAD: i32 = 400;
@@ -117,20 +118,8 @@ impl Seen {
         let c = &style.colors;
         let tint = self.tint(occurrence, style);
         let (day, _) = layout::days(occurrence, &self.known.zone);
-        let leaf = div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(56.))
-            .rounded(px(12.))
-            .bg(tint.soft)
-            .text_color(tint.text)
-            .child(div().heading(style, pt(22.)).text_color(tint.text).child(day.day().to_string()))
-            .child(div().text_caption(style).text_color(tint.text).child(day.strftime("%b").to_string()));
         let is_off = occurrence.status == EventStatus::Cancelled;
-        let when = words::when(&occurrence.when, self.known.today);
+        let when = words::when(&occurrence.when);
         let line = |icon: Icon, words: SharedString| {
             div()
                 .flex()
@@ -153,7 +142,7 @@ impl Seen {
             .items_center()
             .gap(px(14.))
             .p(px(12.))
-            .child(leaf)
+            .child(Leaf::new(day).tint(&tint))
             .child(
                 div()
                     .flex()
@@ -170,7 +159,9 @@ impl Seen {
                     )
                     .child(line(Icon::Clock, if is_off { "Cancelled".into() } else { when.into() }))
                     .when(!occurrence.location.is_empty(), |this| {
-                        this.child(line(Icon::Place, occurrence.location.clone().into()))
+                        let calendar = self.known.calendars.iter().find(|one| one.id == occurrence.calendar);
+                        let icon = if calendar.is_none_or(says_where) { Icon::Place } else { Icon::Info };
+                        this.child(line(icon, occurrence.location.clone().into()))
                     })
                     .children(
                         self.repeats.as_ref().map(|repeats| line(Icon::Named("refresh"), repeats.clone().into())),
@@ -198,7 +189,7 @@ impl Seen {
         let mut last = None;
         for (index, (day, one)) in coming.into_iter().enumerate() {
             if last.replace(day) != Some(day) {
-                let color = if day == self.known.today { c.accent_text } else { c.text_secondary };
+                let color = if day == self.known.today { c.today } else { c.text_secondary };
                 let heading = div()
                     .px(px(10.))
                     .pt(px(if index == 0 { 4. } else { 12. }))
@@ -225,7 +216,7 @@ impl Seen {
         let c = &style.colors;
         let when = if layout::is_bar(occurrence) {
             let (_, last) = layout::days(occurrence, &self.known.zone);
-            if last > day { format!("until {}", last.strftime("%-d %b")) } else { "All day".into() }
+            if last > day { format!("Until {}", last.strftime("%-d %b")) } else { "All day".into() }
         } else {
             region().time(self.known.zone.to_datetime(occurrence.starts_at).time())
         };
@@ -237,7 +228,7 @@ impl Seen {
             .gap(px(10.))
             .min_h(px(34.))
             .px(px(10.))
-            .child(div().flex_none().w(px(4.)).h(px(20.)).rounded_full().bg(self.tint(occurrence, style).solid))
+            .child(div().flex_none().w(px(4.)).h(px(20.)).rounded_full().bg(self.tint(occurrence, style).plain))
             .child(div().flex_none().w(px(68.)).text_caption(style).child(when))
             .child(
                 div()

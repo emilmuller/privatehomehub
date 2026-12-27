@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable, KeyBinding, Pixels, ScrollHandle, SharedString, Task, Window, actions,
     div, px,
 };
-use hub_app::{Account, Hit, failure, online};
+use hub_app::{Account, AskHub, Hit, failure, online};
 use hub_client::{
     Error,
     protocol::{
@@ -21,6 +21,7 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Field, Icon, Kind, Notice, Scrolls, Segmented, StyledText, Tone, close_dialog, high,
     open_dialog, progress_ring, smooth,
 };
+use hub_views::search::{Filter, SOURCES, is_address};
 use jiff::Timestamp;
 
 use crate::line;
@@ -37,22 +38,6 @@ const PAUSES: [(Duration, bool); 2] = [(Duration::from_millis(120), true), (Dura
 const AT_FIRST: u32 = 20;
 const MORE: u32 = 30;
 
-/// Kinds of things to look for alone. Nothing for everything.
-const FILTERS: &[&str] = &["All", "Files", "Photos", "Email", "Events", "People", "Memories"];
-
-/// What the hub calls what is behind one of the [`FILTERS`].
-fn kinds(filter: usize) -> &'static [&'static str] {
-    match FILTERS[filter] {
-        "Files" => &["file", "folder", "paper"],
-        "Photos" => &["photo", "video", "picture", "album"],
-        "Email" => &["mail"],
-        "Events" => &["event"],
-        "People" => &["person"],
-        "Memories" => &["memo"],
-        _ => &[],
-    }
-}
-
 pub fn init(cx: &mut App) {
     let keys = format!("{CONTEXT} > Input");
     cx.bind_keys([KeyBinding::new("up", Up, Some(&keys)), KeyBinding::new("down", Down, Some(&keys))]);
@@ -68,28 +53,48 @@ pub enum Chosen {
 
 type Take = Rc<dyn Fn(Chosen, &mut App) -> Task<Result<(), Error>>>;
 
-/// Asks for a source for a page of the wiki that these people read. The dialog stays until `take` is done with it, and says
-/// what went wrong.
+/// What somebody can choose from, and what for.
+#[derive(Clone, Copy)]
+pub struct Choice {
+    /// The title of the dialog.
+    pub title: &'static str,
+    /// What they can look for alone.
+    pub filters: &'static [Filter],
+    /// Only what a page of the wiki can be based on that these people read.
+    pub source_for: Option<Audience>,
+}
+
+/// Asks for a source for a page of the wiki that these people read.
 pub fn choose_source(
     page: Audience,
     take: impl Fn(Chosen, &mut App) -> Task<Result<(), Error>> + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
+    choose(Choice { title: "Add source", filters: &SOURCES, source_for: Some(page) }, take, window, cx);
+}
+
+/// Asks for one thing. The dialog stays until `take` is done with it, and says what went wrong.
+pub fn choose(
+    from: Choice,
+    take: impl Fn(Chosen, &mut App) -> Task<Result<(), Error>> + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let take: Take = Rc::new(take);
     let make = move |window: &mut Window, cx: &mut App| {
-        let choosing = cx.new(|cx| Choosing::new(page, take, window, cx));
+        let choosing = cx.new(|cx| Choosing::new(from, take, window, cx));
         let focus = choosing.read(cx).words.focus_handle(cx);
         Asked::focused(choosing, focus)
     };
-    open_dialog("Add source", WIDTH, make, window, cx);
+    open_dialog(from.title, WIDTH, make, window, cx);
 }
 
 struct Choosing {
-    page: Audience,
+    from: Choice,
     take: Take,
     words: Entity<InputState>,
-    /// Which of the [`FILTERS`].
+    /// Which of the filters.
     filter: usize,
     found: Finds,
     is_loading: bool,
@@ -104,7 +109,7 @@ struct Choosing {
 }
 
 impl Choosing {
-    fn new(page: Audience, take: Take, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(from: Choice, take: Take, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let words = cx.new(|cx| InputState::new(window, cx).placeholder("Search, or paste a web address"));
         cx.subscribe_in(&words, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.look(cx),
@@ -113,7 +118,7 @@ impl Choosing {
         })
         .detach();
         let mut this = Self {
-            page,
+            from,
             take,
             words,
             filter: 0,
@@ -136,15 +141,20 @@ impl Choosing {
 
     fn question(&self, cx: &App) -> Find {
         let text = self.typed(cx);
-        // Without any words, the last things that came in are the likeliest ones.
+        // Without any words, the last things that came in are the likeliest ones, if somebody could also look for them alone.
         let is_empty = text.is_empty();
+        let kinds = self.from.filters[self.filter].kinds();
+        let kinds = match is_empty && kinds.is_empty() {
+            true => self.from.filters.iter().flat_map(Filter::kinds).collect(),
+            false => kinds,
+        };
         Find {
             text,
-            kinds: kinds(self.filter).iter().map(|kind| kind.to_string()).collect(),
+            kinds,
             until: is_empty.then(Timestamp::now),
             is_newest_first: is_empty,
             most: AT_FIRST,
-            source_for: Some(self.page),
+            source_for: self.from.source_for,
             ..Find::default()
         }
     }
@@ -182,20 +192,16 @@ impl Choosing {
         self.is_loading = true;
         let session = Account::session(cx);
         let find = Find { skip: self.found.finds.len() as u32, most: MORE, ..self.question(cx) };
-        let answer = online(cx, async move { session.find(&find).await });
-        self.asking = Some(cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_loading = false;
-                match answer {
-                    Ok(found) => {
-                        this.found.finds.extend(found.finds);
-                        this.found.total = found.total;
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        self.asking = Some(cx.ask(async move { session.find(&find).await }, |this, answer, cx| {
+            this.is_loading = false;
+            match answer {
+                Ok(found) => {
+                    this.found.finds.extend(found.finds);
+                    this.found.total = found.total;
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         }));
         cx.notify();
     }
@@ -247,7 +253,7 @@ impl Choosing {
         if is_taken {
             hit.note = "Adding…".into();
         }
-        line(("source", at), &hit, self.at == at, &self.shelf, cx)
+        line(("thing", at), &hit, self.at == at, &self.shelf, cx)
             .cursor_pointer()
             .when(self.taking.is_some() && !is_taken, |this| this.opacity(0.5))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
@@ -284,7 +290,7 @@ impl Choosing {
                 .child(more.disabled(self.is_loading).on_click(cx.listener(|this, _, _, cx| this.find_more(cx))))
         });
         div()
-            .id("sources")
+            .id("things")
             .h(high(HEIGHT))
             .mx(px(-12.))
             .flex()
@@ -300,7 +306,8 @@ impl Choosing {
 impl Render for Choosing {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
-        let filters = Segmented::new("source-kinds", FILTERS, self.filter, move |filter, _, cx| {
+        let names = self.from.filters.iter().map(|filter| filter.name.into()).collect();
+        let filters = Segmented::of("kinds", names, self.filter, move |filter, _, cx| {
             let _ = this.update(cx, |this, cx| {
                 (this.filter, this.found) = (filter, Finds::default());
                 this.look(cx);
@@ -316,39 +323,7 @@ impl Render for Choosing {
             .gap(px(12.))
             .child(Field::new(&self.words, "Search").bare().icon(Icon::Search))
             .child(div().flex().child(filters))
-            .child(smooth("source-trouble").in_gap(px(12.)).children(trouble))
+            .child(smooth("choose-trouble").in_gap(px(12.)).children(trouble))
             .child(self.list(cx))
-    }
-}
-
-/// Whether somebody typed the address of a page on the web, and whether it cannot be anything else.
-fn is_address(typed: &str) -> Option<bool> {
-    if typed.contains(char::is_whitespace) || typed.contains('@') {
-        return None;
-    }
-    if let Some((scheme, rest)) = typed.split_once("://") {
-        return (matches!(scheme.to_lowercase().as_str(), "http" | "https") && !rest.is_empty()).then_some(true);
-    }
-    let (host, path) = typed.split_once('/').map_or((typed, None), |(host, path)| (host, Some(path)));
-    let (name, end) = host.rsplit_once('.')?;
-    let is_host = !name.is_empty() && end.chars().count() >= 2 && end.chars().all(char::is_alphabetic);
-    is_host.then_some(path.is_some() || host.starts_with("www."))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_address_is_known_by_its_form() {
-        for typed in ["https://vg.no", "www.vg.no", "vg.no/sport", "http://192.168.1.4:8080/"] {
-            assert_eq!(is_address(typed), Some(true), "{typed}");
-        }
-        for typed in ["vg.no", "manual.pdf"] {
-            assert_eq!(is_address(typed), Some(false), "{typed}");
-        }
-        for typed in ["oven", "the oven manual.pdf", "anna@vg.no", "3.5", "file:///etc", "", "."] {
-            assert_eq!(is_address(typed), None, "{typed}");
-        }
     }
 }

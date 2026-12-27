@@ -10,15 +10,16 @@ use gpui_kit::{
     ScrollEvent, ScrollStrategy, Task, UniformListScrollHandle, Window, canvas, div, px,
 };
 use hub_client::protocol::weather::{Forecast, More, Warning, WeatherHour};
-use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high, over_photo, takes_steps, tools_height};
+use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high, over_photo, region, takes_steps, tools_height};
+use hub_views::weather::{self, Track, seconds, timestamp};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{
     every_minute, front,
-    living::{ASIDE_GLASS, LivingSky, Look, UNFOLDS},
+    living::LivingSky,
+    look::{ASIDE_GLASS, Look, UNFOLDS},
     notes, strip, table,
     time::Time,
-    track::{Track, seconds, timestamp},
     week, weeks, words,
 };
 
@@ -48,7 +49,7 @@ struct Held {
     is_drag: bool,
     /// How fast it goes, in pixels a second.
     speed: f32,
-    last: std::time::Instant,
+    last: hub_tasks::Instant,
 }
 
 pub struct Stage {
@@ -136,11 +137,6 @@ impl Stage {
             self.zone = zone.unwrap_or(TimeZone::system());
             cx.notify();
         }
-    }
-
-    /// None before it was drawn for the first time.
-    pub fn width(&self) -> Option<Pixels> {
-        Some(self.bounds.get().size.width).filter(|width| *width > px(0.))
     }
 
     pub fn has_weeks(&self) -> bool {
@@ -273,7 +269,7 @@ impl Stage {
             return;
         }
         let at = event.position.x;
-        self.held = Some(Held { began: at, at, is_drag: false, speed: 0., last: std::time::Instant::now() });
+        self.held = Some(Held { began: at, at, is_drag: false, speed: 0., last: hub_tasks::Instant::now() });
         cx.notify();
     }
 
@@ -286,7 +282,7 @@ impl Stage {
         let by = (at.x - held.at).as_f32();
         let passed = held.last.elapsed().as_secs_f32().max(0.004);
         held.speed += (by / passed - held.speed) * (passed / 0.05).min(1.);
-        (held.at, held.last) = (at.x, std::time::Instant::now());
+        (held.at, held.last) = (at.x, hub_tasks::Instant::now());
         self.slide(by);
         cx.notify();
     }
@@ -312,25 +308,11 @@ impl Stage {
 
     /// The day and the time that are shown.
     fn when(&self, at: f64, hour: &WeatherHour) -> String {
-        let (now, zone) = (Timestamp::now(), &self.zone);
-        let today = zone.to_datetime(now).date();
+        let (now, clock) = (Timestamp::now(), words::clock(&self.zone));
         if self.time.is_now() {
-            let clock = words::clock(now, zone);
-            let is_elsewhere = zone.to_offset(now) != TimeZone::system().to_offset(now);
-            return if is_elsewhere { format!("Now, {clock} local time") } else { format!("Now, {clock}") };
+            return weather::right_now(now, clock, &TimeZone::system());
         }
-        let day = zone.to_datetime(timestamp(at)).date();
-        let day = match today.until(day).map_or(0, |ahead| ahead.get_days()) {
-            0 => "Today".into(),
-            1 => "Tomorrow".into(),
-            -1 => "Yesterday".into(),
-            _ => day.strftime("%A %-d %B").to_string(),
-        };
-        let clock = match hour.hours {
-            1 => words::clock(hour.from, zone),
-            _ => format!("{} to {}", words::clock(hour.from, zone), words::clock(hour.until(), zone)),
-        };
-        format!("{day}, {clock}")
+        weather::when(timestamp(at), hour, now, clock)
     }
 
     fn front(&self, width: f32, high: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -338,8 +320,8 @@ impl Stage {
         let hour = &self.track.step(aim)?.hour;
         let (now, is_now, more) = (Timestamp::now(), self.time.is_now(), &self.track.more);
         let about = self.forecast.as_ref().filter(|_| is_now).map(|forecast| {
-            let coming = words::coming(forecast, now, &self.zone);
-            let lights = words::lights(forecast, self.place, now, &self.zone);
+            let coming = weather::coming(forecast, now, words::clock(&self.zone));
+            let lights = weather::lights_tonight(forecast, self.place, now, words::clock(&self.zone));
             coming.into_iter().chain(lights).collect::<Vec<_>>().join(" ")
         });
         // At another moment, only those that are in force then.
@@ -434,22 +416,22 @@ impl Stage {
             .border_color(style.colors.control_border)
             .child(canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {}).absolute().inset_0())
             .child(strip);
-        let thanks = div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .h(px(thanks_high()))
-            .px(px(14.))
-            .text_caption(&style)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .children((width >= ROOM_FOR_UNITS).then_some("Precipitation in mm, wind in m/s")),
-            )
-            .child("Forecast from")
-            .child(Link::new("yr", "Yr", |_, _, cx| cx.open_url(YR)))
-            .child(format!("by MET Norway and NRK, updated {}", words::clock(forecast.made_at, zone)));
+        let thanks =
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .h(px(thanks_high()))
+                .px(px(14.))
+                .text_caption(&style)
+                .child(div().flex_1().min_w_0().children(
+                    (width >= ROOM_FOR_UNITS).then(|| {
+                        format!("Precipitation in {}, wind in {}", region().rain_unit(), region().wind_unit())
+                    }),
+                ))
+                .child("Forecast from")
+                .child(Link::new("yr", "Yr", |_, _, cx| cx.open_url(YR)))
+                .child(format!("by MET Norway and NRK, updated {}", words::clock(zone).time(forecast.made_at)));
         let glass = div()
             .flex_none()
             .mx(ASIDE_GLASS)
@@ -607,7 +589,8 @@ impl Render for Stage {
                     Page::Weeks => ("weeks", Some(self.weeks(inside, cx))),
                     _ => ("table", self.table(inside, cx)),
                 };
-                let table = div().size_full().rounded(style.metrics.card_radius).overflow_hidden().children(table);
+                let radius = cx.style().metrics.card_radius;
+                let table = div().size_full().rounded(radius).overflow_hidden().children(table);
                 let table = table.with_animation(id, Animation::new(UNFOLDS), |this, t| this.opacity(t));
                 return div().size_full().pt(below_title).px(ASIDE_GLASS).pb(ASIDE_GLASS).child(table);
             }

@@ -1,26 +1,27 @@
 //! What happened to conversations, by whom and why, so that nobody has to guess.
 //!
 //! Whoever changes conversations says who does it. What it was is found out by looking at them before and after, so that
-//! nothing is written down that made no difference.
+//! nothing is written down that made no difference. All of it is in Activity as well, see [`activity`](crate::activity).
 
+use hub_home::Doer;
 use hub_protocol::{
     ai::AiChoice,
-    mail::{Author, Change, Deed, Did, FolderRole, MailActivity, MailDeed, Rule},
+    mail::{Author, Change, Deed, Did, FolderRole, Rule},
 };
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
+use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::{
     Answered, Mail, Reader, Result,
+    activity::tells,
     store::{Store, from_word},
 };
 
 /// Nobody reads more than that.
 const MOST: i64 = 200;
-/// How much of all that happened comes at once.
-const PAGE: i64 = 60;
 
 /// Who does something, why, and which model was asked for it.
 #[derive(Debug, Clone)]
@@ -28,15 +29,53 @@ pub struct By {
     author: Author,
     why: Option<String>,
     asked: Option<(AiChoice, Uuid)>,
+    /// The change in Activity that it belongs to, if it is one there.
+    change: Option<Uuid>,
+    /// What the model was asked for, which has a line in Activity.
+    line: Option<&'static str>,
+    /// Whatever else comes from the same people stays where it is, and what is not possible any more is left out.
+    only_these: bool,
+}
+
+/// One step, and the way back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Turn {
+    pub back: Change,
+    pub again: Change,
+}
+
+/// What was done to a conversation, with everything that Activity has to know about it.
+#[derive(Debug, Clone)]
+pub struct Done {
+    deed: Deed,
+    /// For each thing that was done. Not everything can be undone.
+    turns: Vec<Vec<Turn>>,
+    change: Option<Uuid>,
+    line: Option<&'static str>,
 }
 
 impl By {
     pub fn new(author: Author) -> Self {
-        Self { author, why: None, asked: None }
+        let change = match author {
+            Author::Person => Some(Doer::change()),
+            Author::Rule { .. } | Author::Hub | Author::Elsewhere => Some(Uuid::now_v7()),
+            // What a model does belongs to what it was asked for. The assistant writes down itself what it did, and what
+            // happens in To-do is in Activity from there. What the service did is no news.
+            Author::Sorter | Author::Assistant | Author::ToDo | Author::Service => None,
+        };
+        let only_these = matches!(author, Author::Rule { .. });
+        Self { author, why: None, asked: None, change, line: None, only_these }
     }
 
     pub fn rule(rule: &Rule) -> Self {
         Self::new(Author::Rule { id: rule.id, fits: Box::new(rule.details.fits.clone()) })
+    }
+
+    /// Somebody undoes a change in Activity, or does it again. That is no change of its own.
+    pub fn undoing(is_assistant: bool, again: bool) -> Self {
+        let author = if is_assistant { Author::Assistant } else { Author::Person };
+        let why = if again { "Redone in Activity" } else { "Undone in Activity" };
+        Self { change: None, only_these: true, ..Self::new(author).because(why) }
     }
 
     /// A model reads a conversation because somebody pressed a button for it.
@@ -52,16 +91,30 @@ impl By {
     }
 
     pub fn asked(self, answered: &Answered) -> Self {
-        Self { asked: Some((answered.by.clone(), answered.request)), ..self }
+        let change = self.change.or_else(|| (self.author == Author::Sorter).then(Uuid::now_v7));
+        let asked = Some((answered.by.clone(), answered.request));
+        Self { asked, change, line: Some(answered.purpose), ..self }
     }
 
-    pub fn is_rule(&self) -> bool {
-        matches!(self.author, Author::Rule { .. })
+    pub fn means_only_these(&self) -> bool {
+        self.only_these
     }
 
-    pub fn did(&self, did: Vec<Did>) -> Deed {
+    pub fn is_assistant(&self) -> bool {
+        self.author == Author::Assistant
+    }
+
+    pub fn did(&self, did: Vec<Did>) -> Done {
+        let turns = vec![vec![]; did.len()];
         let (model, request) = self.asked.clone().unzip();
-        Deed { at: Timestamp::now(), by: self.author.clone(), did, why: self.why.clone(), model, request }
+        let deed = Deed { at: Timestamp::now(), by: self.author.clone(), did, why: self.why.clone(), model, request };
+        Done { deed, turns, change: self.change, line: self.line }
+    }
+
+    /// The same for what can be undone.
+    fn turned(&self, did: Vec<(Did, Vec<Turn>)>) -> Done {
+        let (did, turns): (Vec<Did>, Vec<Vec<Turn>>) = did.into_iter().unzip();
+        Done { turns, ..self.did(did) }
     }
 }
 
@@ -86,9 +139,11 @@ pub struct State {
     remind_at: Option<SqlTimestamp>,
     is_vouched: bool,
     labels: Vec<String>,
+    label_ids: Vec<Uuid>,
     /// Where most people would say that it is. There is no folder while the hub looks for where another program put it.
     role: Option<String>,
     folder: Option<String>,
+    folder_id: Option<Uuid>,
     /// It is only in a folder that is a label, so the rest is still on its way here.
     is_label: bool,
 }
@@ -131,6 +186,53 @@ impl State {
             Change::Vouch(on) => differs(self.is_vouched != before.is_vouched, Did::Vouched(on)),
         }
     }
+
+    /// How to get from here back to `before`, after this change made a difference.
+    fn turns(&self, before: &Self, change: Change) -> Vec<Turn> {
+        let turn = |back: Change| vec![Turn { back, again: change }];
+        let place = || before.folder_id.zip(self.folder_id).filter(|(was, is)| was != is);
+        let place = || place().map(|(was, is)| Turn { back: Change::MoveTo(was), again: Change::MoveTo(is) });
+        match change {
+            Change::Read(on) => turn(Change::Read(!on)),
+            Change::Flag(on) => turn(Change::Flag(!on)),
+            Change::Move(_) | Change::MoveTo(_) => place().into_iter().collect(),
+            Change::Sort(_) => from_word(&before.kind).map(|kind| turn(Change::Sort(kind))).unwrap_or_default(),
+            Change::ToAnswer(on) => turn(Change::ToAnswer(!on)),
+            Change::Done(on) => turn(Change::Done(!on)),
+            Change::NoToDo(on) => turn(Change::NoToDo(!on)),
+            Change::Snooze(_) => turn(Change::Snooze(before.snoozed_until.map(|at| at.to_jiff()))),
+            Change::Remind(_) => turn(Change::Remind(before.remind_at.map(|at| at.to_jiff()))),
+            Change::Label { label, on } => turn(Change::Label { label, on: !on }),
+            Change::Mute(on) => {
+                let muted = (self.muted != before.muted).then_some(Turn { back: Change::Mute(!on), again: change });
+                muted.into_iter().chain(place()).collect()
+            }
+            Change::Vouch(on) => turn(Change::Vouch(!on)),
+        }
+    }
+
+    /// Whether it is as this change left it.
+    pub fn is_as(&self, change: Change) -> bool {
+        // The database knows no more than microseconds.
+        let same = |at: Option<SqlTimestamp>, other: Option<Timestamp>| {
+            at.map(|at| at.to_jiff().as_microsecond()) == other.map(|at| at.as_microsecond())
+        };
+        match change {
+            Change::Read(on) => self.unread != on,
+            Change::Flag(on) => self.flagged == on,
+            Change::Move(role) => self.role.as_deref().and_then(from_word) == Some(role),
+            Change::MoveTo(folder) => self.folder_id == Some(folder),
+            Change::Sort(kind) => from_word(&self.kind) == Some(kind),
+            Change::ToAnswer(on) => self.to_answer == on,
+            Change::Done(on) => self.is_done == on,
+            Change::NoToDo(on) => self.is_dropped == on,
+            Change::Snooze(until) => same(self.snoozed_until, until),
+            Change::Remind(at) => same(self.remind_at, at),
+            Change::Label { label, on } => self.label_ids.contains(&label) == on,
+            Change::Mute(on) => self.muted == on,
+            Change::Vouch(on) => self.is_vouched == on,
+        }
+    }
 }
 
 /// How these conversations are now.
@@ -139,10 +241,10 @@ pub async fn states(tx: &mut PgConnection, threads: &[Uuid]) -> Result<Vec<State
         "select t.id, t.unread, t.flagged, t.kind, t.to_answer, t.done_at is not null as is_done, t.dropped is not null as is_dropped,
              t.muted, t.snoozed_until, t.remind_at,
              exists (select from mails where thread = t.id and is_vouched) as is_vouched,
-             array(select name from labels where id = any(t.labels) order by name) as labels,
-             p.role, p.name as folder, coalesce(p.is_label, false) as is_label
+             array(select name from labels where id = any(t.labels) order by name) as labels, t.labels as label_ids,
+             p.role, p.name as folder, p.id as folder_id, coalesce(p.is_label, false) as is_label
          from threads t left join lateral (
-             select f.role, f.name, f.role is null and f.label is not null as is_label
+             select f.id, f.role, f.name, f.role is null and f.label is not null as is_label
              from copies c join mails m on m.id = c.mail join folders f on f.id = c.folder
              where m.thread = t.id
              order by case when f.role is null and f.label is null then 2 when f.role is null then 9
@@ -156,40 +258,57 @@ pub async fn states(tx: &mut PgConnection, threads: &[Uuid]) -> Result<Vec<State
     .await?)
 }
 
-async fn write_down(tx: &mut PgConnection, deeds: Vec<(Uuid, Deed)>) -> Result<()> {
-    if deeds.is_empty() {
-        return Ok(());
+async fn write_down(tx: &mut PgConnection, done: Vec<(Uuid, Done)>) -> Result<()> {
+    for (thread, Done { deed, turns, change, line }) in done {
+        // What a model was asked for is there in any case, and says how many it was about.
+        let change = change.filter(|_| deed.by == Author::Sorter || deed.did.iter().any(tells));
+        // One that was just deleted has no history.
+        sqlx::query(
+            "insert into deeds (thread, entry, change, turns, line, is_new)
+             select $1, $2, $3, $4, $5, $3 is not null where exists (select from threads where id = $1)",
+        )
+        .bind(thread)
+        .bind(Json(deed))
+        .bind(change)
+        .bind(change.map(|_| Json(turns)))
+        .bind(line)
+        .execute(&mut *tx)
+        .await?;
     }
-    let (threads, deeds): (Vec<Uuid>, Vec<Json<Deed>>) =
-        deeds.into_iter().map(|(thread, deed)| (thread, Json(deed))).unzip();
-    // One that was just deleted has no history.
-    sqlx::query(
-        "insert into deeds (thread, entry) select thread, entry from unnest($1::uuid[], $2::jsonb[]) as d (thread, entry)
-         where exists (select from threads where id = thread)",
-    )
-    .bind(threads)
-    .bind(deeds)
-    .execute(tx)
-    .await?;
     Ok(())
 }
 
 /// Writes down that something was done to these conversations, whatever it looks like.
-pub async fn note(tx: &mut PgConnection, threads: &[Uuid], deed: &Deed) -> Result<()> {
-    write_down(tx, threads.iter().map(|thread| (*thread, deed.clone())).collect()).await
+pub async fn note(tx: &mut PgConnection, threads: &[Uuid], done: &Done) -> Result<()> {
+    write_down(tx, threads.iter().map(|thread| (*thread, done.clone())).collect()).await
 }
 
 /// Writes down which of these changes made a difference since `before`.
 pub async fn note_changes(tx: &mut PgConnection, before: &[State], changes: &[Change], by: &By) -> Result<()> {
     compare(tx, before, by, |before, after| {
-        let mut did: Vec<Did> = vec![];
+        let mut did: Vec<(Did, Vec<Turn>)> = vec![];
         for change in changes {
             // Whoever opens a mail knows that.
             let is_plain = matches!(change, Change::Read(_)) && by.author == Author::Person;
-            let new = after.after(before, *change).filter(|new| !is_plain && !did.contains(new));
-            did.extend(new);
+            let is_known = |new: &Did| did.iter().any(|(known, _)| known == new);
+            let new = after.after(before, *change).filter(|new| !is_plain && !is_known(new));
+            did.extend(new.map(|new| (new, after.turns(before, *change))));
         }
         did
+    })
+    .await
+}
+
+/// Writes down what was done to conversations since `before`, each with the change that does the same, if there is one.
+pub async fn note_since(
+    tx: &mut PgConnection,
+    before: &[State],
+    did: Vec<(Did, Option<Change>)>,
+    by: &By,
+) -> Result<()> {
+    compare(tx, before, by, |before, after| {
+        let turns = |change: Change| after.after(before, change).map(|_| after.turns(before, change));
+        did.iter().map(|(did, change)| (did.clone(), change.and_then(turns).unwrap_or_default())).collect()
     })
     .await
 }
@@ -197,8 +316,8 @@ pub async fn note_changes(tx: &mut PgConnection, before: &[State], changes: &[Ch
 /// Writes down what somebody did in another program since `before`.
 pub async fn note_elsewhere(tx: &mut PgConnection, before: &[State]) -> Result<()> {
     compare(tx, before, &By::new(Author::Elsewhere), |before, after| {
-        let flagged = after.after(before, Change::Flag(after.flagged));
-        after.moved(before).into_iter().chain(flagged).collect()
+        let changes = after.folder_id.map(Change::MoveTo).into_iter().chain([Change::Flag(after.flagged)]);
+        changes.filter_map(|change| Some((after.after(before, change)?, after.turns(before, change)))).collect()
     })
     .await
 }
@@ -207,21 +326,21 @@ async fn compare(
     tx: &mut PgConnection,
     before: &[State],
     by: &By,
-    what: impl Fn(&State, &State) -> Vec<Did>,
+    what: impl Fn(&State, &State) -> Vec<(Did, Vec<Turn>)>,
 ) -> Result<()> {
     let ids: Vec<Uuid> = before.iter().map(|state| state.id).collect();
     let after = states(tx, &ids).await?;
     let deeds = after.iter().filter_map(|after| {
         let before = before.iter().find(|before| before.id == after.id)?;
         let did = what(before, after);
-        (!did.is_empty()).then(|| (after.id, by.did(did)))
+        (!did.is_empty()).then(|| (after.id, by.turned(did)))
     });
     write_down(tx, deeds.collect()).await
 }
 
 impl Store {
-    pub async fn note(&self, threads: &[Uuid], deed: &Deed) -> Result<()> {
-        note(&mut *self.pool.acquire().await?, threads, deed).await
+    pub async fn note(&self, threads: &[Uuid], done: &Done) -> Result<()> {
+        note(&mut *self.pool.acquire().await?, threads, done).await
     }
 
     /// Everything that happened to a conversation since the hub writes it down, the newest first.
@@ -233,29 +352,6 @@ impl Store {
                 .fetch_all(&self.pool)
                 .await?;
         Ok(deeds.into_iter().map(|deed| deed.0).collect())
-    }
-
-    /// What others than the person did to all the mail, or what was before `before`.
-    pub async fn activity(&self, before: Option<i64>) -> Result<MailActivity> {
-        let rows: Vec<(i64, Uuid, Uuid, String, Json<Deed>)> = sqlx::query_as(
-            "select d.id, t.id, t.mailbox, t.subject, d.entry from deeds d join threads t on t.id = d.thread
-             where ($1::bigint is null or d.id < $1) and d.entry -> 'by' ->> 'who' <> 'person'
-                 and ($2::uuid[] is null or t.mailbox = any($2))
-             order by d.id desc limit $3",
-        )
-        .bind(before)
-        .bind(&self.only)
-        .bind(PAGE)
-        .fetch_all(&self.pool)
-        .await?;
-        let next = rows.last().map(|(id, ..)| *id).filter(|_| rows.len() as i64 == PAGE);
-        let deed = |(_, thread, mailbox, subject, deed): (_, _, _, _, Json<Deed>)| MailDeed {
-            thread,
-            mailbox,
-            subject,
-            deed: deed.0,
-        };
-        Ok(MailActivity { deeds: rows.into_iter().map(deed).collect(), next })
     }
 
     /// What put a conversation where it is, and the last time that a model read it by itself.
@@ -296,13 +392,5 @@ impl Mail {
         // Nobody learns more about a conversation than they can open.
         let id = store.thread(thread).await?.line.id;
         store.history(id).await
-    }
-
-    /// What the AI, the rules, the hub and other programs did to all the mail of a person.
-    pub async fn activity(&self, reader: Reader, before: Option<i64>) -> Result<MailActivity> {
-        if !self.is_used_by(reader.user) {
-            return Ok(MailActivity::default());
-        }
-        self.open(reader).await?.activity(before).await
     }
 }

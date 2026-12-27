@@ -36,7 +36,13 @@
         .filter(part => part && part !== true)
         // Data can look like a design, but only html`…` makes one.
         .filter(part => part.part !== 'html' || __hub.is_design(part))
-        .map(part => isPlain(part) ? part : { part: 'text', text: part });
+        .map(part => isPlain(part) ? made(part) : { part: 'text', text: part });
+    // Whoever writes data instead of parts has to hear what a part is, and not only that this is none.
+    const made = part => {
+        if (part.part) return part;
+        const names = Object.keys(part).slice(0, 4).join(', ');
+        throw new TypeError(`{ ${names} } is data and not a part. Functions make parts from it, such as card("Clothes", [list([{ title: "Hat", text: "The warm one" }])])`);
+    };
     // What a small program ends with, when it does not return anything.
     const last = program => {
         if (!program) return [];
@@ -60,7 +66,7 @@
     };
     const item = thing => {
         if (!isPlain(thing)) return { title: thing };
-        const made = with_press(thing, 'press', 'check');
+        const made = with_press(thing, 'press', 'check', 'uncheck');
         if (made.tags) made.tags = made.tags.filter(Boolean).map(tag => isPlain(tag) ? with_press(tag, 'press') : { text: tag });
         if (made.buttons) made.buttons = made.buttons.filter(Boolean);
         return made;
@@ -70,6 +76,51 @@
         ({ ...more, fields: fields.filter(Boolean).map(f => isPlain(f) ? f : field(f)), done: press(done) });
     const field = (name, label = '', more = {}) => ({ name, label, ...more });
 
+    /// The page of a program that runs on a device. A function goes there as it is written, so nothing around it exists
+    /// there.
+    const page_of = (what, { html = '', css = '' }) => {
+        if (typeof what !== 'function') return String(what ?? '');
+        const code = Function.prototype.toString.call(what).replace(/<\/(script)/gi, '<\\/$1').replaceAll('<!--', '<\\!--');
+        // Runs once the page is there, wherever it is. Here, the lines of a mistake are those of the function.
+        return `<script type="module">await (${code})(hub);</script>${css && `<style>${css}</style>`}${html}`;
+    };
+    const on_device = (what, { data = null, files = [], acts = {}, html, css, ratio, height, about = '', key = '' } = {}) => {
+        const given = [files].flat().filter(Boolean);
+        return {
+            part: 'on_device',
+            id: String(key),
+            page: page_of(what, { html, css }),
+            about,
+            data: json(data ?? null),
+            ...(given.length && { files: given }),
+            acts: Object.entries(acts).filter(([, act]) => act).map(([name, act]) => ({ name, act: press(act) })),
+            ratio: ratio ?? (height ? null : 16 / 10),
+            height: height === 'auto' ? null : height,
+        };
+    };
+
+    /// The same for the same text, and short.
+    const mark_of = text => [...text].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)) >>> 0, 7).toString(36);
+    /// A text for somebody, whoever it is, which people can change before it goes out. If what it is made of changes, it
+    /// says something else, so what they had written into the old text stays with that one.
+    const message_to = (who, text, { phone, email, subject, send } = {}) => {
+        text = String(text ?? '');
+        const name = `to ${who} ${mark_of(text)}`;
+        const says = String(state()[name] ?? text);
+        const with_text = Object.entries({ subject: email && subject, body: says }).filter(([, value]) => value);
+        const more = `?${with_text.map(([key, value]) => `${key}=${encodeURIComponent(value.toWellFormed())}`).join('&')}`;
+        const ways = [
+            send && ['Send', send(says), 'send'],
+            email && ['Email', { link: `mailto:${encodeURIComponent(email).replaceAll('%40', '@')}${more}` }, 'mail'],
+            // Without a number they choose there who gets it.
+            (phone || !(send || email)) && ['Text message', { link: `sms:${String(phone ?? '').replace(/[^+\d]/g, '')}${more}` }, 'messages'],
+            ['Copy', { copy: says }, 'copy'],
+        ];
+        const buttons = ways.filter(Boolean).map(([label, act, icon], at) => ({ part: 'button', label, press: press(act), icon, primary: !at }));
+        const written = { ...form([field(name, '', { kind: 'long', value: says })], { set: { to: {}, forget: [] } }), part: 'form', live: true };
+        return { part: 'card', title: `To ${who}`, parts: [written, { part: 'row', parts: buttons }] };
+    };
+
     const found = which => Array.isArray(which) ? { ids: which } : { search: which };
 
     // Dates are texts such as 2026-12-24. The time of day of a longer one does not matter here.
@@ -78,12 +129,23 @@
     const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+    /// Whether somebody has pressed something, and the action of it runs.
+    let acts = false;
+    /// Looks something up in the app, or does something with it. While a page is drawn, that is what a press will do.
+    const use = (name, input = {}, more = {}) => {
+        const title = typeof more === 'string' ? more : more.title;
+        const said = call_hub('use', { now: acts, name, input, title });
+        if ('answer' in said) return said.answer;
+        return acts ? undefined : { run: { action: 'hub.use', with: { name, input, title }, confirm: more.confirm } };
+    };
+
     let zone = 'UTC';
     const dates = (repeat, first, more) => call_hub('dates', { repeat, first, zone, ...more });
 
     Object.assign(globalThis, {
         sql: query('own'),
         family_sql: query('family'),
+        use,
         use_device: (id, command, to = null) => call_hub('device', { id, do: command, to }),
 
         text: (text, more = {}) => ({ part: 'text', text, ...more }),
@@ -122,13 +184,16 @@
             ({ part: 'slider', name, least, most, ...more, value: Number(state()[name] ?? value) || 0 }),
         search: (name, placeholder) => ({ part: 'search', name, placeholder, value: state()[name] ?? '' }),
         empty: (title, more = {}) => ({ part: 'empty', title, ...more }),
+        message_to,
         divider: () => ({ part: 'divider' }),
         event: (id, more = {}) => ({ part: 'event', id, ...more }),
         agenda: (from, until, more = {}) => ({ part: 'agenda', from, until, ...more }),
         photos: (which, more) => ({ part: 'photos', ...found(which), ...more }),
         files: (which, more) => ({ part: 'files', ...found(which), ...more }),
+        attachments: (id, more = {}) => ({ part: 'attachments', id, ...more }),
         devices: (which = {}, more) => ({ part: 'devices', ...(Array.isArray(which) ? { ids: which } : which), ...more }),
         drawing: (svg, about = '') => ({ part: 'drawing', svg, about }),
+        on_device,
 
         field,
         act: act_,
@@ -137,6 +202,7 @@
         ask: text => ({ ask: text }),
         screen: name => ({ screen: name }),
         link: address => ({ link: address }),
+        copy: text => ({ copy: String(text) }),
         open_thing: (kind, id) => ({ open: { kind, id: String(id) } }),
         share: (id, name) => ({ share: { id, name } }),
 
@@ -147,12 +213,41 @@
             const away = days_until(text), then = date(text);
             if (away >= -1 && away <= 1) return ['Yesterday', 'Today', 'Tomorrow'][away + 1];
             if (away > 1 && away < 7) return WEEKDAYS[then.getUTCDay()];
-            const year = then.getUTCFullYear() === date(today).getUTCFullYear() ? '' : ` ${then.getUTCFullYear()}`;
+            // Nobody needs the year for a day in January when it is December.
+            const is_clear = then.getUTCFullYear() === date(today).getUTCFullYear() || Math.abs(away) < 180, year = is_clear ? '' : ` ${then.getUTCFullYear()}`;
             return `${then.getUTCDate()} ${MONTHS[then.getUTCMonth()]}${year}`;
         },
         next_day: (repeat, first, after = null) => dates(repeat, first, { ask: 'next', after }),
         repeat_days: (repeat, first, from, to) => dates(repeat, first, { ask: 'days', from, to }),
         repeat_text: (repeat, first = today) => dates(repeat, first, { ask: 'text' }),
+        /// A question about many things to which only an AI knows the answer, see guide.md. `of` is what it said about one of
+        /// them so far, and `ask` says in a rule which ones there are.
+        judgment: ({ title, question, answers }) => {
+            const possible = Object.keys(answers), known = new Map();
+            const asked = [question, ...possible.map(answer => `- ${answer}: ${answers[answer]}`)].join('\n');
+            const words = thing => String(thing).trim().slice(0, 300);
+            return {
+                of(thing, place = everywhere[0]) {
+                    if (!known.has(place)) {
+                        const all = place.sql`select thing, answer from judgments where question = ${asked} and answer is not null`;
+                        known.set(place, new Map(all.map(one => [one.thing, one.answer])));
+                    }
+                    const answer = known.get(place).get(words(thing));
+                    return possible.includes(answer) ? answer : undefined;
+                },
+                ask(things) {
+                    const all = [...new Set(things.map(words))].filter(Boolean);
+                    if (all.length) sql`
+                        insert into judgments (question, title, answers, thing)
+                        select ${asked}, ${title}, ${possible}::text[], unnest(${all}::text[])
+                        on conflict (question, thing) do update set wanted_on = current_date where judgments.wanted_on < current_date`;
+                },
+            };
+        },
+        /// What most families buy, with the words before it, such as `buy `.
+        words_to_buy: () => call_hub('things', { text: null, words: [] }),
+        /// Every single thing in a text such as "Buy milk, eggs and bread".
+        things_in: (text, words) => call_hub('things', { text: String(text), words }),
     });
 
     let remembered = {};
@@ -176,6 +271,18 @@
         },
         state: () => json(remembered),
         act({ action, with: given, values }, actions) {
+            acts = true;
+            try {
+                return this.does({ action, given, values }, actions);
+            } finally {
+                acts = false;
+            }
+        },
+        does({ action, given, values }, actions) {
+            if (action === 'hub.use') {
+                use(given.name, { ...given.input, ...values }, given.title);
+                return json({ said: null });
+            }
             if (typeof actions?.[action] !== 'function') throw new Error(`No action named ${action}`);
             try {
                 let repeats = action === 'plan' && values?.repeat;
@@ -208,6 +315,12 @@
             const all = (calendar(from, to) ?? []).flat(Infinity).filter(Boolean);
             return json(all.map(thing => with_press(item(thing), 'move')));
         },
+        /// Which widgets there are. Without a list of them there is one.
+        widgets(widgets) {
+            const all = widgets ? [widgets() ?? []].flat(Infinity).filter(Boolean) : [{}];
+            return json(all.map(({ id = '', open = {}, ...one }) => ({ ...one, id: String(id), open: open.set?.to ?? open })));
+        },
+        widget: (widget, id) => json({ parts: tidy(widget(id, remembered)), state: remembered }),
         notices(notices) {
             const all = (notices() ?? []).flat(Infinity).filter(Boolean);
             return json(all.map(thing => ({

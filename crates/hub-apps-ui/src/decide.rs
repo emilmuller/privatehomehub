@@ -2,29 +2,29 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, WeakEntity, Window, div, px};
-use hub_app::{Account, failure, online};
+use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
+use hub_app::{Account, AskHub, failure};
 use hub_client::{
     Error,
     protocol::{
+        ProblemCode,
         apps::{Access, Allowed, AppPassword, AppRequest, AreaInfo, ConnectedApp},
         clean_name,
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Copyable, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog,
-    dialog_buttons, on_off, open_dialog, smooth,
+    ActiveStyle, Asked, Button, Copyable, Field, FormGroup, Icon, Kind, Notice, Segmented, StyledText, Sure, Tone,
+    close_dialog, dialog_buttons, form_item, letter_tile, on_off, open_dialog, row_icon, smooth,
 };
 
-use crate::{
-    look::{icon_of, tile},
-    page::Page,
-};
+use crate::{list::CODE, look::icon_of};
 
 /// Which app it is about.
 pub enum About {
     /// One that signs in with a password. The person gives it a name.
     New,
+    /// One that shows a code. This is what somebody typed of it already.
+    Code(String),
     /// One that shows a code and waits.
     Asking {
         code: String,
@@ -34,11 +34,11 @@ pub enum About {
 }
 
 pub struct Decide {
-    page: WeakEntity<Page>,
     about: About,
     areas: Vec<AreaInfo>,
     addresses: Vec<String>,
     allowed: Allowed,
+    /// What the app is called, or the code that it shows.
     name: Entity<InputState>,
     busy: bool,
     trouble: Option<SharedString>,
@@ -47,16 +47,9 @@ pub struct Decide {
 }
 
 impl Decide {
-    pub fn open(
-        about: About,
-        areas: Vec<AreaInfo>,
-        addresses: Vec<String>,
-        page: WeakEntity<Page>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    pub fn open(about: About, areas: Vec<AreaInfo>, addresses: Vec<String>, window: &mut Window, cx: &mut App) {
         let (title, mut allowed) = match &about {
-            About::New => ("Connect an app".to_owned(), Allowed::default()),
+            About::New | About::Code(_) => ("Connect an app".to_owned(), Allowed::default()),
             About::Asking { request, .. } => (format!("Allow {} to connect?", request.name), request.wants.clone()),
             About::Known(app) => (app.name.clone(), app.allowed.clone()),
         };
@@ -64,33 +57,78 @@ impl Decide {
         if let ([only], true) = (areas.as_slice(), allowed.areas.is_empty()) {
             allowed.areas.insert(only.id.clone(), Access::Read);
         }
-        let is_new = matches!(about, About::New);
+        let has_field = matches!(about, About::New | About::Code(_));
         let make = move |window: &mut Window, cx: &mut Context<Self>| {
-            let name = cx.new(|cx| InputState::new(window, cx).placeholder("Thunderbird on my laptop"));
+            let (example, typed) = match &about {
+                About::Code(code) => ("abcd-2345", code.clone()),
+                _ => ("Thunderbird on my laptop", String::new()),
+            };
+            let name = cx.new(|cx| InputState::new(window, cx).placeholder(example).default_value(typed));
             cx.subscribe_in(&name, window, |this: &mut Self, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } if this.is_complete(cx) => this.save(window, cx),
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => {
+                    this.trouble = None;
+                    cx.notify();
+                }
                 _ => {}
             })
             .detach();
-            Self { page, about, areas, addresses, allowed, name, busy: false, trouble: None, password: None }
+            let mut this = Self { about, areas, addresses, allowed, name, busy: false, trouble: None, password: None };
+            if this.has_code(cx) {
+                this.find(cx);
+            }
+            this
         };
         let make = move |window: &mut Window, cx: &mut App| -> Asked {
             let view = cx.new(|cx| make(window, cx));
             let focus = view.read(cx).name.focus_handle(cx);
-            if is_new { Asked::focused(view, focus) } else { view.into() }
+            if has_field { Asked::focused(view, focus) } else { view.into() }
         };
         open_dialog(title, px(520.), make, window, cx);
     }
 
     fn is_complete(&self, cx: &App) -> bool {
-        let named = !matches!(self.about, About::New) || clean_name(&self.name.read(cx).value()).is_ok();
-        named && !self.allowed.areas.is_empty() && !self.busy
+        let has_all = match self.about {
+            About::New => clean_name(&self.name.read(cx).value()).is_ok() && !self.allowed.areas.is_empty(),
+            About::Code(_) => self.has_code(cx),
+            About::Asking { .. } | About::Known(_) => !self.allowed.areas.is_empty(),
+        };
+        has_all && !self.busy
+    }
+
+    fn has_code(&self, cx: &App) -> bool {
+        let typed = self.name.read(cx).value();
+        matches!(self.about, About::Code(_)) && typed.chars().filter(char::is_ascii_alphanumeric).count() == CODE
+    }
+
+    /// Finds out which app shows this code.
+    fn find(&mut self, cx: &mut Context<Self>) {
+        let (session, code) = (Account::session(cx), self.name.read(cx).value().to_string());
+        (self.busy, self.trouble) = (true, None);
+        let asked = code.clone();
+        cx.ask(async move { session.app_request(&asked).await }, |this, answer, cx| {
+            this.busy = false;
+            match answer {
+                Ok(request) => {
+                    this.allowed = request.wants.clone();
+                    this.about = About::Asking { code, request };
+                }
+                Err(Error::Refused(problem)) if problem.code == ProblemCode::NotFound => {
+                    let words = "No app is waiting for this code. Codes expire after ten minutes.";
+                    this.trouble = Some(words.into());
+                }
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.notify();
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (session, allowed) = (Account::session(cx), self.allowed.clone());
         match &self.about {
+            About::Code(_) => self.find(cx),
             About::New => {
                 let name = self.name.read(cx).value().to_string();
                 self.run(window, cx, async move { session.connect_app(&name, allowed).await.map(Some) });
@@ -112,6 +150,19 @@ impl Decide {
         self.run(window, cx, async move { session.answer_app(&code, None).await.map(|()| None) });
     }
 
+    fn ask_to_disconnect(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let About::Known(app) = &self.about else { return };
+        let words = "It loses access immediately. Data it already downloaded isn't deleted.";
+        let then = Sure::then(|this: &mut Self, window, cx| this.disconnect(window, cx), window, cx);
+        Sure::lose(format!("Disconnect {}?", app.name), words, "Disconnect", then, window, cx);
+    }
+
+    fn disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let About::Known(app) = &self.about else { return };
+        let (session, id) = (Account::session(cx), app.id);
+        self.run(window, cx, async move { session.disconnect_app(id).await.map(|()| None) });
+    }
+
     /// Closes the dialog when it is done, unless there is a password to show.
     fn run(
         &mut self,
@@ -121,23 +172,18 @@ impl Decide {
     ) {
         self.busy = true;
         self.trouble = None;
-        let call = online(cx, call);
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(password) => {
-                        this.page.update(cx, |page, cx| page.forget_trouble(cx)).ok();
-                        if password.is_none() {
-                            close_dialog(window, cx);
-                        }
-                        this.password = password;
+        cx.ask_in(window, call, |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(password) => {
+                    if password.is_none() {
+                        close_dialog(window, cx);
                     }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                    this.password = password;
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -185,11 +231,12 @@ impl Decide {
             })
             .into_any_element()
         };
-        choice(icon_of(&area.id), &area.name, &area.about, control, index == 0, cx).into_any_element()
+        form_item(row_icon(icon_of(&area.id), cx), area.name.clone(), area.about.clone(), cx)
+            .child(control)
+            .into_any_element()
     }
 
     fn questions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
         let areas: Vec<_> = self.areas.iter().enumerate().map(|(index, area)| self.area(index, area, cx)).collect();
         let private = self.allowed.private;
         let turn = cx.listener(|this, on: &bool, _, cx| {
@@ -197,27 +244,16 @@ impl Decide {
             cx.notify();
         });
         let private = on_off("private", "Private items", private, cx, move |on, window, cx| turn(&on, window, cx));
-        let private = choice(
-            Icon::Lock,
-            "Private items",
-            "If this is off, the app only sees what everyone at home can see",
-            private.into_any_element(),
-            false,
-            cx,
-        );
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(div().text_strong(&style).child("Permissions"))
-            .child(frame(cx).children(areas).child(private))
+        let about_private = "If this is off, the app only sees what everyone at home can see";
+        let private = form_item(row_icon(Icon::Lock, cx), "Private items", about_private, cx).child(private);
+        FormGroup::new().title("Permissions").children(areas).child(private)
     }
 
     /// Who is asking. What an app calls itself could be a lie, but its website is certain.
     fn who(&self, cx: &App) -> Option<AnyElement> {
         let style = cx.style();
         let (name, website, goes_to) = match &self.about {
-            About::New => return None,
+            About::New | About::Code(_) => return None,
             About::Asking { request, .. } => (&request.name, Some(&request.website), request.goes_to.as_ref()),
             About::Known(app) => (&app.name, app.website.as_ref(), None),
         };
@@ -233,7 +269,7 @@ impl Decide {
                 .flex()
                 .items_center()
                 .gap(px(14.))
-                .child(tile(name, px(48.), cx))
+                .child(letter_tile(name, px(48.), cx))
                 .child(
                     div()
                         .flex()
@@ -260,6 +296,7 @@ impl Decide {
     fn ask(&self, cx: &mut Context<Self>) -> AnyElement {
         let (yes, no) = match self.about {
             About::New => ("Create password", "Cancel"),
+            About::Code(_) => ("Continue", "Cancel"),
             About::Asking { .. } => ("Allow", "Deny"),
             About::Known(_) => ("Save", "Cancel"),
         };
@@ -273,6 +310,21 @@ impl Decide {
             .kind(if asks { Kind::Danger } else { Kind::Standard })
             .disabled(self.busy)
             .on_click(cx.listener(|this, _, window, cx| this.turn_away(window, cx)));
+        let disconnect = matches!(self.about, About::Known(_)).then(|| {
+            Button::new("disconnect", "Disconnect")
+                .kind(Kind::Danger)
+                .disabled(self.busy)
+                .on_click(cx.listener(|this, _, window, cx| this.ask_to_disconnect(window, cx)))
+                .into_any_element()
+        });
+        if matches!(self.about, About::Code(_)) {
+            let code = Field::new(&self.name, "Code")
+                .hint("The app shows it when you connect it with your hub.")
+                .error(self.trouble.clone())
+                .disabled(self.busy);
+            let buttons = dialog_buttons(main, other, None, cx);
+            return div().flex().flex_col().gap(px(20.)).child(code).child(buttons).into_any_element();
+        }
         div()
             .flex()
             .flex_col()
@@ -294,7 +346,7 @@ impl Decide {
                     "If someone else sent you this code, choose Deny. Otherwise they get access to your account.",
                 ))
             })
-            .child(dialog_buttons(main, other, None, cx))
+            .child(dialog_buttons(main, other, disconnect, cx))
             .into_any_element()
     }
 
@@ -319,14 +371,8 @@ impl Decide {
         }));
         fields.push(("Username".into(), made.username.clone()));
         fields.push(("Password".into(), made.password.clone()));
-        let rows = fields.into_iter().enumerate().map(|(index, (label, value))| {
-            div().when(index > 0, |this| this.border_t_1().border_color(style.colors.divider)).child(Copyable::new(
-                ("copy", index),
-                label,
-                value,
-            ))
-        });
-        let rows: Vec<_> = rows.collect();
+        let rows = fields.into_iter().enumerate();
+        let rows = rows.map(|(index, (label, value))| Copyable::new(("copy", index), label, value));
         let only_here = hub.starts_with("http://");
         let close = Button::new("close", "Done").primary().on_click(|_, window, cx| close_dialog(window, cx));
         div()
@@ -334,7 +380,7 @@ impl Decide {
             .flex_col()
             .gap(px(20.))
             .child(
-                div().flex().items_center().gap(px(14.)).child(tile(&made.app.name, px(48.), cx)).child(
+                div().flex().items_center().gap(px(14.)).child(letter_tile(&made.app.name, px(48.), cx)).child(
                     div()
                         .flex()
                         .flex_col()
@@ -349,7 +395,7 @@ impl Decide {
                         ),
                 ),
             )
-            .child(frame(cx).children(rows))
+            .child(FormGroup::new().children(rows))
             .when(only_here, |this| {
                 this.child(
                     Notice::new(Tone::Info, "Only works on the hub's computer")
@@ -368,37 +414,4 @@ impl Render for Decide {
             None => self.ask(cx),
         }
     }
-}
-
-fn frame(cx: &App) -> gpui_kit::Div {
-    let style = cx.style();
-    div()
-        .flex()
-        .flex_col()
-        .rounded(style.metrics.card_radius)
-        .border_1()
-        .border_color(style.colors.divider)
-        .bg(style.colors.card)
-}
-
-fn choice(icon: Icon, name: &str, about: &str, control: AnyElement, first: bool, cx: &App) -> impl IntoElement + use<> {
-    let style = cx.style();
-    div()
-        .flex()
-        .items_center()
-        .gap(px(14.))
-        .px(px(14.))
-        .py(px(12.))
-        .when(!first, |this| this.border_t_1().border_color(style.colors.divider))
-        .child(icon.size(px(16.)).text_color(style.colors.accent_text))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_body(&style).child(name.to_owned()))
-                .child(div().text_caption(&style).child(about.to_owned())),
-        )
-        .child(control)
 }

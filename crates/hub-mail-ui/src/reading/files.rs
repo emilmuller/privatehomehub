@@ -1,24 +1,22 @@
 //! What came with a mail: photos and letters as small pictures that open in the app, and everything else as a card.
 
-use std::{path::PathBuf, time::Duration};
-
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, Context, ObjectFit, PathPromptOptions, Role, SharedString, Window, div, img, px};
-use hub_app::{Account, open, words::size};
+use gpui_kit::{Anchor, AnyElement, Context, ObjectFit, Role, SharedString, Window, div, img, px};
+use hub_app::{Account, ask_folder, ask_where_to, open, show, words::size};
 use hub_client::{
     Error,
     protocol::{
-        Audience, Destination,
+        Keep, Kept,
         mail::{Mail, MailFile},
     },
 };
-use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, Picked, StyledText, Tone, menu, motion::Rise};
+use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, Picked, Reachable, StyledText, Tone, menu, motion::Appears};
 use uuid::Uuid;
 
 use super::{Busy, Reading};
 use crate::{
+    attachments::{fetch, file_of, id_of},
     looks::Sheet,
-    viewer::{Did, Viewer},
 };
 
 /// A small picture, and what is below it.
@@ -42,26 +40,12 @@ fn places() -> Vec<Picked> {
 }
 
 impl Reading {
-    /// Shows it here if the app can, and in another program if not.
-    fn look_at(&mut self, mail: &Mail, file: &MailFile, window: &mut Window, cx: &mut Context<Self>) {
-        let files: Vec<_> = mail.files.iter().filter(|file| self.can_show(mail.id, file, cx)).cloned().collect();
-        let Some(at) = files.iter().position(|one| one.index == file.index) else {
-            return self.open_file(mail.id, file, window, cx);
-        };
-        self.said = None;
-        let id = mail.id;
-        let viewer = cx.new(|cx| Viewer::new(id, files, at, window, cx));
-        let does = cx.subscribe_in(&viewer, window, move |this, _, did: &Did, window, cx| match did {
-            Did::Closed => {
-                (this.viewer, this.said) = (None, None);
-                cx.notify();
-            }
-            Did::Keep(file) => this.save(id, vec![file.clone()], Place::Hub, window, cx),
-            Did::Download(file) => this.save(id, vec![file.clone()], Place::Computer, window, cx),
-            Did::Open(file) => this.open_file(id, file, window, cx),
-        });
-        self.viewer = Some((viewer, does));
-        cx.notify();
+    /// Shows it in the app if that can, and in another program if not.
+    fn look_at(&mut self, mail: Uuid, file: &MailFile, window: &mut Window, cx: &mut Context<Self>) {
+        match self.thread.ready().filter(|_| file.has_look()) {
+            Some(thread) => show(file_of(thread, mail, file), cx),
+            None => self.open_file(mail, file, window, cx),
+        }
     }
 
     /// A file that is damaged or locked has nothing to look at.
@@ -74,14 +58,7 @@ impl Reading {
         if !open::can_open(&file.name) {
             return self.save(mail, vec![file.clone()], Place::Computer, window, cx);
         }
-        let (session, index) = (Account::session(cx), file.index);
-        let fetch = async move |path: PathBuf| {
-            let content = session.mail_file(mail, index).await?;
-            tokio::fs::write(path, content).await.map_err(|error| Error::Disk(error.into()))
-        };
-        // Each file of a mail has a place of its own.
-        let id = Uuid::from_u128(mail.as_u128() ^ (u128::from(index) + 1));
-        let opened = open::open(id, &file.name, fetch, cx);
+        let opened = open::open(id_of(mail, file.index), &file.name, fetch(mail, file.index, cx), cx);
         self.wait_for(opened, cx);
     }
 
@@ -94,39 +71,31 @@ impl Reading {
 
     fn keep(&mut self, mail: Uuid, files: Vec<MailFile>, window: &mut Window, cx: &mut Context<Self>) {
         let call = async move |session: hub_client::Session| {
-            let to = Destination { space: Audience::Private, parent: None };
-            let mut names = Vec::new();
+            let mut kept = Vec::new();
             for file in files {
-                names.push(session.keep_mail_file(mail, file.index, &to).await?.name);
+                kept.push(session.keep_mail_file(mail, file.index, &Keep::UNSORTED).await?);
             }
-            Ok(names)
+            Ok(kept)
         };
-        let done = |this: &mut Self, names: Vec<String>, _: &mut Window, _: &mut Context<Self>| {
-            this.said = Some((Tone::Success, format!("Saved {} to your files.", said_of(&names)).into()));
+        let done = |this: &mut Self, kept: Vec<Kept>, _: &mut Window, _: &mut Context<Self>| {
+            this.said = Some((Tone::Success, said_of_kept(&kept).into()));
         };
         self.ask(Busy::Opening, call, done, window, cx);
     }
 
     /// Asks where on this computer they should go.
     fn download(&mut self, mail: Uuid, files: Vec<MailFile>, window: &Window, cx: &mut Context<Self>) {
-        let home = std::env::home_dir().unwrap_or_default();
-        let folder = Some(home.join("Downloads")).filter(|folder| folder.is_dir()).unwrap_or(home);
         let paths = match files.as_slice() {
             [file] => {
-                let asked = cx.prompt_for_new_path(&folder, Some(&open::safe_name(&file.name)));
-                cx.spawn(async move |_, _| Some(vec![asked.await.ok()?.ok()??]))
+                let asked = ask_where_to(&file.name, cx);
+                cx.spawn(async move |_, _| Some(vec![asked.await?]))
             }
             files => {
-                let names: Vec<_> = files.iter().map(|file| open::safe_name(&file.name)).collect();
-                let asked = cx.prompt_for_paths(PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: Some("Download here".into()),
-                });
+                let names: Vec<_> = files.iter().map(|file| file.name.clone()).collect();
+                let asked = ask_folder("Download here", window);
                 cx.spawn(async move |_, _| {
-                    let folder = asked.await.ok()?.ok()??.into_iter().next()?;
-                    Some(free_paths(&folder, &names))
+                    let folder = asked.await?;
+                    Some(open::free_paths(&folder, names.iter().map(String::as_str)))
                 })
             }
         };
@@ -137,7 +106,7 @@ impl Reading {
                 let mut names = Vec::new();
                 for (file, path) in files.into_iter().zip(paths) {
                     let content = session.mail_file(mail, file.index).await?;
-                    tokio::fs::write(path, content).await.map_err(|error| Error::Disk(error.into()))?;
+                    hub_disk::write(path, content).await.map_err(|error| Error::Disk(error.into()))?;
                     names.push(file.name);
                 }
                 Ok(names)
@@ -216,7 +185,7 @@ impl Reading {
             None => stage.items_center().child(FileIcon::of(&file.name).size(px(34.))).into_any_element(),
             Some(photo) if file.is_photo() => {
                 let photo = img(photo).size_full().object_fit(ObjectFit::Cover).rounded_t(radius - px(1.));
-                stage.child(photo).rise_for(APPEARS, 0., format!("{id}-look"), 0).into_any_element()
+                stage.child(photo).appears(SharedString::from(format!("{id}-look"))).into_any_element()
             }
             Some(page) => {
                 let shape = page.size(0);
@@ -230,10 +199,10 @@ impl Reading {
                     .bg(gpui_kit::white())
                     .shadow_sm()
                     .child(img(page).size_full());
-                stage.child(paper).rise_for(APPEARS, 0., format!("{id}-look"), 0).into_any_element()
+                stage.child(paper).appears(SharedString::from(format!("{id}-look"))).into_any_element()
             }
         };
-        let (shown, this_file) = (mail.clone(), file.clone());
+        let (shown, this_file) = (mail.id, file.clone());
         div()
             .id(id.clone())
             .role(Role::Button)
@@ -244,9 +213,10 @@ impl Reading {
             .rounded(radius)
             .bg(c.subtle_hover)
             .border_1()
-            .border_color(c.card_border)
+            .border_color(c.edge)
             .hover(|this| this.border_color(c.accent))
-            .on_click(cx.listener(move |this, _, window, cx| this.look_at(&shown, &this_file, window, cx)))
+            .reachable(cx)
+            .on_click(cx.listener(move |this, _, window, cx| this.look_at(shown, &this_file, window, cx)))
             .child(stage)
             .child(
                 div()
@@ -259,7 +229,7 @@ impl Reading {
                     .rounded_b(radius - px(1.))
                     .bg(c.on_pane(c.card))
                     .border_t_1()
-                    .border_color(c.card_border)
+                    .border_color(c.edge)
                     .child(FileIcon::of(&file.name).size(px(20.)))
                     .child(
                         div()
@@ -289,8 +259,6 @@ impl Reading {
             .pr(px(4.))
             .rounded(style.metrics.card_radius)
             .bg(c.card)
-            .border_1()
-            .border_color(c.card_border)
             .child(
                 div()
                     .id(id)
@@ -305,6 +273,7 @@ impl Reading {
                     .py(px(9.))
                     .rounded(style.metrics.card_radius)
                     .hover(|this| this.bg(c.subtle_hover))
+                    .reachable(cx)
                     .on_click(cx.listener(move |this, _, window, cx| this.open_file(mail, &opens, window, cx)))
                     .child(FileIcon::of(&file.name).size(px(26.)))
                     .child(
@@ -319,43 +288,21 @@ impl Reading {
     }
 }
 
-const APPEARS: Duration = Duration::from_millis(160);
+/// Somebody may have had some of them already, maybe with another name.
+fn said_of_kept(kept: &[Kept]) -> String {
+    let names = |was_there: bool| -> Vec<String> {
+        kept.iter().filter(|kept| kept.was_there == was_there).map(|kept| kept.file.name.clone()).collect()
+    };
+    let (new, known) = (names(false), names(true));
+    let new = (!new.is_empty()).then(|| format!("Saved {} to your files.", said_of(&new)));
+    let are = if known.len() == 1 { "is" } else { "are" };
+    let known = (!known.is_empty()).then(|| format!("{} {are} already in your files.", said_of(&known)));
+    new.into_iter().chain(known).collect::<Vec<_>>().join(" ")
+}
 
 fn said_of(names: &[String]) -> String {
     match names {
         [name] => format!("“{name}”"),
         names => format!("{} attachments", names.len()),
-    }
-}
-
-/// A place for each of them in a folder, without writing over anything.
-fn free_paths(folder: &std::path::Path, names: &[String]) -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> = Vec::new();
-    for name in names {
-        let (stem, ending) = match name.rsplit_once('.') {
-            Some((stem, ending)) => (stem, format!(".{ending}")),
-            None => (name.as_str(), String::new()),
-        };
-        let others = (2..).map(|count| folder.join(format!("{stem} ({count}){ending}")));
-        let free =
-            std::iter::once(folder.join(name)).chain(others).find(|path| !path.exists() && !paths.contains(path));
-        paths.extend(free);
-    }
-    paths
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn files_with_the_same_name_do_not_replace_each_other() {
-        let folder = std::env::temp_dir().join(format!("hub-mail-files-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("photo.jpg"), "there already").unwrap();
-        let names = ["photo.jpg", "photo.jpg", "README"].map(str::to_owned);
-        let paths = free_paths(&folder, &names);
-        assert_eq!(paths, ["photo (2).jpg", "photo (3).jpg", "README"].map(|name| folder.join(name)));
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

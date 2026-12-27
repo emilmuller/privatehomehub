@@ -6,11 +6,16 @@ use hub_plugins::{Ability, GUIDE};
 use hub_protocol::plugins::{
     About, BuildPlugin, ChangePlugin, Given, PluginProgram, PluginState, Plugins, SettingKind, Step,
 };
+use hub_words::shortened;
 use schemars::JsonSchema;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use super::{Failure, Job, Output, Request, Sent, Work, cut, skill::Edit, skill::edited};
+use super::{
+    Failure, Job, Output, Request, Sent, Work, cut,
+    edits::{Edit, edited},
+    given::in_words,
+};
 use crate::{
     account::{Account, WorksFor},
     deeds::HubRequest,
@@ -53,7 +58,7 @@ fn state(plugin: &hub_protocol::plugins::Plugin) -> String {
         PluginState::Unfinished => {
             let labels = plugin.about.settings.iter().map(|setting| setting.label.as_str());
             let labels = labels.collect::<Vec<_>>().join(", ");
-            format!("waits until someone sets it up in the app under Settings, Plugins ({labels})")
+            format!("waits until someone sets it up in the app under Settings, Connections ({labels})")
         }
         PluginState::Starting => "starting".into(),
         PluginState::Working => "works".into(),
@@ -120,7 +125,7 @@ impl Job for LookAtPlugins {
         }
         text.push_str(
             "\n# Come with the hub\nIf one of them fits, do not build another. The owner adds it in the app under \
-             Settings, Plugins, and enters passwords there. Never ask for a password here.\n",
+             Settings, Connections, and enters passwords there. Never ask for a password here.\n",
         );
         all.offers.iter().for_each(|offer| text.push_str(&format!("- {}: {}\n", offer.about.name, offer.about.about)));
         Ok(format!("{text}\n{GUIDE}").into())
@@ -186,6 +191,11 @@ impl Job for SavePlugin {
         be read. You get to know how its first run went, so correct it until it works, and look at the rows it wrote.";
     const CHANGES: bool = true;
 
+    /// It goes on running, with whatever it reaches.
+    fn is_lasting(_: &Self::Input) -> bool {
+        true
+    }
+
     fn title(input: &Self::Input) -> String {
         match &input.plugin {
             Some(name) => format!("Updating the plugin “{name}”"),
@@ -213,9 +223,9 @@ impl Job for SavePlugin {
         Ok(Some(Request {
             keys: vec!["plugin:build".into()],
             question,
-            details: format!("{about}\nConnects to: {reaches}\n{why}\n\n{code}"),
-            can_always: false,
-            always: None,
+            details: format!("{about}\nConnects to: {reaches}\n{why}"),
+            code,
+            ..Request::default()
         }))
     }
 
@@ -230,7 +240,7 @@ impl Job for SavePlugin {
             if let Step::Asks { why, .. } = ask(work, "POST", format!("/plugins/{}", plugin.id), Some(change)).await? {
                 return Ok(format!(
                     "Saved, but it isn't running yet: {why}. The person enters all of its settings in the app under \
-                     Settings, Plugins."
+                     Settings, Connections."
                 )
                 .into());
             }
@@ -283,18 +293,17 @@ impl Job for UsePlugin {
         let ability = ability(&work.account, input)?;
         let careful = ability.actions[&input.action].careful;
         // What it is given leaves the home.
-        Ok((careful || work.is_private()).then(|| Request {
+        if !careful && !work.keeps_to_itself() {
+            return Ok(None);
+        }
+        let details = in_words(work, &Value::Object(input.input.clone())).await?;
+        Ok(Some(Request {
             keys: vec![format!("plugin:{}:{}", ability.plugin, input.action)],
             question: format!("{}?", input.what.trim_end_matches(['.', '?', '!'])),
-            details: format!(
-                "{}: {} ({})\n{}",
-                ability.name,
-                ability.actions[&input.action].about,
-                input.action,
-                serde_json::to_string_pretty(&input.input).unwrap_or_default()
-            ),
+            details: format!("{}: {}\n{details}", ability.name, ability.actions[&input.action].about).trim_end().into(),
+            code: format!("{}\n{}", input.action, serde_json::to_string_pretty(&input.input).unwrap_or_default()),
             can_always: !careful,
-            always: None,
+            ..Request::default()
         }))
     }
 
@@ -304,7 +313,7 @@ impl Job for UsePlugin {
             return Ok(vec![]);
         }
         let what = format!("{}: {}", ability.name, serde_json::Value::from(input.input.clone()));
-        Ok(vec![Sent { to: ability.reaches.join(", "), what: super::first_words(&what, 500) }])
+        Ok(vec![Sent { to: ability.reaches.join(", "), what: shortened(&what, 500) }])
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

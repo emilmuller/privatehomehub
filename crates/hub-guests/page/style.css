@@ -1,13 +1,14 @@
+/* The colors of macOS, as in the app, see `hub-colors`. */
 :root {
   color-scheme: light dark;
-  --accent: light-dark(#1162c6, #439cf0);
-  --on-accent: light-dark(#fff, #04172c);
-  --text: light-dark(#1b1f27, #f1f4f9);
-  --soft: light-dark(#5b6577, #a3aebf);
-  --card: light-dark(#ffffffd9, #20242cd9);
-  --line: light-dark(#00000014, #ffffff17);
-  --field: light-dark(#fff, #15181e);
-  --red: #d62f43;
+  --accent: #0073f0;
+  --on-accent: #fff;
+  --text: light-dark(#262626, #dddddd);
+  --soft: light-dark(#616161, #a5a5a7);
+  --card: light-dark(#ffffffd9, #252526d9);
+  --line: light-dark(#0000001a, #ffffff1a);
+  --field: light-dark(#fff, #1e1e1e);
+  --red: light-dark(#e9152d, #ff6165);
   --quick: 180ms cubic-bezier(0.2, 0.9, 0.3, 1);
   font: 16px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Roboto", sans-serif;
 }
@@ -27,9 +28,9 @@ body {
   overflow: hidden;
   color: var(--text);
   background:
-    radial-gradient(60rem 40rem at 12% -10%, light-dark(#b5dcfd, #173a63) 0%, transparent 70%),
-    radial-gradient(50rem 40rem at 105% 110%, light-dark(#ffe3bd, #3a2a4d) 0%, transparent 70%),
-    light-dark(#eef3f9, #0f1218);
+    radial-gradient(60rem 40rem at 12% -10%, light-dark(#b3dbff, #0f3d66) 0%, transparent 70%),
+    radial-gradient(50rem 40rem at 105% 110%, light-dark(#ffe0c4, #3d1f47) 0%, transparent 70%),
+    light-dark(#f5f5f7, #1e1e1e);
 }
 button {
   font: inherit;
@@ -124,7 +125,7 @@ video {
   font-size: 2.1rem;
   font-weight: 600;
   color: #fff;
-  background: linear-gradient(145deg, var(--light, #5675b8), var(--deep, #4867aa));
+  background: linear-gradient(145deg, var(--light, #0088ff), var(--deep, #007ae5));
 }
 .buttons {
   display: flex;
@@ -163,19 +164,19 @@ video {
 .round.off,
 .round.on {
   background: #fff;
-  color: #1b2230;
+  color: #262626;
 }
 .round.red {
   background: var(--red);
 }
 .round.red:hover {
-  background: #e6475a;
+  background: #ff383c;
 }
 .level {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  box-shadow: 0 0 0 calc(var(--level, 0) * 5px) #58d68d;
+  box-shadow: 0 0 0 calc(var(--level, 0) * 5px) #30d158;
   transition: box-shadow 100ms linear;
 }
 .hint {
@@ -350,11 +351,11 @@ input::placeholder {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 0 #58d68d;
+  box-shadow: inset 0 0 0 0 #30d158;
   transition: box-shadow 160ms ease-out;
 }
 .tile.speaks::after {
-  box-shadow: inset 0 0 0 3px #58d68d;
+  box-shadow: inset 0 0 0 3px #30d158;
 }
 .tile.screen > video {
   object-fit: contain;

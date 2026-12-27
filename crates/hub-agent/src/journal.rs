@@ -13,6 +13,7 @@ use hub_protocol::{
     ai::{Conversation, ConversationKind, Cost, CostOf, Made},
 };
 use jiff::Timestamp;
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
@@ -20,7 +21,7 @@ use crate::{
     account::{Account, WorksFor},
     context, hidden,
     standins::Candidate,
-    tools,
+    tidy, tools,
 };
 
 /// Nobody reads more than that, and it is kept for a month.
@@ -38,6 +39,11 @@ impl Occasion {
     /// `key` is the same whenever this happens, such as `mail`. `title` says what happened, such as `Sorted new mail`.
     pub fn new(owner: Option<Uuid>, key: impl Into<String>, title: impl Into<String>) -> Self {
         Self { owners: vec![owner], entry: Entry::assistant(key, title) }
+    }
+
+    /// Something else that is needed for this. The same people can read about it.
+    pub(crate) fn beside(&self, key: impl Into<String>, title: impl Into<String>) -> Self {
+        Self { owners: self.owners.clone(), entry: Entry::assistant(key, title) }
     }
 
     pub fn because(self, reason: impl Into<String>) -> Self {
@@ -248,6 +254,8 @@ impl Account {
             (WorksFor::Chat(chat), ConversationKind::Chat) => format!("Replied in {}", chat.called()),
             (_, ConversationKind::Chat) => title(talk),
             (_, ConversationKind::Task) => format!("Ran the task “{}”", talk.title),
+            // What it learned from a conversation right after it.
+            (_, ConversationKind::Tidying) if talk.title != tidy::TITLE => talk.title.clone(),
             (WorksFor::Home, ConversationKind::Tidying) => "Updated the knowledge base".into(),
             (_, ConversationKind::Tidying) => "Updated its memory and skills".into(),
             (_, ConversationKind::Idea) if talk.title.is_empty() => "Looked into something".into(),
@@ -264,6 +272,24 @@ impl Account {
         for owner in self.owners() {
             if let Err(error) = self.hub.journal.rename(owner, &key(talk), &title(talk)).await {
                 tracing::warn!("The title of a chat could not be changed in Activity: {error}");
+            }
+        }
+    }
+
+    /// The lines about a conversation, by whose they are.
+    pub async fn activity_of(&self, talk: &Conversation) -> anyhow::Result<Vec<(Option<Uuid>, Vec<Value>)>> {
+        let mut all = Vec::new();
+        for owner in self.owners() {
+            all.push((owner, self.hub.journal.lines(owner, &key(talk)).await?));
+        }
+        Ok(all)
+    }
+
+    /// The other way around, once somebody has restored the conversation.
+    pub async fn bring_activity_back(&self, lines: Vec<(Option<Uuid>, Vec<Value>)>) {
+        for (owner, lines) in lines {
+            if let Err(error) = self.hub.journal.bring_back(owner, &lines).await {
+                tracing::warn!("What happened in a conversation could not be restored in Activity: {error}");
             }
         }
     }

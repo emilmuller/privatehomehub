@@ -1,12 +1,17 @@
 //! Pages the way somebody may see them.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    ops::Range,
+};
 
 use hub_index::{Audience, Key, Thing};
 use hub_protocol::{
     self as protocol,
-    wiki::{AppliesTo, WikiCard, WikiCite, WikiLine, WikiLink, WikiMention, WikiPage, WikiSource},
+    wiki::{AppliesTo, SaidIn, WikiCard, WikiCite, WikiLine, WikiLink, WikiMention, WikiOrigin, WikiPage, WikiSource},
+    wiki_data::live_values,
 };
+use hub_words::shortened;
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Date as SqlDate, Timestamp as SqlTimestamp};
 use serde::{Deserialize, Serialize};
@@ -35,6 +40,8 @@ pub(crate) struct PageRow {
     pub known_as: String,
     pub former: Vec<String>,
     pub version: i32,
+    /// The highest number that a line of it ever had.
+    pub numbered: i32,
     /// The account of whoever added it. Nobody for what a keeper has added.
     pub added_by: Option<Uuid>,
 }
@@ -48,9 +55,11 @@ pub(crate) struct Cover {
     pub always: bool,
     /// When the AI goes by it, as [`AppliesTo`] writes it. Nothing if it says what is known.
     applies_to: Option<String>,
+    /// Where it was brought in from.
+    pub origin: Option<Json<WikiOrigin>>,
 }
 
-pub(crate) const COVER: &str = "folder, name, always, applies_to";
+pub(crate) const COVER: &str = "folder, name, always, applies_to, origin";
 
 impl Cover {
     pub fn new(folder: &str, name: &str) -> Self {
@@ -70,6 +79,20 @@ impl Cover {
         Self { always: always && applies_to.is_none(), applies_to: applies_to.map(AppliesTo::to_string), ..self }
     }
 
+    /// With what `to` says, wherever this still says the same as `from`.
+    pub fn back(self, from: &Self, to: &Self) -> Self {
+        fn earlier<T: PartialEq + Clone>(now: T, from: &T, to: &T) -> T {
+            if now == *from { to.clone() } else { now }
+        }
+        Self {
+            folder: earlier(self.folder, &from.folder, &to.folder),
+            name: earlier(self.name, &from.name, &to.name),
+            always: earlier(self.always, &from.always, &to.always),
+            applies_to: earlier(self.applies_to, &from.applies_to, &to.applies_to),
+            origin: earlier(self.origin, &from.origin, &to.origin),
+        }
+    }
+
     /// With what is different between these two.
     pub fn changed(self, before: &Self, after: Self) -> Self {
         fn newer<T: PartialEq>(now: T, before: &T, after: T) -> T {
@@ -80,6 +103,7 @@ impl Cover {
             name: newer(self.name, &before.name, after.name),
             always: newer(self.always, &before.always, after.always),
             applies_to: newer(self.applies_to, &before.applies_to, after.applies_to),
+            origin: newer(self.origin, &before.origin, after.origin),
         }
     }
 }
@@ -161,20 +185,29 @@ pub(crate) struct Source {
     pub said_at: Option<SqlTimestamp>,
     pub talk: Option<Uuid>,
     pub message: Option<Uuid>,
-    pub is_chat: bool,
+    #[sqlx(try_from = "String")]
+    pub said_in: SaidIn,
     pub private: bool,
     pub outside: bool,
     pub added_at: SqlTimestamp,
+    /// Somebody deleted it, and can still restore it. Until then, nobody sees what rests on it.
+    pub is_deleted: bool,
+    /// The version of the page with which somebody wrote it there.
+    pub came_with: Option<i32>,
 }
 
-pub(crate) const PAGE: &str = "id, folder, name, always, applies_to, known_as, former, version, added_by";
+pub(crate) const PAGE: &str =
+    "id, folder, name, always, applies_to, origin, known_as, former, version, numbered, added_by";
 pub(crate) const LINE: &str = "id, page, number, place, about, text, gap, by_person, by_name, private, made_in, \
                                made_at, against, check_on,
                                (select coalesce(jsonb_agg(jsonb_build_object(
                                            'source', source, 'quote', quote, 'version', version) order by nth), '[]')
                                 from line_sources where line = lines.id) as cites";
 pub(crate) const SOURCE: &str = "id, kind, part, thing, address, title, text, quote, said_by, said_by_name, \
-                                 said_at, talk, message, is_chat, private, outside, added_at";
+                                 said_at, talk, message, said_in, private, outside, added_at, \
+                                 deleted_at is not null as is_deleted, \
+                                 (select min(version) from edit_sources
+                                  where source = sources.id and sources.kind = 'hand') as came_with";
 
 impl Source {
     /// What the search calls it, for what another part of the hub keeps.
@@ -219,19 +252,16 @@ impl Source {
             at: self.said_at.map(SqlTimestamp::to_jiff),
             talk: self.talk,
             message: self.message,
-            is_chat: self.is_chat,
+            said_in: self.said_in,
             outside: self.outside,
+            version: self.came_with.map(|version| version as u32),
         }
     }
 }
 
 pub(crate) fn short(text: &str) -> String {
     const LONGEST: usize = 120;
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match text.char_indices().nth(LONGEST) {
-        Some((at, _)) => format!("{}…", text[..at].trim_end()),
-        None => text,
-    }
+    shortened(text, LONGEST)
 }
 
 /// Lines with their sources, after leaving out what this reader may not see.
@@ -308,7 +338,9 @@ impl Wiki {
         };
         let is_there = |source: &Uuid| {
             sources.get(source).is_some_and(|source| {
-                source.key().is_none_or(|key| there.contains(&key)) && (sight == Sight::All || !source.private)
+                !source.is_deleted
+                    && source.key().is_none_or(|key| there.contains(&key))
+                    && (sight == Sight::All || !source.private)
             })
         };
         lines.retain(|line| line.cites.iter().all(|cite| is_there(&cite.source)));
@@ -321,6 +353,15 @@ impl Wiki {
         }
         let lines = pages.into_iter().flat_map(without_empty_headings).collect();
         Ok(Seen { lines, sources, changed })
+    }
+
+    /// The line of a page with this number, whether or not it is still there.
+    pub(crate) async fn line_ever(&self, page: Uuid, number: u32, sight: Sight) -> Result<Option<Line>> {
+        self.page_row(page).await?;
+        let query = format!("select {LINE} from lines where page = $1 and number = $2 and not about");
+        let line = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(page).bind(number as i32);
+        let line: Vec<Line> = line.fetch_all(&self.pool).await?;
+        Ok(self.seen(line, sight, false).await?.lines.into_iter().next())
     }
 
     /// The lines of a page now, or as they were in an earlier version.
@@ -395,6 +436,11 @@ impl Wiki {
         let written: Vec<Written> = shown.iter().map(written).collect();
         let linked_from = self.linking_to(&row, &cards, sight).await?;
         let links = self.leading_to(&row, &mut shown, &cards, sight).await?;
+        let files = self.files_of(id, version.map(|version| version as i32)).await?;
+        let origin = match version {
+            Some(version) => self.cover_then(id, version as i32).await?.origin,
+            None => row.cover.origin.clone(),
+        };
         Ok(WikiPage {
             version: version.unwrap_or(row.version as u32),
             text: text::write(&written, &named.iter().map(|source| source.in_words(&zone)).collect::<Vec<_>>()),
@@ -403,6 +449,9 @@ impl Wiki {
             links,
             linked_from,
             card,
+            values: Vec::new(),
+            files,
+            origin: origin.map(|origin| origin.0),
         })
     }
 
@@ -444,7 +493,9 @@ impl Wiki {
         let all = within_reach.iter().flat_map(|(of, rows)| rows.iter().map(|row| (row, (*of, row.id))));
         let mentions = Names::new(all).in_lines(lines.iter().map(|line| &line.text[..]));
         for (line, mut mentions) in lines.iter_mut().zip(mentions) {
-            mentions.retain(|mention| linked.insert(mention.to));
+            let values = live_values(&line.text);
+            let is_in_value = |at: &Range<usize>| values.iter().any(|(value, _)| value.contains(&at.start));
+            mentions.retain(|mention| !is_in_value(&mention.at) && linked.insert(mention.to));
             let shown = mentions.into_iter().map(|Mention { at, to: (of, page) }| WikiMention { at, of, page });
             line.mentions = shown.collect();
         }

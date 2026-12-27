@@ -34,14 +34,16 @@ fn curtain(place: vec2f, much: f32) -> f32 {
 @fragment
 fn aurora(in: Corner) -> @location(0) vec4f {
     let much = view.aurora.x;
-    let height = up(in.at);
-    let across = (in.at.x - 0.5) * aspect() * LENS;
+    let dot_ = dot_of(in.position);
+    let at = place_of(dot_);
+    let height = up(at);
+    let across = (at.x - 0.5) * aspect() * LENS;
     let ray = vec3f(across, max(height * view.horizon * LENS, 0.002), 1.0);
     // Weak ones stay low over the horizon.
     let reach = mix(0.45, 2.2, much);
     let seen = smoothstep(0.03, 0.24, height) * (1.0 - smoothstep(reach * 0.55, reach, height));
     if seen <= 0.0 { return vec4f(0.0); }
-    let chance = hash(in.position.xy + fract(view.life * 3.7) * 57.0).x;
+    let chance = fract(hash(dot_).x + floor(view.turn * 0.25) * 0.61803399);
     var light = vec3f(0.0);
     for (var i = 0; i < STEPS; i++) {
         let far = (f32(i) + chance) / f32(STEPS);

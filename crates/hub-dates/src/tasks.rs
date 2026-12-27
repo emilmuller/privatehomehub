@@ -12,8 +12,6 @@ use crate::{
 /// How far ahead to look for the next time, a little further each time.
 const YEARS: [i32; 6] = [1, 2, 4, 8, 16, 60];
 
-const WEEKDAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
-
 /// The days on which something that repeats is due, from one day to another, both included. `first` is the day that the
 /// repeats are counted from.
 pub fn days_due(repeat: &Repeat, first: Date, from: Date, to: Date, zone: &TimeZone) -> Result<Vec<Date>> {
@@ -89,26 +87,6 @@ fn span(repeat: &Repeat) -> Result<Option<(Span, Option<Date>)>> {
     Ok(Some((span, until)))
 }
 
-/// The repeats that make sense for something that starts on this day, in words and as rules.
-pub fn common_repeats(day: Date) -> Vec<(String, String)> {
-    let weekday = WEEKDAYS[day.weekday().to_monday_zero_offset() as usize];
-    let nth = (day.day() - 1) / 7 + 1;
-    let is_last = day.day() + 7 > day.days_in_month();
-    let rules = [
-        Some("FREQ=DAILY".to_owned()),
-        Some(format!("FREQ=WEEKLY;BYDAY={weekday}")),
-        Some(format!("FREQ=WEEKLY;INTERVAL=2;BYDAY={weekday}")),
-        Some("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".to_owned()),
-        Some(format!("FREQ=MONTHLY;BYMONTHDAY={}", day.day())),
-        (nth <= 4).then(|| format!("FREQ=MONTHLY;BYDAY={nth}{weekday}")),
-        is_last.then(|| format!("FREQ=MONTHLY;BYDAY=-1{weekday}")),
-        Some(format!("FREQ=YEARLY;BYMONTH={};BYMONTHDAY={}", day.month(), day.day())),
-    ];
-    let when = When::Days { first: day, last: day };
-    let named = |rule: String| (describe(&when, &Repeat::Rule { rule: rule.clone() }), rule);
-    rules.into_iter().flatten().map(named).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use hub_protocol::calendar::{Anchor, DayRule, MoonPhase};
@@ -180,16 +158,5 @@ mod tests {
         assert_eq!((serde_json::to_string(&read).unwrap().as_str(), read.after_done), (kept, false));
         let read: Repeat = serde_json::from_str(r#"{"type":"rule","rule":"FREQ=DAILY","after_done":true}"#).unwrap();
         assert_eq!(read, Repeat::Rule { rule: "FREQ=DAILY".into() });
-    }
-
-    #[test]
-    fn common_repeats_follow_the_day() {
-        let names = |day| common_repeats(day).into_iter().map(|(name, _)| name).collect::<Vec<_>>();
-        let fourth = names(date(2026, 12, 25));
-        assert!(fourth.contains(&"Every month on the 4th Friday".into()));
-        assert!(fourth.contains(&"Every month on the last Friday".into()));
-        let fifth = names(date(2026, 12, 31));
-        assert!(!fifth.iter().any(|name| name.contains("4th") || name.contains("5th")));
-        assert!(fifth.contains(&"Every month on the last Thursday".into()));
     }
 }

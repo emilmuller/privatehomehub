@@ -8,7 +8,10 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Global, Pixels, SharedString, Window};
 use hub_client::protocol::{Audience, Circle};
-use hub_ui::{ActiveStyle, Avatar, Faces, GROUP, Icon, Picked, Sign, Sure, emoji_face, together};
+use hub_ui::{
+    ActiveStyle, Avatar, Faces, GROUP, Icon, LEAST_FACE, OneOfTwo, Picked, Sign, Sure, emoji_face, group_tile,
+    has_room_for_two, together,
+};
 use uuid::Uuid;
 
 use crate::{Account, Circles, HomePeople, Reference, did_not_work, gone, online};
@@ -84,6 +87,7 @@ pub fn open_group(id: Uuid, window: &mut Window, cx: &mut App) {
         part: None,
         at: None,
         audience: Audience::Circle(id),
+        spot: None,
     };
     if let Some(go) = group.way(cx) {
         go(window, cx);
@@ -98,19 +102,20 @@ pub fn leave_group(group: &Circle, window: &mut Window, cx: &mut App) {
         return delete_group(group, window, cx);
     }
     let title = format!("Leave “{}”?", group.name.as_deref().unwrap_or_default());
-    let words = "You won't see its chat, files, photos and events any more. Someone in the group can add you again.";
+    let words = "You won't see its chat, files, photos and events any more, or anything that's shared with the group and \
+                 others. Someone in the group can add you again.";
     let leave = take_out(group, me, "Couldn't leave the group.");
-    Sure::ask(title, words, "Leave", "Cancel", leave, window, cx);
+    Sure::lose(title, words, "Leave", leave, window, cx);
 }
 
 /// The same for somebody else.
 pub fn remove_from_group(group: &Circle, person: Uuid, window: &mut Window, cx: &mut App) {
     let name = HomePeople::name(person, cx).unwrap_or("this person").to_owned();
     let title = format!("Remove {name} from “{}”?", group.name.as_deref().unwrap_or_default());
-    let words = "They won't see its files, photos and events any more. They keep the messages they've already \
-                 received, but won't get new ones.";
+    let words = "They won't see its files, photos and events any more, or anything that's shared with the group and \
+                 others. They keep the messages they've already received, but won't get new ones.";
     let remove = take_out(group, person, "Couldn't remove them from the group.");
-    Sure::ask(title, words, "Remove", "Cancel", remove, window, cx);
+    Sure::lose(title, words, "Remove", remove, window, cx);
 }
 
 fn take_out(group: &Circle, person: Uuid, trouble: &'static str) -> impl Fn(&mut App) + 'static {
@@ -136,9 +141,9 @@ fn take_out(group: &Circle, person: Uuid, trouble: &'static str) -> impl Fn(&mut
 /// Deletes a group for everybody in it. They can restore it for 30 days.
 pub fn delete_group(group: &Circle, window: &mut Window, cx: &mut App) {
     let (id, name) = (group.id, group.name.clone().unwrap_or_default());
-    let title = format!("Delete “{name}” for everyone?");
-    let words = "This deletes its chat, files, photos, events and wiki pages for everyone in it. Anyone in the group \
-                 can restore it for 30 days, in People under “Groups”.";
+    let title = format!("Delete “{name}” for everyone in it?");
+    let words = "This deletes its chat, files, photos, events and wiki pages for all of you. Anyone in the group \
+                 can restore it for 30 days, in People under “Groups”. What's shared with the group and others stays.";
     let delete = move |cx: &mut App| {
         let (session, name) = (Account::session(cx), name.clone());
         let answer = online(cx, async move { session.delete_circle(id).await });
@@ -155,7 +160,7 @@ pub fn delete_group(group: &Circle, window: &mut Window, cx: &mut App) {
         })
         .detach();
     };
-    Sure::ask(title, words, "Delete", "Cancel", delete, window, cx);
+    Sure::lose(title, words, "Delete", delete, window, cx);
 }
 
 #[derive(Clone, Copy)]
@@ -191,45 +196,57 @@ pub fn group_deeds(
 
 // What stands for a group
 
-/// The picture of a group for a window or a list, if it has one of its own.
-pub fn group_sign(group: Uuid, cx: &App) -> Option<Sign> {
-    let name = Circles::get(group, cx)?.name.clone()?.into();
-    Some(match GroupPictures::of(group, cx)? {
-        GroupPicture::Photo(photo) => Sign::Face { name, person: Some(*photo) },
-        GroupPicture::Emoji(emoji) => Sign::Emoji { emoji: emoji.clone(), name },
-    })
+/// The same as [`group_face`] for a window or a list.
+pub fn group_sign(group: Uuid, cx: &App) -> Sign {
+    let Some(group) = Circles::get(group, cx) else { return Icon::Named("group").into() };
+    let name = SharedString::from(name_of(group, cx));
+    match GroupPictures::of(group.id, cx) {
+        Some(GroupPicture::Photo(photo)) => Sign::Photo { name, of: *photo },
+        Some(GroupPicture::Emoji(emoji)) => Sign::Emoji { emoji: emoji.clone(), name },
+        None => two_of(&others_in(group, cx), cx)
+            .map_or_else(|| Icon::Named("group").into(), |faces| Sign::Two { name, faces }),
+    }
 }
 
-/// The picture of a group, or a few of those in it.
-pub fn group_face(group: &Circle, size: Pixels, cx: &App) -> AnyElement {
+fn name_of(group: &Circle, cx: &App) -> String {
+    let me = cx.global::<Account>().me.person.id;
+    group.label(me, HomePeople::with_account(cx), Circles::all(cx))
+}
+
+fn others_in(group: &Circle, cx: &App) -> Vec<(String, Option<Uuid>)> {
     let me = cx.global::<Account>().me.person.id;
     let others = HomePeople::with_account(cx).iter().filter(|(id, _)| *id != me && group.people.contains(id));
-    let others: Vec<_> = others.map(|(id, name)| (name.clone(), Some(*id))).collect();
-    let title = group.label(me, HomePeople::with_account(cx));
+    others.map(|(id, name)| (name.clone(), Some(*id))).collect()
+}
+
+/// The picture of a group, or a few of those in it. With less room than a face needs, it is the emoji or an icon.
+pub fn group_face(group: &Circle, size: Pixels, cx: &App) -> AnyElement {
+    let title = name_of(group, cx);
     match GroupPictures::of(group.id, cx) {
-        Some(GroupPicture::Photo(photo)) if Faces::knows(*photo, cx) => {
+        Some(GroupPicture::Photo(photo)) if size >= LEAST_FACE && Faces::knows(*photo, cx) => {
             Avatar::new(title).of(*photo).size(size).round(GROUP).into_any_element()
         }
         Some(GroupPicture::Emoji(emoji)) => emoji_face(emoji, &title, size),
-        _ => several_faces(&others, &title, size, cx),
+        _ => several_faces(&others_in(group, cx), &title, size, cx),
     }
 }
 
-/// A few of the people in a group called `title`.
+/// Two of the people in a group called `title`, if there is room for them.
 pub fn several_faces(people: &[(String, Option<Uuid>)], title: &str, size: Pixels, cx: &App) -> AnyElement {
-    match people {
-        [] => emoji_face("💬", title, size),
-        // The face of the only other one would look like that person and not like a group.
-        [(name, person)] => {
-            let me = &cx.global::<Account>().me.person;
-            let front = Avatar::new(name.clone()).of(*person);
-            let behind = Avatar::new(me.name.clone()).of(me.id);
-            together(front, behind, size, cx.style().colors.window).into_any_element()
-        }
-        [(first, first_person), (second, second_person), ..] => {
-            let front = Avatar::new(first.clone()).of(*first_person);
-            let behind = Avatar::new(second.clone()).of(*second_person);
-            together(front, behind, size, cx.style().colors.window).into_any_element()
-        }
-    }
+    let two = two_of(people, cx).filter(|_| has_room_for_two(size));
+    let Some(two) = two else { return group_tile(title, size) };
+    let [front, behind] = two.map(|(name, person)| Avatar::new(name).of(person));
+    together(front, behind, size, cx.style().colors.window).into_any_element()
+}
+
+/// Those of them who stand for the group, the first in front.
+fn two_of(people: &[(String, Option<Uuid>)], cx: &App) -> Option<[OneOfTwo; 2]> {
+    let one = |(name, person): &(String, Option<Uuid>)| (name.clone().into(), *person);
+    let front = one(people.first()?);
+    // The face of the only other one would look like that person and not like a group.
+    let behind = people.get(1).map(one).unwrap_or_else(|| {
+        let me = &cx.global::<Account>().me.person;
+        (me.name.clone().into(), Some(me.id))
+    });
+    Some([front, behind])
 }

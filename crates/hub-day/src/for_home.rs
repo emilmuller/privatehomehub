@@ -47,7 +47,7 @@ pub fn all(known: &Known) -> Vec<Offer> {
 }
 
 fn title(plan: &Plan) -> &str {
-    if plan.private { PRIVATE } else { &plan.it.title }
+    if plan.is_private() { PRIVATE } else { &plan.it.title }
 }
 
 fn upcoming(known: &Known) -> Offer {
@@ -115,5 +115,5 @@ fn schedule(known: &Known, date: Date) -> Option<Offer> {
         many => (Worth::Useful, format!("{} people have events {day}", many.len())),
     };
     let facts = if busy.is_empty() { why.clone() } else { format!("{day}. {}", says.collect::<Vec<_>>().join("; ")) };
-    Some(Offer::new(HomeKind::Schedule, "Family schedule", &[Medium]).facts(facts).worth(worth, why))
+    Some(Offer::new(HomeKind::Schedule, "Family schedule", &[Medium, Large]).facts(facts).worth(worth, why))
 }

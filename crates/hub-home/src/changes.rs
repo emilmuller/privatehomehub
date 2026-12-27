@@ -61,7 +61,9 @@ pub(crate) const FUNCTIONS: &str = "
         was jsonb := case when tg_op <> 'INSERT' then to_jsonb(old) end;
         became jsonb := case when tg_op <> 'DELETE' then to_jsonb(new) end;
     begin
-        if was = became or exists (select from hub.unkept u where u.tab = tg_table_name) then
+        if was = became or coalesce(current_setting('hub.keeps_all', true), '') <> 'on'
+            and exists (select from hub.unkept u where u.tab = tg_table_name)
+        then
             return null;
         end if;
         insert into hub.changes (deed, person, by_assistant, home, tab, was, became)
@@ -107,6 +109,25 @@ pub struct Deed {
     pub undone: Option<Undone>,
 }
 
+/// What belongs to one part of the hub.
+#[derive(Debug, Clone, Copy)]
+pub struct PartOf {
+    /// In `entities`.
+    pub kinds: &'static [&'static str],
+    /// Others that have rows of it.
+    pub tables: &'static [&'static str],
+    /// How the keys of its [entries](crate::Entry) begin.
+    pub keys: &'static [&'static str],
+}
+
+/// Who has added something, or for whom the assistant did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Added {
+    pub person: Option<Uuid>,
+    pub by_assistant: bool,
+    pub at: Timestamp,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Undone {
     pub by: Option<Uuid>,
@@ -137,6 +158,8 @@ const DEEDS: &str = "select c.*, u.person as undone_by, u.at as undone_at from (
             max(home) as home, count(*) as how_many
         from hub.changes where undoes is null and ($3::uuid[] is null or deed = any($3))
         group by deed having ($1::timestamptz is null or max(at) < $1) and ($4::boolean is null or bool_or(by_assistant) = $4)
+            and ($5::text[] is null
+                or bool_or(tab = any($5) or tab = 'entities' and coalesce(became, was) ->> 'kind' = any($6)))
     ) c left join hub.undone u using (deed) order by c.at desc, c.deed desc limit $2";
 
 const ROWS: &str = "select deed, tab, was::text, became::text from (
@@ -145,20 +168,21 @@ const ROWS: &str = "select deed, tab, was::text, became::text from (
 
 impl Home {
     /// The newest things that people did, or those before `before`, each with up to `rows` rows. Only those of people or of
-    /// the assistant if `by_assistant` says so.
+    /// the assistant if `by_assistant` says so, and only those that changed something of a part of the hub.
     pub async fn deeds(
         &self,
         before: Option<Timestamp>,
         by_assistant: Option<bool>,
+        part: Option<&PartOf>,
         most: usize,
         rows: usize,
     ) -> Result<Vec<Deed>> {
-        self.find_deeds(before, by_assistant, most, None, rows).await
+        self.find_deeds(before, by_assistant, part, most, None, rows).await
     }
 
     /// Those of these that happened in this database.
     pub async fn deeds_among(&self, ids: &[Uuid], rows: usize) -> Result<Vec<Deed>> {
-        self.find_deeds(None, None, ids.len(), Some(ids), rows).await
+        self.find_deeds(None, None, None, ids.len(), Some(ids), rows).await
     }
 
     /// One of them, with all of its rows.
@@ -170,6 +194,7 @@ impl Home {
         &self,
         before: Option<Timestamp>,
         by_assistant: Option<bool>,
+        part: Option<&PartOf>,
         most: usize,
         only: Option<&[Uuid]>,
         rows: usize,
@@ -181,6 +206,8 @@ impl Home {
             .bind(most as i64)
             .bind(only)
             .bind(by_assistant)
+            .bind(part.map(|part| part.tables))
+            .bind(part.map(|part| part.kinds))
             .fetch_all(&mut *connection)
             .await?;
         let ids: Vec<Uuid> = deeds.iter().map(|deed| deed.deed).collect();
@@ -212,6 +239,20 @@ impl Home {
         Ok(sqlx::query_as(names).bind(ids).fetch_all(&mut *self.connection().await?).await?)
     }
 
+    /// Who has added something, and when. What a table of the assistant holds is only known for [`KEPT`] days.
+    pub async fn added(&self, id: Uuid) -> Result<Option<Added>> {
+        let added = "select coalesce(thing.added_by, change.person), coalesce(change.by_assistant, false),
+                    coalesce(thing.created_at, change.at)
+             from (select 1) one
+             left join (select added_by, created_at from entities where id = $1::uuid) thing on true
+             left join (select person, by_assistant, at from hub.changes where was is null and became ->> 'id' = $1
+                        order by id limit 1) change on true
+             where coalesce(thing.created_at, change.at) is not null";
+        let added: Option<(Option<Uuid>, bool, SqlTimestamp)> =
+            sqlx::query_as(added).bind(id.to_string()).fetch_optional(&mut *self.connection().await?).await?;
+        Ok(added.map(|(person, by_assistant, at)| Added { person, by_assistant, at: at.to_jiff() }))
+    }
+
     /// Those of these things that the assistant changed last, and for nobody in particular.
     pub async fn changed_by_assistant(&self, ids: &[Uuid]) -> Result<Vec<Uuid>> {
         let last = "select thing::uuid from (
@@ -239,6 +280,7 @@ impl Home {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         tell_who(&mut tx, Some(doer.clone())).await?;
+        keep_all(&mut tx).await?;
         // Two at once would undo it twice.
         sqlx::query("select pg_advisory_xact_lock(hashtextextended($1::text, 0))").bind(id).execute(&mut *tx).await?;
         let by: Option<Uuid> = sqlx::query_scalar("select by_deed from hub.undone where deed = $1")
@@ -255,7 +297,8 @@ impl Home {
         if rows.is_empty() || rows.len() > MOST_ROWS {
             return Ok(None);
         }
-        let recorded = Recorded { tables: Vec::new(), rows: rows.into_iter().map(without_stamps).collect() };
+        let rows = rows.into_iter().map(without_stamps).collect();
+        let recorded = Recorded { rows, ..Recorded::default() };
         let stayed = undo::undo(&mut tx, &recorded).await?;
         if stayed == recorded.rows.len() {
             // Nothing happened, so there is nothing to do again either.
@@ -284,6 +327,12 @@ impl Home {
     pub async fn leave_out_of_changes(&self, tables: &[&str]) -> Result<()> {
         leave_out(&mut *self.connection().await?, tables).await
     }
+}
+
+/// Writes down what happens to every table for the rest of a transaction, also to those that are left out. For something
+/// that somebody deletes with all that belongs to it, and may want back.
+pub async fn keep_all(tx: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query("select set_config('hub.keeps_all', 'on', true)").execute(tx).await.map(drop)
 }
 
 pub(crate) async fn leave_out(connection: &mut PgConnection, tables: &[&str]) -> Result<()> {
@@ -319,13 +368,18 @@ pub(crate) async fn forget(pool: PgPool, in_use: Gate) {
     const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
     loop {
         let using = in_use.clone().read_owned().await;
-        for table in ["hub.changes", "hub.undone", "hub.activity"] {
-            let forget = format!("delete from {table} where at < now() - interval '{KEPT} days'");
+        for (table, days) in [("hub.changes", KEPT), ("hub.undone", KEPT), ("hub.activity", KEPT), ("hub.forgotten", 1)]
+        {
+            let forget = format!("delete from {table} where at < now() - interval '{days} days'");
             match sqlx::query(sqlx::AssertSqlSafe(forget)).execute(&pool).await {
                 Err(sqlx::Error::PoolClosed) => return,
                 Err(error) => tracing::warn!("Old changes cannot be forgotten yet: {error}"),
                 Ok(_) => {}
             }
+        }
+        let origins = sqlx::query("select hub.forget_origins($1)").bind(KEPT as i32).execute(&pool).await;
+        if let Err(error) = origins.as_ref().map_err(|error| error.to_string()) {
+            tracing::warn!("Where old rows were from cannot be forgotten yet: {error}");
         }
         drop(using);
         tokio::time::sleep(EVERY).await;

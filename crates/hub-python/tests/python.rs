@@ -1,16 +1,17 @@
 //! Needs the internet: it installs Python and draws a picture with it, the way the AI does.
 
-use std::{path::Path, sync::Mutex, time::Instant};
+use std::{path::Path, time::Instant};
 
 use hub_python::{Python, Script};
+use parking_lot::Mutex;
 use tokio::io::AsyncReadExt;
 
 async fn run(python: &Python, folder: &Path, packages: &[&str], code: &str) -> (String, Option<i32>) {
     let packages: Vec<String> = packages.iter().map(|name| (*name).to_owned()).collect();
     let said = Mutex::new(Vec::new());
     let begun = Instant::now();
-    let ready = python.prepare(&packages, |text| said.lock().unwrap().push(text.to_owned())).await.unwrap();
-    println!("ready after {:?}: {:?}", begun.elapsed(), said.lock().unwrap());
+    let ready = python.prepare(&packages, |text| said.lock().push(text.to_owned())).await.unwrap();
+    println!("ready after {:?}: {:?}", begun.elapsed(), said.lock());
     let begun = Instant::now();
     let (program, _home) = ready.script(&Script { name: "PrivateHomeHub.Test", code, folder }).unwrap();
     let mut running = program.start().unwrap();

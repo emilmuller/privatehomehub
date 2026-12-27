@@ -1,11 +1,9 @@
-use std::{
-    path::PathBuf,
-    sync::{Mutex, PoisonError},
-};
+use std::path::PathBuf;
 
 use hub_protocol::search::{EmbeddingModel, ModelServer, SearchModels};
 use hub_safe::{Safe, write_file};
 use hub_search::Center;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 /// What the secrets of this crate begin with in the safe.
@@ -76,7 +74,7 @@ impl Store {
     }
 
     pub fn get(&self) -> Chosen {
-        self.now.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.now.lock().clone()
     }
 
     /// The key that was entered for this address.
@@ -85,7 +83,7 @@ impl Store {
     }
 
     pub fn put(&self, mut new: Chosen) -> hub_safe::Result<()> {
-        let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut now = self.now.lock();
         let mut written = new.clone();
         let mut keys = Vec::new();
         for server in written.servers() {

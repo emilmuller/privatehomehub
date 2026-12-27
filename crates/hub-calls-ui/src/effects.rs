@@ -4,12 +4,12 @@ use std::{cell::RefCell, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Context, Div, Entity, FontWeight, Image, ImageFormat, ImageSource, ObjectFit,
-    Pixels, Role, SharedString, SpringAnimation, WeakEntity, Window, div, hsla, img, px,
+    AnyElement, App, Context, Div, Entity, FontWeight, Image, ImageFormat, ImageSource, ObjectFit, Pixels, Role,
+    SharedString, WeakEntity, Window, div, hsla, img, px,
 };
 use hub_app::{For, PICTURES, ask_file, awaited, on_awaited};
 use hub_calls::{Behind, Look, Scene};
-use hub_ui::{ActiveStyle, Button, Icon, Notice, StyledText, Tone, motion::GLIDE, on_off, open_beside, smooth};
+use hub_ui::{ActiveStyle, Button, Icon, Notice, Reachable, StyledText, Tone, on_off, open_beside, smooth};
 
 use crate::{
     Calls,
@@ -170,6 +170,7 @@ impl Effects {
                 .opacity(0.)
                 .group_hover("tile", |this| this.opacity(1.))
                 .hover(|this| this.bg(hsla(0., 0., 0., 0.85)))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.remove(&own, cx);
@@ -261,11 +262,9 @@ fn tile_frame(
                         .rounded(radius)
                         .group_hover("tile", |this| this.bg(hsla(0., 0., 1., 0.08))),
                 )
-                .child(div().absolute().inset_0().rounded(radius).border_2().border_color(accent).with_spring(
-                    "chosen",
-                    SpringAnimation::new(GLIDE).to(if is_chosen { 1.0_f32 } else { 0. }),
-                    |this, t| this.opacity(t.clamp(0., 1.)),
-                )),
+                .when(is_chosen, |this| {
+                    this.child(div().absolute().inset_0().rounded(radius).border_2().border_color(accent))
+                }),
         )
         .child(
             div()
@@ -326,7 +325,11 @@ impl Render for Effects {
             .flex_col()
             .gap(px(16.))
             .child(self.mirror.clone())
-            .child(smooth("awaited").children(awaited(For::Calls, cx).map(|it| it.notice().into_any_element())))
+            .child(
+                smooth("awaited")
+                    .in_gap(px(16.))
+                    .children(awaited(For::Calls, cx).map(|it| it.notice().into_any_element())),
+            )
             .child(
                 div()
                     .flex()
@@ -334,7 +337,7 @@ impl Render for Effects {
                     .gap(px(8.))
                     .child(div().flex().items_center().justify_between().child(heading("Background")).child(add))
                     .child(div().grid().grid_cols(IN_A_ROW).gap_x(px(8.)).gap_y(px(10.)).children(tiles))
-                    .child(smooth("failed").children(failed)),
+                    .child(smooth("failed").in_gap(px(8.)).children(failed)),
             )
             .child(div().flex().flex_col().gap(px(10.)).child(heading("Effects")).child(light))
     }

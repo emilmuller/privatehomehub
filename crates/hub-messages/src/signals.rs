@@ -3,12 +3,12 @@
 
 use std::{
     collections::{HashSet, VecDeque},
-    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 use hub_protocol::chats::{NewSignal, SIGNALS, SealedSignal};
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::{Messages, MessagesError, Result, Sender};
@@ -31,7 +31,7 @@ impl Messages {
             .fetch_all(&self.0.pool)
             .await?;
         let chats: HashSet<Uuid> = chats.into_iter().collect();
-        let kept = self.0.signals.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = self.0.signals.lock();
         let is_news = |signal: &&SealedSignal| {
             let is_mine = (signal.address, signal.device) == (me.address, me.device);
             signal.number > number && !is_mine && chats.contains(&signal.chat)
@@ -49,7 +49,7 @@ impl Messages {
             return Err(MessagesError::Conflict);
         }
         {
-            let mut kept = self.0.signals.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut kept = self.0.signals.lock();
             let last = kept.back().map_or(0, |(_, signal)| signal.number);
             while kept.front().is_some_and(|(at, _)| at.elapsed() >= KEEP) {
                 kept.pop_front();

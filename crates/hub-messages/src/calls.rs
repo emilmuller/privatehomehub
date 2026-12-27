@@ -6,7 +6,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -17,11 +17,16 @@ use hub_protocol::{
 };
 use hub_reach::{Flow, FlowsWith};
 use hub_relay::{Joining, Passing, RelayError, Way};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::{sync::oneshot, time::timeout};
 use uuid::Uuid;
 
-use crate::{Messages, MessagesError, Result, Sender, between::By, hub_key};
+use crate::{
+    Messages, MessagesError, Result, Sender,
+    between::{By, MOST_PEOPLE},
+    hub_key,
+};
 
 /// Even somebody who says nothing sends something every few seconds. After this long, they are gone.
 const SILENCE: Duration = Duration::from_secs(30);
@@ -41,10 +46,6 @@ pub(crate) struct FarJoin {
     /// The number under which both hubs find the packets of the device.
     flow: u64,
     join: JoinCall,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl From<RelayError> for MessagesError {
@@ -167,14 +168,14 @@ impl Messages {
 
         let (stop, stopped) = oneshot::channel();
         // Ends the way that the device had before, if it lost it.
-        lock(&self.0.far_calls.ways).insert((chat, me.device), stop);
+        self.0.far_calls.ways.lock().insert((chat, me.device), stop);
         let this = self.clone();
         tokio::spawn(async move {
             tokio::select! {
                 _ = stopped => {}
                 () = pass_on(between, flow) => {}
             }
-            lock(&this.0.far_calls.ways).retain(|_, way| !way.is_closed());
+            this.0.far_calls.ways.lock().retain(|_, way| !way.is_closed());
         });
         Ok(joined)
     }
@@ -188,7 +189,7 @@ impl Messages {
 
     pub async fn leave_call(&self, me: Sender, chat: Uuid) -> Result<LeftCall> {
         if let Some(keeper) = self.keeper(chat).await? {
-            lock(&self.0.far_calls.ways).remove(&(chat, me.device));
+            self.0.far_calls.ways.lock().remove(&(chat, me.device));
             let path = format!("/chats/{chat}/call/left");
             return Ok(self.0.homes.post(keeper, &path, &By { by: me, what: () }).await?);
         }
@@ -205,7 +206,7 @@ impl Messages {
         let mut going: Vec<(HubKey, GoingCall)> =
             self.going_here().await.into_iter().map(|call| (self.0.key, call)).collect();
         {
-            let far = lock(&self.0.far_calls.going);
+            let far = self.0.far_calls.going.lock();
             for home in self.0.homes.connected() {
                 let Some((since, calls)) = far.get(&home.id) else { continue };
                 let more = since.elapsed().as_secs() as u32;
@@ -283,7 +284,7 @@ impl Messages {
 
     /// Asks another home which calls go on there.
     pub(crate) async fn learn_calls(&self, home: Uuid) -> Result<()> {
-        let calls: Vec<GoingCall> = self.0.homes.get(home, "/chats/calls").await?;
+        let calls: Vec<GoingCall> = self.0.homes.list(home, "/chats/calls", MOST_PEOPLE).await?;
         for call in &calls {
             if matches!(self.keeper(call.chat).await, Err(MessagesError::NotFound)) {
                 // It called before this hub heard of the chat.
@@ -297,7 +298,7 @@ impl Messages {
     /// Notes what goes on in another home, which is nothing if it cannot be reached.
     pub(crate) async fn keep_going(&self, home: Uuid, calls: Vec<GoingCall>) {
         let mut chats: Vec<Uuid> = calls.iter().map(|call| call.chat).collect();
-        let before = lock(&self.0.far_calls.going).insert(home, (Instant::now(), calls));
+        let before = self.0.far_calls.going.lock().insert(home, (Instant::now(), calls));
         chats.extend(before.into_iter().flat_map(|(_, calls)| calls).map(|call| call.chat));
         chats.sort_unstable();
         chats.dedup();

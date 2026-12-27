@@ -169,7 +169,7 @@ pub struct BeginSignIn {
     pub account: Option<Uuid>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignInPage {
     pub id: Uuid,
     /// The page to open in a browser.

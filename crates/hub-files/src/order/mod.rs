@@ -5,6 +5,7 @@
 //! chose then looks at the photos where the hub cannot tell, see `judge.rs`. Each audience is looked at on its own: what
 //! is private never decides anything for the others.
 
+mod activity;
 mod alike;
 mod copies;
 mod judge;
@@ -13,7 +14,7 @@ pub(crate) mod sorts;
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -23,9 +24,10 @@ use hub_protocol::{Audience, Deed, DeedKind, KeepsOrder, PhotoSort, PhotosWaitin
 use hub_vision::Vector;
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
-pub use self::judge::{Form, Judge, Judging, Look, Shown, Verdict};
+pub use self::judge::{FREELY, Form, Judge, Judging, Look, Shown, Verdict};
 use self::{
     judge::{Asking, Said},
     occasions::{Occasion, Shot},
@@ -86,10 +88,6 @@ struct Seen {
     waits: (usize, f64),
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 #[derive(sqlx::FromRow)]
 struct Fresh {
     id: Uuid,
@@ -130,13 +128,15 @@ impl Files {
             }
             let mut asking = self.asking(audience, owner).await?;
             self.make_albums(audience, owner, &mut asking).await?;
-            if let Some(asking) = &mut asking {
-                self.show_albums(audience, owner, asking).await?;
-                self.show_doubtful(asking).await?;
-                // What has arrived since goes first.
-                if asking.is_tired() {
-                    self.0.new_order.notify_one();
-                }
+            let Some(asking) = &mut asking else {
+                self.now_waiting(audience, None).await?;
+                continue;
+            };
+            self.show_albums(audience, owner, asking).await?;
+            self.show_doubtful(asking).await?;
+            // What has arrived since goes first.
+            if asking.is_tired() {
+                self.0.new_order.notify_one();
             }
         }
         Ok(())
@@ -293,7 +293,7 @@ impl Files {
         .bind(audience)
         .fetch_one(&self.0.pool)
         .await?;
-        let mut before = lock(&self.0.order.seen).get(&audience).cloned().unwrap_or_default();
+        let mut before = self.0.order.seen.lock().get(&audience).cloned().unwrap_or_default();
         if before.judge != asking.as_ref().map(Asking::state) {
             before = Seen::default();
         }
@@ -349,7 +349,7 @@ impl Files {
             let (judge, waits) = asking.as_ref().map(|asking| (asking.state(), asking.waits)).unzip();
             let waits = waits.unwrap_or_default();
             let seen = Seen { state, occasions, all_at: Some(all_at), judge, waits };
-            lock(&self.0.order.seen).insert(audience, seen);
+            self.0.order.seen.lock().insert(audience, seen);
         }
         Ok(())
     }
@@ -461,8 +461,8 @@ impl Files {
         };
         // Without the AI, only what has many photos gets an album.
         let sure = |name: Option<String>| name.filter(|_| occasions::is_large(items.len()));
-        // Another one may be able to look at them.
-        let mut in_doubt = asking.is_some_and(|asking| !asking.sees);
+        // Somebody may allow it later, or choose one that can look at them.
+        let mut in_doubt = asking.is_none_or(|asking| !asking.sees);
         let (name, cover) = match said {
             Some(Said::Is((form, cover))) => {
                 let better = good_name(&form.name).filter(|_| form.worth_an_album);
@@ -763,7 +763,7 @@ impl Files {
             .bind(viewer.audiences())
             .fetch_all(&self.0.pool)
             .await?;
-        let waits = lock(&self.0.order.waits);
+        let waits = self.0.order.waits.lock();
         let keeps = |(space, id)| {
             let on = !not.contains(&id);
             KeepsOrder { space, on, waits: waits.get(&id).copied().filter(|_| on) }

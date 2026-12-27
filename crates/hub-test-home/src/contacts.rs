@@ -1,10 +1,14 @@
-//! Who the family calls when something is the matter, and whom Bob knows from work and tennis. None of the numbers can belong to anybody.
+//! Whom and what the family calls when something is the matter, and whom Bob knows from work and tennis. None of the numbers
+//! can belong to anybody.
 
+use std::collections::HashMap;
+
+use anyhow::Context;
 use hub_client::{
     Session,
     protocol::{
         Audience,
-        contacts::{Contact, Way, Ways},
+        contacts::{Contact, Is, Way, Ways},
     },
 };
 use jiff::civil::{Date, date};
@@ -12,6 +16,7 @@ use jiff::civil::{Date, date};
 use crate::family::Family;
 
 struct Known {
+    is: Is,
     name: &'static str,
     about: &'static str,
     phones: &'static [(&'static str, &'static str)],
@@ -19,25 +24,56 @@ struct Known {
     address: &'static str,
     link: &'static str,
     birthday: Option<Date>,
+    hours: &'static str,
+    /// The organization, and what they do there.
+    belongs: Option<(&'static str, &'static str)>,
 }
 
-const NOBODY: Known = Known { name: "", about: "", phones: &[], email: "", address: "", link: "", birthday: None };
+const NOBODY: Known = Known {
+    is: Is::Person,
+    name: "",
+    about: "",
+    phones: &[],
+    email: "",
+    address: "",
+    link: "",
+    birthday: None,
+    hours: "",
+    belongs: None,
+};
 
+/// The organizations come first, because people belong to them.
 const FOR_ALL: &[Known] = &[
     Known {
-        name: "Dr. Ingrid Moe",
-        about: "Our family doctor\nPhones are open from 8:00 to 11:30.",
+        is: Is::Organization,
+        name: "Nordvang Medical Center",
         phones: &[("Office", "+47 00 00 01 42"), ("Out of hours", "+47 00 00 01 43")],
         address: "Stasjonsveien 3, Oslo",
+        hours: "Mon–Fri 08:00–15:30\nPhones: 08:00–11:30",
         ..NOBODY
     },
     Known {
+        name: "Dr. Ingrid Moe",
+        about: "Our family doctor",
+        belongs: Some(("Nordvang Medical Center", "Doctor")),
+        ..NOBODY
+    },
+    Known {
+        is: Is::Organization,
         name: "Nordvang School",
         about: "Leo is in class 3B, Emma in 9A",
         phones: &[("Office", "+47 00 00 02 10"), ("After-school club", "+47 00 00 02 15")],
         email: "office@nordvang-school.example",
         address: "Stasjonsveien 14, Oslo",
         link: "https://nordvang-school.example",
+        hours: "Mon–Fri 08:30–14:00\nAfter-school club: until 17:00",
+        ..NOBODY
+    },
+    Known {
+        name: "Hanne Dahl",
+        about: "Leo's teacher",
+        email: "hanne.dahl@nordvang-school.example",
+        belongs: Some(("Nordvang School", "Class teacher of 3B")),
         ..NOBODY
     },
     Known {
@@ -56,6 +92,7 @@ const FOR_ALL: &[Known] = &[
         ..NOBODY
     },
     Known {
+        is: Is::Organization,
         name: "Vestby Plumbing",
         about: "Installed the boiler in 2021",
         phones: &[("Emergency", "+47 00 00 05 60")],
@@ -85,6 +122,12 @@ const OF_BOB: &[Known] = &[
 pub async fn save(family: &Family) -> anyhow::Result<()> {
     add(&family.bob, Audience::Home, FOR_ALL).await?;
     add(&family.bob, Audience::Private, OF_BOB).await?;
+    let school = family.bob.contacts().await?.contacts.into_iter().find(|one| one.name == "Nordvang School");
+    let school = school.context("the school is missing")?.id;
+    let emma = family.emma.me().await?.person.id;
+    for (child, class) in [(emma, "Student in 9A"), (family.leo.id, "Student in 3B")] {
+        family.bob.belongs(school, child, class).await?;
+    }
     // How those reach each other who live here.
     for (session, phone) in [(&family.bob, "+47 00 00 07 01"), (&family.alice, "+47 00 00 07 02")] {
         let ways = Ways { phones: vec![way("Mobile", phone)], ..Ways::default() };
@@ -94,13 +137,16 @@ pub async fn save(family: &Family) -> anyhow::Result<()> {
 }
 
 async fn add(session: &Session, audience: Audience, some: &[Known]) -> anyhow::Result<()> {
+    let mut organizations = HashMap::new();
     for known in some {
         let one = |value: &str| (!value.is_empty()).then(|| way("", value)).into_iter().collect();
         let contact = Contact {
             audience,
+            is: known.is,
             name: known.name.into(),
             about: known.about.into(),
             birthday: known.birthday,
+            hours: known.hours.into(),
             ways: Ways {
                 phones: known.phones.iter().map(|(label, value)| way(label, value)).collect(),
                 emails: one(known.email),
@@ -110,6 +156,10 @@ async fn add(session: &Session, audience: Audience, some: &[Known]) -> anyhow::R
             ..Contact::new()
         };
         session.save_contact(&contact).await?;
+        organizations.insert(known.name, contact.id);
+        if let Some((organization, role)) = known.belongs {
+            session.belongs(organizations[organization], contact.id, role).await?;
+        }
     }
     Ok(())
 }

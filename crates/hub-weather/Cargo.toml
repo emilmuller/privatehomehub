@@ -19,16 +19,15 @@ hub-protocol.workspace = true
 hub-astronomy.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
+parking_lot.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true

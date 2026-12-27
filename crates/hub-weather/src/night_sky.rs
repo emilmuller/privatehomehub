@@ -1,9 +1,6 @@
 //! Calendars with what there is to see in the sky from a place, and whether it will be clear.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+use std::{collections::HashMap, sync::Arc};
 
 use hub_astronomy::{Kind, Place, SkyEvent};
 use hub_calendar::{Answer, Asked, Provided, Provider, Viewer};
@@ -13,6 +10,7 @@ use hub_protocol::{
     weather::Forecast,
 };
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date};
+use parking_lot::Mutex;
 use serde_json::Value;
 
 use crate::{WeatherService, area::Area, calendar::PLACE};
@@ -26,8 +24,8 @@ const AROUND_BEST: SignedDuration = SignedDuration::from_mins(90);
 /// Months of places. The oldest answers are worked out again after that, which takes a moment.
 const MOST_MONTHS: usize = 500;
 
-/// Whose sky, and the first day of a month.
-type Month = (Area, String, Date);
+/// Whose sky, how the times of it are written, and the first day of a month.
+type Month = (Area, String, bool, Date);
 
 pub struct NightSky {
     weather: WeatherService,
@@ -42,14 +40,14 @@ impl NightSky {
     /// Everything that is best seen in a month. The heavens keep their word, so it is worked out only once.
     async fn month(&self, first: Date, place: &Place) -> Result<Arc<[SkyEvent]>, String> {
         let zone = place.zone.iana_name().unwrap_or("UTC").to_owned();
-        let key = (Area::around(place.latitude, place.longitude), zone, first);
-        if let Some(found) = self.known.lock().unwrap().get(&key) {
+        let key = (Area::around(place.latitude, place.longitude), zone, place.region.clock_24, first);
+        if let Some(found) = self.known.lock().get(&key) {
             return Ok(found.clone());
         }
         let (place, known) = (place.clone(), self.known.clone());
         let work = tokio::task::spawn_blocking(move || {
             let found: Arc<[SkyEvent]> = hub_astronomy::between(first, first.saturating_add(1.month()), &place).into();
-            let mut known = known.lock().unwrap();
+            let mut known = known.lock();
             if known.len() >= MOST_MONTHS {
                 known.clear();
             }
@@ -95,7 +93,12 @@ impl Provider for NightSky {
         Box::pin(async move {
             let location = self.weather.place_of(&asked.options).await?;
             let zone = self.weather.zone(location.latitude, location.longitude).await;
-            let place = Place { latitude: location.latitude, longitude: location.longitude, zone };
+            let place = Place {
+                latitude: location.latitude,
+                longitude: location.longitude,
+                zone,
+                region: asked.region.clone(),
+            };
             let wants = |id| asked.options.get(id).and_then(Value::as_bool).unwrap_or(true);
             let (planets, meteors, sun) = (wants(PLANETS), wants(METEORS), wants(SUN));
             let is_wanted = |event: &&SkyEvent| match event.kind {
@@ -162,7 +165,7 @@ fn clear(forecast: &Forecast, event: &SkyEvent, place: &Place, now: Timestamp) -
         _ => match hours.find(|hour| hour.clouds < 0.35 && hour.until() > now) {
             Some(hour) => {
                 let from = place.zone.to_datetime(hour.from.max(event.from).max(now));
-                format!("Cloudy, clear from {}", from.strftime("%H:%M"))
+                format!("Cloudy, clear from {}", place.region.time(from.time()))
             }
             None => "Cloudy".into(),
         },
@@ -172,13 +175,19 @@ fn clear(forecast: &Forecast, event: &SkyEvent, place: &Place, now: Timestamp) -
 #[cfg(test)]
 mod tests {
     use hub_protocol::weather::{Sky, WeatherHour};
+    use hub_words::Region;
     use jiff::tz::TimeZone;
 
     use super::*;
 
     #[test]
     fn clouds_matter_when_it_happens() {
-        let place = Place { latitude: 59.91, longitude: 10.75, zone: TimeZone::get("Europe/Oslo").unwrap() };
+        let place = Place {
+            latitude: 59.91,
+            longitude: 10.75,
+            zone: TimeZone::get("Europe/Oslo").unwrap(),
+            region: Region::of_country(None),
+        };
         let day = |day: &str| day.parse::<Date>().unwrap();
         let events = hub_astronomy::between(day("2027-04-15"), day("2027-04-16"), &place);
         let event = &events[0];

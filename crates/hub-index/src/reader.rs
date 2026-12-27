@@ -1,3 +1,4 @@
+use hub_home::Doer;
 use hub_search::Key;
 use hub_web::SignedIn;
 use uuid::Uuid;
@@ -27,6 +28,13 @@ impl Reader {
     /// Somebody who lives here: what everybody may see, what is theirs, and what is in their circles.
     pub fn who_lives_here(user: Uuid, person: Uuid) -> Self {
         Self { person: Some(person), ..Self::of(vec![Audience::Home, Audience::Own(user)]) }
+    }
+
+    /// Whoever does what runs right now, for a part of the hub that only knows whose account it is. The assistant does not
+    /// find what is hidden from it, also when it does something for them.
+    pub fn now(user: Uuid, person: Uuid) -> Self {
+        let is_in_person = Doer::now().is_some_and(|doer| !doer.is_assistant);
+        Self { with_hidden: is_in_person, ..Self::who_lives_here(user, person) }
     }
 
     /// Nobody in particular, for work that everybody can see.

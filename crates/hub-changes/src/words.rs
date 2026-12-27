@@ -5,10 +5,12 @@
 
 use std::collections::{HashMap, HashSet};
 
+use hub_home::undo::NewTable;
 use hub_protocol::{
     calendar::TaskRepeat,
     changes::{ChangedThing, Field, How, Said},
 };
+use hub_words::{capital, cut};
 use jiff::{
     Timestamp,
     civil::{Date, DateTime, Time},
@@ -39,6 +41,9 @@ pub struct Row {
     became: Option<Columns>,
 }
 
+/// The columns that say what a row is called. The first one that is there does.
+const NAMES: &[&str] = &["name", "title", "what", "text"];
+
 /// Nobody reads these.
 const HIDDEN: &[&str] = &[
     "id",
@@ -60,6 +65,9 @@ const HIDDEN: &[&str] = &[
     "series_id",
     "first_due",
     "moved_from",
+    "turn_of",
+    "away",
+    "by_hand",
     "repeat_of",
     "copy_of",
     "screen",
@@ -70,10 +78,18 @@ const HIDDEN: &[&str] = &[
 ];
 
 /// What the hub remembers for itself about something. It is undone with the rest, but tells people nothing.
-const UNSAID: &[&str] = &["followed_calendars", "imported_events", "connected_calendars", "connected_events"];
+const UNSAID: &[&str] = &[
+    "followed_calendars",
+    "imported_events",
+    "connected_calendars",
+    "connected_events",
+    "paper_proposals",
+    "to_do_sources",
+    "to_do_trips",
+];
 
-/// The page for documents has its own way to delete them, and does so with what came out of them.
-const ELSEWHERE: &str = "paper";
+/// Nothing is said about a document but that somebody deleted it. What else happens to one is how the hub reads it.
+const DOCUMENT: &str = "paper";
 
 /// What says most about something, in this order. When it is new or gone, nothing else is said about it.
 const TELLING: &[&str] = &["starts", "due", "birthday", "phones", "calendar_id", "list", "who"];
@@ -214,10 +230,10 @@ fn thing(table: &str, about: &About, rows: &[&Row], names: &Names, zone: &TimeZo
             own.or_else(|| known.map(|(kind, _)| kind.clone())).unwrap_or_else(|| singular(table))
         }
     };
-    if kind == ELSEWHERE {
+    if kind == DOCUMENT && main.last().is_none_or(|row| row.became.is_some()) {
         return None;
     }
-    let named = |columns: &Columns| ["name", "title", "what", "text"].iter().find_map(|column| text(columns, column));
+    let named = |columns: &Columns| NAMES.iter().find_map(|column| text(columns, column));
     let name = last.and_then(named).or_else(|| known.map(|(_, name)| name.clone())).unwrap_or_default();
     let how = match (main.first(), main.last()) {
         (Some(first), Some(last)) => match (&first.was, &last.became) {
@@ -247,7 +263,43 @@ fn thing(table: &str, about: &About, rows: &[&Row], names: &Names, zone: &TimeZo
     }
     // Without a name, nobody knows what it is, unless its kind says so.
     let is_unnamed = name.trim().is_empty() && kind.trim().is_empty();
-    (!is_unnamed).then(|| ChangedThing { id, kind, name: cut(name.trim()), how, fields })
+    (!is_unnamed).then(|| ChangedThing { id, kind, name: cut(name.trim(), LONGEST), how, fields })
+}
+
+/// A table that is not there yet, and what would be in it. Nobody knows what belongs in there, so each row says all of it.
+pub fn new_table(table: &NewTable, rows: &[Row], names: &Names, zone: &TimeZone) -> Vec<ChangedThing> {
+    let about = table.about.as_deref().map(str::trim).filter(|about| !about.is_empty());
+    let contains =
+        about.map(|about| Field { name: "Contains".into(), was: None, became: Some(Said::Text(cut(about, LONGEST))) });
+    let itself = ChangedThing {
+        id: None,
+        kind: "table".into(),
+        name: label(&table.name),
+        how: How::Added,
+        fields: contains.into_iter().collect(),
+    };
+    let what = |row: &Row| {
+        let about = match row.about(names) {
+            About::Thing(id) => Some(id),
+            About::Row(_) | About::Table => None,
+        };
+        let mut fields = fields(about, &[row], How::Changed, names, zone);
+        // It belongs to something that people know, such as the shoe size of somebody.
+        if let Some((id, (kind, name))) = about.and_then(|id| Some((id, names.of.get(&id)?))) {
+            return ChangedThing { id: Some(id), kind: kind.clone(), name: name.clone(), how: How::Changed, fields };
+        }
+        let columns = row.last();
+        let name = NAMES.iter().find_map(|column| {
+            let name = columns?.get(*column)?.as_str()?.trim();
+            (!name.is_empty()).then(|| (label(column), cut(name, LONGEST)))
+        });
+        let name = name.map(|(label, name)| {
+            fields.retain(|field| field.name != label);
+            name
+        });
+        ChangedThing { id: None, kind: singular(&table.name), name: name.unwrap_or_default(), how: How::Added, fields }
+    };
+    [itself].into_iter().chain(rows.iter().map(what)).collect()
 }
 
 fn is_occurrence(row: &Row) -> bool {
@@ -359,7 +411,7 @@ fn said(column: &str, value: &Value, names: &Names, zone: &TimeZone) -> Option<S
             }
         },
     };
-    (!text.is_empty()).then(|| Said::Text(cut(&text)))
+    (!text.is_empty()).then(|| Said::Text(cut(&text, LONGEST)))
 }
 
 /// The way the database writes a time, with or without a time zone.
@@ -376,9 +428,7 @@ fn label(column: &str) -> String {
     if let Some((_, label)) = FIELDS.iter().find(|(name, _)| *name == column) {
         return (*label).into();
     }
-    let words = column.trim_end_matches("_id").replace('_', " ");
-    let mut letters = words.chars();
-    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+    capital(&column.trim_end_matches("_id").replace('_', " "))
 }
 
 /// Such as `wine cellar` for `wine_cellars`.
@@ -387,13 +437,6 @@ fn singular(table: &str) -> String {
     match words.strip_suffix("ies") {
         Some(rest) => format!("{rest}y"),
         None => words.strip_suffix('s').filter(|rest| !rest.ends_with('s')).unwrap_or(&words).to_owned(),
-    }
-}
-
-fn cut(text: &str) -> String {
-    match text.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", text[..end].trim_end()),
-        None => text.to_owned(),
     }
 }
 
@@ -420,6 +463,10 @@ mod tests {
 
     /// Such as `added event Dentist, Start: 2027-01-06T14:15:00`.
     fn told(rows: &[Row], names: &Names) -> Vec<String> {
+        tell(things(rows, names, &TimeZone::get("Europe/Oslo").unwrap()))
+    }
+
+    fn tell(things: Vec<ChangedThing>) -> Vec<String> {
         let said = |said: &Option<Said>| match said {
             None => String::new(),
             Some(Said::Text(text)) => text.clone(),
@@ -427,12 +474,11 @@ mod tests {
             Some(Said::Time(time)) => time.to_string(),
         };
         let field = |field: &Field| format!(", {}: {}>{}", field.name, said(&field.was), said(&field.became));
-        let zone = TimeZone::get("Europe/Oslo").unwrap();
         let told = |thing: ChangedThing| {
             let how = format!("{:?}", thing.how).to_lowercase();
             format!("{how} {} {}{}", thing.kind, thing.name, thing.fields.iter().map(field).collect::<String>())
         };
-        things(rows, names, &zone).into_iter().map(told).collect()
+        things.into_iter().map(told).collect()
     }
 
     #[test]
@@ -513,8 +559,24 @@ mod tests {
         let member = json!({ "project_id": id(2), "thing_id": id(1), "added_at": "2027-01-02T10:00:00+00:00" });
         let told_of_it = told(&[row("project_things", Value::Null, member)], &names_of_projects);
         assert_eq!(told_of_it, ["changed file Plan.pdf, Project: >Bathroom"]);
+        let table =
+            NewTable { name: "shoe_sizes".into(), about: Some("Who wears which size".into()), ..NewTable::default() };
+        let rows = [
+            row("shoe_sizes", Value::Null, json!({ "id": id(3), "shoes": "29", "note": null })),
+            row("shoe_sizes", Value::Null, json!({ "id": 1, "name": "Guests", "shoes": "42" })),
+        ];
+        let known = names(&[(3, "person", "Leo")]);
+        assert_eq!(
+            tell(new_table(&table, &rows, &known, &TimeZone::UTC)),
+            [
+                "added table Shoe sizes, Contains: >Who wears which size",
+                "changed person Leo, Shoes: >29",
+                "added shoe size Guests, Shoes: >42"
+            ]
+        );
         let phones = |number: &str| json!({ "id": id(8), "phones": [{ "label": "Work", "value": number }] });
-        let names = names(&[(8, "contact", "Dr. Moe")]);
-        assert_eq!(told(&[row("contacts", phones("1"), phones("2"))], &names), ["changed contact Dr. Moe, Phone: 1>2"]);
+        let names = names(&[(8, "organization", "City Clinic")]);
+        let told = told(&[row("organizations", phones("1"), phones("2"))], &names);
+        assert_eq!(told, ["changed organization City Clinic, Phone: 1>2"]);
     }
 }

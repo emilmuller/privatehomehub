@@ -68,7 +68,9 @@ pub struct Scene {
     pub polychrome_sprites: Vec<PolychromeSprite>,
     pub surfaces: Vec<PaintSurface>,
     pub native_views: Vec<PaintNativeView>,
-    animations: Vec<SpriteAnimation>,
+    pub(crate) animations: Vec<SpriteAnimation>,
+    /// The textures that move by themselves, see `DynamicTexture::new_live`.
+    moving_textures: Vec<crate::DynamicTextureId>,
     pub(crate) sort_scratch: crate::fast::scene::SortScratch,
     pub(crate) fast_purpose: crate::fast::scene::ScenePurpose,
     pub(crate) fast_rounded_clip: crate::fast::rounded_clip::SceneClips,
@@ -97,6 +99,7 @@ impl Scene {
         crate::fast::beyond_window::bands::ScenePopups::clear(&mut self.fast_popups);
         self.native_views.clear();
         self.animations.clear();
+        self.moving_textures.clear();
     }
 
     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
@@ -108,6 +111,7 @@ impl Scene {
     ) {
         sprite.animation = SpriteAnimationId(self.animations.len() as u32);
         animation.base_color = sprite.color;
+        (animation.after, animation.shows) = (TransformationMatrix::unit(), 1.);
         if self.try_insert_primitive(sprite.into()) {
             self.animations.push(animation);
         }
@@ -117,15 +121,17 @@ impl Scene {
     /// its animations need a frame: `None` when nothing in it animates, and
     /// zero when an animation wants every frame.
     pub(crate) fn animation_frame_interval(&self) -> Option<Duration> {
-        self.animations
+        let sprites = self.animations.iter().map(|animation| {
+            animation
+                .transformation
+                .min_frame_interval()
+                .unwrap_or_default()
+        });
+        let textures = self
+            .moving_textures
             .iter()
-            .map(|animation| {
-                animation
-                    .transformation
-                    .min_frame_interval()
-                    .unwrap_or_default()
-            })
-            .min()
+            .filter_map(|id| crate::fast::dynamic_textures::frame_interval(*id));
+        sprites.chain(textures).min()
     }
 
     /// Moves every animated sprite to its pose at `elapsed` time on the app's
@@ -136,8 +142,14 @@ impl Scene {
                 continue;
             };
             let pose = animation.transformation.at(elapsed);
-            sprite.transformation = pose.into_matrix(animation.center, animation.scale_factor);
-            sprite.color = animation.base_color.opacity(pose.alpha_factor());
+            let matrix = pose.into_matrix(animation.center, animation.scale_factor);
+            sprite.transformation = animation.after.compose(matrix);
+            sprite.color = animation
+                .base_color
+                .opacity(pose.alpha_factor() * animation.shows);
+        }
+        for frame in &mut self.layers.frames {
+            frame.advance_animations(elapsed);
         }
     }
 
@@ -370,6 +382,8 @@ impl Scene {
         self.native_views
             .sort_by_key(|native_view| native_view.order);
         self.keep_first_painted_native_views();
+
+        crate::fast::dynamic_textures::moving(&self.paint_operations, &mut self.moving_textures);
 
         // Sorting moved the sprites, so animations learn where theirs ended up.
         if !self.animations.is_empty() {
@@ -1116,6 +1130,10 @@ pub struct SpriteAnimationId(u32);
 impl SpriteAnimationId {
     /// No animation.
     pub const NONE: Self = Self(u32::MAX);
+
+    pub(crate) fn index(self) -> usize {
+        self.0 as usize
+    }
 }
 
 impl Default for SpriteAnimationId {
@@ -1133,6 +1151,9 @@ pub(crate) struct SpriteAnimation {
     scale_factor: f32,
     base_color: Hsla,
     sprite_index: usize,
+    /// What is done to the sprite after it was moved, and how much of it shows then (`fast::pose`).
+    pub(crate) after: TransformationMatrix,
+    pub(crate) shows: f32,
 }
 
 impl SpriteAnimation {
@@ -1147,6 +1168,8 @@ impl SpriteAnimation {
             scale_factor,
             base_color: Hsla::default(),
             sprite_index: usize::MAX,
+            after: TransformationMatrix::unit(),
+            shows: 1.,
         }
     }
 }
@@ -1181,6 +1204,8 @@ impl From<SubpixelSprite> for Primitive {
 #[expect(missing_docs)]
 pub struct PolychromeSprite {
     pub order: DrawOrder,
+    /// Nothing that a shader reads. The lower half is the version of a dynamic texture, and the upper half is its
+    /// [scale](Self::scale).
     pub pad: u32,
     pub tile: AtlasTile,
     pub grayscale: PaddedBool32,
@@ -1188,6 +1213,30 @@ pub struct PolychromeSprite {
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub corner_radii: Corners<ScaledPixels>,
+}
+
+impl PolychromeSprite {
+    /// How large it is shown, compared to how it was painted (`fast::pose`). For a renderer that draws something else in
+    /// its place, whose details have a size of their own.
+    pub fn scale(&self) -> f32 {
+        match self.pad >> 16 {
+            0 => 1.,
+            scale => scale as f32 / Self::STEPS,
+        }
+    }
+
+    pub(crate) fn set_scale(&mut self, scale: f32) {
+        let steps = (scale * Self::STEPS).round().clamp(1., f32::from(u16::MAX));
+        let steps = if steps == Self::STEPS {
+            0
+        } else {
+            steps as u32
+        };
+        self.pad = (steps << 16) | (self.pad & 0xffff);
+    }
+
+    /// So many steps of the scale make a 1.
+    const STEPS: f32 = 4096.;
 }
 
 impl From<PolychromeSprite> for Primitive {
@@ -1346,6 +1395,14 @@ impl PaintedPath {
         self.paint.bounds = move_bounds(self.paint.bounds);
         self.paint.content_mask.bounds = move_bounds(self.paint.content_mask.bounds);
         self.tiles = Rc::new(self.tiles.translated(point(delta.x.0, delta.y.0)));
+    }
+
+    /// Makes the path `scale` times as large and moves the origin by `delta` device pixels, but leaves its mask
+    /// (`fast::pose`).
+    pub(crate) fn pose(&mut self, scale: f32, delta: Point<ScaledPixels>) {
+        self.tiles = Rc::new(self.tiles.posed(scale, point(delta.x.0, delta.y.0)));
+        self.paint.bounds = self.tiles.bounds();
+        self.bounds = self.tiles.painted_bounds();
     }
 
     pub fn tile_count(&self) -> usize {

@@ -1,0 +1,37 @@
+[
+  {
+    "name": "Anthropic",
+    "about": "Word, Excel, PowerPoint and PDF files, designs, and writing skills",
+    "link": "https://github.com/anthropics/skills",
+    "publisher": "anthropics on GitHub",
+    "is_collection": true
+  },
+  {
+    "name": "OpenAI",
+    "about": "Working with many services and apps, made for Codex",
+    "link": "https://github.com/openai/plugins",
+    "publisher": "openai on GitHub",
+    "is_collection": true
+  },
+  {
+    "name": "Google",
+    "about": "Google Cloud, Gemini and other tools for developers",
+    "link": "https://github.com/google/skills",
+    "publisher": "google on GitHub",
+    "is_collection": true
+  },
+  {
+    "name": "Vercel",
+    "about": "Websites that are fast, look good and work for everyone",
+    "link": "https://github.com/vercel-labs/agent-skills",
+    "publisher": "vercel-labs on GitHub",
+    "is_collection": true
+  },
+  {
+    "name": "Awesome Copilot",
+    "about": "Skills from people who program with GitHub Copilot",
+    "link": "https://github.com/github/awesome-copilot",
+    "publisher": "github on GitHub",
+    "is_collection": true
+  }
+]

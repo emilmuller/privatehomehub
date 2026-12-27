@@ -13,10 +13,14 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast, watch};
 use url::Url;
 
+use hub_protocol::ai::browser::{PasskeyAnswer, PasskeyAsk};
+
 use crate::{
     BrowserError, Result,
     cdp::{Connection, GONE},
     keys::{Held, Key},
+    passkeys::Waiting,
+    way_in::Progress,
 };
 
 /// How large the window is that a page believes to be in.
@@ -45,6 +49,10 @@ pub enum Sight {
     Page { address: String, title: String },
     /// The page is laid out for another window now.
     Size(Size),
+    /// How far they are with signing in here.
+    SignIn(Progress),
+    /// The website asks for one of their passkeys, see [`View::give_passkey`].
+    Passkey(PasskeyAsk),
     /// Nothing comes any more.
     Gone,
 }
@@ -66,9 +74,54 @@ pub(crate) struct Shown {
     pub is_private: AtomicBool,
     /// Whether questions that pop up are answered with OK.
     pub says_yes: AtomicBool,
+    /// How far somebody is with signing in here.
+    pub sign_in: watch::Sender<Progress>,
+    /// The page that waits for a passkey, and whether anybody can be asked for one.
+    pub passkey: parking_lot::Mutex<Option<Waiting>>,
+    pub has_passkeys: AtomicBool,
+    /// They have just opened a link themselves, such as one from an email.
+    pub has_link: AtomicBool,
+    /// When somebody has pressed or written something with their own hands.
+    pub used: parking_lot::Mutex<Option<Instant>>,
 }
 
 impl Shown {
+    pub fn new(size: Size, says_yes: bool) -> Self {
+        Self {
+            is_private: AtomicBool::new(false),
+            says_yes: AtomicBool::new(says_yes),
+            front: watch::Sender::default(),
+            size: watch::Sender::new(size),
+            sights: broadcast::Sender::new(64),
+            fitted: Mutex::default(),
+            filming: Mutex::default(),
+            looks: watch::Sender::default(),
+            sign_in: watch::Sender::default(),
+            passkey: parking_lot::Mutex::default(),
+            has_passkeys: AtomicBool::new(false),
+            has_link: AtomicBool::new(false),
+            used: parking_lot::Mutex::default(),
+        }
+    }
+
+    fn is_used_now(&self) {
+        *self.used.lock() = Some(Instant::now());
+    }
+
+    pub fn waits_for_passkey(&self) -> parking_lot::MutexGuard<'_, Option<Waiting>> {
+        self.passkey.lock()
+    }
+
+    /// Whether they have opened a link since the last time that somebody has asked.
+    pub fn takes_link(&self) -> bool {
+        self.has_link.swap(false, Ordering::Relaxed)
+    }
+
+    /// Whether somebody has used the page themselves not longer ago than this.
+    pub fn is_used(&self, ago: Duration) -> bool {
+        self.used.lock().is_some_and(|used| used.elapsed() < ago)
+    }
+
     /// Lets the page have the size that is wanted now, and returns it.
     pub async fn fit(&self, connection: &Connection, session: &str) -> Result<Size> {
         let mut fitted = self.fitted.lock().await;
@@ -100,6 +153,13 @@ const MOST_FAILURES: u32 = 30;
 pub enum Press {
     Down,
     Up,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
 }
 
 /// Cheap to clone. It neither waits for the AI nor keeps it waiting.
@@ -174,6 +234,10 @@ impl View {
         let mut events = self.connection.events();
         let now = self.shown.fit(&self.connection, session).await?;
         let _ = self.shown.sights.send(Sight::Size(now));
+        let _ = self.shown.sights.send(Sight::SignIn(*self.shown.sign_in.borrow()));
+        if let Some(waiting) = &*self.shown.waits_for_passkey() {
+            let _ = self.shown.sights.send(Sight::Passkey(waiting.ask.clone()));
+        }
         self.tell_page(session).await?;
         let film = Film { connection: &self.connection, session };
         film.start(false).await?;
@@ -225,6 +289,20 @@ impl View {
         Ok(())
     }
 
+    /// How far somebody is with signing in here, from now on.
+    pub fn sign_in(&self) -> watch::Receiver<Progress> {
+        self.shown.sign_in.subscribe()
+    }
+
+    /// Answers [`Sight::Passkey`]. Without an answer, the page hears that they don't want to.
+    pub fn give_passkey(&self, id: u64, answer: Option<&PasskeyAnswer>) {
+        let waiting = self.shown.waits_for_passkey().take_if(|waiting| waiting.ask.id == id);
+        if let Some(waiting) = waiting {
+            self.shown.is_used_now();
+            waiting.answer(&self.connection, answer);
+        }
+    }
+
     /// The AI sees the page in this size too.
     pub fn set_size(&self, size: Size) {
         self.shown.size.send_if_modified(|now| {
@@ -247,6 +325,8 @@ impl View {
     /// Opens an address for the person, wherever it is.
     pub fn open(&self, address: &str) {
         if matches!(Url::parse(address).map(|url| url.scheme().to_owned()).as_deref(), Ok("http" | "https")) {
+            self.shown.has_link.store(true, Ordering::Relaxed);
+            self.shown.is_used_now();
             self.tell("Page.navigate", json!({ "url": address }));
         }
     }
@@ -272,15 +352,26 @@ impl View {
 
     /// Puts a text where the person writes.
     pub fn write(&self, text: &str) {
+        self.shown.is_used_now();
         self.tell("Input.insertText", json!({ "text": text }));
     }
 
     /// `times` is 2 for the second press of a double click.
     pub fn press(&self, press: Press, at: (f32, f32), times: usize) {
+        self.press_with(MouseButton::Left, press, at, times);
+    }
+
+    pub fn press_with(&self, button: MouseButton, press: Press, at: (f32, f32), times: usize) {
+        self.shown.is_used_now();
         let kind = if press == Press::Down { "mousePressed" } else { "mouseReleased" };
-        let buttons = i32::from(press == Press::Down);
+        let (button, held) = match button {
+            MouseButton::Left => ("left", 1),
+            MouseButton::Right => ("right", 2),
+            MouseButton::Middle => ("middle", 4),
+        };
+        let buttons = if press == Press::Down { held } else { 0 };
         let event = json!({
-            "type": kind, "x": at.0, "y": at.1, "button": "left", "buttons": buttons, "clickCount": times,
+            "type": kind, "x": at.0, "y": at.1, "button": button, "buttons": buttons, "clickCount": times,
         });
         self.tell("Input.dispatchMouseEvent", event);
     }
@@ -293,7 +384,23 @@ impl View {
     /// A key as browsers call it, such as `Enter` or `a`, what it writes if it writes something, and whether it goes
     /// down or up.
     pub fn key(&self, key: &str, text: Option<&str>, held: Held, press: Press) {
-        self.tell("Input.dispatchKeyEvent", Key::new(key, text, held).event(press));
+        self.press_key(&Key::new(key, text, held), press);
+    }
+
+    /// The same key once more, because somebody keeps it down.
+    pub fn key_again(&self, key: &str, text: Option<&str>, held: Held) {
+        self.keep_down(&Key::new(key, text, held));
+    }
+
+    pub fn press_key(&self, key: &Key, press: Press) {
+        self.shown.is_used_now();
+        self.tell("Input.dispatchKeyEvent", key.event(press));
+    }
+
+    pub fn keep_down(&self, key: &Key) {
+        let mut event = key.event(Press::Down);
+        event["autoRepeat"] = true.into();
+        self.tell("Input.dispatchKeyEvent", event);
     }
 
     fn tell(&self, method: &str, params: Value) {

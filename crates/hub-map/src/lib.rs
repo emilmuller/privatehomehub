@@ -32,7 +32,7 @@ mod read;
 mod sights;
 
 pub use pack::{BadPack, Pack, PackBuilder};
-pub use place::{Piece, Spot, Tile, World};
+pub use place::{Piece, SURE, Spot, Tile, World};
 pub use town::{Business, Exact, House, Street, Town};
 
 #[cfg(feature = "draw")]
@@ -44,6 +44,6 @@ pub use {
 #[cfg(feature = "read")]
 pub use {
     landmarks::{DISTRICTS, Landmark, landmarks},
-    nearby::{SURE, describe},
+    nearby::describe,
     read::{Map, Shapes},
 };

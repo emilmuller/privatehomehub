@@ -8,7 +8,7 @@ use hub_client::{
     Error,
     protocol::{Audience, accounts::ConnectedAccount, calendar::*},
 };
-use hub_ui::{ActiveStyle, Icon, Notice, StyledText, Tone, high, motion::Rise};
+use hub_ui::{ActiveStyle, Icon, Notice, Reachable, StyledText, Tone, high, motion::Appears};
 use uuid::Uuid;
 
 use crate::tint::Tint;
@@ -31,7 +31,7 @@ impl Which {
         let (session, id) = (Account::session(cx), account.id);
         Loaded::fetch(cx, |this: &mut Self| &mut this.found, async move { session.calendars_in(id).await });
         // Somebody's own account is their own business until they say otherwise.
-        Self { account: id, found: Loaded::Loading, changed: vec![], is_new, audience: Audience::Private }
+        Self { account: id, found: Loaded::Loading, changed: vec![], is_new, audience: Audience::OF_NEW }
     }
 
     fn is_picked(&self, calendar: &OutsideCalendar) -> bool {
@@ -74,6 +74,8 @@ impl Which {
             .px(px(10.))
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(style.colors.subtle_hover))
+            .as_button(calendar.name.clone(), cx)
+            .aria_selected(is_picked)
             .on_click(cx.listener(move |this, _, _, cx| this.turn(&known, cx)))
             .child(
                 div()
@@ -84,14 +86,14 @@ impl Which {
                     .size(px(18.))
                     .rounded(px(5.))
                     .border_2()
-                    .border_color(tint.solid)
+                    .border_color(tint.plain)
                     .when(is_picked, |this| {
-                        this.bg(tint.solid).child(Icon::Check.size(px(12.)).text_color(tint.on_solid))
+                        this.bg(tint.plain).child(Icon::Check.size(px(12.)).text_color(tint.on_plain))
                     }),
             )
             .child(div().flex_1().min_w_0().truncate().text_body(&style).child(calendar.name.clone()))
             .children(about.map(|about| div().flex_none().text_caption(&style).child(about)))
-            .rise(("found", index), index)
+            .appears(("found", index))
             .into_any_element()
     }
 }

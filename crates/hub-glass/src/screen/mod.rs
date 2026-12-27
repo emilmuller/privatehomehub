@@ -20,9 +20,12 @@ use std::{
 
 use windows::{
     System::{DispatcherQueue, DispatcherQueueController},
-    UI::Composition::{
-        CompositionEffectFactory, CompositionStretch, CompositionSurfaceBrush, CompositionVisualSurface, Compositor,
-        ContainerVisual, Desktop::DesktopWindowTarget, SpriteVisual, Visual,
+    UI::{
+        Color,
+        Composition::{
+            CompositionEffectFactory, CompositionStretch, CompositionSurfaceBrush, CompositionVisualSurface,
+            Compositor, ContainerVisual, Desktop::DesktopWindowTarget, SpriteVisual, Visual,
+        },
     },
     Win32::{
         Foundation::{HANDLE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -43,11 +46,11 @@ use windows::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GW_HWNDNEXT, GetClientRect, GetDesktopWindow, GetPropW,
-                GetSystemMetrics, GetTopWindow, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
-                RemovePropW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOMOVE,
-                SWP_NOZORDER, SetPropW, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_DISPLAYCHANGE, WM_NCDESTROY,
-                WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
+                EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GW_HWNDNEXT, GetClassNameW, GetClientRect,
+                GetDesktopWindow, GetPropW, GetSystemMetrics, GetTopWindow, GetWindow, GetWindowRect,
+                GetWindowThreadProcessId, IsWindowVisible, RemovePropW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOMOVE, SWP_NOZORDER, SetPropW, WINDOWPOS,
+                WINEVENT_OUTOFCONTEXT, WM_DISPLAYCHANGE, WM_NCDESTROY, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
             },
         },
     },
@@ -123,7 +126,9 @@ impl Drop for ScreenGlass {
     }
 }
 
-/// What all windows on this thread share.
+/// What all windows on this thread share. It stays until the program ends, and Windows cleans it up then. Nothing here may
+/// let go of it at the end: the threads that draw on a computer without a graphics card are gone by then, and the program
+/// would crash because it waits for them.
 struct Shared {
     compositor: Compositor,
     device: IDCompositionDesktopDevice,
@@ -132,18 +137,18 @@ struct Shared {
 }
 
 thread_local! {
-    static SHARED: OnceCell<Rc<Shared>> = const { OnceCell::new() };
+    static SHARED: OnceCell<&'static Shared> = const { OnceCell::new() };
     static PANES: RefCell<Vec<Weak<RefCell<Pane>>>> = const { RefCell::new(Vec::new()) };
 }
 
 impl Shared {
-    fn get() -> Result<Rc<Self>> {
+    fn get() -> Result<&'static Self> {
         SHARED.with(|shared| {
             if let Some(shared) = shared.get() {
-                return Ok(shared.clone());
+                return Ok(*shared);
             }
-            let made = Rc::new(Self::new()?);
-            Ok(shared.get_or_init(|| made).clone())
+            let made = Self::new()?;
+            Ok(*shared.get_or_init(|| Box::leak(Box::new(made))))
         })
     }
 
@@ -186,7 +191,7 @@ struct Pane {
     window: HWND,
     look: Look,
     parts: Vec<RECT>,
-    shared: Rc<Shared>,
+    shared: &'static Shared,
     /// At a fraction of its size. Nobody sees the difference once it is blurred, and it is much less work.
     others: Others,
     layers: Option<Layers>,
@@ -203,8 +208,9 @@ impl Pane {
         let root = shared.compositor.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
         target.SetRoot(&root)?;
-        let hidden = hidden_from(window, &in_order());
-        let others = Others::new(&shared.asking, &shared.device, screens(), LESS, hidden)?;
+        let all = in_order();
+        let hidden = hidden_from(window, &all);
+        let others = Others::new(&shared.asking, &shared.device, screens(), LESS, &desktop(&all), hidden)?;
         let parts = Vec::new();
         let mut pane = Self { window, look, parts, shared, others, layers: None, root, _target: target };
         pane.build(look)?;
@@ -238,13 +244,16 @@ impl Pane {
         unsafe { self.shared.device.Commit() }
     }
 
-    /// Shows everything without these windows.
-    fn leave_out(&mut self, windows: Vec<HWND>) -> Result<()> {
-        if self.others.show(screens(), windows)? {
+    /// Shows everything without these windows, and behind it the desktop.
+    fn leave_out(&mut self, windows: Vec<HWND>, desktop: &[HWND]) -> Result<()> {
+        let is_other = self.others.show_desktop(&self.shared.asking, &self.shared.device, desktop);
+        // Not one before the other, because an error must not keep the desktop from being seen.
+        let shown = self.others.show(screens(), windows);
+        if is_other || !matches!(shown, Ok(false)) {
             // SAFETY: there is nothing to it.
             unsafe { self.shared.device.Commit()? };
         }
-        Ok(())
+        shown.map(drop)
     }
 }
 
@@ -267,7 +276,7 @@ impl Layers {
         let effect = factory(compositor, &through("Through", look.through, soft))?;
         let mut frosted = Vec::new();
         for _ in 0..pane.parts.len().max(1) {
-            let part = Frosted::new(compositor, &pane.others.visual, &effect)?;
+            let part = Frosted::new(compositor, &pane.others.visual, &effect, look.through.toward)?;
             all.Children()?.InsertAtTop(&part.all)?;
             frosted.push(part);
         }
@@ -290,20 +299,28 @@ struct Frosted {
     /// The part of the small screen that is behind it, and a little more for the blur.
     screen: CompositionVisualSurface,
     seen: SpriteVisual,
+    /// Lies behind that and is never clear. Should Windows show nothing somewhere, one would see through the window there,
+    /// sharp shapes and all, right behind words.
+    ground: SpriteVisual,
     /// What that is in. Windows closes a visual when the one around it goes, also while somebody still has it.
     around: ContainerVisual,
     soft: CompositionVisualSurface,
 }
 
 impl Frosted {
-    fn new(compositor: &Compositor, small: &Visual, effect: &CompositionEffectFactory) -> Result<Self> {
+    /// `ground` is how bright the glass is where nothing is behind it.
+    fn new(compositor: &Compositor, small: &Visual, effect: &CompositionEffectFactory, ground: f32) -> Result<Self> {
         let screen = compositor.CreateVisualSurface()?;
         screen.SetSourceVisual(small)?;
         let brush = effect.CreateBrush()?;
         brush.SetSourceParameter(&HSTRING::from("Screen"), &as_it_is(compositor, &screen)?)?;
         let seen = compositor.CreateSpriteVisual()?;
         seen.SetBrush(&brush)?;
+        let gray = (ground.clamp(0., 1.) * 255.).round() as u8;
+        let ground = compositor.CreateSpriteVisual()?;
+        ground.SetBrush(&compositor.CreateColorBrushWithColor(Color { A: 255, R: gray, G: gray, B: gray })?)?;
         let around = compositor.CreateContainerVisual()?;
+        around.Children()?.InsertAtTop(&ground)?;
         around.Children()?.InsertAtTop(&seen)?;
         let soft = compositor.CreateVisualSurface()?;
         soft.SetSourceVisual(&around)?;
@@ -311,7 +328,7 @@ impl Frosted {
         large.SetStretch(CompositionStretch::Fill)?;
         let all = compositor.CreateSpriteVisual()?;
         all.SetBrush(&large)?;
-        Ok(Self { all, screen, seen, around, soft })
+        Ok(Self { all, screen, seen, ground, around, soft })
     }
 
     fn fit(&self, at: POINT, part: RECT, margin: i32, screens: RECT) -> Result<()> {
@@ -329,6 +346,7 @@ impl Frosted {
         self.screen.SetSourceOffset(Vector2 { X: left, Y: top })?;
         self.screen.SetSourceSize(around)?;
         self.seen.SetSize(around)?;
+        self.ground.SetSize(around)?;
         self.around.SetSize(around)?;
         let size = Vector2 { X: (part.right - part.left) as f32, Y: (part.bottom - part.top) as f32 };
         self.soft.SetSourceOffset(Vector2 { X: x, Y: y })?;
@@ -413,11 +431,25 @@ fn hidden_from(window: HWND, all: &[Other]) -> Vec<HWND> {
     std::iter::once(window).chain(hidden).collect()
 }
 
+/// The windows that the wallpaper and the icons are in, from the back to the front. It is one or more, depending on the
+/// version of Windows.
+fn desktop(all: &[Other]) -> Vec<HWND> {
+    let is_desktop = |other: &&Other| {
+        let mut name = [0; 16];
+        // SAFETY: only asks.
+        let length = unsafe { GetClassNameW(other.window, &mut name) } as usize;
+        let name = String::from_utf16_lossy(&name[..length]);
+        other.is_visible && matches!(name.as_str(), "Progman" | "WorkerW")
+    };
+    all.iter().rev().filter(is_desktop).map(|other| other.window).collect()
+}
+
 /// Has to happen when windows have changed their order, or there are others. First each pane leaves out more, and only then
 /// less, so that never two of them show each other.
 fn look_again() {
     let panes: Vec<_> = PANES.with_borrow(|panes| panes.iter().filter_map(Weak::upgrade).collect());
     let all = in_order();
+    let desktop = desktop(&all);
     for is_first in [true, false] {
         for pane in &panes {
             let Ok(mut pane) = pane.try_borrow_mut() else { continue };
@@ -426,7 +458,7 @@ fn look_again() {
                 let before = pane.others.without.iter().filter(|window| !hidden.contains(window));
                 hidden.extend(before.copied().collect::<Vec<_>>());
             }
-            let _ = pane.leave_out(hidden);
+            let _ = pane.leave_out(hidden, &desktop);
         }
     }
 }

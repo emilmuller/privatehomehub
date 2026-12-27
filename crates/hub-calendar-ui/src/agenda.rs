@@ -1,7 +1,10 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
 use hub_client::protocol::calendar::Occurrence;
-use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, page_column, pt, region, wide};
+use hub_ui::{
+    ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, empty_page, page_column, progress_ring, pt, region, wide,
+};
+use hub_views::calendar::ahead::{done, says_where};
 use jiff::civil::Date;
 
 use crate::{
@@ -9,13 +12,12 @@ use crate::{
     month::event,
     page::{CalendarPage, Tints},
     photos::{share, strip},
-    tasks::{circle, done, faces},
+    tasks::{circle, faces},
     words,
 };
 
 /// What is coming, day by day.
 pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarPage>) -> AnyElement {
-    let style = cx.style();
     let (from, to) = page.range();
     let tints = page.tints(cx);
     let mut days: Vec<(Date, Vec<Occurrence>)> = Vec::new();
@@ -42,29 +44,18 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
             days.insert(place, (day, vec![]));
         }
     }
-    let empty = days.is_empty();
+    if days.is_empty() && !page.loaded {
+        let ring = progress_ring("loading", px(28.), cx);
+        return div().flex().justify_center().py(px(32.)).child(ring).into_any_element();
+    }
+    if days.is_empty() {
+        let words = "Nothing is planned in the next six weeks. Type at the top to add an event.";
+        return div().size_full().child(empty_page(Icon::Calendar, "No events", words, cx)).into_any_element();
+    }
     div()
         .id("agenda")
         .size_full()
         .scrolls()
-        .when(empty, |this| {
-            this.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(8.))
-                    .pt(px(96.))
-                    .child(Icon::Calendar.size(px(40.)).text_color(style.colors.text_tertiary))
-                    .child(div().text_subtitle(&style).child("No events"))
-                    .child(
-                        div()
-                            .text_body(&style)
-                            .text_color(style.colors.text_secondary)
-                            .child("No events in the next six weeks. Type at the top to add one."),
-                    ),
-            )
-        })
         .child(page_column().gap(px(10.)).px(px(20.)).py(px(16.)).children(
             days.into_iter().map(|(day, list)| draw_day(page, day, list, &tints, window, cx)).collect::<Vec<_>>(),
         ))
@@ -85,7 +76,7 @@ fn draw_day(
     let distance = match (day - page.today).get_days() {
         0 => "Today".to_owned(),
         1 => "Tomorrow".to_owned(),
-        days if days > 1 => format!("in {days} days"),
+        days if days > 1 => format!("In {days} days"),
         _ => String::new(),
     };
     let rows = list.iter().enumerate().map(|(index, occurrence)| row(page, day, index, occurrence, tints, cx));
@@ -112,7 +103,7 @@ fn draw_day(
                         .size(pt(32.))
                         .rounded_full()
                         .text_subtitle(&style)
-                        .when(is_today, |this| this.bg(c.accent).text_color(c.on_accent))
+                        .when(is_today, |this| this.bg(c.today).text_color(c.on_today))
                         .child(day.day().to_string()),
                 )
                 .child(
@@ -144,7 +135,7 @@ fn row(
     let when = if layout::is_bar(occurrence) {
         let (_, last) = layout::days(occurrence, &page.zone);
         if last > day {
-            format!("until {}", last.strftime("%-d %b"))
+            format!("Until {}", last.strftime("%-d %b"))
         } else if done(occurrence).is_some() {
             "Task".into()
         } else {
@@ -153,16 +144,18 @@ fn row(
     } else {
         format!("{} to {}", time(occurrence.starts_at), time(occurrence.ends_at))
     };
-    let calendar = page.calendar(occurrence.calendar).map(|calendar| calendar.details.name.clone());
+    let calendar = page.calendar(occurrence.calendar);
+    let is_place = calendar.is_none_or(says_where);
+    let calendar = calendar.map(|calendar| calendar.details.name.clone());
     event(SharedString::from(format!("agenda-{day}-{index}")), page, occurrence, tint, |_| 0, cx)
         .flex()
         .items_center()
         .gap(px(12.))
-        .min_h(px(32.))
+        .min_h(px(36.))
         .px(px(10.))
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))
-        .child(div().flex_none().w(px(4.)).h(px(22.)).rounded_full().bg(tint.solid))
+        .child(div().flex_none().w(px(4.)).h(px(22.)).rounded_full().bg(tint.plain))
         .child(div().flex_none().w(px(116.)).text_caption(&style).child(when))
         .child(
             div()
@@ -182,7 +175,7 @@ fn row(
                         .when(done(occurrence) == Some(true), |this| this.line_through().text_color(c.text_tertiary))
                         .child(occurrence.title.clone()),
                 )
-                .when(done(occurrence).is_some(), |this| this.children(faces(page, occurrence, 20.))),
+                .when(done(occurrence).is_some(), |this| this.children(faces(page, occurrence))),
         )
         .when(!occurrence.location.is_empty(), |this| {
             this.child(
@@ -192,7 +185,7 @@ fn row(
                     .items_center()
                     .gap(px(4.))
                     .text_caption(&style)
-                    .child(Icon::Place.size(px(12.)))
+                    .children(is_place.then(|| Icon::Place.size(px(12.))))
                     .child(div().truncate().child(occurrence.location.clone())),
             )
         })

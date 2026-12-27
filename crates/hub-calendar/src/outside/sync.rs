@@ -12,12 +12,10 @@ use uuid::Uuid;
 use super::{
     book::{Group, Known, grouped, mark},
     caldav::{Client, Entry, Trouble, Written, address_there, new_address},
-    merge::{Ways, merge},
+    merge::{Merged, Ways, merge},
 };
 use crate::{
-    CalendarError, Calendars, Ties,
-    guests::come_along,
-    ics,
+    CalendarError, Calendars, Linked, ics,
     store::{Change, Row, Store},
 };
 
@@ -44,7 +42,7 @@ type Result<T> = std::result::Result<T, Failed>;
 struct Pair<'a> {
     client: Client<'a>,
     store: Store,
-    ties: Ties,
+    linked: Linked,
     calendar: Uuid,
     /// Where it is at the service.
     address: &'a str,
@@ -85,7 +83,8 @@ impl Calendars {
                 }
             };
             let client = Client::Internet { internet: &self.internet, key };
-            let mut pair = Pair::new(client, (store.clone(), self.ties.clone()), calendar, address, can_write).await?;
+            let mut pair =
+                Pair::new(client, (store.clone(), self.linked.clone()), calendar, address, can_write).await?;
             let went = pair.run(look).await;
             // A key can end before its time. The next one may still work.
             let is_refused = matches!(went, Err(Failed::There(Trouble::SignIn(_))));
@@ -126,7 +125,7 @@ impl Calendars {
         let client = Client::Home { homes: &self.homes, home: got.home, item: &got.item };
         let address = address_there(got.home, &got.item);
         let can_write = found.details.content.can_change();
-        let mut pair = Pair::new(client, (store, self.ties.clone()), got.id, &address, can_write).await?;
+        let mut pair = Pair::new(client, (store, self.linked.clone()), got.id, &address, can_write).await?;
         match pair.run(look).await {
             Ok(token) if look => pair.store.went(got.id, token.as_deref(), None).await?,
             Ok(_) => {}
@@ -146,7 +145,7 @@ impl Calendars {
 impl<'a> Pair<'a> {
     async fn new(
         client: Client<'a>,
-        (store, ties): (Store, Ties),
+        (store, linked): (Store, Linked),
         calendar: Uuid,
         address: &'a str,
         can_write: bool,
@@ -156,7 +155,7 @@ impl<'a> Pair<'a> {
         Ok(Self {
             client,
             store,
-            ties,
+            linked,
             calendar,
             address,
             can_write,
@@ -190,7 +189,22 @@ impl<'a> Pair<'a> {
         if self.can_write {
             self.tell().await?;
         }
-        if look { self.hear().await } else { Ok(None) }
+        if !look {
+            return Ok(None);
+        }
+        self.catch_up().await?;
+        self.hear().await
+    }
+
+    /// Attaches what the files of events have that were here before the hub read that.
+    async fn catch_up(&mut self) -> Result<()> {
+        let old = self.known.values().filter(|known| !known.attached && !known.file.is_empty());
+        let entry =
+            |known: &Known| Entry { address: known.address.clone(), tag: known.tag.clone(), text: known.file.clone() };
+        for some in chunks(old.map(entry).collect()) {
+            self.take_in(some).await?;
+        }
+        Ok(())
     }
 
     async fn groups(&self) -> Result<HashMap<Uuid, Group>> {
@@ -267,7 +281,7 @@ impl<'a> Pair<'a> {
                     if news.changes.is_empty() {
                         self.client.delete(&known.address, entry.tag.as_deref()).await?;
                     } else {
-                        return self.save(news.changes, vec![news.known]).await;
+                        return self.follow(vec![news]).await;
                     }
                 }
                 Err(Trouble::Refused(why)) => {
@@ -331,7 +345,7 @@ impl<'a> Pair<'a> {
             let place = (entry.address.as_str(), entry.tag.as_deref(), entry.text.as_str());
             let merged = merge(self.calendar, Some(&known), &rows, place, &self.zone_name, self.ways(true))?;
             known = merged.known.clone();
-            self.save(merged.changes, vec![merged.known]).await?;
+            self.follow(vec![merged]).await?;
             let groups = self.groups().await?;
             rows = rows_of(&known, &groups).cloned().collect();
             if rows.is_empty() || mark(&rows) == known.mark {
@@ -349,7 +363,15 @@ impl<'a> Pair<'a> {
         let address = new_address(self.address, if is_plain { name } else { id.to_string() }.as_str());
         let rows: Vec<Row> = group.rows().cloned().collect();
         let text = ics::write("", &self.told(&rows), &self.zone)?;
-        let mut known = Known { address, tag: None, file: text, events: vec![id], mark: mark(&rows), problem: None };
+        let mut known = Known {
+            address,
+            tag: None,
+            file: text,
+            events: vec![id],
+            mark: mark(&rows),
+            problem: None,
+            attached: true,
+        };
         match self.client.put(&known.address, None, &known.file).await {
             Ok(Written::Done(tag)) => {
                 known.tag = tag;
@@ -418,7 +440,7 @@ impl<'a> Pair<'a> {
                 names.insert(ics::uid(&group.event), known.address.clone());
             }
         }
-        let (mut changes, mut all, mut moved) = (vec![], vec![], vec![]);
+        let (mut all, mut moved) = (vec![], vec![]);
         for entry in entries {
             let mut known = self.known.get(&entry.address).cloned();
             if known.is_none() {
@@ -431,35 +453,33 @@ impl<'a> Pair<'a> {
             let place = (entry.address.as_str(), entry.tag.as_deref(), entry.text.as_str());
             let ways = self.ways(self.can_write);
             match merge(self.calendar, known.as_ref(), &rows, place, &self.zone_name, ways) {
-                Ok(merged) => {
-                    changes.push(merged.changes);
-                    all.push(merged.known);
-                }
+                Ok(merged) => all.push(merged),
                 // One that nobody can read must not keep the others away. It is left alone until it changes.
                 Err(error) => {
                     tracing::warn!("An event of a connected calendar cannot be read: {error}");
-                    all.push(Known {
+                    let known = Known {
                         address: entry.address,
                         tag: entry.tag,
                         file: entry.text,
                         events: known.map(|known| known.events).unwrap_or_default(),
                         mark: mark(&rows),
                         problem: None,
-                    });
-                    changes.push(vec![]);
+                        attached: true,
+                    };
+                    all.push(Merged { changes: vec![], attached: vec![], known });
                 }
             }
         }
         for address in moved {
             self.forget(&address).await?;
         }
-        match self.save(changes.concat(), all.clone()).await {
+        match self.follow(all.clone()).await {
             Err(Failed::Here(_)) => {}
             other => return other,
         }
         // Something in between changed or does not fit. The others still do.
-        for (changes, known) in changes.into_iter().zip(all) {
-            if let Err(error) = self.save(changes, vec![known]).await {
+        for one in all {
+            if let Err(error) = self.follow(vec![one]).await {
                 tracing::debug!("An event of a connected calendar has to wait for the next time: {error}");
                 self.again = true;
             }
@@ -467,8 +487,21 @@ impl<'a> Pair<'a> {
         Ok(())
     }
 
+    /// Saves what came from the service.
+    async fn follow(&mut self, all: Vec<Merged>) -> Result<()> {
+        let (mut changes, mut attached, mut known) = (vec![], vec![], vec![]);
+        for one in all {
+            changes.extend(one.changes);
+            attached.extend(one.attached);
+            known.push(one.known);
+        }
+        // An occurrence that is different from now on has what all others have before it gets its own.
+        self.linked.come_along(&changes).await?;
+        self.linked.follow(&attached).await?;
+        self.save(changes, known).await
+    }
+
     async fn save(&mut self, changes: Vec<Change>, known: Vec<Known>) -> Result<()> {
-        come_along(&self.ties, &changes).await?;
         self.store.bring_in_line(self.calendar, &changes, &known.iter().collect::<Vec<_>>()).await?;
         self.known.extend(known.into_iter().map(|known| (known.address.clone(), known)));
         Ok(())

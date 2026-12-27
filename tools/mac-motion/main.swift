@@ -56,7 +56,7 @@ let wanted = CommandLine.arguments.dropFirst().map { $0.lowercased() }
         say("  shown \(Camera.progress(pictures, since: began))")
         if let box = Camera.box(pictures, since: began) { say("  box \(box)") }
         say("  bright \(Camera.brightness(pictures, since: began))")
-        let times = times ?? Camera.changes(pictures, since: began, most: 20)
+        let times = times ?? Camera.changes(pictures, since: began, most: name.hasPrefix("flyout") ? 40 : 20)
         say("  pictures of \(times.map { "\(Int(($0 * 1000).rounded()))" }.joined(separator: " "))")
         if let strip = Camera.strip(pictures, since: began, times: times, width: wide) { say("  strip \(name): \(strip)") }
     }
@@ -222,6 +222,92 @@ final class Tree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     window.close()
 }
 
+/// Somebody clicks there.
+@MainActor func click(_ at: NSPoint) {
+    mouse(.leftMouseDown, at)
+    mouse(.leftMouseUp, at)
+}
+
+/// Something small with a field and a button, as an app has it below what opens it. With real clicks, more than once,
+/// because the first time is always slower, and with every picture in its full size.
+@MainActor final class Flyouts: NSObject, NSToolbarDelegate {
+    let popover = NSPopover()
+    let button = NSButton(title: "Add birthday", target: nil, action: nil)
+    let opens = NSToolbarItem(itemIdentifier: .init("opens"))
+    let menu = NSMenuToolbarItem(itemIdentifier: .init("menu"))
+
+    override init() {
+        super.init()
+        let content = NSViewController()
+        content.view = NSView(frame: NSRect(x: 0, y: 0, width: 264, height: 68))
+        let name = NSTextField(labelWithString: "Birthday")
+        name.frame = NSRect(x: 12, y: 40, width: 200, height: 18)
+        let field = NSTextField(frame: NSRect(x: 12, y: 10, width: 176, height: 26))
+        field.placeholderString = "3 May 2014"
+        field.bezelStyle = .roundedBezel
+        let save = NSButton(title: "Save", target: nil, action: nil)
+        save.frame = NSRect(x: 194, y: 8, width: 60, height: 30)
+        for part in [name, field, save] { content.view.addSubview(part) }
+        popover.contentViewController = content
+        popover.behavior = .transient
+        for (item, name, sign) in [(opens, "Opens", "plus"), (menu as NSToolbarItem, "Menu", "ellipsis")] {
+            item.label = name
+            item.image = NSImage(systemSymbolName: sign, accessibilityDescription: name)
+            item.isBordered = true
+        }
+        (button.target, button.action) = (self, #selector(below))
+        (opens.target, opens.action) = (self, #selector(fromBar))
+        let offers = NSMenu()
+        for name in ["Rename", "Copy", "Move", "Delete"] { offers.addItem(withTitle: name, action: #selector(nothing), keyEquivalent: "") }
+        menu.menu = offers
+    }
+
+    @objc func nothing() {}
+    @objc func below() { popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY) }
+    @objc func fromBar() { popover.show(relativeTo: opens) }
+
+    func toolbarAllowedItemIdentifiers(_: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(NSToolbar()) }
+    func toolbarDefaultItemIdentifiers(_: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.flexibleSpace, opens.itemIdentifier, .space, menu.itemIdentifier]
+    }
+    func toolbar(_: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar _: Bool) -> NSToolbarItem? {
+        id == opens.itemIdentifier ? opens : menu
+    }
+}
+
+@MainActor func flyouts() async {
+    let window = makeWindow("Flyouts", NSSize(width: 640, height: 400))
+    let (bar, inside) = (NSToolbar(identifier: "flyouts"), Flyouts())
+    bar.delegate = inside
+    bar.displayMode = .iconOnly
+    window.toolbar = bar
+    window.toolbarStyle = .unified
+    inside.button.frame = NSRect(x: 260, y: 300, width: 120, height: 30)
+    window.contentView!.addSubview(inside.button)
+    window.makeKeyAndOrderFront(nil)
+    await pause(1)
+    let away = NSPoint(x: window.frame.minX + 60, y: window.frame.minY + 60)
+    let from = middle(of: inside.button)
+    let below = NSRect(x: from.x - 170, y: from.y - 135, width: 340, height: 160)
+    for time in ["first", "second", "third"] {
+        await step("flyout opens, \(time)", at: below, wide: 340, most: 60) { click(from) }
+        await step("flyout closes, \(time)", at: below, wide: 340, most: 60) { click(away) }
+    }
+    let items = window.contentView!.superview!.views(named: "ToolbarItemViewer")
+    let top = NSRect(x: window.frame.maxX - 300, y: window.frame.maxY - 190, width: 320, height: 190)
+    func place(of item: NSToolbarItem) -> NSPoint? {
+        items.first { $0.value(forKey: "item") as? NSToolbarItem === item }.map { middle(of: $0) }
+    }
+    guard let first = place(of: inside.opens), let last = place(of: inside.menu) else { return say("the bar has no buttons") }
+    for time in ["first", "second"] {
+        await step("flyout of the bar opens, \(time)", at: top, wide: 320, most: 60) { click(first) }
+        await step("flyout of the bar closes, \(time)", at: top, wide: 320, most: 60) { click(away) }
+        await step("flyout menu of the bar opens, \(time)", at: top, wide: 320, most: 60) { click(last) }
+        await step("flyout menu of the bar closes, \(time)", at: top, wide: 320, most: 60) { click(away) }
+    }
+    window.close()
+}
+
 @MainActor func menus() async {
     let window = makeWindow("Menus", NSSize(width: 640, height: 460))
     window.makeKeyAndOrderFront(nil)
@@ -318,6 +404,13 @@ final class Tree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     let at = middle(of: plain)
     await step("tooltip comes", at: around(plain, 60), for: 3) { move(to: at) }
     await step("tooltip goes", at: around(plain, 60)) { move(to: NSPoint(x: at.x, y: at.y - 200)) }
+    main.toolTip = "What the other one does"
+    let both = around(plain, 60).union(around(main, 60))
+    await pause(2)
+    await step("tooltip comes again", at: both, for: 3) { move(to: at) }
+    await step("tooltip of the next button", at: both, for: 3) { move(to: middle(of: main)) }
+    await step("tooltip while the button is pressed", at: both) { mouse(.leftMouseDown, middle(of: main)) }
+    mouse(.leftMouseUp, middle(of: main))
     window.close()
 }
 
@@ -372,7 +465,7 @@ extension NSView {
 }
 
 /// What belongs to the system and not to an app: the Dock, notifications and Quick Look.
-@MainActor func system() async {
+@MainActor func shell() async {
     let screen = NSScreen.screens[0].frame
     func run(_ words: [String]) {
         let process = Process()
@@ -419,6 +512,54 @@ extension NSView {
     await step("Dock: the pointer goes on by half an icon", at: below, wide: 512) { move(to: NSPoint(x: middle.x + 28, y: middle.y)) }
     await step("Dock: the pointer goes on by three icons", at: below, wide: 512) { move(to: NSPoint(x: middle.x + 196, y: middle.y)) }
     await step("Dock: the pointer leaves", at: below, wide: 512) { move(to: NSPoint(x: screen.midX, y: 400)) }
+}
+
+let command = CGEventFlags.maskCommand
+
+@MainActor func press(_ key: CGKeyCode, _ flags: CGEventFlags = []) {
+    for isDown in [true, false] {
+        let event = CGEvent(keyboardEventSource: hand, virtualKey: key, keyDown: isDown)
+        event?.flags = flags
+        event?.post(tap: .cghidEventTap)
+    }
+}
+
+/// How the programs that come with a Mac go from one page to another.
+@MainActor func programs() async {
+    let screen = NSScreen.screens[0].frame
+    func open(_ words: [String]) async {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = words
+        try? process.run()
+        await pause(8)
+        // The first time they have something to say.
+        for _ in 0..<2 {
+            press(36)
+            await pause(1.5)
+        }
+    }
+    func page(_ name: String, _ key: CGKeyCode, _ flags: CGEventFlags = command) async {
+        await step(name, at: screen, for: 1.4, wide: 320, most: 16) { press(key, flags) }
+        await pause(0.6)
+    }
+    await open(["-a", "Calendar"])
+    await page("Calendar: week", 19)
+    await page("Calendar: the next week", 124)
+    await page("Calendar: day", 18)
+    await page("Calendar: the next day", 124)
+    await page("Calendar: month", 20)
+    await page("Calendar: the next month", 124)
+    await page("Calendar: year", 21)
+    await page("Calendar: the next year", 124)
+    await open(["-a", "Finder", "/Applications/Utilities"])
+    await page("Finder: list", 19)
+    await page("Finder: icons", 18)
+    await page("Finder: up one folder", 126)
+    await page("Finder: back", 33)
+    await open(["-a", "System Settings"])
+    await page("System Settings: the next page", 125, [])
+    await page("System Settings: one more", 125, [])
 }
 
 @MainActor final class Looker: NSObject, @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate {
@@ -570,12 +711,14 @@ struct Gallery: View {
     say("reduce motion: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), reduce transparency: \(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency), usual duration: \(NSAnimationContext.current.duration)")
     await windows()
     await dialogs()
+    await flyouts()
     await menus()
     await controls()
     await lists()
     await swiftUI()
     await bars()
-    await system()
+    await shell()
+    await programs()
     say("\ndone")
     exit(0)
 }

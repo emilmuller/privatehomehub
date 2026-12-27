@@ -3,7 +3,7 @@
 //! Every page becomes a picture, also those of a PDF: that works with everything somebody can print, and with every model
 //! that can see. Only what was text to begin with stays text.
 
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use hayro::{
@@ -12,6 +12,7 @@ use hayro::{
 };
 use hub_ai::Content;
 use hub_protocol::papers::Page;
+use hub_reader::ReadError;
 use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader, RgbaImage, codecs::jpeg::JpegEncoder};
 use jiff::civil::Date;
 use mail_parser::MessageParser;
@@ -24,8 +25,6 @@ pub const MOST_PAGES: usize = 10;
 const MOST_TEXT: usize = 40_000;
 /// A mail in a mail in a mail is enough.
 const DEEPEST: usize = 3;
-/// A document that is larger than this when unpacked is a trap.
-const MOST_UNPACKED: u64 = 50 << 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LetterError {
@@ -110,18 +109,18 @@ impl Letter {
             self.add_pdf(&sheet.bytes).ok_or_else(damaged)
         } else if sheet.is_email() {
             self.add_mail(&sheet.bytes, depth).ok_or_else(damaged)
-        } else if ending == "docx" {
-            let text = word(&sheet.bytes).ok_or_else(damaged)?;
-            self.add_text(&text);
-            Ok(())
         } else if sheet.mime.starts_with("image/") {
             let picture = hub_media::open(&sheet.bytes).map_err(|_| damaged())?;
             self.add_picture(picture).ok_or_else(damaged)
-        } else if sheet.mime.starts_with("text/") || is("text/plain", &["txt", "md"]) {
-            self.add_text(&String::from_utf8_lossy(&sheet.bytes));
-            Ok(())
         } else {
-            Err(LetterError::Unknown(sheet.name.clone()))
+            let reading =
+                hub_reader::read(&sheet.name, &sheet.mime, &sheet.bytes, None).map_err(|error| match error {
+                    ReadError::Unknown => LetterError::Unknown(sheet.name.clone()),
+                    _ => damaged(),
+                })?;
+            reading.pages.iter().for_each(|page| self.add_text(&page.text));
+            self.is_cut |= reading.is_cut;
+            Ok(())
         }
     }
 
@@ -217,25 +216,6 @@ impl Letter {
         }
         Some(())
     }
-}
-
-/// The text of a Word document, a paragraph on each line.
-fn word(bytes: &[u8]) -> Option<String> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
-    let mut xml = String::new();
-    archive.by_name("word/document.xml").ok()?.take(MOST_UNPACKED).read_to_string(&mut xml).ok()?;
-    let document = roxmltree::Document::parse(&xml).ok()?;
-    let mut text = String::new();
-    for node in document.descendants() {
-        match node.tag_name().name() {
-            "p" if !text.ends_with('\n') => text.push('\n'),
-            "tab" | "tc" => text.push('\t'),
-            "br" => text.push('\n'),
-            "t" => text.push_str(node.text().unwrap_or_default()),
-            _ => {}
-        }
-    }
-    Some(text)
 }
 
 /// When an email was written, on the clock of whoever wrote it.

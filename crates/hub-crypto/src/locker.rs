@@ -1,6 +1,6 @@
 //! Sealing data with a key of 256 bits, which a quantum computer cannot guess either.
 
-use aws_lc_rs::aead::{AES_256_GCM_SIV, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
+use hub_primitives::{NONCE, Siv, TAG};
 
 use crate::secret::random_bytes;
 
@@ -9,32 +9,28 @@ use crate::secret::random_bytes;
 pub struct OpenError;
 
 /// Seals and opens with one key.
-pub struct Locker(LessSafeKey);
+pub struct Locker(Siv);
 
 impl Locker {
     pub fn new(key: &[u8; 32]) -> Self {
-        Self(LessSafeKey::new(UnboundKey::new(&AES_256_GCM_SIV, key).expect("the key is 32 bytes")))
+        Self(Siv::new(key))
     }
 
     /// `place` says where the data belongs. It only opens again with the same one, so nobody can swap two sealed things.
     pub fn seal(&self, place: &[u8], data: &[u8]) -> Vec<u8> {
-        let nonce: [u8; NONCE_LEN] = random_bytes();
-        let mut sealed = Vec::with_capacity(NONCE_LEN + data.len() + 16);
+        let nonce: [u8; NONCE] = random_bytes();
+        let mut sealed = Vec::with_capacity(NONCE + data.len() + TAG);
         sealed.extend_from_slice(&nonce);
         sealed.extend_from_slice(data);
-        let tag = self
-            .0
-            .seal_in_place_separate_tag(Nonce::assume_unique_for_key(nonce), Aad::from(place), &mut sealed[NONCE_LEN..])
-            .expect("nobody seals more than 64 gigabytes at once");
-        sealed.extend_from_slice(tag.as_ref());
+        let tag = self.0.seal(nonce, place, &mut sealed[NONCE..]);
+        sealed.extend_from_slice(&tag);
         sealed
     }
 
     pub fn open(&self, place: &[u8], sealed: &[u8]) -> Result<Vec<u8>, OpenError> {
-        let (nonce, sealed) = sealed.split_at_checked(NONCE_LEN).ok_or(OpenError)?;
-        let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| OpenError)?;
+        let (nonce, sealed) = sealed.split_first_chunk().ok_or(OpenError)?;
         let mut data = sealed.to_vec();
-        let length = self.0.open_in_place(nonce, Aad::from(place), &mut data).map_err(|_| OpenError)?.len();
+        let length = self.0.open(*nonce, place, &mut data).map_err(|_| OpenError)?.len();
         data.truncate(length);
         Ok(data)
     }

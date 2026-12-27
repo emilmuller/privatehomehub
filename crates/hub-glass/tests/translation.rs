@@ -1,9 +1,12 @@
-//! There is one shader for every system, and `src/glass.hlsl` is only a translation of it.
+//! There is one of each shader for every system, and the files for Direct3D are only a translation.
 
 mod translated;
 
 #[test]
-fn the_shader_for_windows_is_up_to_date() {
-    let is_same = include_str!("../src/glass.hlsl").replace("\r\n", "\n") == translated::hlsl();
-    assert!(is_same, "glass.wgsl was changed: run `cargo run -p hub-glass --example translate`");
+fn the_shaders_for_windows_are_up_to_date() {
+    for shader in translated::SHADERS {
+        let is_same = std::fs::read_to_string(shader.hlsl_path())
+            .is_ok_and(|written| written.replace("\r\n", "\n") == translated::hlsl(&shader));
+        assert!(is_same, "{}.wgsl was changed: run `cargo run -p hub-glass --example translate`", shader.path);
+    }
 }

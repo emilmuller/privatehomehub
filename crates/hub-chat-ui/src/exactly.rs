@@ -11,19 +11,24 @@ use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Editor, EditorState, LineDecoration, LineDecorationProvider, Position, TabSize};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Div, Entity, Pixels, SharedString, Window, div, px};
-use hub_app::{Account, online};
+use hub_app::{
+    Account, failure, online,
+    open::{open_elsewhere, reveal},
+};
 use hub_client::protocol::ai::computers::{Ask, FileThere};
-use hub_local::{CodeEditor, code_editor};
 use hub_ui::{ActiveStyle, Button, Icon, Segmented, StyledText, open_beside};
+use hub_views::conversation::{
+    Step,
+    code::{Code, Given},
+    is_result,
+};
 use uuid::Uuid;
 
 use crate::{
     assistant::Assistant,
-    changes::is_result,
-    code::{Code, Given},
-    hands, json,
+    code, hands, json,
     model_input::Of,
-    talk::Step,
+    this_computer::{CodeEditor, code_editor},
     workplace::Workplace,
 };
 
@@ -34,7 +39,7 @@ const LONGEST: u64 = 4 << 20;
 struct Exactly {
     given: Given,
     /// Everything that is long, one of them in view.
-    parts: Vec<(SharedString, Code, Entity<EditorState>)>,
+    parts: Vec<(String, Code, Entity<EditorState>)>,
     /// The file that it comes from, if it is one on this computer, and the line that matters.
     file: Option<(PathBuf, usize)>,
     /// Where the person can go on with it.
@@ -155,27 +160,21 @@ fn open_from_another(
             let _ = window.update(cx, |_, window, cx| show_file(view, name, text, lines, window, cx));
             return;
         }
-        let copied = cx.background_spawn(async move { copy(&name, &data) }).await;
-        cx.update(|cx| match copied {
-            Ok(file) if opens => cx.open_with_system(&file),
-            Ok(file) => cx.reveal_path(&file),
-            Err(error) => say(error.to_string().into(), cx),
+        let id = Uuid::new_v4();
+        let write = async move |file| Ok(hub_disk::write(file, data).await?);
+        let copied = cx.update(|cx| match opens {
+            true => open_elsewhere(id, &name, write, cx),
+            false => reveal(id, &name, write, cx),
         });
+        if let Err(error) = copied.await {
+            cx.update(|cx| say(failure(&error, cx), cx));
+        }
     })
     .detach();
 }
 
 fn say(why: SharedString, cx: &mut App) {
     Assistant::listening(cx).update(cx, |assistant, cx| assistant.fails(why, cx));
-}
-
-/// Every copy has a folder of its own, so that it keeps its name.
-fn copy(name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
-    let folder = std::env::temp_dir().join("private-home-hub").join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&folder)?;
-    let file = folder.join(name);
-    std::fs::write(&file, data)?;
-    Ok(file)
 }
 
 fn text_of(data: Vec<u8>) -> Option<String> {
@@ -227,7 +226,7 @@ pub fn editor(code: &Code, window: &mut Window, cx: &mut App) -> Entity<EditorSt
         let state = state.tab_size(TabSize { tab_size: code.indentation(), hard_tabs: false });
         // Lines for each level of what a command prints would mean nothing.
         let state = state.indent_guides(code.language.is_some());
-        let mut state = state.default_value(code.text.clone());
+        let mut state = state.default_value(SharedString::from(code.text.clone()));
         if code.is_json() {
             state.set_highlighter_factory(json::highlighter(), cx);
         }
@@ -260,7 +259,7 @@ impl Render for Exactly {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pick = cx.entity().downgrade();
         let names = (self.parts.len() > 1).then(|| {
-            let names = self.parts.iter().map(|(name, ..)| name.clone()).collect();
+            let names = self.parts.iter().map(|(name, ..)| name.clone().into()).collect::<Vec<SharedString>>();
             Segmented::of("parts", names, self.shown, move |at, _, cx| {
                 let picked = pick.update(cx, |this, cx| {
                     (this.shown, this.is_copied) = (at, false);
@@ -281,9 +280,9 @@ impl Render for Exactly {
             Button::new("folder", "Show in folder").icon(Icon::Folder).on_click(move |_, _, cx| cx.reveal_path(&file))
         });
         let program = self.program.zip(self.file.clone()).map(|(program, (file, line))| {
-            Button::new("program", format!("Open in {}", program.name)).icon(Icon::Apart).on_click(move |_, _, cx| {
+            Button::new("program", format!("Open in {}", program.name())).icon(Icon::Apart).on_click(move |_, _, cx| {
                 if let Err(error) = program.open(&file, line) {
-                    tracing::warn!("{} couldn't be started: {error}", program.name);
+                    tracing::warn!("{} couldn't be started: {error}", program.name());
                     cx.reveal_path(&file);
                 }
             })
@@ -297,7 +296,7 @@ impl Render for Exactly {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .children(self.given.draw_values(cx))
+            .children(code::draw_values(&self.given, cx))
             .children(editor)
             .child(div().flex().items_center().justify_between().child(left).child(copy))
     }

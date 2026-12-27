@@ -20,6 +20,9 @@ use crate::{
 /// While a restore point is made, everybody is disconnected for a moment. Nothing has happened then.
 const TRIES: u32 = 4;
 
+/// Every part of the hub asks the database when somebody wants to see one, so not more than this many at the same time.
+pub const AT_ONCE: usize = 2;
+
 /// The changes that a call would make.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Planned {
@@ -36,17 +39,13 @@ impl Planned {
 
     /// The same for somebody in this time zone. `clock_24` is whether their clocks count to 24.
     pub async fn preview_at(&self, account: &Account, zone: TimeZone, clock_24: bool) -> Result<Preview, Failure> {
-        let mut homes = vec![(Audience::Home, account.home.home.clone())];
-        if !matches!(account.works_for, WorksFor::Home) {
-            homes.push((Audience::Private, account.private.home.clone()));
-        }
-        for group in account.groups.all() {
-            homes.push((Audience::Circle(group.id), account.groups.open(group.id).await?.home));
-        }
+        let homes = account.databases().await?;
         let changed = account.space(self.place).await?.home;
+        let _turn = account.hub.previews.acquire().await;
         let shown = hub_home::Preview::new([(&changed, self.draft.clone())]);
         let told = hub_changes::told(&homes, &self.draft, &shown, &zone).await?;
-        let mut preview = Preview { things: told.things, more: told.more, ..Preview::default() };
+        let mut preview =
+            Preview { things: told.things, more: told.more, audience: Some(self.place), ..Preview::default() };
         // The hub notices things for one person at a time.
         if let WorksFor::Person { user, person } = account.works_for {
             let asked = Asked { user, person, now: Timestamp::now(), zone, clock_24 };

@@ -3,12 +3,10 @@
 
 use hub_app::words::day;
 use hub_ui::fold_arrow;
+use hub_views::mail::links::Sender;
 
 use super::*;
-use crate::{
-    designed::{Designed, Did},
-    links::Sender,
-};
+use crate::designed::{Designed, Did};
 
 impl Composer {
     /// The mail below the text looks the way whoever gets it will see it.
@@ -72,6 +70,7 @@ impl Composer {
             .items_center()
             .gap(px(8.))
             .cursor_pointer()
+            .reachable(cx)
             .on_click(cx.listener(|this, _, _, cx| this.show_original(cx)))
             .child(fold_arrow(is_open, px(12.), cx))
             .child(div().flex_none().text_body(&style).child(title))
@@ -95,7 +94,7 @@ impl Composer {
             .flex_col()
             .rounded(style.metrics.card_radius)
             .border_1()
-            .border_color(c.card_border)
+            .border_color(c.edge)
             .child(div().flex().items_center().gap(px(8.)).pl(px(12.)).pr(px(6.)).py(px(6.)).child(head).child(remove))
             .child(smooth("original-page").folded(!is_open).children(page));
         Some(card.into_any_element())
@@ -137,7 +136,7 @@ impl Composer {
             return None;
         }
         // The icons stand exactly below the text.
-        let buttons = div().flex().flex_wrap().gap(px(4.)).ml(px(-10.)).children(buttons);
+        let buttons = div().flex().flex_wrap().gap(px(4.)).ml(-Button::EDGE).children(buttons);
         Some(buttons.into_any_element())
     }
 }

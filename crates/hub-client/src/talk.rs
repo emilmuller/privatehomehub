@@ -1,9 +1,9 @@
-use hub_protocol::{Comment, NewComment, SaidSince};
+use hub_protocol::{Comment, NewComment, SaidSince, changes::DeletedBy};
 use jiff::Timestamp;
 use reqwest::Method;
 use uuid::Uuid;
 
-use crate::{Error, Session};
+use crate::{Error, Session, hub::read};
 
 /// Something that people can talk about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -46,8 +46,10 @@ impl Session {
         self.post(&about.path("/comments"), &NewComment { id: Some(id), text: text.into() }).await
     }
 
-    pub async fn remove_comment(&self, about: Topic, comment: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &about.path(&format!("/comments/{comment}")), |request| request).await.map(drop)
+    /// Undoing the change that comes back restores it.
+    pub async fn remove_comment(&self, about: Topic, comment: Uuid) -> Result<DeletedBy, Error> {
+        let path = about.path(&format!("/comments/{comment}"));
+        read(self.send(Method::DELETE, &path, |request| request).await?).await
     }
 
     /// Shows everyone who sees the thing that this user loves it, or not any more.

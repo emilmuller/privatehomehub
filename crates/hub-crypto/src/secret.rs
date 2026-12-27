@@ -1,13 +1,12 @@
 //! Random secrets and the hashes the hub stores instead of them.
 
-use aws_lc_rs::{digest, rand};
 use data_encoding::BASE64URL_NOPAD;
+pub(crate) use hub_primitives::sha256;
 
 /// Fills an array with random bytes from the operating system.
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
-    // Failure would mean the operating system has no randomness left to give. Nothing safe can follow that.
-    rand::fill(&mut bytes).expect("the operating system provides random numbers");
+    hub_primitives::random(&mut bytes);
     bytes
 }
 
@@ -43,10 +42,6 @@ pub fn tidy_password(typed: &str) -> String {
 /// What the hub stores for a secret it made up. The secrets are random, so a plain hash cannot be reversed.
 pub fn hash_secret(secret: &str) -> [u8; 32] {
     sha256(secret.as_bytes())
-}
-
-pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
-    digest::digest(&digest::SHA256, bytes).as_ref().try_into().expect("SHA-256 is 32 bytes")
 }
 
 #[cfg(test)]

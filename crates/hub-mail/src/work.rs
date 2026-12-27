@@ -29,7 +29,6 @@ use uuid::Uuid;
 use crate::{
     Mail, MailError, Result,
     drafts::Tries,
-    lock,
     server::{PATIENCE, Trouble},
     store::{FolderRow, Store},
     sync::{Looked, Stopped, Visit},
@@ -84,7 +83,7 @@ impl Drop for Worker {
 
 impl Worker {
     pub fn state(&self) -> MailboxState {
-        lock(&self.signals.state).clone()
+        self.signals.state.lock().clone()
     }
 }
 
@@ -93,7 +92,7 @@ fn users_of(accounts: &[Account]) -> BTreeSet<Uuid> {
 }
 
 struct Signals {
-    state: std::sync::Mutex<MailboxState>,
+    state: parking_lot::Mutex<MailboxState>,
     /// Somebody did something here that the service should know.
     errand: Notify,
     /// Somebody wants it to try again now.
@@ -154,7 +153,7 @@ impl Mail {
     pub fn let_go(&self, user: Uuid) {
         self.accounts().set_resting(user, true);
         let theirs = self.accounts().of(user).unwrap_or_default();
-        let mut workers = lock(&self.0.workers);
+        let mut workers = self.0.workers.lock();
         theirs.iter().for_each(|account| drop(workers.remove(&account.id)));
     }
 
@@ -186,7 +185,7 @@ impl Mail {
                         looks_at_drafts: AtomicBool::new(false),
                     });
                     let task = working.spawn(self.clone().keep_up(user, mailbox, signals.clone()));
-                    lock(&self.0.workers).insert(mailbox, Worker { user, signals, task });
+                    self.0.workers.lock().insert(mailbox, Worker { user, signals, task });
                 }
                 Job::Send(user, draft, at) => {
                     let mail = self.clone();
@@ -245,7 +244,7 @@ impl Mail {
 
     /// Something was done here.
     pub(crate) fn wake(&self, mailboxes: &[Uuid]) {
-        let workers = lock(&self.0.workers);
+        let workers = self.0.workers.lock();
         mailboxes.iter().filter_map(|id| workers.get(id)).for_each(|worker| worker.signals.errand.notify_one());
     }
 
@@ -261,7 +260,7 @@ impl Mail {
     }
 
     fn signal_drafts(&self, user: Uuid, looks: bool) {
-        for worker in lock(&self.0.workers).values().filter(|worker| worker.user == user) {
+        for worker in self.0.workers.lock().values().filter(|worker| worker.user == user) {
             worker.signals.looks_at_drafts.fetch_or(looks, Ordering::Relaxed);
             worker.signals.drafts.notify_one();
         }
@@ -290,7 +289,7 @@ impl Mail {
 
     /// Tries a mailbox again right away, or for the first time.
     pub(crate) fn start_over(&self, user: Uuid, mailbox: Uuid) {
-        let workers = lock(&self.0.workers);
+        let workers = self.0.workers.lock();
         match workers.get(&mailbox).filter(|worker| !worker.task.is_finished()) {
             Some(worker) => {
                 worker.signals.again.notify_one();
@@ -303,7 +302,7 @@ impl Mail {
     }
 
     fn set_state(&self, user: Uuid, signals: &Signals, state: MailboxState) {
-        let before = std::mem::replace(&mut *lock(&signals.state), state.clone());
+        let before = std::mem::replace(&mut *signals.state.lock(), state.clone());
         if before == state {
             return;
         }

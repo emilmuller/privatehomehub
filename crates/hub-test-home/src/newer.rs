@@ -6,7 +6,7 @@ use std::{fs, net::SocketAddr, path::Path};
 use hub_pretend_mail::PretendMail;
 
 use crate::{
-    contacts, facts,
+    attachments, connectors, contacts, details,
     family::{Family, sign_in},
     files, groups, house, keepsakes, mail, places, posts, pretend_ai, to_do, wiki,
 };
@@ -22,16 +22,34 @@ const WIKI: &str = "has-a-wiki";
 const CHANGES: &str = "has-changes";
 const ONE_SHOPPING_LIST: &str = "has-one-shopping-list";
 const CONTACTS: &str = "has-contacts";
-const FACTS: &str = "has-facts";
+const DETAILS: &str = "has-details";
 const GROUP: &str = "has-a-group";
+const CONNECTORS: &str = "has-connectors";
+const ATTACHMENTS: &str = "has-attachments";
 /// Only the friends lack one. The family gets it before everything else.
 const ASSISTANT: &str = "has-an-assistant";
 
 /// For a new family, which gets all of it while it moves in.
 pub fn has_everything(data: &Path) -> anyhow::Result<()> {
-    [HOUSE, POSTS, STORY, MAIL, PLACES, KEEPSAKES, WIKI, CHANGES, ONE_SHOPPING_LIST, CONTACTS, FACTS, GROUP, ASSISTANT]
-        .into_iter()
-        .try_for_each(|name| Ok(fs::write(data.join(name), "")?))
+    [
+        HOUSE,
+        POSTS,
+        STORY,
+        MAIL,
+        PLACES,
+        KEEPSAKES,
+        WIKI,
+        CHANGES,
+        ONE_SHOPPING_LIST,
+        CONTACTS,
+        DETAILS,
+        GROUP,
+        ASSISTANT,
+        CONNECTORS,
+        ATTACHMENTS,
+    ]
+    .into_iter()
+    .try_for_each(|name| Ok(fs::write(data.join(name), "")?))
 }
 
 /// Whether a home lacks it. From now on it counts as there, because half of it twice would be worse than half of it.
@@ -50,8 +68,24 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
     let (mail, keepsakes) = (!data.join(MAIL).exists(), lacks(data, KEEPSAKES)?);
     let (wiki, changes) = (!data.join(WIKI).exists(), !data.join(CHANGES).exists());
     let (shopping, contacts) = (lacks(data, ONE_SHOPPING_LIST)?, lacks(data, CONTACTS)?);
-    let (facts, group) = (lacks(data, FACTS)?, lacks(data, GROUP)?);
-    let is_new = [house, posts, story, places, mail, keepsakes, wiki, changes, shopping, contacts, facts, group];
+    let (details, group) = (lacks(data, DETAILS)?, lacks(data, GROUP)?);
+    let (connectors, attachments) = (lacks(data, CONNECTORS)?, lacks(data, ATTACHMENTS)?);
+    let is_new = [
+        house,
+        posts,
+        story,
+        places,
+        mail,
+        keepsakes,
+        wiki,
+        changes,
+        shopping,
+        contacts,
+        details,
+        group,
+        connectors,
+        attachments,
+    ];
     if is_new.contains(&true) {
         let family = Family::come_home(hub).await?;
         if house {
@@ -73,9 +107,15 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
         if contacts {
             contacts::save(&family).await?;
         }
-        if facts {
-            let parents = facts::save(&family).await?;
+        if details {
+            let parents = details::save(&family).await?;
             to_do::for_a_surprise(&family.bob, parents).await?;
+        }
+        if connectors {
+            connectors::connect(&family.bob).await?;
+        }
+        if attachments {
+            attachments::add(&family).await?;
         }
         if group {
             groups::plan_a_party(&family, data).await?;

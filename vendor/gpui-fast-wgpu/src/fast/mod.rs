@@ -14,6 +14,7 @@ pub(crate) mod colr_v1;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod composition;
 pub(crate) mod dynamic_textures;
+pub(crate) mod emoji;
 pub(crate) mod frame;
 pub(crate) mod glass;
 pub(crate) mod globals;
@@ -21,6 +22,7 @@ pub(crate) mod layers;
 pub(crate) mod limits;
 pub(crate) mod pass_state;
 pub(crate) mod rounded_clip;
+pub(crate) mod spark;
 pub(crate) mod surface_config;
 pub(crate) mod surface_format;
 pub(crate) mod synthetic_italic;

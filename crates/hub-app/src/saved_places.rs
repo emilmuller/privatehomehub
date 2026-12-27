@@ -9,9 +9,12 @@ use gpui_kit::{
     anchored, div, px, size,
 };
 use hub_client::protocol::{Location, NewPlace, SavedPlace};
-use hub_ui::{ActiveStyle, Icon, Picture, StyledText, fitting_icon, floats, in_front, wide};
+use hub_ui::{ActiveStyle, Icon, Picture, Reachable, StyledText, fitting_icon, floats, in_front, wide};
 
 use crate::{HomePeople, Loaded, keep};
+
+/// What changes when somebody saves a place or chooses where they see it.
+pub const PLACE_TOPICS: &[&str] = &["places", "entities", "place_uses"];
 
 /// More would hide what the map finds.
 const MOST: usize = 4;
@@ -28,7 +31,7 @@ impl Saved {
         keep(cx, |cx| {
             Loaded::follow(
                 cx,
-                &["places", "entities"],
+                PLACE_TOPICS,
                 |this: &mut Self| &mut this.all,
                 |session| async move { session.saved_places().await },
             );
@@ -153,7 +156,7 @@ pub(crate) fn place_row(
 ) -> Stateful<Div> {
     let style = cx.style();
     let c = style.colors.clone();
-    let address: SharedString = address.into();
+    let (name, address): (SharedString, SharedString) = (name.into(), address.into());
     div()
         .id(id)
         .flex()
@@ -164,6 +167,7 @@ pub(crate) fn place_row(
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))
         .active(|this| this.bg(c.subtle_pressed))
+        .as_button(name.clone(), cx)
         .on_click(on_click)
         .child(div().flex_none().text_color(c.accent_text).child(icon))
         .child(
@@ -172,7 +176,7 @@ pub(crate) fn place_row(
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_strong(&style).truncate().child(name.into()))
+                .child(div().text_strong(&style).truncate().child(name))
                 .when(!address.is_empty(), |this| this.child(div().text_caption(&style).truncate().child(address))),
         )
 }
@@ -210,7 +214,7 @@ impl Render for SavedPlaces {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::Audience;
+    use hub_client::protocol::{Audience, ShownIn};
     use uuid::Uuid;
 
     use super::*;
@@ -220,7 +224,16 @@ mod tests {
         let place = |name: &str, address: &str| SavedPlace {
             id: Uuid::nil(),
             audience: Audience::Home,
-            place: NewPlace { name: name.into(), address: address.into(), latitude: 60., longitude: 8., icon: None },
+            place: NewPlace {
+                name: name.into(),
+                address: address.into(),
+                latitude: 60.,
+                longitude: 8.,
+                icon: None,
+                country: None,
+            },
+            shown_in: ShownIn::default(),
+            time_zone: None,
         };
         let all = [place("Cabin", "Fjellveien 3, Geilo"), place("Sports Hall", "Cabin Road 1"), place("Oslo", "")];
         let names = |words| like(&all, words).into_iter().map(|saved| saved.place.name).collect::<Vec<_>>();

@@ -6,18 +6,21 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_contacts::{Ties, known_in};
+use hub_contacts::{Tie, known_in};
+use hub_home::Home;
 use hub_live::To;
 use hub_protocol::{
-    Audience,
+    Audience, Person,
     calendar::{Event, Guest, Reply},
     contacts::Contact,
 };
+use serde_json::json;
+use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::{
     CalendarError, Calendars, Result, Stores, Viewer,
-    store::{Change, Row, Store},
+    store::{Row, Store},
 };
 
 /// Who comes to an event from now on, and who does not any more.
@@ -35,21 +38,30 @@ impl Coming {
     }
 }
 
-/// Who can see something that says something about two things. Of two circles, nobody outside of the first.
-fn both(one: Audience, other: Audience) -> Audience {
-    match (one, other) {
-        (Audience::Home, other) => other,
-        (_, Audience::Private) => Audience::Private,
-        (one, _) => one,
+/// Somebody belongs to this home now, so the events in this database say themselves that they come.
+pub async fn moved_in(home: &Home, person: &Person, comes_to: &[Tie]) -> Result<()> {
+    if comes_to.is_empty() {
+        return Ok(());
     }
-}
-
-/// Whoever comes every time also comes to those times that get an event of their own with these changes.
-pub(crate) async fn come_along(ties: &Ties, changes: &[Change]) -> Result<()> {
-    for change in changes {
-        if let Change::Add(Row { id, series_id: Some(series), .. }) = change {
-            ties.copy(*series, *id, true).await?;
-        }
+    let things: Vec<Uuid> = comes_to.iter().map(|tie| tie.thing).collect();
+    let here: Vec<Uuid> = sqlx::query_scalar("select id from events where id = any($1)")
+        .bind(things)
+        .fetch_all(&mut *home.connection().await?)
+        .await?;
+    if here.is_empty() {
+        return Ok(());
+    }
+    home.ensure_person(person.id, &person.name).await?;
+    for tie in comes_to.iter().filter(|tie| here.contains(&tie.thing)) {
+        sqlx::query(
+            "insert into links (from_id, relation, to_id, attributes) values ($1, 'attends', $2, $3)
+             on conflict (from_id, relation, to_id) do nothing",
+        )
+        .bind(person.id)
+        .bind(tie.thing)
+        .bind(Json(json!({ "reply": tie.reply.unwrap_or(Reply::Waiting) })))
+        .execute(&mut *home.connection().await?)
+        .await?;
     }
     Ok(())
 }
@@ -63,7 +75,7 @@ impl Stores {
 
     /// Who comes to these events, as far as whoever has these databases can see.
     pub async fn guests(&self, events: &[Uuid]) -> Result<HashMap<Uuid, Vec<Guest>>> {
-        let mut ties = self.ties.to(events).await?;
+        let mut ties = self.linked.ties.to(events).await?;
         for store in self.all() {
             ties.extend(store.linked_contacts(events).await?);
         }
@@ -112,7 +124,7 @@ impl Stores {
         let mut contacts = self.contacts(None).await?;
         contacts.retain(|contact| contact.name.to_lowercase().contains(&text));
         let ids: Vec<Uuid> = contacts.into_iter().map(|contact| contact.id).collect();
-        let events: Vec<Uuid> = self.ties.of(&ids).await?.into_iter().map(|tie| tie.thing).collect();
+        let events: Vec<Uuid> = self.linked.ties.of(&ids).await?.into_iter().map(|tie| tie.thing).collect();
         let mut found = Vec::new();
         if !events.is_empty() {
             for store in self.all() {
@@ -134,14 +146,14 @@ impl Stores {
         Ok(Coming { event, add, remove: there.difference(&wanted).copied().collect() })
     }
 
-    /// Whoever comes to `from` comes to `to` as well, also those whom nobody here can see. `by` is the person who does it, and
-    /// `is_part` whether `to` is one time of `from`.
-    pub async fn bring_guests(&self, by: Uuid, from: Uuid, to: Uuid, is_part: bool) -> Result<()> {
-        self.ties.copy(from, to, is_part).await?;
+    /// Whoever comes to `from` comes to `to` as well, also those whom nobody here can see, and what is attached is attached to
+    /// both. `by` is the person who does it, and `is_part` whether `to` is one time of `from`.
+    pub async fn bring_linked(&self, by: Uuid, from: Uuid, to: Uuid, is_part: bool) -> Result<()> {
+        self.linked.bring(from, to, is_part).await?;
         for store in self.all() {
             let linked: Vec<Uuid> = store.linked_contacts(&[from]).await?.iter().map(|tie| tie.contact).collect();
             if !linked.is_empty() {
-                self.ties.change(to, &linked, &[], by).await?;
+                self.linked.ties.change(to, &linked, &[], by).await?;
             }
         }
         Ok(())
@@ -154,7 +166,7 @@ impl Calendars {
         if add.is_empty() && remove.is_empty() {
             return Ok(());
         }
-        stores.ties.change(*event, add, remove, viewer.person).await?;
+        stores.linked.ties.change(*event, add, remove, viewer.person).await?;
         for store in stores.all() {
             store.unlink_contacts(*event, remove).await?;
         }
@@ -165,7 +177,7 @@ impl Calendars {
     async fn tell_of_guests(&self, stores: &Stores, viewer: Viewer, event: Uuid, contacts: &[Uuid]) -> Result<()> {
         let place = stores.event(event).await.map_or(Audience::Private, |(store, _)| store.audience);
         for contact in stores.contacts(Some(contacts)).await? {
-            let to = match both(place, contact.audience) {
+            let to = match place.and(contact.audience) {
                 Audience::Home => To::Everyone,
                 Audience::Private => To::User(viewer.user),
                 Audience::Circle(id) => To::User(id),
@@ -188,7 +200,7 @@ impl Calendars {
         // Those that the AI has linked have no tie yet.
         let linked = stores.guests(&[event]).await?.remove(&event).unwrap_or_default();
         let linked: Vec<Uuid> = linked.iter().map(|guest| guest.contact).filter(|id| contacts.contains(id)).collect();
-        stores.ties.change(event, &linked, &[], viewer.person).await?;
+        stores.linked.ties.change(event, &linked, &[], viewer.person).await?;
         // What they say about all of it also counts for those times that are different.
         let mut all = vec![event];
         if let Ok((store, row)) = stores.event(event).await
@@ -196,7 +208,7 @@ impl Calendars {
         {
             all.extend(store.exceptions(event).await?.into_iter().map(|row| row.id));
         }
-        stores.ties.reply(&all, contacts, reply, invited_by).await?;
+        stores.linked.ties.reply(&all, contacts, reply, invited_by).await?;
         self.tell_of_guests(&stores, viewer, event, contacts).await
     }
 
@@ -216,7 +228,7 @@ impl Calendars {
         let stores = self.stores(viewer).await?;
         let (store, _) = stores.event(event).await?;
         let contact = stores.contacts(Some(&[contact])).await?.pop().ok_or(CalendarError::NotFound)?;
-        Ok(Guest::new(contact.id, contact.name, both(store.audience, contact.audience)))
+        Ok(Guest::new(contact.id, contact.name, store.audience.and(contact.audience)))
     }
 
     /// Lets a contact come to an event, or not any more. Of one that repeats, it is every time.
@@ -227,27 +239,5 @@ impl Calendars {
         let (add, remove) = if comes { (vec![contact], vec![]) } else { (vec![], vec![contact]) };
         self.let_come(&stores, viewer, &Coming { event, add, remove }).await?;
         Ok(guest)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_those_who_see_both() {
-        let (one, other) = (Audience::Circle(Uuid::from_u128(1)), Audience::Circle(Uuid::from_u128(2)));
-        for (event, contact, seen_by) in [
-            (Audience::Home, Audience::Home, Audience::Home),
-            (Audience::Home, Audience::Private, Audience::Private),
-            (Audience::Private, Audience::Home, Audience::Private),
-            (Audience::Home, one, one),
-            (one, Audience::Home, one),
-            (one, Audience::Private, Audience::Private),
-            (Audience::Private, one, Audience::Private),
-            (one, other, one),
-        ] {
-            assert_eq!(both(event, contact), seen_by, "{event:?} and {contact:?}");
-        }
     }
 }

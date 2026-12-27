@@ -1,0 +1,37 @@
+name: Dialogs that wait
+# Only for a try on a branch: whether a dialog on a real Windows shows itself with its final size.
+on:
+  push:
+    branches: ["claude/project-thread-lx1jqj"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  try:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - shell: bash
+        run: cargo build --locked -p hub-ui --example opens && cp target/debug/examples/opens.exe ../opens.exe
+      - shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          New-Item -ItemType Directory pictures | Out-Null
+          $run = Start-Process ../opens.exe -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          $n = 0
+          while (-not $run.HasExited -and $n -lt 900) {
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $p = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($p)
+            try { $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size) } catch { "$_" }
+            $p.Save("$pwd/pictures/{0:d4}.png" -f $n); $g.Dispose(); $p.Dispose()
+            $n++; Start-Sleep -Milliseconds 200
+          }
+          "exit $($run.ExitCode), $n pictures"
+          Get-Content out.txt; Get-Content err.txt
+          Get-ChildItem pictures | Sort-Object Name | Select-Object -SkipLast 60 | Remove-Item
+      - uses: actions/upload-artifact@v7
+        with: { name: pictures, path: pictures }

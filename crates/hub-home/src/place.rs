@@ -1,4 +1,6 @@
-use hub_protocol::{ChangePlace, Location, NewPlace};
+use std::collections::HashMap;
+
+use hub_protocol::{ChangePlace, Location, NewPlace, ShownIn};
 use sqlx::Connection;
 use tokio::sync::Mutex;
 use tzf_rs::DefaultFinder;
@@ -14,6 +16,10 @@ pub(crate) const NEEDED: &[Part] = &[
     ("places", "country", "text"),
     ("places", "is_home", "boolean"),
     ("places", "icon", "text"),
+    ("place_uses", "place", "uuid"),
+    ("place_uses", "clock", "boolean"),
+    ("place_uses", "weather", "boolean"),
+    ("place_uses", "time_zone", "text"),
 ];
 
 /// The time zone of a place in degrees north and east. Reads a map, which takes a moment and much memory.
@@ -76,15 +82,16 @@ impl Home {
 
     /// Every place besides the home itself, whoever added it: a person or the AI.
     pub async fn places(&self) -> Result<Vec<(Uuid, NewPlace)>> {
-        let rows: Vec<(Uuid, String, String, f64, f64, Option<String>)> = sqlx::query_as(
-            "select p.id, e.name, p.address, p.latitude, p.longitude, p.icon from places p join entities e on e.id = p.id
+        let rows: Vec<(Uuid, String, String, f64, f64, Option<String>, Option<String>)> = sqlx::query_as(
+            "select p.id, e.name, p.address, p.latitude, p.longitude, p.icon, p.country
+             from places p join entities e on e.id = p.id
              where not p.is_home and p.latitude between -90 and 90 and p.longitude between -180 and 180
              order by lower(e.name), p.id",
         )
         .fetch_all(&mut *self.connection().await?)
         .await?;
-        let place = |(id, name, address, latitude, longitude, icon)| {
-            (id, NewPlace { name, address, latitude, longitude, icon })
+        let place = |(id, name, address, latitude, longitude, icon, country)| {
+            (id, NewPlace { name, address, latitude, longitude, icon, country })
         };
         Ok(rows.into_iter().map(place).collect())
     }
@@ -96,14 +103,17 @@ impl Home {
             .bind(&place.name)
             .fetch_one(&mut *tx)
             .await?;
-        sqlx::query("insert into places (id, address, latitude, longitude, icon) values ($1, $2, $3, $4, $5)")
-            .bind(id)
-            .bind(&place.address)
-            .bind(place.latitude)
-            .bind(place.longitude)
-            .bind(&place.icon)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "insert into places (id, address, latitude, longitude, icon, country) values ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(id)
+        .bind(&place.address)
+        .bind(place.latitude)
+        .bind(place.longitude)
+        .bind(&place.icon)
+        .bind(&place.country)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(id)
     }
@@ -116,6 +126,40 @@ impl Home {
         );
         let changed = changed.bind(id).bind(&change.name).bind(&change.icon);
         Ok(changed.execute(&mut *self.connection().await?).await?.rows_affected() > 0)
+    }
+
+    /// Where the person whose database this is sees saved places besides the map, and their time zones as far as they are
+    /// known. The places can be in any database that they see.
+    pub async fn places_shown(&self) -> Result<HashMap<Uuid, (ShownIn, Option<String>)>> {
+        let rows: Vec<(Uuid, bool, bool, Option<String>)> =
+            sqlx::query_as("select place, clock, weather, time_zone from place_uses where clock or weather")
+                .fetch_all(&mut *self.connection().await?)
+                .await?;
+        let shown = |(place, clock, weather, zone)| (place, (ShownIn { clock, weather }, zone));
+        Ok(rows.into_iter().map(shown).collect())
+    }
+
+    pub async fn show_place(&self, place: Uuid, shown_in: ShownIn) -> Result<()> {
+        sqlx::query(
+            "insert into place_uses (place, clock, weather) values ($1, $2, $3)
+             on conflict (place) do update set clock = excluded.clock, weather = excluded.weather",
+        )
+        .bind(place)
+        .bind(shown_in.clock)
+        .bind(shown_in.weather)
+        .execute(&mut *self.connection().await?)
+        .await?;
+        Ok(())
+    }
+
+    /// Finding it out takes a moment, so it is kept.
+    pub async fn keep_time_zone(&self, place: Uuid, zone: &str) -> Result<()> {
+        sqlx::query("update place_uses set time_zone = $2 where place = $1")
+            .bind(place)
+            .bind(zone)
+            .execute(&mut *self.connection().await?)
+            .await?;
+        Ok(())
     }
 
     /// Whether there was such a place.

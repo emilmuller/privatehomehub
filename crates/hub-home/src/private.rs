@@ -6,7 +6,7 @@ use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
 use hub_protocol::Audience;
 use uuid::Uuid;
 
-use crate::{Circles, Doer, Home, HomeError, Preview, RestorePoints, Result};
+use crate::{Circles, Doer, Home, HomeError, Preview, RestorePoints, Result, Someone};
 
 /// The database of one person, or of a circle, which nobody else's AI can connect to.
 ///
@@ -69,6 +69,17 @@ impl PrivateHomes {
         try_join_all(all.map(async |(audience, owner)| Ok((audience, self.open(owner).await?)))).await
     }
 
+    /// Every database that this person may see, beginning with the one that the fewest people see: their own, those of
+    /// their circles, and that of the family.
+    ///
+    /// Whoever looks for something by its id goes through them in this order, because the same id can be in two of them:
+    /// a restore point brings back what has moved since, and somebody can make up an id. This way, a change goes to where
+    /// fewer people see it, and nobody learns anything by putting something with the same id where everyone sees it.
+    pub async fn everywhere(&self, family: &Home, user: Uuid, person: Uuid) -> Result<Vec<(Audience, Home)>> {
+        let own = self.reach(user, person).await?.into_iter().map(|(audience, own)| (audience, own.home));
+        Ok(own.chain([(Audience::Home, family.clone())]).collect())
+    }
+
     /// `user` is the id of the account, not of the person it belongs to, or that of a circle.
     pub async fn open(&self, user: Uuid) -> Result<PrivateHome> {
         self.databases.open(user, async |database| self.make(user, database).await).await
@@ -86,16 +97,23 @@ impl PrivateHomes {
 
     async fn prepare(&self, user: Uuid, database: &AccountDatabase<'_>) -> Result<PrivateHome> {
         let (its, admin) = database.with_admin();
-        let restore_points = RestorePoints::new(admin.clone(), its, &self.live, To::User(user));
-        restore_points.clean_up().await?;
-        let home = Home::open(database.pool(), &restore_points, &self.live, To::User(user)).await?;
         let audience = if self.circles.is_known(user) { Audience::Circle(user) } else { Audience::Private };
-        for furnish in self.furnish.iter() {
-            // The feature tries again when somebody uses it. Until then the rest of the database is still good.
-            if let Err(error) = furnish(home.clone(), audience).await {
-                tracing::error!("A private database is missing the tables of a feature: {error:#}");
-            }
-        }
+        let furnish = self.furnish.clone();
+        let restore_points =
+            RestorePoints::new(admin.clone(), its, &self.live, To::User(user)).with_update(move |home| {
+                let furnish = furnish.clone();
+                Box::pin(async move {
+                    for furnish in furnish.iter() {
+                        // The feature tries again when somebody uses it. Until then the rest of the database is still good.
+                        if let Err(error) = furnish(home.clone(), audience).await {
+                            tracing::error!("A private database is missing the tables of a feature: {error:#}");
+                        }
+                    }
+                    Ok(())
+                })
+            });
+        restore_points.clean_up().await?;
+        let home = restore_points.open(database.pool()).await?;
         Ok(PrivateHome { home, restore_points })
     }
 
@@ -112,6 +130,16 @@ impl PrivateHomes {
     /// Deletes the database of an account and its restore points. This cannot be undone.
     pub async fn remove(&self, user: Uuid) -> Result<()> {
         Ok(self.databases.remove(user).await?)
+    }
+
+    /// Somebody has another name, or has moved in or out. Whoever stands in for them in one of these databases follows. A
+    /// database that nobody has used since the hub started learns of it when it is opened.
+    pub async fn follow(&self, all: &[Someone]) -> Result<()> {
+        for own in self.opened() {
+            // The hub does this, and not whoever has changed them.
+            Doer::nobody(own.home.follow(all)).await?;
+        }
+        Ok(())
     }
 
     /// The ones that were used since the hub started. The others cannot have changed.

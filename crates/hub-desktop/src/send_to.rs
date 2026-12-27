@@ -1,5 +1,5 @@
-//! A small window that asks where files should go which come from outside of the app: a screenshot, or something from the
-//! menu of the file manager. It lists whatever takes them, see [`Section::takes`](hub_app::Section::takes). Nothing is
+//! A small window that asks where files should go: a screenshot, something from the menu of the file manager, or photos and
+//! files that the hub has. It lists whatever takes them, see [`Section::takes`](hub_app::Section::takes). Nothing is
 //! sent from here. Whoever chose a chat or an email sees the files there, writes something and sends it.
 
 use std::path::{Path, PathBuf};
@@ -10,10 +10,12 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, KeyBinding, ObjectFit, Pixels, Role, ScrollHandle, SharedString,
     Window, actions, div, img, px, size,
 };
-use hub_app::Taker;
-use hub_ui::{ActiveStyle, Follows, Icon, Scrolls, Style, StyledText, high};
+use hub_app::{DraggedFiles, SendFiles, Taker, failure};
+use hub_files_ui::FILES;
+use hub_pages_ui::sections::sections;
+use hub_ui::{ActiveStyle, Follows, Icon, Notice, Scrolls, Style, StyledText, Tone, high, progress_ring};
 
-use crate::{floating, sections::sections};
+use crate::floating;
 
 actions!(send_to, [Up, Down, Take, Leave]);
 
@@ -33,19 +35,48 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", Take, Some(&keys)),
         KeyBinding::new("escape", Leave, Some(&keys)),
     ]);
+    cx.set_global(SendFiles(|files, cx| {
+        if !files.ids.is_empty() {
+            show(Files::OnHub(files), cx);
+        }
+    }));
 }
 
-/// Asks where they should go.
+/// Asks where these files of this computer should go.
 pub fn ask(files: Vec<PathBuf>, cx: &mut App) {
-    if files.is_empty() {
-        return;
+    if !files.is_empty() {
+        show(Files::Here(files), cx);
     }
+}
+
+fn show(files: Files, cx: &mut App) {
     floating::close_kind(KIND, cx);
     floating::toggle(KIND, size(WIDTH, HEIGHT), |_, window, cx| SendTo::new(files, window, cx), cx);
 }
 
+/// What somebody wants to send.
+#[derive(Clone)]
+enum Files {
+    /// They are on this computer.
+    Here(Vec<PathBuf>),
+    /// They come to this computer once it is clear where they go.
+    OnHub(DraggedFiles),
+}
+
+impl Files {
+    fn count(&self) -> usize {
+        match self {
+            Self::Here(paths) => paths.len(),
+            Self::OnHub(files) => files.ids.len(),
+        }
+    }
+}
+
 struct SendTo {
-    files: Vec<PathBuf>,
+    files: Files,
+    /// They are on the way to this computer.
+    is_bringing: bool,
+    trouble: Option<SharedString>,
     takers: Vec<Taker>,
     words: Entity<InputState>,
     chosen: usize,
@@ -54,10 +85,13 @@ struct SendTo {
 }
 
 impl SendTo {
-    fn new(files: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mine: Vec<_> =
-            sections().filter(|section| section.is_for_me(cx)).filter_map(|section| section.take).collect();
-        let mut takers: Vec<_> = mine.into_iter().flat_map(|take| take(&files, cx)).collect();
+    fn new(files: Files, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let paths: &[PathBuf] = if let Files::Here(paths) = &files { paths } else { &[] };
+        // What the hub has already does not go into its files once more.
+        let is_there = |id| matches!(files, Files::OnHub(_)) && id == FILES.id;
+        let mine = sections().filter(|section| section.is_for_me(cx) && !is_there(section.id));
+        let mine: Vec<_> = mine.filter_map(|section| section.take).collect();
+        let mut takers: Vec<_> = mine.into_iter().flat_map(|take| take(paths, cx)).collect();
         // The few places first, so that they are always at the same spot.
         takers.sort_by_key(|taker| !taker.is_place);
         let words = cx.new(|cx| InputState::new(window, cx).placeholder("Search people and chats"));
@@ -70,7 +104,8 @@ impl SendTo {
         })
         .detach();
         let scroll = ScrollHandle::new();
-        Self { files, takers, words, chosen: 0, scroll, _follows: Style::follow_system(window, cx) }
+        let _follows = Style::follow_system(window, cx);
+        Self { files, is_bringing: false, trouble: None, takers, words, chosen: 0, scroll, _follows }
     }
 
     /// Those that somebody looks for.
@@ -101,10 +136,34 @@ impl SendTo {
     }
 
     fn take(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(taker) = self.listed(cx).get(index).cloned() else { return };
-        let files = std::mem::take(&mut self.files);
-        floating::close(KIND, window, cx);
-        cx.defer(move |cx| (taker.take)(files, cx));
+        let Some(taker) = self.listed(cx).get(index).cloned().filter(|_| !self.is_bringing) else { return };
+        let files = match self.files.clone() {
+            Files::Here(paths) => {
+                floating::close(KIND, window, cx);
+                return cx.defer(move |cx| (taker.take)(paths, cx));
+            }
+            Files::OnHub(files) => files.bring(cx),
+        };
+        (self.chosen, self.is_bringing, self.trouble) = (index, true, None);
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let brought = files.await;
+            _ = this.update_in(cx, |this, window, cx| match brought {
+                Ok(paths) if paths.is_empty() => {
+                    (this.is_bringing, this.trouble) = (false, Some("Folders can't be sent.".into()));
+                    cx.notify();
+                }
+                Ok(paths) => {
+                    floating::close(KIND, window, cx);
+                    cx.defer(move |cx| (taker.take)(paths, cx));
+                }
+                Err(error) => {
+                    (this.is_bringing, this.trouble) = (false, Some(failure(&error, cx)));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn line(&self, index: usize, taker: &Taker, cx: &mut Context<Self>) -> AnyElement {
@@ -123,7 +182,7 @@ impl SendTo {
             .rounded(style.metrics.control_radius)
             .when(index == self.chosen, |this| this.bg(c.selected))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if this.chosen != index {
+                if this.chosen != index && !this.is_bringing {
                     this.chosen = index;
                     cx.notify();
                 }
@@ -139,6 +198,7 @@ impl SendTo {
                         this.child(div().truncate().text_caption(&style).child(taker.note.clone()))
                     }),
             )
+            .children((index == self.chosen && self.is_bringing).then(|| progress_ring("bringing", px(16.), cx)))
             .into_any_element()
     }
 
@@ -146,18 +206,26 @@ impl SendTo {
     fn head(&self, cx: &App) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
-        let (first, others) = (self.files.first().cloned().unwrap_or_default(), self.files.len().saturating_sub(1));
-        let name = SharedString::from(first.file_name().unwrap_or_default().to_string_lossy().into_owned());
-        let note = match others {
+        let (front, name) = match &self.files {
+            Files::Here(paths) => {
+                let first = paths.first().cloned().unwrap_or_default();
+                let name = SharedString::from(first.file_name().unwrap_or_default().to_string_lossy().into_owned());
+                let front = if is_shown(&first) {
+                    img(first).size(px(44.)).rounded(px(6.)).object_fit(ObjectFit::Cover).into_any_element()
+                } else {
+                    let icon = if first.is_dir() { Icon::Folder } else { Icon::File };
+                    icon.size(px(30.)).painted().into_any_element()
+                };
+                (front, name)
+            }
+            Files::OnHub(files) => (files.icon().size(px(30.)).painted().into_any_element(), files.name().clone()),
+        };
+        // The name of several on the hub is for all of them, such as “3 photos”.
+        let note = match self.files.count().saturating_sub(1) {
             0 => None,
+            _ if matches!(self.files, Files::OnHub(_)) => None,
             1 => Some("and 1 more".to_owned()),
             others => Some(format!("and {others} more")),
-        };
-        let front = if is_shown(&first) {
-            img(first).size(px(44.)).rounded(px(6.)).object_fit(ObjectFit::Cover).into_any_element()
-        } else {
-            let icon = if first.is_dir() { Icon::Folder } else { Icon::File };
-            icon.size(px(30.)).painted().into_any_element()
         };
         div()
             .relative()
@@ -226,6 +294,10 @@ impl Render for SendTo {
             .on_action(cx.listener(|this, _: &Take, window, cx| this.take(this.chosen, window, cx)))
             .on_action(cx.listener(|_, _: &Leave, window, cx| floating::close(KIND, window, cx)))
             .child(self.head(cx))
+            .children(self.trouble.clone().map(|words| {
+                let words = Notice::new(Tone::Caution, words);
+                div().flex_none().px(px(16.)).pb(px(12.)).child(words)
+            }))
             .child(
                 div()
                     .relative()

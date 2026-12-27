@@ -65,7 +65,7 @@ impl Render for Designed {
         let picture = if self.photo.whole {
             whole(&it, false, self.corners, &self.pictures, window, cx)
         } else {
-            photo(&it, self.width.get() > LARGE, self.corners, 1., &self.pictures, window, cx)
+            photo(&it, self.width.get() > LARGE, self.corners, &self.pictures, window, cx)
         };
         let (width, this) = (self.width.clone(), cx.weak_entity());
         let measure = canvas(

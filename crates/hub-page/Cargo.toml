@@ -14,9 +14,14 @@ blitz-html.workspace = true
 blitz-paint.workspace = true
 blitz-traits.workspace = true
 bytes.workspace = true
+futures.workspace = true
 kurbo.workspace = true
+parking_lot.workspace = true
 peniko.workspace = true
 tracing.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+hub-tasks.workspace = true
 
 [dev-dependencies]
 image.workspace = true

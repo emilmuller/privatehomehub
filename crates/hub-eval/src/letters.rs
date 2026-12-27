@@ -4,8 +4,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use hub_client::protocol::{
-    Audience, calendar,
-    mail::{Begins, Draft, DraftContent, DraftState, FindThreads, Mail, MailAccess, NewDraft, Party, Place, Wish},
+    Audience,
+    ai::Autonomy,
+    calendar,
+    mail::{Begins, Draft, DraftContent, DraftState, FindThreads, Mail, NewDraft, Party, Place, Wish},
 };
 use jiff::civil::Date;
 
@@ -61,7 +63,7 @@ async fn answers_an_email(world: &mut World) -> anyhow::Result<()> {
     let first = plain_day(&world.emil, 5).await?;
     busy_on(world, first).await?;
     let second = plain_day(&world.emil, 5).await?;
-    world.mailbox(MailAccess::Organize).await?;
+    world.mailbox(Autonomy::Suggests).await?;
     let (one, other) = (first.strftime("%A, %-d %B"), second.strftime("%A, %-d %B"));
     let asks = format!(
         "Hi Emil,\n\nLars is in town next week and wants to try the new Georgian place. Does {one} or {other} suit you, both \
@@ -92,7 +94,7 @@ async fn answers_an_email(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn writes_from_a_few_words(world: &mut World) -> anyhow::Result<()> {
-    world.mailbox(MailAccess::Organize).await?;
+    world.mailbox(Autonomy::Suggests).await?;
     let begun = world.emil.begin_mail(&NewDraft { mailbox: None, begins: None }).await?;
     let to = vec![Party::new("Ingrid Moen", "ingrid.moen@school.example")];
     let content = DraftContent { to, ..begun.content };
@@ -114,7 +116,7 @@ async fn writes_from_a_few_words(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn changes_only_what_somebody_asks(world: &mut World) -> anyhow::Result<()> {
-    world.mailbox(MailAccess::Organize).await?;
+    world.mailbox(Autonomy::Suggests).await?;
     let begun = world.emil.begin_mail(&NewDraft { mailbox: None, begins: None }).await?;
     let before = "Hi Jonas,\n\nThe cabin is yours from Friday the 9th to Sunday the 11th. The key is under the third flowerpot, \
                   and the water has to be turned on in the shed. Please bring your own firewood, ours is wet.\n\nHave a great \
@@ -139,7 +141,7 @@ async fn changes_only_what_somebody_asks(world: &mut World) -> anyhow::Result<()
 }
 
 async fn drafts_while_talking(world: &mut World) -> anyhow::Result<()> {
-    world.mailbox(MailAccess::Send).await?;
+    world.mailbox(Autonomy::Suggests).await?;
     let asks = "Hello Emil, we could install the heat pump in week 6 or week 8. Which one suits you, and is there an outlet on \
                 the outside wall? Regards, Tor, Fjord Heating";
     world.deliver("Fjord Heating <tor@fjord-heating.example>", "Your heat pump", asks);

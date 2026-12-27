@@ -1,11 +1,13 @@
 // Modified by Longbridge for gpui-fast.
 //! `fast::pointer`: hover clears when the pointer leaves through the window edge.
 
+use crate::prelude::FluentBuilder as _;
 use crate::{AppContext, InputEvent, InteractiveElement};
 use crate::{
-    Context, IntoElement, MouseMoveEvent, ParentElement, Render, Styled, TestAppContext, Window,
-    div, point, px,
+    Context, Entity, IntoElement, MouseMoveEvent, ParentElement, Render, Styled, TestAppContext,
+    Window, div, point, px,
 };
+use std::{cell::Cell, rc::Rc};
 
 #[crate::test]
 fn test_mouse_exited_on_window_edge_clears_hover(cx: &mut TestAppContext) {
@@ -60,8 +62,7 @@ fn test_mouse_exited_on_window_edge_clears_hover(cx: &mut TestAppContext) {
             .to_platform_input(),
             cx,
         );
-        window.hovered.set(false);
-        window.refresh();
+        crate::fast::pointer::came_or_went(false, window, cx);
         window.draw(cx).clear(cx);
         assert_eq!(background(window), crate::black());
 
@@ -77,6 +78,54 @@ fn test_mouse_exited_on_window_edge_clears_hover(cx: &mut TestAppContext) {
         );
         window.draw(cx).clear(cx);
         assert_eq!(background(window), crate::red());
+    })
+    .expect("update window");
+}
+
+/// Whether the pointer is in the window builds only the views again that asked for it.
+#[crate::test]
+fn only_views_that_ask_hear_of_a_pointer_that_leaves(cx: &mut TestAppContext) {
+    struct Counts {
+        asks: bool,
+        built: Rc<Cell<usize>>,
+    }
+
+    impl Render for Counts {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.built.set(self.built.get() + 1);
+            let is_lit = self.asks && window.is_window_hovered();
+            div()
+                .size(px(40.))
+                .when(is_lit, |this| this.bg(crate::red()))
+        }
+    }
+
+    struct Both(Entity<Counts>, Entity<Counts>);
+
+    impl Render for Both {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(self.0.clone())
+                .child(self.1.clone())
+        }
+    }
+
+    let (asked, others) = (Rc::<Cell<usize>>::default(), Rc::<Cell<usize>>::default());
+    let window = cx.add_window(|_, cx| {
+        let of = |asks, built: &Rc<Cell<usize>>| Counts {
+            asks,
+            built: built.clone(),
+        };
+        Both(cx.new(|_| of(true, &asked)), cx.new(|_| of(false, &others)))
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        crate::fast::pointer::came_or_went(true, window, cx);
+        window.draw(cx).clear(cx);
+        let before = (asked.get(), others.get());
+        crate::fast::pointer::came_or_went(false, window, cx);
+        window.draw(cx).clear(cx);
+        assert_eq!((asked.get(), others.get()), (before.0 + 1, before.1));
     })
     .expect("update window");
 }

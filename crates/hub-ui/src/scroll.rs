@@ -3,7 +3,7 @@
 //!
 //! Everything that scrolls uses [`Scrolls`] or [`with_bar`] and nothing else, so that no place is without its bar.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::accesskit::{Node, Role};
 use gpui_kit::base::{
@@ -15,11 +15,12 @@ use gpui_kit::{
     InspectorElementId, Interactivity, LayoutId, Pixels, ScrollHandle, SharedString, StyleRefinement, WeakEntity,
     Window, canvas, div, fill, point, px, size,
 };
+use web_time::Instant;
 
 use crate::{
     ActiveStyle, Colors,
+    ambience::Light,
     frame::{clear_of_frame, goes_behind, scroll_edge, tools_veil},
-    motion::OPEN,
 };
 
 /// The strip at the edge that the bar has for itself.
@@ -37,6 +38,8 @@ const GREETING: Duration = Duration::from_millis(1500);
 /// How long it stays after the last movement.
 const IDLE: Duration = Duration::from_millis(1100);
 const FADE: Duration = Duration::from_millis(260);
+/// It is there, or as wide as under the pointer.
+const COMES: Duration = Duration::from_millis(120);
 
 /// How the bars look, here and in the parts of the kit that have their own, such as long text fields and chats.
 pub(crate) fn bars(colors: &Colors) -> ScrollbarTheme {
@@ -48,7 +51,7 @@ pub(crate) fn bars(colors: &Colors) -> ScrollbarTheme {
         .thumb_active(|thumb| thumb.bg(near).width(WIDE).radius(WIDE / 2.));
     ScrollbarTheme::new()
         .with_mode(ScrollbarMode::Hover)
-        .with_motion(ScrollbarMotion::default().with_expand(OPEN).with_enter(OPEN).with_exit(FADE).with_idle(IDLE))
+        .with_motion(ScrollbarMotion::default().with_expand(COMES).with_enter(COMES).with_exit(FADE).with_idle(IDLE))
         .with_styles(styles)
 }
 
@@ -109,6 +112,7 @@ fn bar(
 /// The part of a page that somebody looks for by its name.
 struct Wanted {
     name: SharedString,
+    lights_up: bool,
     /// Since when a page shows it.
     since: Option<Instant>,
     /// Where it is, until the box around it has moved there.
@@ -136,8 +140,14 @@ const ABOVE: Pixels = px(12.);
 
 /// Scrolls to the [`place`] with this name as soon as a page shows it.
 pub fn scroll_to_place(name: impl Into<SharedString>, cx: &mut App) {
-    cx.set_global(Wanted { name: name.into(), since: None, top: None });
-    cx.refresh_windows();
+    cx.set_global(Wanted { name: name.into(), lights_up: true, since: None, top: None });
+    cx.draw_changed();
+}
+
+/// The same for what somebody just opened there. They look at it already, so it does not light up.
+pub fn scroll_to_opened(name: impl Into<SharedString>, cx: &mut App) {
+    cx.set_global(Wanted { name: name.into(), lights_up: false, since: None, top: None });
+    cx.draw_changed();
 }
 
 /// Marks something that people look for by its name, and lights up when they go there. Goes into a box that is `relative`,
@@ -150,7 +160,9 @@ pub fn place(name: SharedString) -> impl IntoElement {
             wanted.top = Some(bounds.top());
             if wanted.since.is_none() {
                 wanted.since = Some(Instant::now());
-                cx.set_global(Lit { name: name.clone(), since: Instant::now() });
+                if wanted.lights_up {
+                    cx.set_global(Lit { name: name.clone(), since: Instant::now() });
+                }
             }
         }
     };
@@ -201,8 +213,9 @@ pub struct Scrolling<E> {
 }
 
 impl<E: StatefulInteractiveElement + Element> Scrolling<E> {
-    fn new(inside: E, axis: ScrollbarAxis) -> Self {
-        Self { inside: Some(inside), handle: None, axis, has_bar: true }
+    fn new(mut inside: E, axis: ScrollbarAxis) -> Self {
+        let handle = inside.interactivity().tracked_scroll().cloned();
+        Self { inside: Some(inside), handle, axis, has_bar: true }
     }
 
     /// Without one, something else has to show where it is, such as the years beside all photos.
@@ -302,6 +315,7 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
             let own = padding.map_or(px(0.), |own| own.to_pixels(bounds.size.width.into(), window.rem_size()));
             *padding = Some((own + behind).into());
         }
+        handle.goes_on_above(behind);
         let inside = self.inside_mut().prepaint(id, inspector, whole, state, window, cx);
         if self.axis != ScrollbarAxis::Horizontal {
             follow(handle, bounds, window, cx);
@@ -329,12 +343,20 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
     ) {
         let behind = self.behind(bounds, window, cx);
         let whole = with_more_above(bounds, behind);
+        let gone = -handle.offset().y;
+        let light = window.surroundings::<Light>().filter(|_| behind > px(0.)).cloned();
+        if let Some(light) = &light {
+            light.paint(whole, gone, bounds, window);
+        }
         self.inside_mut().paint(id, inspector, whole, state, inside, window, cx);
         if behind > px(0.) {
             let tools = Bounds::new(whole.origin, size(whole.size.width, behind));
-            tools_veil(tools, -handle.offset().y, window, cx);
+            tools_veil(tools, gone, window, cx);
+            if let Some(light) = &light {
+                light.paint(whole, gone, tools, window);
+            }
         } else if self.axis != ScrollbarAxis::Horizontal {
-            scroll_edge(bounds, -handle.offset().y, window, cx);
+            scroll_edge(bounds, gone, window, cx);
         }
         if let Some(bar) = bar {
             bar.paint(window, cx);
@@ -351,5 +373,22 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
 
     fn a11y_synthetic_children(&mut self, (inside, _): &mut Self::PrepaintState, builder: &mut A11ySubtreeBuilder) {
         self.inside_mut().a11y_synthetic_children(inside, builder);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_handle_counts_before_and_after() {
+        let handle = ScrollHandle::new();
+        let before = div().id("before").track_scroll(&handle).scrolls();
+        let after = div().id("after").scrolls().track_scroll(&handle);
+        handle.set_offset(point(px(0.), px(-40.)));
+        for scrolling in [before, after] {
+            assert_eq!(scrolling.handle.map(|its| its.offset().y), Some(px(-40.)));
+        }
+        assert!(div().id("alone").scrolls().handle.is_none());
     }
 }

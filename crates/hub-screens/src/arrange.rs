@@ -27,7 +27,7 @@ const LONGEST_NAME: usize = 40;
 const SETTINGS_NAME: &str = "Settings";
 
 const ONLY_ADMINISTRATORS: &str =
-    "Only administrators can change the app for everyone. You can change it for yourself.";
+    "Only administrators can change the app for everyone at home. You can change it for yourself.";
 
 type Kept = (Json<Arrangement>,);
 

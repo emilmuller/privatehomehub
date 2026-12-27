@@ -17,13 +17,15 @@ use std::{
 };
 
 use hub_postgres::{quote_name, quote_text};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, pool::PoolConnection};
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::{
-    Home, HomeConnection, Result,
+    Home, Result,
     changes::without_stamps,
     undo::{self, Change, Recorded},
 };
@@ -42,14 +44,20 @@ tokio::task_local! {
 #[derive(Debug, Clone)]
 pub struct Preview {
     id: Uuid,
-    /// By the name of the database.
-    drafts: Arc<HashMap<String, Draft>>,
+    /// By the name of the database, each with the views that show it, once somebody needed them.
+    drafts: Arc<HashMap<String, (Draft, OnceCell<String>)>>,
+    /// Connections that show it already, and that nobody needs right now. To open one and to put the changes on top takes
+    /// far longer than most questions, and every part of the hub asks some.
+    kept: Arc<Mutex<HashMap<String, Vec<PoolConnection<Postgres>>>>>,
 }
+
+/// For each database. The others are closed, because everybody who wants something from a database shares a few.
+const MOST_KEPT: usize = 4;
 
 impl Preview {
     pub fn new<'a>(drafts: impl IntoIterator<Item = (&'a Home, Draft)>) -> Self {
-        let drafts = drafts.into_iter().map(|(home, draft)| (home.database(), draft)).collect();
-        Self { id: Uuid::now_v7(), drafts: Arc::new(drafts) }
+        let drafts = drafts.into_iter().map(|(home, draft)| (home.database(), (draft, OnceCell::new()))).collect();
+        Self { id: Uuid::now_v7(), drafts: Arc::new(drafts), kept: Arc::default() }
     }
 
     /// Does this work as if the changes had been made.
@@ -74,15 +82,34 @@ impl Preview {
 
     /// Shows the changes on this connection for as long as it is open. Nothing can be written on it, also if there are no
     /// changes for this database.
-    pub(crate) async fn show(&self, home: &Home, connection: &mut HomeConnection) -> Result<()> {
+    pub(crate) async fn show(&self, database: &str, connection: &mut PoolConnection<Postgres>) -> Result<()> {
         connection.close_on_drop();
-        let mut views = match self.drafts.get(&home.database()) {
-            Some(draft) => draft.views(connection).await?,
-            None => String::new(),
+        let views = match self.drafts.get(database) {
+            Some((draft, views)) => views.get_or_try_init(|| draft.views(connection)).await?,
+            None => "",
         };
-        views += "set default_transaction_read_only = on";
+        let views = format!("{views}set default_transaction_read_only = on");
         sqlx::raw_sql(AssertSqlSafe(views)).execute(&mut **connection).await?;
         Ok(())
+    }
+
+    /// Takes back a connection that shows it.
+    pub(crate) fn keep(&self, database: String, connection: PoolConnection<Postgres>) {
+        let mut kept = self.kept.lock();
+        let kept = kept.entry(database).or_default();
+        if kept.len() < MOST_KEPT {
+            kept.push(connection);
+        }
+    }
+
+    /// One that was taken back. It may be gone by now, because a restore point disconnects everybody.
+    pub(crate) async fn kept(&self, database: &str) -> Option<PoolConnection<Postgres>> {
+        loop {
+            let mut connection = self.kept.lock().get_mut(database)?.pop()?;
+            if connection.ping().await.is_ok() {
+                return Some(connection);
+            }
+        }
     }
 }
 
@@ -184,7 +211,7 @@ pub enum Applied {
 
 impl Home {
     /// The name of the database, which nobody else has.
-    fn database(&self) -> String {
+    pub(crate) fn database(&self) -> String {
         self.pool.connect_options().get_database().unwrap_or_default().to_owned()
     }
 
@@ -204,7 +231,7 @@ impl Home {
         let recording = undo::record(&mut tx).await?;
         // Whoever has changed something else about the same thing meanwhile is not in the way.
         let rows = draft.changes.rows.iter().cloned().map(without_stamps).collect();
-        let changes = Recorded { tables: Vec::new(), rows };
+        let changes = Recorded { rows, ..Recorded::default() };
         let misfits = undo::undo(&mut tx, &changes.turned_around()).await?;
         // If that is too much to keep here, it is still in the list of recent changes.
         let recorded = recording.end(&mut tx).await?.unwrap_or_default();
@@ -222,8 +249,9 @@ impl Home {
 }
 
 impl From<Recorded> for Draft {
-    /// What was recorded while something was tried out. New tables are not a part of it.
-    fn from(changes: Recorded) -> Self {
-        Self { changes: Recorded { tables: Vec::new(), ..changes } }
+    /// What was recorded while something was tried out. New tables are not a part of it, and neither is what is in them.
+    fn from(Recorded { tables, mut rows, columns }: Recorded) -> Self {
+        rows.retain(|row| !tables.contains(&row.table));
+        Self { changes: Recorded { tables: Vec::new(), rows, columns } }
     }
 }

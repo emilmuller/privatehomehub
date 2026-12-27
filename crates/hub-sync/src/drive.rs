@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     pin::pin,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -15,6 +15,8 @@ use std::{
 
 use futures::StreamExt;
 use hub_client::Session;
+use hub_tasks::wait_here;
+use parking_lot::Mutex;
 use tokio::{
     runtime::Handle,
     sync::{
@@ -114,7 +116,7 @@ impl Turn {
     fn new(books: &Path) -> Self {
         static LAST: Mutex<Option<HashMap<PathBuf, oneshot::Receiver<()>>>> = Mutex::new(None);
         let (done, later) = oneshot::channel();
-        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut last = LAST.lock();
         Self { before: last.get_or_insert_default().insert(books.into(), later), _done: done }
     }
 
@@ -176,7 +178,7 @@ impl Drive {
         let work = {
             let (place, runtime) = (place.clone(), runtime.clone());
             move || {
-                runtime.block_on(async {
+                wait_here(&runtime, async {
                     turn.comes().await;
                     run(show, session, place, wanted, say).await;
                 });

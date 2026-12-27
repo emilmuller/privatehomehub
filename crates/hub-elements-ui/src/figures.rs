@@ -9,24 +9,25 @@ use std::{
 
 use gpui_kit::component::text::{
     InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin,
-    TextView,
+    TextView, TextViewState,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Global, Hsla, ObjectFit, Pixels, RenderImage, Rgba, SharedString, SvgTextFont, Task,
-    Window, canvas, div, img, px,
+    AnyElement, App, Context, Entity, Global, Hsla, ObjectFit, Pixels, RenderImage, Rgba, SharedString, SvgTextFont,
+    Task, Window, base, canvas, div, img, px,
 };
 use hub_app::{Awaited, For, awaited, on_awaited};
 use hub_client::protocol::screens::Color;
 use hub_extras::{APART, Extra};
 pub use hub_figures::ready;
 use hub_figures::{DRAWER, Figure, Look, Series, Words, drawn_by, formula, is_formula};
-use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText};
+use hub_ui::{ActiveStyle, Button, Icon, Reachable, Style, StyledText};
 use markdown::mdast;
 
 use crate::{
     larger::{self, Larger},
-    links::safe_links,
+    links::{open_link, safe, safe_links},
+    look,
     paint::paint,
 };
 
@@ -40,9 +41,22 @@ const PATIENCE: Duration = Duration::from_secs(3);
 /// Draws the diagrams and formulas in this text, and leaves only [`safe_links`]. The text itself should have gone through
 /// [`ready`].
 pub fn with_figures(text: TextView) -> TextView {
+    safe_links(text).markdown_extensions(figures())
+}
+
+/// The same on a ground in the color of the app, where `ink` is the color of words. Links, code and lines go with that,
+/// because their usual colors would be lost there.
+pub(crate) fn on_color(text: &Entity<TextViewState>, ink: Hsla, style: &Style) -> base::TextView {
+    base::TextView::new(text)
+        .link(safe)
+        .on_link_click(|address, event, _, cx| open_link(address, event, cx))
+        .markdown_extensions(figures())
+        .style(look::on_color(style, ink))
+}
+
+fn figures() -> MarkdownExtensions {
     static ALL: OnceLock<MarkdownExtensions> = OnceLock::new();
-    let all = ALL.get_or_init(|| MarkdownExtensions::default().plugin(Formulas).plugin(Apart).plugin(Diagrams));
-    safe_links(text).markdown_extensions(all.clone())
+    ALL.get_or_init(|| MarkdownExtensions::default().plugin(Formulas).plugin(Apart).plugin(Diagrams)).clone()
 }
 
 /// Formulas in the middle of a sentence.
@@ -389,6 +403,7 @@ fn framed(id: gpui_kit::ElementId, larger: Larger, picture: Option<Arc<RenderIma
         .max_w(px(widest))
         .aspect_ratio(ratio)
         .children(picture.map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)))
+        .announced("View larger")
         .on_click(move |_, window, cx| open.clone().open(window, cx));
     div()
         .w_full()

@@ -20,7 +20,7 @@ use iroh::endpoint::{QuicTransportConfig, RecvStream, SendStream, VarInt};
 use tokio::io::Join;
 
 pub use door::{Door, Porter, Visit};
-pub use hub_reach::{Flow, FlowsWith, Reach, Relays, stand_in};
+pub use hub_reach::{Chosen, Flow, FlowsWith, Reach, Relays, stand_in};
 pub use network::Network;
 pub use way::Way;
 

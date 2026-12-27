@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use hub_protocol::{
     Audience,
-    screens::{OfElement, Shares},
+    screens::{OfElement, Shares, USE},
 };
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -170,6 +170,13 @@ impl Drawer<'_> {
         match act {
             "run" => {
                 let action = what["action"].as_str().unwrap_or_default();
+                if action == USE {
+                    // The hub itself says what would happen, and asks whoever presses, because somebody else can have made it.
+                    what["shares"] = Value::Null;
+                    what["of"] = json!(self.is);
+                    what["at"] = Value::Null;
+                    return Ok(());
+                }
                 if !self.actions.iter().any(|known| known == action) {
                     return Err(format!(
                         "the element has no action called “{action}”. A press can be one of its own actions, set(…) or \

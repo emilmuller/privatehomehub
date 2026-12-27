@@ -2,12 +2,13 @@
 
 use std::f64::consts::{PI, TAU};
 
+use hub_words::listed;
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date};
 
 use crate::{
     Body, Kind, Moment, Place, SkyEvent, Target, half_width,
     night::{Night, Step, noon},
-    words::{clock, hint, list},
+    words::{clock, hint},
 };
 
 pub fn between(from: Date, to: Date, place: &Place) -> Vec<SkyEvent> {
@@ -98,7 +99,7 @@ fn with_the_moon(nights: &[Night], place: &Place) -> Vec<SkyEvent> {
         let words =
             if planets.len() == 1 { gap(seen.apart).to_owned() } else { "All of them close together".to_owned() };
         let shows = [Body::Moon].into_iter().chain(planets.iter().copied()).map(Target::Body).collect();
-        event(format!("Moon near {}", list(&names)), planets.len() > 1, &seen, words, shows, place)
+        event(format!("Moon near {}", listed(&names)), planets.len() > 1, &seen, words, shows, place)
     });
     events.collect()
 }
@@ -120,8 +121,8 @@ fn of_two_planets(nights: &[Night], place: &Place) -> Vec<SkyEvent> {
 
 fn event(title: String, is_big: bool, seen: &Together, words: String, shows: Vec<Target>, place: &Place) -> SkyEvent {
     let (from, until, best) = (seen.first.at, seen.last.at, seen.best.at);
-    let way = shows.first().map(|first| hint(first.direction(&seen.best.view), best, &place.zone));
-    let more = if until > best { format!(" Visible until {}.", clock(until, &place.zone)) } else { String::new() };
+    let way = shows.first().map(|first| hint(first.direction(&seen.best.view), best, place));
+    let more = if until > best { format!(" Visible until {}.", clock(until, place)) } else { String::new() };
     let (hint, words) = (way.unwrap_or_default(), format!("{words}.{more}"));
     SkyEvent { kind: Kind::Planets, title, icon: "🪐", is_big, from, until, best, moment: None, hint, words, shows }
 }
@@ -165,8 +166,8 @@ fn behind_the_moon(nights: &[Night], place: &Place) -> Vec<SkyEvent> {
         let words = format!(
             "{} disappears behind the moon at {} and reappears at {}. Best with binoculars.",
             planet.name(),
-            clock(*from, &place.zone),
-            clock(*until, &place.zone),
+            clock(*from, place),
+            clock(*until, place),
         );
         found.push(SkyEvent {
             kind: Kind::Planets,
@@ -178,7 +179,7 @@ fn behind_the_moon(nights: &[Night], place: &Place) -> Vec<SkyEvent> {
             until: *until + SignedDuration::from_mins(10),
             best: *from - SignedDuration::from_mins(2),
             moment: None,
-            hint: hint(place.view(*from).look_at(Body::Moon), *from, &place.zone),
+            hint: hint(place.view(*from).look_at(Body::Moon), *from, place),
             words,
             shows: vec![Target::Body(Body::Moon), Target::Body(planet)],
         });
@@ -218,7 +219,7 @@ fn at_their_brightest(nights: &[Night], place: &Place) -> Vec<SkyEvent> {
                 until: seen[seen.len() - 1].0.at,
                 best: highest.at,
                 moment: None,
-                hint: hint(*at, highest.at, &place.zone),
+                hint: hint(*at, highest.at, place),
                 words: "At opposition: closest to the Earth, and visible all night.".into(),
                 shows: vec![Target::Body(planet)],
             });
@@ -264,7 +265,7 @@ fn near_the_sun(from: Date, to: Date, place: &Place) -> Vec<SkyEvent> {
                     until: seen[seen.len() - 1].at,
                     best: best.at,
                     moment: None,
-                    hint: hint(night.direction(best, planet), best.at, &place.zone),
+                    hint: hint(night.direction(best, planet), best.at, place),
                     words: words.into(),
                     shows: vec![Target::Body(planet)],
                 });

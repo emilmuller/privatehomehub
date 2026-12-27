@@ -31,6 +31,11 @@ pub fn svg(emoji: &Emoji, pixels: u32) -> Option<String> {
     let head = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{pixels}\" height=\"{pixels}\"");
     // The drawings leave some room around them, which small icons cannot afford.
     let view = if *width == "32" { "1 1 30 30".into() } else { format!("0 0 {width} {width}") };
+    // The face in clouds fills its square to the corners, and would be a box between the round faces.
+    if body.contains("M32 0H0v32h32z") {
+        let round = "<clipPath id=\"round\"><circle cx=\"16\" cy=\"16\" r=\"14\"/></clipPath>";
+        return Some(format!("{head} viewBox=\"{view}\">{round}<g clip-path=\"url(#round)\">{body}</g></svg>"));
+    }
     Some(format!("{head} viewBox=\"{view}\">{body}</svg>"))
 }
 
@@ -88,6 +93,12 @@ mod tests {
             })
         };
         assert_eq!(emojis::iter().filter(dark).map(Emoji::as_str).collect::<Vec<_>>(), ["🌑"]);
+    }
+
+    #[test]
+    fn nothing_is_a_box() {
+        let is_cut = |emoji: &&Emoji| svg(emoji, 16).is_some_and(|svg| svg.contains("clip-path=\"url(#round)\""));
+        assert_eq!(emojis::iter().filter(is_cut).map(Emoji::as_str).collect::<Vec<_>>(), ["😶‍🌫️"]);
     }
 
     #[test]

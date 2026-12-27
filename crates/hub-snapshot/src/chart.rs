@@ -13,8 +13,9 @@ const HEIGHT: f64 = 200.;
 /// How wide the shapes are, before they are stretched to the room there is.
 const WIDTH: f64 = 560.;
 const MOST_SLICES: usize = 8;
-const ORDER: [Color; 8] =
-    [Color::Blue, Color::Orange, Color::Teal, Color::Yellow, Color::Pink, Color::Green, Color::Purple, Color::Red];
+/// As in the app.
+const ORDER: [Color; 7] =
+    [Color::Blue, Color::Orange, Color::Teal, Color::Pink, Color::Yellow, Color::Purple, Color::Green];
 
 pub fn html(kind: ChartKind, labels: &[Label], series: &[Series], unit: Option<&str>) -> Value {
     match kind {
@@ -150,7 +151,7 @@ fn color(given: Option<Color>, number: usize, of: usize) -> &'static str {
         None => "accent",
         Some(Color::Red) => "red-500",
         Some(Color::Orange) => "orange-500",
-        Some(Color::Yellow) => "amber-400",
+        Some(Color::Yellow) => "yellow-500",
         Some(Color::Green) => "green-500",
         Some(Color::Teal) => "teal-500",
         Some(Color::Blue) => "blue-500",

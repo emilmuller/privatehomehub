@@ -1,6 +1,6 @@
 //! Which moment is shown. Everything glides to another one, and comes back to now.
 
-use std::time::Instant;
+use hub_tasks::Instant;
 
 const HOUR: f64 = 3600.;
 const DAY: f64 = 24. * HOUR;

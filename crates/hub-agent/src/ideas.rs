@@ -12,25 +12,27 @@ use std::sync::{Arc, Weak};
 use hub_live::To;
 use hub_notice::{Answer as Noticed, Asked, Lookout, Reaction};
 use hub_protocol::{
+    access::Saved,
     ai::{
-        AiEvent, Answer, Autonomy, AutonomySettings, HouseholdAutonomy, Idea, IdeaOutcome, Ideas, NOT_NOW, Report,
-        Suggestion, Undone,
+        AiEvent, Answer, Autonomy, AutonomySettings, ChooseLevel, HouseholdAutonomy, Idea, IdeaOutcome, Ideas, NOT_NOW,
+        Report, Suggestion, Undone,
     },
     notices::{Does, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
+use hub_words::shortened;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde_json::{Value, json};
-use sqlx::FromRow;
+use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
 use crate::{
     Agents, Inner, Shared,
     account::{Account, WorksFor},
+    backs,
     books::{Body, Books, Entry, NewLetter, Origin, from_word, word},
-    clock, initiative,
+    clock, initiative, saved,
     tools::{self, ReportInput, SUGGEST, SuggestInput},
-    unasked,
 };
 
 /// How long a suggestion stays when nothing says until when it makes sense.
@@ -39,8 +41,14 @@ const STAYS: SignedDuration = SignedDuration::from_hours(3 * 24);
 /// How long what it did stands on the front page.
 const IS_NEWS: SignedDuration = SignedDuration::from_hours(24);
 
+const IS_AT_IT: &str = "The assistant is working on it";
+
 /// So many of the latest suggestions have to be wanted before it offers to do such things without asking.
 const EARNED: (usize, usize) = (5, 6);
+
+/// What the notice about that is called, for somebody's own things and for what everyone shares.
+const MORE_FOR_THEM: &str = "more";
+const MORE_FOR_ALL: &str = "more-shared";
 
 const THEY_WANT_IT: &str = "They want it.";
 
@@ -113,7 +121,7 @@ pub async fn say_what_waited(account: &Account) -> anyhow::Result<()> {
     .fetch_all(&account.books.pool)
     .await?;
     for (talk, title, text) in due {
-        account.point_to(talk, &title, &tools::first_words(&text, 240), false).await?;
+        account.point_to(talk, &title, &shortened(&text, 240), false).await?;
     }
     Ok(())
 }
@@ -152,7 +160,7 @@ pub async fn answered(account: &Account, talk: Uuid, answer: Option<&Answer>) ->
     let wants_it = said == button;
     if wants_it {
         // They have read what it is about to do.
-        account.books.allow(tools::WRITE_HOME, Some(talk)).await?;
+        account.allow(tools::WRITE_HOME, Some(talk)).await?;
     }
     // It goes on with what they said, like after any other message, and with all its tools.
     let letter = NewLetter { notice: false, ..NewLetter::notice(Origin::Person, said.to_owned(), true) };
@@ -231,11 +239,28 @@ pub async fn finished(account: &Account, talk: Uuid, last_words: &str) -> anyhow
                     .bind(talk)
                     .fetch_one(&account.books.pool)
                     .await?;
-            let text = tools::first_words(last_words, 300);
+            let text = shortened(last_words, 300);
             reported(account, talk, &ReportInput { title, text, who: Vec::new(), soon: false }).await?;
         }
         Some(false) => end(account, talk, IdeaOutcome::Nothing).await?,
         None => account.emit(AiEvent::IdeasChanged),
+    }
+    Ok(())
+}
+
+/// The AI has done what they said yes to, and this is what it says about it. Where the suggestion stood, people see that
+/// it is done.
+pub async fn came_of(account: &Account, talk: Uuid, last_words: &str) -> sqlx::Result<()> {
+    let done = sqlx::query(
+        "update ideas set result = $2, ended_at = now()
+         where conversation_id = $1 and outcome = 'wanted' and result is null",
+    )
+    .bind(talk)
+    .bind(shortened(last_words, 300))
+    .execute(&account.books.pool)
+    .await?;
+    if done.rows_affected() > 0 {
+        changed(account);
     }
     Ok(())
 }
@@ -251,7 +276,7 @@ async fn end(account: &Account, talk: Uuid, outcome: IdeaOutcome) -> sqlx::Resul
 }
 
 /// Lets the apps know of whoever can see the ideas of this account.
-fn changed(account: &Account) {
+pub fn changed(account: &Account) {
     account.emit(AiEvent::IdeasChanged);
     match account.works_for {
         WorksFor::Person { user, .. } => account.hub.notices.changed(To::User(user)),
@@ -282,17 +307,31 @@ pub async fn forget_old_ones(account: &Arc<Account>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What these were about is over or gone, so nobody has to answer them any more.
+pub async fn are_over(account: &Arc<Account>, about: &Thing) -> anyhow::Result<()> {
+    let done = sqlx::query("update ideas set until = now() where about = $1 and outcome is null and title <> ''")
+        .bind(Json(about))
+        .execute(&account.books.pool)
+        .await?;
+    if done.rows_affected() > 0 {
+        forget_old_ones(account).await?;
+        changed(account);
+    }
+    Ok(())
+}
+
 /// Undoes what the AI did in one of its ideas. None if there is no such idea.
 pub async fn undo(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Option<Undone>> {
     let talk: Option<Uuid> = sqlx::query_scalar(
-        "update ideas set outcome = 'undone', ended_at = now(), is_due = false where id = $1 and outcome = 'done'
+        "update ideas set outcome = 'undone', ended_at = now(), is_due = false
+         where id = $1 and (outcome = 'done' or outcome = 'wanted' and result is not null)
          returning conversation_id",
     )
     .bind(id)
     .fetch_optional(&account.books.pool)
     .await?;
     let Some(talk) = talk else { return Ok(None) };
-    let undone = unasked::undo_and_say(account, talk).await?;
+    let undone = backs::undo_and_say(account, talk).await?;
     changed(account);
     Ok(Some(undone))
 }
@@ -307,7 +346,7 @@ pub async fn what_became_of_them(account: &Account) -> anyhow::Result<String> {
     };
     let zone = clock::zone(&account.time_zone().await?);
     let line = |(at, lead, title, outcome): &Row, whose: &str| {
-        let what = if title.is_empty() { tools::first_words(lead, 160) } else { title.clone() };
+        let what = if title.is_empty() { shortened(lead, 160) } else { title.clone() };
         let outcome = match outcome.as_deref().and_then(from_word) {
             None if title.is_empty() => "is being looked into",
             None => "suggested, and they have not answered yet",
@@ -316,7 +355,7 @@ pub async fn what_became_of_them(account: &Account) -> anyhow::Result<String> {
             Some(IdeaOutcome::NotWanted) => "they did not want it",
             Some(IdeaOutcome::NoAnswer) => "they did not answer",
             Some(IdeaOutcome::Done) => "done without asking",
-            Some(IdeaOutcome::Undone) => "done without asking, and they undid it, so do not do such things again",
+            Some(IdeaOutcome::Undone) => "done, and they undid it, so do not do such things again",
         };
         format!("- {}: {what} – {outcome}{whose}\n", zone.to_datetime(at.to_jiff()).date())
     };
@@ -344,6 +383,8 @@ struct Row {
     ended_at: Option<SqlTimestamp>,
     call: Option<Uuid>,
     can_undo: bool,
+    about: Option<Json<Thing>>,
+    result: Option<String>,
 }
 
 impl Row {
@@ -351,7 +392,7 @@ impl Row {
         self.outcome.as_deref().and_then(from_word)
     }
 
-    fn shown(self, is_shared: bool) -> Idea {
+    fn shown(self, is_shared: bool, saved: Vec<Saved>) -> Idea {
         let outcome = self.outcome();
         let is_report = matches!(outcome, Some(IdeaOutcome::Done | IdeaOutcome::Undone));
         let is_suggestion = !is_report && !self.title.is_empty();
@@ -372,7 +413,9 @@ impl Row {
                 did: self.did,
                 can_undo: self.can_undo && outcome == Some(IdeaOutcome::Done),
             }),
+            saved,
             outcome,
+            about: self.about.map(|about| about.0),
             at: self.created_at.to_jiff(),
         }
     }
@@ -380,7 +423,7 @@ impl Row {
 
 async fn list(books: &Books) -> sqlx::Result<Vec<Row>> {
     sqlx::query_as(
-        "select i.*, exists (select from backs b where b.conversation_id = i.conversation_id) as can_undo,
+        "select i.*, exists (select from backs b where b.conversation_id = i.conversation_id and b.undone_at is null) as can_undo,
              (select c.id from calls c where c.conversation_id = i.conversation_id and c.name = $1
                   and c.state = 'waiting' and c.answer is null limit 1) as call
          from ideas i order by i.created_at desc limit 50",
@@ -390,12 +433,27 @@ async fn list(books: &Books) -> sqlx::Result<Vec<Row>> {
     .await
 }
 
+async fn with_saved(books: &Books, rows: Vec<Row>, is_shared: bool) -> sqlx::Result<Vec<Idea>> {
+    let talks: Vec<_> = rows.iter().map(|row| row.conversation_id).collect();
+    let mut saved = saved::in_all(books, &talks).await?;
+    let mut show = |row: Row| {
+        let saved = saved.remove(&row.conversation_id).unwrap_or_default();
+        row.shown(is_shared, saved)
+    };
+    Ok(rows.into_iter().map(&mut show).collect())
+}
+
 /// Whether people wanted nearly everything that it suggested lately.
 fn has_earned_more(account: &Account, latest: &[Row]) -> bool {
     let (wanted, of) = EARNED;
     let answered = latest.iter().filter(|row| !row.title.is_empty()).filter_map(Row::outcome);
     let is_welcome = |outcome: IdeaOutcome| outcome == IdeaOutcome::Wanted;
-    account.autonomy() == Autonomy::Suggests && answered.take(of).filter(|one| is_welcome(*one)).count() >= wanted
+    // The owner's limit is for what people have for themselves.
+    let is_allowed =
+        matches!(account.works_for, WorksFor::Home) || account.hub.settings.household().most >= Autonomy::HelpsOut;
+    is_allowed
+        && account.chosen_autonomy().level == Autonomy::Suggests
+        && answered.take(of).filter(|one| is_welcome(*one)).count() >= wanted
 }
 
 /// What this person sees: what is about their own things, and what is about the household.
@@ -404,12 +462,12 @@ pub async fn ideas(account: &Account) -> anyhow::Result<Ideas> {
     let has_earned_more = has_earned_more(account, &own);
     let mut household_has_earned_more = false;
     let mut is_looking = account.looking_around.try_lock().is_err();
-    let mut ideas: Vec<_> = own.into_iter().map(|row| row.shown(false)).collect();
+    let mut ideas = with_saved(&account.books, own, false).await?;
     if let Some(keeper) = account.hub.post.keeper().await {
         let shared = list(&keeper.books).await?;
         household_has_earned_more = self::has_earned_more(&keeper, &shared);
         is_looking |= keeper.looking_around.try_lock().is_err();
-        ideas.extend(shared.into_iter().map(|row| row.shown(true)));
+        ideas.extend(with_saved(&keeper.books, shared, true).await?);
         ideas.sort_by_key(|idea| std::cmp::Reverse(idea.at));
     }
     Ok(Ideas {
@@ -434,15 +492,22 @@ pub async fn look_around(account: &Arc<Account>) -> anyhow::Result<bool> {
 }
 
 pub async fn choose(account: &Account, settings: &AutonomySettings) -> sqlx::Result<()> {
-    account.choose_autonomy(settings).await?;
-    account.emit(AiEvent::IdeasChanged);
-    Ok(())
+    account.choose_autonomy(settings).await
+}
+
+/// The same for one area or mailbox.
+pub async fn choose_level(account: &Account, ChooseLevel { topic, level }: ChooseLevel) -> sqlx::Result<()> {
+    let mut settings = account.chosen_autonomy();
+    settings.choose(topic, level);
+    account.choose_autonomy(&settings).await
 }
 
 /// The owner decides for everyone.
 pub fn choose_for_the_household(hub: &Shared, household: HouseholdAutonomy) -> Result<(), String> {
     hub.settings.set_household(household)?;
     hub.post.emit_to_everyone(&AiEvent::IdeasChanged);
+    // The most that people can choose may be another one now.
+    hub.post.people().iter().for_each(|account| account.levels_changed());
     Ok(())
 }
 
@@ -483,42 +548,109 @@ pub(crate) fn add_to(agents: &Agents) {
     agents.notices().add(Latest(Arc::downgrade(&agents.0)));
 }
 
-impl Latest {
-    /// None for somebody who has never used the AI.
-    async fn account(&self, asked: &Asked) -> Result<Option<Arc<Account>>, String> {
-        let Some(inner) = self.0.upgrade() else { return Ok(None) };
-        let account = async {
-            if !inner.books.is_there(asked.user).await? {
-                return Ok(None);
-            }
-            Agents(inner).account(asked.user, asked.person).await.map(Some)
-        };
-        account.await.map_err(|error: anyhow::Error| error.to_string())
-    }
+/// None for somebody who has never used the AI.
+pub(crate) async fn account_of(agents: &Weak<Inner>, asked: &Asked) -> Result<Option<Arc<Account>>, String> {
+    let Some(inner) = agents.upgrade() else { return Ok(None) };
+    let account = async {
+        if !inner.books.is_there(asked.user).await? {
+            return Ok(None);
+        }
+        Agents(inner).account(asked.user, asked.person).await.map(Some)
+    };
+    account.await.map_err(|error: anyhow::Error| error.to_string())
+}
 
+impl Latest {
     async fn keeper(&self) -> Option<Arc<Account>> {
         self.0.upgrade()?.shared.post.keeper().await
     }
 
     /// The account in whose books this idea stands.
     async fn whose(&self, asked: &Asked, id: Uuid) -> Result<Option<Arc<Account>>, String> {
-        match self.account(asked).await? {
+        match account_of(&self.0, asked).await? {
             Some(account) => whose(&account, id).await.map_err(|error| error.to_string()),
             None => Ok(self.keeper().await),
         }
+    }
+
+    /// Whether they decide for everyone at home.
+    async fn is_in_charge(&self, asked: &Asked) -> Result<bool, String> {
+        let Some(inner) = self.0.upgrade() else { return Ok(false) };
+        let everybody = (inner.shared.people)().await.map_err(|error| error.to_string())?;
+        let role = everybody.iter().find(|one| one.person.id == asked.person).and_then(|one| one.account.as_ref());
+        Ok(role.is_some_and(|account| account.role.is_in_charge()))
+    }
+
+    /// Chooses how much it does without being asked, as the settings do. Returns what it was.
+    async fn set_level(&self, asked: &Asked, is_shared: bool, level: Autonomy) -> Result<Autonomy, String> {
+        let account = account_of(&self.0, asked).await?.ok_or("This is no longer available")?;
+        if !is_shared {
+            let settings = account.chosen_autonomy();
+            let chosen = AutonomySettings { level, ..settings.clone() };
+            choose(&account, &chosen).await.map_err(|error| error.to_string())?;
+            return Ok(settings.level);
+        }
+        if !self.is_in_charge(asked).await? {
+            return Err("Only an administrator can change this".into());
+        }
+        let mut household = account.hub.settings.household();
+        let before = std::mem::replace(&mut household.shared.level, level);
+        choose_for_the_household(&account.hub, household)?;
+        Ok(before)
+    }
+}
+
+/// The first sentence, and the rest.
+fn headline(words: &str) -> (String, String) {
+    let end = words.find('\n').into_iter().chain(words.find(". ").map(|end| end + 1)).min().unwrap_or(words.len());
+    let (first, rest) = words.split_at(end);
+    let first = shortened(first.trim().trim_end_matches('.'), 100);
+    (first, rest.trim().to_owned())
+}
+
+/// Offers to do such things without asking.
+fn offer(is_shared: bool) -> Notice {
+    let whose = if is_shared { "Shared" } else { "Personal" };
+    let text = format!("You accepted most of the latest suggestions. “Allow” sets “{whose}” under Autonomy to ");
+    Notice {
+        id: if is_shared { MORE_FOR_ALL } else { MORE_FOR_THEM }.into(),
+        kind: "autonomy".into(),
+        icon: "✨".into(),
+        title: "Make changes like these without asking?".into(),
+        text: format!("{text}“{}”.", Autonomy::HelpsOut.name()),
+        weight: Weight::Note,
+        at: None,
+        people: vec![],
+        private: false,
+        about: None,
+        opens: None,
+        presses: vec![Press { label: "Allow".into(), does: Does::Touch(json!({ "level": Autonomy::HelpsOut })) }],
     }
 }
 
 fn notice(row: Row, is_shared: bool, now: Timestamp) -> Option<Notice> {
     let is_new = row.ended_at.is_some_and(|ended| now.duration_since(ended.to_jiff()) < IS_NEWS);
-    let Idea { id, conversation, suggestion, report, outcome, .. } = row.shown(is_shared);
+    let (result, can_go_back) = (row.result.clone(), row.can_undo);
+    let undo = |id: Uuid| Press { label: "Undo".into(), does: Does::Touch(json!({ "undo": id })) };
+    let Idea { id, conversation, suggestion, report, outcome, about, .. } = row.shown(is_shared, Vec::new());
     let (kind, title, text, press) = match (suggestion, report) {
         (Some(Suggestion { title, text, button, call: Some(_) }), _) => {
             ("suggestion", title, text, Some(Press { label: button, does: Does::Touch(json!({ "yes": id })) }))
         }
         (_, Some(Report { title, text, can_undo, .. })) if is_new && outcome == Some(IdeaOutcome::Done) => {
-            let undo = Press { label: "Undo".into(), does: Does::Touch(json!({ "undo": id })) };
-            ("report", title, text, can_undo.then_some(undo))
+            ("report", title, text, can_undo.then(|| undo(id)))
+        }
+        // They said yes. Where they see what it is about, they also see what becomes of it. Everyone else gets a
+        // notification.
+        (Some(Suggestion { button, .. }), _) if is_new && about.is_some() && outcome == Some(IdeaOutcome::Wanted) => {
+            match result.as_deref().map(str::trim) {
+                None => ("suggestion", button, IS_AT_IT.into(), None),
+                Some("") => return None,
+                Some(words) => {
+                    let (title, text) = headline(words);
+                    ("report", title, text, can_go_back.then(|| undo(id)))
+                }
+            }
         }
         _ => return None,
     };
@@ -532,7 +664,7 @@ fn notice(row: Row, is_shared: bool, now: Timestamp) -> Option<Notice> {
         at: None,
         people: vec![],
         private: !is_shared,
-        about: None,
+        about,
         // The one about the household belongs to nobody in particular.
         opens: (!is_shared).then(|| Thing::new(ThingKind::Chat, conversation)),
         presses: press.into_iter().collect(),
@@ -546,23 +678,36 @@ impl Lookout for Latest {
 
     fn look<'a>(&'a self, asked: &'a Asked) -> Noticed<'a, Vec<Notice>> {
         Box::pin(async {
-            let mut rows = Vec::new();
-            if let Some(account) = self.account(asked).await? {
+            let (mut rows, mut offers) = (Vec::new(), Vec::new());
+            if let Some(account) = account_of(&self.0, asked).await? {
                 let own = list(&account.books).await.map_err(|error| error.to_string())?;
+                if has_earned_more(&account, &own) {
+                    offers.push(offer(false));
+                }
                 rows.extend(own.into_iter().map(|row| (row, false)));
             }
             if let Some(keeper) = self.keeper().await {
                 let shared = list(&keeper.books).await.map_err(|error| error.to_string())?;
+                if has_earned_more(&keeper, &shared) && self.is_in_charge(asked).await? {
+                    offers.push(offer(true));
+                }
                 let is_for_them = |row: &Row| row.who.is_empty() || row.who.contains(&asked.person);
                 rows.extend(shared.into_iter().filter(is_for_them).map(|row| (row, true)));
             }
-            Ok(rows.into_iter().filter_map(|(row, is_shared)| notice(row, is_shared, asked.now)).collect())
+            let all = rows.into_iter().filter_map(|(row, is_shared)| notice(row, is_shared, asked.now));
+            Ok(all.chain(offers).collect())
         })
     }
 
     fn press<'a>(&'a self, asked: &'a Asked, notice: &'a Notice, with: &'a Value) -> Noticed<'a, Pressed> {
         Box::pin(async move {
             let gone = || "This is no longer available".to_owned();
+            if [MORE_FOR_THEM, MORE_FOR_ALL].contains(&notice.id.as_str()) {
+                let before = self.set_level(asked, notice.id == MORE_FOR_ALL, Autonomy::HelpsOut).await?;
+                let said = format!("Autonomy is now “{}”", Autonomy::HelpsOut.name());
+                let back = json!({ "of": notice.id, "level": before });
+                return Ok(Pressed { said: Some(said), back: Some(back) });
+            }
             let id: Uuid = notice.id.parse().map_err(|_| gone())?;
             let account = self.whose(asked, id).await?.ok_or_else(gone)?;
             if with["undo"].is_string() {
@@ -578,8 +723,20 @@ impl Lookout for Latest {
         })
     }
 
+    fn take_back<'a>(&'a self, asked: &'a Asked, with: &'a Value) -> Noticed<'a, ()> {
+        Box::pin(async move {
+            let Ok(level) = serde_json::from_value(with["level"].clone()) else {
+                return Err("This can't be undone".to_owned());
+            };
+            self.set_level(asked, with["of"] == MORE_FOR_ALL, level).await.map(|_| ())
+        })
+    }
+
     fn reacted<'a>(&'a self, asked: &'a Asked, notice: &'a Notice, reaction: Reaction) -> Noticed<'a, ()> {
         Box::pin(async move {
+            if [MORE_FOR_THEM, MORE_FOR_ALL].contains(&notice.id.as_str()) {
+                return Ok(());
+            }
             // The question stays open for a day, in case they change their mind.
             let outcome = match reaction {
                 Reaction::WavedOff => Some(word(IdeaOutcome::NotWanted)),
@@ -601,5 +758,24 @@ impl Lookout for Latest {
             account.emit(AiEvent::IdeasChanged);
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_sentence_says_what_came_of_it() {
+        let parts = |words| {
+            let (title, text) = headline(words);
+            format!("{title}|{text}")
+        };
+        assert_eq!(parts("Oat milk is on the shopping list."), "Oat milk is on the shopping list|");
+        assert_eq!(parts("It's on the list. Anna is at the store."), "It's on the list|Anna is at the store.");
+        assert_eq!(
+            parts("Done\n\nThere were two lists. I took the first."),
+            "Done|There were two lists. I took the first."
+        );
     }
 }

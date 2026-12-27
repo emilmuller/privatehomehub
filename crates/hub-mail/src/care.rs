@@ -5,21 +5,26 @@
 
 use std::collections::HashMap;
 
+use hub_changes::who_deletes;
+use hub_postgres::trash::{self, By, Thrown, Unwanted};
 use hub_protocol::{
+    changes::CHANGES,
     colors,
     mail::{
-        Change, FolderRole, Label, MAIL, MailAccess, NewLabel, Party, StopSubscription, Subscription, Template,
-        TemplateContent,
+        Change, FolderRole, Label, MAIL, NewLabel, Party, StopSubscription, Subscription, Template, TemplateContent,
     },
 };
 use jiff_sqlx::Timestamp as SqlTimestamp;
+use serde_json::Value;
 use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::{
     Mail, MailError, Reader, Result,
     content::Stop,
+    deleted::{LABEL, TEMPLATE},
     invalid,
+    logos::TRUSTED,
     store::{Errand, FINDABLE, Store, add_errand, lock_mailboxes, refresh, tidy_up},
 };
 
@@ -35,7 +40,7 @@ fn is_color(text: &str) -> bool {
     text.strip_prefix('#').is_some_and(|digits| digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-fn name_of(new: &NewLabel) -> Result<&str> {
+pub fn name_of(new: &NewLabel) -> Result<&str> {
     let name = new.name.trim().trim_matches('/');
     if name.is_empty() {
         return invalid("Enter a name");
@@ -174,6 +179,7 @@ pub async fn put_label(tx: &mut PgConnection, threads: &[Uuid], label: Uuid, on:
 #[derive(FromRow)]
 struct SubscriptionRow {
     sender: Json<Party>,
+    is_trusted: bool,
     mails: i64,
     read: i64,
     last_at: SqlTimestamp,
@@ -263,9 +269,13 @@ impl Store {
         Ok(told)
     }
 
-    /// The conversations stay where they are.
-    pub async fn remove_label(&self, id: Uuid) -> Result<Vec<Uuid>> {
+    /// The conversations stay where they are. The trash knows which ones had the label, also those at services where the
+    /// label is a folder. Returns the mailboxes that have something to do.
+    pub async fn remove_label(&self, id: Uuid, by: By) -> Result<Vec<Uuid>> {
         let mut tx = self.pool.begin().await?;
+        let name: Option<String> =
+            sqlx::query_scalar("select name from labels where id = $1").bind(id).fetch_optional(&mut *tx).await?;
+        let name = name.ok_or(MailError::NotFound)?;
         let touched: Vec<Uuid> =
             sqlx::query_scalar("select id from threads where labels @> array[$1]").bind(id).fetch_all(&mut *tx).await?;
         lock_mailboxes(&mut tx, &touched).await?;
@@ -287,8 +297,9 @@ impl Store {
                 told.push(mailbox);
             }
         }
-        let gone = sqlx::query("delete from labels where id = $1").bind(id).execute(&mut *tx).await?;
-        if gone.rows_affected() == 0 {
+        let about = serde_json::json!(touched);
+        let unwanted = Unwanted { table: Some("labels"), id, kind: LABEL, name: &name, about: &about };
+        if !trash::throw_away(&mut tx, by, unwanted).await? {
             return Err(MailError::NotFound);
         }
         refresh(&mut tx, &touched).await?;
@@ -296,10 +307,31 @@ impl Store {
         Ok(told)
     }
 
+    /// Restores a label on the conversations that had it. None if it is not in the trash any more, or if there is another
+    /// one with its name by now.
+    pub async fn restore_label(&self, label: &Thrown, by: Uuid) -> Result<Option<Vec<Uuid>>> {
+        let mut tx = self.pool.begin().await?;
+        match trash::restore(&mut tx, label.id, by).await {
+            Ok(Some(_)) => {}
+            Ok(None) | Err(sqlx::Error::RowNotFound) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        }
+        // The service does not have it now, and would take it away again.
+        sqlx::query("update labels set by_service = false where id = $1").bind(label.id).execute(&mut *tx).await?;
+        let had_it: Vec<Uuid> = serde_json::from_value(label.about.0.clone()).unwrap_or_default();
+        let had_it: Vec<Uuid> =
+            sqlx::query_scalar("select id from threads where id = any($1)").bind(had_it).fetch_all(&mut *tx).await?;
+        put_label(&mut tx, &had_it, label.id, true).await?;
+        refresh(&mut tx, &had_it).await?;
+        tx.commit().await?;
+        Ok(Some(self.mailboxes_of(&had_it).await?))
+    }
+
     /// Everybody whose mail says how to stop it, those who send the most first.
     pub async fn subscriptions(&self) -> Result<Vec<Subscription>> {
         let query = format!(
             "select (array_agg(m.sender order by m.at desc))[1] as sender, count(*) as mails,
+                 (array_agg({TRUSTED} order by m.at desc))[1] as is_trusted,
                  count(*) filter (where m.seen) as read, max(m.at) as last_at,
                  (array_agg(m.mailbox order by m.at desc))[1] as mailbox,
                  (array_agg(m.thread order by m.at desc))[1] as thread,
@@ -309,8 +341,10 @@ impl Store {
                  and ($1::uuid[] is null or m.mailbox = any($1)) and {FINDABLE}
              group by lower(m.sender ->> 'address') order by mails desc, last_at desc"
         );
-        let rows: Vec<SubscriptionRow> =
+        let mut rows: Vec<SubscriptionRow> =
             sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(&self.only).fetch_all(&self.pool).await?;
+        let logos = self.logos().await?;
+        rows.iter_mut().for_each(|row| logos.show_sender(&mut row.sender, true, row.is_trusted));
         Ok(rows
             .into_iter()
             .map(|row| Subscription {
@@ -379,17 +413,21 @@ impl Store {
         saved.ok_or(MailError::NotFound)
     }
 
-    pub async fn remove_template(&self, id: Uuid) -> Result<()> {
-        let gone = sqlx::query("delete from templates where id = $1").bind(id).execute(&self.pool).await?;
-        if gone.rows_affected() == 0 { Err(MailError::NotFound) } else { Ok(()) }
+    pub async fn remove_template(&self, id: Uuid, by: By) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let name: Option<String> =
+            sqlx::query_scalar("select name from templates where id = $1").bind(id).fetch_optional(&mut *tx).await?;
+        let name = name.ok_or(MailError::NotFound)?;
+        let unwanted = Unwanted { table: Some("templates"), id, kind: TEMPLATE, name: &name, about: &Value::Null };
+        if !trash::throw_away(&mut tx, by, unwanted).await? {
+            return Err(MailError::NotFound);
+        }
+        Ok(tx.commit().await?)
     }
 }
 
 impl Mail {
     pub async fn labels(&self, reader: Reader) -> Result<Vec<Label>> {
-        if !self.is_used_by(reader.user) {
-            return Ok(vec![]);
-        }
         self.open(reader).await?.labels().await
     }
 
@@ -412,22 +450,24 @@ impl Mail {
         self.label(reader, &store, id).await
     }
 
-    pub async fn remove_label(&self, reader: Reader, id: Uuid) -> Result<()> {
+    /// Returns the change that restores it.
+    pub async fn remove_label(&self, reader: Reader, id: Uuid) -> Result<Uuid> {
         let store = self.open(reader).await?;
         self.allow_label(reader, &store, id).await?;
-        self.wake(&store.remove_label(id).await?);
+        let by = who_deletes(reader.person);
+        self.wake(&store.remove_label(id, by).await?);
         self.tell(reader.user, MAIL);
-        Ok(())
+        self.tell(reader.user, CHANGES);
+        Ok(by.deed)
     }
 
-    /// The assistant needs a mailbox that it may organize.
+    /// The assistant needs a mailbox that it gets to see.
     pub(crate) async fn allow_somewhere(&self, reader: Reader, store: &Store) -> Result<()> {
         if !reader.is_assistant {
             return Ok(());
         }
         let mailboxes = store.mailboxes().await?;
-        let first = mailboxes.iter().max_by_key(|mailbox| mailbox.access()).ok_or(MailError::NotFound)?;
-        first.allow(MailAccess::Organize)
+        mailboxes.iter().max_by_key(|mailbox| mailbox.assistant).ok_or(MailError::NotFound)?.allow()
     }
 
     /// It needs every mailbox in which something has the label.
@@ -441,7 +481,7 @@ impl Mail {
         .bind(label)
         .fetch_all(&store.pool)
         .await?;
-        self.allow(reader, store, &mailboxes, MailAccess::Organize).await
+        self.allow(reader, store, &mailboxes).await
     }
 
     pub async fn subscriptions(&self, reader: Reader) -> Result<Vec<Subscription>> {
@@ -487,9 +527,12 @@ impl Mail {
         store.templates().await?.into_iter().find(|one| one.id == id).ok_or(MailError::NotFound)
     }
 
-    pub async fn remove_template(&self, reader: Reader, id: Uuid) -> Result<()> {
-        self.store(reader.user).await?.remove_template(id).await?;
+    /// Returns the change that restores it.
+    pub async fn remove_template(&self, reader: Reader, id: Uuid) -> Result<Uuid> {
+        let by = who_deletes(reader.person);
+        self.store(reader.user).await?.remove_template(id, by).await?;
         self.tell(reader.user, MAIL);
-        Ok(())
+        self.tell(reader.user, CHANGES);
+        Ok(by.deed)
     }
 }

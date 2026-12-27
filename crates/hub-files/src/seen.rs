@@ -11,8 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     Files, FilesError, Result, Viewer,
-    items::blob_id,
-    previews::{BlobReader, DRAWING, PDF},
+    previews::{DRAWING, PDF},
 };
 
 /// Whoever looks at more pixels makes them fewer first.
@@ -120,9 +119,7 @@ impl Files {
 
     /// None if the video is of a kind that nobody here can open.
     async fn moments_of(&self, viewer: &Viewer, id: Uuid) -> Result<Vec<(Shows, Vec<u8>)>> {
-        let item = self.item(viewer, id).await?;
-        let (Some(blob), Some(len)) = (&item.blob, item.len) else { return Err(FilesError::NotFound) };
-        let video = BlobReader::new(self.clone(), blob_id(blob)?, self.key(item.audience).await?, len as u64);
+        let video = self.reader(viewer, id).await?;
         let seen =
             drawn(move || moments(video, STILLS).inspect_err(|error| tracing::debug!("No moments: {error}")).ok());
         Ok(seen.await.unwrap_or_default())

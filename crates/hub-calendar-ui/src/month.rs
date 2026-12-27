@@ -5,8 +5,9 @@ use gpui_kit::{
     relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
-use hub_files_ui::Fill;
-use hub_ui::{ActiveStyle, Settling, StyledText, high, pt, region, wide};
+use hub_ui::{ActiveStyle, Reachable, Settling, StyledText, high, pt, region, wide};
+use hub_views::calendar::{ahead::done, fit};
+use hub_views::collage::Fill;
 use jiff::civil::Date;
 
 use crate::{
@@ -15,7 +16,7 @@ use crate::{
     marks::{GAP, marks},
     page::{CalendarPage, Tints},
     photos::{LEAST, NUMBER, behind, beside, collage},
-    tasks::{circle, done, faces},
+    tasks::{circle, names},
     tint::Tint,
     words,
 };
@@ -37,8 +38,14 @@ fn week_numbers() -> f32 {
 }
 
 fn names_high() -> f32 {
-    high(26.).into()
+    high(30.).into()
 }
+
+/// The numbers of the days are at the right, below the ends of the names above them.
+const NUMBER_EDGE: f32 = 11.;
+/// How large the circle of today is, and how far it is from the lines around its day.
+const CIRCLE: f32 = 26.;
+const AROUND_CIRCLE: f32 = 4.;
 
 /// A day has to be this wide to show times next to the names.
 fn room_for_times() -> f32 {
@@ -50,7 +57,7 @@ fn room_for_names() -> f32 {
 }
 
 /// And from here on also who does something.
-pub fn room_for_faces() -> f32 {
+pub fn room_for_doers() -> f32 {
     pt(132.).into()
 }
 
@@ -78,7 +85,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
     let names = if page.room.get().0 / 7. > room_for_names() { "%A" } else { "%a" };
     let names = (0..7).map(|day| {
         let day = words::days_after(weeks[0], day);
-        div().flex_1().min_w_0().px(px(10.)).truncate().child(day.strftime(names).to_string())
+        div().flex_1().min_w_0().px(px(NUMBER_EDGE)).text_right().truncate().child(day.strftime(names).to_string())
     });
     div()
         .size_full()
@@ -91,7 +98,8 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
                 .items_center()
                 .h(px(names_high()))
                 .pl(px(week_numbers()))
-                .text_caption(&style)
+                .letters(style.metrics.subtitle)
+                .text_color(style.colors.text_secondary)
                 .children(names.collect::<Vec<_>>()),
         )
         .child(
@@ -182,7 +190,7 @@ fn week(
                 Some(icon) => icon.into_any_element(),
                 None => {
                     let dot = div().flex_none().size(px(7.)).rounded_full();
-                    dot.bg(tints.of(occurrence, cx).solid).into_any_element()
+                    dot.bg(tints.of(occurrence, cx).plain).into_any_element()
                 }
             }
         });
@@ -201,40 +209,22 @@ fn week(
                         .flex()
                         .items_center()
                         .h_full()
-                        .px(px(7.))
+                        .px(px(9.))
                         .rounded(px(4.))
                         .text_caption(&style)
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .hover(|this| this.bg(c.subtle_hover))
+                        .announced(format!("Show {} more", hidden.len()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.open_day(day, cx);
                         }))
                         .gap(px(4.))
-                        .when(dots.is_empty(), |this| this.child(format!("{} more", hidden.len())))
+                        .when(dots.is_empty(), |this| this.child(format!("+{} more", hidden.len())))
                         .children(dots),
                 ),
         );
     }
     row.child(over).into_any_element()
-}
-
-/// Which bars there is room for, and the items that are left out on each day.
-fn fit(bars: Vec<Bar>, lanes: usize) -> (Vec<Bar>, [Vec<usize>; 7]) {
-    let mut full = [false; 7];
-    for bar in bars.iter().filter(|bar| bar.lane >= lanes) {
-        full[bar.from..=bar.to].fill(true);
-    }
-    let mut more: [Vec<usize>; 7] = Default::default();
-    let shown = bars.into_iter().filter(|bar| {
-        // The last lane of a day that is too full says how many more there are.
-        let fits = bar.lane + 1 < lanes || (bar.lane < lanes && !full[bar.from..=bar.to].contains(&true));
-        if !fits {
-            more[bar.from..=bar.to].iter_mut().for_each(|hidden| hidden.push(bar.index));
-        }
-        fits
-    });
-    (shown.collect(), more)
 }
 
 fn day_width(page: &CalendarPage) -> f32 {
@@ -263,14 +253,15 @@ fn day_cell(
     let free = height - below - EDGE;
     let is_full = taken > 0 && free < LEAST;
     let color = match (is_today, outside) {
-        (true, _) => c.on_accent,
+        (true, _) => c.on_today,
         _ if on_photo => gpui_kit::white(),
         (_, true) => c.text_disabled,
+        _ if weekend => c.text_secondary,
         _ => c.text,
     };
     let highlight = c.selected;
     // Beside the number and the moon.
-    let number = pt(if words.len() > 2 { 42. } else { 22. });
+    let number = pt(if words.len() > 2 { 58. } else { CIRCLE });
     let room = day_width(page) - number.as_f32() - 41.;
     let room = if photos.is_some() && is_full { room - 28. } else { room };
     let with_number = is_full && room > NUMBER - 10.;
@@ -289,6 +280,7 @@ fn day_cell(
         .when(weekend || outside, |this| this.bg(c.subtle_hover.opacity(0.4)))
         .hover(|this| this.bg(c.subtle_hover))
         .when(day == page.day && !is_today, |this| this.bg(c.selected))
+        .announced(words::day(day, page.today))
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
             2 => this.new_event(day.at(9, 0, 0, 0), true, window, cx),
             _ => this.go(day, cx),
@@ -308,7 +300,7 @@ fn day_cell(
             let shown = if taken == 0 {
                 behind(page, day, &photos, (width, height), window, cx)
             } else if is_full {
-                beside(page, day, &photos, number.as_f32() + 10., with_number, window, cx)
+                beside(page, day, &photos, with_number, window, cx)
             } else {
                 let size = (width - 2. * EDGE, free);
                 let photos = collage(page, day, &photos, size, Fill::Height, window, cx);
@@ -320,9 +312,9 @@ fn day_cell(
         .child(
             div()
                 .absolute()
-                .top(px(5.))
-                .right(px(8.))
-                .h(pt(22.))
+                .top(px(3.))
+                .right(number + px(AROUND_CIRCLE + 6.))
+                .h(pt(CIRCLE))
                 .flex()
                 .items_center()
                 .gap(px(GAP))
@@ -337,18 +329,24 @@ fn day_cell(
         .child(
             div()
                 .id("number")
+                .absolute()
+                .top(px(3.))
+                .right(px(AROUND_CIRCLE))
                 .flex()
                 .items_center()
-                .justify_center()
-                .h(pt(22.))
+                .h(pt(CIRCLE))
                 .w(number)
-                .mt(px(5.))
-                .ml(px(5.))
                 .rounded_full()
-                .letters(style.metrics.caption)
+                .letters(style.metrics.subtitle)
                 .text_color(color)
-                .when(is_today, |this| this.bg(c.accent).font_weight(gpui_kit::FontWeight::SEMIBOLD))
-                .when(!is_today, |this| this.hover(|this| this.bg(c.subtle_hover)))
+                .map(|this| match is_today {
+                    true => this.justify_center().bg(c.today).font_weight(gpui_kit::FontWeight::MEDIUM),
+                    // The last digits are below each other.
+                    false => {
+                        this.justify_end().pr(px(NUMBER_EDGE - AROUND_CIRCLE)).hover(|this| this.bg(c.subtle_hover))
+                    }
+                })
+                .announced(format!("Open {}", words::day(day, page.today)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.open_day(day, cx);
@@ -357,7 +355,7 @@ fn day_cell(
         )
 }
 
-/// One event in the month: filled if it takes whole days, otherwise its time with a dot in front.
+/// One event in the month: filled if it takes whole days, otherwise its name behind a short line in its color, as on a Mac.
 fn chip(
     page: &CalendarPage,
     occurrence: &Occurrence,
@@ -371,7 +369,8 @@ fn chip(
     let over = page.zone.to_datetime(occurrence.ends_at) <= page.now;
     let tint = tints.of(occurrence, cx);
     let tint = if over { tint.faded(&style) } else { tint };
-    let radius = px(4.);
+    // Whole days are round at both ends, as on a Mac.
+    let radius = if is_bar { px(lane()) } else { px(4.) };
     let (first, _) = layout::days(occurrence, &page.zone);
     let (drawn_from, width) = (words::days_after(week, bar.from as i32), day_width(page));
     let grab = move |at: Point<Pixels>| grab_in_days(first, drawn_from, at.x, width);
@@ -400,33 +399,31 @@ fn chip(
                     .when(done, |this| this.line_through())
                     .child(occurrence.title.clone()),
             )
-            .when(page.room.get().0 / 7. > room_for_faces(), |this| this.children(faces(page, occurrence, 16.)))
+            .when(page.room.get().0 / 7. > room_for_doers(), |this| this.children(names(page, occurrence, cx)))
             .into_any_element();
     }
     let icon = page.icon(occurrence, 14.).map(|icon| icon.when(over, |this| this.opacity(0.6)));
     if is_bar {
         return element
             .children(icon)
-            .bg(tint.solid)
-            .text_color(tint.on_solid)
+            .bg(tint.whole)
+            .text_color(tint.text)
             .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .hover(|this| this.bg(tint.solid_hover))
-            .shadow_xs()
+            .hover(|this| this.bg(tint.whole_hover))
             .child(crate::tint::name(&occurrence.title))
             .into_any_element();
     }
+    let c = &style.colors;
     let time = region().time(page.zone.to_datetime(occurrence.starts_at).time());
     element
-        .relative()
-        .pl(px(9.))
-        .bg(tint.soft)
-        .hover(|this| this.bg(tint.soft_hover))
-        .text_color(tint.text)
-        .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(tint.solid))
+        .pl(px(3.))
+        .hover(|this| this.bg(c.subtle_hover))
+        .text_color(if over { c.text_secondary } else { c.text })
+        .child(div().flex_none().w(px(4.)).h(px(13.)).rounded(px(2.)).bg(tint.plain))
         .children(icon)
-        .child(crate::tint::name(&occurrence.title).font_weight(gpui_kit::FontWeight::MEDIUM))
+        .child(crate::tint::name(&occurrence.title))
         .when(page.room.get().0 / 7. > room_for_times(), |this| {
-            this.child(div().flex_none().text_fine(&style).opacity(0.85).child(time))
+            this.child(div().flex_none().text_fine(&style).text_color(c.text_secondary).child(time))
         })
         .into_any_element()
 }
@@ -446,7 +443,7 @@ pub fn event(
     let icon = occurrence.icon.clone().or_else(|| page.calendar(occurrence.calendar)?.details.icon.clone());
     div()
         .id(id)
-        .aria_label(title.clone())
+        .announced(title.clone())
         .when(occurrence.status == EventStatus::Cancelled, |this| this.line_through())
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
@@ -472,18 +469,4 @@ pub fn event(
                 },
             )
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn full_days_say_how_many_more() {
-        let bar = |lane, from, to| Bar { index: 0, lane, from, to, continues_before: false, continues_after: false };
-        let (shown, more) = fit(vec![bar(0, 0, 6), bar(1, 0, 1), bar(2, 0, 0), bar(1, 3, 3)], 2);
-        // The one over two days had the last lane, which the first day needs for its count.
-        assert_eq!(shown, [bar(0, 0, 6), bar(1, 3, 3)]);
-        assert_eq!(more.map(|hidden| hidden.len()), [2, 1, 0, 0, 0, 0, 0]);
-    }
 }

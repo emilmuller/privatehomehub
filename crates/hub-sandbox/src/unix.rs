@@ -16,7 +16,7 @@ pub fn prepared(mut command: Command, program: &Program) -> Command {
         .env("LANG", if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" })
         .envs(program.envs.iter().map(|(name, value)| (name, value)))
         .current_dir(&program.folder)
-        .stdin(Stdio::null())
+        .stdin(if program.has_stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
@@ -26,8 +26,9 @@ pub fn prepared(mut command: Command, program: &Program) -> Command {
 
 pub fn started(mut command: Command) -> io::Result<Running> {
     let mut child = command.spawn()?;
-    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     Ok(Running {
+        stdin: stdin.map(|stdin| Box::new(stdin) as _),
         stdout: stdout.map(|out| Box::new(out) as _),
         stderr: stderr.map(|out| Box::new(out) as _),
         child: Child(child),

@@ -4,16 +4,25 @@
 //! It is filled the way people would do it, through `hub-client`. A feature that wants something to show adds a module
 //! next to [`family`] and calls it in [`fill`].
 
+mod access;
 mod apps;
+mod attachments;
 mod calendar;
 mod chats;
+mod clinic;
 mod coding;
+mod companies;
+mod computers;
+mod connectors;
 mod contacts;
 mod day;
 mod designs;
-mod facts;
+mod details;
 mod family;
+mod features;
 mod files;
+mod filing;
+mod fork;
 mod friends;
 mod groups;
 mod guests;
@@ -68,6 +77,9 @@ struct Arguments {
     /// Start a second home as well, with friends who are connected with this one: kari and nils, with the same password.
     #[arg(long)]
     friends: bool,
+    /// Let these friends run their own version of the hub, with features that the first home does not have.
+    #[arg(long, requires = "friends")]
+    fork: bool,
     /// Write down what everybody sees in the home that is running, or say what is different from what was written down.
     #[arg(long, value_name = "FILE")]
     look: Option<PathBuf>,
@@ -80,6 +92,13 @@ struct Arguments {
     /// The second half: restore the home from such a folder on this computer.
     #[arg(long, value_name = "FOLDER", conflicts_with = "practice_backup")]
     practice_restore_from: Option<PathBuf>,
+    /// Let devices, browsers and other homes in from the internet, through the relay that is chosen in the app. Everybody
+    /// knows the passwords here, so this is only for a moment.
+    #[arg(long)]
+    online: bool,
+    /// Lets people sign in with their password in a browser although everybody knows it. For trying that on this computer.
+    #[arg(long, requires = "site")]
+    browsers_here: bool,
     #[command(flatten)]
     ai: real_ai::RealAi,
 }
@@ -99,7 +118,8 @@ async fn start() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let arguments = Arguments::parse();
-    let Arguments { mut config, look, practice_restore, practice_backup, practice_restore_from, ai, .. } = arguments;
+    let Arguments { mut config, look, fork, practice_restore, practice_backup, practice_restore_from, ai, .. } =
+        arguments;
     let loses_home = practice_restore || practice_backup.is_some();
     let fresh = arguments.fresh || loses_home;
     // What changes by itself in the meantime would look like something that did not come back.
@@ -123,21 +143,25 @@ async fn start() -> anyhow::Result<()> {
     if config.apps_listen.port() == APPS_PORT {
         config.apps_listen.set_port(APPS_PORT + 1);
     }
-    // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it.
-    config.homes_only_here = true;
+    // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it. Whoever
+    // starts a relay for this home wants to be somewhere else with it, such as in a browser.
+    config.homes_only_here = config.relays.is_empty() && !arguments.online;
     let data = config.data()?;
     prepare(&data, fresh)?;
     empty(&data.join("phones"), &["emma", "rose"])?;
 
-    pretend_ai::start(config.listen).await?;
+    config.pretend_web = Some(pretend_ai::start(config.listen).await?);
+    connectors::start().await;
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
     }
+    config.logo_service = Some(companies::start().await?);
     let post = mail::open(practice_restore_from.as_deref().unwrap_or(&data)).await?;
     config.mail_service = Some(post.address().to_owned());
     if let Some(folder) = practice_restore_from {
         return is_same(practice::restore(&config, false, &folder).await?);
     }
+    config.any_password_in_browsers = arguments.browsers_here;
     let hub = Hub::start(&config).await?;
     if let Some(link) = &hub.setup_link {
         tracing::info!("A family moves in");
@@ -148,7 +172,7 @@ async fn start() -> anyhow::Result<()> {
         // Such as when somebody has chosen another password meanwhile.
         tracing::warn!("What is new cannot be tried in this home: {error:#}");
     }
-    let friends = if friends { Some(friends::start(&config, hub.address, &data).await?) } else { None };
+    let friends = if friends { Some(friends::start(&config, hub.address, &data, fork).await?) } else { None };
     if let Some(folder) = practice_backup {
         return practice::lose(hub, &data, friends.is_some(), &folder).await;
     }
@@ -165,8 +189,15 @@ async fn start() -> anyhow::Result<()> {
         return is_same(differences);
     }
     chats::stay(hub.address, &data).await;
+    computers::stay(hub.address, &data).await;
     if hub.setup_link.is_some() || ai.is_wanted() {
         ai.take_over(hub.address).await?;
+    }
+    if arguments.browsers_here {
+        tracing::info!(
+            "In a browser, until the home has a web address: http://localhost:{}",
+            config.apps_listen.port()
+        );
     }
     pretend_ai::be_watched();
     tracing::info!(
@@ -215,12 +246,14 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     family.bob.set_location(&home).await?;
     family.bob.allow_weather(true).await?;
     apps::connect(family).await?;
+    connectors::connect(&family.bob).await?;
     house::build(&family.bob).await?;
     // Some of them come to events.
     contacts::save(family).await?;
     calendar::fill(family).await?;
     places::save(&family.alice).await?;
-    let parents = facts::save(family).await?;
+    let parents = details::save(family).await?;
+    features::save(family).await?;
     to_do::for_a_surprise(&family.bob, parents).await?;
     let samples = data.join("samples");
     match photos::add(family, &samples).await {
@@ -234,12 +267,15 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     posts::write_all(family).await?;
     files::add(family, &data.join("papers")).await?;
     files::tell_story(&family.bob, data).await?;
+    attachments::add(family).await?;
     letters::hand_in(family, &data.join("letters")).await?;
     keepsakes::keep(family, &data.join("papers")).await?;
     mail::fill(family, post, &samples).await?;
     if let Err(error) = wiki::fill(family).await {
         tracing::warn!("The wiki is not complete: {error:#}");
     }
+    mail::arrivals::fill(family, post, &samples).await?;
+    filing::fill(&family.bob, &data.join("papers")).await?;
     pretend_ai::move_in(&family.bob).await
 }
 
@@ -253,9 +289,11 @@ fn prepare(data: &Path, fresh: bool) -> anyhow::Result<()> {
     if fresh {
         empty(data, &[MARK, "secrets", "postgres", "models", "samples"])?;
         empty(&data.join("postgres"), &["programs"])?;
-        let backups = data.join("secrets/backups.json");
-        if backups.exists() {
-            remove(&backups)?;
+        for file in ["secrets/backups.json", "secrets/ai-consents.json"] {
+            let file = data.join(file);
+            if file.exists() {
+                remove(&file)?;
+            }
         }
         forget_people(&data.join("secrets"))?;
     }
@@ -279,7 +317,7 @@ fn forget_people(secrets: &Path) -> anyhow::Result<()> {
     if safe.exists() {
         // The keys of the AI and of other services are in there too, and those stay.
         let mut content: BTreeMap<String, String> = serde_json::from_slice(&fs::read(&safe)?)?;
-        content.retain(|name, _| !name.starts_with("account/"));
+        content.retain(|name, _| !name.starts_with("account/") && !name.starts_with("connector"));
         fs::write(&safe, serde_json::to_vec(&content)?)?;
     }
     Ok(())

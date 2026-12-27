@@ -8,10 +8,10 @@ use std::{
     fs::File,
     io::{self, BufReader, Read, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
 };
 
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
+use parking_lot::Mutex;
 use regex::Regex;
 use zip::ZipArchive;
 
@@ -227,7 +227,7 @@ impl Bundle {
         match &entry.place {
             Place::Disk(path) => use_it(&mut File::open(path)?),
             Place::Zip { archive, index } => {
-                let mut archive = self.archives[*archive].lock().unwrap_or_else(PoisonError::into_inner);
+                let mut archive = self.archives[*archive].lock();
                 let mut file = archive.by_index(*index).map_err(io::Error::other)?;
                 // Hardly more than it says, whatever is packed in there. Reading to the end checks that it is intact.
                 use_it(&mut (&mut file).take(entry.size + 1))
@@ -245,6 +245,12 @@ impl Bundle {
             file.take(largest + 1).read_to_end(&mut content)?;
             Ok(content)
         })
+    }
+
+    /// A text that a hub wrote. All that a home has in its tables is in one.
+    pub fn whole_text(&self, id: Id) -> io::Result<String> {
+        const LARGEST: u64 = 1 << 30;
+        String::from_utf8(self.read(id, LARGEST)?).map_err(io::Error::other)
     }
 
     /// Text, also if Windows wrote it as UTF-16.

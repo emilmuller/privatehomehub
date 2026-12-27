@@ -48,6 +48,7 @@ pub(crate) struct FrameState {
     /// Set where overdraw culling is not wanted (`fast::occlusion::wanted`).
     pub(crate) skip_occlusion: bool,
     glass: hub_glass::Painter,
+    spark: hub_glass::spark::Painter,
 }
 
 impl FrameState {
@@ -306,6 +307,14 @@ pub(crate) fn draw_scene_masked(
             frame.state.forget();
             continue;
         }
+        if let PrimitiveBatch::PolychromeSprites { texture_id, range } = &batch
+            && crate::fast::spark::is_spark(*texture_id)
+        {
+            let sparks = crate::fast::spark::sparks(&scene.polychrome_sprites[range.clone()]);
+            frame.spark.paint(device_context, viewport_size(device_context), sparks)?;
+            frame.state.forget();
+            continue;
+        }
         if let PrimitiveBatch::PolychromeSprites {
             texture_id,
             ref range,
@@ -535,6 +544,14 @@ fn depth_viewport(target: &Target<'_>) -> Result<Option<D3D11_VIEWPORT>> {
     };
     anyhow::ensure!(count == 1, "no viewport bound");
     Ok(Some(viewport[0]))
+}
+
+/// How large what is drawn onto is, a window or a tile of a layer.
+fn viewport_size(context: &ID3D11DeviceContext) -> (f32, f32) {
+    let mut count = 1;
+    let mut viewport = [D3D11_VIEWPORT::default()];
+    unsafe { context.RSGetViewports(&mut count, Some(viewport.as_mut_ptr())) };
+    (viewport[0].Width, viewport[0].Height)
 }
 
 /// Upstream's `DirectXRenderer::set_viewport_depth_range`.

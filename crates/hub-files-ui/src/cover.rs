@@ -3,10 +3,10 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Corners, DevicePixels, Entity, Hsla, ObjectFit, Pixels, RenderImage, Size,
-    Window, black, canvas, div, linear_color_stop, linear_gradient, point, px, size, transparent_black,
+    Window, black, div, linear_color_stop, linear_gradient, point, px, size, transparent_black,
 };
 use hub_client::protocol::{Face, PreviewSize, WallPhoto};
-use hub_ui::motion::mix;
+use hub_viewer_ui::{filling, framed};
 
 use crate::pictures::{PictureEvent, Pictures, take};
 
@@ -14,20 +14,18 @@ use crate::pictures::{PictureEvent, Pictures, take};
 const FADE: f32 = 0.22;
 
 /// A photo that fills whatever it is put in: first its blur, then the small preview, and with `large` the large one.
-/// `zoom` enlarges it inside its frame.
 pub fn photo(
     photo: &WallPhoto,
     large: bool,
     corners: impl Into<Corners<Pixels>>,
-    zoom: f32,
     pictures: &Entity<Pictures>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let (focus, corners) = (photo.focus, corners.into());
     layers(photo, large, pictures, window, cx, |image| match focus {
-        Some(focus) => framed(image, corners, move |frame, size| grown(around(focus, frame, size), zoom)),
-        None => filling(image, corners, zoom),
+        Some(focus) => framed(image, corners, move |frame, size| around(focus, frame, size)),
+        None => filling(image, corners, 1.),
     })
 }
 
@@ -113,30 +111,6 @@ fn layers(
         .into_any_element()
 }
 
-/// Covers its frame with an image, cutting off what sticks out.
-pub fn filling(image: Arc<RenderImage>, corners: impl Into<Corners<Pixels>>, zoom: f32) -> gpui_kit::Div {
-    framed(image, corners, move |frame, size| grown(ObjectFit::Cover.get_bounds(frame, size), zoom))
-}
-
-/// `place` says where all of the image goes. Only what is inside of the frame is drawn.
-pub fn framed(
-    image: Arc<RenderImage>,
-    corners: impl Into<Corners<Pixels>>,
-    place: impl Fn(Bounds<Pixels>, Size<DevicePixels>) -> Bounds<Pixels> + 'static,
-) -> gpui_kit::Div {
-    let corners = corners.into();
-    div().absolute().inset_0().child(
-        canvas(
-            |_, _, _| {},
-            move |frame, _, window, _| {
-                let all = place(frame, image.size(0));
-                let _ = window.paint_image(frame, all, corners, image, 0, false);
-            },
-        )
-        .size_full(),
-    )
-}
-
 /// Where an image goes so that it covers the frame and a point of it is as close to the middle as can be.
 fn around((x, y): (f32, f32), frame: Bounds<Pixels>, image: Size<DevicePixels>) -> Bounds<Pixels> {
     let all = ObjectFit::Cover.get_bounds(frame, image).size;
@@ -160,15 +134,6 @@ fn close_to(face: Face, frame: Bounds<Pixels>, image: Size<DevicePixels>) -> Bou
     Bounds::new(frame.origin + point(left, top), all)
 }
 
-fn grown(bounds: Bounds<Pixels>, by: f32) -> Bounds<Pixels> {
-    let grown = size(bounds.size.width * by, bounds.size.height * by);
-    let origin = point(
-        bounds.origin.x - (grown.width - bounds.size.width) / 2.,
-        bounds.origin.y - (grown.height - bounds.size.height) / 2.,
-    );
-    Bounds::new(origin, grown)
-}
-
 /// Darkens the lower part of a picture, so that white text on it can be read.
 pub fn shade(radius: Pixels, strength: f32) -> impl IntoElement {
     div().absolute().left_0().right_0().bottom_0().h_2_3().rounded_b(radius).bg(linear_gradient(
@@ -188,13 +153,4 @@ pub fn with_missing<V: 'static>(cx: &mut Context<V>) -> Entity<Pictures> {
     })
     .detach();
     pictures
-}
-
-/// Between two places on the window.
-pub fn between(from: Bounds<Pixels>, to: Bounds<Pixels>, share: f32) -> Bounds<Pixels> {
-    let mix = |from: Pixels, to: Pixels| px(mix(from.as_f32(), to.as_f32(), share));
-    Bounds::new(
-        point(mix(from.origin.x, to.origin.x), mix(from.origin.y, to.origin.y)),
-        size(mix(from.size.width, to.size.width), mix(from.size.height, to.size.height)),
-    )
 }

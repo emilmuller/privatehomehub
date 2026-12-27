@@ -10,7 +10,19 @@ use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::Audience;
+use crate::{
+    Audience, Bytes,
+    posts::POSTS,
+    wiki_data::{fence, live_values},
+};
+
+/// What the private lines of a page go by in the search and among attachments, because fewer people see them than the rest
+/// of the page. A page without any others only goes by this.
+pub fn private_lines(page: Uuid) -> Uuid {
+    let hash = blake3::derive_key("Private Home Hub: the private lines of a page of the wiki", page.as_bytes());
+    let bytes = hash.first_chunk().copied().unwrap_or_default();
+    uuid::Builder::from_custom_bytes(bytes).into_uuid()
+}
 
 /// A page in a list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,18 +62,28 @@ pub enum AppliesTo {
     Topic(Topic),
 }
 
-/// Something that people can give instructions for, such as all mail or one project. It is written as one word, too.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Something that there is a way to go about, such as all mail, one project, one website or one table of a database. It is
+/// written as one word, too.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
 pub struct Topic {
     /// Such as `mail`.
     pub part: String,
-    /// Which one, if only one is meant. All of them otherwise.
-    pub thing: Option<Uuid>,
+    /// Which one, if only one is meant: its id, or the name that it goes by. All of them otherwise.
+    pub thing: Option<String>,
 }
 
 const MAIL: &str = "mail";
+const FILES: &str = "files";
 const PROJECT: &str = "project";
+const TABLE: &str = "table";
+const SITE: &str = "site";
+/// Those that go by an id.
+const WITH_ID: [&str; 2] = [MAIL, PROJECT];
+/// Those that the AI uses for its work.
+const USED: [&str; 2] = [TABLE, SITE];
+/// The longest name of something, in bytes.
+const LONGEST_NAME: usize = 200;
 const EVERYTHING: &str = "everything";
 const WHEN_IT_FITS: &str = "when_it_fits";
 
@@ -72,32 +94,89 @@ impl Topic {
 
     /// `id` is the one of the mailbox.
     pub fn mail_account(id: Uuid) -> Self {
-        Self { part: MAIL.into(), thing: Some(id) }
+        Self { part: MAIL.into(), thing: Some(id.to_string()) }
+    }
+
+    /// Everything that people at home write for everyone there.
+    pub fn posts() -> Self {
+        Self { part: POSTS.into(), thing: None }
+    }
+
+    /// All that people upload without saying where it belongs.
+    pub fn files() -> Self {
+        Self::all(FILES)
     }
 
     pub fn project(id: Uuid) -> Self {
-        Self { part: PROJECT.into(), thing: Some(id) }
+        Self { part: PROJECT.into(), thing: Some(id.to_string()) }
     }
 
-    /// Whether the AI works in there, and has its instructions in front of it anyway.
-    pub fn is_a_place(&self) -> bool {
-        self.part == PROJECT
+    /// All of one part of what the hub does.
+    pub fn all(part: &str) -> Self {
+        Self { part: part.into(), thing: None }
+    }
+
+    /// A table of the database that belongs to the same people as the wiki.
+    pub fn table(name: &str) -> Self {
+        Self { part: TABLE.into(), thing: Some(name.into()) }
+    }
+
+    /// A website, by the part of its address that somebody owns, such as `helsenorge.no`.
+    pub fn site(name: &str) -> Self {
+        Self { part: SITE.into(), thing: Some(name.into()) }
+    }
+
+    /// What a page about it is called, if its own name says that.
+    pub fn name(&self) -> Option<String> {
+        match (self.part.as_str(), &self.thing) {
+            (TABLE, None) => Some("All tables".into()),
+            (SITE, None) => Some("All websites".into()),
+            (TABLE, Some(name)) => {
+                let words = name.replace('_', " ");
+                let mut letters = words.chars();
+                letters.next().map(|first| first.to_uppercase().chain(letters).collect())
+            }
+            (SITE, Some(name)) => Some(name.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn as_table(&self) -> Option<&str> {
+        self.thing.as_deref().filter(|_| self.part == TABLE)
+    }
+
+    /// Whether it is something that the AI uses. Then it notes there how that works, to know it the next time. What should
+    /// happen to somebody's mail is for people alone to say.
+    pub fn is_used(&self) -> bool {
+        USED.contains(&self.part.as_str())
+    }
+
+    /// Whether the AI gets the page by itself, because it works in there or uses it, and does not have to look for it.
+    pub fn comes_by_itself(&self) -> bool {
+        self.part == PROJECT || self.is_used()
     }
 
     /// This one after everything that it is a part of, so what is said about all mail comes before what is said about one
     /// account.
     pub fn with_all_above(&self) -> Vec<Self> {
-        let whole = self.thing.map(|_| Self { part: self.part.clone(), thing: None });
+        let whole = self.thing.as_ref().map(|_| Self { part: self.part.clone(), thing: None });
         whole.into_iter().chain([self.clone()]).collect()
     }
 }
 
 impl Display for Topic {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        match self.thing {
+        match &self.thing {
             Some(thing) => write!(f, "{}/{thing}", self.part),
             None => f.write_str(&self.part),
         }
+    }
+}
+
+impl AppliesTo {
+    /// Whether only people decide what is on the page. Otherwise, the AI also notes there what it found out itself.
+    pub fn is_only_by_people(&self) -> bool {
+        matches!(self, Self::Topic(topic) if !topic.is_used())
     }
 }
 
@@ -154,9 +233,11 @@ impl FromStr for AppliesTo {
     fn from_str(word: &str) -> Result<Self, String> {
         let wrong = || format!("Nothing is called “{word}” that instructions can be for");
         let (part, thing) = match word.split_once('/') {
-            Some((part, thing)) => (part, Some(thing.parse().map_err(|_| wrong())?)),
+            Some((part, thing)) => (part, Some(thing)),
             None => (word, None),
         };
+        let is_name =
+            |name: &str| !name.trim().is_empty() && name.len() <= LONGEST_NAME && !name.contains(char::is_control);
         match (part, thing) {
             (EVERYTHING, None) => Ok(Self::Everything),
             (WHEN_IT_FITS, None) => Ok(Self::WhenItFits),
@@ -164,7 +245,9 @@ impl FromStr for AppliesTo {
             _ if part.is_empty() || !part.bytes().all(|letter| letter.is_ascii_lowercase() || letter == b'_') => {
                 Err(wrong())
             }
-            _ => Ok(Self::Topic(Topic { part: part.into(), thing })),
+            (_, Some(thing)) if WITH_ID.contains(&part) && thing.parse::<Uuid>().is_err() => Err(wrong()),
+            (_, Some(thing)) if !is_name(thing) => Err(wrong()),
+            _ => Ok(Self::Topic(Topic { part: part.into(), thing: thing.map(str::to_owned) })),
         }
     }
 }
@@ -175,6 +258,9 @@ pub struct WikiTopic {
     pub applies_to: AppliesTo,
     /// Such as `Mail to emil@example.org`. A new page about it is called that.
     pub name: String,
+    /// Whose wiki says what to do about it, such as that of the group whose project it is. The AI passes over a page about
+    /// it that is in another one.
+    pub audience: Audience,
 }
 
 /// One thing that a person wants the AI to do from now on.
@@ -187,10 +273,18 @@ pub struct NewInstruction {
 }
 
 /// The line that says so.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Instruction {
     pub page: Uuid,
     pub line: u32,
+}
+
+/// The same, with whose wiki it is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct InstructionIn {
+    pub of: Audience,
+    #[serde(flatten)]
+    pub at: Instruction,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,21 +300,119 @@ pub struct WikiPage {
     /// Where `[[name]]` leads, as far as there is such a page.
     pub links: Vec<WikiLink>,
     pub linked_from: Vec<WikiCard>,
+    /// What the values between the words are now, see [`live_values`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<WikiValue>,
+    /// What belongs to the page, such as the scripts of a skill, in the order of their paths.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<WikiFile>,
+    /// Where the page was brought in from, if it was written elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<WikiOrigin>,
+}
+
+/// A file that belongs to a page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiFile {
+    /// Such as `scripts/plan.py`. The text of the page names it like that.
+    pub path: String,
+    /// In bytes.
+    pub size: u64,
+}
+
+/// Where a page was brought in from, such as a skill that somebody else shares.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiOrigin {
+    /// A web address, or the name of a file or folder.
+    pub from: String,
+    /// What its author calls the version, such as `1.4`. For people to read.
+    pub version: String,
+    /// The SHA-256 of everything that was there. It tells whether there is something newer, also when the author keeps the
+    /// name of the version and when somebody has changed the page here since.
+    pub digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+}
+
+/// Something from the databases that a page shows between its words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiValue {
+    /// What the page asks for, as it is written there.
+    pub asks: String,
+    /// As somebody reads it, or what is wrong with it.
+    #[serde(flatten)]
+    pub is: WikiValueNow,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WikiValueNow {
+    Text(String),
+    Problem(String),
 }
 
 impl WikiPage {
-    /// A line of this page as somebody reads it: words, and links to other pages.
+    /// A change of it that changes nothing yet.
+    pub fn unchanged(&self) -> SaveWikiPage {
+        SaveWikiPage {
+            of: self.card.of,
+            id: Some(self.card.id),
+            folder: self.card.folder.clone(),
+            name: self.card.name.clone(),
+            about: self.card.about.clone(),
+            always: self.card.always,
+            applies_to: self.card.applies_to.clone(),
+            private: false,
+            text: self.text.clone(),
+            version: self.version,
+            shown: self.lines.iter().map(|line| line.number).collect(),
+            sources: self.sources.iter().map(|source| source.id).collect(),
+        }
+    }
+
+    /// A line of this page as somebody reads it: words, links to other pages, and what comes from the databases.
     pub fn parts<'a>(&'a self, line: &'a WikiLine) -> Vec<LinePart<'a>> {
+        if fence(&line.text).is_some() {
+            return vec![LinePart::Text(&line.text)];
+        }
         let mut parts = Vec::new();
         let mut done = 0;
+        for (at, asks) in live_values(&line.text) {
+            self.add_named(line, done..at.start, &mut parts);
+            parts
+                .push(LinePart::Value { asks, is: self.values.iter().find(|value| value.asks == asks).map(|v| &v.is) });
+            done = at.end;
+        }
+        self.add_named(line, done..line.text.len(), &mut parts);
+        parts
+    }
+
+    /// A text of this page with what comes from the databases in place of what asks for it.
+    pub fn in_words(&self, text: &str) -> String {
+        let mut words = String::with_capacity(text.len());
+        let mut done = 0;
+        for (at, asks) in live_values(text) {
+            words += &text[done..at.start];
+            words += match self.values.iter().find(|value| value.asks == asks).map(|value| &value.is) {
+                Some(WikiValueNow::Text(now)) => now,
+                Some(WikiValueNow::Problem(_)) | None => "(cannot be shown)",
+            };
+            done = at.end;
+        }
+        words + &text[done..]
+    }
+
+    /// The names of other pages in this part of the line are links.
+    fn add_named<'a>(&'a self, line: &'a WikiLine, within: Range<usize>, parts: &mut Vec<LinePart<'a>>) {
+        let mut done = within.start;
         for mention in &line.mentions {
-            let Some(words) = line.text.get(mention.at.clone()).filter(|_| mention.at.start >= done) else { continue };
-            self.add_parts(&line.text[done..mention.at.start], &mut parts);
+            let is_inside = mention.at.start >= done && mention.at.end <= within.end;
+            let Some(words) = line.text.get(mention.at.clone()).filter(|_| is_inside) else { continue };
+            self.add_parts(&line.text[done..mention.at.start], parts);
             parts.push(LinePart::Link { name: words, words, to: Some((mention.of, mention.page)) });
             done = mention.at.end;
         }
-        self.add_parts(&line.text[done..], &mut parts);
-        parts
+        self.add_parts(&line.text[done..within.end], parts);
     }
 
     /// `[[name]]` and `[[name|other words]]` are links.
@@ -256,6 +448,12 @@ pub enum LinePart<'a> {
         words: &'a str,
         /// Nothing if there is no such page yet.
         to: Option<(Audience, Uuid)>,
+    },
+    /// Something from the databases.
+    Value {
+        asks: &'a str,
+        /// Nothing if nobody has looked it up.
+        is: Option<&'a WikiValueNow>,
     },
 }
 
@@ -306,11 +504,12 @@ impl WikiLine {
     }
 }
 
-/// A line with footnotes behind it. The last bar of a table stays the last.
+/// A line with footnotes behind it. The last bar of a table stays the last, and they stand below a block of code.
 pub fn with_notes(text: &str, notes: impl IntoIterator<Item = impl Display>) -> String {
     let marks: String = notes.into_iter().map(|note| format!("[^{note}]")).collect();
     match text.strip_suffix('|').filter(|_| text.trim_start().starts_with('|')) {
         _ if marks.is_empty() => text.to_owned(),
+        _ if fence(text).is_some() => format!("{text}\n{marks}"),
         Some(row) => format!("{} {marks} |", row.trim_end()),
         None => format!("{text} {marks}"),
     }
@@ -339,12 +538,48 @@ pub struct WikiSource {
     pub text: String,
     pub by: Option<String>,
     pub at: Option<Timestamp>,
-    /// The chat between people it comes from, or the conversation with the AI, and the message.
+    /// Where somebody said it, and the message or comment there.
     pub talk: Option<Uuid>,
     pub message: Option<Uuid>,
-    pub is_chat: bool,
+    pub said_in: SaidIn,
     /// Somebody who does not live here says so.
     pub outside: bool,
+    /// For a `hand`, the version of the page with which somebody wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
+}
+
+/// Where people say something that the hub keeps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaidIn {
+    /// A conversation with the AI.
+    #[default]
+    Assistant,
+    /// A chat between people.
+    Chat,
+    /// A post or a note, or a comment about it.
+    Post,
+}
+
+impl SaidIn {
+    const ALL: [Self; 3] = [Self::Assistant, Self::Chat, Self::Post];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Assistant => "assistant",
+            Self::Chat => "chat",
+            Self::Post => "post",
+        }
+    }
+}
+
+impl TryFrom<String> for SaidIn {
+    type Error = &'static str;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        Self::ALL.into_iter().find(|place| place.as_str() == word).ok_or("nobody says anything there")
+    }
 }
 
 /// Something that a person wants to name as a source on a page.
@@ -381,6 +616,22 @@ pub struct SaveWikiPage {
     pub shown: Vec<u32>,
     #[serde(default)]
     pub sources: Vec<Uuid>,
+}
+
+/// A page from another hub, with what belongs to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BringWikiPage {
+    pub page: SaveWikiPage,
+    pub files: Vec<WikiFileCopy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<WikiOrigin>,
+}
+
+/// A [`WikiFile`] with what is in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiFileCopy {
+    pub path: String,
+    pub content: Bytes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -439,10 +690,10 @@ pub struct WikiMemo {
     /// The account of whoever said it. Only they can change who sees it.
     pub said_by: Option<Uuid>,
     pub at: Timestamp,
-    /// The chat between people it comes from, or the conversation with the AI, and the message.
+    /// Where somebody said it, and the message or comment there.
     pub talk: Option<Uuid>,
     pub message: Option<Uuid>,
-    pub is_chat: bool,
+    pub said_in: SaidIn,
     /// Pages that rest on it.
     pub pages: Vec<String>,
     /// It comes from a private conversation.
@@ -475,7 +726,17 @@ pub struct WikiQuestion {
     pub id: Uuid,
     pub question: String,
     pub page: Option<String>,
+    /// What the assistant would do from then on if they say yes. Then there is nothing to write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<WikiSuggestion>,
     pub at: Timestamp,
+}
+
+/// An instruction that somebody could give, in the words in which it would stand on the page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiSuggestion {
+    pub applies_to: AppliesTo,
+    pub text: String,
 }
 
 #[cfg(test)]
@@ -490,11 +751,13 @@ mod tests {
             (AppliesTo::WhenItFits, "when_it_fits".to_owned()),
             (Topic::mail().into(), "mail".to_owned()),
             (Topic::mail_account(id).into(), format!("mail/{id}")),
+            (Topic::site("helsenorge.no").into(), "site/helsenorge.no".to_owned()),
+            (Topic::table("Old list/2").into(), "table/Old list/2".to_owned()),
         ] {
             assert_eq!(serde_json::to_value(&applies_to).unwrap(), word);
             assert_eq!(word.parse(), Ok(applies_to));
         }
-        for wrong in ["", "Mail", "mail/", "mail/7", "mail account", "everything/7"] {
+        for wrong in ["", "Mail", "mail/", "mail/7", "site/", "table/ ", "site/a\nb", "mail account", "everything/7"] {
             assert!(wrong.parse::<AppliesTo>().is_err(), "{wrong}");
         }
         let topic: Topic = serde_json::from_str("\"mail\"").unwrap();

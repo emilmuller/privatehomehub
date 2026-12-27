@@ -8,13 +8,17 @@ publish.workspace = true
 
 [dependencies]
 bytes.workspace = true
+hub-primitives.workspace = true
 hub-protocol.workspace = true
 iroh.workspace = true
 noq-proto.workspace = true
-rustls.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing.workspace = true
+
+[dev-dependencies]
+iroh-relay = { workspace = true, features = ["server"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

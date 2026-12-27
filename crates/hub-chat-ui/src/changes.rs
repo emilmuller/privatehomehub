@@ -1,6 +1,6 @@
 //! What the AI did to files on one of the person's computers: which lines are new and which are gone, and the way back.
 
-use std::{collections::HashSet, time::Instant};
+use std::collections::HashSet;
 
 use gpui_kit::component::diff::{Diff, DiffFile, DiffHunkSeparator, DiffState};
 use gpui_kit::prelude::*;
@@ -10,19 +10,15 @@ use gpui_kit::{
 };
 use hub_client::protocol::ai::{
     Computer,
-    computer::{ChangeKind, FileChange},
+    computer::ChangeKind,
     computers::{Ask, Step, StepsThere, Undone},
 };
-use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, fold_arrow, high, paper, smooth};
+use hub_tasks::Instant;
+use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, Reachable, StyledText, fold_arrow, high, paper, smooth};
+use hub_views::conversation::{Changed, ChangedFile, is_for_photos, is_result};
 use uuid::Uuid;
 
-use crate::{
-    assistant::Assistant,
-    exactly, hands,
-    talk::{Changed, ChangedFile, Shot},
-    transcript::WIDTH,
-    workplace::Workplace,
-};
+use crate::{assistant::Assistant, exactly, hands, signs::picture, transcript::WIDTH, workplace::Workplace};
 
 /// How many times as high as its letters a line of a diff is.
 const LINE: f32 = 1.6;
@@ -107,21 +103,6 @@ pub fn path(path: &str, cx: &App) -> Div {
         )
 }
 
-/// Something to look at, which people want to open, unlike the code of a program.
-pub fn is_result(path: &str) -> bool {
-    const RESULTS: [&str; 11] = ["html", "htm", "pdf", "docx", "xlsx", "pptx", "odt", "ods", "svg", "mp3", "wav"];
-    is_for_photos(path) || ends_with(path, &RESULTS)
-}
-
-/// What the hub shows in Photos.
-fn is_for_photos(path: &str) -> bool {
-    ends_with(path, &["png", "jpg", "jpeg", "gif", "webp", "mp4", "mov"])
-}
-
-fn ends_with(path: &str, endings: &[&str]) -> bool {
-    path.rsplit_once('.').is_some_and(|(_, ending)| endings.iter().any(|one| ending.eq_ignore_ascii_case(one)))
-}
-
 /// Everything that is different after the AI has done something, at the end of its answer.
 pub struct Card {
     computer: Option<Computer>,
@@ -138,6 +119,8 @@ pub struct Card {
     trouble: Option<SharedString>,
     saved: Saved,
     shows_all: bool,
+    /// The chat uses several computers.
+    pub says_where: bool,
 }
 
 /// Whether the files are on the hub as well, where the person finds them on all of their devices.
@@ -171,6 +154,7 @@ impl Card {
             trouble: None,
             saved: Saved::No,
             shows_all: false,
+            says_where: false,
         };
         this.set(conversation, changed, cx);
         let assistant = Assistant::listening(cx);
@@ -321,8 +305,9 @@ impl Card {
             _ => ((WIDTH - 3. * ROOM) / 2., 300.),
         };
         let has_names = shots.len() > 1;
-        let shots = shots.into_iter().map(|(place, Shot { picture, shape, width })| {
-            let width = width.max(SMALLEST).min(widest).min(highest * shape);
+        let shots = shots.into_iter().map(|(place, shot)| {
+            let shape = shot.shape;
+            let width = shot.width.max(SMALLEST).min(widest).min(highest * shape);
             let name = self.changed.files[place].path.clone();
             let opens = self.workplace(cx).map(|workplace| {
                 let path = name.clone();
@@ -337,10 +322,12 @@ impl Card {
                 .h(px(width / shape))
                 .rounded(px(9.))
                 .overflow_hidden()
+                .role(Role::Image)
                 .aria_label(name.clone())
-                .child(img(picture).size_full().object_fit(ObjectFit::Contain).rounded(px(9.)))
+                .children(picture(&shot).map(|it| img(it).size_full().object_fit(ObjectFit::Contain).rounded(px(9.))))
                 .when_some(opens, |this, opens| this.role(Role::Button).cursor_pointer().on_click(opens));
-            let name = has_names.then(|| div().px(px(4.)).text_caption(&style).truncate().child(name));
+            let name =
+                has_names.then(|| div().px(px(4.)).text_caption(&style).truncate().child(SharedString::from(name)));
             div().flex().flex_col().gap(px(4.)).max_w_full().child(picture).children(name)
         });
         Some(div().flex().flex_wrap().justify_center().gap(px(ROOM)).p(px(ROOM)).pb(px(0.)).children(shots))
@@ -356,13 +343,21 @@ impl Card {
         };
         let words: SharedString = match (&files[..], is_undone) {
             (_, true) => "Undone".into(),
-            ([one], false) if one.shot.is_some() => one.path.clone(),
+            ([one], false) if one.shot.is_some() => one.path.clone().into(),
             ([_], false) => format!("{verb} 1 file").into(),
             (files, false) => format!("{verb} {} files", files.len()).into(),
         };
         let open = (files.len() == 1 && self.is_only_pictures() && !is_undone).then(|| self.open_button(0, true, cx));
         let save = (!is_undone).then(|| self.save_button(cx)).flatten();
         let (added, removed) = self.changed.lines();
+        // Undoing needs that computer, so it says which one that is.
+        let place = self.computer.as_ref().filter(|on| self.says_where || !hands::is_here(on, cx)).map(|on| {
+            let words = match self.was_on {
+                true => hands::on_which(on, cx),
+                false => format!("{}. {}", hands::on_which(on, cx), hands::OFF).into(),
+            };
+            div().min_w_0().truncate().text_caption(&style).text_color(c.text_tertiary).child(words)
+        });
         let undo = self.is_undone.map(|_| {
             let (words, icon) = if is_undone { ("Redo", Icon::Named("redo")) } else { ("Undo", Icon::Undo) };
             Button::new("undo", words)
@@ -385,6 +380,7 @@ impl Card {
                     .text_color(if is_undone { c.text_tertiary } else { c.text })
                     .child(words),
             )
+            .children(place)
             .children(counts(added, removed, cx).filter(|_| !is_undone))
             .child(div().flex_1())
             .children(save)
@@ -423,6 +419,8 @@ impl Card {
             .mx(px(4.))
             .rounded(px(8.))
             .hover(|this| this.bg(c.subtle_hover))
+            .as_button(file.path.clone(), cx)
+            .aria_expanded(is_open)
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(place, cx)))
             .child(FileIcon::of(&file.path))
             .child(path(&file.path, cx).flex_1())
@@ -501,14 +499,6 @@ impl Card {
     }
 }
 
-impl From<FileChange> for ChangedFile {
-    fn from(change: FileChange) -> Self {
-        let FileChange { path, kind, added, removed, diff } = change;
-        let diffs = if diff.is_empty() { vec![] } else { vec![diff.into()] };
-        Self { path: path.into(), kind, added, removed, diffs, shot: None }
-    }
-}
-
 impl Render for Card {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -547,18 +537,12 @@ impl Render for Card {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_result, measure};
+    use super::measure;
 
     #[test]
     fn a_diff_is_measured_before_it_is_drawn() {
         assert_eq!(measure("@@ -1,2 +1,3 @@\n one\n+two\n three\n"), (3, 1));
         assert_eq!(measure("@@ -5 +5 @@\n-a\n+b\n@@ -9,2 +9 @@\n-c\n d\n\\ No newline at end of file\n"), (4, 2));
         assert_eq!(measure(""), (0, 0));
-    }
-
-    #[test]
-    fn code_is_not_a_result() {
-        assert!(is_result("site/Index.HTML") && is_result("invite.pdf"));
-        assert!(!is_result("src/main.rs") && !is_result("html"));
     }
 }

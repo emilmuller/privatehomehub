@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, Entity, Role, SharedString, Window, div, px};
-use hub_ui::{ActiveStyle, Button, Icon, Scrolls, StyledText, flyout};
+use hub_ui::{ActiveStyle, Button, Icon, Reachable, Scrolls, StyledText, flyout};
 use uuid::Uuid;
 
 use crate::{
@@ -58,6 +58,7 @@ impl ShareWhere {
                 .py(px(5.))
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.pick(id, cx)))
                 .child(face(&chat, px(28.), cx))
                 .child(
@@ -85,18 +86,12 @@ impl Render for ShareWhere {
         let this = cx.entity();
         let button = Button::new("share-my-location", "Share location").icon(Icon::Named("place"));
         let button = button.folds().opens_menu().in_toolbar();
-        flyout(
-            "share-my-location-flyout",
-            button,
-            Anchor::TopRight,
-            move |_, cx| {
-                this.update(cx, |this, cx| match &this.asks {
-                    Some(asks) => asks.clone().into_any_element(),
-                    None => this.list(cx),
-                })
-            },
-            cx,
-        )
+        flyout("share-my-location-flyout", button, Anchor::TopCenter, move |_, cx| {
+            this.update(cx, |this, cx| match &this.asks {
+                Some(asks) => asks.clone().into_any_element(),
+                None => this.list(cx),
+            })
+        })
         .open(self.is_open)
         .on_open_change(cx.listener(|this, is_open: &bool, _, cx| this.open(*is_open, cx)))
     }

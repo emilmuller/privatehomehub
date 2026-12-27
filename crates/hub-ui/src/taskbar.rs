@@ -2,7 +2,10 @@
 //! its own icon there, with a number for what is new, a line for how far something is, and a menu of what can be done
 //! right away.
 
-use std::path::{Path, PathBuf};
+use std::{
+    env, io,
+    path::{Path, PathBuf},
+};
 
 use gpui_kit::{App, Hsla, Rgba, SvgRenderer};
 use image::RgbaImage;
@@ -11,6 +14,22 @@ use crate::{
     ActiveStyle, Icon,
     window_icon::{IconPainter, hex, paint},
 };
+
+/// Says which program opens this one, if another one picks the version. See `hub-current`.
+const OPENED_BY: &str = "HOMEHUB_OPENED_BY";
+
+/// What the system starts to open the app again: from a pin, a menu or a notification, or with the computer.
+pub fn program() -> io::Result<PathBuf> {
+    match env::var_os(OPENED_BY).filter(|_| is_opened_by_another()) {
+        Some(program) => Ok(program.into()),
+        None => env::current_exe(),
+    }
+}
+
+/// Whether another program picks the version of the app, and opens it again even when this version is gone.
+pub fn is_opened_by_another() -> bool {
+    env::var_os(OPENED_BY).is_some_and(|program| !program.is_empty())
+}
 
 /// Windows that stand together on the taskbar. Pinned there, they start again from there.
 pub struct TaskbarGroup<'a> {
@@ -74,7 +93,7 @@ pub fn clock_icon(is_new: bool, cx: &App) -> Option<(Vec<u8>, u32)> {
     let pixels = clock_icon_size();
     let mut picture = IconPainter::of(cx).picture(Icon::Named("homehub"), pixels)?;
     if is_new {
-        dot(&mut picture, cx.style().colors.waiting.into());
+        dot(&mut picture, cx.style().colors.alert.into());
     }
     Some((picture.into_raw(), pixels))
 }
@@ -100,7 +119,11 @@ fn dot(picture: &mut RgbaImage, color: Rgba) {
 }
 
 #[cfg(not(target_os = "windows"))]
+pub(crate) use elsewhere::share_taskbar_group;
+#[cfg(not(target_os = "windows"))]
 pub use elsewhere::{icon_file_changed, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks};
+#[cfg(target_os = "windows")]
+pub(crate) use on_windows::share_taskbar_group;
 #[cfg(target_os = "windows")]
 pub use on_windows::{icon_file_changed, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks};
 
@@ -118,6 +141,8 @@ mod elsewhere {
     use super::{TaskbarGroup, TaskbarMarks, TaskbarTask};
 
     pub fn set_taskbar_group(_: &TaskbarGroup, _: &Window) {}
+
+    pub(crate) fn share_taskbar_group(_: Option<isize>, _: &Window) {}
 
     pub fn set_taskbar_tasks(_: Vec<(String, Vec<TaskbarTask>)>) {}
 
@@ -203,6 +228,35 @@ mod on_windows {
         }
     }
 
+    /// Puts a small window in the group of the one that it belongs to, which has this number.
+    pub(crate) fn share_taskbar_group(of: Option<isize>, window: &Window) {
+        let (Some(of), Some(handle)) = (of, crate::window::native(window)) else { return };
+        let share = || -> Result<()> {
+            // SAFETY: one of them is open for as long as it is borrowed. The other one was a moment ago, and Windows says
+            // so if it is not there any more.
+            #[allow(unsafe_code)]
+            let (from, to): (IPropertyStore, IPropertyStore) =
+                unsafe { (SHGetPropertyStoreForWindow(HWND(of as *mut _))?, SHGetPropertyStoreForWindow(handle)?) };
+            // Here, too, the id comes last.
+            for key in [
+                PKEY_AppUserModel_RelaunchCommand,
+                PKEY_AppUserModel_RelaunchDisplayNameResource,
+                PKEY_AppUserModel_RelaunchIconResource,
+                PKEY_AppUserModel_ID,
+            ] {
+                // SAFETY: Windows copies what it is given during each call.
+                #[allow(unsafe_code)]
+                unsafe {
+                    to.SetValue(&raw const key, &from.GetValue(&raw const key)?)?;
+                }
+            }
+            Ok(())
+        };
+        if let Err(error) = share() {
+            tracing::warn!(%error, "a window has a button of its own on the taskbar");
+        }
+    }
+
     /// Has Windows look at an `.ico` file again. It remembers what was in it, and would go on showing that.
     pub fn icon_file_changed(path: &Path) {
         let path = HSTRING::from(path.as_os_str());
@@ -239,7 +293,7 @@ mod on_windows {
     }
 
     fn write_tasks(group: &str, tasks: &[TaskbarTask]) -> Result<()> {
-        let (program, title) = (HSTRING::from(std::env::current_exe()?.as_os_str()), PKEY_Title);
+        let (program, title) = (HSTRING::from(super::program()?.as_os_str()), PKEY_Title);
         // SAFETY: these are plain calls to objects made right here, and they copy all the words they get.
         #[allow(unsafe_code)]
         unsafe {
@@ -322,7 +376,7 @@ mod on_windows {
     fn bring_number(key: isize, count: usize, window: &Window, cx: &App) {
         let pixels = (NUMBER * window.scale_factor()).round() as u32;
         let (style, painter) = (cx.style(), cx.svg_renderer());
-        let colors = [style.colors.waiting, style.colors.on_waiting];
+        let colors = [style.colors.alert, gpui_kit::white()];
         let painting = cx.background_executor().spawn(async move { number(count, pixels, colors, &painter) });
         cx.spawn(async move |_| {
             let Some(number) = painting.await.and_then(|picture| native_icon(&picture)).map(Owned) else { return };

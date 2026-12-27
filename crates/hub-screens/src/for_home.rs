@@ -1,4 +1,5 @@
-//! What screens have for Home. Every screen of the family with a `glance()`, such as the chores, is offered there.
+//! What screens have for Home: the widgets that a screen of the family brings, such as one for each list, or else what its
+//! `glance()` says, such as how many chores are left.
 
 use std::collections::HashSet;
 
@@ -12,6 +13,9 @@ use hub_protocol::{
 use uuid::Uuid;
 
 use crate::{Asking, ScreenError, Screens, list};
+
+/// Of a widget that a screen draws itself.
+const OWN_SIZES: &[HomeSize] = &[HomeSize::Medium, HomeSize::Small, HomeSize::Large];
 
 impl Offers for Screens {
     fn name(&self) -> &'static str {
@@ -41,18 +45,31 @@ impl Screens {
 
     async fn for_home(&self, asked: &Asked) -> Result<Vec<Offer>, ScreenError> {
         let asking = Asking { user: asked.user, person: asked.person };
-        let mut glances = self.glances(asking, asked.zone.iana_name()).await?;
-        let offers = list(&self.family).await?.into_iter().filter_map(|row| {
-            let glance = glances.remove(&row.screen)?;
-            let says: Vec<&str> =
-                [&*glance.big, &*glance.small].into_iter().filter(|words| !words.is_empty()).collect();
+        let zone = asked.zone.iana_name();
+        let (mut glances, widgets) = tokio::try_join!(self.glances(asking, zone), self.widgets(asking, zone))?;
+        let mut offers = Vec::new();
+        for row in list(&self.family).await? {
+            let glance = glances.remove(&row.screen);
+            let says: Vec<&str> = glance.iter().flat_map(|glance| [&*glance.big, &*glance.small]).collect();
+            let says: Vec<&str> = says.into_iter().filter(|words| !words.is_empty()).collect();
+            let mut has_own = false;
+            // Anybody in the room can look at Home, and only the family's are for everyone.
+            for widget in widgets.iter().filter(|widget| widget.screen == row.screen) {
+                has_own = true;
+                let facts = [&[&*widget.about], &*says].concat().join(". ");
+                let offer = Offer::new(HomeThing::of_widget(row.screen, &widget.id), &widget.name, OWN_SIZES);
+                offers.push(offer.facts(facts).worth(Worth::Usual, says.first().copied().unwrap_or(&widget.name)));
+            }
+            if has_own || glance.is_none() {
+                continue;
+            }
             let worth = if says.is_empty() { Worth::Little } else { Worth::Usual };
             // What it puts into the calendar can be listed, such as the chores that are left.
             let sizes: &[HomeSize] =
                 if row.brings().calendar { &[HomeSize::Small, HomeSize::Medium] } else { &[HomeSize::Small] };
             let offer = Offer::new(HomeThing::new(HomeKind::Screen, row.screen), row.name.clone(), sizes);
-            Some(offer.facts(says.join(". ")).worth(worth, says.first().copied().unwrap_or(&row.name)))
-        });
-        Ok(offers.collect())
+            offers.push(offer.facts(says.join(". ")).worth(worth, says.first().copied().unwrap_or(&row.name)));
+        }
+        Ok(offers)
     }
 }

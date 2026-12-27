@@ -7,7 +7,7 @@ use std::{pin::pin, time::Duration};
 
 use common::{
     TestHub, back_up, connect, family,
-    friends::{Friends, friends, upload},
+    friends::{Friends, friends, until, upload},
     people::Person,
     role,
 };
@@ -193,14 +193,19 @@ async fn folders_notice_that_the_hub_went_back() {
     assert!(now.complete, "the folder would go on thinking that {} is safe on the hub", after.name);
     assert!(now.items.iter().any(|item| item.id == before.id));
     assert!(!now.items.iter().any(|item| item.id == after.id));
-    let same = emil.tree(Some(&now.cursor)).await.unwrap();
-    assert!(!same.complete && same.items.is_empty());
+    // It says some of it twice while anything else in the hub is still being written.
+    until("a folder that knows everything", async || {
+        let same = emil.tree(Some(&now.cursor)).await.unwrap();
+        assert!(!same.complete);
+        emil.tree(Some(&same.cursor)).await.unwrap().items.is_empty().then_some(())
+    })
+    .await;
     hub.running.stop().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn another_home_notices_that_the_hub_went_back() {
-    let Friends { hub, other, emil, kari, kari_home, our_home, .. } = friends().await;
+    let Friends { hub, mut other, emil, kari, kari_home, our_home, .. } = friends().await;
     emil.let_find(kari_home, emil.me().await.unwrap().person.id, true).await.unwrap();
     kari.let_find(our_home, kari.me().await.unwrap().person.id, true).await.unwrap();
     let device = tempfile::tempdir().unwrap();
@@ -223,7 +228,8 @@ async fn another_home_notices_that_the_hub_went_back() {
     kari.chats.say(theirs, "zwei").unwrap();
     emil.reads(theirs, "zwei").await;
     let kari = kari.close().await;
-    let there = other.restart_after(|_| {}).await;
+    other.switch_off().await;
+    other.switch_on().await;
 
     let hub = hub.restore_from(disk.path(), &key).await;
     for text in ["three", "four", "five", "six"] {
@@ -239,5 +245,5 @@ async fn another_home_notices_that_the_hub_went_back() {
         emil.reads(chat, text).await;
     }
     hub.running.stop().await.unwrap();
-    there.running.stop().await.unwrap();
+    other.stop().await;
 }

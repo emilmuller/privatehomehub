@@ -156,13 +156,9 @@ pub fn choose_emblem(
     let photo = Button::new("photo", "Choose photo").icon(Icon::Photos).on_click(move |_, window, cx| ask(window, cx));
     let emoji = {
         let choice = choice.clone();
-        flyout(
-            "emoji",
-            Button::new("emoji-button", "Emoji").icon(Icon::Smile),
-            Anchor::TopLeft,
-            move |_, _| div().children(picker.clone()),
-            cx,
-        )
+        flyout("emoji", Button::new("emoji-button", "Emoji").icon(Icon::Smile), Anchor::TopCenter, move |_, _| {
+            div().children(picker.clone())
+        })
         .open(is_open)
         .on_open_change(move |is_open: &bool, window, cx| {
             choice.update(cx, |choice, cx| choice.offer_emoji(*is_open, window, cx));

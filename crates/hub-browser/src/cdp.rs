@@ -6,12 +6,13 @@
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
 
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
@@ -45,10 +46,6 @@ pub struct Connection {
     events: broadcast::Sender<Event>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Connection {
     /// `to` and `from` are the ends of the pipe to the browser. Each message ends with a zero.
     pub fn open(
@@ -80,7 +77,7 @@ impl Connection {
                 }
                 let Ok(mut message) = serde_json::from_slice::<Value>(&text) else { continue };
                 if let Some(id) = message["id"].as_u64() {
-                    if let Some(answer) = lock(&answers).remove(&id) {
+                    if let Some(answer) = answers.lock().remove(&id) {
                         let problem = message["error"]["message"].as_str().map(str::to_owned);
                         let _ = answer.send(problem.map_or_else(|| Ok(message["result"].take()), Err));
                     }
@@ -93,7 +90,7 @@ impl Connection {
                 }
             }
             // Whoever still waits hears that the browser is gone.
-            lock(&answers).clear();
+            answers.lock().clear();
             let _ = news.send(Event { session: None, method: GONE.into(), params: Value::Null });
         });
         Self { out, waiting, next: Arc::default(), events }
@@ -121,10 +118,10 @@ impl Connection {
             message["sessionId"] = session.into();
         }
         let (send, answer) = oneshot::channel();
-        lock(&self.waiting).insert(id, send);
+        self.waiting.lock().insert(id, send);
         self.out.send(message.to_string().into_bytes()).map_err(|_| BrowserError::Gone)?;
         let answer = tokio::time::timeout(LONGEST, answer).await;
-        lock(&self.waiting).remove(&id);
+        self.waiting.lock().remove(&id);
         match answer {
             Ok(Ok(Ok(result))) => Ok(result),
             Ok(Ok(Err(problem))) => Err(BrowserError::Protocol(problem)),

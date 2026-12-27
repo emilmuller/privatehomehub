@@ -1,0 +1,46 @@
+name: Public pages
+
+# Puts plain files on GitHub Pages, which are the same for everyone:
+# - /connectors/client.json tells services such as Notion who asks when someone signs in there for their assistant. They
+#   have to be able to read it, also for a home that nothing leads to from the internet, and it doesn't tell them where
+#   the home is.
+# - / and /meet/ say where the web app and the page for meetings are now. Both come from the hub of each home.
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/pages/**
+      - .github/workflows/pages.yml
+      - crates/hub-connectors/page/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.published.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: cp -r crates/hub-connectors/page .github/pages/connectors
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: .github/pages
+      - id: published
+        uses: actions/deploy-pages@v5
+      - name: Check that the pages are online
+        env:
+          PAGE: ${{ steps.published.outputs.page_url }}
+        run: |
+          for file in "" note.css meet/ connectors/client.json; do
+            curl --fail --silent --show-error --location --retry 8 --retry-all-errors --output /dev/null \
+              --write-out '%{http_code} %{content_type} %{url_effective}\n' "$PAGE$file"
+          done

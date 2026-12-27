@@ -1,14 +1,18 @@
-//! Which contacts belong to something, such as the guests of an event.
+//! What people from outside the home and organizations belong to, such as the events that they are guests of.
 //!
 //! An event is for some people, and a contact for others. Only those who can see both get to know that the contact comes to
-//! the event. So this is in neither of their databases, where the others or the AI could come across it, but in one that
+//! the event. It's the same with a person and the organization they belong to. So this is in neither of their databases, where the others or the AI could come across it, but in one that
 //! only the server reads. Whoever asks here brings along what somebody can see, see [`known_in`].
 //!
 //! Nothing has to follow when somebody shares a contact or moves an event. What is deleted leaves its ties behind, so that
 //! they are there again when somebody undoes that.
 
 use hub_home::Home;
-use hub_protocol::{Audience, calendar::Reply, contacts::Contact};
+use hub_protocol::{
+    Audience,
+    calendar::Reply,
+    contacts::{Belongs, Contact},
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -16,7 +20,7 @@ use crate::{Contacts, Result, store::Store};
 
 /// Cheap to clone.
 #[derive(Clone)]
-pub struct Ties(PgPool);
+pub struct Ties(pub(crate) PgPool);
 
 /// A contact, and what it belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +64,7 @@ fn word(reply: Reply) -> &'static str {
 
 impl Ties {
     pub async fn open(pool: PgPool) -> anyhow::Result<Self> {
-        sqlx::migrate!("./ties").run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!("./ties"), &pool).await?;
         Ok(Self(pool))
     }
 
@@ -122,7 +126,60 @@ impl Ties {
     /// Nobody can see these contacts any more, and nobody can bring them back.
     async fn forget(&self, contacts: &[Uuid]) -> Result<()> {
         sqlx::query("delete from ties where contact = any($1)").bind(contacts).execute(&self.0).await?;
+        sqlx::query("delete from belongs where person = any($1) or organization = any($1)")
+            .bind(contacts)
+            .execute(&self.0)
+            .await?;
         Ok(())
+    }
+
+    /// Who belongs to one of these organizations, by when somebody said so.
+    pub async fn belong(&self, organizations: &[Uuid]) -> Result<Vec<Belongs>> {
+        let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+            "select person, organization, role from belongs where organization = any($1) order by created_at, person",
+        )
+        .bind(organizations)
+        .fetch_all(&self.0)
+        .await?;
+        Ok(rows.into_iter().map(|(person, organization, role)| Belongs { person, organization, role }).collect())
+    }
+
+    /// `by` is the person who says so.
+    pub(crate) async fn say_belongs(&self, one: &Belongs, by: Uuid) -> Result<()> {
+        sqlx::query(
+            "insert into belongs (person, organization, role, added_by) values ($1, $2, $3, $4)
+             on conflict (organization, person) do update set role = excluded.role",
+        )
+        .bind(one.person)
+        .bind(one.organization)
+        .bind(&one.role)
+        .bind(by)
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    /// Whether they did belong to it.
+    pub(crate) async fn leaves(&self, organization: Uuid, person: Uuid) -> Result<bool> {
+        let gone = sqlx::query("delete from belongs where organization = $1 and person = $2")
+            .bind(organization)
+            .bind(person)
+            .execute(&self.0)
+            .await?;
+        Ok(gone.rows_affected() > 0)
+    }
+
+    /// Nobody can belong to a person, and an organization belongs to nothing.
+    pub(crate) async fn turned(&self, id: Uuid) -> Result<()> {
+        sqlx::query("delete from belongs where person = $1 or organization = $1").bind(id).execute(&self.0).await?;
+        Ok(())
+    }
+
+    /// What somebody comes to. From now on, that is not here any more.
+    pub(crate) async fn take(&self, contact: Uuid) -> Result<Vec<Tie>> {
+        let gone = "delete from ties where contact = $1 returning contact, thing, reply, invited_by";
+        let gone: Vec<TieRow> = sqlx::query_as(gone).bind(contact).fetch_all(&self.0).await?;
+        Ok(gone.into_iter().map(Tie::read).collect())
     }
 
     /// Whatever belongs to `from` belongs to `to` as well, also what whoever does this cannot see. If `to` is a part of it,
@@ -146,6 +203,7 @@ impl Contacts {
     /// Forgets what the contacts belong to that only this account or circle could see. Their database goes after this.
     pub async fn forget_owner(&self, owner: Uuid) -> Result<()> {
         let contacts: Vec<Uuid> = self.names(Some(owner)).await?.into_iter().map(|(id, _)| id).collect();
+        self.ties.forget_pictures(&contacts).await?;
         self.ties.forget(&contacts).await
     }
 }

@@ -1,0 +1,2 @@
+comment on table events is
+    'Events. The title is the name in entities, whose kind is event. Links connect them: a person at home attends an event (attributes {"reply": "waiting"|"yes"|"maybe"|"no"}). Only the person decides on the reply. Until they have said something about it, it is waiting. People who do not live here are not in links, because not everyone who sees an event may know them: save_event lets them come, and agenda says who does. Files, emails and whatever else belongs to an event are not in links either, for the same reason: attach attaches them.';

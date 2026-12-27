@@ -10,7 +10,9 @@ use std::{
 };
 
 use data_encoding::HEXLOWER;
-use hub_client::protocol::{Audience, Destination, FileKind, TreeItem, TreeSpace, photos_folder};
+use hub_client::protocol::{
+    Audience, Destination, FileKind, TreeItem, TreeSpace, is_device, numbered, photos_folder, split_name,
+};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
@@ -239,20 +241,13 @@ impl Layout {
     }
 }
 
-/// `Letter.pdf`, `Letter (2).pdf`, `Letter (3).pdf` and so on.
-pub fn numbered(name: &str, folder: bool) -> impl Iterator<Item = String> + use<> {
-    let (stem, ending) = split(name, folder);
-    let (stem, ending) = (stem.to_owned(), ending.to_owned());
-    std::iter::once(name.to_owned()).chain((2..).map(move |n| format!("{stem} ({n}){ending}")))
-}
-
 /// Whether a name is `name`, or that with a number.
 pub fn is_numbered(name: &str, of: &str) -> bool {
     if name == of {
         return true;
     }
     let fits = |folder| {
-        let (stem, ending) = split(of, folder);
+        let (stem, ending) = split_name(of, folder);
         name.strip_prefix(stem)
             .and_then(|rest| rest.strip_suffix(ending))
             .and_then(|rest| rest.strip_prefix(" (")?.strip_suffix(')'))
@@ -261,22 +256,10 @@ pub fn is_numbered(name: &str, of: &str) -> bool {
     fits(false) || fits(true)
 }
 
-pub fn split(name: &str, folder: bool) -> (&str, &str) {
-    match name.rfind('.') {
-        Some(dot) if dot > 0 && !folder => name.split_at(dot),
-        _ => (name, ""),
-    }
-}
-
 /// The name as this system can keep it. The hub has replaced the characters that no system likes already.
 pub fn fitting(name: &str) -> String {
     let name = name.trim_end_matches(['.', ' ']);
-    let stem = name.split('.').next().unwrap_or_default().trim_end().to_uppercase();
-    let is_device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.chars().count() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.ends_with(|c| matches!(c, '0'..='9' | '¹' | '²' | '³')));
-    if is_device || name.is_empty() { format!("_{name}") } else { name.into() }
+    if is_device(name) || name.is_empty() { format!("_{name}") } else { name.into() }
 }
 
 /// What programs and systems leave lying around for themselves, or have not finished yet. It stays on this computer.
@@ -319,8 +302,6 @@ mod tests {
 
     #[test]
     fn names() {
-        assert_eq!(numbered("a.b.pdf", false).nth(1).unwrap(), "a.b (2).pdf");
-        assert_eq!(numbered("v1.2", true).nth(2).unwrap(), "v1.2 (3)");
         assert!(is_numbered("a (2).pdf", "a.pdf") && is_numbered("v1.2 (3)", "v1.2") && is_numbered("a", "a"));
         assert!(!is_numbered("a (1).pdf", "a.pdf") && !is_numbered("a (x).pdf", "a.pdf") && !is_numbered("b", "a"));
         assert_eq!(

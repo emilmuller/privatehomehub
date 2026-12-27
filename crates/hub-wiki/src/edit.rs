@@ -5,7 +5,8 @@
 
 use std::collections::HashMap;
 
-use hub_protocol::Audience;
+use hub_home::Doer;
+use hub_protocol::{Audience, wiki::private_lines};
 use jiff::civil::Date;
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction, types::Json};
@@ -13,7 +14,6 @@ use uuid::Uuid;
 
 use crate::{
     PAGES, Person, Result, Wiki, WikiError,
-    finds::private_part,
     page::{Cited, Cover, LINE, Line, PAGE, PageRow, known_as},
     place::between,
     refused,
@@ -31,6 +31,7 @@ pub(crate) struct Draft {
     pub lines: Vec<Line>,
     /// The version that this will be.
     version: i32,
+    /// The number of the next line.
     next: i32,
     is_changed: bool,
 }
@@ -55,6 +56,18 @@ pub(crate) struct Why<'a> {
     pub private: bool,
     /// What the reason may tell about. When one of these is taken away, so is the reason.
     pub sources: &'a [Uuid],
+    pub kind: Kind,
+}
+
+/// What an edit is for Activity.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Kind {
+    #[default]
+    Change,
+    /// The page came from other people.
+    Move,
+    /// It only undoes another one, or does that again. The other one says so.
+    Undo,
 }
 
 /// What a page is called, without anything that would make a link to it end too early.
@@ -121,11 +134,12 @@ impl Draft {
     pub async fn arriving(pool: &PgPool, page: &PageRow) -> Result<Self> {
         let mut tx = pool.begin().await?;
         let arrived = sqlx::query(
-            "insert into pages (id, folder, name, known_as, former, always, added_by, applies_to)
-             values ($1, $2, $3, $4, $5, $6, $7, $8)
+            "insert into pages (id, folder, name, known_as, former, always, added_by, applies_to, origin, numbered)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
              on conflict (id) do update set gone_at = null, moved_to = null, folder = excluded.folder,
                  name = excluded.name, known_as = excluded.known_as, former = excluded.former,
-                 always = excluded.always, added_by = excluded.added_by, applies_to = excluded.applies_to",
+                 always = excluded.always, added_by = excluded.added_by, applies_to = excluded.applies_to,
+                 origin = excluded.origin, numbered = greatest(pages.numbered, excluded.numbered)",
         )
         .bind(page.id)
         .bind(&page.cover.folder)
@@ -135,6 +149,8 @@ impl Draft {
         .bind(page.cover.always)
         .bind(page.added_by)
         .bind(page.cover.applies_to().map(|applies_to| applies_to.to_string()))
+        .bind(&page.cover.origin)
+        .bind(page.numbered)
         .execute(&mut *tx)
         .await;
         if let Err(error) = arrived {
@@ -154,11 +170,7 @@ impl Draft {
         let query =
             format!("select {LINE} from lines where page = $1 and gone_in is null order by about desc, place, number");
         let lines = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(page.id).fetch_all(&mut *tx).await?;
-        let next: i32 = sqlx::query_scalar("select coalesce(max(number), 0) + 1 from lines where page = $1")
-            .bind(page.id)
-            .fetch_one(&mut *tx)
-            .await?;
-        Ok(Self { tx, version: page.version + 1, page, lines, next, is_changed: false })
+        Ok(Self { tx, version: page.version + 1, next: page.numbered + 1, page, lines, is_changed: false })
     }
 
     /// `added_by` is the account of whoever adds it, also with the help of the AI.
@@ -167,8 +179,8 @@ impl Draft {
         let mut tx = pool.begin().await?;
         // If somebody makes one with the same name right now, this waits for them.
         let query = format!(
-            "insert into pages (id, folder, name, known_as, always, added_by, applies_to)
-             values ($1, $2, $3, $4, $5, $6, $7)
+            "insert into pages (id, folder, name, known_as, always, added_by, applies_to, origin)
+             values ($1, $2, $3, $4, $5, $6, $7, $8)
              on conflict (known_as) where gone_at is null do nothing returning {PAGE}"
         );
         let page: sqlx::Result<Option<PageRow>> = sqlx::query_as(sqlx::AssertSqlSafe(query))
@@ -179,10 +191,15 @@ impl Draft {
             .bind(cover.always)
             .bind(added_by)
             .bind(cover.applies_to().map(|applies_to| applies_to.to_string()))
+            .bind(&cover.origin)
             .fetch_optional(&mut *tx)
             .await;
         let page = page.map_err(|error| refuse_twice(error, &exists(&name)))?.ok_or_else(|| refused(exists(&name)))?;
         Ok(Self { tx, page, lines: Vec::new(), version: 1, next: 1, is_changed: false })
+    }
+
+    pub fn version(&self) -> i32 {
+        self.version
     }
 
     pub fn line(&self, id: Uuid) -> Option<&Line> {
@@ -192,6 +209,11 @@ impl Draft {
     /// Whether anything will be different.
     pub fn is_changed(&self) -> bool {
         self.is_changed
+    }
+
+    /// Something besides the lines will be.
+    pub fn has_changed(&mut self) {
+        self.is_changed = true;
     }
 
     /// Whether it came with this change.
@@ -314,8 +336,9 @@ impl Draft {
             former.push(self.page.known_as.clone());
         }
         let query = format!(
-            "update pages set folder = $1, name = $2, known_as = $3, former = $4, always = $5, applies_to = $6
-             where id = $7 returning {PAGE}"
+            "update pages set folder = $1, name = $2, known_as = $3, former = $4, always = $5, applies_to = $6,
+                 origin = $7
+             where id = $8 returning {PAGE}"
         );
         let covered = sqlx::query_as(sqlx::AssertSqlSafe(query))
             .bind(&cover.folder)
@@ -324,6 +347,7 @@ impl Draft {
             .bind(former)
             .bind(cover.always)
             .bind(cover.applies_to().map(|applies_to| applies_to.to_string()))
+            .bind(&cover.origin)
             .bind(self.page.id)
             .fetch_one(&mut *self.tx)
             .await;
@@ -332,13 +356,19 @@ impl Draft {
         Ok(())
     }
 
+    /// Ends the lines and the files. All of them stay in the earlier versions.
+    async fn end_everything(&mut self) -> Result<()> {
+        for kept in ["lines", "page_files"] {
+            let query = format!("update {kept} set gone_in = $1 where page = $2 and gone_in is null");
+            let query = sqlx::query(sqlx::AssertSqlSafe(query)).bind(self.version).bind(self.page.id);
+            query.execute(&mut *self.tx).await?;
+        }
+        Ok(())
+    }
+
     /// Takes the whole page away. Its versions stay, so it can be brought back.
     pub async fn end_all(&mut self) -> Result<()> {
-        sqlx::query("update lines set gone_in = $1 where page = $2 and gone_in is null")
-            .bind(self.version)
-            .bind(self.page.id)
-            .execute(&mut *self.tx)
-            .await?;
+        self.end_everything().await?;
         sqlx::query("update pages set gone_at = now() where id = $1").bind(self.page.id).execute(&mut *self.tx).await?;
         self.lines.clear();
         self.is_changed = true;
@@ -362,11 +392,7 @@ impl Draft {
 
     /// The page goes to these people. Its versions stay here, for whoever could see them before.
     pub async fn leave_for(mut self, audience: Audience) -> Result<()> {
-        sqlx::query("update lines set gone_in = $1 where page = $2 and gone_in is null")
-            .bind(self.version)
-            .bind(self.page.id)
-            .execute(&mut *self.tx)
-            .await?;
+        self.end_everything().await?;
         sqlx::query("update pages set gone_at = now(), moved_to = $1, version = $2 where id = $3")
             .bind(audience.to_string())
             .bind(self.version)
@@ -390,14 +416,19 @@ impl Draft {
         if self.lines.len() > MOST_LINES {
             return Err(refused("The page is too long. Split it into several pages that link to each other"));
         }
-        sqlx::query("update pages set version = $1 where id = $2")
+        sqlx::query("update pages set version = $1, numbered = $2 where id = $3")
             .bind(self.version)
+            .bind(self.next - 1)
             .bind(self.page.id)
             .execute(&mut *self.tx)
             .await?;
+        let doer = Doer::now();
+        // What the hub does by itself is no change that anybody made.
+        let change = (why.kind != Kind::Undo && (by.is_some() || doer.is_some())).then(Doer::change);
         sqlx::query(
-            "insert into edits (page, version, folder, name, always, by_person, by_name, why, private, applies_to)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            "insert into edits (page, version, folder, name, always, by_person, by_name, why, private, applies_to, change,
+                                person, is_assistant, is_move, origin)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
         )
         .bind(self.page.id)
         .bind(self.version)
@@ -409,6 +440,11 @@ impl Draft {
         .bind(why.says.trim())
         .bind(why.private && !wiki.is_shared)
         .bind(self.page.cover.applies_to().map(|applies_to| applies_to.to_string()))
+        .bind(change)
+        .bind(doer.as_ref().and_then(|doer| doer.person))
+        .bind(doer.is_some_and(|doer| doer.is_assistant))
+        .bind(why.kind == Kind::Move)
+        .bind(&self.page.cover.origin)
         .execute(&mut *self.tx)
         .await?;
         sqlx::query(
@@ -420,7 +456,7 @@ impl Draft {
         .execute(&mut *self.tx)
         .await?;
         self.tx.commit().await?;
-        wiki.all.changed(wiki.audience, PAGES, [self.page.id, private_part(self.page.id)]);
+        wiki.all.changed(wiki.audience, PAGES, [self.page.id, private_lines(self.page.id)]);
         Ok(self.version)
     }
 }

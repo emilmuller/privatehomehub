@@ -44,26 +44,7 @@ impl Subject for Files {
     }
 
     async fn seen_by(&self, things: &[Uuid]) -> Result<HashMap<Uuid, Vec<Uuid>>, TalkError> {
-        let places: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-            "select ai.item, ai.album, $2 from album_items ai join items i on i.id = ai.item
-             where ai.item = any($1) and i.trashed_at is null
-             union all
-             select si.item, si.set_id, s.area from set_items si join sets s on s.id = si.set_id
-                 join items i on i.id = si.item
-             where si.item = any($1) and i.trashed_at is null
-             union all
-             select up.item, up.place, $3 from (
-                 with recursive up as (
-                     select id as item, id as place, parent from items where id = any($1) and trashed_at is null
-                     union select up.item, o.id, o.parent from items o join up on o.id = up.parent
-                 ) select item, place from up
-             ) up",
-        )
-        .bind(things)
-        .bind(ALBUMS)
-        .bind(FILES)
-        .fetch_all(&self.0.pool)
-        .await?;
+        let places = self.places_of(things).await?;
         let areas: HashSet<&str> = places.iter().map(|(.., area)| area.as_str()).collect();
         let mut lent = HashMap::new();
         for area in areas {
@@ -101,6 +82,8 @@ impl Subject for Files {
 impl Files {
     pub async fn details(&self, viewer: &Viewer, id: Uuid) -> Result<FileDetails> {
         let file = self.file(viewer, id).await?;
+        // It may have become another one.
+        let id = file.id;
         let me = Me { user: viewer.user, person: viewer.person, is_owner: viewer.is_owner };
         let talk = talk(self, &me, id).await?;
         if file.home.is_some() {
@@ -108,9 +91,11 @@ impl Files {
         }
         let pool = &self.0.pool;
         let albums = sqlx::query_scalar("select album from album_items where item = $1").bind(id).fetch_all(pool);
-        let parts = sqlx::query_as::<_, Item>(items!("where i.parent = $1 and i.kind = 'part' order by i.id"))
-            .bind(id)
-            .fetch_all(pool);
+        let parts = sqlx::query_as::<_, Item>(items!(
+            "where i.parent = $1 and i.kind = 'part' and i.replaced_at is null order by i.id"
+        ))
+        .bind(id)
+        .fetch_all(pool);
         let (albums, parts) = tokio::try_join!(albums, parts)?;
         let inside = match file.kind {
             FileKind::File | FileKind::Enclosed => self.enclosed_in(viewer, id).await?,
@@ -121,10 +106,36 @@ impl Files {
             tags: self.tags(viewer, id).await?,
             file,
             parts: parts.into_iter().map(|part| part.show(viewer)).collect(),
+            versions: self.versions(viewer, id).await?,
             inside,
             albums,
             talk,
         })
+    }
+
+    /// Everything that these are in and others can see: albums, sets such as a post, and folders, which begin with the
+    /// thing itself. Each comes with the area that it is shared in.
+    pub(crate) async fn places_of(&self, things: &[Uuid]) -> Result<Vec<(Uuid, Uuid, String)>> {
+        Ok(sqlx::query_as(
+            "select ai.item, ai.album, $2 from album_items ai join items i on i.id = ai.item
+             where ai.item = any($1) and i.trashed_at is null
+             union all
+             select si.item, si.set_id, s.area from set_items si join sets s on s.id = si.set_id
+                 join items i on i.id = si.item
+             where si.item = any($1) and i.trashed_at is null
+             union all
+             select up.item, up.place, $3 from (
+                 with recursive up as (
+                     select id as item, id as place, parent from items where id = any($1) and trashed_at is null
+                     union select up.item, o.id, o.parent from items o join up on o.id = up.parent
+                 ) select item, place from up
+             ) up",
+        )
+        .bind(things)
+        .bind(ALBUMS)
+        .bind(FILES)
+        .fetch_all(&self.0.pool)
+        .await?)
     }
 
     pub(crate) async fn person(&self, viewer: &Viewer) -> Result<Person> {

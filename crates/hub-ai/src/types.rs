@@ -30,6 +30,9 @@ pub struct Endpoint {
     /// then, and not everything else that the provider has is allowed.
     #[serde(default)]
     pub plan: bool,
+    /// Whoever answers there passes the questions on to a service outside.
+    #[serde(default)]
+    pub passes_on: bool,
 }
 
 impl std::fmt::Debug for Endpoint {
@@ -47,9 +50,20 @@ impl Endpoint {
 
     /// Whether it runs on a computer at home, so that nothing it reads leaves the house.
     pub fn is_at_home(&self) -> bool {
-        self.base_url.as_deref().is_some_and(hub_internet::is_at_home)
+        !self.passes_on && self.base_url.as_deref().is_some_and(hub_internet::is_at_home)
+    }
+
+    /// Where a program at home speaks its own language, next to that of OpenAI.
+    pub(crate) fn own_address(&self) -> Option<Self> {
+        let address = self.base_url.as_deref().filter(|_| self.is_at_home())?;
+        let root = address.trim_end_matches('/').strip_suffix("/v1")?;
+        Some(Self { base_url: Some(root.into()), ..self.clone() })
     }
 }
+
+/// So many tokens a model at home gets to read at first. Many could read far more, but not with the memory of a computer at
+/// home.
+pub const USUAL_WINDOW: u32 = 32_000;
 
 /// How much the model should think before it answers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +104,21 @@ pub struct Model {
     /// What the provider charges, when the owner or the provider said so.
     #[serde(default)]
     pub price: Option<Price>,
+}
+
+impl Model {
+    /// Whether nothing that it reads leaves the house.
+    pub fn is_at_home(&self) -> bool {
+        self.endpoint.is_at_home() && !is_in_the_cloud(&self.name)
+    }
+}
+
+/// Ollama offers models that run on its own servers through the same address as those on the computer, and only their
+/// names tell. These are its rules.
+fn is_in_the_cloud(name: &str) -> bool {
+    let Some((_, tag)) = name.rsplit_once(':') else { return false };
+    let tag = tag.trim().to_lowercase();
+    tag == "cloud" || (tag.ends_with("-cloud") && !tag.contains('/'))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -140,9 +169,9 @@ pub struct Request<'a> {
     pub titles: bool,
     /// Less than the longest answer of the model, for jobs that need few words.
     pub max_output: Option<u32>,
-    /// The most tokens to think before the answer, and 0 for none. Only models at home get to know it, because small ones
-    /// may not find an end by themselves. The others go by the effort.
-    pub max_thinking: Option<u32>,
+    /// To answer at once. Only models at home get to know it, because small ones may think for minutes about something
+    /// small and find no end. The others go by the effort.
+    pub without_thinking: bool,
 }
 
 impl Request<'_> {
@@ -226,6 +255,12 @@ pub struct Reply {
     pub original: Option<Original>,
 }
 
+impl AsRef<Reply> for Reply {
+    fn as_ref(&self) -> &Reply {
+        self
+    }
+}
+
 impl Reply {
     pub fn text(&self) -> String {
         let texts: Vec<_> = self
@@ -234,6 +269,11 @@ impl Reply {
             .filter_map(|p| if let Part::Text { text } = p { Some(text.as_str()) } else { None })
             .collect();
         texts.join("\n\n")
+    }
+
+    /// Whether the model neither said nor did anything. It may have thought.
+    pub fn is_empty(&self) -> bool {
+        self.text().trim().is_empty() && self.calls().next().is_none()
     }
 
     /// The call that the model was still writing when its answer became too long.
@@ -312,6 +352,17 @@ pub struct ToolCall {
     pub name: String,
     /// An object, or a text if what the model wrote is no valid JSON, or not yet.
     pub input: Value,
+}
+
+impl ToolCall {
+    /// The input as it goes back to a model. Many services take nothing but an object, and would refuse the conversation
+    /// from then on.
+    pub(crate) fn written_input(&self) -> Value {
+        match &self.input {
+            Value::Object(_) => self.input.clone(),
+            other => serde_json::json!({ "input": other }),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -29,26 +29,3 @@ impl Friends {
         self.all().iter().filter(|home| homes.contains(&home.id)).map(|home| home.name.clone()).collect()
     }
 }
-
-/// Everybody who sees it, in as few words as there is room for beside a time.
-pub fn in_words(names: &[String]) -> String {
-    match names {
-        [] => "Only my home".into(),
-        [one] => format!("My home and {one}"),
-        [one, other] => format!("My home, {one} and {other}"),
-        [one, rest @ ..] => format!("My home, {one} and {} more", rest.len()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn many_homes_are_counted() {
-        let names = |names: &[&str]| in_words(&names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>());
-        assert_eq!(names(&[]), "Only my home");
-        assert_eq!(names(&["The Hansens"]), "My home and The Hansens");
-        assert_eq!(names(&["The Hansens", "Grandma", "Eva"]), "My home, The Hansens and 2 more");
-    }
-}

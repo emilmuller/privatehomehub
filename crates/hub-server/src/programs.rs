@@ -18,6 +18,7 @@ pub const LEFT_OUT: &[&str] = &[
     "weather",
     "map",
     "browser",
+    "workroom",
     "logs",
     "control",
     "trouble.txt",

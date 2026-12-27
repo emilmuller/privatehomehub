@@ -20,9 +20,11 @@ hub-postgres.workspace = true
 hub-protocol.workspace = true
 hub-release.workspace = true
 hub-safe.workspace = true
+hub-service.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true
 jiff.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sysinfo = { workspace = true, features = ["disk"] }

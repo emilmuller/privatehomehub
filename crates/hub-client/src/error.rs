@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use hub_protocol::{Problem, ProblemCode};
+use hub_words::capital;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -22,6 +23,9 @@ pub enum Error {
     /// The hub does not know this passkey, or it does not open what is encrypted for this person.
     #[error("the hub does not know this passkey")]
     NoPasskey,
+    /// This device keeps none for the person who wants to come in, and they did not use one from another device.
+    #[error("there is no passkey for this person here")]
+    NoPasskeyHere,
     /// Whatever keeps the passkeys did not answer.
     #[error("{0}")]
     Passkey(#[from] hub_passkey::Error),
@@ -34,10 +38,74 @@ pub enum Error {
     Protocol,
     /// The new version that the hub has for this app cannot be used.
     #[error("{0}")]
+    #[cfg(not(target_family = "wasm"))]
     NewVersion(Arc<hub_release::Error>),
 }
 
+/// The hub cannot say which of the two it is.
+const NO_PASSKEY: &str = "This passkey isn't for this home, or it was removed. Enter your password instead.";
+
 impl Error {
+    /// What it means for people, and what they can do about it.
+    pub fn explain(&self) -> String {
+        match self {
+            Error::Unreachable => {
+                "Can't connect to your hub. Check that it's turned on and that this device is online. If you're not at \
+                 home, an administrator has to turn on remote access."
+            }
+            Error::NotTheHub => {
+                "Blocked: this isn't the hub you signed in to. If someone reinstalled the hub, ask them for a new link."
+            }
+            Error::WrongPassword => "Wrong username or password. Try again.",
+            Error::NoCode => "Enter your password.",
+            Error::WrongCode { left: 0 } => "Enter your password. After that, you can use your PIN again.",
+            Error::WrongCode { left: 1 } => "Wrong PIN. 1 try left.",
+            Error::WrongCode { left } => return format!("Wrong PIN. {left} tries left."),
+            Error::NoPasskey => NO_PASSKEY,
+            Error::NoPasskeyHere => {
+                "There's no passkey for your account on this device. Enter your password, or use a passkey on your phone \
+                 or a security key."
+            }
+            Error::Passkey(trouble) => match trouble {
+                hub_passkey::Error::Cancelled => "The passkey wasn't used. Try again.",
+                hub_passkey::Error::AlreadyThere => "This device already has a passkey for your account.",
+                hub_passkey::Error::NoSecret if cfg!(windows) => {
+                    "This passkey can't unlock your encrypted data. Install the latest Windows updates, or use a phone or \
+                     a security key."
+                }
+                hub_passkey::Error::NoSecret => "This passkey can't unlock your encrypted data. Use another device.",
+                hub_passkey::Error::Failed(_) => "Couldn't use the passkey. Try again.",
+            },
+            Error::Disk(_) => "Couldn't read or save a file on this device. Check that there's enough free space.",
+            #[cfg(not(target_family = "wasm"))]
+            Error::NewVersion(_) => "The app update was damaged and wasn't installed. Your hub will try again later.",
+            Error::Protocol => "The app and the hub have incompatible versions. Update both and try again.",
+            Error::Refused(problem) => match problem.code {
+                ProblemCode::WrongPassword => "Wrong username or password. Try again.",
+                ProblemCode::NoCode => "Enter your password.",
+                ProblemCode::NoPasskey => NO_PASSKEY,
+                ProblemCode::SlowDown => "Too many attempts. Wait a minute and try again.",
+                ProblemCode::LinkNotValid => "This link has expired or was already used. Ask for a new one.",
+                ProblemCode::UsernameTaken => "This username is taken. Choose another one.",
+                ProblemCode::SignedOut => "You've been signed out on this device. Sign in again.",
+                // The hub says why, in words for people.
+                ProblemCode::NotAllowed
+                | ProblemCode::BadRequest
+                | ProblemCode::WrongKey
+                | ProblemCode::NotSupported => {
+                    let why = capital(problem.title.trim_end_matches('.'));
+                    return format!("{why}.");
+                }
+                ProblemCode::Conflict => "Someone else changed this at the same time. Check it and try again.",
+                ProblemCode::NotFound => "This no longer exists.",
+                ProblemCode::Refused => return problem.title.clone(),
+                ProblemCode::Away => "The other home isn't available right now. Try again later.",
+                ProblemCode::NewNonce | ProblemCode::Internal => "Something went wrong on your hub. Try again.",
+            },
+        }
+        .into()
+    }
+
     /// The hub no longer accepts this device, so the user has to sign in again.
     pub fn is_signed_out(&self) -> bool {
         matches!(self, Self::Refused(problem) if problem.code == ProblemCode::SignedOut)
@@ -96,6 +164,7 @@ impl From<hub_messenger::pieces::Damaged> for Error {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl From<hub_release::Error> for Error {
     fn from(error: hub_release::Error) -> Self {
         match error {

@@ -1,33 +1,34 @@
 //! A text in a window of its own: Markdown laid out for reading, and notes, code and settings as they are. What is on the
 //! hub can be changed there. It is saved without a button, and what others change in the meantime comes in between.
 
-mod merge;
-mod raw;
-
-use std::{ops::Range, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::text::{TaskToggleEvent, TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, Pixels, SharedString, StyleRefinement,
-    Subscription, Task, Window, div, px, relative,
+    Anchor, AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, KeyDownEvent, Pixels, SharedString,
+    StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
-use hub_app::{Account, InTab, Thing, failure, on_change, online, online_at_quit, open, show, words::ago};
+use hub_app::{
+    Account, AskHub, InTab, Print, Thing, failure, on_change, online, online_at_quit, open, show, words::ago,
+};
 use hub_client::{
     Error, Session,
-    protocol::{Bytes, File},
+    protocol::{Bytes, File, FileKind},
 };
 use hub_elements_ui::{look, ready, with_figures};
 use hub_ui::{
     ActiveStyle, Button, Icon, Notice, Picked, StyledText, Tone, Toolbar, is_markdown, menu, page_width, progress_ring,
-    screen, smooth,
+    screen, shortcut, smooth,
+};
+use hub_views::files::{
+    merge::{difference, merge, moved},
+    text::{Form, language_of, read, same_box, with_line_ends, written},
 };
 use uuid::Uuid;
 
-use crate::{files::show_in_folder, pictures::open_elsewhere};
-use merge::{difference, merge, moved};
-use raw::Form;
+use crate::{files::show_in_folder, pictures::open_elsewhere, print::print_text};
 
 /// What the keys of these windows begin with. The rest is the id of the file.
 pub const TEXT: &str = "text";
@@ -57,8 +58,11 @@ pub fn show_text(file: &File, cx: &mut App) {
 }
 
 fn thing_of(kind: &str, id: Uuid, name: SharedString, from: From) -> Thing {
-    Thing::new(format!("{kind}:{id}"), name.clone(), Icon::Notes, SIZE, move |_, cx| {
-        cx.new(|cx| Reader::new(id, name.clone(), from.clone(), cx))
+    Thing::new(format!("{kind}:{id}"), name.clone(), Icon::Notes, SIZE, move |window, cx| {
+        let reader = cx.new(|cx| Reader::new(id, name.clone(), from.clone(), cx));
+        // The keys work without a click into it.
+        window.focus(&reader.read(cx).focus.clone(), cx);
+        reader
     })
 }
 
@@ -79,7 +83,7 @@ struct There {
 
 impl There {
     fn of(content: &[u8]) -> Option<Self> {
-        let (text, form) = raw::read(content)?;
+        let (text, form) = read(content)?;
         Some(Self { text, form, mark: mark_of(content) })
     }
 }
@@ -99,6 +103,7 @@ enum State {
 
 pub struct Reader {
     id: Uuid,
+    focus: FocusHandle,
     name: SharedString,
     from: From,
     file: Option<File>,
@@ -151,6 +156,7 @@ impl Reader {
         });
         let mut this = Self {
             id,
+            focus: cx.focus_handle(),
             name,
             from,
             file: None,
@@ -204,28 +210,24 @@ impl Reader {
         (self.is_loading, self.is_outdated) = (true, false);
         let known = self.file.clone().filter(|_| matches!(self.state, State::Here(_)));
         let (session, id) = (self.session.clone(), self.id);
-        let answer = online(cx, async move { fetch(&session, id, known.as_ref()).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.is_loading = false;
-                // What was saved in the meantime is newer than the answer.
-                if this.is_saving || this.is_outdated {
-                    this.is_outdated = true;
-                    return this.load(cx);
+        cx.ask(async move { fetch(&session, id, known.as_ref()).await }, |this, answer, cx| {
+            this.is_loading = false;
+            // What was saved in the meantime is newer than the answer.
+            if this.is_saving || this.is_outdated {
+                this.is_outdated = true;
+                return this.load(cx);
+            }
+            match answer {
+                Ok(Fetched::Same(file)) => this.file = Some(file),
+                Ok(Fetched::New(file, there)) => {
+                    this.file = Some(file);
+                    this.arrived(there, cx);
                 }
-                match answer {
-                    Ok(Fetched::Same(file)) => this.file = Some(file),
-                    Ok(Fetched::New(file, there)) => {
-                        this.file = Some(file);
-                        this.arrived(there, cx);
-                    }
-                    Ok(Fetched::TooLong) => this.give_up(TOO_LONG, cx),
-                    Ok(Fetched::Gone) => this.give_up("This file was deleted or is no longer shared with you.", cx),
-                    Err(error) => this.fail(&error, cx),
-                }
-                cx.notify();
-            })
+                Ok(Fetched::TooLong) => this.give_up(TOO_LONG, cx),
+                Ok(Fetched::Gone) => this.give_up("This file was deleted or is no longer shared with you.", cx),
+                Err(error) => this.fail(&error, cx),
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -265,7 +267,9 @@ impl Reader {
 
     fn can_edit(&self) -> bool {
         let is_open = |file: &File| file.home.as_ref().is_none_or(|home| home.can_edit);
-        self.file.as_ref().is_some_and(|file| file.within.is_none() && is_open(file))
+        // An earlier version stays as it was.
+        let is_whole = |file: &File| file.within.is_none() && file.kind != FileKind::Part;
+        self.file.as_ref().is_some_and(|file| is_whole(file) && is_open(file))
     }
 
     /// The file, and what the hub holds of it, if there is something else in the window.
@@ -330,6 +334,7 @@ impl Reader {
             // What was written has to be laid out.
             self.is_new = true;
             self.save(cx);
+            window.focus(&self.focus, cx);
         } else if let Some((editor, ..)) = &self.editor {
             editor.update(cx, |editor, cx| editor.focus(window, cx));
         }
@@ -337,7 +342,7 @@ impl Reader {
     }
 
     fn tick(&mut self, event: &TaskToggleEvent, cx: &mut Context<Self>) {
-        let Some(at) = same_box(&self.text, &ready(&self.text), event.marker_range()) else { return };
+        let Some(at) = same_box(&self.text, &drawn(&self.text), event.marker_range()) else { return };
         self.text.replace_range(at, if event.checked() { "[x]" } else { "[ ]" });
         self.is_new = true;
         self.save(cx);
@@ -367,7 +372,7 @@ impl Reader {
     /// Gives the views what is new, without moving anything that somebody looks at.
     fn bring_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_laid_out() {
-            let text = ready(&self.text);
+            let text = drawn(&self.text);
             match &self.laid_out {
                 Some(there) => there.update(cx, |there, cx| there.set_text(&text, cx)),
                 None => self.laid_out = Some(cx.new(|cx| TextViewState::markdown(&text, cx))),
@@ -411,6 +416,7 @@ impl Reader {
         let detail = match &self.file {
             _ if self.is_saving || self.unsaved().is_some() => "Saving…".to_owned(),
             Some(_) if self.is_editing => "Saved".to_owned(),
+            Some(file) if file.kind == FileKind::Part => "Earlier version".to_owned(),
             Some(file) => format!("Edited {}", ago(file.taken_at)),
             None => String::new(),
         };
@@ -430,6 +436,10 @@ impl Reader {
         let mut deeds: Vec<(Picked, Deed)> = Vec::new();
         if !open::is_program(&self.name) {
             deeds.push((Picked::from("Open in another app").icon(Icon::Apart), |this, cx| this.open_elsewhere(cx)));
+        }
+        if is_here {
+            let print: Deed = |this, cx| print_text(&this.name, &this.text, cx);
+            deeds.push((Picked::from("Print").icon(Icon::Named("printer")).keys(shortcut("Ctrl+P")), print));
         }
         if self.file.is_some() {
             deeds.push((Picked::from("Show in folder").icon(Icon::Folder), |this, cx| {
@@ -493,12 +503,12 @@ impl Reader {
                 None => {
                     let is_code = language_of(&self.name).is_some() && !is_markdown(&self.name);
                     let editor = self.editor.as_ref().map(|(editor, ..)| {
-                        Editor::new(editor)
+                        let editor = Editor::new(editor)
                             .readonly(!self.is_editing)
                             .appearance(false)
                             .bordered(false)
-                            .h(relative(1.))
-                            .text_code(&style)
+                            .h(relative(1.));
+                        if is_code { editor.text_code(&style) } else { editor.text_reading(&style) }
                     });
                     let beside = if is_code { px(8.) } else { beside - px(12.) };
                     div().size_full().px(beside).pt(px(8.)).children(editor).into_any_element()
@@ -506,6 +516,11 @@ impl Reader {
             },
         }
     }
+}
+
+/// The Markdown as it is laid out for reading.
+fn drawn(text: &str) -> String {
+    with_line_ends(&ready(text)).into_owned()
 }
 
 const TOO_LONG: &str = "This file is too large to show here.";
@@ -542,7 +557,7 @@ async fn keep(session: &Session, file: File, mut there: There, mut text: String)
     const TRIES: usize = 5;
     let mut tries = 0;
     loop {
-        let content = raw::written(&text, there.form);
+        let content = written(&text, there.form);
         let mark = mark_of(&content);
         tries += 1;
         match session.replace_content(&file, there.mark.clone(), content).await {
@@ -555,27 +570,6 @@ async fn keep(session: &Session, file: File, mut there: There, mut text: String)
             Err(error) => return Err(error),
         }
     }
-}
-
-/// The name that colors go by. Nothing for plain words.
-fn language_of(name: &str) -> Option<&str> {
-    let name = name.trim_end_matches(['.', ' ']);
-    let ending = name.rsplit('.').next().unwrap_or(name);
-    let is_plain = ["txt", "text", "log", "srt", "vtt"].iter().any(|plain| ending.eq_ignore_ascii_case(plain));
-    let is_document = !name.contains('.') && !["makefile", "dockerfile", "justfile"].contains(&&*name.to_lowercase());
-    (!is_plain && !is_document).then_some(ending)
-}
-
-/// Where the box to tick is in a text that was drawn a little differently.
-fn same_box(text: &str, drawn: &str, at: Range<usize>) -> Option<Range<usize>> {
-    let boxes = |text: &str| -> Vec<usize> {
-        let mut all: Vec<usize> =
-            ["[ ]", "[x]", "[X]"].iter().flat_map(|one| text.match_indices(one)).map(|it| it.0).collect();
-        all.sort_unstable();
-        all
-    };
-    let index = boxes(drawn).binary_search(&at.start).ok()?;
-    boxes(text).get(index).map(|start| *start..*start + 3)
 }
 
 impl Render for Reader {
@@ -606,36 +600,16 @@ impl Render for Reader {
             .size_full()
             .flex()
             .flex_col()
+            .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 // It is saved anyway, but the fingers of many people do this.
                 if event.keystroke.modifiers.secondary(cx) && event.keystroke.key == "s" {
                     this.save(cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &Print, _, cx| print_text(&this.name, &this.text, cx)))
             .child(smooth("trouble").children(trouble))
             .child(div().flex_1().min_h_0().w_full().child(self.body(window, cx)));
         screen(self.bar(cx), body, cx).into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_box_is_found_again() {
-        let text = "Cost \\(5\\)\n- [ ] Tent\n- [x] Map";
-        let drawn = "Cost $5$\n- [ ] Tent\n- [x] Map";
-        let at = drawn.find("[x]").unwrap();
-        let found = same_box(text, drawn, at..at + 3).unwrap();
-        assert_eq!(&text[found.clone()], "[x]");
-        assert_eq!(found.start, text.find("[x]").unwrap());
-        assert_eq!(same_box("no list", drawn, at..at + 3), None);
-    }
-
-    #[test]
-    fn code_has_a_language() {
-        let names = ["a.rs", "Notes.TXT", "README", "Makefile", "list.md", "x.json"].map(language_of);
-        assert_eq!(names, [Some("rs"), None, None, Some("Makefile"), Some("md"), Some("json")]);
     }
 }

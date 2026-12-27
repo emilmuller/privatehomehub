@@ -1,5 +1,6 @@
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
+#[cfg(not(target_family = "wasm"))]
 use hub_away::Flow;
 use hub_crypto::{
     account::AccountKey,
@@ -12,18 +13,16 @@ use hub_protocol::{
     LoginFinish, LoginStart, LoginStarted, NewDevice, PlaceConfig, Problem, RegisterFinish, RegisterStart,
     RegisterStarted, RestoreHome, Restored, RestoredHome, Secret, SignedIn, clean_name,
 };
-use hub_tls::{LearnedKey, Trust};
 use reqwest::Response;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::sync::watch;
 
 use crate::{
     Error, SavedSession, Session,
-    road::{Road, Whereabouts, client},
+    password::is_strong,
+    phone::device_name,
+    road::{Road, Whereabouts, key_at},
 };
-
-/// How long an address that somebody typed may take to answer.
-const PATIENCE: Duration = Duration::from_secs(6);
 
 /// How long a small computer may take to start again with the databases of a large home.
 const STARTS_WITHIN: Duration = Duration::from_secs(10 * 60);
@@ -60,11 +59,7 @@ impl Hub {
     /// Nothing proves yet that this is the right hub. Signing in does.
     pub async fn find(address: &str) -> Result<Self, Error> {
         let address = complete(address);
-        let learned = LearnedKey::default();
-        let client = client(Trust::Learn(learned.clone()))?;
-        let client = client.connect_timeout(PATIENCE).build().map_err(|_| Error::Protocol)?;
-        read::<HubInfo>(client.get(url(&address, "/hub")).send().await?).await?;
-        let key = learned.get().ok_or(Error::Protocol)?;
+        let key = key_at(&address).await?;
         Self::reach(Whereabouts { addresses: vec![address], ..Default::default() }, key).await
     }
 
@@ -109,6 +104,7 @@ impl Hub {
     }
 
     /// Packets that may get lost, to the hub and back, while this device is not at home.
+    #[cfg(not(target_family = "wasm"))]
     pub fn flow(&self, number: u64) -> Option<Flow> {
         self.road.flow(number)
     }
@@ -163,17 +159,18 @@ impl Hub {
             loop {
                 match Self::reach_at(self.road.addresses(), hub_key).await {
                     Ok(hub) => return hub,
-                    Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+                    Err(_) => hub_tasks::sleep(Duration::from_secs(1)).await,
                 }
             }
         };
-        let hub = tokio::time::timeout(STARTS_WITHIN, started).await.map_err(|_| Error::Unreachable)?;
+        let hub = hub_tasks::timeout(STARTS_WITHIN, started).await.map_err(|_| Error::Unreachable)?;
         Ok((hub, restored))
     }
 
     /// Creates an account with a link, or chooses a new password with a recovery link.
     pub async fn sign_up(&self, link: &HubLink, form: SignUp) -> Result<Session, Error> {
         let password = form.password;
+        let is_strong = is_strong(&password, &[&form.username, &form.name]);
         let (registration, request) = Registration::start(&password).map_err(|_| Error::Protocol)?;
         let started: RegisterStarted = self
             .post("/auth/register/start", &RegisterStart { secret: link.secret.clone(), request: request.into() })
@@ -191,6 +188,7 @@ impl Hub {
             hub_name: form.hub_name,
             upload: result.upload.into(),
             wrapped_account_key: account_key.wrap(&result.export_key).into(),
+            is_strong,
             device: this_device(&device_key, &away_key),
         };
         let signed_in: SignedIn = self.post("/auth/register/finish", &request).await?;
@@ -221,10 +219,11 @@ impl Hub {
         password: &str,
         code: Option<Bytes>,
     ) -> Result<Session, Error> {
+        let is_strong = is_strong(password, &[username]);
         let (login, request) = Login::start(password).map_err(|_| Error::Protocol)?;
         let request = login_start(username, request, &device_key);
         let started: LoginStarted = self.post("/auth/login/start", &request).await?;
-        let (signed_in, export_key) = self.finish(login, started, &device_key).await?;
+        let (signed_in, export_key) = self.finish(login, started, &device_key, Some(is_strong)).await?;
         let account_key =
             AccountKey::unwrap(&signed_in.wrapped_account_key.0, &export_key).map_err(|_| Error::Protocol)?;
         self.come_in(signed_in, device_key, account_key, code).await
@@ -236,10 +235,11 @@ impl Hub {
         let (login, request) = Login::start(code).map_err(|_| Error::Protocol)?;
         let request = login_start(saved.username(), request, &device_key);
         let CodeLoginStarted { login: started, left } = self.post("/auth/login/code", &request).await?;
-        let (signed_in, export_key) = self.finish(login, started, &device_key).await.map_err(|error| match error {
-            Error::WrongPassword => Error::WrongCode { left },
-            other => other,
-        })?;
+        let (signed_in, export_key) =
+            self.finish(login, started, &device_key, None).await.map_err(|error| match error {
+                Error::WrongPassword => Error::WrongCode { left },
+                other => other,
+            })?;
         let account_key = AccountKey::unwrap(&sealed.0, &export_key).map_err(|_| Error::NoCode)?;
         let session = self.come_in(signed_in, device_key, account_key, Some(sealed.clone())).await?;
         session.uses_passkey_of(saved);
@@ -251,11 +251,36 @@ impl Hub {
         login: Login,
         started: LoginStarted,
         device_key: &DeviceKey,
+        is_strong: Option<bool>,
     ) -> Result<(SignedIn, ExportKey), Error> {
+        let (finish, export_key) = self.prove(login, started, device_key, is_strong).await?;
+        Ok((self.post("/auth/login/finish", &finish).await?, export_key))
+    }
+
+    /// Only somebody who knows the password can say this.
+    async fn prove(
+        &self,
+        login: Login,
+        started: LoginStarted,
+        device_key: &DeviceKey,
+        is_strong: Option<bool>,
+    ) -> Result<(LoginFinish, ExportKey), Error> {
         let (hub, device) = (self.key(), device_key.public_key());
         let result = slow(move || login.finish(&started.response.0, &hub, &device)).await?;
-        let finish = LoginFinish { login_id: started.login_id, finalization: result.finalization.into() };
-        Ok((self.post("/auth/login/finish", &finish).await?, result.export_key))
+        let finish = LoginFinish { login_id: started.login_id, finalization: result.finalization.into(), is_strong };
+        Ok((finish, result.export_key))
+    }
+
+    /// The same for somebody who is signed in already.
+    pub(crate) async fn prove_password(
+        &self,
+        username: &str,
+        password: &str,
+        device_key: &DeviceKey,
+    ) -> Result<LoginFinish, Error> {
+        let (login, request) = Login::start(password).map_err(|_| Error::Protocol)?;
+        let started: LoginStarted = self.post("/auth/login/start", &login_start(username, request, device_key)).await?;
+        Ok(self.prove(login, started, device_key, None).await?.0)
     }
 
     pub(crate) async fn come_in(
@@ -265,7 +290,8 @@ impl Hub {
         account_key: AccountKey,
         code: Option<Bytes>,
     ) -> Result<Session, Error> {
-        let hub = self.known_as(AwayKey::of_device(&device_key)).await?;
+        let mut hub = self.known_as(AwayKey::of_device(&device_key)).await?;
+        hub.info = signed_in.me.hub.clone();
         Ok(Session::new(hub, signed_in, device_key, account_key, code))
     }
 
@@ -283,7 +309,7 @@ impl Hub {
 pub(crate) async fn slow<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, PasswordError> + Send + 'static,
 ) -> Result<T, Error> {
-    let result = tokio::task::spawn_blocking(work).await.map_err(|_| Error::Protocol)?;
+    let result = hub_tasks::spawn_blocking(work).await.map_err(|_| Error::Protocol)?;
     result.map_err(|error| match error {
         PasswordError::WrongPassword => Error::WrongPassword,
         PasswordError::Malformed => Error::Protocol,
@@ -297,8 +323,8 @@ fn login_start(username: &str, request: Vec<u8>, device: &DeviceKey) -> LoginSta
 
 pub(crate) fn this_device(key: &DeviceKey, away_key: &AwayKey) -> NewDevice {
     NewDevice {
-        name: computer(),
-        platform: std::env::consts::OS.into(),
+        name: device_name(),
+        platform: if cfg!(target_family = "wasm") { "browser" } else { std::env::consts::OS }.into(),
         public_key: key.public_key().as_bytes().to_vec().into(),
         away: Some(away_key.name().to_vec().into()),
     }
@@ -345,10 +371,4 @@ mod tests {
         assert_eq!(complete("fd00::1"), "[fd00::1]:7443");
         assert_eq!(complete("[fd00::1]:99"), "[fd00::1]:99");
     }
-}
-
-/// What this computer is called on the network.
-pub(crate) fn computer() -> String {
-    let name = gethostname::gethostname().into_string().ok();
-    name.filter(|name| !name.is_empty()).unwrap_or("Computer".into())
 }

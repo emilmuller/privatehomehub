@@ -6,6 +6,7 @@ use futures::future::join_all;
 use hub_home::Preview;
 use hub_protocol::notices::Notice;
 use jiff::{ToSpan, civil::Date};
+use tokio::sync::Semaphore;
 
 use crate::{Asked, Lookout, Notices, Result, look, named, order};
 
@@ -13,6 +14,8 @@ use crate::{Asked, Lookout, Notices, Result, look, named, order};
 const MOST_SPANS: usize = 6;
 /// So many days between two changes are looked at as well, because that is one question instead of two.
 const CLOSE: i32 = 7;
+/// So many parts are asked at the same time.
+const AT_ONCE: usize = 4;
 
 /// What would be different for one person.
 #[derive(Debug, Clone, Default)]
@@ -31,7 +34,10 @@ impl Notices {
     pub async fn difference(&self, asked: &Asked, preview: &Preview, days: &[Date]) -> Result<Difference> {
         let spans = spans(asked.today(), days);
         let lookouts = self.lookouts();
+        // Everybody at home shares the connections to the database, so not all of them ask at the same time.
+        let turns = Semaphore::new(AT_ONCE);
         let looks = lookouts.iter().map(async |lookout| {
+            let _turn = turns.acquire().await;
             let (now, then) = futures::join!(
                 everything(&**lookout, asked, &spans),
                 preview.shows(everything(&**lookout, asked, &spans))

@@ -6,8 +6,9 @@ use std::{panic::resume_unwind, thread};
 const STACK: usize = 8 << 20;
 
 /// What a hub writes into its log, unless `HOMEHUB_LOG` says something else. The reader of web pages warns of every text
-/// that is misplaced in a table, which is in most emails, although it puts it where a browser would.
-pub const LOG: &str = "info,sqlx=warn,html5ever=error";
+/// that is misplaced in a table, which is in most emails, although it puts it where a browser would. And what speaks with
+/// MCP servers calls it fatal when somebody has to sign in, which the connector says itself.
+pub const LOG: &str = "info,sqlx=warn,html5ever=error,rmcp=warn,rmcp::transport::worker=off";
 
 /// Runs a whole program, as `#[tokio::main]` does, with enough room on the stack for a hub on every system.
 pub fn program<W: Future<Output: Send>>(work: impl FnOnce() -> W + Send) -> W::Output {

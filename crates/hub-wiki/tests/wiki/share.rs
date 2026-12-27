@@ -1,6 +1,9 @@
 //! Showing pages and memories to other people, and taking them back.
 
-use hub_protocol::Audience::{Circle, Home, Private};
+use hub_protocol::{
+    Audience::{Circle, Home, Private},
+    Chosen,
+};
 use hub_wiki::KeptFrom;
 use sqlx::{PgPool, Row};
 
@@ -65,7 +68,7 @@ fn known_from(page: &WikiPage) -> Vec<Vec<&str>> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_goes_to_those_who_may_see_it_and_back() {
     let kit = Kit::new().await;
-    let group = Circle(kit.circles.with(EMIL, [ANNA]).await.unwrap().id);
+    let group = Circle(kit.circles.with(EMIL, &Chosen::people([ANNA])).await.unwrap().id);
     let mine = kit.of(Private, EMIL).await;
 
     let signed = kit.said("Nordlys has signed", "Nordlys has signed, but they pay badly", false).await;
@@ -114,7 +117,7 @@ async fn a_page_goes_to_those_who_may_see_it_and_back() {
     let shared = seen.sources.iter().find(|source| source.kind == "shared").unwrap();
     assert_eq!((shared.by.as_deref(), shared.text.as_str(), shared.thing), (Some("Emil"), "", None));
     assert!(seen.lines.iter().all(|line| !line.private));
-    assert_eq!(hers.history(Some(id), 10, Sight::All).await.unwrap().len(), 1, "not how it was before");
+    assert_eq!(hers.history(id, 10, Sight::All).await.unwrap().len(), 1, "not how it was before");
     for words in ["pay badly", "between us", "Contract of employment", "Your balance"] {
         assert_eq!(kit.who_has(words).await, only_emil, "{words}");
     }
@@ -125,7 +128,7 @@ async fn a_page_goes_to_those_who_may_see_it_and_back() {
     let there = |cards: Vec<protocol::wiki::WikiCard>| cards.iter().any(|card| card.id == id);
     assert!(!there(mine.cards(Sight::All).await.unwrap()));
     assert_eq!(page(&mine, "Work").await.links, [WikiLink { name: "Customers".into(), of: group, page: id }]);
-    let before = mine.history(Some(id), 10, Sight::All).await.unwrap();
+    let before = mine.history(id, 10, Sight::All).await.unwrap();
     assert!(before.len() == 2 && before.iter().all(|edit| edit.of == group && !edit.is_gone), "{before:?}");
     assert!(matches!(mine.go_back(&emil(), id, 1).await, Err(WikiError::NotFound)));
 
@@ -144,7 +147,7 @@ async fn a_page_goes_to_those_who_may_see_it_and_back() {
     as_first(&page(&mine, "Customers").await);
     for wiki in [&home, &hers] {
         assert!(!there(wiki.cards(Sight::All).await.unwrap()));
-        assert!(wiki.history(Some(id), 10, Sight::All).await.unwrap().is_empty());
+        assert!(wiki.history(id, 10, Sight::All).await.unwrap().is_empty());
     }
     for words in ["Their boat cost", "a dog", "They like coffee"] {
         let found = kit.who_has(words).await;
@@ -168,7 +171,7 @@ fn as_first_texts(page: &WikiPage, first: &WikiPage) {
 #[tokio::test(flavor = "multi_thread")]
 async fn what_the_keeper_of_the_family_wrote_is_theirs() {
     let kit = Kit::new().await;
-    let group = Circle(kit.circles.with(EMIL, [ANNA]).await.unwrap().id);
+    let group = Circle(kit.circles.with(EMIL, &Chosen::people([ANNA])).await.unwrap().id);
     let home = kit.wikis.home();
     let nuts = kit.remember(&[Audience::Home], "Leo is allergic to nuts", "Leo can't eat nuts", false).await;
     let page_of_leo = new_page("Leo", vec![add("Allergic to nuts", from(Evidence::Source(nuts), "nuts"))]);
@@ -196,7 +199,7 @@ async fn what_the_keeper_of_the_family_wrote_is_theirs() {
 #[tokio::test(flavor = "multi_thread")]
 async fn whoever_said_something_can_take_it_back_from_the_others() {
     let kit = Kit::new().await;
-    let group = Circle(kit.circles.with(EMIL, [ANNA]).await.unwrap().id);
+    let group = Circle(kit.circles.with(EMIL, &Chosen::people([ANNA])).await.unwrap().id);
     let (home, hers) = (kit.wikis.home(), kit.of(Private, ANNA).await);
     // Anna said it, and somehow everybody got to know.
     let raise = kit.remember(&[Audience::Home], "Anna gets a raise", "I'm getting a raise in May", false).await;

@@ -84,11 +84,13 @@ impl Daylight {
         };
         let sun: [f64; 25] = std::array::from_fn(|hour| at(hour as i64 * 60).sun_altitude);
         // The upper edge of the sun shows a little before its centre is level with the horizon.
-        const EDGE: f64 = -0.83;
+        const EDGE: f64 = -0.833;
         let crossing = |up: bool| {
             let is_up = |altitude: f64| altitude > EDGE;
             let hour = (0..24).find(|hour| is_up(sun[*hour]) != up && is_up(sun[hour + 1]) == up)?;
-            let minutes = (0..60).find(|minute| is_up(at(hour as i64 * 60 + minute).sun_altitude) == up).unwrap_or(59);
+            // The minute in which it happens, as Weather has it, and not the first full one after that.
+            let is_over = |minute: &i64| is_up(at(hour as i64 * 60 + minute + 1).sun_altitude) == up;
+            let minutes = (0..60).find(is_over).unwrap_or(59);
             Time::new(hour as i8, minutes as i8, 0, 0).ok()
         };
         let noon = at(12 * 60);
@@ -153,15 +155,6 @@ impl Daylight {
         across(self.halves(hours).map(|sun| color(sun, dark)).collect())
     }
 
-    /// The same without colours: a line of light that is bright while the sun is up, and faint at night.
-    pub fn gleam(&self, hours: Range<usize>, light: Hsla) -> AnyElement {
-        const NIGHT: f32 = 0.2;
-        const DAY: f32 = 0.62;
-        // From the first light on, and all of it once the sun is well above the horizon.
-        let share = |sun: f64| ((sun + 6.) / 12.).clamp(0., 1.) as f32;
-        across(self.halves(hours).map(|sun| light.opacity(NIGHT + (DAY - NIGHT) * share(sun))).collect())
-    }
-
     /// The night as a shadow over a day, between the same hours.
     pub fn shade(&self, night: Hsla) -> AnyElement {
         let bands: Vec<_> = (0..24)
@@ -178,9 +171,8 @@ impl Daylight {
 fn across(colors: Vec<Hsla>) -> AnyElement {
     let fade = |from: Hsla, to: Hsla| {
         let color = linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.));
-        // A hair wider, so that nothing shines through between two of them. See-through ones would show that.
-        let wider = if from.a < 1. { px(0.) } else { px(-0.5) };
-        div().h_full().flex_1().mr(wider).bg(color)
+        // A hair wider, so that nothing shines through between two of them.
+        div().h_full().flex_1().mr(px(-0.5)).bg(color)
     };
     let bands: Vec<_> = colors.windows(2).map(|pair| fade(pair[0], pair[1])).collect();
     div().absolute().inset_0().flex().children(bands).into_any_element()

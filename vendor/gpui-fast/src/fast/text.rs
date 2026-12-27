@@ -808,7 +808,9 @@ impl LineShaping {
             .numbers
             .lock()
             .shape(platform_text_system, text, font_size, runs)
-            .unwrap_or_else(|| platform_text_system.layout_line(text, font_size, runs));
+            .unwrap_or_else(|| {
+                crate::fast::emoji::layout_line(platform_text_system, text, font_size, runs)
+            });
         self.lines_shaped.fetch_add(1, Ordering::Relaxed);
         if let Some(started_at) = started_at {
             self.shape_nanos

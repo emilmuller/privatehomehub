@@ -95,6 +95,13 @@ impl Wanted {
         }
     }
 
+    /// How well this word of a text is what somebody looks for, from 0 to 1.
+    pub fn fits_to(&self, word: &str) -> f32 {
+        let mut other = Other::default();
+        other.is_now(word);
+        self.fits(&mut other)
+    }
+
     fn fits(&self, other: &mut Other) -> f32 {
         let (wanted, word) = (self.word.as_str(), other.word);
         if word == wanted {
@@ -120,8 +127,10 @@ impl Wanted {
         if let Some(before) = find(wanted, word).filter(|_| word.len() >= SHORTEST_PART) {
             return if before == 1 { 0.0 } else { 0.3 + 0.5 * theirs / mine };
         }
-        // A number that is nearly right is wrong.
-        if wanted.starts_with(|c: char| c.is_ascii_digit()) || word.starts_with(|c: char| c.is_ascii_digit()) {
+        // A number that is nearly right is wrong, also in a name such as “scan0121”.
+        let is_number = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
+        let digits = |word| str::bytes(word).filter(u8::is_ascii_digit);
+        if is_number(wanted) || is_number(word) || !digits(wanted).eq(digits(word)) {
             return 0.0;
         }
         // One slip, and nearly everybody gets the first letter right. Two would make a grandfather of a grandmother.
@@ -222,9 +231,11 @@ pub fn around(text: &str, wanted: &[Wanted], worth: &[f32], length: usize) -> (S
         shown.push_str("… ");
     }
     let begin = shown.len();
+    // Words such as “the” are everywhere and tell nothing, unless somebody looks for nothing else.
+    let tells = |n: usize| wanted[n].is_open || !wanted[n].is_common || wanted.iter().all(|wanted| wanted.is_common);
+    let here = places.iter().filter(|(place, n)| place.start >= from && place.end <= to && tells(*n));
+    let mut marked = here.map(|(place, _)| place).peekable();
     // One space or one line break between two words, whatever it looks like in the original.
-    let mut marked =
-        places.iter().map(|(place, _)| place).filter(|place| place.start >= from && place.end <= to).peekable();
     let mut began = None;
     for (at, letter) in text[from..to].char_indices().map(|(at, letter)| (from + at, letter)) {
         if began.is_some_and(|(end, _)| at >= end)
@@ -290,6 +301,7 @@ mod tests {
         for (word, other) in [
             ("tannlege", "dyrlege"),
             ("2024", "2025"),
+            ("scan0121", "scan0120"),
             ("hest", "fest"),
             ("skole", "skog"),
             ("bestemor", "bestefar"),

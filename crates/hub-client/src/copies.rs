@@ -13,9 +13,11 @@ use std::{
 
 use bytes::Bytes;
 use hub_crypto::locker::Locker;
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{Timestamp, ZonedDateTime};
 use reqwest::Url;
 use serde::{Serialize, de::DeserializeOwned};
+
+use crate::now;
 
 /// How much room the copies of one account may take, and how long one stays that nobody has asked for again. Pictures
 /// have their own, because a few hundred of them would push out everything there is to read.
@@ -42,10 +44,11 @@ const KEPT: &[(&str, Holds)] = &[
     ("/albums", Holds::Always),
     ("/arrangement", Holds::Always),
     ("/assistant", Holds::Always),
+    ("/attachments", Holds::Always),
+    ("/background", Holds::Always),
     ("/calendar/agenda", Holds::Always),
     ("/calendar/countries", Holds::Always),
     ("/calendar/events", Holds::Always),
-    ("/calendar/places", Holds::Always),
     ("/calendar/providers", Holds::Always),
     ("/calendars", Holds::Always),
     ("/circles", Holds::Always),
@@ -167,7 +170,7 @@ impl Copies {
     pub(crate) fn read(&self, question: &Question) -> Option<Bytes> {
         let file = self.file(question);
         let from = Timestamp::try_from(fs::metadata(&file).ok()?.modified().ok()?).ok()?;
-        if !question.holds.is_true(from, Timestamp::now(), &TimeZone::system()) {
+        if !question.holds.is_true(from, &now()) {
             return None;
         }
         self.locker.open(question.words.as_bytes(), &fs::read(file).ok()?).ok().map(Bytes::from)
@@ -210,15 +213,16 @@ impl Copies {
 }
 
 impl Holds {
-    fn is_true(self, from: Timestamp, now: Timestamp, zone: &TimeZone) -> bool {
+    fn is_true(self, from: Timestamp, now: &ZonedDateTime) -> bool {
         match self {
             Self::Always => true,
-            Self::Today => zone.to_datetime(from).date() == zone.to_datetime(now).date(),
-            Self::Hours(hours) => now.duration_since(from).as_hours() < i64::from(hours),
+            Self::Today => now.time_zone().to_datetime(from).date() == now.date(),
+            Self::Hours(hours) => now.timestamp().duration_since(from).as_hours() < i64::from(hours),
         }
     }
 }
 
+#[allow(clippy::disallowed_methods, reason = "a browser has no folder with copies")]
 fn tidy(folder: &Path, mut room: u64) -> io::Result<()> {
     let mut files = files(folder)?;
     files.sort_by_key(|file| std::cmp::Reverse(file.at));
@@ -257,6 +261,8 @@ fn files(folder: &Path) -> io::Result<Vec<Kept>> {
 
 #[cfg(test)]
 mod tests {
+    use jiff::tz::TimeZone;
+
     use super::*;
 
     fn asks(address: &str) -> Option<Question> {
@@ -280,12 +286,14 @@ mod tests {
     fn an_answer_is_true_for_as_long_as_it_can_be() {
         let zone = TimeZone::get("Europe/Oslo").unwrap();
         let at = |text: &str| text.parse::<Timestamp>().unwrap();
-        let (evening, night) = (at("2026-12-25T22:30:00Z"), at("2026-12-25T23:30:00Z"));
-        assert!(Holds::Always.is_true(evening, at("2027-12-25T22:30:00Z"), &zone));
-        assert!(!Holds::Today.is_true(evening, night, &zone));
-        assert!(Holds::Today.is_true(at("2026-12-25T00:30:00Z"), evening, &zone));
-        assert!(Holds::Hours(3).is_true(evening, night, &zone));
-        assert!(!Holds::Hours(1).is_true(evening, night, &zone));
+        let there = |text: &str| at(text).to_zoned_datetime(zone.clone());
+        let evening = at("2026-12-25T22:30:00Z");
+        let night = there("2026-12-25T23:30:00Z");
+        assert!(Holds::Always.is_true(evening, &there("2027-12-25T22:30:00Z")));
+        assert!(!Holds::Today.is_true(evening, &night));
+        assert!(Holds::Today.is_true(at("2026-12-25T00:30:00Z"), &there("2026-12-25T22:30:00Z")));
+        assert!(Holds::Hours(3).is_true(evening, &night));
+        assert!(!Holds::Hours(1).is_true(evening, &night));
     }
 
     #[test]

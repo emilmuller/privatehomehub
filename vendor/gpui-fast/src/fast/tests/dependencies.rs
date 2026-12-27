@@ -3,6 +3,7 @@
 //! [`crate::fast::dependencies`].
 
 use crate::fast::dependencies::merge_sorted;
+use crate::{AppContext, TestAppContext};
 use std::rc::Rc;
 
 #[test]
@@ -75,4 +76,84 @@ fn a_subtree_built_again_reading_the_same_takes_the_list_it_had() {
             "a subtree built again reading the same should take the list it had"
         );
     }
+}
+
+/// After [`crate::App::draw_changed`] only what read a global that changed is built again, also deep inside others.
+#[crate::test]
+fn drawing_what_changed_builds_what_read_a_global(cx: &mut TestAppContext) {
+    use crate::{Entity, IntoElement, ParentElement, Render, Styled, div, px};
+    use std::{cell::Cell, rc::Rc};
+
+    struct Said(u32);
+    impl crate::Global for Said {}
+
+    struct Counts {
+        reads: bool,
+        built: Rc<Cell<usize>>,
+    }
+
+    impl Render for Counts {
+        fn render(
+            &mut self,
+            _: &mut crate::Window,
+            cx: &mut crate::Context<Self>,
+        ) -> impl IntoElement {
+            self.built.set(self.built.get() + 1);
+            let color = if self.reads { cx.global::<Said>().0 } else { 1 };
+            div().size(px(10.)).bg(crate::rgb(color))
+        }
+    }
+
+    struct Both(Entity<Counts>, Entity<Counts>, Rc<Cell<usize>>);
+
+    impl Render for Both {
+        fn render(
+            &mut self,
+            _: &mut crate::Window,
+            _: &mut crate::Context<Self>,
+        ) -> impl IntoElement {
+            self.2.set(self.2.get() + 1);
+            div()
+                .child(div().child(self.0.clone()))
+                .child(self.1.clone())
+        }
+    }
+
+    struct Page(Entity<Both>);
+
+    impl Render for Page {
+        fn render(
+            &mut self,
+            _: &mut crate::Window,
+            _: &mut crate::Context<Self>,
+        ) -> impl IntoElement {
+            div().size_full().child(self.0.clone())
+        }
+    }
+
+    let [reads, others, around] = [(); 3].map(|()| Rc::<Cell<usize>>::default());
+    cx.update(|cx| cx.set_global(Said(20)));
+    let window = cx.add_window(|_, cx| {
+        let of = |reads, built: &Rc<Cell<usize>>| Counts {
+            reads,
+            built: built.clone(),
+        };
+        let both = Both(
+            cx.new(|_| of(true, &reads)),
+            cx.new(|_| of(false, &others)),
+            around.clone(),
+        );
+        Page(cx.new(|_| both))
+    });
+    let counts = || [reads.get(), others.get(), around.get()];
+    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+    let before = counts();
+    cx.update(|cx| {
+        cx.set_global(Said(30));
+        cx.draw_changed();
+    });
+    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+    assert_eq!(counts(), [before[0] + 1, before[1], before[2]]);
 }

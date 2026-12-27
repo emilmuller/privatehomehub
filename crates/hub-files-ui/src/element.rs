@@ -8,12 +8,13 @@ use hub_client::{
     protocol::{Audience, File, FileKind, ProblemCode, WallPhoto, screens::Part},
 };
 use hub_elements_ui::Live;
-use hub_ui::{ActiveStyle, Style, StyledText};
+use hub_ui::{ActiveStyle, Reachable, Style, StyledText};
+use hub_views::files::date_of;
 use uuid::Uuid;
 
 use crate::{
     cover::photo,
-    files::{as_photo, date_of, icon_of, open_from_anywhere},
+    files::{as_photo, icon_of, open_from_anywhere},
     mosaic::{Room, open_photos},
     pictures::Pictures,
 };
@@ -109,7 +110,7 @@ impl Shown {
         let lines = files.iter().take(FILES).enumerate().map(|(index, file)| {
             let hover = c.subtle_hover;
             let picture = as_photo(file).filter(|_| file.has_preview).map(|it| {
-                let picture = photo(&it, false, px(8.), 1., &self.pictures, window, cx);
+                let picture = photo(&it, false, px(8.), &self.pictures, window, cx);
                 div().relative().flex_none().size(px(36.)).child(picture).into_any_element()
             });
             let note = match file.kind {
@@ -141,6 +142,7 @@ impl Shown {
                 .py(px(7.))
                 .rounded(style.metrics.control_radius)
                 .hover(move |this| this.bg(hover))
+                .reachable(cx)
                 .on_click(move |_, _, cx| open_from_anywhere(&to_open, cx))
                 .child(picture.unwrap_or_else(sign))
                 .child(

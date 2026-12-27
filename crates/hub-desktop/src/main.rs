@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod account;
 mod anywhere;
 mod as_apps;
 mod assistant_panel;
@@ -9,29 +8,23 @@ mod code;
 mod commands;
 mod desk;
 mod desktop;
-mod dock;
+mod device;
 mod drives;
 mod floating;
 mod handing;
-mod home;
-mod hub_details;
 mod installing;
-mod locate;
+mod leaves;
 mod lock;
-mod look;
 mod menus;
 mod pages;
-mod passkeys;
 mod pill;
-mod quick_add;
 mod remember;
 mod screenshots;
 mod search;
-mod sections;
 mod send_to;
-mod settings;
 mod share;
 mod shortcuts;
+mod sign_in_photo;
 mod single;
 mod start_by_itself;
 mod tray;
@@ -39,6 +32,7 @@ mod updates;
 mod welcome;
 mod window_menu;
 
+use hub_pages_ui::look;
 use tracing_subscriber::EnvFilter;
 
 use crate::single::Ask;
@@ -59,6 +53,7 @@ fn main() {
     let (log, _writes_the_rest_at_the_end) = tracing_appender::non_blocking(std::io::stdout());
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(log).init();
 
+    hub_pages_ui::is_on(device::this());
     let mut asked: Vec<String> = std::env::args().skip(1).collect();
     if installing::does(&mut asked) {
         return;
@@ -70,7 +65,8 @@ fn main() {
         }
         is
     };
-    if is(updates::AGAIN) {
+    let is_again = is(updates::AGAIN);
+    if is_again {
         single::quit_other();
     }
     let on_trial = is(updates::ON_TRIAL);
@@ -80,13 +76,12 @@ fn main() {
         [hub_app::OPEN, key, ..] => Some(Ask::Thing(key.into())),
         [menus::NEW, section, ..] => Some(Ask::New(section.into())),
         [menus::SEARCH, ..] => Some(Ask::Search),
-        [menus::QUICK_ADD, ..] => Some(Ask::QuickAdd),
         [menus::ASSISTANT, ..] => Some(Ask::Assistant),
         [hub_setup::SEND_TO, ref files @ ..] => Some(Ask::SendTo(files.iter().map(Into::into).collect())),
         [hub_setup::HANDLE, handed, ..] => Some(hub_app::Handed::from_words(handed).map_or(Ask::Hub, Ask::Open)),
         [menus::WALL, ..] => Some(Ask::Wall),
         // Only to be there, without a window.
-        [start_by_itself::QUIET, ..] => None,
+        [hub_app::QUIET, ..] => None,
         _ => Some(Ask::Hub),
     };
     let Some(mut only) = single::only(ask.as_ref()) else { return };
@@ -100,9 +95,9 @@ fn main() {
         only = again;
     }
     hub_extras::keep_in(extras());
-    // Whoever has to say first who they are sees the earth meanwhile.
+    // Whoever has to say first who they are sees it meanwhile.
     if ask.is_some() && !remember::comes_in_quietly() {
-        hub_ui::expect_earth();
+        look::first_scene().into_iter().for_each(hub_ui::expect_scene);
     }
     let app = gpui_kit::application().with_assets(hub_ui::Assets);
     // A click on the icon in the Dock.
@@ -110,19 +105,14 @@ fn main() {
     app.run(move |cx| {
         hub_ui::init(cx);
         hub_app::init(cx);
-        hub_find_ui::init(cx);
-        hub_elements_ui::asks(hub_chat_ui::ask, hub_chat_ui::press, cx);
-        hub_elements_ui::draws(hub_calendar_ui::element, cx);
-        hub_elements_ui::draws(hub_files_ui::element, cx);
-        hub_elements_ui::draws(hub_house_ui::element, cx);
-        hub_elements_ui::shows_photos(hub_files_ui::designed_photo, cx);
         look::init(cx);
+        hub_pages_ui::init(cx);
+        sign_in_photo::init(cx);
         desk::init(cx);
         commands::init(cx);
         menus::init(cx);
         as_apps::init(cx);
         search::init(cx);
-        quick_add::init(cx);
         pill::init(cx);
         send_to::init(cx);
         anywhere::init(cx);
@@ -140,6 +130,9 @@ fn main() {
         let ask = ask.or_else(|| look::is_on_wall(cx).then_some(Ask::Hub));
         let Some(ask) = ask else { return desk::wait_quietly(cx) };
         cx.activate(true);
+        if is_again && matches!(ask, Ask::Hub) {
+            return desk::go_on(cx);
+        }
         desk::does(ask, cx);
     });
 }
