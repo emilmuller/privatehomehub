@@ -151,11 +151,12 @@ async fn bind_to(
 
 #[cfg(test)]
 mod tests {
+    use hub_protocol::Place;
     use iroh_relay::server::{RelayConfig, Server, ServerConfig};
     use tokio::time::timeout;
 
     use super::*;
-    use crate::{Chosen, Place, address};
+    use crate::{Chosen, address};
 
     const PROTOCOL: &[u8] = b"test";
     const PATIENCE: Duration = Duration::from_secs(20);
