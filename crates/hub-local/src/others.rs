@@ -15,19 +15,29 @@ use parking_lot::Mutex;
 use tokio::{sync::watch, task::AbortHandle};
 use uuid::Uuid;
 
-use crate::{calls::Calls, folders::Folders, hands::Hands, history::History, pages::Pages, tools::Tools};
+use crate::{
+    calls::Calls, commands::Turns, folders::Folders, hands::Hands, history::History, pages::Pages, tools::Tools,
+};
 
 pub struct Others {
     worker: Worker,
     /// Everybody has a folder in here.
     place: PathBuf,
-    /// What is installed is there for everybody.
-    python: Arc<Python>,
-    runner: Arc<Runner>,
+    shared: Shared,
     machine: Option<String>,
     there: Mutex<HashMap<Uuid, Space>>,
     /// Counts up when somebody begins or ends to work.
     changes: watch::Sender<u64>,
+}
+
+/// What there is once on a computer, for everybody who uses it.
+#[derive(Clone)]
+pub struct Shared {
+    /// What is installed is there for everybody.
+    pub python: Arc<Python>,
+    pub runner: Arc<Runner>,
+    /// Two builds of two people are as slow as those of one.
+    pub turns: Arc<Turns>,
 }
 
 /// What somebody has here. It stays open, because a second one could not open the same files.
@@ -50,8 +60,8 @@ impl Others {
         machine: Option<String>,
         changes: watch::Sender<u64>,
     ) -> Self {
-        let (python, runner) = (tools.python.clone(), tools.runner.clone());
-        Self { worker, place, python, runner, machine, there: Mutex::default(), changes }
+        let (python, runner, turns) = (tools.python.clone(), tools.runner.clone(), tools.commands.turns.clone());
+        Self { worker, place, shared: Shared { python, runner, turns }, machine, there: Mutex::default(), changes }
     }
 
     /// From now on, it works for these people and nobody else.
@@ -80,15 +90,14 @@ impl Others {
 
     fn begin(&self, person: Uuid, place: PathBuf, space: &Space) -> AtWork {
         let files = place.join(FILES);
-        let runner = self.runner.for_somebody_else(place.join("commands"), files.clone());
+        let runner = self.shared.runner.for_somebody_else(place.join("commands"), files.clone());
         let hands = Hands::with(
             self.worker.on_behalf_of(person),
             Arc::new(Folders::of_somebody_else(place.join("folders.json"), person, files)),
             space.history.clone(),
             space.book.clone(),
             Pages::new(place.join("browser")),
-            self.python.clone(),
-            Arc::new(runner),
+            Shared { runner: Arc::new(runner), ..self.shared.clone() },
         );
         if let Some(machine) = &self.machine {
             hands.stand_for(machine);

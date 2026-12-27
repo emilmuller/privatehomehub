@@ -7,7 +7,8 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use hub_protocol::{
-    Destination, File, ProblemCode,
+    Keep, Kept, ProblemCode,
+    changes::DeletedBy,
     mail::{
         AboutAddress, AnswerInvitation, Away, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
         FileLook, FindNews, FindThreads, GuestList, Invitation, LARGEST_MAIL, Label, MailFile, MailNews, MailPage,
@@ -249,9 +250,9 @@ async fn keep_file(
     State(mail): State<Mail>,
     me: SignedIn,
     Path((id, index)): Path<(Uuid, u32)>,
-    Body(to): Body<Destination>,
-) -> Reply<File> {
-    Ok(Json(mail.keep_file(reader(&me), id, index, to).await?))
+    Body(keep): Body<Keep>,
+) -> Reply<Kept> {
+    Ok(Json(mail.keep_file(reader(&me), id, index, keep).await?))
 }
 
 #[derive(Deserialize)]
@@ -398,9 +399,8 @@ async fn change_label(
     Ok(Json(mail.change_label(reader(&me), id, &new).await?))
 }
 
-async fn remove_label(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
-    mail.remove_label(reader(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn remove_label(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: mail.remove_label(reader(&me), id).await? }))
 }
 
 async fn rules(State(mail): State<Mail>, me: SignedIn) -> Reply<Vec<Rule>> {
@@ -424,9 +424,8 @@ async fn change_rule(
     Ok(Json(mail.change_rule(reader(&me), id, &details).await?))
 }
 
-async fn remove_rule(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
-    mail.remove_rule(reader(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn remove_rule(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: mail.remove_rule(reader(&me), id).await? }))
 }
 
 async fn subscriptions(State(mail): State<Mail>, me: SignedIn) -> Reply<Vec<Subscription>> {
@@ -455,7 +454,6 @@ async fn change_template(
     Ok(Json(mail.save_template(reader(&me), Some(id), &content).await?))
 }
 
-async fn remove_template(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
-    mail.remove_template(reader(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn remove_template(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: mail.remove_template(reader(&me), id).await? }))
 }

@@ -10,7 +10,6 @@
 
 use std::sync::Arc;
 
-use futures::future::BoxFuture;
 use hub_changes::who_deletes;
 use hub_emoji::Emoji;
 use hub_postgres::trash::{self, Unwanted};
@@ -21,14 +20,13 @@ use hub_protocol::{
     projects::{NewProject, Project, ProjectChange, ProjectThing},
     wiki::{AppliesTo, Topic, WikiTopic},
 };
-use hub_wiki::{Person, Sight, Topics, Wiki, WikiError};
+use hub_wiki::{Person, Sight, Wiki, WikiError};
 use hub_words::shortened;
 use serde_json::Value;
 use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::{
-    Agents,
     account::{Account, WorksFor},
     books::{Books, Talk},
     clock,
@@ -276,6 +274,7 @@ impl Account {
     pub(crate) async fn project_changed(self: &Arc<Self>, id: Uuid) -> Result<()> {
         self.show_conversations_of(id).await?;
         self.emit(AiEvent::ProjectsChanged);
+        self.show_changes();
         Ok(())
     }
 
@@ -352,18 +351,14 @@ fn page_name(project: &str) -> String {
 }
 
 /// People can give instructions for each of their projects.
-impl Topics for Agents {
-    fn topics(&self, user: Uuid, person: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<WikiTopic>>> {
-        Box::pin(async move {
-            let projects = self.account(user, person).await?.projects().await?;
-            let topics = projects.into_iter().filter(|project| !project.archived).map(|project| WikiTopic {
-                applies_to: topic(project.id).into(),
-                name: page_name(&project.name),
-                audience: project.audience,
-            });
-            Ok(topics.collect())
-        })
-    }
+pub async fn topics(account: &Account) -> anyhow::Result<Vec<WikiTopic>> {
+    let projects = account.projects().await?;
+    let topics = projects.into_iter().filter(|project| !project.archived).map(|project| WikiTopic {
+        applies_to: topic(project.id).into(),
+        name: page_name(&project.name),
+        audience: project.audience,
+    });
+    Ok(topics.collect())
 }
 
 fn emoji(icon: &str) -> Result<Option<&'static Emoji>> {

@@ -27,15 +27,7 @@ pub async fn fetch(
     // Whatever is only half there must not look like a file that somebody can use.
     let coming = tempfile::Builder::new().prefix(".coming-").tempfile_in(&*folder).map_err(|error| in_words(&error))?;
     let mut file = tokio::fs::File::from_std(coming.reopen().map_err(|error| in_words(&error))?);
-    let fetched = worker.fetch(parcel, &mut file);
-    if folders.is_the_hub() {
-        tokio::select! {
-            fetched = fetched => fetched.map_err(|error| error.to_string())?,
-            () = room::is_gone(&folder) => return Err("The hub doesn't have enough storage for this".into()),
-        }
-    } else {
-        fetched.await.map_err(|error| error.to_string())?;
-    }
+    receive(worker, folders, &folder, parcel, &mut file).await?;
     drop(file);
     let steps: Vec<String> = within.split('/').map(tame).filter(|step| !step.is_empty()).collect();
     let within = steps.join("/");
@@ -49,6 +41,27 @@ pub async fn fetch(
     }
     Ok(path)
 }
+
+/// Writes down what is in a parcel, for something in this folder.
+pub async fn receive(
+    worker: &dyn Line,
+    folders: &Folders,
+    folder: &Path,
+    parcel: Uuid,
+    file: &mut tokio::fs::File,
+) -> Result<(), String> {
+    let fetched = worker.fetch(parcel, file);
+    let fetched = match folders.is_the_hub() {
+        true => tokio::select! {
+            fetched = fetched => fetched,
+            () = room::is_gone(folder) => return Err(NO_ROOM.into()),
+        },
+        false => fetched.await,
+    };
+    fetched.map_err(|error| error.to_string())
+}
+
+pub const NO_ROOM: &str = "The hub doesn't have enough storage for this";
 
 fn name_it(coming: tempfile::NamedTempFile, folder: &Path, name: &str) -> io::Result<String> {
     let name = Some(tame(name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "file".into());

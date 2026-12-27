@@ -11,12 +11,12 @@
 use std::collections::HashSet;
 
 use hub_ai::ToolDefinition;
-use hub_protocol::ai::ConversationKind;
+use hub_protocol::{ai::ConversationKind, wiki::Topic};
 
 use super::{
-    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, computer, data, delegate, element, event,
-    feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page, piece, places,
-    plugin, project, schedule, screen, script, served, visit, whereabouts,
+    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, computer, copy, data, delegate, element,
+    event, feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page, piece,
+    places, plugin, project, schedule, screen, script, served, visit, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -45,8 +45,11 @@ impl Group {
             talk.shown.task.is_none() && matches!(talk.shown.kind, ConversationKind::Idea | ConversationKind::Task);
         let was_used = |tool: &&str| talk.used.iter().any(|one| one == tool);
         talk.is_run() && (self.kinds.iter().any(is_about) || self.tools.iter().any(was_used))
-            // Most of what comes in belongs into one of these.
-            || talk.source.is_some() && [EVENTS, FILES, WIKI].contains(&self.name)
+            // Most of what comes in belongs into one of these. What somebody uploads is only put away.
+            || talk.source.as_ref().is_some_and(|topic| match *topic == Topic::files() {
+                true => self.name == FILES,
+                false => [EVENTS, FILES, WIKI].contains(&self.name),
+            })
             || self.name == DATA && is_idea
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
@@ -100,6 +103,7 @@ const GROUPS: &[Group] = &[
             <computer::StopRunning as Job>::NAME,
             <computer::UsePage as Job>::NAME,
             <computer::UseComputer as Job>::NAME,
+            <copy::CopyFiles as Job>::NAME,
         ],
         guides: &[Guide::Coding],
         kinds: &[],
@@ -113,7 +117,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: EVENTS,
-        about: "add, change, move and delete events in the calendar",
+        about: "add, change, move and delete calendar events",
         tools: &[<event::SaveEvent as Job>::NAME, <event::DeleteEvent as Job>::NAME],
         guides: &[],
         kinds: &["event"],
@@ -127,7 +131,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "calendars",
-        about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there already",
+        about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there",
         tools: &[of(deeds::CALENDARS)],
         guides: &[Guide::Audience],
         kinds: &[],

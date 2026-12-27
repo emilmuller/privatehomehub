@@ -4,7 +4,9 @@
 //! that has the things implements [`hub_changes::Trash`], because its other things are in the same database.
 
 use hub_changes::who_deletes;
+use hub_live::To;
 use hub_postgres::trash::{self, Thrown, Unwanted};
+use hub_protocol::changes::CHANGES;
 use hub_words::shortened;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -59,6 +61,7 @@ pub async fn unsay<S: Subject>(subject: &S, me: &Me, thing: Uuid, comment: Uuid)
             between::send(subject, home, theirs, word).await?;
         }
     }
+    books.live.tell(To::User(me.user), CHANGES);
     Ok(by.deed)
 }
 
@@ -87,6 +90,7 @@ pub async fn say_again<S: Subject>(subject: &S, me: &Me, deleted: &Thrown) -> Re
             between::send(subject, home, theirs, word).await?;
         }
     }
+    subject.books().0.live.tell(To::User(me.user), CHANGES);
     Ok(true)
 }
 

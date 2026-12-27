@@ -123,6 +123,21 @@ fn is_all_seen(state: &InputState, room: Option<Pixels>, letters: Letters, windo
     written + px(4.) < room.unwrap_or(USUAL)
 }
 
+/// Said below a password while somebody types it, because nobody sees that all of it is in capitals.
+fn caps_lock(state: &Entity<InputState>, window: &Window, cx: &App) -> Option<Div> {
+    let is_on = state.focus_handle(cx).is_focused(window) && window.capslock().on;
+    let style = cx.style();
+    is_on.then(|| {
+        div()
+            .flex()
+            .gap(px(6.))
+            .text_caption(&style)
+            .text_color(style.colors.waiting_text)
+            .child(Icon::Warning.size(px(14.)).mt(px(1.)))
+            .child(div().flex_1().min_w_0().child("Caps Lock is on"))
+    })
+}
+
 impl Field {
     /// As a row of a form. What is written there stands at its end, or at its beginning if nothing says what it is. More
     /// than there is room for begins at the left too, so that somebody sees how it begins.
@@ -157,15 +172,18 @@ impl Field {
             .text_color(c.text)
             .letters(letters);
         let state = self.state.clone();
+        let capitals = self.password.then(|| caps_lock(&self.state, window, cx)).flatten();
         // One with a label says by that what it is for.
         let icon = self.icon.filter(|icon| self.bare || *icon == Icon::Search);
         let words = match (self.error, self.hint) {
             (Some(error), _) => Some(div().text_color(c.critical).child(error)),
             (None, hint) => hint.map(|hint| div().child(hint)),
         };
+        let words = words.into_iter().chain(capitals).reduce(|above, below| div().child(above).child(below));
         let words = words.map(|words| form_block().pt(px(0.)).mt(px(-3.)).text_caption(&style).child(words));
         div()
             .w_full()
+            .when(self.password, |this| this.on_modifiers_changed(|_, window, _| window.refresh()))
             .child(
                 line_of_form(&style)
                     .id(("field", self.state.entity_id()))
@@ -196,6 +214,7 @@ impl RenderOnce for Field {
         let placeholder = self.on_photo.filter(|_| self.state.read(cx).value().is_empty());
         let c = &style.colors;
         let focused = self.state.focus_handle(cx).is_focused(window);
+        let capitals = self.password.then(|| caps_lock(&self.state, window, cx)).flatten();
         let failed = self.error.is_some();
         let height = match () {
             () if self.in_toolbar => style.metrics.tool_height,
@@ -273,11 +292,14 @@ impl RenderOnce for Field {
             ),
             (None, hint) => hint.map(|hint| div().text_caption(&style).child(hint)),
         };
+        let words = words.into_iter().chain(capitals);
+        let words = words.reduce(|above, below| div().flex().flex_col().gap(px(3.)).child(above).child(below));
 
         div()
             .flex()
             .flex_col()
             .w_full()
+            .when(self.password, |this| this.on_modifiers_changed(|_, window, _| window.refresh()))
             .gap(px(5.))
             .when(!self.bare && !self.label.is_empty(), |this| this.child(div().text_label(&style).child(self.label)))
             .child(match self.disabled {

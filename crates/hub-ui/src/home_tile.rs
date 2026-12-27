@@ -9,7 +9,7 @@ use gpui_kit::{
     size,
 };
 
-use crate::{ActiveStyle, Icon, StyledText, button::OnClick, focus::KeyboardFocus, high, icon::SizedIcon};
+use crate::{ActiveStyle, Avatar, Icon, StyledText, button::OnClick, focus::KeyboardFocus, high, icon::SizedIcon};
 
 /// The corners of a pane.
 pub const TILE_RADIUS: Pixels = px(26.);
@@ -219,6 +219,26 @@ pub fn tile_words(title: impl Into<SharedString>, words: impl Into<SharedString>
 pub fn tile_icon(icon: Icon, size: Pixels, cx: &App) -> SizedIcon {
     let style = cx.style();
     if style.on_photo { icon.size(size).plain() } else { icon.size(size).painted() }
+}
+
+const FACES_APART: Pixels = px(3.);
+
+/// Faces beside each other, not smaller than [`LEAST_FACE`](crate::LEAST_FACE). Of more than `most`, the last place says
+/// how many more there are.
+pub fn tile_faces(faces: Vec<Avatar>, most: usize, size: Pixels, cx: &App) -> Div {
+    let (count, style) = (faces.len(), cx.style());
+    let shown = if count > most { most.saturating_sub(1) } else { count };
+    let rest = (count > shown).then(|| {
+        let rest = div().flex().flex_none().items_center().justify_center().size(size).rounded_full();
+        rest.bg(style.colors.text.opacity(0.1)).text_caption(&style).child(format!("+{}", count - shown))
+    });
+    let faces = faces.into_iter().take(shown).map(|face| face.size(size)).collect::<Vec<_>>();
+    div().flex().flex_none().gap(FACES_APART).children(faces).children(rest)
+}
+
+/// How wide so many of them are together.
+pub fn faces_wide(count: usize, size: Pixels) -> Pixels {
+    (size + FACES_APART) * count as f32 - if count > 0 { FACES_APART } else { px(0.) }
 }
 
 /// How large the room for a picture is, see [`tile_picture`].

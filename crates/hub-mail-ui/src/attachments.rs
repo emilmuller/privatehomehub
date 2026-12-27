@@ -11,7 +11,7 @@ use hub_app::{
 use hub_client::{
     Error,
     protocol::{
-        Audience, Destination,
+        Keep,
         mail::{MAIL as TOPIC, Mail, MailFile, Thread},
     },
 };
@@ -168,9 +168,7 @@ impl Source for Attachments {
 
     fn keep(&self, item: &Item<Of>, cx: &App) -> Work {
         let (session, Of { mail, file }) = (Account::session(cx), item.what);
-        Box::pin(async move {
-            session.keep_mail_file(mail, file, &Destination { space: Audience::Private, parent: None }).await.map(drop)
-        })
+        Box::pin(async move { session.keep_mail_file(mail, file, &Keep::UNSORTED).await.map(drop) })
     }
 
     fn watch(&self, cx: &mut Context<Looker<Self>>) {

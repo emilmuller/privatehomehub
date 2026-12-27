@@ -3,6 +3,7 @@
 pub mod deeds;
 pub mod merge;
 pub mod order;
+pub mod organized;
 pub mod places;
 pub mod text;
 
@@ -69,6 +70,8 @@ pub(crate) mod tests {
             moves: false,
             motion: None,
             within: None,
+            about: String::new(),
+            unsorted: false,
             uploaded_by: Uuid::nil(),
             added_at: Timestamp::UNIX_EPOCH,
             trashed_at: None,

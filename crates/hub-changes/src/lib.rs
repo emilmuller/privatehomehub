@@ -17,6 +17,7 @@ use std::{
 
 use futures::future::BoxFuture;
 use hub_home::{Draft, Home, HomeError, Preview, PrivateHomes, changes::Deed};
+use hub_homes::Homes;
 use hub_protocol::{
     Audience, Person, Role,
     access::Added,
@@ -123,6 +124,7 @@ pub struct History {
     family: Home,
     private: PrivateHomes,
     elsewhere: Arc<[Arc<dyn Elsewhere>]>,
+    others: Homes,
 }
 
 /// What happened in one database.
@@ -132,8 +134,9 @@ struct Part {
 }
 
 impl History {
-    pub fn new(family: Home, private: PrivateHomes, elsewhere: Vec<Arc<dyn Elsewhere>>) -> Self {
-        Self { family, private, elsewhere: elsewhere.into() }
+    /// `others` are the connected homes, which can see some of what people here have.
+    pub fn new(family: Home, private: PrivateHomes, elsewhere: Vec<Arc<dyn Elsewhere>>, others: Homes) -> Self {
+        Self { family, private, elsewhere: elsewhere.into(), others }
     }
 
     /// Those from elsewhere. If a page of them is full, `next` says where it ends, as it does for the databases.
@@ -328,8 +331,22 @@ impl History {
             true if stayed >= all => {
                 Err(ChangesError::Refused("This can't be undone, because someone has changed it since."))
             }
-            true => Ok(Reverted { stayed }),
+            true => {
+                if !again {
+                    self.share_again(viewer, id).await?;
+                }
+                Ok(Reverted { stayed })
+            }
         }
+    }
+
+    /// What was deleted and is back now goes to the homes that saw it before.
+    async fn share_again(&self, viewer: Viewer, id: Uuid) -> Result<()> {
+        let change = self.one(viewer, id, &TimeZone::UTC).await?;
+        let deleted = change.things.iter().filter(|thing| thing.how == How::Deleted);
+        let deleted: Vec<Uuid> = deleted.filter_map(|thing| thing.id).collect();
+        let shared = self.others.share_again(&deleted, change.at).await;
+        shared.map_err(|error| ChangesError::Elsewhere(error.into()))
     }
 }
 

@@ -40,10 +40,10 @@ use hub_client::{
             NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SearchEngine, SignIn,
             TheirPart, WaitsFor, Watch, WebSearch, Website, WebsiteRight, When,
             browser::{BrowserNews, Glimpse, Hand, SignInState},
-            computer::CommandState,
+            computer::{ChangeKind, CommandState, FileChange},
             computers::{
-                Ask, ComputerReady, ComputerResult, FileThere, FoldersThere, KeepFile, KnownComputer, Step, StepsThere,
-                THE_HUB, Undone, UsedNow,
+                self, AboutComputer, Ask, ComputerEvent, ComputerReady, ComputerResult, FileThere, FoldersThere,
+                KeepFile, KnownComputer, Step, StepsThere, THE_HUB, Undone, UsedNow,
             },
             handling::{CameFrom, Handled, Handling, Outcome, Reading},
             record::{self, Did, Record},
@@ -1569,9 +1569,18 @@ async fn it_offers_what_follows_from_a_note() {
     assert!(facts.contains("what=\\\"note\\\" by=\\\"Emil"), "{facts}");
     assert!(facts.contains("clean‹/written› and"), "a note cannot say more than its part: {facts}");
 
+    // Whoever at home says what they want done with notes says it for everyone's, and everyone can read that.
+    let (all, text) = (Audience::Home, "Put what we ran out of on the shopping list".to_owned());
+    let wish = NewInstruction { of: all, applies_to: Topic::posts().into(), text: text.clone() };
+    anna.instruct(&wish).await.unwrap();
+    let told = emil.wiki_instructions(all, &Topic::posts().into()).await.unwrap().expect("the page");
+    assert!(told.lines.iter().any(|line| line.text.contains(&text)), "{told:?}");
+    assert!(!facts.contains(&text));
+
     // What follows from one is on the note, for everyone at home.
     let milk = write("The oat milk is gone").await;
-    until_asked(2).await;
+    let facts = until_asked(2).await;
+    assert!(facts.contains(&text), "{facts}");
     let offer = friends::until("the offer", || async { offers(&anna).await.into_iter().next() }).await;
     assert_eq!((offer.presses[0].label.as_str(), offer.private), ("Add oat milk", false));
     assert_eq!(offer.about, Some(Thing::new(ThingKind::Post, milk)));
@@ -5960,6 +5969,98 @@ async fn the_person_allows_other_folders_when_it_needs_them() {
     app.abort();
 }
 
+/// The computer here only says that it has a sandbox for commands, because not every system has one.
+#[tokio::test]
+async fn commands_in_the_sandbox_get_other_folders_once_somebody_allows_them() {
+    let hub = TestHub::start().await;
+    let owner = owner(&hub).await;
+    model(&owner, 100_000, |seen| {
+        let run = |folders: &[&str]| call("run_command", json!({ "command": "cargo build", "folders": folders }));
+        match seen.last().as_str() {
+            last if last.contains("Build with it") => run(&["../lib", "/work/shop/app"]),
+            last if last.contains("Build again") => run(&["/work/lib/core"]),
+            last if last.contains("Only build") => run(&[]),
+            last if last.contains("With the keys") => run(&["/home/kim/.ssh"]),
+            _ => say("Done."),
+        }
+    })
+    .await;
+    let worker = connect(&hub, &owner).await;
+    let mut events = worker.events();
+    let about = AboutComputer { has_sandbox: true, has_sandbox_for_commands: true, ..Default::default() };
+    worker.ready(&ComputerReady { about, folders: vec!["/work/shop".into()], ..Default::default() }).await.unwrap();
+    // What the computer is asked to run, and what else that reaches there.
+    let (tell, mut ran) = tokio::sync::mpsc::unbounded_channel();
+    let works = tokio::spawn(async move {
+        while let Some(event) = events.next().await {
+            match event {
+                ComputerEvent::Call { call } => {
+                    let mut result = ComputerResult::default();
+                    if call.input["folders"][0] == "../lib" {
+                        let (path, kind) = ("lib/Cargo.lock".into(), ChangeKind::Changed);
+                        result.changes = vec![FileChange { path, kind, added: 1, removed: 0, diff: String::new() }];
+                        result.changed_in = Some("/work".into());
+                    }
+                    worker.result(call.id, &result).await.unwrap();
+                    let others = call.others.into_iter().map(|other| (other.folder, other.can_change));
+                    tell.send((call.in_sandbox, others.collect::<Vec<_>>())).unwrap();
+                }
+                ComputerEvent::Ask { id, ask } => {
+                    let told = match ask {
+                        Ask::UseFolder { freedom, .. } => computers::Told::Well { answer: json!(freedom) },
+                        _ => computers::Told::Wrong { why: "Not now".into() },
+                    };
+                    worker.tell(id, &told).await.unwrap();
+                }
+                _ => {}
+            }
+        }
+    });
+    let ai = owner.ai();
+    let devices = owner.devices().await.unwrap();
+    let computer = Computer {
+        device_id: devices.iter().find(|device| device.kind == DeviceKind::Helper).unwrap().id,
+        name: "Mac".into(),
+        folder: "/work/shop".into(),
+        platform: "macos".into(),
+        freedom: Freedom::Files,
+        is_own: false,
+    };
+    let project = NewProject { name: "Shop".into(), computer: Some(computer), ..Default::default() };
+    let project = Some(ai.make_project(&project).await.unwrap().id);
+    let id = ai.start(&NewConversation { project, ..Default::default() }).await.unwrap().id;
+
+    ai.say(id, "Build with it").await.unwrap();
+    let details = until(&ai, id, "a question", asks).await;
+    let Some(WaitsFor::Approval { question, always, can_always, .. }) = &details.calls[0].waits_for else {
+        unreachable!()
+    };
+    assert_eq!(question, "Allow this command to change files in /work/lib?");
+    assert_eq!((always.as_deref(), *can_always), (Some("changes in “lib”"), false));
+    ai.answer(details.calls[0].id, &Answer::AllowInConversation).await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(ran.recv().await.unwrap(), (true, vec![("/work/lib".into(), true)]));
+    let changed_on = details.entries.iter().rev().find_map(|entry| match &entry.body {
+        EntryBody::Result { changed_on, .. } => changed_on.clone(),
+        _ => None,
+    });
+    assert_eq!(changed_on.unwrap().folder, "/work");
+
+    // Nobody is asked again, and what doesn't have to change anything there only gets to read it.
+    for (says, expected) in [
+        ("Build again", vec![("/work/lib/core".into(), true), ("/work/lib".into(), false)]),
+        ("Only build", vec![("/work/lib".into(), false)]),
+    ] {
+        ai.say(id, says).await.unwrap();
+        until_idle(&ai, id).await;
+        assert_eq!(ran.recv().await.unwrap(), (true, expected));
+    }
+    ai.say(id, "With the keys").await.unwrap();
+    let (output, failed) = results(&until_idle(&ai, id).await).pop().unwrap();
+    assert!(failed && output.contains("can hold sign-ins and keys"), "{output}");
+    works.abort();
+}
+
 #[tokio::test]
 async fn nothing_on_a_computer_runs_twice_or_gets_lost() {
     let hub = TestHub::start().await;
@@ -6093,7 +6194,8 @@ impl OtherComputer {
         let folders = Arc::new(folders.with_documents(place.join("documents")));
         folders.share(true).unwrap();
         folders.let_every_chat(true).unwrap();
-        let hands = hands_in(place, self.worker.clone(), folders, None);
+        let history = hub_local::History::open(&place.join("history.redb")).unwrap();
+        let hands = hands_in(place, self.worker.clone(), folders, Some(Arc::new(history)));
         hands.stand_for("another computer");
         hands.take_others(self.worker.clone(), place.join("people"));
         let work = tokio::spawn(hands.work());
@@ -6490,6 +6592,153 @@ async fn it_goes_on_with_the_others_when_a_computer_goes_off() {
     until(&ai, id, "the late result", hears_it).await;
     desk_works.abort();
     mac_works.abort();
+}
+
+#[tokio::test]
+async fn it_takes_work_from_one_computer_to_another() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let desk_name = Arc::new(std::sync::OnceLock::<String>::new());
+    let name = desk_name.clone();
+    let mac = OtherComputer::NAME;
+    model(&emil, 100_000, move |seen| {
+        let here = |command: &str| ("run_command", json!({ "command": command }));
+        let there = |command: &str| ("run_command", json!({ "command": command, "computer": mac }));
+        let copy = |input: Value| ("copy_files", input);
+        let to_the_mac = || copy(json!({ "from": name.get().unwrap(), "computer": mac }));
+        let all = |calls: Vec<_>| Say { calls, ..Say::default() };
+        match seen.last().as_str() {
+            last if last.contains("Begin there") => OtherComputer::first(),
+            // Each step needs the one before, on whichever computer that is.
+            last if last.contains("Take it there") => all(vec![
+                here("sleep 1; printf '#!/bin/sh\necho built > app.txt\n' > build.sh; echo log > .gitignore; echo 1 > log"),
+                to_the_mac(),
+                there("./build.sh && ls -a"),
+                copy(json!({ "from": mac })),
+            ]),
+            last if last.contains("Change both") => {
+                all(vec![here("echo desk > app.txt; rm build.sh"), there("echo mac > app.txt; echo new > mac.txt"), to_the_mac()])
+            }
+            last if last.contains("Take the one of the desk") => {
+                let from = name.get().unwrap();
+                all(vec![copy(json!({ "from": from, "computer": mac, "paths": ["app.txt", "log"], "replace": ["app.txt"] }))])
+            }
+            last if last.contains("What isn't there") => {
+                all(vec![copy(json!({ "from": mac, "paths": ["nowhere"] })), copy(json!({ "from": mac, "computer": mac }))])
+            }
+            _ => say("Done"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let desk = TheirComputer::new(&emil).await;
+    let desk_works = tokio::spawn(desk.hands.clone().work());
+    let mac = OtherComputer::new(&hub, &emil).await;
+    let mac_works = mac.on(&ai).await;
+    let (project, id) = desk.start(&ai, Freedom::Everything).await;
+    mac.begin(&ai, project, id).await;
+    let shown = ai.conversation(id).await.unwrap().conversation;
+    let there = std::path::PathBuf::from(&shown.also_on[0].folder);
+    desk_name.set(shown.computer.unwrap().name).unwrap();
+    let read = |folder: &std::path::Path, file: &str| {
+        std::fs::read_to_string(folder.join(file)).map_or("nothing".into(), |text| text.trim().to_owned())
+    };
+
+    ai.say(id, "Take it there").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let outputs = results(&details);
+    let [.., (_, false), (copied, false), (built, false), (back, false)] = &outputs[..] else { panic!("{outputs:?}") };
+    assert!(copied.contains("New on “Emil's MacBook”") && copied.contains("- build.sh"), "{copied}");
+    assert!(!built.contains("log"), "{built}");
+    assert!(back.contains("- app.txt") && back.contains("- begun.txt") && !back.contains("build.sh"), "{back}");
+    assert_eq!((read(&desk.folder, "app.txt"), read(&there, "app.txt")), ("built".into(), "built".into()));
+
+    // Nobody loses what they did on one side, and what was deleted goes away on both.
+    ai.say(id, "Change both").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (copied, failed) = results(&details).pop().unwrap();
+    assert!(!failed && copied.contains("different on both") && copied.contains("- app.txt"), "{copied}");
+    assert!(copied.contains("Deleted on") && copied.contains("- build.sh"), "{copied}");
+    assert_eq!((read(&there, "app.txt"), read(&there, "build.sh")), ("mac".into(), "nothing".into()));
+    ai.say(id, "Take the one of the desk").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(
+        (read(&there, "app.txt"), read(&there, "log"), read(&there, "mac.txt")),
+        ("desk".into(), "1".into(), "new".into())
+    );
+
+    // People see what has changed and where, and can undo it.
+    let changed = details.entries.iter().rev().find_map(|entry| match &entry.body {
+        EntryBody::Result { changes, changed_on: Some(place), call, ran_on: Some(ran_on), .. }
+            if !changes.is_empty() =>
+        {
+            assert_eq!(ran_on.device_id, place.device_id);
+            Some((changes.clone(), place.clone(), call.clone()))
+        }
+        _ => None,
+    });
+    let (changes, place, call) = changed.unwrap();
+    assert_eq!(changes.iter().map(|change| &*change.path).collect::<Vec<_>>(), ["app.txt", "log"]);
+    assert_eq!(place.device_id, mac.id);
+    let step = Step { conversation: id, call };
+    let ask = Ask::Undo { folder: place.folder, steps: vec![step], again: false, anyway: false };
+    let undone: Undone = ai.ask_computer(place.device_id, &ask).await.unwrap();
+    assert_eq!(undone, Undone::Done(vec!["app.txt".into(), "log".into()]));
+    assert_eq!((read(&there, "app.txt"), read(&there, "log")), ("mac".into(), "nothing".into()));
+
+    ai.say(id, "What isn't there").await.unwrap();
+    let outputs = results(&until_idle(&ai, id).await);
+    let [.., (nowhere, true), (same, true)] = &outputs[..] else { panic!("{outputs:?}") };
+    assert!(nowhere.contains("There is no nowhere on “Emil's MacBook”"), "{nowhere}");
+    assert!(same.contains("Both are the same computer"), "{same}");
+    desk_works.abort();
+    mac_works.abort();
+}
+
+#[tokio::test]
+async fn it_takes_files_from_the_hub_to_a_computer_and_back() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let desk_name = Arc::new(std::sync::OnceLock::<String>::new());
+    let name = desk_name.clone();
+    model(&emil, 100_000, move |seen| {
+        let all = |calls: Vec<_>| Say { calls, ..Say::default() };
+        let on_the_hub = |tool, mut input: Value| {
+            input["computer"] = json!("Hub");
+            (tool, input)
+        };
+        match seen.last().as_str() {
+            last if last.contains("Bring it here") => all(vec![
+                on_the_hub("write_file", json!({ "path": "tables/rooms.csv", "text": "attic,31\n" })),
+                ("copy_files", json!({ "from": "Hub" })),
+            ]),
+            last if last.contains("Take it back") => all(vec![
+                ("run_command", json!({ "command": "echo attic,18 > tables/rooms.csv" })),
+                on_the_hub("copy_files", json!({ "from": name.get().unwrap(), "paths": ["tables"] })),
+                on_the_hub("read_file", json!({ "path": "tables/rooms.csv" })),
+            ]),
+            _ => say("Done"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let desk = TheirComputer::new(&emil).await;
+    let desk_works = tokio::spawn(desk.hands.clone().work());
+    let (_, id) = desk.start(&ai, Freedom::Everything).await;
+    desk_name.set(ai.conversation(id).await.unwrap().conversation.computer.unwrap().name).unwrap();
+
+    ai.say(id, "Bring it here").await.unwrap();
+    let outputs = results(&until_idle(&ai, id).await);
+    let [.., (_, false), (copied, false)] = &outputs[..] else { panic!("{outputs:?}") };
+    assert!(copied.contains("- tables/rooms.csv"), "{copied}");
+    let table = desk.folder.join("tables/rooms.csv");
+    assert_eq!(std::fs::read_to_string(&table).unwrap(), "attic,31\n");
+
+    ai.say(id, "Take it back").await.unwrap();
+    let outputs = results(&until_idle(&ai, id).await);
+    let [.., (_, false), (copied, false), (there, false)] = &outputs[..] else { panic!("{outputs:?}") };
+    assert!(copied.contains("Changed on “Hub” (1):") && there.contains("attic,18"), "{copied}\n{there}");
+    desk_works.abort();
 }
 
 #[tokio::test]
@@ -6908,7 +7157,7 @@ async fn it_carries_files_between_the_hub_and_a_computer() {
     ai.say(id, "Save it").await.unwrap();
     let details = until_idle(&ai, id).await;
     let (output, failed) = results(&details).pop().unwrap();
-    assert!(!failed && output.contains("“song.bin”, id "), "{output}");
+    assert!(!failed && output.contains("“song.bin” is in their files now. Its id is "), "{output}");
     let private = emil.files(Audience::Private, None, 0).await.unwrap();
     let saved = private.iter().find(|file| file.id != mine).unwrap();
     assert_eq!((private.len(), saved.size), (2, changed.len() as u64));
@@ -6916,7 +7165,10 @@ async fn it_carries_files_between_the_hub_and_a_computer() {
     std::fs::write(folder.join("poem.txt"), "Roses").unwrap();
     let keep = |path: &str| KeepFile { folder: computer.folder.clone(), path: path.into() };
     let poem = ai.keep_file(computer.device_id, &keep("poem.txt")).await.unwrap();
-    assert_eq!((poem.name.as_str(), poem.space, poem.size), ("poem.txt", Audience::Private, 5));
+    assert_eq!((poem.file.name.as_str(), poem.file.space, poem.file.size), ("poem.txt", Audience::Private, 5));
+    std::fs::write(folder.join("the same poem.txt"), "Roses").unwrap();
+    let again = ai.keep_file(computer.device_id, &keep("the same poem.txt")).await.unwrap();
+    assert!(!poem.was_there && again.was_there && again.file.id == poem.file.id, "{again:?}");
 
     // Nothing outside of the folder, and nothing on a computer of somebody else.
     std::fs::write(folder.join("../secret.txt"), "x").unwrap();
@@ -8674,7 +8926,9 @@ async fn it_opens_photos_and_files_wherever_they_are() {
     let ours = annas.start(ChatKind::Direct, "", "", &[emils.me()], true).unwrap();
     let hers = annas.start(ChatKind::Group, "Without Emil", "", &[], true).unwrap();
     let sealed = annas.start(ChatKind::Group, "Without the AI", "", &[emils.me()], false).unwrap();
-    let sea = send(ours, "sea.jpg", "image/jpeg", photo).await;
+    // Unlike the one that is among the files.
+    let at_sea: &'static [u8] = [&photo[..], b"!"].concat().leak();
+    let sea = send(ours, "sea.jpg", "image/jpeg", at_sea).await;
     let bill = send(ours, "bill.pdf", "application/pdf", invoice).await;
     let diary = send(hers, "diary.jpg", "image/jpeg", photo).await;
     let surprise = send(sealed, "surprise.jpg", "image/jpeg", photo).await;
@@ -8698,9 +8952,14 @@ async fn it_opens_photos_and_files_wherever_they_are() {
     }
     assert!(!uses(&anna, "open", json!({ "what": [diary] })).await.1);
     let (said, failed) = uses(&emil, "keep_file", json!({ "id": sea })).await;
-    let kept = said.split("with the id ").nth(1).and_then(|rest| rest.trim_end_matches('.').parse::<Uuid>().ok());
+    let kept = said.split("Its id is ").nth(1).and_then(|rest| rest.trim_end_matches('.').parse::<Uuid>().ok());
     let kept = emil.file(kept.unwrap_or_else(|| panic!("{failed}: {said}"))).await.unwrap();
-    assert!(kept.name == "sea.jpg" && kept.space == Audience::Private, "{kept:?}");
+    assert!(kept.name == "sea.jpg" && kept.space == Audience::Private && kept.unsorted, "{kept:?}");
+    // Nothing is there twice, also not under another name or if somebody else has shared it.
+    let (said, _) = uses(&emil, "keep_file", json!({ "id": sea })).await;
+    assert_eq!(said, format!("“sea.jpg” was in their files already. Its id is {}.", kept.id));
+    let (said, _) = uses(&emil, "keep_file", json!({ "id": bill })).await;
+    assert_eq!(said, format!("“bill.pdf” was in their files already, as “invoice.pdf”. Its id is {}.", ids[1]));
 
     // In the chat itself it opens what was sent there, and nothing from another one.
     for (id, shows) in [(sea, "sent by Anna in a chat"), (diary, "There is nothing with the id")] {
@@ -8751,7 +9010,8 @@ async fn it_opens_photos_and_files_wherever_they_are() {
     let (said, failed) = uses(&emil, "open", json!({ "what": [files[1].0] })).await;
     assert!(!failed && said.contains("INV-0917"), "{said}");
     assert!(uses(&anna, "open", json!({ "what": [files[0].0] })).await.1);
-    assert!(!uses(&emil, "keep_file", json!({ "id": files[1].0 })).await.1);
+    let (said, _) = uses(&emil, "keep_file", json!({ "id": files[1].0 })).await;
+    assert_eq!(said, format!("“invoice.pdf” was in their files already. Its id is {}.", ids[1]));
     let_in(&emil, &mailbox, false).await;
     assert!(uses(&emil, "open", json!({ "what": [files[0].0] })).await.1);
 

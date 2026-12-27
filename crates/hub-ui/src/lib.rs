@@ -165,8 +165,8 @@ pub use glide::{glides, takes_steps};
 pub use ground::{ground, ground_for};
 pub use halo::halo;
 pub use home_tile::{
-    HomeTile, TILE_PICTURE, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name,
-    tile_number, tile_picture, tile_row, tile_words,
+    HomeTile, TILE_PICTURE, TILE_RADIUS, TILE_ROW, faces_wide, large_number, tile_faces, tile_figure, tile_icon,
+    tile_more, tile_name, tile_number, tile_picture, tile_row, tile_words,
 };
 pub use hub_glass::spark::Mood;
 pub use hub_icons::Look as IconLook;
@@ -185,7 +185,7 @@ pub use name::AskName;
 pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, in_danger, in_message, main_row, on_glass, over_photo};
 pub use order::{Branch, Order, branches, in_order};
-pub use outside::{Backdrop, BackdropPhoto, Place, Sky, Weather, expect_scene, set_scene, shade_behind};
+pub use outside::{Backdrop, BackdropPhoto, Place, Sky, Weather, expect_scene, set_scene};
 pub use page::{
     CARD_EDGE, LineAbove, PAGE_EDGE, PAGE_WIDTH, empty_page, empty_page_with, heading, heading_with, intro, note_width,
     offer, page, page_column, row, row_within, section, section_with, short_row, signed_section,
@@ -198,7 +198,9 @@ pub use parts::{
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
-pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, emoji_face, home_sign, together};
+pub use people::{
+    Avatar, Changeable, GROUP, LEAST_FACE, Portrait, Profile, colors_of, emoji_face, home_sign, together,
+};
 pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};

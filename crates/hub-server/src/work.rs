@@ -58,6 +58,12 @@ pub async fn begin(
     first_jobs.keep("Assistant", (app.agents.clone(), accounts), |(agents, accounts)| agents.resume(accounts));
     first_jobs.keep("Assistant", app.clone(), |app| with_ai::tell_about_models(app.agents, app.vault));
     first_jobs.keep("Assistant", app.agents.clone(), Agents::listen_to_what_happens);
+    first_jobs.keep("Assistant", (app.agents.clone(), app.vault.clone()), |(agents, vault)| {
+        agents.put_files_away(move || {
+            let vault = vault.clone();
+            Box::pin(async move { Ok(vault.owners().await?) })
+        })
+    });
     first_jobs.keep("Assistant", app.chat_ai.clone(), ChatAi::work);
     let mut jobs = Jobs::new(&app.crashes);
     jobs.keep("Storage and backup", app.backups.clone(), Backups::work);

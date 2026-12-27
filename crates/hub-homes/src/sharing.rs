@@ -474,7 +474,7 @@ impl Homes {
                 known.insert(of.clone(), thing);
             }
             let Some(thing) = known[&of].as_ref().filter(|thing| thing.why_not(area).is_none()) else {
-                self.stop_sharing(share.home, area, &share.item).await?;
+                self.stop_sharing_lost(share.home, area, &share.item).await?;
                 continue;
             };
             // Somebody else could have been allowed more than is possible now.
