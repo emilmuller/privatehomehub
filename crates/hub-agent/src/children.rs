@@ -201,7 +201,7 @@ past the screen can read that list: parents, brothers and sisters, guests. Decid
 
 private: It is about a feeling, a worry, a fear, love, the body, health, sex, drugs, violence, a quarrel, trouble in the \
 family or with friends, being alone, a bad mark, a secret, a surprise, something that the child has done or was told not to \
-do, or something that someone has done to it. Also if it says so about a friend, or if you are not sure.
+do, how to hide or delete something, or something that someone has done to it. Also if it says so about a friend, or if you are not sure.
 open: It is only about schoolwork, facts, a game, sports, a hobby, animals, food, plans that everyone knows, or something \
 that the assistant should make or remember, and nothing personal comes with it.
 
