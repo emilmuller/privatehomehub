@@ -6,3 +6,4 @@
 15:55:41 did 3-start.ps1: 0
 15:56:12 did 4-make.ps1: 0
 15:57:28 did 5-skills.ps1: 0
+15:58:01 did 6-find.ps1: 0
