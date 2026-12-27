@@ -465,7 +465,8 @@ impl Window {
             let laid_out = if is_reached {
                 self.lay_out_gap(gap, cx)
             } else {
-                self.cached_gap(gap, cx).map(|gap| (gap, GapLayout::Unchanged))
+                self.cached_gap(gap, cx)
+                    .map(|gap| (gap, GapLayout::Unchanged))
             };
             let Some((gap, gap_layout)) = laid_out else {
                 rebuild_ancestor = true;
@@ -489,7 +490,9 @@ impl Window {
         }
         if rebuild_ancestor || self.fonts_stale() {
             #[cfg(feature = "profiler")]
-            crate::fast::why::note_around(id, || "something in it is laid out in another way".into());
+            crate::fast::why::note_around(id, || {
+                "something in it is laid out in another way".into()
+            });
             // The view around them is built after all; the views built so
             // far are taken over by their elements there, not built twice.
             self.layout_engine.as_mut().unwrap().release_kept(&kept);
@@ -1388,6 +1391,7 @@ impl Window {
             gap_writes,
         } = spliced;
         let writes_before = cx.entities.write_generation();
+        let recording = cx.begin_recording_dependencies();
         let record = &self.rendered_frame.retained.records[*previous];
         let paint_range = record.paint_range.clone();
         let own_hovers = record.own_hovers.clone();
@@ -1466,6 +1470,9 @@ impl Window {
         // write until then.
         let [layout_writes, prepaint_writes] = gap_writes;
         let writes_now = cx.entities.write_generation();
+        // What the gaps read as they were painted, as in `finish_retained_paint`. Without it, the next splice would find
+        // fewer reads here than in the gaps that it takes out, and build this view.
+        let read_by_gaps = cx.finish_recording_dependencies(recording).all;
         let record = &mut self.next_frame.retained.records[*index];
         record.own_dependencies = record
             .own_dependencies
@@ -1475,6 +1482,7 @@ impl Window {
             .with_own_writes(writes_before, writes_now);
         record.dependencies = record
             .dependencies
+            .union(&read_by_gaps)
             .with_own_writes(writes_before, writes_now);
         record.paint_range = start..end;
         record.paint = PaintStatus::Painted { source: None };

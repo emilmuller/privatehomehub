@@ -108,7 +108,7 @@ use futures::future::BoxFuture;
 use hub_accounts::Accounts;
 use hub_ai::{Effort, Message, Model, Piece, Price, Reply, Request, Stop, ToolDefinition};
 use hub_atlas::Atlas;
-use hub_browser::{Browsers, Reach};
+use hub_browser::{Browsers, Reach, ThisComputer};
 use hub_connectors::Connectors;
 use hub_files::Files;
 use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
@@ -164,6 +164,8 @@ pub struct Setup {
     pub journal: Journal,
     /// False lets the AI open web pages on this computer and in the network at home. Only for tests.
     pub only_public_web: bool,
+    /// The port of this computer with made-up websites, which the AI may open in any case.
+    pub pretend_web: Option<u16>,
     /// Where browsers may leave their things while they run. It is emptied.
     pub browser_folder: PathBuf,
     /// The parts of the hub that fill calendars.
@@ -486,8 +488,12 @@ struct Inner {
 impl Agents {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
         let folder = setup.settings_file.parent().unwrap_or(Path::new("."));
-        // Tests run their web server on the same computer.
-        let reach = Reach { this_computer: !setup.only_public_web, ..Reach::PUBLIC };
+        let this_computer = match (setup.only_public_web, setup.pretend_web) {
+            (false, _) => ThisComputer::Everything,
+            (true, Some(port)) => ThisComputer::Port(port),
+            (true, None) => ThisComputer::Nothing,
+        };
+        let reach = Reach { this_computer, ..Reach::PUBLIC };
         let browsers = Browsers::new(setup.browser_folder, reach);
         let shared = Shared {
             era: setup.era,

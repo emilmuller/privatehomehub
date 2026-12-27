@@ -214,7 +214,7 @@ impl WallView {
             .items_center()
             .gap(px(5.))
             .min_w_0()
-            // What is done is no button any more, and starts where the name stood.
+            // What is done is no button any more, and follows the name or has its place.
             .when(is_done, |this| this.flex_1())
             .when(!is_done, |this| this.h(high(OFFER)).px(px(10.)).rounded_full().bg(ground))
             // It is higher than the line that it stands in.

@@ -5,7 +5,7 @@ use hub_accounts_ui::sign_in_again;
 use hub_app::{Account, go_to, go_to_part, go_to_screen, invite, online, show, thing as thing_with, window_used_last};
 use hub_calendar_ui::{open_event_of, show_day};
 use hub_client::protocol::notices::{Thing, ThingKind};
-use hub_features_ui::{open_by_id, open_from_home};
+use hub_features_ui::open_by_id;
 use hub_files_ui::{BACKUPS, open_by_id as open_file};
 use hub_mail_ui::{open_draft, show_place, show_thread};
 use hub_messages_ui::show_message;
@@ -24,8 +24,6 @@ pub fn open(thing: &Thing, window: &mut Window, cx: &mut App) {
             open_event_of(event, day, window, cx);
         }
         (ThingKind::FeatureRequest, Ok(request)) => open_by_id(request, window, cx),
-        (ThingKind::HomeRequest, Ok(request)) => open_from_home(request, window, cx),
-        (ThingKind::AddOn, Ok(add_on)) => hub_add_ons_ui::open(add_on, window, cx),
         (ThingKind::SetUp, _) if id == "location" => locate(window, cx),
         _ => open_window(thing, cx),
     }
@@ -74,8 +72,7 @@ fn open_window(thing: &Thing, cx: &mut App) {
         (ThingKind::Account, Some(account)) => sign_in_again(account, cx),
         (ThingKind::Backups, _) => go_to(BACKUPS.id, cx),
         (ThingKind::EmergencyAccess, _) => go_to("security", cx),
-        (ThingKind::FeatureRequest | ThingKind::HomeRequest, _) => go_to_part("customize", "Feature requests", cx),
-        (ThingKind::AddOn, _) => go_to_part("customize", hub_add_ons_ui::PLACE, cx),
+        (ThingKind::FeatureRequest, _) => go_to_part("customize", "Feature requests", cx),
         (ThingKind::SetUp, _) if id == "family" => invite(cx),
         (ThingKind::SetUp, _) => go_to("your-home", cx),
         (ThingKind::Contacts, _) => go_to_part("people", "Contacts", cx),

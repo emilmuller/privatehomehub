@@ -1,0 +1,56 @@
+name: How smoothly things open
+
+# Measures on a real Windows, without a graphics card, whether popovers, menus, lists, the words about a button and dialogs
+# open and close without waiting for a picture: crates/hub-ui/examples/opens.rs. What it finds is in the log.
+#
+# It runs when the program changes on a branch, or when somebody starts it.
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [crates/hub-ui/examples/opens.rs, .github/workflows/opens.yml]
+  workflow_dispatch:
+    inputs:
+      before:
+        description: Another commit to compare with
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [now, before]
+    name: measure ${{ matrix.code }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # The same program with the code of the other commit.
+      - if: matrix.code == 'before'
+        run: |
+          git checkout -q --detach "${{ inputs.before || '8a037f883' }}"
+          git checkout -q "$GITHUB_SHA" -- crates/hub-ui/examples/opens.rs
+      - run: cargo build --locked --profile preview -p hub-ui --example opens
+      - name: Measure
+        shell: pwsh
+        run: |
+          foreach ($effects in "automatic", "all") {
+            "=== $effects"
+            & target/preview/examples/opens.exe $effects 2>&1
+            "it ended with 0x{0:X8}" -f $LASTEXITCODE
+          }
+          # What Windows knows about a program that crashed.
+          Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = "Application Error" } -ErrorAction Ignore |
+            Where-Object Message -Match "opens.exe" | Select-Object -First 4 | ForEach-Object Message
+          exit 0

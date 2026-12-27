@@ -5,7 +5,6 @@
 //! next to [`family`] and calls it in [`fill`].
 
 mod access;
-mod add_ons;
 mod apps;
 mod calendar;
 mod chats;
@@ -147,7 +146,7 @@ async fn start() -> anyhow::Result<()> {
     prepare(&data, fresh)?;
     empty(&data.join("phones"), &["emma", "rose"])?;
 
-    pretend_ai::start(config.listen).await?;
+    config.pretend_web = Some(pretend_ai::start(config.listen).await?);
     connectors::start().await;
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
@@ -264,9 +263,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
         tracing::warn!("The wiki is not complete: {error:#}");
     }
     mail::arrivals::fill(family, post, &samples).await?;
-    if let Err(error) = filing::fill(&family.bob, &data.join("papers")).await {
-        tracing::warn!("The files are not complete: {error:#}");
-    }
+    filing::fill(&family.bob, &data.join("papers")).await?;
     pretend_ai::move_in(&family.bob).await
 }
 

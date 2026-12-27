@@ -55,9 +55,7 @@ pub(crate) const FUNCTIONS: &str = "
     comment on table hub.undone is 'The deeds in hub.changes that are undone, and the ones that did it.';
     create table if not exists hub.unkept (tab text primary key);
     comment on table hub.unkept is 'Tables whose changes are not written down in hub.changes.';
-    create or replace function hub.keep_row() returns trigger language plpgsql
-    security definer set search_path = pg_catalog, pg_temp set timezone = 'UTC' as $$
-    -- With the rights of the owner, because a guest who changes something cannot write here.
+    create or replace function hub.keep_row() returns trigger language plpgsql set timezone = 'UTC' as $$
     declare
         doer text[] := string_to_array(current_setting('hub.doer', true), ' ');
         was jsonb := case when tg_op <> 'INSERT' then to_jsonb(old) end;
