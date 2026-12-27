@@ -4700,6 +4700,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
 
     // Forgetting leaves nothing, and the next word starts from the beginning.
     agents.forget_all_of(room.memory).await.unwrap();
+    room.memory = Uuid::now_v7();
     hear(&room, "When is the dentist?").await;
     let last = model.seen.lock().last().unwrap().to_string();
     assert!(!last.contains("note the party"), "{last}");
