@@ -112,4 +112,11 @@ async fn a_copy_starts_although_much_was_written_meanwhile() {
     assert_eq!(first, "the first");
     pool.close().await;
     engine.stop().await.unwrap();
+
+    // If it doesn't even start, only the log of this PostgreSQL knows why, and that goes away with the copy.
+    let data = fs::read_dir(&copied).unwrap().flatten().find(|it| it.path().join("global").exists()).unwrap();
+    fs::remove_file(data.path().join("global/pg_control")).unwrap();
+    let error = format!("{:#}", try_out().await.unwrap_err());
+    assert!(error.contains("pg_control\""), "{error}");
+    assert!(!error.contains("ready to accept connections"), "of an earlier start: {error}");
 }

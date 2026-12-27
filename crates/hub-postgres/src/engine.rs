@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::Write,
+    io::{self, Write},
     net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
     process::Stdio,
@@ -191,7 +191,26 @@ impl Engine {
 
     /// What `more` says counts more than the usual settings.
     pub(crate) async fn launch(&mut self, more: &str) -> anyhow::Result<u16> {
-        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port();
+        let mut attempts = 1;
+        loop {
+            let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port();
+            self.configure(port, more)?;
+            match self.begin().await {
+                Ok(()) => {
+                    self.stops = true;
+                    return Ok(port);
+                }
+                // Between the two, somebody else on this computer can get the port.
+                Err(error) if attempts < 5 && TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err() => {
+                    tracing::warn!("Another program took the port of PostgreSQL, so it gets a new one: {error:#}");
+                    attempts += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn configure(&self, port: u16, more: &str) -> io::Result<()> {
         // track_activities would show statements to everyone with the same role. The AIs of all people share the one of
         // the home database, and a statement can contain something private.
         // This replaces what initdb has written for the computer it ran on. After a restore, that may have been another
@@ -210,10 +229,7 @@ impl Engine {
              password_encryption = 'scram-sha-256'\n\
              {more}"
         );
-        fs::write(self.data.join("postgresql.conf"), config)?;
-        self.begin().await?;
-        self.stops = true;
-        Ok(port)
+        fs::write(self.data.join("postgresql.conf"), config)
     }
 
     async fn begin(&self) -> anyhow::Result<()> {
@@ -223,11 +239,12 @@ impl Engine {
             fs::rename(&log, self.data.with_extension("old.log"))?;
         }
         let log_path = log.to_str().context("the data folder has an unusual name")?;
+        let before = fs::metadata(&log).map_or(0, |file| file.len());
         // It begins with whatever is only in its log. After a power cut or a restore, that takes a small computer minutes. If
         // it can't start, it ends at once, so nobody waits in vain.
         self.pg_ctl(&["start", "--wait", "--timeout=1800", "--log", log_path])
             .await
-            .with_context(|| format!("PostgreSQL did not start, see {log_path}"))
+            .with_context(|| format!("PostgreSQL did not start. The end of its log:\n{}", end_of(&log, before)))
     }
 
     /// The port of a PostgreSQL that is already running on our data.
@@ -300,4 +317,13 @@ impl Engine {
         }
         command
     }
+}
+
+/// What was added to a log after `before`, at most its last ten lines.
+fn end_of(log: &Path, before: u64) -> String {
+    let content = fs::read(log).unwrap_or_default();
+    // Not always UTF-8: a system may have its own words for an error, in an encoding of its own.
+    let added = String::from_utf8_lossy(content.get(before as usize..).unwrap_or(&content));
+    let lines: Vec<&str> = added.lines().collect();
+    lines[lines.len().saturating_sub(10)..].join("\n")
 }

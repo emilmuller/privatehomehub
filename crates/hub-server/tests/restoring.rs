@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use common::{TestHub, back_up, config, family, friends::upload, owner_of, program::Program, refusal};
+use common::{TestHub, back_up, config, family, friends::upload, log, owner_of, program::Program, refusal};
 use hub_client::{
     Hub as FoundHub, Session,
     protocol::{Audience, Folder, HubLink, PlaceConfig, PreviewSize, ProblemCode, Secret},
@@ -113,6 +113,7 @@ async fn a_new_hub_becomes_the_one_that_was_lost() {
 /// The disk is all that is left, whatever the hub was doing when it broke.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_backup_is_good_whenever_the_power_goes_off() {
+    log();
     let (mut hub, link) = Program::start().await;
     let emil = owner_of(&link).await;
     let (disk, samples) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
