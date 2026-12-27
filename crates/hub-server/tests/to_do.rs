@@ -1219,6 +1219,8 @@ async fn the_assistant_knows_which_tasks_can_wait() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let asked = model(&emil, knows_tasks).await;
+    // Every open app does this, and from then on there is an assistant for this person.
+    emil.ai().conversations().await.unwrap();
     let page = to_do(&emil).await;
     let (screen, own) = (page.id, page.mine().unwrap());
     let on = |days: i32| ZonedDateTime::now().date().saturating_add(days.days());
