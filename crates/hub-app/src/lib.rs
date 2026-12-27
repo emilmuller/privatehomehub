@@ -178,8 +178,8 @@ pub use standing::{Standing, StandingKind, StandingState, Standings, ThereFor, o
 pub use takes::Taker;
 pub use taskbar::{OPEN, QUIET, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
 pub use to_dos::{
-    TO_DO, TaskEntered, TaskForm, TasksOf, add_to_do, add_to_do_button, color_of_due, go_to_to_do, new_task, task_line,
-    tick_task,
+    TO_DO, TaskEntered, TaskForm, TasksOf, add_tasks, add_to_do, add_to_do_button, can_undo_tasks, color_of_due,
+    go_to_to_do, new_task, task_line, tick_task,
 };
 pub use told::Told;
 pub use undo::{

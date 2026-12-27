@@ -303,15 +303,20 @@ async fn a_task_leads_back_to_what_it_is_about() {
 
     // On somebody's own page it is there although nothing of it is due soon, with the way back.
     let seen = look(&emil, own).await;
-    let later = below(&seen, "Later");
-    assert!(names(&later).contains(&"Buy a hinge"), "{:?}", names(&later));
-    let tag = later.iter().find(|item| item.title == "Buy a hinge").unwrap().tags.first().unwrap();
+    let (later, undated) = (below(&seen, "Later"), below(&seen, "No date"));
+    assert!(names(&undated).contains(&"Buy a hinge"), "{:?}", names(&undated));
+    let tag = undated.iter().find(|item| item.title == "Buy a hinge").unwrap().tags.first().unwrap();
     assert_eq!((tag.text.as_str(), tag.press.is_some()), ("Broken gate.jpg", true));
     let gate = later.iter().find(|item| item.title == "Fix the gate").unwrap();
     assert_eq!(gate.person, None, "what is there is for whoever looks at it");
-    let paint = later.iter().find(|item| item.title == "Paint the gate").unwrap();
+    let paint = undated.iter().find(|item| item.title == "Paint the gate").unwrap();
     let text = paint.text.as_deref().unwrap_or_default();
     assert!(text.contains("Not assigned to anyone"), "{text}");
+
+    // What somebody adds without a day is there as well, but not what is on a shopping list.
+    emil.add_task(&NewTask { name: "Buy a kettle".into(), ..NewTask::default() }).await.unwrap();
+    let undated = names(&below(&look(&emil, own).await, "No date")).join(", ");
+    assert_eq!(undated, "Buy a kettle, Paint the gate, Buy a hinge");
 
     // Only those who see a task can change it.
     let secret = emil.tasks_of(&photo).await.unwrap().into_iter().find(|one| one.audience == Audience::Private);

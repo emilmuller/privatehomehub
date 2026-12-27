@@ -276,8 +276,9 @@ const LATER = 8;
 // What came from an email or a photo.
 const from_somewhere = is_everything ? own.sql`select id from to_do_sources order by found_at desc limit 500`.map(s => s.id) : [];
 // What is on one list, what has a day until then on all of them, or what nobody has to do until `after`. What was just
-// ticked off can still be put back. Somebody's own page has everything that has a day after that. What came from
-// somewhere is there even without one, because people may not know which list it is on, and the hub may have found it.
+// ticked off can still be put back. Somebody's own page has everything that has a day after that. A task without a day is
+// there as well, because whoever just added it looks for it. So is what came from somewhere, because people may not know
+// which list it is on, and the hub may have found it.
 const things = ({ list = null, until = null, after = null }, place = own) => place.sql`
     select i.*, p.name as person, i.done_at is not null as done,
         (select max((d.done_at at time zone ${zone})::date) from to_dos d where d.repeat_of = i.id) as last,
@@ -287,7 +288,8 @@ const things = ({ list = null, until = null, after = null }, place = own) => pla
     where (i.list = ${list}::uuid and (l.kind = 'packing' or i.done_at is null or i.done_at > now() - interval '7 days'))
        or (i.done_at is null or i.done_at > now() - interval '1 hour') and (i.due <= ${until}::date
            or ${after}::date is not null and l.kind <> 'packing' and (i.due > ${after}::date and ${is_everything}
-               or (i.due is null or i.due > ${after}::date) and (s.id is not null or i.id = any(${from_somewhere}::uuid[]))))
+               or (i.due is null or i.due > ${after}::date) and (s.id is not null or i.id = any(${from_somewhere}::uuid[]))
+               or i.due is null and l.kind = 'tasks'))
     order by case when l.kind = 'packing' then p.name end nulls first, i.due nulls last, i.time nulls last,
         case when ${after}::date is null then i.created_at end, i.created_at desc, i.id limit 1000`.map(i => ({ ...i, place }));
 // The others on a list do not see where somebody got a task from, so that is only in their own database.
@@ -351,16 +353,23 @@ function overview(all, planned, state) {
     const only = busy.length > 1 && busy.find(p => p.id === state.whose);
     const due = soon.filter(i => !only || whose(i).includes(only.id));
     const [now, next] = [due.filter(i => i.due <= today), due.filter(i => i.due > today)];
-    const every = my_things(place => things({ after: add_days(today, 7) }, place)), after = state.every_later ? every : every.slice(0, LATER);
-    const later_lists = every.some(i => i.list !== every[0].list);
+    const every = my_things(place => things({ after: add_days(today, 7) }, place)), later_lists = every.some(i => i.list !== every[0].list);
+    const dated = every.filter(i => i.due);
+    // Whoever just added one finds it at the top, whichever list it is on.
+    const undated = every.filter(i => !i.due).sort((a, b) => `${b.created_at}`.localeCompare(`${a.created_at}`));
+    const first = (all, has_all) => has_all ? all : all.slice(0, LATER);
+    const [after, someday] = [first(dated, state.every_later), first(undated, state.every_undated)];
+    const rows = some => some.map(i => row_for(i, all, { with_list: later_lists, is_overview: true }));
     return [
         plain.length > 0 && form(add_anywhere(plain), act_on(plain[0], "add", plain.length > 1 ? {} : { list: plain[0].id }), { button: "Add" }),
         busy.length > 1 && by_person(busy, today_of()),
         now.length > 0 && list(now.map(i => row_for(i, all, { with_list: several, is_overview: true })), { title: "Today" }),
         next.length > 0 && list(next.map(i => row_for(i, all, { with_list: several, is_overview: true })), { title: "Next 7 days" }),
-        after.length > 0 && list(after.map(i => row_for(i, all, { with_list: later_lists, is_overview: true })), { title: "Later" }),
-        every.length > after.length && button(`Show all ${every.length}`, set({ every_later: true })),
-        who_added([...due, ...after]),
+        after.length > 0 && list(rows(after), { title: "Later" }),
+        dated.length > after.length && button(`Show all ${dated.length}`, set({ every_later: true })),
+        someday.length > 0 && list(rows(someday), { title: "No date" }),
+        undated.length > someday.length && button(`Show all ${undated.length}`, set({ every_undated: true })),
+        who_added([...due, ...after, ...someday]),
         ...all_trips(coming, planned, line),
         plain.length > 0 && list(plain.map(line), { title: "Lists" }),
         !all.length && empty("No lists", {
