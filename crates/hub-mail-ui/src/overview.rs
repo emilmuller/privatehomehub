@@ -375,7 +375,7 @@ impl Overview {
         let to_do = (!lines.is_empty()).then(|| {
             let about = "From the emails in your inbox. They're on your list in To-do as well, so marking one as done here \
                          checks it off there. The email stays where it is.";
-            section("To-dos", about, cx).pt(px(4.)).child(card().children(lines))
+            section("Tasks", about, cx).pt(px(4.)).child(card().children(lines))
         });
         let mut rows: Vec<AnyElement> = found.news.iter().map(|line| self.new_mail(line, &now, cx)).collect();
         if !found.newsletters.is_empty() {
