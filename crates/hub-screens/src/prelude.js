@@ -183,7 +183,8 @@
             const away = days_until(text), then = date(text);
             if (away >= -1 && away <= 1) return ['Yesterday', 'Today', 'Tomorrow'][away + 1];
             if (away > 1 && away < 7) return WEEKDAYS[then.getUTCDay()];
-            const year = then.getUTCFullYear() === date(today).getUTCFullYear() ? '' : ` ${then.getUTCFullYear()}`;
+            // Nobody needs the year for a day in January when it is December.
+            const is_clear = then.getUTCFullYear() === date(today).getUTCFullYear() || Math.abs(away) < 180, year = is_clear ? '' : ` ${then.getUTCFullYear()}`;
             return `${then.getUTCDate()} ${MONTHS[then.getUTCMonth()]}${year}`;
         },
         next_day: (repeat, first, after = null) => dates(repeat, first, { ask: 'next', after }),

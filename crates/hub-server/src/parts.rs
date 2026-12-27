@@ -346,6 +346,7 @@ impl App {
             calendars: calendars.clone(),
             weather: weather.clone(),
             notices: notices.clone(),
+            live: live.clone(),
             has_ai: has_ai(&agents),
             ask: with_ai::day_reader(agents.clone()),
         });
