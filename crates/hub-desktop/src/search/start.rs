@@ -253,11 +253,16 @@ impl Finder {
     /// Escape empties the field first, and then closes the window.
     pub(super) fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_words(cx) {
-            self.words.update(cx, |words, cx| words.set_value("", window, cx));
-            self.look(cx);
+            self.begin_again(window, cx);
         } else {
             window.remove_window();
         }
+    }
+
+    /// Shows the apps again, for whatever somebody looks for next.
+    pub(super) fn begin_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.words.update(cx, |words, cx| words.set_value("", window, cx));
+        self.look(cx);
     }
 
     /// The widgets that somebody may not know of yet.

@@ -15,6 +15,7 @@ blake3.workspace = true
 data-encoding.workspace = true
 futures.workspace = true
 hub-client.workspace = true
+hub-tasks.workspace = true
 jiff.workspace = true
 parking_lot.workspace = true
 redb.workspace = true

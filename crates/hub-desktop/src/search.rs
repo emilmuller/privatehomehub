@@ -567,7 +567,7 @@ impl Finder {
     }
 
     /// Everything in the list, in its order. To ask comes last if somebody looks for something, and first if they say a
-    /// whole sentence, because that is what Enter does.
+    /// whole sentence that is not the name of something, because that is what Enter does.
     fn groups(&self, cx: &App) -> Vec<Group> {
         let words = self.words.read(cx).value().trim().to_owned();
         let mut groups = self.known.clone();
@@ -593,6 +593,8 @@ impl Finder {
             best = best.max(good);
         }
         results.extend(mine);
+        // "Fill in the form for school" is a sentence, and somebody can have a task with that name.
+        let is_named = results.first().is_some_and(|hit| typed.names(&hit.title));
         // People know a photo when they see it. The photos come first if the best result is one, or if somebody says so.
         let photos_first = names_photos(&words) || results.first().is_some_and(|hit| hit.picture.is_some());
         let (photos, results): (Vec<Hit>, Vec<Hit>) = results.into_iter().partition(|hit| hit.picture.is_some());
@@ -614,7 +616,7 @@ impl Finder {
         }
         groups.retain(|group| !group.hits.is_empty());
 
-        let is_first = is_said_to_somebody(&words) && !is_called;
+        let is_first = is_said_to_somebody(&words) && !is_called && !is_named;
         let at = if is_first { 0 } else { groups.len() };
         let mut ask = Hit::new(Icon::Assistant, format!("Ask your assistant: {words}"), "", |_, _| {});
         ask.is_accent = true;
@@ -699,8 +701,11 @@ impl Finder {
             return self.offers[at].press(cx);
         }
         let hit = hits.swap_remove(at);
-        if self.stays() && !self.apps.is_empty() {
+        if self.stays() {
             // It is done with that when somebody comes back.
+            if self.has_words(cx) {
+                self.begin_again(window, cx);
+            }
             (self.chosen, self.has_moved) = (0, false);
             cx.notify();
         }

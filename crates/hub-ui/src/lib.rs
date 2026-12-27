@@ -207,7 +207,7 @@ pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene_preview::ScenePreview;
-pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
+pub use scroll::{Scrolls, place, scroll_to_opened, scroll_to_place, with_bar};
 pub use settle::{Settles, Settling, settling};
 pub use shelf::{Shelf, Wide, shelf, stand};
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
