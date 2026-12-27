@@ -4,10 +4,10 @@
 use hub_ai::{Client, Message, Model, Request, Usage};
 
 use crate::{
-    chat, children, claims,
+    chat, children, claims, contradictions,
     few_words::Asks,
     halfway, impersonal,
-    minutes::Written,
+    minutes::{self, Written},
     tools::{
         consent::{Case, Knows, Next},
         needs_yes,
@@ -40,6 +40,8 @@ pub enum Decision<'a> {
     /// It is `kept` if a fact with all of `words` is, `doubted` if the second look refused that one, `other` if only
     /// something else is kept, and otherwise `nothing`.
     Keeping { before: &'a [(&'a str, &'a str)], new: &'a [(&'a str, &'a str)], words: &'a [&'a str] },
+    /// Which two of these statements contradict each other, such as `2, 5`, or `none`.
+    Contradiction(&'a [&'a str]),
     /// Whether an answer claims something that was not done, or only says that something is missing in the app.
     Claim { asked: &'a str, answer: &'a str },
     /// Whether the title of a chat would give away what a child has only told the assistant.
@@ -74,6 +76,13 @@ impl Decision<'_> {
                 let kept = what_it_keeps(model, &Written::new(before, new), words, &mut spent).await?;
                 return Ok((kept.into(), spent));
             }
+            Self::Contradiction(statements) => {
+                let (instructions, question) = contradictions::question(statements);
+                let answer = answer(model, instructions, question, &mut spent).await?;
+                let pairs = contradictions::read(&answer, statements.len()).into_iter();
+                let pairs: Vec<String> = pairs.map(|(one, other)| format!("{}, {}", one + 1, other + 1)).collect();
+                return Ok((if pairs.is_empty() { "none".into() } else { pairs.join("; ") }, spent));
+            }
             Self::ChildsChat(said) => children::is_it_private(said),
             Self::Claim { asked, answer } => claims::what_it_says(asked, "", answer),
             Self::Halfway { asked, plan, answer } => halfway::why_it_ended(asked, plan, answer),
@@ -94,8 +103,19 @@ async fn what_it_keeps(
     let mut comes_of_it = "nothing";
     for look in written.second_looks(&found) {
         let answer = answer(model, &look.instructions, Asks::without_chance(look.question.clone()), spent).await?;
-        let kept = written.kept(&look, &answer);
         tracing::info!("{} → {}", look.sentences().collect::<Vec<_>>().join(" | "), answer.trim());
+        let mut kept = Vec::new();
+        for memo in written.kept(&look, &answer) {
+            let mut is_kept = true;
+            for (instructions, question) in minutes::last_looks(&memo.text) {
+                let kind = self::answer(model, instructions, question, spent).await?;
+                tracing::info!("{} → {kind}", memo.text);
+                is_kept &= minutes::is_to_keep(&kind);
+            }
+            if is_kept {
+                kept.push(memo);
+            }
+        }
         if kept.iter().any(|memo| says(&memo.text)) {
             return Ok("kept");
         }
