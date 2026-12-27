@@ -85,7 +85,7 @@ jobs:
         run: |
           out="$RUNNER_TEMP/pictures"
           if [ -n "$ONLY" ]; then
-            TELL=1 SIZE=1240x820 STEPS="$ONLY" timeout 600 crates/hub-in-browser/try/try.sh web/homehub-site.tar "$out/some" < /dev/null
+            TELL=1 SIZE=1240x760 STEPS="$ONLY" timeout 600 crates/hub-in-browser/try/try.sh web/homehub-site.tar "$out/some" < /dev/null
             exit
           fi
           try() { STEPS="$2" timeout 400 crates/hub-in-browser/try/try.sh web/homehub-site.tar "$out/$1" < /dev/null 2>&1 \
