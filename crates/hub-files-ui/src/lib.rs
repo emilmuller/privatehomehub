@@ -37,7 +37,9 @@ mod when_where;
 
 pub use backups::BACKUPS;
 pub use bring::{open_by_id, save, upload_into, upload_one_into};
-pub use choose::{AttachFrom, attach_menu, choose_one_photo, choose_photos, choose_to_attach};
+pub use choose::{
+    Attach, AttachFrom, attach_menu, attach_menu_with, choose_one_photo, choose_photos, choose_to_attach,
+};
 pub use cover::photo as photo_filling;
 pub use designed::designed_photo;
 pub use document::{DOCUMENT, thing as document};

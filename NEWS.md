@@ -4,11 +4,14 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
-- Search finds pages, settings and buttons by what you call them, not only by their names. Type “bigger text”, “log out” or “stolen laptop”, in English or Norwegian. A typo in a long word is fine.
+- Search finds pages, settings and buttons by what you call them, not only by their names. Type “bigger text”, “log out” or “stolen laptop”, in English or Norwegian. A typo in a long word is fine. If you put it another way, such as “nobody can hear me”, your hub works out what you mean. Search in Settings does the same.
 - Write a whole event in its title, such as “Swimming with Leo every Tuesday at 17:00 at the pool”. The time, repeat, people and location are filled in below, where you can change them.
 - “Send” for photos and files: right-click them and choose a person, a group or an email. If you have no chat with that person yet, one is started.
+- Polls in chats: choose “Poll” next to the message field, or search for “New poll”. Everyone sees who voted for what and can change their vote. If the assistant is in the chat, it knows the result, too.
+- Search for someone in another home to write to them, also if you have no chat yet.
 - Attach photos that are on your hub to messages, posts, emails and chats with the assistant, without downloading them first. Choose “From Photos” when you attach something.
 - Click a person under New chat to start the chat right away. Check several people for a group.
+- When you make an album, you see who will be able to see it.
 - Photos has its trash in the list on the left, and a photo in a large window shows its details, comments and people from the start.
 - Answers you can use. When there's something left to do, the assistant builds what you need for it right in the chat, such as a list to check off, a calculation you can adjust, or buttons that add things or write to someone. It isn't limited to ready-made parts. What you check, pick or fill in is still there when you come back, also on your other devices, and the assistant takes it into account.
 - Choosing how something repeats is easier: press the days, such as Mon, or type “every other Friday” or “3 months after it was last done”. The date changes to the first day that matches. It's the same for tasks and events.

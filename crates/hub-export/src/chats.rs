@@ -32,11 +32,12 @@ impl Export<'_> {
             let mut chat = Chat::new(view.id, to, &view.title, &mut names);
             for message in view.messages.iter() {
                 let words = match &message.body {
-                    Body::Text { text, files, unknown, .. } => {
+                    Body::Text { text, files, poll, unknown, .. } => {
                         for file in files {
                             self.attach(&mut chat, message.at, &message.name, file).await?;
                         }
-                        let words = std::iter::once(text).chain(unknown).filter(|words| !words.is_empty());
+                        let poll = poll.as_ref().map(|poll| poll.in_words(view));
+                        let words = std::iter::once(text).chain(&poll).chain(unknown).filter(|words| !words.is_empty());
                         words.cloned().collect::<Vec<_>>().join("\n")
                     }
                     Body::Location { .. } => "Shared location".into(),
