@@ -274,8 +274,10 @@ impl Composer {
         for one in content {
             match one {
                 Content::Text { text } => {
-                    let since = self.text.read(cx).value();
-                    self.text.update(cx, |field, cx| go_on_with(before(text, &since), field, window, cx));
+                    let text = before(text, &self.text.read(cx).value());
+                    // The field only says so itself when somebody types.
+                    keep_half_written(&self.now.place.name, text.clone(), cx);
+                    self.text.update(cx, |field, cx| go_on_with(text, field, window, cx));
                 }
                 other => self.attached.extend(Attached::again(other)),
             }

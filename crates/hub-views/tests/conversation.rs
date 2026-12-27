@@ -656,6 +656,8 @@ fn a_plan_is_there_for_as_long_as_its_job() {
     assert_eq!(done(&talk), Some(1));
     says(&mut talk, "b", "1. [x] Find both\n2. [x] Compare them");
     assert_eq!(done(&talk), Some(2));
+    talk.sending(&words("Thank you. Is there milk?"));
+    assert_eq!(done(&talk), None);
     asks(&mut talk, "Thank you. Is there milk?");
     assert_eq!(done(&talk), None);
 }

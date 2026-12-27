@@ -804,11 +804,13 @@ impl Talk {
         all
     }
 
-    /// The steps of the job that it is at, as they are now. Once all of them are done, the next message begins something else.
+    /// The steps of the job that it is at, as they are now. Once all of them are done, the next message begins something else,
+    /// also while it is still on its way.
     pub fn plan(&self) -> Option<&Arc<WorkPlan>> {
         let is_step = |piece: &&Piece| matches!(piece, Piece::Call { kind: StepKind::Plan, .. });
         let since = || self.pieces.iter().rev().take_while(move |piece| !is_step(piece));
-        let is_over = || since().any(|piece| matches!(piece, Piece::Person(_)));
+        let is_on_its_way = !self.sending.is_empty() || !self.queued.is_empty();
+        let is_over = || is_on_its_way || since().any(|piece| matches!(piece, Piece::Person(_)));
         self.plan.as_ref().filter(|plan| !plan.is_done() || !is_over())
     }
 
