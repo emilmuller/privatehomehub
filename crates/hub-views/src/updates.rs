@@ -54,11 +54,14 @@ pub fn last(last: &LastUpdate, now: &ZonedDateTime, region: &Region) -> (String,
     let LastUpdate { from, to, at, went_back } = last;
     let when = capital(&region.ago(*at, now));
     match went_back {
+        // The programs from before were too broken to say what they were.
+        None if from.is_empty() => (format!("Updated to version {to}"), format!("{when}.")),
         None => (format!("Updated to version {to}"), format!("{when}, from version {from}.")),
-        Some(reason) => (
-            format!("Couldn't update to version {to}"),
-            format!("{when}, restored version {from}. {}.", capital(reason.trim_end_matches('.'))),
-        ),
+        Some(reason) => {
+            let before = if from.is_empty() { "the previous version".into() } else { format!("version {from}") };
+            let reason = capital(reason.trim_end_matches('.'));
+            (format!("Couldn't update to version {to}"), format!("{when}, restored {before}. {reason}."))
+        }
     }
 }
 
@@ -76,16 +79,22 @@ mod tests {
     #[test]
     fn says_how_the_last_one_went() {
         let now: ZonedDateTime = "2026-12-22T12:00[Europe/Paris]".parse().unwrap();
-        let update = |went_back: Option<&str>| LastUpdate {
-            from: "0.4".into(),
+        let from = |from: &str, went_back: Option<&str>| LastUpdate {
+            from: from.into(),
             to: "0.5".into(),
             at: now.timestamp(),
             went_back: went_back.map(str::to_owned),
         };
-        let say = |went_back| last(&update(went_back), &now, &Region::from_locale("nb-NO"));
+        let say_from = |before, went_back| last(&from(before, went_back), &now, &Region::from_locale("nb-NO"));
+        let say = |went_back| say_from("0.4", went_back);
         assert_eq!(say(None), ("Updated to version 0.5".into(), "Just now, from version 0.4.".into()));
         let (title, words) = say(Some("the disk is full."));
         assert_eq!(title, "Couldn't update to version 0.5");
         assert_eq!(words, "Just now, restored version 0.4. The disk is full.");
+        assert_eq!(say_from("", None).1, "Just now.");
+        assert_eq!(
+            say_from("", Some("the disk is full")).1,
+            "Just now, restored the previous version. The disk is full."
+        );
     }
 }

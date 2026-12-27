@@ -441,7 +441,6 @@ impl People {
         for field in [&self.name, &self.born] {
             field.update(cx, |field, cx| field.set_value("", window, cx));
         }
-        self.name.update(cx, |name, cx| name.focus(window, cx));
         cx.notify();
     }
 

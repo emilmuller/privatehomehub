@@ -19,3 +19,6 @@ where
     let there = hub_disk::to_downloads(&safe_name(name));
     online(cx, async move { fetch(there.clone()).await.map(|()| there) })
 }
+
+/// What was downloaded belongs to whoever uses the browser.
+pub(super) fn forget(_: &std::path::Path) {}

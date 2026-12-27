@@ -134,6 +134,8 @@ pub use groups::{
 pub use half_written::{half_written, keep_half_written};
 pub use handed::{Handed, HandedKind, Handles, Openers, open_address};
 pub use hub_form::{Errand, HubForm};
+/// Where to get the app.
+pub use hub_release::RELEASES;
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, is_somebody_here, keep_screen_on, longest_pause, stay_awake, stay_on};
 pub use kept::{keep, keep_in, kept, kept_in, let_go};
@@ -161,7 +163,7 @@ pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use password_meter::password_meter;
 pub use people_and_groups::choose_people_and_groups;
 pub use place_search::{PlacePicked, PlaceSearch};
-pub use print::{Print, print, print_when};
+pub use print::{PRINTS_SECRETS, Print, print, print_when};
 pub use reference::{Go, Opens, Reference, Spot, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation};
 pub use saved_places::{PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, says_nothing};

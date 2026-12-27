@@ -235,7 +235,7 @@ pub fn open_one_beside<A: Into<Asked>>(
 }
 
 /// Says how high a dialog can get before it opens. Without that, there is only sure to be room for what it showed the last
-/// time, because it opens where whatever it belongs to is and stays there.
+/// time, because it opens where whatever it belongs to is and stays there. No dialog gets higher than the screen.
 pub fn expect_height(title: impl Into<SharedString>, height: Pixels, cx: &mut App) {
     cx.default_global::<Heights>().0.entry(title.into()).or_insert(Height { now: height, most: height });
 }
@@ -276,12 +276,14 @@ fn open<A: Into<Asked>>(
     };
     // The first time nobody knows how high it will be, so it leaves room to grow.
     let known = cx.default_global::<Heights>().0.get(&title).copied();
-    let whole = size(width, known.map_or(px(320.), |height| height.now));
-    let around = window.bounds();
-    let up = known.map_or(around.size.height * 0.38, |height| height.now / 2.);
-    let mut origin = point(around.center().x - width / 2., around.center().y - up);
     let display = window.display(cx);
-    if let Some(screen) = display.as_ref().map(|display| display.visible_bounds().inset(px(8.))) {
+    let screen = display.as_ref().map(|display| display.visible_bounds().inset(px(8.)));
+    let now = known.map(|height| screen.map_or(height.now, |screen| height.now.min(screen.size.height)));
+    let whole = size(width, now.unwrap_or(px(320.)));
+    let around = window.bounds();
+    let up = now.map_or(around.size.height * 0.38, |now| now / 2.);
+    let mut origin = point(around.center().x - width / 2., around.center().y - up);
+    if let Some(screen) = screen {
         // Nobody can move it up later, when something more comes into it.
         let to_grow = if look == Look::Beside { ROOM_TO_GROW } else { px(0.) };
         let height = known.map_or(px(720.), |height| height.most + to_grow).min(screen.size.height);
@@ -415,7 +417,7 @@ fn most(window: &Window, cx: &App) -> Pixels {
     let Some(display) = window.display(cx) else { return px(720.) };
     let screen = display.visible_bounds();
     let below = screen.bottom() - px(8.) - window.bounds().top();
-    below.max(window.viewport_size().height).min(screen.size.height - px(80.))
+    below.max(window.viewport_size().height).min(screen.size.height - px(32.))
 }
 
 impl Render for DialogWindow {
