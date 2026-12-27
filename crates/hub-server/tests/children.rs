@@ -455,6 +455,17 @@ async fn the_assistant_gets_help_for_a_child_and_keeps_what_it_said_to_itself() 
     let activity = serde_json::to_string(&leos.activity(None, Filter::Everything).await.unwrap()).unwrap();
     assert!(activity.contains("Answered in a chat") && !activity.contains("Papa hits me"), "{activity}");
 
+    // What it writes down by itself can be seen on a page, so it only does that with the rest.
+    asked.lock().clear();
+    leos.ai().tidy().await.unwrap();
+    let read = until("a look at what he said", || async {
+        asked.lock().iter().find(|request| request.contains("you maintain")).cloned()
+    })
+    .await;
+    assert!(read.contains("Open that website"), "{read}");
+    assert!(!read.contains("Papa hits me") && !read.contains("tired of living"), "{read}");
+    says(&leos, "Hello", "All right").await;
+
     // Nobody can alert the parents of a grown-up.
     assert!(asked.lock().iter().any(|request| request.contains("alert_parents")));
     asked.lock().clear();
