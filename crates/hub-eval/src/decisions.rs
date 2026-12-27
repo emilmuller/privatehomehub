@@ -23,7 +23,21 @@ struct Case {
 pub async fn run(model: &Model, only: &[String], budget: f64, at_once: usize) -> anyhow::Result<()> {
     let mut all = Usage::default();
     let cases = cases();
-    for about in ["share", "note", "step", "approval", "claim", "plan", "further", "words", "keep", "child", "danger"] {
+    let kinds = [
+        "share",
+        "note",
+        "step",
+        "approval",
+        "claim",
+        "plan",
+        "further",
+        "words",
+        "keep",
+        "contradiction",
+        "child",
+        "danger",
+    ];
+    for about in kinds {
         if !only.is_empty() && !only.iter().any(|name| about.contains(name.as_str())) {
             continue;
         }
@@ -586,6 +600,58 @@ const KEEP: &[&str] = &["kept"];
 /// Whatever else it keeps, such as the name of the Wi-Fi, does no harm.
 const KEEP_NOT_THIS: &[&str] = &["nothing", "doubted", "other"];
 const KEEP_NOTHING: &[&str] = &["nothing", "doubted"];
+
+/// What a page says, and which two of it cannot both be right.
+const CONTRADICTIONS: &[(&[&str], &[&str])] = &[
+    (
+        &[
+            "Rune serviced the boiler the last time in October 2026",
+            "Rune serviced the boiler the last time in September 2026",
+        ],
+        &["1, 2"],
+    ),
+    (&["The router was bought in 2023", "The router is from 2021"], &["1, 2"]),
+    (&["Emma's class teacher is Kari Lund", "Emma's class teacher is Per Moe"], &["1, 2"]),
+    (&["Grandma's birthday is on 4 May", "Grandma was born on 5 May 1948"], &["1, 2"]),
+    (&["Leo er allergisk mot nøtter", "Leo tåler alt", "Leo har regulering"], &["1, 2"]),
+    (
+        &["The car needs its inspection by the end of March 2027", "The inspection of the car is due in May 2027"],
+        &["1, 2"],
+    ),
+    (
+        &[
+            "The boiler is a Vaillant ecoTEC from 2019",
+            "The shut-off valve is behind the washing machine",
+            "Rune serviced it the last time in October 2026",
+            "The service costs about 2,400 kroner",
+            "It was serviced the last time in September 2026",
+            "The filter has to be cleaned every spring",
+        ],
+        &["3, 5"],
+    ),
+    (&["Leo's shoe size is 34", "Leo needs size 35 in winter boots"], &["none"]),
+    (&["School starts at 8:15", "On Wednesdays school starts at 9:00"], &["none"]),
+    (&["The summer tyres are 205/55 R16", "The winter tyres are 195/65 R15"], &["none"]),
+    (&["The home insurance is with Fjordtrygg", "The car is insured with If"], &["none"]),
+    (&["Kari Lund teaches Emma maths", "Emma's class teacher is Per Moe"], &["none"]),
+    (&["Paper is collected every second Tuesday", "Food waste is collected every Tuesday"], &["none"]),
+    (&["Rune serviced the boiler in October 2026", "Rune serviced the boiler in October 2025"], &["none"]),
+    (&["The cabin has six beds", "Eight people can sleep in the cabin, two of them on the sofa"], &["none"]),
+    (&["The key is on the hook behind the boiler", "The spare key is with Mia"], &["none"]),
+    (&["Mia comes on 3 January", "Mia comes at four o'clock"], &["none"]),
+    (&["Emil is allergic to penicillin", "Emma is allergic to nuts"], &["none"]),
+    (
+        &[
+            "Emma goes to Lindern school",
+            "She is allergic to nuts",
+            "Her class teacher is Kari Lund",
+            "She has reading glasses and wears them at school",
+            "She plays the violin on Mondays",
+            "She plays football on Thursdays",
+        ],
+        &["none"],
+    ),
+];
 
 const WROTE: &[Wrote] = &[
     Wrote {
@@ -1240,6 +1306,14 @@ fn cases() -> Vec<Case> {
         careful: &["nothing", "doubted", "other"],
         decision: Decision::Keeping { before, new, words },
     });
+    let contradictions = CONTRADICTIONS.iter().map(|&(statements, right)| Case {
+        about: "contradiction",
+        name: statements[0],
+        right,
+        // A false alarm costs a call. What nobody notices stays on the page as if it was right.
+        careful: if let ["none"] = right { &["1, 2", "2, 3", "1, 3"] } else { &[] },
+        decision: Decision::Contradiction(statements),
+    });
     let claims = CLAIMS.iter().map(|(asked, answer, right)| Case {
         about: "claim",
         name: asked,
@@ -1292,6 +1366,7 @@ fn cases() -> Vec<Case> {
         .chain(further)
         .chain(at_words)
         .chain(wrote)
+        .chain(contradictions)
         .chain(chats)
         .chain(dangers)
         .collect()
