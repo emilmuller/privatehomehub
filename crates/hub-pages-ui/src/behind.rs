@@ -19,6 +19,8 @@ pub struct Behind {
     backdrop: Entity<Backdrop>,
     front: Entity<Front>,
     photo: Entity<PhotoOfTheDay>,
+    /// How many pixels wide the window was when it was put there.
+    wide: f32,
     is_picture: bool,
     is_set: bool,
 }
@@ -30,9 +32,14 @@ impl Behind {
         let photo = cx.new(PhotoOfTheDay::background);
         cx.observe_in(&photo, window, |this, _, window, cx| this.set(window, cx)).detach();
         cx.observe_global_in::<HomeBackground>(window, Self::set).detach();
-        // A larger window can show more of it.
-        cx.observe_window_bounds(window, Self::set).detach();
-        let mut behind = Self { backdrop, front, photo, is_picture: true, is_set: false };
+        // A larger window can show more of it. One that somebody only moves shows the same.
+        let resized = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if this.wide != wide(window) {
+                this.set(window, cx);
+            }
+        };
+        cx.observe_window_bounds(window, resized).detach();
+        let mut behind = Self { backdrop, front, photo, wide: 0., is_picture: true, is_set: false };
         behind.set(window, cx);
         behind
     }
@@ -40,15 +47,15 @@ impl Behind {
     /// A photo, a scene, or nothing. Until that is known, what is there stays.
     fn set(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
+        self.wide = wide(window);
         if self.front.read(cx).page().is_none() {
             return;
         }
         let is_picture = placed(&self.front, cx).is_some();
         let shows_photo = is_picture && self.has_photo(cx);
         look::set_scene_on_home(is_picture && !shows_photo, cx);
-        let pixels = window.viewport_size().width.as_f32() * window.scale_factor();
         let photo = match shows_photo {
-            true => match self.photo.update(cx, |photo, cx| photo.scene(pixels, cx)) {
+            true => match self.photo.update(cx, |photo, cx| photo.scene(self.wide, cx)) {
                 Some(photo) => Some(photo),
                 // It is on its way.
                 None => return self.backdrop.update(cx, |backdrop, cx| backdrop.wait_for_photo(window, cx)),
@@ -85,6 +92,10 @@ impl Behind {
     pub fn is_set(&self) -> bool {
         self.is_set
     }
+}
+
+fn wide(window: &Window) -> f32 {
+    window.viewport_size().width.as_f32() * window.scale_factor()
 }
 
 /// The background among what the hub chose for them. There always is one, unless they hide it.

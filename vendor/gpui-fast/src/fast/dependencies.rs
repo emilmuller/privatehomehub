@@ -169,6 +169,9 @@ pub(crate) mod ambient {
     pub(crate) struct Keys;
     /// Whether the pointer is in the window: [`crate::Window::is_window_hovered`].
     pub(crate) struct Hovered;
+    /// Where the window is, and on which display: [`crate::Window::bounds`],
+    /// [`crate::Window::window_bounds`] and [`crate::Window::display`].
+    pub(crate) struct Place;
 }
 
 /// A window's handle on the app's dependency recording, so that reading the
@@ -225,6 +228,12 @@ pub(crate) fn read_hovered(window: &crate::Window) {
         .retained_state
         .ambient_reads
         .note::<ambient::Hovered>();
+}
+
+/// Notes, for any recording that is open, that it was read where `window` is.
+#[inline(always)]
+pub(crate) fn read_place(window: &crate::Window) {
+    window.retained_state.ambient_reads.note::<ambient::Place>();
 }
 
 /// The pointer and modifier keys before a window handled an input event, to

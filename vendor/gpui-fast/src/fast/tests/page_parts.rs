@@ -484,3 +484,42 @@ fn a_listener_that_tells_somebody_has_everything_shown() {
     assert_eq!(build_field(Heard::TellsThePage), (3, 3));
     assert_eq!(build_field(Heard::SendsIt), (3, 3));
 }
+
+struct Placed {
+    asks: bool,
+    builds: Rc<Cell<usize>>,
+}
+
+impl Render for Placed {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.builds.set(self.builds.get() + 1);
+        // What has room below the window, for example.
+        let top = if self.asks { window.bounds().top() } else { px(0.) };
+        div().size(px(50.)).mt(top)
+    }
+}
+
+struct Both(Entity<Placed>, Entity<Placed>);
+
+impl Render for Both {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone()).child(self.1.clone())
+    }
+}
+
+#[test]
+fn a_window_that_moves_only_builds_what_asked_where_it_is() {
+    let mut cx = TestAppContext::single();
+    let [asks, other] = [(); 2].map(|()| Rc::new(Cell::new(0)));
+    let window = cx.add_window({
+        let (asks, other) = (asks.clone(), other.clone());
+        move |_, cx| {
+            Both(cx.new(|_| Placed { asks: true, builds: asks }), cx.new(|_| Placed { asks: false, builds: other }))
+        }
+    });
+    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+    [&asks, &other].map(|builds| builds.set(0));
+    cx.update_window(window.into(), |_, window, cx| window.bounds_changed(cx)).unwrap();
+    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+    assert_eq!((asks.get(), other.get()), (1, 0));
+}

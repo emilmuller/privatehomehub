@@ -172,13 +172,15 @@ fn reason(entity: EntityId, id: &GlobalElementId, window: &Window, cx: &App) -> 
 
 /// What a kind of state that views read is called.
 pub(crate) fn name_of(global: TypeId) -> &'static str {
-    use crate::fast::dependencies::ambient::{Hovered, Keys, Pointer};
+    use crate::fast::dependencies::ambient::{Hovered, Keys, Place, Pointer};
     if global == TypeId::of::<Pointer>() {
         "where the pointer is"
     } else if global == TypeId::of::<Keys>() {
         "the keys that are held"
     } else if global == TypeId::of::<Hovered>() {
         "whether the pointer is in the window"
+    } else if global == TypeId::of::<Place>() {
+        "where the window is"
     } else {
         LOG.with_borrow(|log| log.globals.get(&global).copied())
             .unwrap_or("a global")

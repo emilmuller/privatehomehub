@@ -114,6 +114,10 @@ gpui-fast builds a view again if something it read was updated, also without a n
 
 After somebody has scrolled, only what is under the pointer then is built, and not the whole window. That is in `src/fast/layers/hover_freeze.rs`.
 
+## A window that moves isn't built again
+
+gpui builds the whole window for each step while somebody drags it. It looks the same everywhere, so only those views are built now that asked where the window is, with `Window::bounds`, `Window::window_bounds` or `Window::display`. That is `Place` in `src/fast/dependencies.rs`, and `bounds_changed` in `src/window.rs`. A window that gets another size is built as before.
+
 ## A press belongs to what is in front
 
 This is for a window that can be dragged by its background, as a dialog, and for everything else that begins on empty ground. gpui hands Windows every place on a drag area as a place to drag, also where a control lies on it, and then the control never gets its click.
