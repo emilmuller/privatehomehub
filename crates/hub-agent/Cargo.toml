@@ -35,6 +35,7 @@ hub-index.workspace = true
 hub-internet.workspace = true
 hub-libraries.workspace = true
 hub-live.workspace = true
+hub-migrations.workspace = true
 hub-plugins.workspace = true
 hub-map.workspace = true
 hub-postgres.workspace = true

@@ -23,6 +23,7 @@ hub-home.workspace = true
 hub-homes.workspace = true
 hub-index.workspace = true
 hub-live.workspace = true
+hub-migrations.workspace = true
 hub-notice.workspace = true
 hub-places.workspace = true
 hub-postgres.workspace = true
