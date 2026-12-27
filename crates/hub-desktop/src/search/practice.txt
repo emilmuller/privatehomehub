@@ -129,6 +129,8 @@ storage full | Storage and backup
 disk space | Storage and backup
 update | Updates
 new version | Updates
+whats new | Updates
+release notes | Updates
 shortcuts | Keyboard shortcuts
 hotkeys | Keyboard shortcuts
 help | Keyboard shortcuts, Assistant

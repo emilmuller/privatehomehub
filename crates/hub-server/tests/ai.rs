@@ -4605,8 +4605,13 @@ async fn an_element_brings_its_own_data_and_actions() {
     // It has made something private in between, and now an element can save what the answer says.
     let asks = |details: &ConversationDetails| details.conversation.state == ConversationState::Waiting;
     let waiting = until(&emil.ai(), chat, "a question", asks).await.calls.remove(0);
-    let Some(WaitsFor::Approval { question, .. }) = &waiting.waits_for else { panic!("{waiting:?}") };
+    // They see what it would be, and its program only if they want to.
+    let Some(WaitsFor::Approval { question, details, code, look: Some(look), .. }) = &waiting.waits_for else {
+        panic!("{waiting:?}")
+    };
     assert_eq!(question, "Let “Water” change data that everyone at home can see?");
+    assert!(details.is_empty() && code.contains("water-today"), "{details} {code}");
+    assert!(hub_screens::outline(look).contains("Glasses:"), "{look:?}");
     emil.ai().answer(waiting.id, &Answer::AllowOnce).await.unwrap();
     let details = until_idle(&emil.ai(), chat).await;
     let results = results(&details);

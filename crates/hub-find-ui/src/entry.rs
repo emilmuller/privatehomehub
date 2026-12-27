@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{AccessChip, Account, Go, Loaded, Reference, go_to_screen, online, words::ago};
+use hub_app::{AccessChip, Account, Go, Loaded, Reference, go_to_screen, online, window_used_last, words::ago};
 use hub_client::protocol::search::{Entry, EntryPart, Find, Found, Named};
-use hub_elements_ui::Screens;
+use hub_elements_ui::{Screens, go_to_screen_at};
 use hub_fields_ui::Details;
 use hub_ui::{
     ActiveStyle, Button, Icon, Region, StyledText, close_dialog, dialog_buttons, dialog_content, open_one_beside,
@@ -15,6 +15,7 @@ use hub_ui::{
 };
 use hub_views::kinds::{kind_in_words, places_in_words};
 use jiff::civil::{Date, DateTime};
+use serde_json::{Map, json};
 use uuid::Uuid;
 
 /// Values up to this long stand beside their name, and longer ones below it.
@@ -29,6 +30,25 @@ pub fn show_entry(thing: Reference) -> Go {
         let title = kind_in_words(&thing.kind);
         let make = move |_: &mut Window, cx: &mut App| cx.new(|cx| Shown::new(thing, cx));
         open_one_beside(key, title, px(520.), make, window, cx);
+    })
+}
+
+/// Opens a list on the page that shows all of them, such as To-do. If there is none, it shows what the hub knows about it.
+pub fn show_list(list: Reference) -> Go {
+    Rc::new(move |_, cx| {
+        let list = list.clone();
+        let (session, id) = (Account::session(cx), list.id);
+        let screen = online(cx, async move { session.screen_showing(id).await });
+        // The window that asked, such as the search, may have closed by then.
+        cx.spawn(async move |cx| {
+            let screen = screen.await.ok().flatten();
+            cx.update(|cx| match (screen, window_used_last(cx)) {
+                (Some(screen), _) => go_to_screen_at(screen, Map::from_iter([("list".to_owned(), json!(id))]), cx),
+                (None, Some(window)) => _ = window.update(cx, |_, window, cx| show_entry(list)(window, cx)),
+                (None, None) => {}
+            });
+        })
+        .detach();
     })
 }
 
