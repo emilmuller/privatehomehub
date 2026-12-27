@@ -20,7 +20,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Choice, FormGroup, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone,
-    close_dialog, dialog_room, form_block, form_clickable, home_sign, open_dialog, smooth,
+    close_dialog, dialog_room, form_block, home_sign, open_dialog, smooth,
 };
 use hub_views::sharing::{
     about_to_share, access_means, access_words, shared_since, stays_at_home, what_comes_along, why_not_yet,
@@ -438,7 +438,7 @@ impl Share {
         };
         // Someone in many groups has a long list, and the other homes are below it.
         let room = (dialog_room(window, cx).height - BELOW).max(px(240.));
-        let list = div().id("whom").max_h(room).scrolls().child(form_clickable(list));
+        let list = div().id("whom").max_h(room).scrolls().child(form_block().py(px(3.)).child(list));
         let words = words.map(|words| div().px(CARD_EDGE).text_caption(&style).child(words));
         div()
             .flex()

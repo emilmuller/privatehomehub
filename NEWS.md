@@ -21,7 +21,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Pictures of people are larger everywhere, so you see who it is.
 - Everything you can click works with the keyboard: press Tab to get there and Enter to open it. Screen readers say what each button does.
 - Weather and the night sky in the calendar show times and units the way you've set them on your device, also if others at home use different ones.
-- In Settings, click a calendar or a mailbox to change it. Calendars are grouped by who can see them.
+- In Settings, click a calendar, a mailbox or an app that uses your hub to change it. Calendars are grouped by who can see them.
 - Answers you can use. When there's something left to do, the assistant builds what you need for it right in the chat, such as a list to check off, a calculation you can adjust, or a message to someone that you can edit and then send. It isn't limited to ready-made parts. What you check, pick or fill in is still there when you come back, also on your other devices, and the assistant takes it into account.
 - Choosing how something repeats is easier: press the days, such as Mon, or type “every other Friday” or “3 months after it was last done”. The date changes to the first day that matches. It's the same for tasks and events.
 - Choose who does a task where you add it, or type it: “Clean the bathroom every Sunday, me and Alice take turns”. People can take turns, keep a fixed order or do it together. You see whose turn it is next, also in the calendar. A task for someone else goes on a list they can see, and groceries go on your shopping list. You see where before you add them.
