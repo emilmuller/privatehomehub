@@ -1,7 +1,7 @@
 # NVDA, a screen reader that writes down what it says instead of saying it.
 . .\look\tools.ps1
 $nvda = "$env:RUNNER_TEMP\nvda"; $nvda_log = "$env:RUNNER_TEMP\nvda.txt"
-function GetNvda {
+function GetNvda($debug = 'False') {
   $release = gh api repos/nvaccess/nvda/releases/latest | ConvertFrom-Json
   $asset = $release.assets | ? { $_.name -match '^nvda_[\d.]+\.exe$' } | Select-Object -First 1
   "$($release.tag_name): $($asset.name)"
@@ -23,12 +23,18 @@ schemaVersion = 13
 	askedAllowUsageStats = True
 [speech]
 	synth = silence
+[keyboard]
+	speakTypedCharacters = 0
+	speakTypedWords = 0
+[debugLog]
+	events = $debug
+	UIA = $debug
 [braille]
 	display = noBraille
 "@ | Set-Content "$nvda\userConfig\nvda.ini" -Encoding ascii
 }
-function StartNvda {
-  Start-Process "$nvda\nvda.exe" -ArgumentList '--minimal', '--log-level=12', "--log-file=$nvda_log"
+function StartNvda($level = 12) {
+  Start-Process "$nvda\nvda.exe" -ArgumentList '--minimal', "--log-level=$level", "--log-file=$nvda_log"
   $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until) { if ((ReadLog) -match 'NVDA initialized') { break }; Wait 0.5 }
   if ((ReadLog) -notmatch 'NVDA initialized') { Fail 'NVDA does not start'; (ReadLog) -split "`n" | Select-Object -Last 40 } else { 'NVDA runs' }
 }
@@ -38,7 +44,7 @@ function ReadLog { if (!(Test-Path $nvda_log)) { return '' }
 $script:heard = 0
 # What it said since the last time, one line for each time that it spoke, with the keys in between.
 function Heard($what) {
-  Wait 1.2; $log = ReadLog; $new = $log.Substring([Math]::Min($script:heard, $log.Length)); $script:heard = $log.Length
+  Wait 1.2; Focus; $log = ReadLog; $new = $log.Substring([Math]::Min($script:heard, $log.Length)); $script:heard = $log.Length
   "--- $what"
   foreach ($line in $new -split "`r?`n") {
     if ($line -match '^Input: (.*)$') { "    [$($matches[1])]" }
@@ -49,6 +55,13 @@ function Heard($what) {
 }
 function Said($words, $what) { if ($script:last -notmatch [regex]::Escape($words)) { Fail "NVDA does not say `"$words`" ($what)" } }
 function Hears($what) { $script:last = (Heard $what) -join "`n"; $script:last }
+# Where the keyboard is, asked of Windows and not of NVDA.
+function Focus {
+  try { $e = [System.Windows.Automation.AutomationElement]::FocusedElement; $c = $e.Current
+    "    keyboard at: $($c.ControlType.ProgrammaticName -replace 'ControlType.', '') `"$($c.Name)`" focus $($c.HasKeyboardFocus) id $($e.GetRuntimeId() -join '.')" } catch { "    keyboard at: $($_.Exception.Message)" }
+}
+# All that NVDA wrote down since the last time, also what it did not say.
+function Raw($what, $lines = 80) { $log = ReadLog; $new = $log.Substring([Math]::Min($script:heard, $log.Length)); "--- all of $what"; ($new -split "`r?`n") | Select-Object -First $lines | % { "    | $_" } }
 function Skip { Wait 1; $script:heard = (ReadLog).Length }
 # Everything in the front window of the app, as a tree.
 Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase @"

@@ -61,7 +61,7 @@ jobs:
             $job = Start-Process powershell -PassThru -NoNewWindow -ArgumentList '-ExecutionPolicy', 'Bypass', '-File', $script.FullName -RedirectStandardOutput "$env:LOOK_OUT\$($script.Name).txt" -RedirectStandardError "$env:LOOK_OUT\$($script.Name).errors.txt"
             if (!$job.WaitForExit(600000)) { "$($script.Name) takes too long"; Stop-Process -Id $job.Id -Force }
             "$($script.Name): $([int]((Get-Date) - $began).TotalSeconds) s"
-            Get-Content "$env:LOOK_OUT\$($script.Name).txt" | Select-Object -First 80
+            Get-Content "$env:LOOK_OUT\$($script.Name).txt" -Encoding utf8 | Select-Object -First 700
           }
           if (Test-Path "$env:LOOK_OUT\failed.txt") { exit 1 }
 
