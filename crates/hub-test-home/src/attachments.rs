@@ -11,7 +11,7 @@ use hub_client::{
         to_dos::NewTask,
     },
 };
-use jiff::{ToSpan, Zoned};
+use jiff::{ToSpan, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::family::Family;
@@ -32,7 +32,7 @@ pub async fn add(family: &Family) -> anyhow::Result<()> {
         let file = files.iter().find(|file| file.name == name).with_context(|| format!("there is no {name}"))?;
         anyhow::Ok(Attachable::file(file.id))
     };
-    let today = Zoned::now().date();
+    let today = ZonedDateTime::now().date();
     let request = AgendaRequest {
         from: today - 7.days(),
         to: today + 120.days(),
