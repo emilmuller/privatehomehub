@@ -15,6 +15,7 @@ hub-app.workspace = true
 hub-calendar-ui.workspace = true
 hub-chat-ui.workspace = true
 hub-client.workspace = true
+hub-files-ui.workspace = true
 hub-disk.workspace = true
 hub-format.workspace = true
 hub-instructions-ui.workspace = true

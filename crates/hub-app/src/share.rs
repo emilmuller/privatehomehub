@@ -26,8 +26,9 @@ use hub_views::sharing::{
 use uuid::Uuid;
 
 use crate::{
-    Account, AskHub, Circles, HomePeople, Loaded, audience::everyone, before_sharing, can_undo, did_not_work, failure,
-    go_to, gone, online, seen_by, seen_by_icon, visible::whom_list, words::ago,
+    Account, AskHub, Circles, DraggedFiles, HomePeople, Loaded, audience::everyone, before_sharing, can_send_files,
+    can_undo, did_not_work, failure, go_to, gone, online, seen_by, seen_by_icon, send_files, visible::whom_list,
+    words::ago,
 };
 
 /// What the other homes and the headings take in the dialog, below and above the list of who sees something at home.
@@ -495,9 +496,27 @@ impl Share {
     }
 }
 
+impl Share {
+    /// Many who press Share want to give somebody a photo now, and not to change who can see it here.
+    fn send(&self, cx: &App) -> Option<Button> {
+        if *self.thing.area != *FILES || !can_send_files(cx) {
+            return None;
+        }
+        let ids: Vec<Uuid> = self.thing.items.iter().filter_map(|(item, _)| item.parse().ok()).collect();
+        let files = DraggedFiles::new(ids, Icon::File, self.thing.name.clone());
+        let send = Button::new("send", "Send in chat or email").icon(Icon::Send);
+        Some(send.on_click(move |_, window, cx| {
+            close_dialog(window, cx);
+            let files = files.clone();
+            cx.defer(move |cx| send_files(files, cx));
+        }))
+    }
+}
+
 impl Render for Share {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let done = Button::new("done", "Done").kind(Kind::Primary).on_click(|_, window, cx| close_dialog(window, cx));
+        let send = self.send(cx);
         div()
             .flex()
             .flex_col()
@@ -509,6 +528,6 @@ impl Render for Share {
                     .in_gap(px(20.))
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words))),
             )
-            .child(div().flex().justify_end().child(done))
+            .child(div().flex().items_center().children(send).child(div().flex_1()).child(done))
     }
 }
