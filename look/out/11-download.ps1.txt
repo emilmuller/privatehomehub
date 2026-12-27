@@ -1,0 +1,25 @@
+D:\skill\back\weekly-menu\SKILL.md 612
+D:\skill\back\weekly-menu\references\dishes.md 55
+D:\skill\back\weekly-menu\scripts\plan.py 20
+---
+name: weekly-menu
+description: "Plans the dinners of a week. Use it when someone asks what to cook, wants a shopping list for the week, or says that nobody knows what's for dinner."
+license: "MIT"
+metadata:
+  author: "someone"
+  version: "1.2"
+compatibility: "Needs Python 3"
+---
+
+# Weekly menu
+
+1. Look at the calendar to see who is at home each evening.
+2. Run `scripts/plan.py` with the number of people for each day.
+3. Choose dishes from [the list](references/dishes.md). Fish on two days, and nothing twice.
+
+   Ask if somebody has a wish before you go on.
+4. Put what is missing on the shopping list.
+--- different:
+SKILL.md False
+scripts\plan.py True
+references\dishes.md True
