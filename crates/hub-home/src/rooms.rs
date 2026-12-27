@@ -110,6 +110,17 @@ struct Template {
     shape: OnceCell<Arc<HubShape>>,
 }
 
+/// The tables in which each row is something with an id of its own. Elsewhere an `id` can be a text, or say which thing
+/// somebody has noted something about.
+async fn with_ids(hub: &mut PgConnection) -> Result<HashSet<String>> {
+    let with_id =
+        "select c.relname::text from pg_class c join pg_constraint k on k.conrelid = c.oid and k.contype = 'p'
+        join pg_attribute a on a.attrelid = c.oid and a.attname = 'id' and k.conkey = array[a.attnum]
+        where c.relnamespace = 'public'::regnamespace and a.atttypid = 'uuid'::regtype";
+    let with_id: Vec<String> = sqlx::query_scalar(with_id).fetch_all(hub).await?;
+    Ok(with_id.into_iter().collect())
+}
+
 /// How the tables of the hub are made in every room.
 struct HubShape {
     shape: Shape,
@@ -663,7 +674,8 @@ impl Room {
             id: Uuid,
         }
         let mut taken = HashMap::new();
-        for table in copy.tables.iter().filter(|table| self.hub_shape.shape.table(&table.name).is_some()) {
+        let with_id = with_ids(&mut *self.owner.connection().await?).await?;
+        for table in copy.tables.iter().filter(|table| with_id.contains(&table.name)) {
             let ids = table.rows.iter().filter_map(|row| serde_json::from_str(row.get()).ok()).map(|row: Row| row.id);
             let ids: Vec<Uuid> = ids.collect();
             if ids.is_empty() {
@@ -947,11 +959,7 @@ async fn hand_over(
     gone: &mut Vec<Change>,
     new: &mut Vec<Change>,
 ) -> Result<bool> {
-    let with_id =
-        "select c.relname::text from pg_class c join pg_constraint k on k.conrelid = c.oid and k.contype = 'p'
-        join pg_attribute a on a.attrelid = c.oid and a.attname = 'id' and k.conkey = array[a.attnum]
-        where c.relnamespace = 'public'::regnamespace";
-    let with_id: HashSet<String> = sqlx::query_scalar(with_id).fetch_all(&mut *tx).await?.into_iter().collect();
+    let with_id = with_ids(tx).await?;
     let mut left: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
     for row in gone.iter().filter(|row| row.became.is_none() && with_id.contains(&row.table)) {
         left.entry(row.table.clone()).or_default().extend(row.id());
