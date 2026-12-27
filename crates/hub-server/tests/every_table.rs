@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use common::{TestHub, family, owner};
 use hub_client::protocol::{Audience, data::DataCopy};
@@ -90,8 +90,8 @@ impl Column {
     }
 }
 
-/// Puts a row into every table. Returns their names.
-async fn fill(db: &mut PgConnection) -> HashSet<String> {
+/// Puts a row into every table. Returns the id that each of them has, if it has one.
+async fn fill(db: &mut PgConnection) -> HashMap<String, Uuid> {
     let columns: Vec<Column> = sqlx::query_as(COLUMNS).fetch_all(&mut *db).await.unwrap();
     let ids: HashMap<String, Uuid> = columns.iter().map(|column| (column.table.clone(), Uuid::now_v7())).collect();
     let mut rows = String::from("begin; set constraints all deferred;");
@@ -112,7 +112,7 @@ async fn fill(db: &mut PgConnection) -> HashSet<String> {
     if let Err(error) = sqlx::raw_sql(AssertSqlSafe(rows.clone())).execute(&mut *db).await {
         panic!("{error}. If it is about a new table, say in EXAMPLES what a row of it needs\n{rows}");
     }
-    ids.into_keys().collect()
+    ids
 }
 
 /// The rows of each table. Whoever has something already gets a new one with another id.
@@ -133,15 +133,14 @@ async fn everything(home: &Home) -> DataCopy {
     take(home, Uuid::nil(), Audience::Private, &[]).await.unwrap()
 }
 
-/// A copy of a row of every table. What the hub has put there itself isn't in it, because every hub has that.
+/// A copy of a row of every table. What the hub puts there itself, at any time, isn't in it, because every hub has that.
 async fn filled(home: &Home) -> DataCopy {
-    let before = everything(home).await;
-    let before: HashSet<&str> = before.tables.iter().flat_map(|table| &table.rows).map(|row| row.get()).collect();
-    let tables = fill(&mut *home.connection().await.unwrap()).await;
+    let ids = fill(&mut *home.connection().await.unwrap()).await;
     let mut copy = everything(home).await;
-    copy.tables.iter_mut().for_each(|table| table.rows.retain(|row| !before.contains(row.get())));
+    let is_from_here = |row: &str| row.contains(r#""x""#) || ids.values().any(|id| row.contains(&id.to_string()));
+    copy.tables.iter_mut().for_each(|table| table.rows.retain(|row| is_from_here(row.get())));
     let empty: Vec<_> = copy.tables.iter().filter(|table| table.rows.is_empty()).map(|table| &table.name).collect();
-    assert_eq!((copy.tables.len(), empty), (tables.len(), vec![]), "the assistant sees all of it");
+    assert_eq!((copy.tables.len(), empty), (ids.len(), vec![]), "the assistant sees all of it");
     copy
 }
 
