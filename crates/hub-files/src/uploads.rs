@@ -185,7 +185,8 @@ impl Files {
         Ok((id, name_there))
     }
 
-    /// Adds content the space already has. `None` if it vanished in the meantime or is unlike the original.
+    /// Adds content the space already has. `None` if it vanished in the meantime or is unlike the original. Only the content
+    /// is the same: what kind of file it is and when somebody changed it is up to the new one, as for any other file.
     async fn add_again(&self, viewer: &Viewer, new: &NewUpload, blob: &[u8]) -> Result<Option<File>> {
         if let Some(replaces) = &new.replaces {
             return self.replace_again(viewer, new, replaces, blob).await;
@@ -196,10 +197,12 @@ impl Files {
             tx.rollback().await?;
             return self.one_that_came(viewer, new).await.map(Some);
         }
+        let (kind, mime) = hub_media::kind(&new.mime, &new.name);
         let id: Option<Uuid> = sqlx::query_scalar(
             "insert into items (audience, parent, kind, name, mime, blob, width, height, seconds, taken_at, latitude,
                                 longitude, uploaded_by, live_name, motion_at, motion_len)
-             select audience, $2, case when $5 then 'part' when kind = 'part' then $6 else kind end, $3, mime, blob, width, height, seconds, taken_at, latitude, longitude, $4,
+             select audience, $2, $5, $3, $6, blob, width, height, seconds,
+                    case when $5 = 'file' then coalesce($7, now()) else taken_at end, latitude, longitude, $4,
                     live_name, motion_at, motion_len
              from items where blob = $1 and kind <> 'enclosed' order by added_at limit 1 returning id",
         )
@@ -207,9 +210,9 @@ impl Files {
         .bind(new.parent)
         .bind(&new.name)
         .bind(viewer.user)
-        .bind(is_part)
-        // Only parts were there until now, and what they are on their own was not written down.
-        .bind(kind_name(hub_media::kind(&new.mime, &new.name).0))
+        .bind(kind_name(if is_part { FileKind::Part } else { kind }))
+        .bind(mime)
+        .bind(new.modified_at.map(|time| time.to_sqlx()))
         .fetch_optional(&mut *tx)
         .await?;
         let Some(id) = id else { return Ok(None) };

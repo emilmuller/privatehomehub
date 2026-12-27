@@ -45,6 +45,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - If a model that runs at home is removed, chats that used it stay at home: another model at home answers, or you choose a new one.
 - Models that Ollama runs in its cloud no longer count as running at home. If you use a program such as LiteLLM that passes requests on to a cloud service, choose “Sends requests to the internet” for it in the AI settings.
 - DeepSeek, Kimi, Mistral and models on OpenRouter no longer stop in the middle of a job. “Thinking” now applies to them and to models that run at home, too.
+- Ollama and LM Studio work without changing their settings. Until now, they left out or rejected most of what the assistant sent them, unless you had set a larger context length there. The hub now sets it for you.
 - Models that run at home answer sooner: they get ready while you're still typing, and the assistant checks its answers in seconds instead of minutes. Fewer steps fail because of a small mistake in them.
 - The assistant can move work between your computers, also changes that aren't in git yet. You can undo it like any other change.
 - Builds and tests that keep a computer busy run one after another there, even if several chats start them. The chat shows what a command is waiting for.

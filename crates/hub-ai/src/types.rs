@@ -52,7 +52,18 @@ impl Endpoint {
     pub fn is_at_home(&self) -> bool {
         !self.passes_on && self.base_url.as_deref().is_some_and(hub_internet::is_at_home)
     }
+
+    /// Where a program at home speaks its own language, next to that of OpenAI.
+    pub(crate) fn own_address(&self) -> Option<Self> {
+        let address = self.base_url.as_deref().filter(|_| self.is_at_home())?;
+        let root = address.trim_end_matches('/').strip_suffix("/v1")?;
+        Some(Self { base_url: Some(root.into()), ..self.clone() })
+    }
 }
+
+/// So many tokens a model at home gets to read at first. Many could read far more, but not with the memory of a computer at
+/// home.
+pub const USUAL_WINDOW: u32 = 32_000;
 
 /// How much the model should think before it answers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
