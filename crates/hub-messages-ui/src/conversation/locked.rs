@@ -20,12 +20,13 @@ pub(super) enum Asking {
 }
 
 impl Conversation {
-    /// Why nothing goes on here, with a button to ask again, such as after a no some time ago.
+    /// Why nothing goes on here. The hub has asked by itself. The button is for after a no, or for a child who has canceled
+    /// the request.
     pub(super) fn locked(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let words = locked(self.chat.as_deref()?)?;
         let words = if let Asking::Failed(why) = &self.asking { why.clone() } else { words.into() };
         let is_done = self.asking == Asking::Done;
-        let ask = Button::new("ask-permission", if is_done { "Request sent" } else { "Ask for permission" })
+        let ask = Button::new("ask-permission", if is_done { "Request sent" } else { "Ask again" })
             .icon(if is_done { Icon::Check } else { Icon::Shield })
             .busy(self.asking == Asking::Now)
             .disabled(is_done)

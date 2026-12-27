@@ -10556,6 +10556,7 @@ dependencies = [
  "hub-sky",
  "hub-words",
  "hub-written",
+ "hub-zones",
  "imagesize",
  "imara-diff",
  "jiff 1.1.1",
@@ -10809,6 +10810,13 @@ name = "hub-written"
 version = "0.1.0"
 dependencies = [
  "hub-words",
+]
+
+[[package]]
+name = "hub-zones"
+version = "0.1.0"
+dependencies = [
+ "jiff 1.1.1",
 ]
 
 [[package]]
