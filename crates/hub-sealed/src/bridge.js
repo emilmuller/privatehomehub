@@ -229,11 +229,13 @@ begin => {
     addEventListener('scroll', () => look(at), { capture: true, passive: true });
 
     addEventListener('DOMContentLoaded', () => {
-        say({ say: 'ready' });
         const root = document.documentElement;
         const measure = () => {
             if (root.classList.contains('as-tall-as-needed')) say({ say: 'tall', height: document.body.offsetHeight });
         };
+        // On a slow computer, the first change of size comes long after this.
+        measure();
+        say({ say: 'ready' });
         new ResizeObserver(measure).observe(document.body);
     });
 }
