@@ -10028,6 +10028,7 @@ dependencies = [
  "jiff 1.1.1",
  "mdns-sd",
  "parking_lot 0.13.0",
+ "regex",
  "reqwest",
  "rustix",
  "rustls",
