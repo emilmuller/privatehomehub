@@ -1,0 +1,28 @@
+
+--- sign in
+
+nothing is called Forgot your password?
+--- forgot
+
+nothing is called I don't have a recovery code
+--- help
+
+--- new password
+
+--- next
+
+nothing is called Not now
+--- code
+
+nothing is called Create recovery code
+--- new code
+
+nothing is called I've saved it
+--- inside
+
+--- log
+[2m2026-12-27T11:06:05.430588Z[0m [32m INFO[0m [2mgpui_platform_windows::direct_write[0m[2m:[0m Use Segoe UI as UI font.
+[2m2026-12-27T11:06:05.440009Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Using GPU: Microsoft Basic Render Driver
+[2m2026-12-27T11:06:05.446194Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-27T11:06:05.448117Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+--- errors

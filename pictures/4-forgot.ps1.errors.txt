@@ -1,0 +1,39 @@
+Type : Cannot find drive. A drive with the name '127.0.0.1' does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\4-forgot.ps1:7 char:1
++ Type '127.0.0.1:7444{ENTER}'; Wait 5; Shot 4-sign-in; "--- sign in";  ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (127.0.0.1:String) [Get-Content], DriveNotFoundException
+    + FullyQualifiedErrorId : DriveNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\bob' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\4-forgot.ps1:8 char:1
++ Type 'bob'; Press 'Forgot your password?'; Wait 2; Shot 4-forgot; "-- ...
++ ~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehomehub\privatehomehub\bob:String) [Get-Content], ItemNotFo 
+   undException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\^v' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\4-forgot.ps1:11 char:78
++ ... code', ''); if ($p) { [Win]::Click($p[0], $p[1]) }; Type '^v'; Wait 1 ...
++                                                         ~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehomehub\privatehomehub\^v:String) [Get-Content], ItemNotFou 
+   ndException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{ENTER}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\4-forgot.ps1:12 char:1
++ Type '{ENTER}'; Wait 5; Shot 4-password; "--- new password"; Texts
++ ~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...homehub\{ENTER}:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\a new password for bob{ENTER}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\4-forgot.ps1:13 char:1
++ Type 'a new password for bob{ENTER}'; Wait 8; Shot 4-next; "--- next" ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom... for bob{ENTER}:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
