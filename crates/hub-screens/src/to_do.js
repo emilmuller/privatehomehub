@@ -406,7 +406,7 @@ function changes(event, all) {
         select i.*, p.name as person, false as done from to_dos i left join entities p on p.id = i.who
         where i.away->>'event' = ${event} and i.done_at is null order by i.created_at, i.id`.map(i => ({ ...i, place })))).sort(by_day);
     const those = (title, ...which) => {
-        const rows = some.filter(i => which.includes(i.away.did)).map(i => row_for(i, all, { with_list: true }));
+        const rows = some.filter(i => which.includes(i.away.did)).map(i => row_for(i, all, { with_list: true, is_about_trip: true }));
         return rows.length > 0 && list(rows, { title });
     };
     return [those("Due before leaving", "ask", "before"), those("For someone else", "passed", "open"), those("Paused", "waits")];
@@ -533,7 +533,7 @@ const DAYS = [
     field("repeat", "", { kind: "repeat", optional: true, after_done: true }),
 ];
 
-function row_for(i, all, { with_list = false, with_last = false, is_overview = false } = {}) {
+function row_for(i, all, { with_list = false, with_last = false, is_overview = false, is_about_trip = false } = {}) {
     const on = all.find(l => l.id === i.list), others = all.filter(l => is_plain(l) && l.place === i.place);
     const family = people(i.place), doer = doer_at(i.place);
     const mine = [i.who, ...(i.who ? [] : for_whom(i))].includes(doer), several = !i.done && for_whom(i).length > 1;
@@ -553,7 +553,7 @@ function row_for(i, all, { with_list = false, with_last = false, is_overview = f
         checked: i.done, check: act_on(i, "tick", { id: i.id, done: !i.done, due: i.due }),
         tags: [
             source(i) && { text: i.source_title || source(i).from, icon: source(i).icon, press: open_thing(i.source_kind, i.source) },
-            i.away && !i.done && { text: i.away.title, icon: "calendar", press: open_thing("event", i.away.event) },
+            i.away && !i.done && !is_about_trip && { text: i.away.title, icon: "calendar", press: open_thing("event", i.away.event) },
             is_due(i),
         ],
         attachments: i.id,

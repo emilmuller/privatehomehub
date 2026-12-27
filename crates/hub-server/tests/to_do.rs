@@ -1140,6 +1140,8 @@ async fn being_away_pauses_tasks_and_passes_them_on() {
         assert_eq!(paused, ["Clean the bathroom", "Clean the oven", "Tidy the room", "Vacuum"]);
         assert_eq!(names(&below(&of_trip, "Due before leaving")), [help, "Take out the bins", "Water the plants"]);
         assert!(format!("{:?}", of_trip.parts).contains("Keep all as planned"), "{of_trip:?}");
+        let says_it_again = |item: &&Item| item.tags.iter().any(|tag| tag.text == "Holiday in Spain");
+        assert!(!items(&of_trip).iter().any(says_it_again), "{of_trip:?}");
     }
     let vacuum = find(&seen, "Vacuum");
     let keep = vacuum.buttons.iter().find(|button| button.label == "Keep as planned").unwrap();
