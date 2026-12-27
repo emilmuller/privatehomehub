@@ -187,6 +187,25 @@ impl Store {
         tx.commit().await
     }
 
+    /// Changes with the newest first. Those of one deed come one after the other.
+    pub async fn changes(&self, which: Which<'_>) -> Result<Vec<Changed>> {
+        let (before, most, deeds) = match which {
+            Which::Before(before, most) => (before, Some(most as i64), None),
+            Which::Deeds(deeds) => (None, None, Some(deeds)),
+        };
+        let query = "with asked as (
+                 select deed, max(at) as last from changes
+                 where ($3::uuid[] is null or deed = any($3)) group by deed
+                 having $1::timestamptz is null or max(at) < $1 order by last desc, deed desc limit $2)
+             select c.* from changes c join asked using (deed) order by asked.last desc, c.deed desc, c.added_at, c.thing";
+        sqlx::query_as(query)
+            .bind(before.map(jiff_sqlx::ToSqlx::to_sqlx))
+            .bind(most)
+            .bind(deeds)
+            .fetch_all(&self.0)
+            .await
+    }
+
     /// Everything that is attached to something, or that something is attached to.
     pub async fn all(&self) -> Result<Vec<Row>> {
         let query = format!("select {ROW} from attachments order by added_at, thing");
