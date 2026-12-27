@@ -272,6 +272,11 @@ impl Organizer {
         .detach();
     }
 
+    /// Whether there is a card to show.
+    pub fn has_card(&self) -> bool {
+        self.trouble.is_some() || !self.batches().is_empty()
+    }
+
     fn batches(&self) -> Vec<Batch> {
         let nothing = Handling::default();
         batches(self.handling.ready().unwrap_or(&nothing), &self.ids)

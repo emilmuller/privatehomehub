@@ -771,7 +771,10 @@ impl Explorer {
             .child(Icon::Assistant.size(px(28.)).text_color(c.accent_text))
             .child(words);
         let land = div().relative().rounded(radius).child(glass(radius)).child(land);
-        only_while_dragging().flex().items_end().justify_center().p(px(24.)).child(land)
+        // The card in the corner would cover it.
+        let has_card = self.uploads.read(cx).has_card() || self.organizer.read(cx).has_card();
+        let place = only_while_dragging().flex().items_end().p(px(24.));
+        place.map(|this| if has_card { this.justify_start() } else { this.justify_center() }).child(land)
     }
 }
 
