@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use hub_protocol::{
-    Destination,
+    ChangeFile, Destination, File,
     notices::Thing,
     papers::{Accept, NewPaper, Page, Paper},
 };
@@ -39,6 +39,12 @@ impl Session {
     pub async fn attach_file(&self, path: &Path) -> Result<Uuid, Error> {
         let place = self.papers_place().await?;
         Ok(self.upload(path, place.space, place.parent, |_| {}).await?.id)
+    }
+
+    /// A file that was brought for a message has gone out with it, so it is there to stay. The assistant finds the folder
+    /// where it belongs.
+    pub async fn attached_file_was_sent(&self, id: Uuid) -> Result<File, Error> {
+        self.change_file(id, &ChangeFile { unsorted: Some(true), ..ChangeFile::default() }).await
     }
 
     /// Has the hub read files that belong together, such as photos of the pages of one letter.
