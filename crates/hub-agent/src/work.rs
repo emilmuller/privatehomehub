@@ -401,6 +401,8 @@ impl Thread {
             }
             ConversationKind::Tidying => Some("Runs automatically when there is something new to remember".into()),
             _ => match is_from(Origin::Person) {
+                // Activity is a list like that of the chats, so it keeps the words of a child to itself as well.
+                Some(_) if self.account.is_for_a_child().await? => Some("You asked".into()),
                 Some(letter) => {
                     let words = shortened(&hidden::text(&text_of(&letter.content)), 200);
                     Some(if words.is_empty() { "You asked".into() } else { format!("You asked: “{words}”") })
