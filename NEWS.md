@@ -7,6 +7,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Search finds pages, settings and buttons by what you call them, not only by their names. Type “bigger text”, “log out” or “stolen laptop”, in English or Norwegian. A typo in a long word is fine. If you put it another way, such as “nobody can hear me”, your hub works out what you mean. Search in Settings does the same.
 - Write a whole event in its title, such as “Swimming with Leo every Tuesday at 17:00 at the pool”. The time, repeat, people and location are filled in below, where you can change them.
 - “Send” for photos and files: right-click them and choose a person, a group or an email. If you have no chat with that person yet, one is started.
+- Polls in chats: choose “Poll” next to the message field, or search for “New poll”. Everyone sees who voted for what and can change their vote. If the assistant is in the chat, it knows the result, too.
 - Search for someone in another home to write to them, also if you have no chat yet.
 - Attach photos that are on your hub to messages, posts, emails and chats with the assistant, without downloading them first. Choose “From Photos” when you attach something.
 - Click a person under New chat to start the chat right away. Check several people for a group.

@@ -1709,6 +1709,8 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 
 **Voice messages** are files of a chat like any other: Opus in an Ogg file, about 250 KB a minute, so other apps can play them too, and `.opus` files from WhatsApp play here. The message says how long one is and how loud it is over time, so its waves are there before the file is. `hub-calls` records and plays them (`voice_message.rs`, `voice_file.rs`) with the microphone and speakers chosen for calls, the same cleaning of sound, and up to twice as fast at the same pitch. The microphone turns off when the person looks at another chat, and what they said waits there to be sent. With `HOMEHUB_PRETEND_CALLS` the sound is made up.
 
+**Polls** are part of a message: the question is its text, and the options are an extra that older apps show as words. A vote is a content of its own, which every device counts by itself (`PollView` in `view.rs`), so the hub does not learn who voted for what. The last vote of each person counts, everybody sees all votes, and only an AI that is in the chat is told how they stand (`shown` in `hub-chat-ai`).
+
 **The AI in a chat** (`hub-chat-ai`) is a member with an account key and a device of its own, which run on the hub. Everybody sees it among the members and can send it away. Chats without it stay closed to the hub.
 
 **Whose AI.** In a chat between homes, every home can have its own AI there, so there are never more of them than homes. Each runs on the hub of its home, with the model that home has chosen and pays for, and with a wiki and a database of its own for this chat. Who is there and what was asked is part of the group (`ChatState::asked`), so all devices apply the same rules and no hub can slip an AI in.
