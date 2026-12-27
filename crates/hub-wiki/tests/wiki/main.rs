@@ -29,7 +29,9 @@ use hub_protocol::{
     search::{Find, Found},
     wiki::{SaidIn, SaveWikiPage, WikiCite, WikiLink, WikiPage},
 };
-use hub_wiki::{Cite, Evidence, For, NewMemo, Origin, Person, Place, Sight, Step, Wiki, WikiError, Wikis, Write};
+use hub_wiki::{
+    Cite, Evidence, For, NewMemo, Origin, Other, Person, Place, Sight, Step, Wiki, WikiError, Wikis, Write,
+};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -495,6 +497,33 @@ async fn one_answer_names_everything_that_is_wrong() {
     assert_eq!(emma.card.about, "Her shoes and sports");
     let leo = Write { name: Some("Leo".into()), ..write(None, vec![]) };
     refused(wiki.write(leo).await, "There are People");
+    kit.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_new_lines_can_contradict_each_other() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    let october = kit.remember(&[Audience::Home], "Rune came in October", "it was in October", false).await;
+    let september = kit.remember(&[Audience::Home], "Rune came in September", "no, in September", false).await;
+    let two = |against: Other| {
+        let heading = add("## Service", Vec::new());
+        let first = add("Last serviced in October", from(Evidence::Source(october), "it was in October"));
+        let second = Step::Add {
+            at: Place::End,
+            text: "Last serviced in September".into(),
+            gap: false,
+            cites: from(Evidence::Source(september), "no, in September"),
+            against: Some(against),
+            check_on: None,
+        };
+        new_page("The boiler", vec![heading, first, second])
+    };
+    refused(wiki.write(two(Other::Number(1))).await, "Line 1 is only the heading");
+    refused(wiki.write(two(Other::Words("Last serviced in May".into()))).await, "No line says “Last serviced in May”");
+    wiki.write(two(Other::Words("last serviced in October.".into()))).await.unwrap();
+    let boiler = page(&wiki, "The boiler").await;
+    assert_eq!((boiler.lines[2].against, boiler.card.open), (Some(2), 1));
     kit.end().await;
 }
 
