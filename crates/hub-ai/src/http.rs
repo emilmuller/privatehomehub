@@ -10,7 +10,7 @@ use reqwest::{RequestBuilder, Response};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{Endpoint, Error, Model, Result, chat::Wants};
+use crate::{Endpoint, Error, Model, Result, wants::Wants};
 
 /// A model at home may need minutes to read a long conversation before it says the first word.
 const LONGEST_SILENCE: Duration = Duration::from_secs(15 * 60);

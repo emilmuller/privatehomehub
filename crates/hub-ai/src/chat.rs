@@ -1,6 +1,6 @@
 //! OpenAI's Chat Completions, for models that run at home and for the many services that speak the same.
 
-use futures::{Stream, StreamExt};
+use futures::StreamExt;
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -8,6 +8,7 @@ use crate::{
     Usage, http,
     http::Http,
     types::{parse_input, plain_schema},
+    wants::{Wants, begin},
 };
 
 pub async fn reply(
@@ -17,68 +18,11 @@ pub async fn reply(
     mut on_piece: impl FnMut(Piece),
 ) -> Result<Reply> {
     let mut answer = Answer::default();
-    let mut events = begin(http, model, request).await?;
+    let mut events = begin(http, model, "/chat/completions", &|wants| body(model, request, wants)).await?;
     while let Some(event) = events.next().await {
         answer.hear(&event?, &mut on_piece)?;
     }
     answer.end(model)
-}
-
-/// Sends the request, in another form if the service refuses the usual one.
-async fn begin(
-    http: &Http,
-    model: &Model,
-    request: &Request<'_>,
-) -> Result<impl Stream<Item = Result<Value>> + Unpin + Send + use<>> {
-    let known = http.wants(model);
-    let (mut wants, mut first) = (known, None);
-    loop {
-        match http.events(&model.endpoint, "/chat/completions", &body(model, request, wants)).await {
-            Ok(events) => {
-                if wants != known {
-                    http.wants_from_now_on(model, wants);
-                }
-                return Ok(events);
-            }
-            Err(error) => match wants.after(&error) {
-                Some(more) => {
-                    wants = more;
-                    first.get_or_insert(error);
-                }
-                None => return Err(first.unwrap_or(error)),
-            },
-        }
-    }
-}
-
-/// What a service wants although most others do without it. Nobody says so beforehand, so it is found out when it refuses a
-/// request, and known from then on.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Wants {
-    /// The person and the model take turns, the ids of calls are short, and there is nothing that is not in the standard.
-    /// That is how Mistral and the templates of many models at home want it.
-    order: bool,
-    /// Something to read as the thoughts behind every answer, also where another model gave it. DeepSeek and Kimi want that.
-    thoughts: bool,
-}
-
-impl Wants {
-    /// What to try after this error, if anything.
-    fn after(self, error: &Error) -> Option<Self> {
-        let said = error.said().to_lowercase();
-        let is_about = |words: &[&str]| words.iter().any(|word| said.contains(word));
-        match error {
-            Error::Rejected(_) => {}
-            // llama.cpp calls it a mistake of its own when a template refuses something.
-            Error::Unavailable { .. } if is_about(&["role", "template", "jinja"]) => {}
-            _ => return None,
-        }
-        match () {
-            () if !self.thoughts && is_about(&["reasoning"]) => Some(Self { thoughts: true, ..self }),
-            () if !self.order => Some(Self { order: true, ..self }),
-            () => None,
-        }
-    }
 }
 
 /// What has come of an answer so far.
@@ -367,7 +311,11 @@ fn body(model: &Model, request: &Request<'_>, wants: Wants) -> Value {
         body["tools"] = tools.collect();
     }
     match request.max_thinking.filter(|_| model.is_at_home()) {
-        None => {}
+        None => {
+            if let Some(effort) = wants.effort(model) {
+                body["reasoning_effort"] = effort.into();
+            }
+        }
         // llama.cpp, Ollama and vLLM all know this one.
         Some(0) => body["reasoning_effort"] = "none".into(),
         // The others do without it.
@@ -619,24 +567,6 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_request_is_tried_in_another_form() {
-        let usual = Wants::default();
-        let (thoughts, order) = (Wants { thoughts: true, ..usual }, Wants { order: true, ..usual });
-        let both = Wants { order: true, thoughts: true };
-        let missing =
-            Error::Rejected("The reasoning_content in the thinking mode must be passed back to the API.".into());
-        assert_eq!(usual.after(&missing), Some(thoughts));
-        assert_eq!(thoughts.after(&missing), Some(both));
-        assert_eq!(both.after(&missing), None);
-        let turns = Error::Rejected("Unexpected role 'user' after role 'tool'".into());
-        assert_eq!(usual.after(&turns), Some(order));
-        let template = Error::unavailable("Jinja Exception: Conversation roles must alternate user/assistant");
-        assert_eq!(usual.after(&template), Some(order));
-        assert_eq!(usual.after(&Error::unavailable("Overloaded")), None);
-        assert_eq!(usual.after(&Error::TooLong), None);
-    }
-
-    #[test]
     fn what_a_strict_service_gets_is_in_turns() {
         let answer = |parts: Vec<Part>| {
             Message::Assistant(Reply { parts, stop: Stop::Calls, usage: Usage::default(), original: None })
@@ -784,7 +714,7 @@ mod tests {
         let (home, outside) = ("http://127.0.0.1:8080/v1", "https://models.example/v1");
         assert_eq!(sent(home, Some(0)), [json!("none"), json!(null)]);
         assert_eq!(sent(home, Some(3000)), [json!(null), json!(3000)]);
-        assert_eq!(sent(home, None), [json!(null), json!(null)]);
-        assert_eq!(sent(outside, Some(0)), [json!(null), json!(null)]);
+        assert_eq!(sent(home, None), [json!("low"), json!(null)]);
+        assert_eq!(sent(outside, Some(0)), [json!("low"), json!(null)]);
     }
 }
