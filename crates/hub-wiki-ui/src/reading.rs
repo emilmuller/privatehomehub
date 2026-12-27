@@ -46,7 +46,7 @@ use hub_views::{
         detail::detail,
         edited,
         edits::besides,
-        known_from, pieces, target,
+        known_from, linked_file, pieces, target,
         writing::{self, Place, Writing, line, said_anew, ticked},
     },
     wiki_sources::{details, numbers, title},
@@ -530,14 +530,18 @@ impl Reading {
         let style = cx.style();
         let Some(state) = laid.texts.get(&block.markdown) else { return div().into_any_element() };
         let this: WeakEntity<Self> = cx.weak_entity();
-        let targets = laid.targets.clone();
-        let on_link = move |url: &SharedString, click: &ClickEvent, window: &mut Window, cx: &mut App| match target(
-            url, &targets,
+        let (targets, page) = (laid.targets.clone(), laid.page.clone());
+        let on_link = move |url: &SharedString, click: &ClickEvent, window: &mut Window, cx: &mut App| match (
+            target(url, &targets),
+            linked_file(&page, url),
         ) {
-            Some(target) => drop(this.update(cx, |this, cx| this.follow(target, window, cx))),
-            None => open_link(url, click, cx),
+            (Some(target), _) => drop(this.update(cx, |this, cx| this.follow(target, window, cx))),
+            (None, Some(file)) => drop(this.update(cx, |this, cx| this.open_file(file.to_owned(), cx))),
+            (None, None) => open_link(url, click, cx),
         };
-        let links = laid.targets.clone();
+        let (targets, page) = (laid.targets.clone(), laid.page.clone());
+        let is_link =
+            move |url: &str| target(url, &targets).is_some() || linked_file(&page, url).is_some() || is_safe(url);
         let (targets, page) = (laid.targets.clone(), laid.page.clone());
         let tooltip = move |url: &SharedString, window: &mut Window, cx: &mut App| -> AnyView {
             let words: SharedString = match target(url, &targets) {
@@ -565,7 +569,7 @@ impl Reading {
             .text_reading(&style)
             .text_color(ink)
             .list_style(StyleRefinement::default().text_color(style.colors.text_tertiary))
-            .link(move |link, _| (target(&link.url, &links).is_some() || is_safe(&link.url)).then(|| link.clone()))
+            .link(move |link, _| is_link(&link.url).then(|| link.clone()))
             .on_link_click(on_link)
             .link_tooltip(tooltip)
             .when(is_current, |text| {
@@ -854,7 +858,9 @@ impl Reading {
     }
 
     fn sources(&self, laid: &Laid, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if laid.page.sources.is_empty() {
+        // Who wrote what the assistant is told is in the version history.
+        let is_told = laid.page.card.tells_the_assistant();
+        if laid.page.sources.iter().all(|source| is_told && source.kind == "hand") {
             return None;
         }
         let style = cx.style();
@@ -1044,7 +1050,7 @@ impl Reading {
             })
         });
         let needs = page.origin.as_ref().and_then(|origin| origin.needs());
-        let needs = needs.map(|needs| quiet(Icon::Info, format!("Needs: {needs}").into()));
+        let needs = needs.map(|needs| quiet(Icon::Info, format!("Compatibility: {needs}").into()));
         div()
             .flex()
             .flex_wrap()

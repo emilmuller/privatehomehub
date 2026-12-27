@@ -332,7 +332,7 @@ impl Review {
             |skill: &&SkillOffer| skill.license.is_some() || skill.needs.is_some() || skill.version.is_some();
         let details = self.skill(path).filter(has_details).map(|skill| {
             let text = |words: &Option<String>| words.clone().map(|words| div().child(words).into_any_element());
-            let rows = DetailRows::new().row("License", text(&skill.license)).row("Needs", text(&skill.needs));
+            let rows = DetailRows::new().row("License", text(&skill.license)).row("Compatibility", text(&skill.needs));
             Details::new("details", rows.row("Version", text(&skill.version)))
         });
         // The same switch as in the list, so that nobody has to go back for it once they have read this.
