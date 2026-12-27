@@ -3,7 +3,7 @@
 
 use std::{io::ErrorKind::Unsupported, path::Path};
 
-use hub_protocol::{Audience, File};
+use hub_protocol::{Audience, Destination, File};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -28,7 +28,13 @@ impl Session {
 
     /// The same without saying where it belongs. It stays private until the assistant has found a place for it.
     pub async fn upload_unsorted(&self, path: &Path, progress: impl FnMut(Progress)) -> Result<File, Error> {
-        Self::upload_picked(path, async |name, content| self.add_unsorted(name, content).await, progress).await
+        let place = Destination { space: Audience::Private, parent: None };
+        Self::upload_picked(path, async |name, content| self.add_unsorted(place, name, content).await, progress).await
+    }
+
+    /// The same for something that waits in a folder.
+    pub async fn upload_unsorted_to(&self, path: &Path, place: Destination) -> Result<File, Error> {
+        Self::upload_picked(path, async |name, content| self.add_unsorted(place, name, content).await, |_| {}).await
     }
 
     async fn upload_picked(

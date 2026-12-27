@@ -157,6 +157,19 @@ async fn uploads_without_a_place_are_put_away() {
     assert!(run.can_undo);
     assert_eq!(place(&anna, manual.id).await, (Audience::Home, "Manuals/Dishwasher.txt".into()));
 
+    // What somebody attaches to a message to the assistant waits with the letters, and is put away too.
+    let warranty = device.path().join("warranty.txt");
+    std::fs::write(&warranty, "Warranty of the dishwasher").unwrap();
+    let warranty = emil.file(emil.attach_file(&warranty).await.unwrap()).await.unwrap();
+    assert_eq!((warranty.space, warranty.unsorted), (Audience::Private, true));
+    assert_eq!(warranty.parent, emil.papers_place().await.unwrap().parent);
+    until(&emil, "done with what was attached", |handling| {
+        let warranty = handling.handled.iter().find(|one| one.id == warranty.id);
+        warranty.is_some_and(|one| state(one) == Some(ConversationState::Idle))
+    })
+    .await;
+    assert!(!emil.file(warranty.id).await.unwrap().unsorted);
+
     // Where somebody puts something themselves is what the assistant learns from.
     let taxes = Destination { space: Audience::Private, parent: emil.file(survey.id).await.unwrap().parent };
     emil.change_file(bill.id, &ChangeFile { move_to: Some(taxes), ..ChangeFile::default() }).await.unwrap();
