@@ -89,7 +89,8 @@ pub use stranger::came_in;
 pub use suggest::{ReportInput, SuggestInput};
 pub use tell::has_told;
 pub use toolbox::{
-    BROWSER, DATA, DESIGN, FEATURES, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by,
+    BROWSER, DATA, DESIGN, FEATURES, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, once_wanted,
+    opened_by,
 };
 pub use visit::VisitSite;
 pub use words::Words;

@@ -4,6 +4,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
+- Posts: when something follows from a post or a note, the assistant now offers to do it more often, such as adding milk to the shopping list.
 - The assistant's helpers can message each other and the chat while they work, so what one finds out reaches the others in time. Your chats with the assistant can do the same: say “Tell the chat about the wedding that the date has changed”. You see each message in both chats.
 - See what the assistant's helpers are doing on a timeline beside the chat: who is thinking, working or waiting, and which messages they send each other. Select a helper to read along and to write to it, while it works or after it's done. The assistant finds out what you agreed.
 - “In progress” in the assistant shows everything it's working on, across all chats, and what it finished in the last hour.

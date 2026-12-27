@@ -192,7 +192,7 @@ mod tests {
             rules: vec![],
             requests: vec![
                 request("13:50", "connect a mailbox", "", Lasts::Hours, None),
-                request("13:20", "let the assistant do this", "Unlock the door?\nDoor: unlock\n", Lasts::Once, None),
+                request("13:20", "let the assistant do this: Unlock it", "Door: unlock\nHall\n", Lasts::Once, None),
                 request("12:50", "chat with Oskar", "From the home “Hansen”", Lasts::Always, by(true, None)),
                 request("12:40", "sign in", "", Lasts::Hours, by(false, Some(at("15:00")))),
             ],
@@ -210,8 +210,8 @@ mod tests {
             lines(parent.waiting(&all)),
             [
                 (
-                    "Let the assistant do this".to_owned(),
-                    "Unlock the door? · Door: unlock · Asked 40 minutes ago".to_owned(),
+                    "Let the assistant do this: Unlock it".to_owned(),
+                    "Door: unlock · Hall · Asked 40 minutes ago".to_owned(),
                     vec!["Allow once", "Don't allow"]
                 ),
                 (

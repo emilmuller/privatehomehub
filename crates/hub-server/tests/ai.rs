@@ -2143,7 +2143,15 @@ async fn it_suggests_something_that_nobody_asked_for() {
             let is_new = news.split("## What is on").next().unwrap().contains("Garage closes");
             say(if is_new && !earlier.contains("wanted it") { lead } else { "nothing" })
         }
-        last if last.contains("The garage has no more time") => call(
+        // Nobody reads what it says there, so it hears that it has to offer it.
+        last if last.contains("could do for them?") => {
+            assert!(last.contains(lead) && last.contains("no tool for reminders"), "{last}");
+            say("yes")
+        }
+        last if last.contains("The garage has no more time") => {
+            say("They have time on Friday. I have no tool for reminders.")
+        }
+        last if last.contains("but nothing was suggested") => call(
             "suggest",
             json!({
                 "title": "Winter tires on Friday at 10?", "text": "The garage has time then.", "button": "Remind me",
@@ -2219,6 +2227,15 @@ async fn it_suggests_something_that_nobody_asked_for() {
     let tools = offered(&seen("Nobody has asked for this")[0]);
     let has = |name: &str| tools.iter().any(|tool| tool == name);
     assert!(has("suggest") && has("agenda") && !has("change_data") && !has("send_message"), "{tools:?}");
+    // But it knows what it can do then, or it would think that it has nothing to offer.
+    let told = seen("Nobody has asked for this")[0]["messages"].to_string();
+    let later = told.split("although you don't have them yet:").nth(1).expect("what comes with a yes");
+    let later = later.split("Decide what you would do").next().unwrap();
+    assert!(
+        later.contains("calendar events") && later.contains("reminders") && later.contains("write to someone"),
+        "{later}"
+    );
+    assert!(!later.contains("calculations"), "it has that already: {later}");
     assert!(seen("Surprise for Emil").is_empty() && anna.ai().ideas().await.unwrap().ideas.is_empty());
 
     // It stands next to everything else the hub noticed, and one press is enough.
