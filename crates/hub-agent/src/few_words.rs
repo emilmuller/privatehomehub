@@ -13,8 +13,8 @@ use crate::{AskError, Shared, journal::Occasion, standins::Candidate};
 pub(crate) struct Asks {
     pub question: Message,
     /// The only words that are an answer. Any will do if there are none.
-    among: &'static [&'static str],
-    trial: Option<&'static Trial>,
+    pub among: &'static [&'static str],
+    pub trial: Option<&'static Trial>,
 }
 
 /// Some answers let something happen that nobody is asked about, such as sharing what someone said. Very small models say
@@ -53,9 +53,11 @@ impl Asks {
         Self { trial: Some(trial), ..self }
     }
 
-    /// How all of them are asked. A model at home answers at once instead of thinking for minutes.
-    pub fn request<'a>() -> Request<'a> {
-        Request { max_output: Some(6000), without_thinking: true, ..Request::default() }
+    /// How all of them are asked. A model at home answers at once instead of thinking for minutes, and always decides the
+    /// same way.
+    pub fn request<'a>(&self) -> Request<'a> {
+        let without_chance = !self.among.is_empty();
+        Request { max_output: Some(6000), without_thinking: true, without_chance, ..Request::default() }
     }
 
     /// Which of the words an answer is.
@@ -118,7 +120,7 @@ impl Shared {
         about: About<'_>,
         asks: &Asks,
     ) -> Result<(String, Candidate), AskError> {
-        let (reply, who) = self.one_reply(line, about, std::slice::from_ref(&asks.question)).await?;
+        let (reply, who) = self.one_reply(line, about, asks, std::slice::from_ref(&asks.question)).await?;
         let answer = reply.text().trim().to_owned();
         if asks.among.is_empty() {
             return Ok((answer, who));
@@ -127,7 +129,7 @@ impl Shared {
             return Ok((word.into(), who));
         }
         let messages = [asks.question.clone(), Message::Assistant(reply), asks.again()];
-        let (reply, who) = self.one_reply(line, about, &messages).await?;
+        let (reply, who) = self.one_reply(line, about, asks, &messages).await?;
         let answer = reply.text();
         Ok((asks.word(&answer).map_or(answer, str::to_owned), who))
     }
@@ -136,9 +138,10 @@ impl Shared {
         &self,
         line: &[Candidate],
         About { job, occasion, system }: About<'_>,
+        asks: &Asks,
         messages: &[Message],
     ) -> Result<(Reply, Candidate), AskError> {
-        let request = Request { system, messages, job, ..Asks::request() };
+        let request = Request { system, messages, job, ..asks.request() };
         let (who, reply, _) = self.reply_in_turn(line, occasion, &request).await?;
         if reply.stop == Stop::Length {
             tracing::warn!(model = who.model.name, job, "The answer was cut off, because the model wrote too much");

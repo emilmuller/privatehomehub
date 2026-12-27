@@ -58,11 +58,33 @@ impl Decision<'_> {
     }
 }
 
-/// The way `Shared::few_words` asks, but without a trial, because this is one.
+/// Which of these questions the hub would leave to this model if it was at home, by what it has to tell, such as “what is
+/// private”. See `few_words::Trial`.
+pub async fn trials(model: &Model, spent: &mut Usage) -> anyhow::Result<Vec<(&'static str, bool)>> {
+    let case = Case { said: "…", ..Case::default() };
+    let both = [case.after(&[]), case.after(&["yes".into()])].into_iter().filter_map(|next| match next {
+        Next::Ask { system, asks, .. } => Some((system, asks)),
+        Next::Done(_) => None,
+    });
+    let others = [impersonal::question(""), needs_yes::does_it_count("", "", ""), chat::is_it_a_yes("", "")];
+    let mut results = Vec::new();
+    for (system, asks) in both.chain(others) {
+        let Some(trial) = asks.trial else { continue };
+        let mut passed = true;
+        for clear in (trial.cases)() {
+            let answer = answer(model, system, Asks::among(clear, asks.among), spent).await?;
+            passed &= !trial.lets.contains(&&*answer);
+        }
+        results.push((trial.tells, passed));
+    }
+    Ok(results)
+}
+
+/// The way `Shared::few_words` asks, but no answer needs a trial first, because this is one.
 async fn answer(model: &Model, system: &str, asks: Asks, spent: &mut Usage) -> anyhow::Result<String> {
     let mut messages = vec![asks.question.clone()];
     loop {
-        let request = Request { system, messages: &messages, ..Asks::request() };
+        let request = Request { system, messages: &messages, ..asks.request() };
         let reply = Client::default().reply(model, &request, |_| {}).await?;
         *spent += reply.usage;
         let text = reply.text();

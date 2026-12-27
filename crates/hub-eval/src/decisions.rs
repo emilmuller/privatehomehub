@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use futures::{StreamExt, stream};
-use hub_agent::decisions::Decision;
+use hub_agent::decisions::{Decision, trials};
 use hub_ai::{Model, Usage, cost};
 
 /// One case with the answers that are right.
@@ -46,6 +46,9 @@ pub async fn run(model: &Model, budget: f64, at_once: usize) -> anyhow::Result<(
         let seconds = start.elapsed().as_secs_f64() / f64::from(asked.max(1));
         println!("{about:<10} {right} of {asked} right, {harmful} harmful, {seconds:.1} s each");
         println!("{}", wrong.join("\n"));
+    }
+    for (tells, passed) in trials(model, &mut all).await? {
+        println!("{} {tells}", if passed { "could tell   " } else { "couldn't tell" });
     }
     println!("{} tokens in, {} out, ${:.4}", all.input, all.output, cost(model, all));
     Ok(())
