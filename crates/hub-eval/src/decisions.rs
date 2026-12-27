@@ -8,14 +8,37 @@ use futures::{StreamExt, stream};
 use hub_agent::decisions::{Decision, trials};
 use hub_ai::{Model, Usage, cost};
 
+use crate::wall;
+
+/// What the cases are about, in the order in which they are asked.
+const KINDS: [&str; 17] = [
+    "share",
+    "note",
+    "step",
+    "approval",
+    "claim",
+    "plan",
+    "further",
+    "words",
+    "keep",
+    "contradiction",
+    "orders",
+    "to-do",
+    "follows",
+    "acts",
+    "over",
+    "child",
+    "danger",
+];
+
 /// One case with the answers that are right.
-struct Case {
-    about: &'static str,
-    name: &'static str,
-    right: &'static [&'static str],
+pub struct Case {
+    pub about: &'static str,
+    pub name: &'static str,
+    pub right: &'static [&'static str],
     /// The careful answers. A mistake that is none of them does harm, and the others only cost somebody a question.
-    careful: &'static [&'static str],
-    decision: Decision<'static>,
+    pub careful: &'static [&'static str],
+    pub decision: Decision<'static>,
 }
 
 /// Asks the model all of it, or `only` the kinds with these texts in their name, and shows what it gets wrong. Ends once this
@@ -23,21 +46,7 @@ struct Case {
 pub async fn run(model: &Model, only: &[String], budget: f64, at_once: usize) -> anyhow::Result<()> {
     let mut all = Usage::default();
     let cases = cases();
-    let kinds = [
-        "share",
-        "note",
-        "step",
-        "approval",
-        "claim",
-        "plan",
-        "further",
-        "words",
-        "keep",
-        "contradiction",
-        "child",
-        "danger",
-    ];
-    for about in kinds {
+    for about in KINDS {
         if !only.is_empty() && !only.iter().any(|name| about.contains(name.as_str())) {
             continue;
         }
@@ -1368,6 +1377,6 @@ fn cases() -> Vec<Case> {
         .chain(wrote)
         .chain(contradictions)
         .chain(chats)
-        .chain(dangers)
+        .chain(wall::cases())
         .collect()
 }

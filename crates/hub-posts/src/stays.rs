@@ -41,6 +41,11 @@ stays
 or the local time and the reason in at most ten words for the people at home, who know that you mean this note, such as
 2027-03-14 18:30: Anna said she'd be back soon";
 
+/// After the note, where even small models keep to it. Without that they say that most notes stay.
+const ASKED: &str = "\
+Is it about right now, about today or about a day? Then answer with the time when that is over, and the reason. Otherwise \
+answer: stays";
+
 impl Posts {
     /// Reads every note that somebody left to the assistant, for as long as the hub runs.
     pub(crate) async fn read_notes(&self) {
@@ -104,13 +109,23 @@ impl Posts {
     }
 }
 
+/// How the hub asks a model when this note is over, for whoever measures how well a model can tell.
+pub fn when_is_it_over(name: &str, text: &str, now: &ZonedDateTime) -> (&'static str, String) {
+    (QUESTION, facts(name, text, now, now))
+}
+
+/// What the answer to [`when_is_it_over`] means. Nothing if the note stays.
+pub fn over_at(answer: &str, now: &ZonedDateTime) -> Option<Timestamp> {
+    read(answer, now).map(|(until, _)| until)
+}
+
 fn facts(name: &str, text: &str, at: &ZonedDateTime, now: &ZonedDateTime) -> String {
     let written = |moment: &ZonedDateTime| moment.strftime("%A %Y-%m-%d %H:%M").to_string();
     // Models are bad at counting days.
     let days = (1..=8).filter_map(|days| now.checked_add(days.days()).ok());
     let days: Vec<_> = days.map(|day| day.strftime("%A is %Y-%m-%d").to_string()).collect();
     format!(
-        "Now it is {}. {}.\n\n<note from=\"{name}\" at=\"{}\">\n{text}\n</note>",
+        "Now it is {}. {}.\n\n<note from=\"{name}\" at=\"{}\">\n{text}\n</note>\n\n{ASKED}",
         written(now),
         days.join(", "),
         written(at)
@@ -129,7 +144,7 @@ fn read(answer: &str, now: &ZonedDateTime) -> Option<(Timestamp, String)> {
         return None;
     }
     let until = until.max(now.timestamp() + SHORTEST);
-    let why = why.trim_start_matches([':', ' ', '-']).trim_end_matches(['.', ' ']);
+    let why = why.trim_start_matches([':', ',', ' ', '-']).trim_end_matches(['.', ' ']);
     let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
     let is_plain = why.chars().count() <= LONGEST && !why.contains(['—', '–', '`', '*', '[']);
     Some((until, if is_plain { why } else { String::new() }))
@@ -149,6 +164,7 @@ mod tests {
         let soon = Some(("2026-12-26T15:30:00Z".to_owned(), "Kari said she'd be back soon".to_owned()));
         assert_eq!(until("2026-12-26 16:30: Kari said she'd be back soon"), soon);
         assert_eq!(until("\n**2026-12-26 16:30: Kari said she'd be back soon.**\n"), soon);
+        assert_eq!(until("2026-12-26 16:30, Kari said she'd be back soon"), soon);
         assert_eq!(until("2026-12-26 16:30"), Some(("2026-12-26T15:30:00Z".into(), String::new())));
         for stays in ["stays", "Stays.", "", "I would say that it stays there", "2026-12-26", "2026-13-45 99:99: No"] {
             assert_eq!(until(stays), None, "{stays}");

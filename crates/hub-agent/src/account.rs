@@ -34,7 +34,7 @@ use crate::{
     computers::Computers,
     documents, filing,
     groups::{Group, Groups},
-    handling, happenings, initiative, judging, minutes,
+    handling, happenings, ideas, initiative, judging, minutes,
     own::Own,
     put_away,
     recorder::Running,
@@ -565,7 +565,11 @@ impl Account {
 
     /// Who works on this conversation, the chosen model first.
     pub async fn line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
-        self.line_in(talk, self.work_of(talk)).await
+        let what = match self.work_of(talk) {
+            AiUse::Tasks if ideas::is_simple_to_carry_out(self, talk).await? => AiUse::Suggestions,
+            what => what,
+        };
+        self.line_in(talk, what).await
     }
 
     /// Who does small jobs around this conversation, such as finding a title for it.
