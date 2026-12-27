@@ -1620,8 +1620,8 @@ async fn a_person_writes_to_a_helper() {
         let found = seen.iter().rfind(|seen| Seen((*seen).clone()).last().contains(words));
         Seen(found.unwrap_or_else(|| panic!("nobody read “{words}”")).clone()).last()
     };
-    let words = find("Only the fast ones");
-    assert!(words.contains("They have written this to you directly"), "{words}");
+    let words = find("They have written this to you directly");
+    assert!(words.contains("Only the fast ones"), "{words}");
     let report = find("“Ferries” finished");
     assert!(report.contains("the person has written to it directly: “Only the fast ones”]"), "{report}");
     assert!(report.contains("There are two fast ones."), "{report}");

@@ -18,7 +18,7 @@ use hub_app::{
     words::{dollars, many},
 };
 use hub_client::protocol::ai::{
-    ConversationKind,
+    ConversationKind, ConversationState,
     team::{Member, Team},
 };
 use hub_ui::{
@@ -111,14 +111,16 @@ fn latest(team: &Team) -> Team {
 /// How many of those who help work, how long that took and what it cost.
 fn summary(team: &Team) -> String {
     let helpers = || team.members.iter().skip(1);
-    let (all, busy) = (helpers().count(), helpers().filter(|member| member.is.is_busy()).count());
+    let is = |state| helpers().filter(|member| member.is.conversation.state == state).count();
+    let (all, busy, waiting) = (helpers().count(), is(ConversationState::Working), is(ConversationState::Waiting));
     let spent: f64 = helpers().map(|member| member.is.dollars).sum();
     let count = match busy {
         0 => many(all, "helper", "helpers"),
         busy => format!("{busy} of {all} working"),
     };
+    let waiting = (waiting > 0).then(|| format!("{waiting} waiting for you"));
     let cost = (spent > 0.).then(|| dollars(spent));
-    [Some(count), cost].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    [Some(count), waiting, cost].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 impl Together {
@@ -194,7 +196,10 @@ impl Together {
             About::Everything => None,
         };
         let now = crew.now();
-        let lanes = Lanes { teams, now, room, kind: Kind::Whole, chosen, here, choose: Self::chooses(cx), stop: None };
+        let c = &cx.style().colors;
+        let ground = if here.is_some() { c.window } else { c.pane };
+        let choose = Self::chooses(cx);
+        let lanes = Lanes { teams, now, room, kind: Kind::Whole, chosen, here, ground, choose, stop: None };
         let (lanes, pace) = lanes.draw(cx);
         self.crew.update(cx, |crew, _| crew.keep_pace(pace));
         lanes
@@ -567,6 +572,7 @@ impl Page {
             kind: Kind::Strip,
             chosen: None,
             here: None,
+            ground: cx.style().colors.pane,
             choose,
             stop: Some(Rc::new(stop)),
         };
