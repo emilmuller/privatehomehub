@@ -17,7 +17,9 @@ use std::{
 use futures::future::BoxFuture;
 use hub_live::Changed;
 use hub_protocol::{
-    Audience, clean_name,
+    Audience,
+    chats::POSITIONS,
+    clean_name,
     homes::{Access, CONTACTS, HOMES, PEOPLE, SharedWith, Sharing, THINGS, WIKI},
     known::is_name,
 };
@@ -89,9 +91,10 @@ pub trait Shareable: Send + Sync + 'static {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    /// Whether things can be another one after a change of this topic, see `hub_live`.
-    fn concerns(&self, _topic: &str) -> bool {
-        true
+    /// Whether things can be another one after a change of this topic, see `hub_live`. Nothing is when somebody moves, and
+    /// that happens every few seconds.
+    fn concerns(&self, topic: &str) -> bool {
+        topic != POSITIONS
     }
 }
 
