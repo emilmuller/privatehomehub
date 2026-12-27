@@ -85,7 +85,7 @@ impl Page {
     pub(crate) fn preview_button(&self, cx: &mut Context<Self>) -> Option<Button> {
         let id = self.open_id()?;
         let computer = self.computer(cx).filter(|computer| hands::is_here(computer, cx))?;
-        let is_shown = self.previews.shown.contains_key(&id);
+        let is_shown = self.previews.shown.contains_key(&id) && !self.shows_helpers();
         let is_open = pages(cx).view(id).is_some();
         if !is_shown && !is_open && !Path::new(&computer.folder).join("index.html").is_file() {
             return None;
@@ -96,6 +96,7 @@ impl Page {
                 if is_shown {
                     return this.close_preview(cx);
                 }
+                this.hide_helpers(cx);
                 this.previews.closed.remove(&id);
                 this.previews.shown.insert(id, (!is_open).then(|| "index.html".into()));
                 cx.notify();
@@ -112,7 +113,9 @@ impl Page {
         cx: &mut Context<Self>,
     ) -> Div {
         let id = self.open_id();
-        let shown = id.filter(|id| self.previews.shown.contains_key(id)).zip(self.computer(cx));
+        // There is room for one of them beside the chat.
+        let is_there = !self.shows_helpers();
+        let shown = id.filter(|id| is_there && self.previews.shown.contains_key(id)).zip(self.computer(cx));
         if let Some((id, computer)) = &shown {
             let address = self.previews.shown.get_mut(id).and_then(Option::take);
             match self.previews.open.as_ref().filter(|open| open.read(cx).conversation == *id).cloned() {

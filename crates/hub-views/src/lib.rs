@@ -10,6 +10,7 @@
 //! - [`conversations`] knows which chats with the assistant there are and what is new in them.
 //! - [`conversation`] is one with the assistant, with what it did for each answer. [`tasks`] says when it works by itself,
 //!   [`autonomy`] how much it does without being asked, and [`models`] which models are worth choosing and what they cost.
+//! - [`team`] puts the assistant and its helpers side by side on one line of time, with what they said to each other.
 //! - [`calendar`] puts events into the days of a week or a month, and [`hours`] into one line for a day.
 //! - [`calls`] says whom a call is with, and who wants to come in.
 //! - [`photos`] says what a list of photos is called and which come back on this day, and it crops one. [`wall`] says
@@ -77,6 +78,7 @@ pub mod search;
 pub mod sharing;
 pub mod sources;
 pub mod tasks;
+pub mod team;
 pub mod to_add;
 pub mod today;
 pub mod updates;

@@ -19,9 +19,7 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, ObjectFit, SharedString, Subscription, Task,
     Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{
-    AI_MODELS, Account, AskHub, Loaded, failure, go_to_part, go_to_screen_called, online, show, words::many,
-};
+use hub_app::{AI_MODELS, Account, AskHub, Loaded, failure, go_to_part, go_to_screen_called, online, words::many};
 use hub_client::{
     Session,
     protocol::{
@@ -67,7 +65,6 @@ use crate::{
     look,
     model_input::Of,
     motion::{FOLDING, appear, is_new},
-    page::thing_of,
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
     saved::{self, SavedCard},
@@ -233,6 +230,20 @@ pub struct Edits {
 }
 
 impl EventEmitter<Edits> for Transcript {}
+
+/// What somebody wrote, which did not get to the hub. They get it back, so that they don't have to write it again.
+pub struct NotSent {
+    pub content: Vec<Content>,
+    /// The message whose place it should take.
+    pub replaces: Option<Uuid>,
+}
+
+impl EventEmitter<NotSent> for Transcript {}
+
+/// Somebody wants to see the chat of this helper.
+pub struct ShowsHelper(pub Uuid);
+
+impl EventEmitter<ShowsHelper> for Transcript {}
 
 impl Transcript {
     pub fn open(id: Uuid, cx: &mut Context<Self>) -> Self {
@@ -550,6 +561,9 @@ impl Transcript {
 
     fn post(&self, id: Uuid, words: NewMessage, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
+        // The words of a button are not theirs, and the button is still there.
+        let not_sent = NotSent { content: words.content.clone(), replaces: words.replaces };
+        let not_sent = Some(not_sent).filter(|it| words.pressed.is_none() && !it.content.is_empty());
         cx.ask(async move { ai.send(id, &words).await }, |this, answer, cx| match answer {
             Ok(queued) => {
                 if let Loaded::Ready(talk) = &mut this.talk {
@@ -557,7 +571,10 @@ impl Transcript {
                 }
                 this.arrange(true, cx);
             }
-            Err(error) => this.did_not_send(&error, cx),
+            Err(error) => {
+                not_sent.into_iter().for_each(|it| cx.emit(it));
+                this.did_not_send(&error, cx);
+            }
         })
         .detach();
     }
@@ -587,12 +604,30 @@ impl Transcript {
     }
 
     pub fn answer(&mut self, call: Uuid, answer: Answer, cx: &mut Context<Self>) {
+        self.give(call, answer, None, cx);
+    }
+
+    /// The same in words that somebody wrote themselves.
+    pub fn answer_in_words(&mut self, call: Uuid, text: String, cx: &mut Context<Self>) {
+        let theirs = NotSent { content: vec![Content::Text { text: text.clone() }], replaces: None };
+        self.give(call, Answer::Text { text }, Some(theirs), cx);
+    }
+
+    fn give(&mut self, call: Uuid, answer: Answer, theirs: Option<NotSent>, cx: &mut Context<Self>) {
         if let Loaded::Ready(talk) = &mut self.talk {
             talk.answered(call);
         }
         self.arrange(true, cx);
         let ai = Account::session(cx).ai();
-        self.ask(async move { ai.answer(call, &answer).await }, cx);
+        cx.ask(async move { ai.answer(call, &answer).await }, |this, given, cx| {
+            if let Err(error) = given {
+                theirs.into_iter().for_each(|it| cx.emit(it));
+                this.trouble = Some(failure(&error, cx));
+                this.load(cx);
+                cx.notify();
+            }
+        })
+        .detach();
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
@@ -1551,13 +1586,13 @@ impl Transcript {
             .into_any_element()
     }
 
-    /// The chat of a helper, in a window of its own.
+    /// The chat of a helper, beside this one.
     fn show_helper(&mut self, call: &str, cx: &mut Context<Self>) {
         let is_it = |one: &&Conversation| one.parent == self.id && one.calls.iter().any(|one| one == call);
         let listening = Assistant::listening(cx);
         let found = listening.read(cx).conversations().iter().find(is_it);
-        match found.map(|helper| (helper.id, helper.title.clone())) {
-            Some((id, title)) => show(thing_of(id, title.into()), cx),
+        match found.map(|helper| helper.id) {
+            Some(id) => cx.emit(ShowsHelper(id)),
             None => self.show_trouble("This helper is no longer available.".into(), cx),
         }
     }

@@ -10,6 +10,7 @@
 //! - [`rule`] is a repeat as it stands in the fields of a form.
 //! - [`who`] reads who does a task, and [`task`] everything else about it.
 //! - [`read`] understands events the way people write them, in English and the languages in `languages`.
+//! - [`days_in`] finds the days that a longer text speaks of.
 
 pub mod catalogue;
 mod days;
@@ -18,6 +19,7 @@ mod heaven;
 pub mod holidays;
 mod language;
 mod lights;
+mod mentions;
 mod place;
 pub mod read;
 mod repeat;
@@ -33,6 +35,7 @@ pub use days::{RuleDay, check_rule, rule_days};
 pub use describe::{describe, weekday_name};
 pub use heaven::{Moon, Stand, moon_stands, sun_stands};
 pub use lights::{NightLights, is_dark, night_lights};
+pub use mentions::days_in;
 pub use repeat::{
     Happening, begin_rule, check_repeat, check_when, end_on, expand, happens_at, move_rule, next, rule_for_files,
     stop_before, tidy_rule, without_end,

@@ -126,10 +126,17 @@ pub struct Now {
     pub is_answering: bool,
     /// What the empty field says when nothing is going on.
     pub invites: SharedString,
+    /// The name of the helper that hears what is written here. It works where the chat does that it helps.
+    pub helper: Option<SharedString>,
     /// It is all that a small window has, which looks like a field then.
     pub is_bare: bool,
     /// What is written here takes the place of an earlier message.
     pub editing: Option<Editing>,
+}
+
+/// What did not get to the hub comes before what was written since.
+fn before(text: String, since: &str) -> String {
+    if since.trim().is_empty() { text } else { format!("{text}\n{since}") }
 }
 
 impl EventEmitter<Said> for Composer {}
@@ -269,14 +276,28 @@ impl Composer {
         for one in content {
             match one {
                 Content::Text { text } => {
-                    let since = self.text.read(cx).value();
-                    let all = if since.trim().is_empty() { text } else { format!("{text}\n{since}") };
-                    self.text.update(cx, |field, cx| go_on_with(all, field, window, cx));
+                    let text = before(text, &self.text.read(cx).value());
+                    // The field only says so itself when somebody types.
+                    keep_half_written(&self.now.place.name, text.clone(), cx);
+                    self.text.update(cx, |field, cx| go_on_with(text, field, window, cx));
                 }
                 other => self.attached.extend(Attached::again(other)),
             }
         }
         cx.notify();
+    }
+
+    /// The same for a place that is not in view.
+    pub fn give_back_at(&mut self, place: &SharedString, content: Vec<Content>, cx: &mut Context<Self>) {
+        for one in content {
+            match one {
+                Content::Text { text } => {
+                    let since = half_written(place, cx).unwrap_or_default();
+                    keep_half_written(place, before(text, &since), cx);
+                }
+                other => self.aside.entry(place.clone()).or_default().extend(Attached::again(other)),
+            }
+        }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -666,7 +687,9 @@ impl Composer {
         if self.now.computer.is_some() {
             options.push((Picked::from("Mention a file").icon(Icon::Named("at")).note("Or type @"), More::Mention));
         }
-        let name = if self.takes_files() {
+        let name = if self.now.helper.is_some() {
+            "Add photos and files"
+        } else if self.takes_files() {
             // The AI goes there itself when that is better. Somebody can also decide it, and in which folder.
             let there: Vec<_> = self.places().map(|place| place.device_id).collect();
             let others = hands::folders_to_pick("Also work in a folder", &there, cx);
@@ -775,6 +798,11 @@ impl Composer {
     /// The main one first.
     fn places(&self) -> impl Iterator<Item = &Computer> {
         self.now.computer.iter().chain(&self.now.also_on)
+    }
+
+    /// The ones to show over the field. Those of a helper stand beside its name.
+    fn places_to_show(&self) -> impl Iterator<Item = &Computer> {
+        self.places().filter(|_| self.now.helper.is_none())
     }
 
     /// Says where the AI works, for as long as it may.
@@ -947,9 +975,10 @@ impl Render for Composer {
         let c = &style.colors;
         let is_empty = self.is_empty(cx);
         let bare = transition("bare", if self.now.is_bare { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
-        let hint: SharedString = match (self.now.is_answering, self.now.is_working) {
-            (true, _) => "Your answer".into(),
-            (_, true) => "Send a follow-up".into(),
+        let hint: SharedString = match (self.now.is_answering, &self.now.helper, self.now.is_working) {
+            (true, ..) => "Your answer".into(),
+            (_, Some(name), _) => format!("Message “{name}”").into(),
+            (.., true) => "Send a follow-up".into(),
             _ => self.now.invites.clone(),
         };
         if self.hint != hint {
@@ -979,7 +1008,7 @@ impl Render for Composer {
             let icon = HomeAssistant::face("icon", px(26.), cx).mood(mood).letters(letters);
             div().flex().flex_none().items_center().h(writing_height(&style)).pl(px(8.)).child(icon)
         });
-        let places = self.places().enumerate().map(|(at, computer)| {
+        let places = self.places_to_show().enumerate().map(|(at, computer)| {
             let both = div().flex().items_center().max_w_full().gap(px(4.));
             // On the hub there is nothing to choose, because nothing there gets out of its sandbox.
             let freedom = (computer.device_id != THE_HUB).then(|| self.freedom(at, computer, cx));

@@ -8,6 +8,7 @@ pub mod computers;
 pub mod handling;
 pub mod page;
 pub mod record;
+pub mod team;
 
 use std::{
     borrow::Cow,
@@ -1061,6 +1062,13 @@ pub struct Helper {
     pub was_stopped: bool,
 }
 
+impl Helper {
+    /// Whether it is at work, or waits for a person.
+    pub fn is_busy(&self) -> bool {
+        matches!(self.conversation.state, ConversationState::Working | ConversationState::Waiting)
+    }
+}
+
 /// A conversation with everything there is to show.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConversationDetails {
@@ -1892,6 +1900,9 @@ pub struct Notification {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InView {
     pub conversation: Option<Uuid>,
+    /// Those that are open next to it, such as the one of a helper.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<Uuid>,
 }
 
 /// Something the person allowed for good.

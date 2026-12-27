@@ -34,8 +34,10 @@ use crate::{
     backs,
     books::{Books, NewLetter, Origin, Talk, from_word},
     chat, clock, handling, ideas, knowledge,
+    named_days::{self, Text},
     questions::QUESTIONS,
-    tasks, timer, tools,
+    tasks, timer,
+    tools::{self, ComingUp},
     written::{self, Heard},
 };
 
@@ -453,7 +455,7 @@ pub async fn look_around(account: &Arc<Account>) -> anyhow::Result<bool> {
 
 async fn find_something(account: &Arc<Account>) -> anyhow::Result<bool> {
     let now = Timestamp::now();
-    let facts = facts(account, now).await?;
+    let facts = facts(account, now, None).await?;
     let line = account.line_for(AiUse::Suggestions).await?;
     let occasion = account.occasion("initiative", "Looked for something to help with").because(why(account.pace()));
     let job = "whether there is something to do";
@@ -487,7 +489,8 @@ pub async fn heard(account: &Arc<Account>, heard: &Heard) -> anyhow::Result<bool
         "" => String::new(),
         some => format!("What they want done with such things:\n{some}\n\n"),
     };
-    let facts = format!("{}\n{wishes}{written}\n\nDoes something follow from it?", facts(account, now).await?);
+    let facts = facts(account, now, Some(&heard.news().text)).await?;
+    let facts = format!("{facts}\n{wishes}{written}\n\nDoes something follow from it?");
     let line = account.line_for(AiUse::Suggestions).await?;
     let occasion =
         account.occasion("initiative", format!("Read a new {}", heard.called())).because(why(account.pace()));
@@ -532,8 +535,9 @@ fn lead(answer: &str) -> Option<&str> {
     (!is_nothing).then_some(answer)
 }
 
-/// Everything that can be a reason to do something, as whoever it is for may see it.
-async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
+/// Everything that can be a reason to do something, as whoever it is for may see it. `written` is what somebody has just
+/// written, if that is why it looks.
+async fn facts(account: &Account, now: Timestamp, written: Option<&str>) -> anyhow::Result<String> {
     let pool = &account.books.pool;
     let zone = clock::zone(&account.time_zone().await?);
     let today = zone.to_datetime(now).date();
@@ -557,13 +561,13 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     // Somebody can have taken it back since.
     let seen = account.still_sees(news.iter().filter_map(|(.., thing)| *thing)).await;
     news.retain(|(.., thing)| thing.is_none_or(|thing| seen.contains(&thing)));
-    let news = news.iter().map(|(at, text, _)| {
+    let new_lines = news.iter().map(|(at, text, _)| {
         format!("- {}: {}\n", clock::written(at.to_jiff(), &zone), tools::cut(text, LONGEST_NEWS).replace('\n', "\n  "))
     });
 
     let (soon, later) = (today.checked_add(SOON.days())?, today.checked_add(LATER.days())?);
     let agenda = tools::coming_up(account, today, soon, later).await;
-    let [agenda, after] = agenda.unwrap_or_else(|problem| [problem.0, String::new()]);
+    let agenda = agenda.unwrap_or_else(|problem| ComingUp { soon: problem.0, ..Default::default() });
     let mut dates = Vec::new();
     let mut homes = match account.works_for {
         // There is only one for whoever works for everyone.
@@ -578,6 +582,19 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
         dates.extend(hub_index::ahead(home, (today, later), &zone, &["events"]).await?);
     }
     dates.sort_by_key(|date| date.on);
+
+    let mut texts: Vec<_> = written.map(|text| Text { about: text, text, known: vec![] }).into_iter().collect();
+    texts.extend(agenda.notes.iter().map(|(_, title, notes)| Text { about: title, text: notes, known: vec![] }));
+    for (_, text, thing) in &news {
+        let is_same = |date: &&Ahead| thing.is_some_and(|thing| date.thing.key.id == thing);
+        let known = dates.iter().filter(is_same).map(|date| date.on).collect();
+        // The notes of an event are among them already.
+        if !agenda.notes.iter().any(|(event, ..)| Some(*event) == *thing) {
+            texts.push(Text { about: text, text, known });
+        }
+    }
+    let named = agenda.on.as_ref().map(|on| named_days::beside_the_calendar(&texts, on, today, later));
+
     let dates = dates.iter().map(|Ahead { on, what, thing }| {
         let more = shortened(&thing.parts.iter().map(|part| part.text.as_str()).collect::<String>(), 200);
         format!("- {on} {what}: “{}” ({}). {more}\n", thing.title, thing.kind)
@@ -614,9 +631,12 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
         let lines = if lines.trim().is_empty() { "Nothing." } else { lines.trim() };
         text.push_str(&format!("\n## {title}\n{lines}\n"));
     };
-    section("What is new", news.collect());
-    section("What is on in the next four weeks", tools::cut(&agenda, LONGEST_AGENDA));
-    section("What is on in the months after that", tools::cut(&after, LONGEST_LATER));
+    section("What is new", new_lines.collect());
+    section("What is on in the next four weeks", tools::cut(&agenda.soon, LONGEST_AGENDA));
+    section("What is on in the months after that", tools::cut(&agenda.later, LONGEST_LATER));
+    if let Some(named) = named.filter(|named| !named.is_empty()) {
+        section("Texts that name days without anything in the calendar", tools::cut(&named, LONGEST_LATER));
+    }
     section("Dates in what they keep track of", tools::cut(&dates.collect::<String>(), LONGEST_LATER));
     section("What the hub tells them already", noticed.collect());
     section("What is planned already", planned.collect());
