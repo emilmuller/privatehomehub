@@ -50,6 +50,8 @@ use super::{
 
 const LIST: f32 = 300.;
 const ROW: f32 = 54.;
+/// How large the pictures in the list are.
+const FACE: f32 = 34.;
 /// How many of those that somebody has chosen are there to see.
 const FACES: usize = 5;
 /// With less room than this, there is either the list or one contact.
@@ -374,7 +376,7 @@ impl ContactsPage {
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
+            .rounded(corners(contact.is, FACE))
             .border_2()
             .border_color(c.accent)
             .bg(if is_chosen { c.accent_ground } else { c.flyout })
@@ -392,7 +394,7 @@ impl ContactsPage {
                 cx.stop_propagation();
                 this.choose(id, event.modifiers().shift, cx);
             }))
-            .child(picture(contact, 34.))
+            .child(picture(contact, FACE))
             .child(check)
     }
 
@@ -526,13 +528,12 @@ impl ContactsPage {
         if self.chosen.len() > 1 {
             let chosen = shown.iter().filter(|contact| self.chosen.contains(&contact.id));
             let faces = chosen.take(FACES).enumerate().map(|(index, contact)| {
-                let face = Avatar::new(contact.name.clone()).of(contact.id).size(px(56.));
                 div()
                     .when(index > 0, |this| this.ml(px(-16.)))
-                    .rounded_full()
+                    .rounded(corners(contact.is, 60.))
                     .border_2()
                     .border_color(style.colors.pane)
-                    .child(face)
+                    .child(picture(contact, 56.))
             });
             let faces: Vec<_> = faces.collect();
             let several = div()
@@ -713,6 +714,14 @@ impl ContactsPage {
 pub fn picture(contact: &Contact, size: f32) -> Avatar {
     let face = Avatar::new(contact.name.clone()).of(contact.id).size(px(size));
     if contact.is == Is::Organization { face.round(ORGANIZATION) } else { face }
+}
+
+/// The corners of what lies around a picture of that size.
+fn corners(is: Is, size: f32) -> Pixels {
+    px(match is {
+        Is::Person => size / 2.,
+        Is::Organization => size * ORGANIZATION,
+    })
 }
 
 /// Where the picture of a contact is from, unless somebody at home chose it.
