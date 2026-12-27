@@ -359,7 +359,17 @@ pub async fn books(hub: &TestHub, user: Uuid) -> PgConnection {
 pub async fn database(hub: &TestHub, kind: &str, user: Uuid) -> PgConnection {
     let name = format!("{kind}_{}", &user.simple().to_string()[18..]);
     let password = std::fs::read_to_string(hub.folder.path().join(format!("secrets/database-{name}"))).unwrap();
-    connect(&sees(hub.folder.path(), Uuid::nil()).username(&name).password(&password).database(&name)).await
+    let options = sees(hub.folder.path(), Uuid::nil()).username(&name).password(&password).database(&name);
+    let mut connection = connect(&options).await;
+    // The hub may still be making the tables. This is the last one.
+    let has_all = "select to_regclass('trash') is not null";
+    for _ in 0..400 {
+        if sqlx::query_scalar(has_all).fetch_one(&mut connection).await.unwrap() {
+            return connection;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the hub makes no tables in {name}")
 }
 
 /// Waits for a change that concerns `topic` and does not just say that everything may be new.
