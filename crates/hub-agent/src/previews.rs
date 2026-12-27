@@ -122,8 +122,10 @@ pub async fn before_a_wrong_year(work: &Work, planned: &Planned) -> Result<(), F
     if !is_new {
         return Ok(());
     }
+    // Without the last sentence, a small model said that it was saved.
     Err(Failure(format!(
-        "Nothing was changed yet, because this is in the past:\n{days}If the year is right, make the same call again."
+        "Nothing is saved yet, because this is in the past:\n{days}If they do mean the past, that is allowed: make the same \
+         call again. Only then is it saved."
     )))
 }
 

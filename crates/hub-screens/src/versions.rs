@@ -121,8 +121,8 @@ pub async fn furnish(home: &Home) -> Result<(), HomeError> {
     // The apps list all pages, and what is shown on them has tables of its own.
     home.leave_out_of_search(&[("screens", &["*"]), ("customizations", &["*"]), ("judgments", &["*"])]).await?;
     // Only the page To-do can read these.
-    const NOTED_BY_THE_PAGE: [&str; 7] =
-        ["away", "by_hand", "first_due", "moved_from", "repeat_of", "turn_of", "turns"];
+    const NOTED_BY_THE_PAGE: [&str; 8] =
+        ["away", "by_hand", "first_due", "moved_from", "repeat_of", "turn_of", "turns", "when_away"];
     home.leave_out_of_search(&[("to_dos", &NOTED_BY_THE_PAGE)]).await
 }
 

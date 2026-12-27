@@ -1800,7 +1800,7 @@ async fn a_wrong_year_waits_until_the_ai_is_sure() {
         let id = new_chat(&ai).await;
         let (text, failed) = use_it(id, call).await;
         let says = format!("- “Plumber” on {}. If you mean ", wrong.strftime("%A %-d %B %Y"));
-        assert!(failed && text.starts_with("Nothing was changed yet") && text.contains(&says), "{text}");
+        assert!(failed && text.starts_with("Nothing is saved yet") && text.contains(&says), "{text}");
         assert!(text.contains(&format!("do it again with {}", soon.year())), "{text}");
         // Whoever means it says so by doing it again, and hears no more of it.
         let (text, failed) = use_it(id, call).await;

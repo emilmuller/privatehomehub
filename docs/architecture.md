@@ -171,6 +171,7 @@ flowchart LR
     files --> index
     index --> search
     index --> web
+    index --> dates
     server --> contacts[hub-contacts]
     contacts --> logos[hub-logos]
     mail --> logos
@@ -179,6 +180,7 @@ flowchart LR
     server --> wiki[hub-wiki]
     server --> tables[hub-tables]
     tables --> home
+    tables --> dates
     agent --> wiki
     agent --> tables
     wiki --> index
@@ -411,7 +413,7 @@ Give it a server crate and, if it has screens, a user interface crate. The serve
 
 Everything in the hub can be found by its words and by what it means, by people and by the AI. For tables in `hub` nothing has to be done, see [Finding things](#finding-things). Two things are worth a look:
 
-- `Home::leave_out_of_search` keeps out columns that nobody looks for, and those that change all the time, such as the state of a lamp. Call it where the feature brings its tables.
+- `Home::leave_out_of_search` keeps out columns that nobody looks for, those that only a program understands, such as a color or how the hub keeps track of something, and those that change all the time, such as the state of a lamp. Call it where the feature brings its tables, once for each table with all of its columns. Whatever stays in reaches people as it is, so search for it once in the app.
 - A feature with a database of its own implements `hub_index::Source` and hands it to `Index::add` in `App::introduce` (`hub-server/src/parts.rs`), before `add_homes`. It lists what there is, reads it out, and says what is still there. Whenever something changes, it calls `index.changed(source, audience, ids)`.
 - `Thing::with` has the ids of what a thing has to do with, such as the people and the album of a photo or the mailbox of a mail. A search can ask for any of them (`Find::with`), so there is no second search for one kind of thing. If something has others inside, such as a folder, `Source::inside` says which, and `Source::connected` says what somebody has connected with it, such as the things of a project.
 - What belongs together only for some people, such as an event and a guest who comes to it, is no `with`, because all of a shelf is for one audience. `Across` works it out for whoever searches, from the shelves they can open.
@@ -640,6 +642,10 @@ Accounts are elsewhere, so going back never touches them. Whoever has one is at 
 **How it hears of changes.** Triggers on every table of `hub` say which ids the changed rows mention (`hub_rows` in `hub-home/src/announce.rs`), also for tables that the AI makes. Whatever somebody has just changed is taken in before the next answer, for which it waits up to 400 ms. To know that nothing is still on its way, a search sends a mark after the news (`Source::send_mark`) and waits until it comes in. When the hub starts, every source says what it has and in which version, so nothing is missed that happened meanwhile.
 
 **What a row becomes** (`hub-index/src/home.rs`). An entity is one thing, together with its details in other tables, the names of what it belongs to, and its links as sentences. A row with an id but without an entity is a thing too. If something gets another name, what mentions it is read again.
+
+People read what the search says about a row, so no value may look the way the database keeps it. `Reads::write` puts it into words by what is in it, for any table and also for those that the AI makes: a repeat is "Every Sunday" (`hub_dates::repeats_in`, which Activity and the tables of the wiki use as well), a moment is in the time of the home, and a code such as `living_room` loses its underscores if the column has a fixed choice of values. Days and times stay `2026-12-24 18:00` in the index, for the AI and for quotes in the wiki, and the app writes them for its reader (`hub_views::search::in_words`).
+
+A better wording is no change of the thing. So the version of a row comes from its values and not from the words (`Says::kept`), and `Source::wording` counts up when `Reads::write` writes something in another way. Each hub then reads its rows again without telling anybody. Otherwise an update would look like news to every task that waits for something, and lines of the wiki would seem to rest on something else than before.
 
 **Files and photos** (`hub-files/src/findable.rs`) are found by their name, folder, albums and place, who is in them, what is written in them page by page, and what people say about them. A picture in a document is a thing of its own, with its caption as its title and the document and the page as the place it belongs to. What pictures show has no words, so `Source::look_for` asks the model that looks at them. It says how likely each is right, measured on photos whose content is known, and photos count a little less than words, because a question such as "is the dog vaccinated" has an answer that is better than photos of the dog. While somebody types, `Source::get_ready` loads that model. Files from a mail, from another home and among the letters are marked as made by somebody who does not live here (`Viewer::handing_on`, `Files::come_from_outside`). The mark belongs to the content, so copies and what is in a document have it too.
 

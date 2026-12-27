@@ -95,6 +95,12 @@ pub trait Source: Send + Sync {
         true
     }
 
+    /// Counts up whenever the source words the same things in another way. Everything it has is read again then, and nobody
+    /// hears of it, because nothing has happened.
+    fn wording(&self) -> u64 {
+        0
+    }
+
     /// Everything that these people may see, the most important or newest first, each with a number that is another one
     /// whenever something about it is different. It is asked for when the hub starts, and has to be quick.
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>>;
@@ -174,6 +180,16 @@ pub trait Across: Send + Sync {
     fn named<'a>(&'a self, shelves: &'a [Audience], text: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>>;
 }
 
+/// What a shelf notes down for a version of a thing in a certain [`Source::wording`]. The first one leaves it as it is.
+pub(crate) fn worded(version: u64, wording: u64) -> u64 {
+    if wording == 0 { version } else { version_from([version, wording].map(u64::to_le_bytes)) }
+}
+
+/// Whether what a shelf has noted down is this version in the words of an older hub.
+pub(crate) fn is_only_reworded(noted: u64, version: u64, wording: u64) -> bool {
+    (0..wording).any(|older| worded(version, older) == noted)
+}
+
 /// A number for the version of a thing whose source has none. It is the same for as long as nothing about it changes.
 pub fn version_of(thing: &Thing) -> u64 {
     let at = thing.at.map(|at| at.to_string()).unwrap_or_default();
@@ -196,4 +212,20 @@ pub fn version_from<T: AsRef<[u8]>>(texts: impl IntoIterator<Item = T>) -> u64 {
         hash.update(text.as_ref());
     }
     hash.finalize().as_bytes().first_chunk().map_or(0, |first| u64::from_le_bytes(*first))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn other_words_are_read_again_and_are_no_news() {
+        const VERSION: u64 = 7;
+        assert_eq!(worded(VERSION, 0), VERSION, "what the first hubs have noted down");
+        assert_ne!(worded(VERSION, 2), worded(VERSION, 1));
+        for older in [0, 1] {
+            assert!(is_only_reworded(worded(VERSION, older), VERSION, 2));
+            assert!(!is_only_reworded(worded(VERSION - 1, older), VERSION, 2), "something has changed as well");
+        }
+    }
 }
