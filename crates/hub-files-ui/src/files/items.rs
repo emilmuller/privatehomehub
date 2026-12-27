@@ -315,31 +315,38 @@ impl Explorer {
     }
 
     /// The picture of a file, or a drawing if it has none, in a box of this size. With a sign in the corner if another
-    /// home shares it, or can see it.
+    /// home shares it or can see it, or if anyone can open it with a link.
     pub fn drawing(&self, file: &File, size: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let drawing = self.picture(file, size, window, cx);
         let theirs = file.home.as_ref().filter(|_| file.parent.is_none());
-        let is_seen = file.home.is_none() && !OtherHomes::who_see(FILES, file.id, cx).is_empty();
-        if theirs.is_none() && !is_seen {
+        let is_seen = || !OtherHomes::who_see(FILES, file.id, cx).is_empty();
+        let seen_by = match file.home {
+            Some(_) => None,
+            None if OtherHomes::has_link(FILES, file.id, cx) => Some(Icon::Link),
+            None => is_seen().then_some(Icon::Named("homes")),
+        };
+        if theirs.is_none() && seen_by.is_none() {
             return drawing;
         }
         let c = cx.style().colors.clone();
         let mark = px((size * 0.3).clamp(12., 26.));
         let mark_of = match theirs {
-            Some(home) => home_sign(&home.name, mark).into_any_element(),
-            None => div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(mark)
-                .rounded(mark * 0.3)
-                .bg(c.accent_ground)
-                .child(Icon::Named("homes").size(mark * 0.66).text_color(c.on_accent))
-                .into_any_element(),
+            Some(home) => Some(home_sign(&home.name, mark).into_any_element()),
+            None => seen_by.map(|icon| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(mark)
+                    .rounded(mark * 0.3)
+                    .bg(c.accent_ground)
+                    .child(icon.size(mark * 0.66).text_color(c.on_accent))
+                    .into_any_element()
+            }),
         };
         let corner =
             div().absolute().right(px(-3.)).bottom(px(-3.)).rounded(mark * 0.36).border_1().border_color(c.card);
-        div().relative().child(drawing).child(corner.child(mark_of)).into_any_element()
+        div().relative().child(drawing).child(corner.children(mark_of)).into_any_element()
     }
 
     fn picture(&self, file: &File, size: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

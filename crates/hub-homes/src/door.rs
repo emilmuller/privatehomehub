@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::{Gave, Homes, sharing::Gift};
+use crate::{Gave, Homes, Outsider, sharing::Gift};
 
 /// A home that is connected with this one, and whose hub has proven who it is. Every route for other homes takes this,
 /// and asks [`Homes::given`] before it gives anything away.
@@ -47,6 +47,26 @@ where
         // Nobody here knows more than that.
         Doer::elsewhere(&home.name).is_it();
         Ok(home)
+    }
+}
+
+/// Goes along with a request of a browser that has shown a link. Only `hub-links` says so, and only to routes that nobody
+/// else gets to.
+#[derive(Debug, Clone, Copy)]
+pub struct WithLink(pub Uuid);
+
+/// For routes that answer both.
+impl<S: Send + Sync> FromRequestParts<S> for Outsider
+where
+    Homes: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        match parts.extensions.get::<WithLink>() {
+            Some(WithLink(link)) => Ok(Self::Link(*link)),
+            None => Ok(Self::Home(FromHome::from_request_parts(parts, state).await?.id)),
+        }
     }
 }
 
@@ -238,7 +258,7 @@ async fn shared(State(homes): State<Homes>, home: FromHome) -> Result<Json<List<
 async fn people(State(homes): State<Homes>, home: FromHome) -> Result<Json<List<Resident>>, ApiError> {
     let residents = homes.residents(home.id).await?;
     for resident in &residents {
-        homes.gave(home.id, PEOPLE, &resident.id.to_string(), Gave::ItsState);
+        homes.gave(Outsider::Home(home.id), PEOPLE, &resident.id.to_string(), Gave::ItsState);
     }
     Ok(Json(List::whole(residents)))
 }

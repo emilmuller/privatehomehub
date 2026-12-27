@@ -4,7 +4,7 @@ use axum::{
     http::StatusCode,
     routing::{get, put},
 };
-use hub_homes::{FromHome, Gave, Homes};
+use hub_homes::{FromHome, Gave, Homes, Outsider};
 use hub_protocol::{
     ChangeNote, ChangePost, List, NewNote, NewPost, POSTS, Post, Posts as Page, Wall, changes::DeletedBy,
 };
@@ -137,7 +137,7 @@ async fn lent(
 ) -> Reply<List<LentPost>> {
     let lent = posts.lent(home.id, Some(&wanted[..wanted.len().min(BATCH)])).await?;
     for post in &lent {
-        homes.gave(home.id, POSTS, &post.id.to_string(), Gave::ItsState);
+        homes.gave(Outsider::Home(home.id), POSTS, &post.id.to_string(), Gave::ItsState);
     }
     Ok(Json(List::whole(lent)))
 }

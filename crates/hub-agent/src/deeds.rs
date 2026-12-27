@@ -293,7 +293,11 @@ pub const PARTS: [Part; 15] = [
         about: "single photos, how photos are organized, reading documents for the wiki, and the trash",
         names: &["photos", "photo_sources", "files"],
     },
-    Part { tool: "use_sharing", about: "what others see, at home and in other homes", names: &["share", "homes"] },
+    Part {
+        tool: "use_sharing",
+        about: "what others see, at home, in other homes and with a link",
+        names: &["share", "homes"],
+    },
     Part { tool: "use_places", about: "the weather and addresses", names: &["weather", "places"] },
     Part {
         tool: "use_history",
@@ -1793,8 +1797,8 @@ pub static DEEDS: &[Deed] = &[
         "/hub/web-address",
         Looks,
         "",
-        "The web address of the home, for signing in with a browser, for meeting links and for connected apps, and \
-         whether it works. Administrators set it up in Settings > Your home. Only for administrators.",
+        "The web address of the home, for links to albums, files and meetings, for signing in with a browser and for \
+         connected apps, and whether it works. Administrators set it up in Settings > Your home. Only for administrators.",
     ),
     deed(
         "hub.start_with_computer",
@@ -1951,7 +1955,7 @@ pub static DEEDS: &[Deed] = &[
         "/shares/{area:word}/{item}",
         Looks,
         "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\", item: string /* the id of a calendar, an album, a folder or file, or a screen */ }",
-        "Which homes see something, and what they can be allowed to do with it (`ways`).",
+        "Which homes see something, what they can be allowed to do with it (`ways`), and whether anyone can open it with a link.",
     ),
     deed(
         "homes.share",
@@ -1960,6 +1964,22 @@ pub static DEEDS: &[Deed] = &[
         Final,
         "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\", item: string /* the id of a calendar, an album, a folder or file, or a screen */, home: string, access: \"busy\" | \"read\" | \"edit\" }",
         "Lets another home see something, with everything that is added later, or changes what it may do. \"busy\" is for calendars and says only when there is something. \"edit\" lets everyone there change it too. Where photos were taken is never shared. A screen is shared with what it shows, but without events, photos, files and devices on it. homes.list knows the homes.",
+    ),
+    deed(
+        "share.create_link",
+        "PUT",
+        "/shares/{area:word}/{item}/link",
+        Final,
+        "{ area: \"photos\" | \"files\", item: string /* the id of an album, a folder or a file */, until: string | null /* such as 2026-08-01T00:00:00Z */ }",
+        "Makes a link that opens an album, a folder or a file in any browser, for people without an account. Everyone who gets the link can view and download all of it, also what is added later, but not where photos were taken. Says what the link is. If there is one already, it is that one, and only until when it works can be different. Give it to whoever asked for it as it is. homes.shared_with says whether there is a link.",
+    ),
+    deed(
+        "share.turn_off_link",
+        "DELETE",
+        "/shares/{area:word}/{item}/link",
+        Shared,
+        "{ area: \"photos\" | \"files\", item: string }",
+        "The link to something doesn't work any more. A new one is another link.",
     ),
     deed(
         "homes.stop_sharing",
@@ -2208,8 +2228,8 @@ mod ",
         let start = call.trim_start();
         let start = start.strip_prefix("&format!(").unwrap_or(start);
         let Some((path, rest)) = start.strip_prefix('"').and_then(|start| start.split_once('"')) else { return vec![] };
-        // The page for the guests of a meeting is no part of what people do in the app.
-        if path.starts_with("{PATH}") {
+        // The pages for the guests of a meeting and for links are no part of what people do in the app.
+        if path.starts_with("{PATH}") || path.starts_with("{PAGE}") {
             return vec![];
         }
         let mut open = 1;
@@ -2306,7 +2326,7 @@ mod ",
             .partition(|deed| deed.is_lasting());
         let names = |deeds: Vec<&Deed>| deeds.iter().map(|deed| deed.name).collect::<Vec<_>>();
         let lasting = names(lasting);
-        for name in ["people.invite", "homes.connect", "apps.change", "hub.switch_from_anywhere"] {
+        for name in ["people.invite", "homes.connect", "share.create_link", "apps.change", "hub.switch_from_anywhere"] {
             assert!(lasting.contains(&name), "{name}");
         }
         // They let nobody in. The hub keeps notices about sign-ins from the assistant.

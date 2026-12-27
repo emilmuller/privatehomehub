@@ -44,6 +44,11 @@ pub fn until(moment: Timestamp) -> String {
     region().planned(TimeZone::system().to_datetime(moment))
 }
 
+/// The same where only the date matters, and it may be another year.
+pub fn date(moment: Timestamp) -> String {
+    moment.to_zoned_datetime(TimeZone::system()).strftime("%-d %B %Y").to_string()
+}
+
 /// The same where the time is not certain.
 pub fn day(moment: Timestamp) -> String {
     moment.to_zoned_datetime(TimeZone::system()).strftime("%A %-d %B").to_string()

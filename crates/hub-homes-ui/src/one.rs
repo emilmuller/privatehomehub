@@ -178,7 +178,7 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Div>
     let others = home.shares.iter().filter(|share| share.area != PEOPLE);
     let lines = others.enumerate().map(|(at, share)| {
         let (icon, kind) = area(&share.area);
-        let by = share.by.and_then(|by| HomePeople::name(by, cx)).map(|name| format!(", shared by {name}"));
+        let by = share.by.and_then(|by| HomePeople::who_did(by, cx)).map(|name| format!(", shared by {name}"));
         let is_general = SHARED_ANY_WAY.contains(&share.area.as_str());
         let how = how(&share.area, share.access);
         let words = format!("{kind}{how}{}, {}", by.unwrap_or_default(), ago(share.since));
