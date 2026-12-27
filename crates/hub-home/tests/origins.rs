@@ -4,8 +4,12 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::{open, run};
-use hub_home::{Doer, Home, Origin, Rests};
+use common::{Hub, all, does, has, hub, open, run, whole};
+use hub_home::{
+    Doer, Home, HomeError, Origin, Rests,
+    rooms::{Kept, until_kept},
+    shared::EVERYBODY,
+};
 use hub_postgres::Engine;
 use sqlx::{AssertSqlSafe, Connection};
 use uuid::Uuid;
@@ -93,7 +97,7 @@ async fn every_value_says_where_it_is_from() {
     write(&home, &assistant, both, std::slice::from_ref(&memo)).await;
     let tables = home.tables_resting_on(&[memo.source, bill.source]).await.unwrap();
     assert_eq!(tables.iter().map(|(_, table)| table.as_str()).collect::<Vec<_>>(), ["services", "services"]);
-    let who = async || common::all(&home, "select id, who from services order by id").await;
+    let who = async || all(&home, "select id, who from services order by id").await;
     let (with, without) = (who().await, [r#"{"id": 1, "who": null}"#, r#"{"id": 2, "who": null}"#]);
     // Whoever deletes the source can still undo that, and then everything is from there again.
     let deletes = Doer::new(Some(anna), false);
@@ -106,13 +110,98 @@ async fn every_value_says_where_it_is_from() {
     home.let_go_of(memo.source).await.unwrap();
     assert_eq!(who().await, without);
     assert_eq!(home.tables_resting_on(&[memo.source]).await.unwrap(), []);
-    let words = common::all(&home, "select became from hub.changes where became ->> 'id' = '3'").await;
+    let words = all(&home, "select became from hub.changes where became ->> 'id' = '3'").await;
     assert!(words.is_empty(), "{words:?}");
 
     // Later, only what still stands there is kept.
     run(&home, "update hub.origins set at = at - interval '40 days'; delete from services where id = 2").await;
     run(&home, "update services set cost = 5500 where id = 1; select hub.forget_origins(30)").await;
-    let left: Vec<String> = common::all(&home, "select says from hub.origins where tab = 'services'").await;
+    let left: Vec<String> = all(&home, "select says from hub.origins where tab = 'services'").await;
     assert_eq!(left.len(), 1, "{left:?}");
     assert_eq!(count().await, 1);
+}
+
+/// The same for tables that the assistant has made, which are only words in the hub's database.
+#[tokio::test]
+async fn it_also_does_in_tables_of_the_assistant() {
+    const EMIL: Uuid = Uuid::from_u128(1);
+    let folder = tempfile::tempdir().unwrap();
+    let Hub { engine, rooms, owner } = hub(folder.path(), "").await;
+    let family = rooms.seen_by(EVERYBODY).await.unwrap();
+    family.ensure_person(EMIL, "Emil").await.unwrap();
+    let car =
+        "insert into entities (id, kind, name) values ('00000000-0000-0000-0000-0000000000ca', 'car', 'The Volvo')";
+    run(&family, car).await;
+    let own = rooms.seen_by(EMIL).await.unwrap();
+    let room = own.room().await.unwrap();
+    let write = async |doer: &Doer, sql: &str, rests_on: &[Rests]| {
+        let written = doer.does(until_kept(|| async {
+            let mut connection = room.connection().await?;
+            let mut tx = connection.begin().await?;
+            let begun = room.begins(&mut tx).await?;
+            sqlx::raw_sql(AssertSqlSafe(sql.to_owned())).execute(&mut *tx).await?;
+            let Ok(mut hub) = room.into_hub(tx, begun).await? else { return Ok((Kept::No, ())) };
+            own.note_origins(&mut hub, rests_on).await?;
+            Ok::<_, HomeError>((Kept::by(hub).await?, ()))
+        }));
+        written.await.unwrap();
+    };
+    let look = "select e.name, t.* from tyres t join entities e using (id)";
+    let columns = |origin: &Origin| origin.columns.join(" ");
+    let [letter, bill] = ["225/45", "In May"].map(|quote| Rests { source: Uuid::now_v7(), quote: quote.into() });
+
+    // The car belongs to the family, and what Emil notes about it is only theirs.
+    let makes = Doer::new(Some(EMIL), true);
+    let tyres = format!(
+        "create table tyres (id uuid primary key references entities on delete cascade, size text, changed text, bad text);
+         comment on column tyres.size is 'Written on the side';
+         {car};
+         insert into tyres (id, size) select id, '225/45' from entities where kind = 'car'"
+    );
+    write(&makes, &tyres, std::slice::from_ref(&letter)).await;
+    assert!(all(&room, look).await[0].contains("The Volvo"));
+    assert_eq!(whole(&owner, "select from entities where kind = 'car'").await.len(), 1);
+    assert!(!has(&family.room().await.unwrap(), "tyres").await);
+    run(&family, "update entities set name = 'The old Volvo' where kind = 'car'").await;
+    assert!(all(&room, look).await[0].contains("The old Volvo"));
+    let renames = "update entities set name = 'Mine' where kind = 'car'";
+    assert!(!does(&room, renames).await.unwrap(), "it isn't");
+
+    write(&Doer::new(Some(EMIL), true), "update tyres set changed = 'May'", std::slice::from_ref(&bill)).await;
+    let row = async || all(&room, "select hub.as_kept(t) as row from tyres t").await[0].clone();
+    let origins = async || {
+        let row = row().await;
+        own.origins("tyres", row.strip_prefix(r#"{"row": "#).unwrap().strip_suffix('}').unwrap()).await.unwrap()
+    };
+    assert_eq!(origins().await.iter().map(columns).collect::<Vec<_>>(), ["changed", "size"]);
+    assert_eq!(own.tables_resting_on(&[letter.source]).await.unwrap(), [(letter.source, "tyres".into())]);
+
+    // Somebody gives a column another name and removes one, and undoes that.
+    write(&Doer::new(Some(EMIL), false), "select hub.rename_column('tyres', 'changed', 'new_since')", &[]).await;
+    assert_eq!(origins().await.iter().map(columns).collect::<Vec<_>>(), ["new_since", "size"]);
+    let removes = Doer::new(Some(EMIL), false);
+    write(&removes, "select hub.remove_column('tyres', 'size')", &[]).await;
+    assert!(!row().await.contains("size"));
+    assert_eq!(removes.does(own.undo_deed(removes.deed)).await.unwrap(), Some(0));
+    assert!(row().await.contains(r#""size": "225/45""#), "{}", row().await);
+    let about = "select col_description('tyres'::regclass, attnum) as about from pg_attribute where attrelid = 'tyres'::regclass and attname = 'size'";
+    assert_eq!(all(&room, about).await, [r#"{"about": "Written on the side"}"#]);
+    assert_eq!(removes.does(own.redo_deed(removes.deed)).await.unwrap(), Some(0));
+    assert!(row().await.contains(r#""size": null"#), "{}", row().await);
+    assert_eq!(removes.does(own.undo_deed(removes.deed)).await.unwrap(), Some(0));
+
+    // What is only known from a source goes with it, and the row with the last of it.
+    own.let_go_of(bill.source).await.unwrap();
+    assert!(row().await.contains(r#""new_since": null"#));
+    assert!(
+        whole(&owner, "select from hub.changes where became::text like '%May%' or was::text like '%May%'")
+            .await
+            .is_empty()
+    );
+    own.let_go_of(letter.source).await.unwrap();
+    assert_eq!(all(&room, look).await, Vec::<String>::new());
+    let left = "select from hub.changes where became::text like '%225/45%' or was::text like '%225/45%'";
+    assert!(whole(&owner, left).await.is_empty());
+    drop((room, own, family, rooms, owner));
+    engine.stop().await.unwrap();
 }

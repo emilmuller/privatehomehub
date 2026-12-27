@@ -31,7 +31,7 @@ pub struct Which {
     pub scope: Scope,
 }
 
-/// What would change in one of the databases.
+/// What would change for those who see a calendar.
 #[derive(Debug)]
 pub struct Planned {
     pub calendar: Calendar,
@@ -51,11 +51,9 @@ impl Planned {
 }
 
 impl Planner {
-    pub async fn new(family: Home, own: Vec<(Audience, Home)>, linked: Linked) -> Result<Self> {
-        let own = own.into_iter().map(|(audience, home)| Store::open(home, audience));
-        let family = Store::open(family, Audience::Home).await?;
-        let own = futures::future::try_join_all(own).await?;
-        Ok(Self(Stores { family, own, providers: Providers::default(), linked }))
+    pub fn new(family: Home, own: Vec<(Audience, Home)>, linked: Linked) -> Self {
+        let own = own.into_iter().map(|(audience, home)| Store::new(home, audience)).collect();
+        Self(Stores { family: Store::new(family, Audience::Home), own, providers: Providers::default(), linked })
     }
 
     /// The contacts that they can see.
@@ -118,17 +116,14 @@ impl Planner {
         Ok(Planned::new(calendar, id, details, &series.delete(scope, original, zone)?))
     }
 
-    /// Makes sure that the people in it are known where it goes, and says which contacts come, for `by`. Call it before the
-    /// statements run.
+    /// Says which contacts come, for `by`. Call it before the statements run.
     pub async fn prepare(&self, planned: &Planned, by: Option<Uuid>) -> Result<()> {
         let by = by.unwrap_or_default();
         for (from, to, is_part) in &planned.apart {
             self.0.bring_linked(by, *from, *to, *is_part).await?;
         }
         let guests: Vec<Uuid> = planned.details.guests.iter().flatten().map(|guest: &Guest| guest.contact).collect();
-        self.0.linked.ties.change(planned.event, &guests, &[], by).await?;
-        let people: Vec<Uuid> = planned.details.people.iter().map(|one| one.person).collect();
-        self.0.of(planned.calendar.audience)?.know_people(&self.0.family.home, &people).await
+        Ok(self.0.linked.ties.change(planned.event, &guests, &[], by).await?)
     }
 
     /// Attaches something to an event and removes something from it, also for those times of it that are different. The event

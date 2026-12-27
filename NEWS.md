@@ -87,6 +87,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - One page for your computers: Settings > Computers shows which ones the assistant can work on, which folders it uses there, and what is running. Share a computer with a group or everyone at home, and each person's assistant gets a separate space there. Nobody can get to your files.
 - Fields for anything: add an allergy, a shoe size or a paint color to a person, an organization, an event, a place or a page, or let the assistant do it. Each field shows who can see it.
 - The assistant reads long documents about your home, such as an inspection report, from the first page to the last and adds what matters to the wiki. To add any other file, choose “Add to wiki” in its menu.
+- Restore points are created immediately and take up almost no space.
 - Tables in the wiki list each table once. The rows show who can see them, and “Show all tables” adds the ones that the hub uses itself.
 - Sources in the wiki open where the information is: a memory, a version of a page, or the right page of a PDF.
 - Change your password in Settings > Sign-in and security. If you forgot it, confirm with a passkey instead. The app offers to create one when you create your account.

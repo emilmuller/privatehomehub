@@ -1,4 +1,4 @@
-//! The mail of one person in their database.
+//! The mail of one person, in a database of their own.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

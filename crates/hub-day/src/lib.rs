@@ -115,12 +115,16 @@ type Question = (Uuid, Timestamp, Option<Uuid>);
 type Shared = Arc<OnceCell<Arc<Known>>>;
 
 /// Puts the tables of this feature into a database. Whoever opens one does this before the AI can use it.
-pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
-    Store::open(home.clone(), audience).await?;
-    absences::furnish(&home).await?;
+pub async fn furnish(home: &Home) -> Result<()> {
+    store::NATURES.furnish(home).await?;
+    store::WORDS.furnish(home).await?;
+    absences::TABLES.furnish(home).await?;
     // The events say the same.
     home.leave_out_of_search(&[("absences", &["*"])]).await?;
-    Ok(home.leave_out_of_changes(&["absences", "day_words", "plan_natures"]).await?)
+    // It writes these again when they no longer fit.
+    let tables = ["absences", "day_words", "plan_natures"];
+    home.leave_out_of_changes(&tables).await?;
+    Ok(home.follows_elsewhere(&tables, &[]).await?)
 }
 
 impl Days {
@@ -146,7 +150,7 @@ impl Days {
     }
 
     async fn private(&self, user: Uuid) -> Result<Store> {
-        Store::open(self.0.setup.private_homes.open(user).await?.home, Audience::Private).await
+        Ok(Store::new(self.0.setup.private_homes.open(user).await?.home))
     }
 
     /// Where something is kept that is for these people.
@@ -156,7 +160,7 @@ impl Days {
             Audience::Private => return self.private(user).await,
             Audience::Circle(id) => self.0.setup.private_homes.open(id).await?.home,
         };
-        Store::open(home, audience).await
+        Ok(Store::new(home))
     }
 
     /// Everything about the days ahead that somebody can see.

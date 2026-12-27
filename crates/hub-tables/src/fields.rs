@@ -3,19 +3,21 @@
 //! of the hub stay as they are, and what is added to a thing in one of them is in a table beside it, see
 //! [`hub_home::columns`].
 //!
-//! The same thing can have a row in several databases. What only one person may know of it is in their own, and what a group
-//! may know in that of the group. So PostgreSQL keeps them apart, also from the AI of everyone else, and nobody can tell that
+//! The same thing can have several rows there, one for each audience that knows something of its own about it: one person, a
+//! group, or everyone at home. So PostgreSQL keeps them apart, also from the AI of everyone else, and nobody can tell that
 //! there is something they may not see.
 //!
 //! What the hub has made itself, such as the birthday of a person, is shown by the app that it is for.
 
 use std::collections::{BTreeMap, HashSet};
 
-use hub_home::{Asking, Home, PrivateHomes, SOMEONE, Someone, columns, sql::Trouble, standing_in};
+use hub_home::{
+    Asking, Home, PrivateHomes, SOMEONE, columns,
+    rooms::{Kept, keep_moved_field, until_kept},
+};
 use hub_postgres::quote_text;
 use hub_protocol::{
     Audience,
-    contacts::Is,
     tables::{
         ChangedCell, ColumnKind, Field, FieldBefore, NamedThing, NewCell, SetField, TableCard, TableChange, ThingFields,
     },
@@ -29,7 +31,7 @@ use crate::{
     shape::quoted, type_of, value,
 };
 
-/// The fields of things in every database that somebody may see. Cheap to clone.
+/// The fields of things, as far as somebody may see them. Cheap to clone.
 #[derive(Clone)]
 pub struct Things {
     family: Home,
@@ -48,7 +50,7 @@ pub struct NewField {
     pub about: String,
 }
 
-/// A thing, as a database has to know it before it can say something about it.
+/// A thing, as an audience has to know it before it can say something about it.
 #[derive(Debug, Clone)]
 pub struct Thing {
     pub id: Uuid,
@@ -56,8 +58,6 @@ pub struct Thing {
     pub name: String,
     /// Its table where it is from.
     pub table: Option<String>,
-    /// Whether it is somebody who belongs to this home.
-    pub is_at_home: bool,
 }
 
 /// Where a field is.
@@ -73,7 +73,7 @@ pub struct Planned {
     pub at: FieldAt,
     /// What stands there now, as people read it.
     pub before: Option<String>,
-    /// To run one after the other in the database of the people who see it.
+    /// To run one after the other with the login of the people who see it.
     pub statements: Vec<String>,
 }
 
@@ -82,7 +82,7 @@ impl Things {
         Self { family, private }
     }
 
-    /// Everything with this name that somebody may see, in any of their databases.
+    /// Everything with this name that somebody may see.
     pub async fn called(&self, me: Asking, name: &str) -> Result<Vec<NamedThing>> {
         let mut found: Vec<NamedThing> = Vec::new();
         for (_, home) in self.homes(me).await?.iter().rev() {
@@ -118,58 +118,64 @@ impl Things {
     /// Writes into a field in the name of whoever is behind the work that runs now.
     pub async fn set(&self, me: Asking, id: Uuid, new: &SetField, zone: &str) -> Result<()> {
         let homes = self.homes(me).await?;
-        let home_of = |of: Audience| {
+        let room_of = async |of: Audience| {
             let found = homes.iter().find(|(audience, _)| *audience == of);
-            found.map(|(_, home)| home).ok_or(TableError::NotFound)
+            let (_, home) = found.ok_or(TableError::NotFound)?;
+            Ok::<_, TableError>(home.room().await?)
         };
         let thing = self.thing(&homes, id).await?.ok_or(TableError::NotFound)?;
-        let home = home_of(new.of)?;
+        let home = room_of(new.of).await?;
         let at = |before: &FieldBefore| FieldAt { table: before.table.clone(), column: before.column.clone() };
-        let elsewhere = match new.before.as_ref().filter(|before| before.of != new.of) {
-            Some(before) => {
-                let there = home_of(before.of)?;
-                still_says(&mut *connect(there, zone).await?, &at(before), id, &before.is).await?;
-                Some((there, before))
-            }
-            None => None,
-        };
         let field = NewField { title: new.title.clone(), is: new.is.clone(), kind: new.kind, about: String::new() };
-        let mut connection = connect(home, zone).await?;
-        let mut tx = connection.begin().await?;
-        let before = new.before.as_ref();
-        if let Some(before) = before.filter(|before| before.of == new.of) {
-            // It has to say what somebody has seen, whatever becomes of it.
-            still_says(&mut tx, &at(before), id, &before.is).await?;
-        }
-        let written = write(&mut tx, home, &thing, &field).await?;
-        // The field that it was until now goes.
-        let moved = before.filter(|before| before.of == new.of && at(before) != written.at);
-        if let Some(before) = moved {
-            clear(&mut tx, home, &before.table, &before.column, id).await?;
-        }
-        home.note_origins(&mut tx, &[]).await.map_err(Trouble::Home)?;
-        tx.commit().await?;
-        drop(connection);
-        // In this order, so that it is there twice instead of nowhere if something goes wrong in between.
-        if let Some((there, before)) = elsewhere {
-            let mut connection = connect(there, zone).await?;
+        let (before, elsewhere) = match &new.before {
+            Some(before) if before.of != new.of => (None, Some((room_of(before.of).await?, before))),
+            before => (before.as_ref(), None),
+        };
+        until_kept(|| async {
+            let mut connection = connect(&home, zone).await?;
             let mut tx = connection.begin().await?;
-            still_says(&mut tx, &at(before), id, &before.is).await?;
-            clear(&mut tx, there, &before.table, &before.column, id).await?;
-            // Whoever can't see it any more would find it in Activity.
-            columns::forget(&mut tx, &before.table, &before.column, id).await?;
-            tx.commit().await?;
-        }
-        Ok(())
+            let begun = home.begins(&mut tx).await?;
+            if let Some(before) = before {
+                // It has to say what somebody has seen, whatever becomes of it.
+                still_says(&mut tx, &at(before), id, &before.is).await?;
+            }
+            let written = write(&mut tx, &home, &thing, &field).await?;
+            // The field that it was until now goes.
+            if let Some(before) = before.filter(|before| at(before) != written.at) {
+                clear(&mut tx, &home, &before.table, &before.column, id).await?;
+            }
+            let mut from = match &elsewhere {
+                Some((there, _)) => Some(connect(there, zone).await?),
+                None => None,
+            };
+            let hub = match elsewhere.as_ref().zip(from.as_mut()) {
+                Some(((there, before), from)) => {
+                    let mut from = from.begin().await?;
+                    let begins = there.begins(&mut from).await?;
+                    still_says(&mut from, &at(before), id, &before.is).await?;
+                    clear(&mut from, there, &before.table, &before.column, id).await?;
+                    let field = (&*before.table, &*before.column, id);
+                    keep_moved_field((there, &mut from, begins), (&home, &mut tx, begun), field).await?
+                }
+                None => home.into_hub(tx, begun).await?,
+            };
+            let mut hub = match hub {
+                Ok(hub) => hub,
+                Err(kept) => return Ok((kept, ())),
+            };
+            home.note_origins(&mut hub, &[]).await?;
+            Ok((Kept::by(hub).await?, ()))
+        })
+        .await
     }
 
-    /// Every database that somebody may see, the family's last.
+    /// Every audience that somebody belongs to, the family last.
     pub(crate) async fn homes(&self, me: Asking) -> Result<Vec<(Audience, Home)>> {
-        Ok(self.private.everywhere(&self.family, me.user, me.person).await.map_err(Trouble::Home)?)
+        Ok(self.private.everywhere(&self.family, me.user, me.person).await?)
     }
 
     async fn thing(&self, homes: &[(Audience, Home)], id: Uuid) -> Result<Option<Thing>> {
-        // Where it is from knows it best, and a copy in a private database has only what was needed there.
+        // Where it is from knows it best, and a stand-in has only what was needed there.
         for (_, home) in homes.iter().rev() {
             if let Some(thing) = thing_in(home, id).await? {
                 return Ok(Some(thing));
@@ -179,9 +185,9 @@ impl Things {
     }
 }
 
-/// A thing as one database knows it.
+/// A thing as one audience knows it.
 pub async fn thing_in(home: &Home, id: Uuid) -> Result<Option<Thing>> {
-    let mut connection = home.connection().await.map_err(Trouble::Home)?;
+    let mut connection = home.room().await?.connection().await?;
     let found: Option<(String, String)> = sqlx::query_as("select kind, name from entities where id = $1")
         .bind(id)
         .fetch_optional(&mut *connection)
@@ -189,15 +195,13 @@ pub async fn thing_in(home: &Home, id: Uuid) -> Result<Option<Thing>> {
     let Some((kind, name)) = found else { return Ok(None) };
     let table = tables_of(&mut connection, id).await?.into_iter().next();
     let table = table.map(|table| home.says_more_about(&table).map(str::to_owned).unwrap_or(table));
-    let is_at_home = sqlx::query_scalar("select exists (select from people where id = $1 and at_home)");
-    let is_at_home = is_at_home.bind(id).fetch_one(&mut *connection).await?;
-    Ok(Some(Thing { id, kind, name, table, is_at_home }))
+    Ok(Some(Thing { id, kind, name, table }))
 }
 
 /// Those with this name. The assistant has one too, and is no thing.
 pub async fn things_called(home: &Home, name: &str) -> Result<Vec<Thing>> {
     const MOST: i64 = 6;
-    let mut connection = home.connection().await.map_err(Trouble::Home)?;
+    let mut connection = home.room().await?.connection().await?;
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "select id from entities where lower(name) = lower($1) and kind <> 'assistant' order by created_at limit $2",
     )
@@ -261,7 +265,7 @@ async fn fields_in(
 }
 
 /// Finds out how to write into a field of a thing, in a table where it has one or could have one. What is missing is made: the
-/// thing in this database, its table and the column.
+/// thing for this audience, its table and the column.
 pub async fn plan(connection: &mut PgConnection, home: &Home, thing: &Thing, new: &NewField) -> Result<Planned> {
     let name = TableCard::name_of(&new.title);
     if name.is_empty() {
@@ -360,7 +364,7 @@ pub async fn write(tx: &mut PgConnection, home: &Home, thing: &Thing, new: &NewF
         }
         // From here on the database writes down what gets into it, so that it can be undone and says where it is from.
         if statement.starts_with("create table") {
-            home.announce_new_tables(tx).await.map_err(Trouble::Home)?;
+            home.announce_new_tables(tx).await?;
         }
     }
     Ok(planned)
@@ -390,7 +394,7 @@ pub async fn says(home: &Home, id: Uuid, title: &str, zone: &str) -> Result<Opti
     shape.this_row(&mut query, &key)?;
     let row: String = query.build_query_scalar().fetch_one(&mut *connection).await?;
     drop(connection);
-    let origins = home.origins(&shape.card.name, &row).await.map_err(Trouble::Home)?;
+    let origins = home.origins(&shape.card.name, &row).await?;
     let since = origins.into_iter().filter(|origin| origin.columns.contains(&column)).map(|origin| origin.at).max();
     Ok(Some((is, since)))
 }
@@ -401,22 +405,18 @@ fn as_change(id: &str, column: &str, is: &str) -> TableChange {
     TableChange::Set { key: vec![id.to_owned()], cells: vec![ChangedCell { was: None, now }] }
 }
 
-/// The statements for a database that doesn't know of this thing yet, because it is from another one.
+/// The statements for an audience that doesn't know of this thing yet, because it is from another one.
 async fn knowing(connection: &mut PgConnection, thing: &Thing) -> Result<Vec<String>> {
     let who = thing.table.as_deref().filter(|table| SOMEONE.contains(table));
     let known = format!("select exists (select from public.{} where id = $1)", quoted(who.unwrap_or("entities")));
     if sqlx::query_scalar(sqlx::AssertSqlSafe(known)).bind(thing.id).fetch_one(connection).await? {
         return Ok(Vec::new());
     }
-    let is = [Is::Person, Is::Organization].into_iter().find(|is| who.is_some() && is.kind() == thing.kind);
-    if let Some(is) = is {
-        let someone = Someone { id: thing.id, name: thing.name.clone(), is, at_home: thing.is_at_home };
-        return Ok(standing_in(&someone).into());
-    }
     let [id, kind, name] = [&*thing.id.to_string(), &thing.kind, &thing.name].map(quote_text);
-    Ok(vec![format!(
+    let entity = format!(
         "insert into public.entities (id, kind, name) values ({id}, {kind}, {name}) on conflict (id) do nothing"
-    )])
+    );
+    Ok([entity].into_iter().chain(who.map(|table| row_in(table, &thing.id.to_string()))).collect())
 }
 
 fn row_in(table: &str, id: &str) -> String {

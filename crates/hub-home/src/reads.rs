@@ -24,9 +24,9 @@ impl Named {
 }
 
 /// The tables that a program reads or changes, also by way of views and functions. It cannot name one without having its
-/// name somewhere. So this finds all of them, and at most a few more.
+/// name somewhere. So this finds all of them, also those that the assistant has made, and at most a few more.
 pub async fn tables_in(home: &Home, code: &str) -> Result<BTreeSet<String>> {
-    Ok(named_in(&mut *home.connection().await?, code).await?.tables)
+    Ok(named_in(&mut *home.room().await?.connection().await?, code).await?.tables)
 }
 
 pub(crate) async fn named_in(connection: &mut PgConnection, code: &str) -> Result<Named> {

@@ -9,7 +9,10 @@ use std::{
 
 use hub_client::{
     Error,
-    protocol::data::{DATA, DataCopy, TableCopy},
+    protocol::{
+        Audience,
+        data::{DATA, DataCopy, TableCopy},
+    },
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -36,16 +39,18 @@ impl Export<'_> {
         let mut copies = Vec::new();
         for (done, (of, top)) in tops.iter().enumerate() {
             self.tell(Part::Data, done, tops.len());
-            copies.push((top, self.session.take_data(*of).await?));
+            copies.push((*of, top, self.session.take_data(*of).await?));
         }
         // Things of one database can refer to things of another, such as a private note to a person at home.
         let mut names: HashMap<Uuid, String> =
             files.iter().map(|file| (file.item.id, file.item.name.clone())).collect();
-        copies.iter().for_each(|(_, copy)| names.extend(names_in(copy)));
-        for (top, copy) in copies {
+        copies.iter().for_each(|(_, _, copy)| names.extend(names_in(copy)));
+        for (of, top, copy) in copies {
             let mut taken = Names::default();
             for table in &copy.tables {
-                if table.rows.is_empty() || NOT_FOR_PEOPLE.contains(&table.name.as_str()) {
+                // Who is in the family is said there.
+                let is_said = of != Audience::Home && table.name == "people";
+                if table.rows.is_empty() || is_said || NOT_FOR_PEOPLE.contains(&table.name.as_str()) {
                     continue;
                 }
                 let name = taken.file(&format!("{}.csv", in_words(&table.name)));

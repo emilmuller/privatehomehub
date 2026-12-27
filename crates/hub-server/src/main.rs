@@ -64,7 +64,7 @@ enum Command {
         #[arg(long)]
         place: Option<PathBuf>,
     },
-    /// List, create or restore the restore points of the home database.
+    /// List, create or restore the restore points of what everyone at home sees.
     RestorePoints {
         #[command(subcommand)]
         action: Option<RestorePointAction>,

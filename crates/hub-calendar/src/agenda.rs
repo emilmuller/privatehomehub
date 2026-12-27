@@ -132,10 +132,14 @@ pub(crate) async fn agenda(
                 }
             }
             CalendarContent::Live { view } => {
+                // Everybody knows those who live here, so the same view finds their birthdays for each of them.
+                let mut known = HashSet::new();
                 for store in stores.behind(calendar, view, &all, viewer).await? {
                     let audience = Some(store.audience).filter(|audience| *audience != calendar.audience);
                     match store.live_days(view).await {
-                        Ok(days) => {
+                        Ok(mut days) => {
+                            days.retain(|day| !known.contains(&(day.id, day.day, day.title.clone())));
+                            known.extend(days.iter().map(|day| (day.id, day.day, day.title.clone())));
                             let shown = days.iter().flat_map(|day| live_day(id, day, &window));
                             agenda.occurrences.extend(shown.map(|shown| Occurrence { audience, ..shown }));
                         }

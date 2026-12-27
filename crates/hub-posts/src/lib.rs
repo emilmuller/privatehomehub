@@ -51,6 +51,7 @@ use sqlx::{PgPool, types::Json};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+pub use entities::furnish;
 pub use routes::{between_homes, router};
 
 /// How many posts somebody gets at once at most.

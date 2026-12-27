@@ -2,7 +2,7 @@
 //! what their home knows, and it can hand work to the hub's own AI.
 //!
 //! An app gets a few of the tools the hub's AI has. It cannot do more than its person allowed: without access to
-//! private things, the private database does not exist for it.
+//! private things, the room with what only they see does not exist for it.
 
 mod tasks;
 

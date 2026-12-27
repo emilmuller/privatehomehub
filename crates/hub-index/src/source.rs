@@ -77,14 +77,14 @@ impl Only {
 /// It says what there is and reads it out. Whenever something is new, different or gone, it calls [`Index::changed`].
 /// Everything else is the job of the index: words, meanings, order, and showing nothing that is not there any more.
 ///
-/// What the family keeps in `home`, and people in their private database, needs no source. It is found by itself.
+/// What the family and each person keep in the hub's database needs no source. It is found by itself.
 ///
 /// [`Index::changed`]: crate::Index::changed
 pub trait Source: Send + Sync {
     /// Part of what a thing is called, so it never changes. Lowercase letters.
     fn name(&self) -> &'static str;
 
-    /// Kinds of entities in the home databases that this source tells about, so that they are not found twice.
+    /// Kinds of entities in the hub's database that this source tells about, so that they are not found twice.
     fn kinds(&self) -> &'static [&'static str] {
         &[]
     }
@@ -164,7 +164,7 @@ pub trait Source: Send + Sync {
 }
 
 /// Knows what things on one shelf have to do with things on another, such as an event that everybody sees with a contact
-/// that only one person knows. Neither of their databases can say that, because whoever sees only one of the two must not
+/// that only one person knows. What each of them sees can't say that, because whoever sees only one of the two must not
 /// hear of it.
 pub trait Across: Send + Sync {
     /// What those of these that are on this shelf belong to. That can be on any shelf.

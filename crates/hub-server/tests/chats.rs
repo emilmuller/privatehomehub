@@ -175,8 +175,7 @@ async fn a_chat_is_pinned_and_muted_on_every_device_of_one_person() {
 }
 
 async fn letters(hub: &TestHub) -> Vec<Vec<u8>> {
-    let password = std::fs::read_to_string(hub.folder.path().join("secrets/database-messages")).unwrap();
-    let options = common::ai_role(hub.folder.path()).username("hub_messages").password(&password).database("messages");
+    let options = common::role(hub.folder.path(), "messages", "hub_messages");
     let mut connection = common::connect(&options).await;
     sqlx::query_scalar("select data from letters union all select data from archive union all select door from chats")
         .fetch_all(&mut connection)
@@ -1227,9 +1226,7 @@ async fn sharing_where_somebody_is() {
 
     // Nothing of it is written down on the hub.
     let kept: i64 = {
-        let password = std::fs::read_to_string(hub.folder.path().join("secrets/database-messages")).unwrap();
-        let options =
-            common::ai_role(hub.folder.path()).username("hub_messages").password(&password).database("messages");
+        let options = common::role(hub.folder.path(), "messages", "hub_messages");
         let tables = "select count(*) from information_schema.columns where column_name like '%position%'
              and table_schema = 'public'";
         sqlx::query_scalar(tables).fetch_one(&mut common::connect(&options).await).await.unwrap()
@@ -1316,8 +1313,7 @@ async fn links_for_guests_follow_the_calendar() {
     }))
     .unwrap();
     let event = emil.session.add_event(&event).await.unwrap();
-    let password = std::fs::read_to_string(hub.folder.path().join("secrets/database-messages")).unwrap();
-    let options = common::ai_role(hub.folder.path()).username("hub_messages").password(&password).database("messages");
+    let options = common::role(hub.folder.path(), "messages", "hub_messages");
     let mut post_office = common::connect(&options).await;
     let mut planned = async |expected: &[&str]| {
         let mut found: Vec<String> = Vec::new();

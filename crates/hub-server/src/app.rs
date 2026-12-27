@@ -46,7 +46,7 @@ use hub_sources::Sources;
 use hub_tables::Things;
 use hub_to_dos::ToDos;
 use hub_updates::Updates;
-use hub_vault::{SignedInDevice, Vault};
+use hub_vault::{SignedInDevice, Vault, VaultError};
 use hub_weather::WeatherService;
 use hub_web::{ApiError, Area, Gate, add_nonce, remember_who};
 use hub_wiki::Wikis;
@@ -162,11 +162,7 @@ impl App {
     }
 
     pub async fn me(&self, device: &SignedInDevice) -> Result<Me, ApiError> {
-        let person = match self.home.person(device.person_id).await? {
-            Some(person) => person,
-            // The home database can go back to a time before this person was added. The account still counts.
-            None => self.home.ensure_person(device.person_id, &device.username).await?,
-        };
+        let person = self.home.person(device.person_id).await?.ok_or(VaultError::NotFound)?;
         Ok(Me {
             user_id: device.user_id,
             username: device.username.clone(),

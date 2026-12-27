@@ -62,7 +62,7 @@ use hub_agent::Agents;
 use hub_calendar::Calendars;
 use hub_chat_ai::ChatAi;
 use hub_crypto::recovery::Recovery;
-use hub_home::{Entry, Journal, PrivateHomes};
+use hub_home::{Entry, Home, Journal, PrivateHomes};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_jobs::Jobs;
@@ -230,7 +230,12 @@ impl Hub {
         self.app.restore.is_ready().await;
     }
 
-    /// The private databases of the people on this hub.
+    /// What everyone at home shares.
+    pub fn home(&self) -> &Home {
+        &self.databases.home
+    }
+
+    /// What belongs only to some of the people on this hub.
     pub fn private_homes(&self) -> &PrivateHomes {
         &self.databases.private_homes
     }

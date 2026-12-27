@@ -262,7 +262,7 @@ impl Messages {
                 address,
                 home: home.clone(),
                 person: Some(person),
-                // The home database may have been taken back to before this person was added.
+                // What the family sees may have been taken back to before this person was added.
                 name: names.get(&person).or(accounts.get(&person)).cloned().unwrap_or_default(),
                 identity: identities.remove(&address),
             })

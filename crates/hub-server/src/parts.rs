@@ -503,7 +503,6 @@ impl App {
         notices.add(self.screens.clone());
         notices.add(self.papers.clone());
         notices.add(self.mail.clone());
-        notices.add(self.contacts.clone());
         notices.add(wikis.clone());
         notices.add(self.plugins.clone());
         notices.add(self.weather.clone());
