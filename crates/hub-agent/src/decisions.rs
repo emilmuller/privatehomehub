@@ -31,6 +31,8 @@ pub enum Decision<'a> {
     Note(&'a str),
     /// Whether a step on a website needs a yes.
     Step { website: &'a str, page: &'a str, name: &'a str },
+    /// Whether the assistant, which looked into something by itself, only talks about what it should have offered.
+    AtWords { lead: &'a str, answer: &'a str },
     /// Whether what somebody wrote is a yes to what the assistant had asked.
     Approval { asked: &'a str, answers: &'a str },
     /// Whether an answer claims something that was not done, or only says that something is missing in the app.
@@ -59,6 +61,7 @@ impl Decision<'_> {
             }
             Self::Note(note) => impersonal::question(note),
             Self::Step { website, page, name } => needs_yes::does_it_count(website, page, name),
+            Self::AtWords { lead, answer } => claims::left_at_words(lead, answer),
             Self::Approval { asked, answers } => chat::is_it_a_yes(asked, answers),
             Self::Claim { asked, answer } => claims::what_it_says(asked, "", answer),
             Self::Halfway { asked, plan, answer } => halfway::why_it_ended(asked, plan, answer),

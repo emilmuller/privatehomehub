@@ -58,12 +58,12 @@ impl From<&MemberView> for Other {
 
 /// Whether there is anybody in this chat to call. It takes the hub to tell them.
 pub fn can_call(chat: &ChatView) -> bool {
-    !chat.gone && others(chat).any(|who| who.reach == Reach::Here)
+    !chat.gone && chat.locked.is_none() && others(chat).any(|who| who.reach == Reach::Here)
 }
 
 /// Whether a meeting can begin in this chat, also while nobody else is in it. Others can come with a link.
 pub fn can_meet(chat: &ChatView) -> bool {
-    !chat.gone && chat.kind == ChatKind::Group
+    !chat.gone && chat.locked.is_none() && chat.kind == ChatKind::Group
 }
 
 /// How many people are in a call. Somebody can be there with two devices.

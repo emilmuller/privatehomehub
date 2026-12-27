@@ -341,7 +341,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
         ));
     }
     if talk.shown.kind == ConversationKind::Idea {
-        system.push_str(&format!("\n\n{}", initiative::instructions(account, &person)));
+        system.push_str(&format!("\n\n{}", initiative::instructions(account, talk, &person)));
     }
     if talk.shown.task.is_some() {
         system.push_str(&format!("\n\n{}", tasks::instructions(talk, &person)));
