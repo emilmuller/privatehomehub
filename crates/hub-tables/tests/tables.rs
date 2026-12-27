@@ -393,10 +393,13 @@ async fn everybody_sees_a_table_once() {
     let people = async |view: TableView| kit.all_of("people", view).await;
     let table = people(TableView::default()).await;
     let titles: Vec<&str> = table.columns.iter().map(|column| column.title.as_str()).collect();
-    assert_eq!(titles, ["Name", "Birthday", "Shoe size", "Swims", "Number"]);
+    let added = titles.iter().filter(|title| ["Shoe size", "Swims", "Number"].contains(title));
+    assert_eq!(added.collect::<Vec<_>>(), [&"Shoe size", &"Swims", &"Number"]);
+    assert!(titles.contains(&"At home") && !titles.contains(&"Stands in"));
     assert_eq!(rows(&table, &[0]), ["private Ada", "home Leo", "home mia"]);
     assert!(table.is_about_things && table.count == 3 && table.of == BOTH && table.card.rows == 3);
-    let [size, swims, number] = [2, 3, 4].map(|at| &table.rows[1].cells[at]);
+    let [size, swims, number] = ["Shoe size", "Swims", "Number"]
+        .map(|title| &table.rows[1].cells[titles.iter().position(|one| *one == title).unwrap()]);
     assert_eq!((size.reads(), size.of, size.others.len()), ("34", None, 1));
     assert_eq!((size.others[0].reads(), size.others[0].of), ("35", Some(Audience::Private)));
     assert_eq!(

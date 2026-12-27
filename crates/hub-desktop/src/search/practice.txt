@@ -62,7 +62,7 @@ school calendar | Add calendar
 subscribe to calendar | Add calendar
 import calendar | Add calendar
 new appointment | New event
-add birthday | New event, Contacts, People
+add birthday | New event, Other people, People
 add event | New event
 ny avtale | New event
 schedule | Family schedule
@@ -107,8 +107,8 @@ note for everyone | New note
 sticky note | New note
 post a picture | New post
 share something | New post
-phone number | People, Contacts
-address book | Contacts
+phone number | People, Other people, Organizations
+address book | Other people, People
 friends | Other homes
 add friend | Other homes, Invite
 neighbours | Other homes

@@ -126,7 +126,6 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "place" => Icon::Place,
         "to_dos" => Icon::Named("chores"),
         "task" => Icon::Named("check"),
-        "contact" => Icon::Named("phone"),
         "project" => Icon::Named("suitcase"),
         "device" => Icon::Named("smart-home"),
         "feature_request" => Icon::Idea,
