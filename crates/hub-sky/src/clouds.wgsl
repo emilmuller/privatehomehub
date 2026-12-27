@@ -4,7 +4,6 @@
 @group(0) @binding(3) var airs: texture_2d<f32>;
 @group(0) @binding(4) var lights: texture_2d<f32>;
 @group(0) @binding(5) var edge: sampler;
-@group(0) @binding(6) var before: texture_2d<f32>;
 
 const STEPS = 30;
 const BASE = 1.0;
@@ -99,9 +98,11 @@ fn thin(at: vec2f, ray: vec3f, sky: vec3f, light: vec3f) -> vec4f {
 
 @fragment
 fn clouds(in: Corner) -> @location(0) vec4f {
+    let dot_ = dot_of(in.position);
+    let at = place_of(dot_);
     let l = layer();
-    let ray = ray_to(in.at);
-    let behind = air_from(in.at);
+    let ray = ray_to(at);
+    let behind = air_from(at);
     let top = textureSampleLevel(airs, edge, vec2f(0.5, 0.12), 0.0).rgb;
     let low = textureSampleLevel(airs, edge, vec2f(0.5, 0.93), 0.0).rgb;
 
@@ -123,10 +124,10 @@ fn clouds(in: Corner) -> @location(0) vec4f {
     let ground = below_cover(low) * 0.42 + dark_sky * 0.6;
 
     let around_sun = 1.0 + 1.6 * pow(saturate(towards), 12.0);
-    let high = thin(in.at, ray, top + dark_sky, (sun_high * 1.35 + moonlight * 1.2) * around_sun + zenith * 0.55);
+    let high = thin(at, ray, top + dark_sky, (sun_high * 1.35 + moonlight * 1.2) * around_sun + zenith * 0.55);
 
-    // Every dot begins somewhere else, and from one picture to the next as well. So the steps cannot be seen.
-    let chance = fract(52.9829189 * fract(dot(in.position.xy, vec2f(0.06711056, 0.00583715))) + view.life * 7.31);
+    // Every dot begins somewhere else, and each time it has its turn as well. So the steps cannot be seen.
+    let chance = fract(52.9829189 * fract(dot(dot_ + 0.5, vec2f(0.06711056, 0.00583715))) + floor(view.turn * 0.25) * 0.61803399);
     let near = BASE / ray.y;
     let far = min((BASE + l.tall) / ray.y, near + 5.5);
     let step = (far - near) / f32(STEPS);
@@ -160,7 +161,7 @@ fn clouds(in: Corner) -> @location(0) vec4f {
             let rolls = textureSampleLevel(block, around, q2 * vec3f(0.62, 0.4, 0.75) + 0.57, 0.0);
             let shade = smoothstep(0.28, 0.74, patches.b * 0.62 + rolls.g * 0.42);
             lit *= mix(1.0, mix(0.50, 1.75, shade), lost);
-            let flash = view.flash.y * exp(-6.0 * abs(in.at.x - view.flash.x)) * vec3f(0.75, 0.82, 1.0) * (0.3 + 0.7 * d / l.heavy);
+            let flash = view.flash.y * exp(-6.0 * abs(at.x - view.flash.x)) * vec3f(0.75, 0.82, 1.0) * (0.3 + 0.7 * d / l.heavy);
             let stays = exp(-d * step);
             color += through * (1.0 - stays) * (lit + flash * 2.6);
             deep += through * (1.0 - stays) * s;
@@ -177,7 +178,5 @@ fn clouds(in: Corner) -> @location(0) vec4f {
     let away = deep / max(weight, 1e-4);
     let clear = exp(-max(away - 1.5, 0.0) * mix(0.050, 0.075, view.falls.x));
     color = mix(mix(behind + dark_sky, color, lost) * (1.0 - through), color, clear);
-    let all = vec4f(color + high.rgb * through, through * high.a);
-    let was = textureLoad(before, vec2i(in.position.xy), 0);
-    return mix(was, all, view.anew);
+    return vec4f(color + high.rgb * through, through * high.a);
 }
