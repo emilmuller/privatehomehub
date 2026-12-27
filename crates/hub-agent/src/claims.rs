@@ -131,9 +131,9 @@ fn question(path: &[Entry], is_idea: bool, is_run: bool, changes: impl Fn(&str) 
     if !is_over || answer.trim().is_empty() || answer.trim() == QUIET {
         return None;
     }
-    // Being asked to go on is nothing new, so what was done before counts as well.
+    // Being asked to go on or to come to an end is nothing new, so what was done before counts as well.
     let is_new = |body: &Body| match body {
-        Body::Notice { text, .. } => text != SAID_NOTHING && text != CUT_OFF,
+        Body::Notice { text, .. } => text != SAID_NOTHING && text != CUT_OFF && !show::is_about_the_work(text),
         body => matches!(body, Body::Person { .. }),
     };
     let last = path.iter().rposition(|entry| is_new(&entry.body))?;
@@ -197,4 +197,52 @@ pub(crate) fn what_it_says(asked: &str, steps: &str, answer: &str) -> (&'static 
     let [asked, answer] = [asked, answer].map(|text| tools::cut(text, LONGEST));
     let text = format!("<asked>\n{asked}\n</asked>\n\n{steps}<answer>\n{answer}\n</answer>\n\n{WHICH}");
     (JUDGES, Asks::among(text, &["did", "cannot", "other"]))
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_ai::{Part, Reply, ToolCall};
+    use hub_protocol::ai::Content;
+    use jiff::Timestamp;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use super::*;
+
+    fn is_judged(bodies: Vec<Body>) -> bool {
+        let entry = |body| Entry { id: Uuid::now_v7(), created_at: Timestamp::UNIX_EPOCH, body };
+        let path: Vec<_> = bodies.into_iter().map(entry).collect();
+        question(&path, false, false, |name| name == "change_data").is_some_and(|question| !question.has_changed)
+    }
+
+    fn reply(parts: Vec<Part>, stop: Stop) -> Body {
+        Body::Ai { reply: Reply { parts, stop, usage: Default::default(), original: None }, made: None }
+    }
+
+    #[test]
+    fn an_answer_is_also_judged_after_a_remark_about_the_work() {
+        let asked = || {
+            let content = vec![Content::Text { text: "We're out of oat milk".into() }];
+            Body::Person { content, note: String::new(), pressed: None }
+        };
+        let step = |name: &str| {
+            let call = ToolCall { id: "1".into(), name: name.into(), input: json!({}) };
+            let result = Body::Result {
+                call: "1".into(),
+                name: name.into(),
+                output: "Nothing".into(),
+                failed: false,
+                extras: Default::default(),
+            };
+            [reply(vec![Part::Call(call)], Stop::Calls), result]
+        };
+        let claim = || reply(vec![Part::Text { text: "I've added oat milk to the list".into() }], Stop::Done);
+        let told = |text: String| Body::from_the_hub(text, String::new());
+        let [asks, found] = step("query");
+        assert!(is_judged(vec![asked(), asks, found, told(show::in_circles()), claim()]));
+        let [asks, done] = step("change_data");
+        assert!(!is_judged(vec![asked(), asks, done, told(show::in_circles()), claim()]), "it did something");
+        let once = vec![asked(), told(show::in_circles()), claim(), told(show::nothing_changed()), claim()];
+        assert!(!is_judged(once), "it only hears it once");
+    }
 }

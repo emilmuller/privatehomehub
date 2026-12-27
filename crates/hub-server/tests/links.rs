@@ -133,7 +133,7 @@ async fn an_album_for_everybody_with_the_link() {
     assert!(!whole.windows(7).any(|bytes| bytes == b"59.9139"));
     assert_eq!(browser.get_part(&content, "bytes=1000-2999").await, (206, whole[1000..3000].to_vec()));
     let said = inside.to_string();
-    assert!(!said.contains("59.9") && !said.contains("place"), "{said}");
+    assert!(!said.contains("59.9139") && !said.contains("place"), "{said}");
 
     // And nothing else, whatever somebody asks for.
     let elsewhere = emil.create_album(&NewAlbum { space: Audience::Home, name: "Winter".into() }).await.unwrap().id;

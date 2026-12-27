@@ -159,6 +159,11 @@ pub fn is_remark(text: &str) -> bool {
     REMARKS.iter().any(|remark| text.starts_with(remark))
 }
 
+/// Whether it is about how the work goes on, and says nothing about whether an answer is true.
+pub fn is_about_the_work(text: &str) -> bool {
+    [HALFWAY, IN_CIRCLES].iter().any(|remark| text.starts_with(remark))
+}
+
 /// What became of the changes since a message that the person has replaced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Since {

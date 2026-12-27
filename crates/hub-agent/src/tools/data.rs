@@ -11,7 +11,7 @@ use std::{
 use hub_home::{
     Draft, Home,
     columns::{details_of, gets_columns},
-    reads::tables_in,
+    reads::{names_in, tables_in},
     rooms::Kept,
     sql::{self, Done, Trouble, check, is_disconnect, is_hard_to_undo, readable, starts_with},
     undo::{self, NewTable, Recorded},
@@ -33,14 +33,14 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use super::{
     Exactly, Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work, consent,
     elsewhere::{Elsewhere, Reached},
-    news,
+    event, is_offered, news, own,
     page::{self, SourceInput},
-    reaching_homes, screen, sharing,
+    reaching_homes, screen, sharing, toolbox,
 };
 use crate::{
     account::Space,
     backs::Back,
-    clock, context,
+    clock, context, deeds,
     notes::{self, Used},
     presses::Presses,
     previews::{self, Planned, WRONG_YEAR, consequences},
@@ -308,7 +308,8 @@ impl Job for ChangeData {
         if is_made && let Some(from) = &input.from_page {
             is_a_block(&from.instead)?;
         }
-        let mut output = change.run(work).await?;
+        let made = change.run(work).await;
+        let mut output = made.map_err(|Failure(why)| Failure(why + &easier_ways(work, &sql)))?;
         let Spot::There(database) = spot else { return Ok(output) };
         if is_made && let Some(from) = input.from_page {
             let written =
@@ -331,6 +332,21 @@ impl Job for ChangeData {
             None => output,
         })
     }
+}
+
+/// Tools that do the same as SQL for these tables, and check more of it.
+const WITHOUT_SQL: [(&str, &str, &str); 2] = [
+    ("events", <event::SaveEvent as Job>::NAME, toolbox::EVENTS),
+    ("to_dos", deeds::PARTS[deeds::TO_DOS].tool, toolbox::TO_DOS),
+];
+
+/// What the AI should try instead of more SQL when it did not work.
+fn easier_ways(work: &Work, sql: &str) -> String {
+    let is_there = |tool: &str| own(tool).is_some_and(|tool| is_offered(tool, &work.account, &work.talk));
+    let ways = WITHOUT_SQL
+        .iter()
+        .filter(|(table, tool, _)| !names_in(sql, [(*table).to_owned()].iter()).is_empty() && is_there(tool));
+    ways.map(|(table, tool, group)| format!("\nFor {table}, {tool} in the group {group} is easier than SQL.")).collect()
 }
 
 async fn change_of(work: &Work, input: &ChangeInput) -> Result<Change, Failure> {

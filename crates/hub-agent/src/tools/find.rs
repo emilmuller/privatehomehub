@@ -64,7 +64,7 @@ impl Job for Search {
     const NAME: &'static str = "search";
     const ABOUT: &'static str = "Finds anything you may know, by its words and by its meaning: all data, the wiki with your skills, what \
         was kept or said earlier, mail, posts, what is written in files and scans, and who and what is in photos. The best \
-        comes first, with the passage that fits and its id. If nothing fits, nothing comes back, so try other words. What a \
+        comes first, with the passage that fits and its id. Without results, try other words. What a \
         photo shows is a guess. An empty query with other fields shows the newest.";
 
     fn title(input: &Self::Input) -> String {

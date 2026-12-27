@@ -854,8 +854,13 @@ async fn no_step_is_lost_or_done_twice_when_the_database_goes_away() {
     every_step_happens_once(async |hub, emil| {
         for moment in [900, 1700] {
             tokio::time::sleep(Duration::from_millis(moment)).await;
+            let before = hub.database();
             hub.database_goes_off();
             let is_back = async {
+                // What the old one has begun can still answer for a moment.
+                while hub.database().is_none_or(|now| Some(now) == before) {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
                 while emil.ai().settings().await.is_err() || emil.ai().conversations().await.is_err() {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
@@ -1831,6 +1836,8 @@ async fn work_that_goes_round_in_circles_comes_to_an_end() {
                 assert!(last.contains("- Saving a detail about Emil: comes on Saturday, sent "), "{last}");
                 say("circles")
             }
+            // Small questions about what it saves are no steps.
+            () if seen.0["tools"].as_array().is_none_or(Vec::is_empty) => say("plain"),
             () if last.contains("didn't get the work any further") && !is_stubborn => say("It's noted."),
             () => {
                 let at = noted.fetch_add(1, Ordering::SeqCst);
@@ -11092,6 +11099,12 @@ async fn it_adds_changes_and_deletes_events() {
     // What repeats goes on.
     assert!(!text.contains("in the past"), "{text}");
 
+    // SQL is the harder way, which it hears when that did not work.
+    let add =
+        json!({ "database": "home", "summary": "Add it", "statements": "insert into events (name) values ('Tea')" });
+    let (text, failed) = uses(&emil, "change_data", add).await;
+    assert!(failed && text.ends_with("For events, save_event in the group events is easier than SQL."), "{text}");
+
     // One time is later, and another one does not happen. The rest stays.
     let later = json!({ "id": event.id, "occurrence": "2026-01-13T16:00", "start": "2026-01-13T18:00" });
     let (text, failed) = save(later).await;
@@ -11967,8 +11980,11 @@ async fn what_somebody_does_for_work_stays_their_own() {
     }
     assert_eq!(anna.wiki().await.unwrap(), []);
     let seen: Vec<Seen> = model.seen.lock().iter().cloned().map(Seen).collect();
-    let of_others = seen.iter().filter(|seen| !seen.is_title() && !seen.all().contains("Emil Müller"));
-    for seen in of_others {
+    // Before something of his is saved, a question that names nobody asks whether it is a password.
+    let is_his = |seen: &Seen| {
+        seen.is_title() || ["Emil Müller", "You sort sentences"].iter().any(|words| seen.all().contains(words))
+    };
+    for seen in seen.iter().filter(|seen| !is_his(seen)) {
         assert!(!seen.all().contains(PLAN) && !seen.all().contains(CUSTOMER), "{}", seen.all());
     }
     hub.running.stop().await.unwrap();
