@@ -18,7 +18,7 @@ use crate::updates::{self, NewVersion};
 pub const UPDATES: Section = Section::new("updates", "Updates", Icon::Refresh, |_, cx| cx.new(Updates::new).into())
     .seen(Seen::App)
     .setting()
-    .also("new version, which version, upgrade, what is new, oppdatering")
+    .also("new version, which version, upgrade, what's new, what is new, release notes, changelog, oppdatering")
     .parts(&[Part::of("Install automatically", Icon::Refresh), Part::of(LICENSES, Icon::Book)]);
 
 const LICENSES: &str = "Open source licenses";

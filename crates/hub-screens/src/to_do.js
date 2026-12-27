@@ -171,9 +171,15 @@ function who_added(all) {
     return last && text([added, ...who].join(" "), { size: "small" });
 }
 
+// The list that somebody has opened, or the one with the task that they came for, such as from the search.
+function list_in({ list, task }) {
+    if (list !== undefined || !task) return list;
+    return everywhere.flatMap(place => place.sql`select list from to_dos where id = ${task}::uuid`)[0]?.list;
+}
+
 function view(state) {
     const all = everywhere.flatMap(lists), planned = in_the_calendar(all.map(l => l.event));
-    const open = all.find(l => l.id === state.list);
+    const id = list_in(state), open = all.find(l => l.id === id);
     if (open && state.past) return history(open, state);
     // With a single list there is nothing to choose.
     const is_enough = all.length === 1 && is_plain(all[0]) && !planned.length;
@@ -401,6 +407,9 @@ function content(l, all, state, is_only = false) {
     const is_later = i => i.repeat && i.due > today;
     const open = seen.filter(i => !i.done && !is_later(i)), upcoming = seen.filter(i => !i.done && is_later(i));
     const like = earlier(all.filter(other => other.place === l.place), l.id), details = [when(l), l.location].filter(Boolean).join(", ");
+    // Somebody can only do what they can see, so a new task can go to another list from here.
+    const elsewhere = l.kind === "tasks" && l.place === own && is_everything
+        && choose_list([l, ...all.filter(other => other.place === family_at && other.kind === "tasks")]);
     return [
         row(
             !is_only && button("All lists", set({ list: null }), { icon: "back" }),
@@ -425,12 +434,11 @@ function content(l, all, state, is_only = false) {
         is_everything && text(l.place === own ? whom.sees : whom.can, { size: "small" }),
         form([
             field("name", "", { placeholder: add, reads: is_plain(l) }),
-            // Somebody can only do what they can see, so it can go to another list from here.
-            l.kind === "tasks" && l.place === own && is_everything && choose_list([l, ...all.filter(other => other.place === family_at && other.kind === "tasks")]),
+            elsewhere,
             ...(l.kind === "tasks" && (l.place === own || l.place === family_at) ? DOERS : []),
             ...(l.kind === "tasks" ? DAYS : []),
             for_one && field("who", "", { kind: "choice", options: for_one, value: who }),
-        ], act_on(l, "add", { list: l.id }), { button: "Add" }),
+        ], act_on(l, "add", elsewhere ? {} : { list: l.id }), { button: "Add" }),
         packers.length > 0 && faces("who", packers, "All", id => {
             const some = every.filter(i => !id || i.who === id);
             return [some.filter(i => i.done).length, some.length];
