@@ -18,6 +18,7 @@ use hub_client::{
         ProblemCode,
         calendar::*,
         screens::{Doing, Touch},
+        search::Named,
     },
 };
 use jiff::civil::{Date, date};
@@ -384,6 +385,16 @@ async fn words_files_and_restore_points() {
         let imported = emil.import_events(copy, &file).await.unwrap();
         assert_eq!((imported.events, imported.skipped.len()), (1, 0));
         assert_eq!(list(&agenda(&emil, from, to, &[copy]).await), before);
+    }
+    // What it has attached on the web comes along, and is attached once.
+    let menu = "ATTACH;FILENAME=Menu.pdf:https://example.com/menu.pdf\r\nRRULE:";
+    let other = emil.add_calendar(&calendar("Other", Audience::Private, CalendarContent::Events)).await.unwrap().id;
+    for _ in 0..2 {
+        emil.import_events(other, &file.replace("RRULE:", menu)).await.unwrap();
+        let lunches = emil.search_events("Lunch").await.unwrap();
+        let lunch = lunches.iter().find(|event| event.details.calendar == other).unwrap();
+        let there = emil.attachments(&Named::thing(lunch.id)).await.unwrap().attachments;
+        assert_eq!(there.iter().map(|one| one.what.name()).collect::<Vec<_>>(), ["Menu.pdf"]);
     }
 
     // Going back to a time before the calendar existed only means that it starts empty.

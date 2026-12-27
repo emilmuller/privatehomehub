@@ -1,10 +1,12 @@
 //! What belongs to events without being in their databases, because it can be for other people than they are: the contacts
 //! who come, and what is attached.
 
+use std::collections::HashMap;
+
 use hub_attachments::{Attachments, AttachmentsError, thing};
 use hub_contacts::Ties;
 use hub_index::Reader;
-use hub_protocol::attachments::ChangeAttachments;
+use hub_protocol::attachments::{Attachable, ChangeAttachments};
 use uuid::Uuid;
 
 use crate::{
@@ -40,6 +42,23 @@ impl Linked {
         }
         Ok(())
     }
+
+    /// What a calendar from elsewhere has attached to events that are here, or not any more.
+    pub(crate) async fn follow(&self, attached: &Attached) -> Result<()> {
+        for (event, change) in attached {
+            self.attachments.follow(&thing(*event), change).await?;
+        }
+        Ok(())
+    }
+}
+
+/// What a file has attached to the events that are new with these changes.
+pub(crate) fn with_new(changes: &[Change], attached: &HashMap<Uuid, Vec<Attachable>>) -> Attached {
+    let new = changes.iter().filter_map(|change| match change {
+        Change::Add(row) => Some((row.id, ChangeAttachments::add(attached.get(&row.id)?.clone()))),
+        _ => None,
+    });
+    new.collect()
 }
 
 impl Stores {
