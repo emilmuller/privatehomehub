@@ -43,7 +43,7 @@ pub fn hours_wide() -> f32 {
 
 /// The same for a place elsewhere, where a full hour here can be `12:30 pm`.
 fn elsewhere_wide() -> f32 {
-    pt(if region().clock_24 { 54. } else { 68. }).into()
+    pt(if region().clock_24 { 54. } else { 72. }).into()
 }
 
 /// A day has to be this wide to show from when to when something is.
@@ -258,6 +258,7 @@ fn hours_elsewhere(page: &CalendarPage, index: usize, day: Date, cx: &mut Contex
             .absolute()
             .top(px(hour as f32 * hour_high() - 8.))
             .right(px(16.))
+            .whitespace_nowrap()
             .text_fine(&style)
             .text_color(c.text_secondary)
             .when(is_late, |this| this.text_color(c.text_tertiary))
