@@ -65,15 +65,15 @@ struct Args {
     #[command(flatten)]
     model: ModelArgs,
 
-    /// Only tasks with one of these texts in their name.
+    /// Only tasks with one of these texts in their name, or with `--decisions` only these kinds of questions, such as `step`.
     tasks: Vec<String>,
 
     /// Which tasks to run when none are named.
     #[arg(long, value_enum, default_value = "practice")]
     set: Set,
 
-    /// Asks the model only the small questions that let something happen without a question to people, such as whether
-    /// something is private. That needs no hub and costs next to nothing.
+    /// Asks the model only small questions of the hub, such as whether something is private. That needs no hub and costs
+    /// next to nothing.
     #[arg(long)]
     decisions: bool,
 
@@ -139,7 +139,7 @@ async fn start() -> anyhow::Result<()> {
     let args = Args::parse();
     let models = Arc::new(args.model.read(args.out.join("models"))?);
     if args.decisions {
-        return decisions::run(&models.judge, args.budget, args.at_once).await;
+        return decisions::run(&models.judge, &args.tasks, args.budget, args.at_once).await;
     }
     // All hubs use the same ones, so they have to be there before they start.
     hub_vision::Words::open(&models.at_home).await?;

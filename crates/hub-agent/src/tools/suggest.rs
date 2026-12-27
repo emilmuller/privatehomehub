@@ -70,8 +70,9 @@ impl Job for Suggest {
     const ABOUT: &'static str = "Shows the person one suggestion with one button, and waits for the answer. They did not ask \
         for it and see it between other things, so every word has to be worth it, in the language they speak with you. \
         Promise only what you can do yourself. That is more after a yes than now: write into calendars, lists, contacts and \
-        other data of the hub, write messages, remind them. A press has to bring them something, not more looking up. If they have to do the \
-        rest, say what is ready for them. When the press changes something that others can see too, the text says so.";
+        other data of the hub, write messages, remind them. A press has to bring them something, not more looking up. If \
+        they have to do the rest, say what is ready for them. When the press changes something that others can see too, the \
+        text says so.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {

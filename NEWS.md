@@ -4,6 +4,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
+- Posts: when something follows from a post or a note, the assistant now offers to do it more often, such as adding milk to the shopping list.
+
 ## 0.4.0
 
 - The first version. Private Home Hub brings your family's calendar, tasks, messages, photos, files and email into one app. Everything is stored on a hub that you own, and a built-in assistant helps with all of it.

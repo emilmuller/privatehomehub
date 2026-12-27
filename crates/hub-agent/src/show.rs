@@ -65,6 +65,24 @@ pub fn nothing_changed() -> String {
 }
 
 /// Goes before what the AI should do about it.
+pub const NOT_OFFERED: &str = "Nobody reads this answer, and nothing was changed or suggested.";
+
+/// How the AI hears that it left a suggestion at words, although nobody has asked for one and so nobody looks. `may_act` is
+/// whether it can also do things before somebody says yes.
+pub fn not_offered(may_act: bool) -> String {
+    let then = match may_act {
+        true => "do it now with your tools and finish with report, or offer it with suggest if it takes a yes",
+        false => {
+            "offer it now with suggest. You only get the tools for it after the yes, so not having them is no reason \
+                  against it"
+        }
+    };
+    format!(
+        "{NOT_OFFERED}\nIf they would want it, {then}. Otherwise say in one short sentence why there is nothing to do."
+    )
+}
+
+/// Goes before what the AI should do about it.
 pub const NOT_NOTED: &str = "Something can't be done here, but no feature request was added for it.";
 
 /// How the AI hears that it left out to write down what is missing. `was_told` is whether a run has notified the person.
@@ -91,9 +109,11 @@ pub fn not_noted(is_run: bool, was_told: bool) -> String {
     )
 }
 
-/// Whether the hub tells the AI something about its last answer there.
+/// What the hub tells the AI about its last answer begins with one of these.
+const REMARKS: [&str; 3] = [NOTHING_CHANGED, NOT_OFFERED, NOT_NOTED];
+
 pub fn is_remark(text: &str) -> bool {
-    [NOTHING_CHANGED, NOT_NOTED].iter().any(|remark| text.starts_with(remark))
+    REMARKS.iter().any(|remark| text.starts_with(remark))
 }
 
 /// Goes before the task of a helper. It would not know otherwise that nothing else of its work is seen.
@@ -159,11 +179,8 @@ fn notice(text: &str, effects: &Effects) -> EntryBody {
     {
         return folded(format!("{HELPER}{headline}"), report);
     }
-    if let Some(orders) = text.strip_prefix(NOTHING_CHANGED) {
-        return folded(NOTHING_CHANGED.into(), orders.trim_start());
-    }
-    if let Some(orders) = text.strip_prefix(NOT_NOTED) {
-        return folded(NOT_NOTED.into(), orders.trim_start());
+    if let Some((remark, orders)) = REMARKS.iter().find_map(|remark| Some((*remark, text.strip_prefix(remark)?))) {
+        return folded(remark.into(), orders.trim_start());
     }
     if let Some(news) = text.strip_prefix(COMPUTER) {
         let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));

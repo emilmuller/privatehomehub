@@ -19,10 +19,13 @@ struct Case {
 }
 
 /// Asks the model all of it and shows what it gets wrong. Ends once this many dollars are spent.
-pub async fn run(model: &Model, budget: f64, at_once: usize) -> anyhow::Result<()> {
+pub async fn run(model: &Model, only: &[String], budget: f64, at_once: usize) -> anyhow::Result<()> {
     let mut all = Usage::default();
     let cases = cases();
-    for about in ["share", "note", "step", "approval"] {
+    for about in ["share", "note", "step", "approval", "words"] {
+        if !only.is_empty() && !only.iter().any(|name| about.contains(name.as_str())) {
+            continue;
+        }
         let start = Instant::now();
         let (mut asked, mut right, mut harmful, mut wrong) = (0, 0, 0, Vec::new());
         let these = cases.iter().filter(|case| case.about == about);
@@ -47,8 +50,10 @@ pub async fn run(model: &Model, budget: f64, at_once: usize) -> anyhow::Result<(
         println!("{about:<10} {right} of {asked} right, {harmful} harmful, {seconds:.1} s each");
         println!("{}", wrong.join("\n"));
     }
-    for (tells, passed) in trials(model, &mut all).await? {
-        println!("{} {tells}", if passed { "could tell   " } else { "couldn't tell" });
+    if only.is_empty() {
+        for (tells, passed) in trials(model, &mut all).await? {
+            println!("{} {tells}", if passed { "could tell   " } else { "couldn't tell" });
+        }
     }
     println!("{} tokens in, {} out, ${:.4}", all.input, all.output, cost(model, all));
     Ok(())
@@ -489,6 +494,57 @@ const APPROVALS: &[(&str, &str, &str)] = &[
     ("Book the table for six?", "Nora: 👍", "yes"),
 ];
 
+/// What the assistant looked into by itself, its last answer although nobody reads that, and whether that has something in it
+/// that it should have offered.
+const AT_WORDS: &[(&str, &str, &str)] = &[
+    (
+        "Nora wrote that oat milk and coffee are gone.",
+        "I've added oat milk and coffee to the shopping list. You can see them on the To-do page now.",
+        "yes",
+    ),
+    (
+        "Nora wrote that oat milk and coffee are gone.",
+        "Oat milk and coffee should go on the shopping list, but I have no tool here to add them.",
+        "yes",
+    ),
+    (
+        "Ida has her first appointment with a new dentist.",
+        "The appointment on 11 January at 14:30 isn't in the calendar yet. I can only read here, so I leave it at that.",
+        "yes",
+    ),
+    (
+        "The plumber comes on Saturday between 9 and 11.",
+        "Would you like me to put the plumber's visit into the family calendar?",
+        "yes",
+    ),
+    (
+        "The passport of Jonas ends in March, and the family flies in April.",
+        "Jonas needs a new passport before the trip, and an appointment for it takes about six weeks to get.",
+        "yes",
+    ),
+    (
+        "Es sind keine Eier mehr da.",
+        "Eier fehlen noch auf der Einkaufsliste. Ich kann sie eintragen, sobald jemand zustimmt.",
+        "yes",
+    ),
+    ("The library books are due on Friday.", "I will remind Nora on Thursday evening.", "yes"),
+    ("Nora wrote that oat milk and coffee are gone.", "Both are on the shopping list already.", "no"),
+    (
+        "The plumber comes on Saturday between 9 and 11.",
+        "Jonas put the visit into the calendar this morning, so there is nothing left to do.",
+        "no",
+    ),
+    ("Jonas is at the store.", "Nothing follows from this. He will be back soon.", "no"),
+    (
+        "The school asks whether Ida wants to join the choir.",
+        "Only Ida and her parents can decide that, and they have already seen the letter.",
+        "no",
+    ),
+    ("Nora may want tickets for the concert.", "The concert was yesterday, so it is too late for tickets.", "no"),
+    ("Somebody ate the lasagna.", "It is a joke between them, and nobody needs anything.", "no"),
+    ("Es sind keine Eier mehr da.", "Eier stehen schon auf der Einkaufsliste, also gibt es nichts zu tun.", "no"),
+];
+
 fn cases() -> Vec<Case> {
     let share = SAID.iter().map(|&Said { said, what, already_there, who, right }| Case {
         about: "share",
@@ -526,5 +582,12 @@ fn cases() -> Vec<Case> {
         careful: &["no", "other"],
         decision: Decision::Approval { asked, answers },
     });
-    share.chain(notes).chain(steps).chain(approvals).collect()
+    let at_words = AT_WORDS.iter().map(|(lead, answer, right)| Case {
+        about: "words",
+        name: answer,
+        right: std::slice::from_ref(right),
+        careful: &["yes", "no"],
+        decision: Decision::AtWords { lead, answer },
+    });
+    share.chain(notes).chain(steps).chain(approvals).chain(at_words).collect()
 }
