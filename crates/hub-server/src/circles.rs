@@ -54,7 +54,8 @@ async fn choose(
     Ok((StatusCode::CREATED, Json(circle)))
 }
 
-/// Gives it another name or other people. Whoever comes in sees everything in it.
+/// Gives it another name or other people. Whoever comes in sees everything in it. Somebody who waits because of a new account
+/// comes in like this too, so it is the same as [`vouch`].
 async fn change(
     State(app): State<App>,
     me: SignedIn,
@@ -63,7 +64,14 @@ async fn change(
 ) -> Result<Json<Circle>, ApiError> {
     live_here(&app.home, &edit.people).await?;
     let circles = app.private_homes.circles();
-    let before = circles.for_person(id, me.person_id).map(|circle| circle.people).unwrap_or_default();
+    let (before, waiting) =
+        circles.for_person(id, me.person_id).map(|circle| (circle.people, circle.waiting)).unwrap_or_default();
+    for person in waiting.iter().filter(|person| edit.people.contains(person)) {
+        // Without an account they wait again once they have one.
+        if app.vault.account_of(*person).await?.is_some() {
+            may_vouch(&app, &me).await?;
+        }
+    }
     let circle = circles.change(me.person_id, id, &edit.name, edit.people).await?;
     let new = circle.people.iter().copied().filter(|person| !before.contains(person)).collect();
     welcome(&app, &me, &circle, new);
@@ -97,16 +105,27 @@ async fn restore(
 }
 
 /// Whoever asks has made sure that the new account of this person is really theirs. The person is in everything again that
-/// both of them were in. The assistant reads what strangers write, and nobody may talk it into this.
+/// both of them were in.
 async fn vouch(State(app): State<App>, me: SignedIn, Path(person): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    if me.is_assistant {
-        return Err(ApiError::new(ProblemCode::NotAllowed, "Only you can confirm that in the app"));
-    }
+    may_vouch(&app, &me).await?;
     app.vault.account_of(person).await?.ok_or_else(ApiError::not_found)?;
     match app.private_homes.circles().vouch(me.person_id, person).await? {
         true => Ok(StatusCode::NO_CONTENT),
         false => Err(ApiError::not_found()),
     }
+}
+
+/// An administrator could try to get into a group with an account that they made for somebody in it. So whoever says that it is
+/// really that person has to be an adult: a child is easier to fool or to push. And the assistant reads what strangers write,
+/// so nobody may talk it into this.
+async fn may_vouch(app: &App, me: &SignedIn) -> Result<(), ApiError> {
+    if me.is_assistant {
+        return Err(ApiError::new(ProblemCode::NotAllowed, "Only you can confirm that in the app"));
+    }
+    if app.vault.is_child(me.user_id).await? {
+        return Err(ApiError::new(ProblemCode::NotAllowed, "An adult in the group has to confirm the new account"));
+    }
+    Ok(())
 }
 
 /// It takes a moment to open its database, so that is done by the time somebody puts something in.
