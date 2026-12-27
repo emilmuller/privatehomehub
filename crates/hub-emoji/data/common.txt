@@ -60,9 +60,10 @@
 🔧 repair|maintenance|car service|mechanic|plumber|handyman
 🏠 home|house|household|housewarming|rent
 📦 delivery|package|parcel|moving
-🧹 cleaning|clean|chores|cleaner|housework
-🧺 laundry|picnic
-🌱 garden|gardening|plants|water the plants
+🧹 cleaning|clean|chores|cleaner|housework|vacuum|vacuuming|mop|sweep|tidy up|dusting
+🧽 dishes|dishwasher|washing up|do the dishes
+🧺 laundry|ironing|picnic
+🌱 garden|gardening|plants|water the plants|mow the lawn|lawn
 🛒 shopping|groceries|grocery shopping|supermarket
 🎁 gifts|presents|gift
 💸 pay|payday|salary|budget|money|finance|finances
@@ -93,7 +94,7 @@
 🕎 hanukkah
 🌙 ramadan|eid|moon|moon phases|night shift|good night
 🗳️ election|vote|voting
-🛏️ sleepover|sleep|bedtime|overnatting
+🛏️ sleepover|sleep|bedtime|overnatting|make the bed|change the sheets|sheets
 📺 tv
 📷 photos|photo shoot|photography
 🚒 fire drill

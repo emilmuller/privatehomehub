@@ -292,7 +292,7 @@ fn provided(calendar: Uuid, found: Provided, window: &Window) -> Option<Occurren
         status: EventStatus::Confirmed,
         people: found.people.into_iter().map(|person| Participant { person, reply: Reply::Yes }).collect(),
         guests: vec![],
-        reminders: vec![],
+        reminders: found.reminders,
         meeting: None,
     })
 }

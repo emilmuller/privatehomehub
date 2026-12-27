@@ -190,6 +190,10 @@
         next_day: (repeat, first, after = null) => dates(repeat, first, { ask: 'next', after }),
         repeat_days: (repeat, first, from, to) => dates(repeat, first, { ask: 'days', from, to }),
         repeat_text: (repeat, first = today) => dates(repeat, first, { ask: 'text' }),
+        /// What most families buy, with the words before it, such as `buy `.
+        words_to_buy: () => call_hub('things', { text: null, words: [] }),
+        /// Every single thing in a text such as "Buy milk, eggs and bread".
+        things_in: (text, words) => call_hub('things', { text: String(text), words }),
     });
 
     let remembered = {};

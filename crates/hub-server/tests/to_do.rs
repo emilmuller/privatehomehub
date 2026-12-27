@@ -7,13 +7,13 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience, ProblemCode,
-        calendar::{self, AgendaRequest, EventDetails, EventStatus, When},
+        calendar::{self, AgendaRequest, EventDetails, EventStatus, TaskRepeat, When},
         notices::{Does, Notice, PressNotice, TakeBack, Thing, ThingKind, Weight},
         screens::{Act, Doing, Form, Item, Look, Part, Screen, Touch, Widget},
         to_dos::{Listed, NewTask, Source},
     },
 };
-use jiff::{ToSpan, ZonedDateTime};
+use jiff::{ToSpan, ZonedDateTime, civil::Time};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -576,6 +576,83 @@ async fn people_take_turns() {
         items(&past).iter().map(|item| item.person.clone().unwrap()).collect::<Vec<_>>(),
         [&*hers.name, &*his.name, &*his.name]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_has_a_time_and_a_reminder() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let page = to_do(&emil).await;
+    let (screen, own) = (page.id, page.mine().unwrap());
+    let nothing = Map::new();
+    let today = ZonedDateTime::now().date();
+    let tomorrow = today.saturating_add(1.day());
+    let (his, hers) = (emil.me().await.unwrap().person, anna.me().await.unwrap().person);
+    let lists = emil.task_lists().await.unwrap();
+    let on = |name: &str| lists.iter().find(|list| list.name == name).unwrap();
+    let pages: Vec<_> = lists.iter().map(|list| list.page).collect();
+    assert_eq!(pages, [Some(own), Some(screen), Some(screen)]);
+
+    // Only whoever has to do it sees it, and hears of it at that time.
+    let nine = Time::constant(9, 0, 0, 0);
+    let dentist =
+        NewTask { name: "Call the dentist".into(), due: Some(tomorrow), time: Some(nine), ..NewTask::default() };
+    let id = emil.add_task(&dentist).await.unwrap();
+    let task = async || {
+        let seen = look(&emil, own).await;
+        below(&seen, "Next 7 days").into_iter().find(|item| item.title.starts_with("Call")).unwrap().clone()
+    };
+    assert_eq!((task().await.tags[0].text.as_str(), task().await.tags[0].time), ("Tomorrow", Some(nine)));
+    let to_dos = async |session: &Session, audience| {
+        let calendars = session.calendars().await.unwrap();
+        let plans = calendars.iter().find(|one| one.details.name == "To-do" && one.audience == audience).unwrap();
+        let time_zone = hub_client::time_zone();
+        let to = today.saturating_add(21.days());
+        let request = AgendaRequest { from: today, to, time_zone, calendars: vec![plans.id] };
+        session.agenda(&request).await.unwrap().occurrences
+    };
+    let agenda = to_dos(&emil, Audience::Private).await;
+    let [once] = &agenda[..] else { panic!("{agenda:?}") };
+    let starts = once.starts_at.to_zoned(jiff::tz::TimeZone::get(&hub_client::time_zone()).unwrap());
+    assert_eq!((starts.date(), starts.time(), &once.reminders[..]), (tomorrow, nine, &[0][..]));
+
+    // Without the time, nobody is reminded.
+    let change = json!({ "id": id, "name": "Call the clinic", "due": tomorrow, "time": null });
+    act(&emil, own, &nothing, "change", change).await;
+    assert_eq!((task().await.title.as_str(), task().await.tags[0].time), ("Call the clinic", None));
+    let agenda = to_dos(&emil, Audience::Private).await;
+    assert!(agenda[0].reminders.is_empty(), "{agenda:?}");
+
+    // Several people take turns, also with something that was not added on the page.
+    let bins = NewTask {
+        name: "Take out the bins".into(),
+        due: Some(tomorrow),
+        repeat: Some(TaskRepeat { repeat: calendar::Repeat::Rule { rule: "FREQ=WEEKLY".into() }, after_done: false }),
+        people: vec![hers.id, his.id],
+        list: Some(on("Chores").id),
+        ..NewTask::default()
+    };
+    emil.add_task(&bins).await.unwrap();
+    let seen = look(&anna, screen).await;
+    let bins = below(&seen, "Next 7 days").into_iter().find(|item| item.title == "Take out the bins").unwrap();
+    assert_eq!(bins.person.as_ref(), Some(&hers.name));
+    assert!(bins.text.as_ref().unwrap().ends_with(&format!("Next time: {}", his.name)), "{bins:?}");
+
+    // What is on the list is not added again, and what was bought is.
+    let shopping = on("Shopping").id;
+    let milk = NewTask { name: "Oat milk".into(), list: Some(shopping), ..NewTask::default() };
+    let first = emil.add_task(&milk).await.unwrap();
+    let again = NewTask { name: "oat milk".into(), ..milk };
+    assert_eq!(refusal(anna.add_task(&again).await.unwrap_err()), ProblemCode::Invalid);
+    anna.tick_task(first, true).await.unwrap();
+    let second = anna.add_task(&again).await.unwrap();
+    let all = "select id, done_at is not null from to_dos where lower(name) = 'oat milk'";
+    let all: Vec<(Uuid, bool)> = sqlx::query_as(all).fetch_all(&mut hub.home().await).await.unwrap();
+    assert_eq!(all, [(second, false)]);
+    let lists = emil.task_lists().await.unwrap();
+    let words = &lists.iter().find(|list| list.id == shopping).unwrap().words;
+    assert!(["buy ", "milk", "oat milk"].iter().all(|word| words.iter().any(|known| known == word)));
+    hub.running.stop().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

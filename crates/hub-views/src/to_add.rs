@@ -1,0 +1,267 @@
+//! What somebody typed in the field for everything, read as something to do: on which list it goes, who does it and when.
+
+use hub_dates::{
+    task::{self, ListWords, ReadTask, like_a_sentence},
+    who::Doer,
+};
+use hub_protocol::{
+    Audience, Person,
+    calendar::{Calendar, CalendarContent, ReadText, When},
+    screens::{Turns, fills},
+    to_dos::{ListKind, NewTask, TaskList},
+};
+use hub_words::{Region, listed};
+use jiff::ZonedDateTime;
+use uuid::Uuid;
+
+use crate::{
+    calendar::{self, guests::in_short, repeats::Repeats},
+    search::is_question,
+};
+
+/// A sentence, as something for a list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToDo {
+    /// With everyone at home whom it names.
+    whole: ReadTask,
+    /// Without anybody else. Their names stay in what it is called.
+    own: ReadTask,
+    /// The list it belongs on.
+    list: Option<Uuid>,
+}
+
+/// Something about it that is worth a glance before it is saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fact {
+    When(String),
+    Reminder(String),
+    Repeats(String),
+    Who(String),
+}
+
+impl Fact {
+    pub fn words(&self) -> &str {
+        match self {
+            Self::When(words) | Self::Reminder(words) | Self::Repeats(words) | Self::Who(words) => words,
+        }
+    }
+}
+
+impl ToDo {
+    /// `me` is whoever types it.
+    pub fn read(typed: &ReadText, people: &[Person], me: Uuid, lists: &[TaskList]) -> Self {
+        let doers: Vec<Doer> =
+            people.iter().map(|person| Doer { name: &person.name, is_me: person.id == me }).collect();
+        // What to buy is for everyone, unless there is only a list of their own for it.
+        let mut order: Vec<&TaskList> = lists.iter().collect();
+        order.sort_by_key(|list| match (list.kind, list.audience) {
+            (ListKind::Shopping, Audience::Home) => 0,
+            (ListKind::Tasks, _) => 1,
+            (ListKind::Shopping, _) => 2,
+        });
+        let words: Vec<_> = order.iter().map(|list| ListWords { name: &list.name, words: &list.words }).collect();
+        let whole = task::read(typed, &doers, &words);
+        let is_for_others = whole.is_for_all || whole.who.iter().any(|at| !doers[*at].is_me);
+        let own = if is_for_others { task::read(typed, &[], &words) } else { whole.clone() };
+        let wanted = if is_for_others { Audience::Home } else { Audience::Private };
+        let tasks = || lists.iter().filter(|list| list.kind == ListKind::Tasks);
+        // Nobody else sees it before somebody wants that.
+        let usual = || tasks().find(|list| list.audience == wanted).or_else(|| tasks().next());
+        let list = whole.list.map(|at| order[at]).or_else(usual).map(|list| list.id);
+        Self { whole, own, list }
+    }
+
+    /// Whether it is something to do, and not something that happens and belongs in a calendar.
+    pub fn is_to_do(&self) -> bool {
+        self.whole.is_to_do
+    }
+
+    /// Whether they more likely want to add this than to find it.
+    pub fn is_likely(&self, words: &str) -> bool {
+        self.whole.is_clear && !is_question(words)
+    }
+
+    /// The one it belongs on, because of what it is and who does it.
+    pub fn list(&self) -> Option<Uuid> {
+        self.list
+    }
+
+    /// What it is on this list. Only what everyone at home sees can be for somebody else.
+    fn on(&self, list: &TaskList) -> &ReadTask {
+        if list.audience == Audience::Home { &self.whole } else { &self.own }
+    }
+
+    /// What it is called there.
+    pub fn title(&self, list: &TaskList) -> String {
+        match list.kind {
+            ListKind::Tasks => self.on(list).title.clone(),
+            ListKind::Shopping => like_a_sentence(&listed(task::things(&self.on(list).title, &list.words))),
+        }
+    }
+
+    /// Several things to buy are several lines on the list.
+    fn names(&self, list: &TaskList) -> Vec<String> {
+        let title = &self.on(list).title;
+        match list.kind {
+            ListKind::Tasks => vec![title.clone()],
+            ListKind::Shopping => task::things(title, &list.words).iter().map(|thing| like_a_sentence(thing)).collect(),
+        }
+    }
+
+    /// What it is called in a calendar, if the words said more than that, such as `remind me to`.
+    pub fn title_of_event(&self) -> Option<&str> {
+        let is_said = self.whole.is_to_do && self.whole.who.is_empty() && self.whole.list.is_none();
+        is_said.then_some(&*self.whole.title)
+    }
+
+    /// The names are those of `people` it was read with.
+    pub fn facts(
+        &self,
+        list: &TaskList,
+        people: &[Person],
+        me: Uuid,
+        now: &ZonedDateTime,
+        region: &Region,
+    ) -> Vec<Fact> {
+        let task = self.on(list);
+        let when = task.day.map(|day| {
+            let day = calendar::when(&When::Days { first: day, last: day }, now, region);
+            Fact::When(task.time.map_or(day.clone(), |time| format!("{day} at {}", region.time(time))))
+        });
+        let reminder = task.time.map(|time| Fact::Reminder(format!("Reminder at {}", region.time(time))));
+        let repeats = task.repeat.clone().and_then(|repeat| {
+            let repeats = Repeats::of_task(Some(repeat), task.day, now.time_zone().clone());
+            repeats.preview().map(|preview| Fact::Repeats(preview.words.clone()))
+        });
+        let doers = task.who.iter().filter_map(|at| people.get(*at));
+        let names: Vec<&str> = doers.map(|one| if one.id == me { "You" } else { first(&one.name) }).collect();
+        let who = (!names.is_empty()).then(|| {
+            let together = match task.turns {
+                _ if names.len() < 2 || task.repeat.is_none() => "",
+                Some(Turns::Together) => " together",
+                _ => " take turns",
+            };
+            Fact::Who(format!("{}{together}", in_short(names.iter().copied())))
+        });
+        [when, reminder, repeats, who].into_iter().flatten().collect()
+    }
+
+    /// What to send to the hub.
+    pub fn tasks(&self, list: &TaskList, people: &[Person]) -> Vec<NewTask> {
+        let task = self.on(list);
+        let doers: Vec<Uuid> = task.who.iter().filter_map(|at| Some(people.get(*at)?.id)).collect();
+        let (who, people) = match doers.as_slice() {
+            [one] => (Some(*one), vec![]),
+            _ => (None, doers),
+        };
+        let new = |name| NewTask {
+            name,
+            due: task.day,
+            time: task.time,
+            repeat: task.repeat.clone(),
+            who,
+            people: people.clone(),
+            turns: task.turns,
+            list: Some(list.id),
+            ..NewTask::default()
+        };
+        self.names(list).into_iter().map(new).collect()
+    }
+}
+
+fn first(name: &str) -> &str {
+    name.split_whitespace().next().unwrap_or(name)
+}
+
+/// Whether this calendar only shows what is on one of the lists, so that both are the same place.
+pub fn is_of_a_list(calendar: &Calendar, lists: &[TaskList]) -> bool {
+    let CalendarContent::Provided { by, .. } = &calendar.details.content else { return false };
+    lists.iter().filter_map(|list| list.page).any(|page| *by == fills(page))
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_dates::task::words_to_buy;
+    use jiff::civil::date;
+
+    use super::*;
+
+    const ME: Uuid = Uuid::from_u128(1);
+    const EMMA: Uuid = Uuid::from_u128(2);
+
+    fn family() -> Vec<Person> {
+        let person = |id, name: &str| Person { id, name: name.into() };
+        vec![person(ME, "Bob Berg"), person(EMMA, "Emma Berg")]
+    }
+
+    fn lists() -> Vec<TaskList> {
+        let list = |name: &str, kind, audience| TaskList {
+            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("{name} {audience:?}").as_bytes()),
+            name: name.into(),
+            kind,
+            audience,
+            page: None,
+            words: if kind == ListKind::Shopping { words_to_buy() } else { vec![] },
+        };
+        vec![
+            list("Tasks", ListKind::Tasks, Audience::Private),
+            list("Presents", ListKind::Shopping, Audience::Private),
+            list("Chores", ListKind::Tasks, Audience::Home),
+            list("Shopping", ListKind::Shopping, Audience::Home),
+        ]
+    }
+
+    /// Which list it goes on, what is on it then, and what is worth knowing about it.
+    fn added(text: &str, on: Option<&str>) -> (String, Vec<String>, Vec<String>) {
+        let sunday = date(2026, 12, 27).at(10, 0, 0, 0).in_tz("Europe/Oslo").unwrap();
+        let typed =
+            ReadText { text: text.into(), now: sunday.datetime(), time_zone: "Europe/Oslo".into(), clock_24: true };
+        let (people, lists) = (family(), lists());
+        let to_do = ToDo::read(&typed, &people, ME, &lists);
+        let is_it = |list: &&TaskList| on.map_or(Some(list.id) == to_do.list(), |name| list.name == name);
+        let list = lists.iter().find(is_it).unwrap();
+        let region = Region::from_locale("nb-NO");
+        let facts = to_do.facts(list, &people, ME, &sunday, &region);
+        let names = to_do.tasks(list, &people).into_iter().map(|task| task.name).collect();
+        (list.name.clone(), names, facts.iter().map(|fact| fact.words().to_owned()).collect())
+    }
+
+    #[test]
+    fn what_to_do_goes_where_those_who_do_it_see_it() {
+        for (text, list, names, facts) in [
+            ("buy milk", "Shopping", &["Milk"][..], &[][..]),
+            ("milk, eggs and bread", "Shopping", &["Milk", "Eggs", "Bread"], &[]),
+            ("emma empties the dishwasher today", "Chores", &["Empty the dishwasher"], &["Today", "Emma"]),
+            (
+                "remind me tomorrow at 9 to call the dentist",
+                "Tasks",
+                &["Call the dentist"],
+                &["Tomorrow at 09:00", "Reminder at 09:00"],
+            ),
+            (
+                "me and Emma clean the bathroom every Sunday",
+                "Chores",
+                &["Clean the bathroom"],
+                &["Today", "Every Sunday", "You and Emma together"],
+            ),
+            ("we have to clean the garage", "Chores", &["Clean the garage"], &[]),
+            ("photos from Spain", "Tasks", &["photos from Spain"], &[]),
+        ] {
+            let (is_list, are_names, are_facts) = added(text, None);
+            assert_eq!((&*is_list, are_names, are_facts), (list, words(names), words(facts)), "{text}");
+        }
+    }
+
+    /// Nobody else sees a list of one's own, so nothing on it can be for them.
+    #[test]
+    fn on_a_list_of_ones_own_the_others_are_only_words() {
+        let (_, names, facts) = added("emma empties the dishwasher tomorrow", Some("Tasks"));
+        assert_eq!((names, facts), (words(&["Emma empties the dishwasher"]), words(&["Tomorrow"])));
+        let (_, names, facts) = added("I'll clean the bathroom tomorrow", Some("Tasks"));
+        assert_eq!((names, facts), (words(&["Clean the bathroom"]), words(&["Tomorrow", "You"])));
+    }
+
+    fn words(all: &[&str]) -> Vec<String> {
+        all.iter().map(|word| (*word).to_owned()).collect()
+    }
+}

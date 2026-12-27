@@ -1,0 +1,7 @@
+buy |get |pick up |kjøp |kjøpe |handle |hent |hente |milk|bread|eggs|butter|cheese|yoghurt|yogurt|cream|sour cream|juice|orange juice|coffee|tea|sugar|flour|salt|pepper
+rice|pasta|spaghetti|noodles|oats|cereal|muesli|jam|honey|oil|olive oil|vinegar|ketchup|mustard|mayonnaise|chicken|minced meat|beef|pork|bacon|ham|sausages|fish|salmon|tuna|shrimps
+apples|bananas|oranges|lemons|limes|grapes|strawberries|blueberries|raspberries|pears|avocado|avocados|tomatoes|cucumber|lettuce|salad|onions|onion|garlic|potatoes|carrots|broccoli|peppers|mushrooms|spinach|corn|beans|peas|lentils
+chocolate|ice cream|crisps|chips|cookies|biscuits|nuts|soda|water|beer|wine|pizza|tacos|toilet paper|paper towels|kitchen roll|tissues|napkins|soap|shampoo|toothpaste|toothbrushes|detergent|dishwasher tablets|washing powder|bin bags|nappies|diapers|wipes|batteries|light bulbs|cat food|dog food|candles
+melk|brød|egg|smør|ost|brunost|yoghurt|fløte|rømme|juice|appelsinjuice|kaffe|te|sukker|mel|salt|pepper|ris|nudler|havregryn|syltetøy|honning|olje|olivenolje|eddik|sennep|majones|kylling|kjøttdeig|skinke|pølser|fisk|laks|tunfisk|reker
+epler|bananer|appelsiner|sitroner|druer|jordbær|blåbær|bringebær|pærer|tomater|agurk|salat|løk|hvitløk|poteter|gulrøtter|brokkoli|paprika|sopp|spinat|mais|bønner|erter|linser|sjokolade|is|potetgull|kjeks|nøtter|brus|vann|øl|vin
+dopapir|toalettpapir|tørkerull|servietter|såpe|sjampo|tannkrem|tannbørster|vaskemiddel|oppvasktabletter|søppelposer|bleier|våtservietter|batterier|lyspærer|kattemat|hundemat|stearinlys

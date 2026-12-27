@@ -49,7 +49,14 @@ pub fn starts_in(occurrence: &Occurrence, person: Uuid, now: Timestamp) -> Optio
 
 fn is_on_for(occurrence: &Occurrence, person: Uuid) -> bool {
     let declined = occurrence.people.iter().any(|who| who.person == person && who.reply == Reply::No);
-    !declined && occurrence.status != EventStatus::Cancelled
+    // A task is only for those who do it, as long as it isn't done. If nobody has taken it, it is for everyone.
+    let is_mine = match occurrence.look {
+        Look::Task { done } => {
+            !done && (occurrence.people.is_empty() || occurrence.people.iter().any(|who| who.person == person))
+        }
+        _ => true,
+    };
+    !declined && is_mine && occurrence.status != EventStatus::Cancelled
 }
 
 /// The reminders after one moment and until another, for a person. The latest one of each occurrence is enough.

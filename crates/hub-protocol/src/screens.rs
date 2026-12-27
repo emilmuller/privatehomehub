@@ -615,6 +615,14 @@ pub struct Item {
     pub drag: Option<Map<String, Value>>,
 }
 
+/// The part of the hub that fills calendars with what is on screens.
+pub const FILLS: &str = "screen";
+
+/// What a calendar is [filled by](crate::calendar::CalendarContent::Provided) if this screen does it.
+pub fn fills(screen: Uuid) -> String {
+    format!("{FILLS}:{screen}")
+}
+
 /// One thing of a screen that belongs to a day, for the calendar.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Dated {
@@ -625,6 +633,9 @@ pub struct Dated {
     /// How long it takes.
     #[serde(default)]
     pub minutes: Option<u32>,
+    /// Reminds those it is for so many minutes before that time. 0 is at the time itself.
+    #[serde(default)]
+    pub remind: Option<u16>,
     /// What moving it to another day does, with the new `day` and `time` in `values`.
     #[serde(default, rename = "move")]
     pub to_move: Option<Act>,
@@ -677,6 +688,9 @@ pub struct NoticeButton {
 pub struct Tag {
     #[serde(deserialize_with = "words")]
     pub text: String,
+    /// It follows on the text, the way the clocks of whoever looks show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<Time>,
     #[serde(default)]
     pub color: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

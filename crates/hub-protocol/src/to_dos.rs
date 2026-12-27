@@ -1,11 +1,11 @@
 //! What somebody has to do. It is on a list of the page To-do, and whatever else shows it looks there. So a tick counts
 //! everywhere at once.
 
-use jiff::civil::Date;
+use jiff::civil::{Date, Time};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Audience, notices::Thing};
+use crate::{Audience, calendar::TaskRepeat, notices::Thing, screens::Turns};
 
 /// How a task is now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +43,13 @@ pub struct TaskList {
     pub name: String,
     pub kind: ListKind,
     pub audience: Audience,
+    /// The page that shows it. The same page can also fill a calendar, see [`fills`](crate::screens::fills).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<Uuid>,
+    /// What is on it anyway, such as `milk`, and with a space at the end the words before that, such as `buy `. Whoever
+    /// types one of these means this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,12 +74,22 @@ pub struct NewTask {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due: Option<Date>,
+    /// When on that day, for something that somebody wants to be reminded of then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<Time>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<TaskRepeat>,
     /// What else matters for it, such as where to pay.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
     /// Who has to do it. Only a list that everyone at home sees has a use for that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub who: Option<Uuid>,
+    /// The same for more than one person, in the order in which they take turns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns: Option<Turns>,
     /// One of the [`TaskList`]s. `None` for the first one that only whoever adds it sees.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub list: Option<Uuid>,

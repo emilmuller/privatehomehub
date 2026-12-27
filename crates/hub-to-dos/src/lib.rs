@@ -24,13 +24,14 @@ use std::{
     sync::Arc,
 };
 
+use hub_dates::task::words_to_buy;
 use hub_home::{Asking, Home, HomeError, PrivateHomes};
 use hub_live::Live;
 pub use hub_protocol::to_dos::Task;
 use hub_protocol::{
     Audience,
     notices::{Thing, ThingKind},
-    to_dos::{Listed, NewTask, TaskList},
+    to_dos::{ListKind, Listed, NewTask, TaskList},
 };
 use jiff::civil::Date;
 use parking_lot::{Mutex, MutexGuard};
@@ -301,7 +302,11 @@ impl ToDos {
         let mut all = vec![];
         for (audience, store) in self.all(asking).await? {
             let lists = unless_missing(store.lists().await)?.unwrap_or_default().into_iter();
-            let list = |store::List { id, name, kind }| TaskList { id, name, kind, audience };
+            let list = |store::List { id, name, kind, page, bought }| {
+                let mut words = if kind == ListKind::Shopping { words_to_buy() } else { vec![] };
+                words.extend(bought);
+                TaskList { id, name, kind, audience, page, words }
+            };
             all.extend(lists.map(list));
         }
         all.sort_by_key(|list| match list.audience {
@@ -354,8 +359,10 @@ impl ToDos {
             self.own(asking).await?.note(id, origin).await?;
         }
         // A private list is for one person anyway, and a group does not know everyone at home.
-        let who = new.who.filter(|_| audience == Audience::Home);
-        store.add(id, &NewTask { name: name.to_owned(), who, ..new.clone() }, with_it).await.map(|()| id)
+        let is_home = audience == Audience::Home;
+        let who = new.who.filter(|_| is_home);
+        let people = if is_home { new.people.clone() } else { vec![] };
+        store.add(id, &NewTask { name: name.to_owned(), who, people, ..new.clone() }, with_it).await
     }
 
     /// What is on any list because of this, for whoever may see that list.

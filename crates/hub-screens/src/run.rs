@@ -720,6 +720,18 @@ impl<'c> Links<'c> {
     }
 }
 
+/// Takes apart what somebody wants to buy or to pack. Without a text, it tells which words it knows.
+fn things(input: &str) -> std::result::Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Ask {
+        text: Option<String>,
+        words: Vec<String>,
+    }
+    let Ask { text, words } = serde_json::from_str(input).map_err(|error| error.to_string())?;
+    let found = text.map_or_else(hub_dates::task::words_to_buy, |text| hub_dates::task::things(&text, &words));
+    Ok(json!(found).to_string())
+}
+
 /// How a program on its thread asks for something, and waits for the answer.
 #[derive(Clone)]
 pub(crate) struct Ask {
@@ -730,8 +742,10 @@ pub(crate) struct Ask {
 impl Ask {
     pub fn for_program(&self, place: String, input: String) -> std::result::Result<String, String> {
         // Nobody has to be asked for these.
-        if place == "dates" {
-            return dates::answer(&input);
+        match &*place {
+            "dates" => return dates::answer(&input),
+            "things" => return things(&input),
+            _ => {}
         }
         let (reply, answer) = oneshot::channel();
         let sent = self.queries.send(Query { place, input, reply });
