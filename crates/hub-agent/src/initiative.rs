@@ -23,7 +23,7 @@ use hub_protocol::{
     notices::Thing,
 };
 use hub_words::shortened;
-use jiff::{SignedDuration, Timestamp, ToSpan, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde_json::Value;
 use sqlx::types::Json;
@@ -67,6 +67,9 @@ const LOOKS_INTO: SignedDuration = SignedDuration::from_hours(24);
 /// So many of the latest things that happened, with so many characters of each.
 const MOST_NEWS: i64 = 80;
 const LONGEST_NEWS: usize = 300;
+
+/// So many days of a month can cost what the next ones would have cost.
+const DAYS_AHEAD: i8 = 4;
 
 /// What the parts below are a part of when the owner has set no limit, in dollars a month.
 const USUAL_LIMIT: u32 = 30;
@@ -128,7 +131,8 @@ follows from it that the assistant should {does} right away, although nobody has
 It has to be something that
 - they would be glad to find done a moment later. What is missing or used up belongs on the list where they keep such \
 things, and what has to be done, by nobody in particular, on their list of chores or tasks. A day or a time that they name \
-belongs in the calendar, with a reminder if they want to be reminded. The number or the address of someone they need \
+belongs in the calendar, with a reminder if they want to be reminded. What has changed, such as the time of an appointment, \
+is corrected where it stands. The number or the address of someone they need \
 belongs in their contacts, a birthday or a size with the person whose it is. A question for everyone that the hub or the web \
 can answer has an answer. These are examples. Think of what it means for the people in this home, and of everything that the \
 hub keeps for them,
@@ -161,8 +165,9 @@ nothing that is private.";
 /// Small things only count when it can simply do them.
 const SMALL_THINGS: &str = "\
 The assistant may do what can be undone without asking, and tells them afterwards. So something small counts too, if \
-they would obviously want it: what is missing, forgotten or clearly wrong in what they keep track of, or a list that \
-someone needs tomorrow. Leave alone what they do as they like it, and what they may have left out on purpose.
+they would obviously want it: what is missing, forgotten or clearly wrong in what they keep track of, a list that \
+someone needs tomorrow, or what cannot be done on its day because of something else and could as well be done on another \
+one. Leave alone what they do as they like it, and what they may have left out on purpose.
 ";
 
 const ONLY_THEIRS: &str = "\
@@ -187,9 +192,10 @@ is closed or a deadline that is nearer than it seems changes what is best.
 const ONLY_LOOKS: &str = "You can read everything, but change nothing and write to nobody.";
 
 const MAY_ACT: &str = "\
-You may also act here, with the tools that you have. {limit} Do what {person} would obviously want and be glad to find \
-done: add what is missing, get something ready, complete a list. It is a suggestion instead when it costs money, reaches \
-someone outside the home, or when you are not sure.
+You may also act here, with the tools that you have. {limit} What {person} would obviously want, do right away and never \
+suggest: add what is missing, correct what has changed, get something ready, move what cannot be done on its day. \
+They can undo it, and being asked about it is only a bother. It is a suggestion instead when it costs money, reaches \
+someone outside the home, lets more people see something, or when you cannot tell what they want.
 What people decide for themselves stays theirs: what they cook, whom they meet, when they do something, and which of two \
 appointments gives way. When something there does not work out, they have to know it in time, with the way out that you \
 would take. So suggest that now. If you do not know everything about it yet, say in the suggestion what they should check.
@@ -197,11 +203,13 @@ They see what you finish with, so do not write to them about it as well: whateve
 goes in there. Ask someone at home only for what nobody else knows and what you cannot do without.";
 
 const MAY_ADD: &str = "\
-You can add things and fill in what is empty. The hub refuses to change or delete what people entered, unless it says \
+In what they keep track of, you can add things, fill in what is empty, and change what is wrong or out of date. The hub \
+refuses to delete what people entered, and to move, rename or replace their files, pages and rules, unless it says \
 otherwise here.";
 
 const MAY_REPLACE: &str = "\
-You can also change what is there when it is clearly wrong or out of date, but not what someone may have meant that way.";
+You can also delete, move and replace what is there when it is clearly wrong or out of date, but not what someone may \
+have meant that way.";
 
 const ENDS_WITH_A_SUGGESTION: &str = "\
 If it is worth {person}'s time, finish with suggest: one thing they can have with one press, ready to be done. If it is \
@@ -288,6 +296,12 @@ pub async fn run(account: Arc<Account>) {
     }
 }
 
+/// How much of what it may cost in a month it can have cost by this day, so that something is left for the last days.
+fn by_now(today: Date, in_a_month: f64) -> f64 {
+    let days = today.days_in_month();
+    in_a_month * f64::from((today.day() + DAYS_AHEAD).min(days)) / f64::from(days)
+}
+
 /// Whether people want to hear from it now.
 pub fn is_day(now: Timestamp, zone: &TimeZone) -> bool {
     DAY.contains(&zone.to_datetime(now).hour())
@@ -356,13 +370,15 @@ impl Moment {
             };
             all.into_iter().map(one).collect::<Vec<_>>()
         };
+        let (now, zone) = (Timestamp::now(), clock::zone(&account.time_zone().await?));
+        let today = zone.to_datetime(now).date();
         Ok(Self {
             autonomy,
-            now: Timestamp::now(),
-            zone: clock::zone(&account.time_zone().await?),
+            now,
+            zone,
             looked_at: looked_at.map(|at| at.to_jiff()),
             has_news,
-            is_spent: spent > share * f64::from(limit),
+            is_spent: spent > by_now(today, share * f64::from(limit)),
             earlier: earlier_ones(earlier),
             heard: earlier_ones(heard),
         })
@@ -685,6 +701,13 @@ mod tests {
         later.is_spent = false;
         later.autonomy = Autonomy::OnlyWhenAsked;
         assert!(!later.is_right());
+    }
+
+    #[test]
+    fn something_is_left_for_the_last_days_of_a_month() {
+        let by_now = |day| by_now(Date::constant(2026, 12, day), 3.1);
+        assert!((by_now(1) - 0.5).abs() < 1e-9 && (by_now(16) - 2.).abs() < 1e-9, "{} {}", by_now(1), by_now(16));
+        assert!((by_now(27) - 3.1).abs() < 1e-9 && (by_now(31) - 3.1).abs() < 1e-9);
     }
 
     #[test]

@@ -13,8 +13,6 @@ publish = false
 [workspace.dependencies]
 hub-protocol = { path = "crates/hub-protocol" }
 hub-accounts = { path = "crates/hub-accounts" }
-hub-add-ons = { path = "crates/hub-add-ons" }
-hub-add-ons-ui = { path = "crates/hub-add-ons-ui" }
 hub-accounts-ui = { path = "crates/hub-accounts-ui" }
 hub-activity-ui = { path = "crates/hub-activity-ui" }
 hub-agent-files = { path = "crates/hub-agent-files" }
@@ -214,6 +212,7 @@ css-inline = { version = "1.0.2", default-features = false }
 croner = { version = "5.1.1", default-features = false, features = ["std", "jiff"] }
 data-encoding = "2.11.1"
 dirs = "7.0.0"
+dta = "0.6.0"
 flatbuffers = "26.12.11"
 flate2 = "1.1.11"
 embed-resource = "3"

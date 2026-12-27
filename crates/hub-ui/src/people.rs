@@ -34,6 +34,10 @@ pub struct Avatar {
     round: f32,
 }
 
+/// How wide the face of somebody is at least. A smaller one only shows that there is somebody, but not who. Where there is no
+/// room for it, a row gets higher, or shows fewer faces and how many more there are.
+pub const LEAST_FACE: Pixels = px(28.);
+
 /// How round a group is, as a share of its width, which tells it apart from a person at a glance.
 pub const GROUP: f32 = 0.34;
 
@@ -538,8 +542,9 @@ impl Selectable for Profile {
 
 impl RenderOnce for Profile {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const HIGH: Pixels = px(36.);
         let style = cx.style();
-        let radius = style.metrics.control_radius + px(4.);
+        let radius = HIGH / 2.;
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let none = transparent_black();
         div()
@@ -550,8 +555,8 @@ impl RenderOnce for Profile {
             .flex()
             .items_center()
             .justify_center()
-            .h(px(36.))
-            .map(|this| if self.is_named { this.gap(px(8.)).px(px(6.)) } else { this.w(px(36.)) })
+            .h(HIGH)
+            .map(|this| if self.is_named { this.gap(px(8.)).pl(px(5.)).pr(px(14.)) } else { this.w(HIGH) })
             .rounded(radius)
             .track_focus(&focus.handle)
             .child(Avatar::new(self.name.clone()).of(self.person).size(px(26.)))

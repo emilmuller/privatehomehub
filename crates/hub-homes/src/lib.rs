@@ -420,14 +420,34 @@ impl Homes {
     }
 
     pub async fn stop_sharing(&self, home: Uuid, area: &str, item: &str) -> Result<()> {
-        let stopped = self.0.store.stop_sharing(Some(home), area, item).await?;
+        let stopped = self.0.store.stop_sharing(Some(home), area, item, false).await?;
         self.note_all_stopped(stopped, false).await;
+        Ok(())
+    }
+
+    /// Whoever shared it does not see it any more, usually because it was deleted.
+    async fn stop_sharing_lost(&self, home: Uuid, area: &str, item: &str) -> Result<()> {
+        let stopped = self.0.store.stop_sharing(Some(home), area, item, true).await?;
+        self.note_all_stopped(stopped, false).await;
+        Ok(())
+    }
+
+    /// Somebody restored these things, which were deleted at this moment. The homes that saw them until then see them again,
+    /// unless they are not connected any more.
+    pub async fn share_again(&self, things: &[Uuid], deleted_at: Timestamp) -> Result<()> {
+        for share in self.0.store.take_ended(things, deleted_at).await? {
+            let ShareRow { home, area, item, label, by, audience, access, shows, .. } = &share;
+            let again = Share { area, item, label, by: *by, audience: *audience, access: access.0, shows };
+            if let Err(error) = self.share(*home, again).await {
+                tracing::info!("Something that was restored could not be shared with another home again: {error}");
+            }
+        }
         Ok(())
     }
 
     /// For something that is gone.
     pub async fn stop_sharing_everywhere(&self, area: &str, item: &str) -> Result<()> {
-        let stopped = self.0.store.stop_sharing(None, area, item).await?;
+        let stopped = self.0.store.stop_sharing(None, area, item, true).await?;
         self.note_all_stopped(stopped, true).await;
         Ok(())
     }
@@ -451,11 +471,6 @@ impl Homes {
             }
         }
         Ok(seen)
-    }
-
-    /// Which homes see something, each with the account that shared it.
-    pub async fn shares(&self, area: &str, item: &str) -> Result<Vec<(Uuid, Uuid)>> {
-        Ok(self.0.store.shares_of(area, item).await?.into_iter().map(|share| (share.home, share.by)).collect())
     }
 
     /// Everything of one area that a home may see.

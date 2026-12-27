@@ -37,7 +37,6 @@ fn new(name: &str, content: &[u8], replaces: Option<Replaces>) -> NewUpload {
         replaces,
         history: None,
         unsorted: false,
-        unsorted: false,
     }
 }
 

@@ -11,7 +11,7 @@ use std::{
 use hub_sandbox::Program;
 
 use crate::{
-    git::Repository,
+    git::{Repository, kept_in},
     home::{self, Home},
     person::Person,
     places::readable,
@@ -37,6 +37,10 @@ pub struct Order {
     pub in_sandbox: bool,
     /// What it reaches from there besides packages, code and the servers on this computer.
     pub hosts: Vec<String>,
+    /// Other folders that it reads from there.
+    pub reads: Vec<PathBuf>,
+    /// Other folders that it changes from there.
+    pub writes: Vec<PathBuf>,
     /// Whether somebody writes something to it.
     pub has_stdin: bool,
     /// Whether it ends together with this app. One in a sandbox always does.
@@ -81,8 +85,13 @@ impl Runner {
 
     /// The error is for the AI and for people.
     pub async fn start(&self, order: Order, tell: Tell) -> Result<Process, String> {
-        if self.space.is_some() && !order.in_sandbox {
-            return Err("This computer belongs to someone else, so commands only run in the sandbox".into());
+        if let Some(space) = &self.space {
+            if !order.in_sandbox {
+                return Err("This computer belongs to someone else, so commands only run in the sandbox".into());
+            }
+            if order.reads.iter().chain(&order.writes).any(|other| !other.starts_with(space)) {
+                return Err("This computer belongs to someone else, so commands only reach your own folders".into());
+            }
         }
         let shell = self.shell(order.in_sandbox, &tell).await?;
         let cannot = |error: io::Error| format!("The command couldn't be started: {error}");
@@ -152,6 +161,18 @@ fn prepared(order: &Order, line: Line, own: &Path, space: Option<&Path>, port: u
     }
     writes.extend(repository.writes);
     let mut keeps = repository.keeps;
+    // Somebody has allowed those, but what is in there next to it may be the keys to everything they have.
+    reads.extend(order.reads.iter().filter(|other| !person.is_personal(other)).cloned());
+    for other in &order.writes {
+        if person.is_personal(other) {
+            return Err(io::Error::other(format!(
+                "{} holds more of the person than a command in the sandbox gets. Name a folder in it",
+                other.display()
+            )));
+        }
+        writes.push(other.clone());
+        keeps.extend(kept_in(other));
+    }
     keeps.extend(home.settings_among_downloads());
     let mut envs: Vec<(OsString, OsString)> = home.variables(&person, port);
     envs.extend(line.variables);

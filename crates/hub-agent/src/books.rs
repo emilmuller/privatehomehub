@@ -506,6 +506,8 @@ pub struct Letter {
     pub private: bool,
     pub pressed: Option<String>,
     effects: Option<Json<Effects>>,
+    /// The device of the person.
+    pub written_on: Option<Uuid>,
 }
 
 impl Letter {
@@ -539,6 +541,8 @@ pub struct NewLetter {
     pub pressed: Option<String>,
     /// What a helper did, with its report.
     pub effects: Effects,
+    /// The device of the person, if they wrote it.
+    pub written_on: Option<Uuid>,
 }
 
 impl NewLetter {
@@ -555,6 +559,7 @@ impl NewLetter {
             private,
             pressed: None,
             effects: Effects::default(),
+            written_on: None,
         }
     }
 }
@@ -1375,8 +1380,8 @@ impl Books {
         let content = without_nul(&letter.content)?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
-                 quiet, pressed, effects)
-             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11) returning id",
+                 quiet, pressed, effects, written_on)
+             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning id",
         )
         .bind(talk)
         .bind(word(letter.origin))
@@ -1389,6 +1394,7 @@ impl Books {
         .bind(letter.quiet)
         .bind(&letter.pressed)
         .bind(Some(&letter.effects).filter(|effects| !effects.is_empty()).map(Json))
+        .bind(letter.written_on)
         .fetch_one(connection)
         .await
     }
@@ -1403,6 +1409,16 @@ impl Books {
              where key = $2 and ($3 and conversation_id is null or conversation_id in (select id from whole)))"
         );
         sqlx::query_scalar(AssertSqlSafe(query)).bind(talk).bind(key).bind(for_good).fetch_one(&self.pool).await
+    }
+
+    /// The keys of everything that is allowed in a conversation, also for good, and begins like this.
+    pub async fn allowed_in(&self, talk: Uuid, start: &str) -> Result<Vec<String>> {
+        let query = format!(
+            "{WHOLE} select distinct key from permissions
+             where starts_with(key, $2) and (conversation_id is null or conversation_id in (select id from whole))
+             order by key"
+        );
+        sqlx::query_scalar(AssertSqlSafe(query)).bind(talk).bind(start).fetch_all(&self.pool).await
     }
 
     /// The conversation that people mean when they say something about this one: for a helper the one that it works for,

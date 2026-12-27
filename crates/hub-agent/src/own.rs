@@ -4,7 +4,7 @@
 //! several people, such as answers in a chat, is always up to the home.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     net::IpAddr,
     path::{Path, PathBuf},
     sync::Arc,
@@ -99,6 +99,15 @@ impl Own {
 
     pub fn models(self: &Arc<Self>) -> Vec<Candidate> {
         self.settings.models(&Payer::Person(self.clone()))
+    }
+
+    /// The names of their models that ran at home and are gone.
+    pub fn were_at_home(&self) -> BTreeSet<String> {
+        self.settings.get().were_at_home.clone()
+    }
+
+    pub fn was_at_home(&self, name: &str) -> bool {
+        self.settings.get().were_at_home.contains(name)
     }
 
     pub fn limits(&self) -> Limits {

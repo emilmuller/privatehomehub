@@ -6,7 +6,7 @@ use hub_protocol::{
     Album, Audience, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found,
     HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts,
     PhotoSort, Photos, PhotosApart, PreviewSize, Rename, Replaces, Seen, Tag, Tree, UploadState, WallPhoto,
-    background::Background,
+    background::Background, changes::DeletedBy,
 };
 use jiff::Timestamp;
 use reqwest::{Method, header::RANGE};
@@ -393,8 +393,9 @@ impl Session {
         self.simple(Method::PUT, format!("/albums/{album}/cover/{file}")).await
     }
 
-    pub async fn delete_album(&self, id: Uuid) -> Result<(), Error> {
-        self.simple(Method::DELETE, format!("/albums/{id}")).await
+    /// Returns what restores it. None for one of another home, which only disappears here.
+    pub async fn delete_album(&self, id: Uuid) -> Result<Option<DeletedBy>, Error> {
+        read(self.send(Method::DELETE, &format!("/albums/{id}"), |request| request).await?).await
     }
 
     pub async fn add_to_album(&self, album: Uuid, file: Uuid) -> Result<(), Error> {

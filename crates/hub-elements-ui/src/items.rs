@@ -9,8 +9,8 @@ use gpui_kit::{
 use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Color, Column, Item, Tag};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, Icon, LineAbove, Nearby, OnGlass, Reachable, Scrolls, Style, StyledText,
-    Tick, glass, high, in_order, page_width, together, up_and_down, wide,
+    ActiveStyle, Avatar, Button, CARD_EDGE, HomeTile, Icon, LEAST_FACE, LineAbove, Nearby, OnGlass, Reachable, Scrolls,
+    Style, StyledText, Tick, glass, high, in_order, page_width, together, up_and_down, wide,
 };
 use serde_json::{Map, Value};
 
@@ -137,10 +137,17 @@ impl Draw<'_, '_, '_> {
     fn lines(&mut self, items: &[Item], title: Option<&str>, path: &str) -> AnyElement {
         let style = self.style.clone();
         let is_narrow = self.page.widget().is_some_and(OnWidget::is_narrow);
+        let has_faces = !is_narrow && items.iter().any(|item| item.person.is_some() || !item.people.is_empty());
+        // All of them are equally high, and with faces as many as fit share the room, so that none is cut in half.
+        let line_high = self.page.widget().filter(|_| has_faces).map_or(high(LINE), |widget| {
+            let room = HomeTile::inside(widget.room).height;
+            let count = (room / high(LINE).max(LEAST_FACE + px(3.))).floor().max(1.);
+            (room / count).floor()
+        });
         let mut lines = Vec::new();
         for (item, key) in items.iter().zip(keys(items, path)) {
-            let line = self.line(item, &key, is_narrow);
-            lines.push((key, line));
+            let line = self.line(item, &key, is_narrow).h(line_high);
+            lines.push((key, line.into_any_element()));
         }
         let head = title.map(|title| {
             let title = div().truncate().child(title.to_owned());
@@ -150,7 +157,7 @@ impl Draw<'_, '_, '_> {
         div().flex().flex_col().w_full().children(head).child(in_order(id, px(0.), lines)).into_any_element()
     }
 
-    fn line(&mut self, item: &Item, key: &str, is_narrow: bool) -> AnyElement {
+    fn line(&mut self, item: &Item, key: &str, is_narrow: bool) -> Stateful<Div> {
         let style = self.style.clone();
         let c = &style.colors;
         let checked = item.checked.map(|checked| self.page.ticked.get(key).copied().unwrap_or(checked));
@@ -180,8 +187,8 @@ impl Draw<'_, '_, '_> {
         let end = item.end.clone().map(|end| {
             div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(c.text_secondary).child(end)
         });
-        let faces = item.person.iter().chain(&item.people).take(if is_narrow { 1 } else { 2 });
-        let faces = faces.map(|name| Avatar::new(name.clone()).of(HomePeople::called(name, self.cx)).size(px(18.)));
+        let faces = item.person.iter().chain(&item.people).take(if is_narrow { 0 } else { 2 });
+        let faces = faces.map(|name| Avatar::new(name.clone()).of(HomePeople::called(name, self.cx)).size(LEAST_FACE));
         let faces: Vec<_> = faces.collect();
         let seen = self.page.shows_row(key);
         let line = div()
@@ -190,7 +197,6 @@ impl Draw<'_, '_, '_> {
             .flex()
             .items_center()
             .w_full()
-            .h(high(LINE))
             .gap(px(10.))
             .rounded(px(8.))
             .children(seen)
@@ -204,7 +210,7 @@ impl Draw<'_, '_, '_> {
                 (!faces.is_empty())
                     .then(|| div().flex().flex_none().gap(px(3.)).when(done, |this| this.opacity(0.5)).children(faces)),
             );
-        self.pressable(line, &item.title, item.press.as_ref()).into_any_element()
+        self.pressable(line, &item.title, item.press.as_ref())
     }
 
     pub fn list(&mut self, items: &[Item], title: Option<&str>, path: &str) -> AnyElement {

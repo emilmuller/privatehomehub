@@ -5,11 +5,11 @@
 //! find, see [`hub_app::Section::finds`]: devices, where people are, and what is written in chats, which only this
 //! computer can read.
 //!
-//! As long as nothing is typed, it is where everything starts: every app with its icon, what can be made, and the account.
-//! What can go wrong if nobody does anything stands above the apps.
+//! It is a small window over whatever somebody does, and gone with the next click. As long as nothing is typed, it has every
+//! app with its icon, what can be made, and the account. What can go wrong if nobody does anything stands above the apps.
 //!
-//! It is a small window over whatever somebody does, and gone with the next click. Where there is no Home, it also is a
-//! window that stays, which comes when somebody opens the app itself, see [`start`].
+//! Where there is no Home, it also is a window that stays, which comes when somebody opens the app itself. That one has a
+//! picture behind it and looks different until somebody types, see [`start`].
 
 mod add;
 mod apps;
@@ -24,8 +24,8 @@ use gpui_kit::{
     SharedString, Stateful, Task, Window, actions, div, px, size,
 };
 use hub_app::{
-    Account, Hit, OpenSearch, SEARCH_ADD_ASK, bring_back, gather, go_to_and, keep_half_written, on_badges, online,
-    open_window_set, show_twice, shown_in, window_count, window_sets,
+    Account, Hit, OpenSearch, SEARCH_ADD_ASK, Section, bring_back, gather, go_to_and, keep_half_written, on_badges,
+    online, open_window_set, show_twice, shown_in, window_count, window_sets,
 };
 use hub_calendar_ui::ToAdd;
 use hub_client::protocol::{
@@ -44,11 +44,11 @@ use hub_pages_ui::{
 };
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Profile, Scrolls, Style, StyledText, TILE_RADIUS,
-    clear_glass, high, progress_ring, shortcut, smooth,
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Menu, Profile, Scrolls, Style, StyledText, high,
+    progress_ring, shortcut, smooth,
 };
 use hub_views::search::{FILTERS, fits, is_said_to_somebody, names_photos};
-use hub_widgets_ui::{Offer, offer_no_more, show_gallery};
+use hub_widgets_ui::{Offer, show_gallery};
 
 use crate::{
     assistant_panel, desk,
@@ -57,6 +57,7 @@ use crate::{
     single::Ask,
     window_menu,
 };
+use apps::Grid;
 
 actions!(finder, [Up, Down, Left, Right, Take, Leave, NextFilter, LastFilter]);
 
@@ -80,9 +81,10 @@ const FROM_SECTION: usize = 4;
 const AT_FIRST: u32 = 10;
 const MORE: u32 = 20;
 
-/// How many photos there are next to each other, and how many apps.
+/// How many photos there are next to each other.
 const PICTURES: usize = 5;
-const APPS: usize = 6;
+/// How large the icons of the apps are.
+const ICON: Pixels = px(44.);
 /// How high the field is, and the line with the kinds under it.
 const HEAD: f32 = 54.;
 const FILTERS_HIGH: Pixels = px(35.);
@@ -134,18 +136,6 @@ enum Look {
     Widgets,
 }
 
-impl Look {
-    fn columns(self) -> usize {
-        match self {
-            Self::Lines | Self::Add => 1,
-            Self::Photos => PICTURES,
-            Self::Apps => APPS,
-            // Never more than there are apps, as each is at least as wide.
-            Self::Widgets => APPS,
-        }
-    }
-}
-
 /// What was found in one section.
 #[derive(Clone)]
 struct Group {
@@ -161,10 +151,6 @@ struct Group {
 impl Group {
     fn new(name: impl Into<SharedString>, hits: Vec<Hit>) -> Self {
         Self { name: name.into(), hits, look: Look::Lines, is_from_hub: false, question: None }
-    }
-
-    fn shape(&self) -> Shape {
-        Shape { count: self.hits.len(), columns: self.look.columns() }
     }
 }
 
@@ -205,15 +191,19 @@ struct Finder {
     words: Entity<InputState>,
     /// What is behind it if it is the start window, which stays.
     behind: Option<Entity<Behind>>,
+    /// How high the start window is, and how many apps it was made for.
+    high: Option<Pixels>,
+    app_count: usize,
     /// Where somebody was when they began to search.
     from: Option<AnyWindowHandle>,
     /// Which of the [`FILTERS`].
     filter: usize,
-    /// What needs somebody. It neither comes nor goes under the pointer, because the apps move with it.
+    /// What needs somebody.
     attention: Option<Hit>,
-    is_under_pointer: bool,
     /// Widgets that somebody may not know of yet. Only the start window has them.
     offers: Vec<Offer>,
+    /// What there is to make, for the button in the start window.
+    can_be_made: Vec<Hit>,
     /// Everybody who uses this computer.
     leaves: Leaves,
     /// All of them, or none once somebody types something.
@@ -273,21 +263,23 @@ impl Finder {
         on_badges(cx, Self::look_again);
         let today = Today::of(cx);
         cx.observe(&today, |this, _, cx| this.attend(cx)).detach();
+        let fit = start::fit(window, cx);
         if stays {
-            Offer::when_known(cx, |this, cx| {
-                this.offers = Offer::some(apps::fit, cx);
+            Offer::when_known(cx, move |this, cx| {
+                this.offers = Offer::some(fit, cx);
                 this.change(cx, Self::offer);
             });
         }
         let mut this = Self {
             words,
             behind,
+            high: None,
+            app_count: 0,
             from,
             filter: 0,
             attention: attention(cx),
-            // The small one is only there for a moment, and stays as it opened.
-            is_under_pointer: !stays,
-            offers: if stays { Offer::some(apps::fit, cx) } else { Vec::new() },
+            offers: if stays { Offer::some(fit, cx) } else { Vec::new() },
+            can_be_made: Vec::new(),
             leaves: leaves::all(),
             apps: Vec::new(),
             known: Vec::new(),
@@ -330,7 +322,8 @@ impl Finder {
             self.sections.clear();
             return self.offer(cx);
         }
-        let mut known: Vec<Hit> = known(true, self.from, cx).into_iter().flat_map(|group| group.hits).collect();
+        let known = [places(cx), can_be_made(cx), more(self.from, cx), settings_and_hidden(cx)];
+        let mut known: Vec<Hit> = known.into_iter().flat_map(|group| group.hits).collect();
         known.retain(|hit| fits(&hit.title, &small).is_some());
         known.sort_by_key(|hit| fits(&hit.title, &small));
         known.truncate(PLACES);
@@ -359,40 +352,51 @@ impl Finder {
     fn offer(&mut self, cx: &mut Context<Self>) {
         self.apps = apps::all(cx);
         let attention = self.attention.iter().map(|hit| Group::new("", vec![hit.clone()]));
-        self.known = attention.chain(known(false, self.from, cx)).collect();
-        if !self.offers.is_empty() {
-            // Right after the apps, where somebody sees them.
-            let at = self.known.iter().position(|group| group.look == Look::Apps).map_or(0, |apps| apps + 1);
-            let hits = self.offers.iter().map(|offer| Hit::apart(Icon::Add, offer.name.clone(), "Widget", |_| {}));
-            let widgets = Group { look: Look::Widgets, ..Group::new("Add widgets to your desktop", hits.collect()) };
-            self.known.insert(at, widgets);
-        }
+        let (places, can_be_made) = (places(cx), can_be_made(cx));
+        self.known = if self.stays() {
+            self.can_be_made = can_be_made.hits;
+            std::iter::once(places).chain(self.offered()).chain(attention).collect()
+        } else {
+            attention.chain([places, can_be_made, more(self.from, cx)]).collect()
+        };
     }
 
     /// Something else may need somebody now.
     fn attend(&mut self, cx: &mut Context<Self>) {
         let now = attention(cx);
         let says = |hit: &Option<Hit>| hit.as_ref().map(|hit| (hit.text.clone(), hit.note.clone()));
-        let moves_apps = now.is_some() != self.attention.is_some();
-        if says(&now) != says(&self.attention) && !(moves_apps && self.is_under_pointer) {
+        // The apps in the small one would move under the pointer if it came or went.
+        let moves_apps = !self.stays() && now.is_some() != self.attention.is_some();
+        if says(&now) != says(&self.attention) && !moves_apps {
             self.attention = now;
             self.look_again(cx);
         }
     }
 
-    /// The pointer has left the start window.
-    fn pointer_leaves(&mut self, cx: &mut Context<Self>) {
-        self.is_under_pointer = false;
-        self.attend(cx);
-        if !self.apps.is_empty() {
-            (self.chosen, self.has_moved) = (0, false);
-        }
-        cx.notify();
-    }
-
     /// What Enter opens. A window that stays only shows that once somebody goes through it.
     fn marked(&self) -> Option<usize> {
         (!self.stays() || self.has_moved || self.apps.is_empty()).then_some(self.chosen)
+    }
+
+    /// The room that the list has from left to right.
+    fn room(&self) -> Pixels {
+        if self.stays() { start::ROOM } else { WIDTH - px(BESIDE * 2.) }
+    }
+
+    fn grid(&self) -> Grid {
+        Grid::of(self.apps.len(), self.room(), if self.stays() { start::ICON } else { ICON })
+    }
+
+    /// How many things of a group are next to each other.
+    fn shape(&self, group: &Group) -> Shape {
+        let count = group.hits.len();
+        let columns = match group.look {
+            Look::Lines | Look::Add => 1,
+            Look::Photos => PICTURES,
+            Look::Apps => self.grid().columns,
+            Look::Widgets => count.max(1),
+        };
+        Shape { count, columns }
     }
 
     /// Makes room for what opens now, unless this window stays.
@@ -541,7 +545,7 @@ impl Finder {
     }
 
     fn step(&mut self, down: bool, cx: &mut Context<Self>) {
-        let shapes: Vec<Shape> = self.groups(cx).iter().map(Group::shape).collect();
+        let shapes: Vec<Shape> = self.groups(cx).iter().map(|group| self.shape(group)).collect();
         self.choose(self.marked().map_or(0, |marked| next_line(&shapes, marked, down)), cx);
     }
 
@@ -566,19 +570,13 @@ impl Finder {
 
     fn choose(&mut self, chosen: usize, cx: &mut Context<Self>) {
         (self.chosen, self.has_moved) = (chosen, true);
-        if self.is_in_parts(cx) {
-            let shapes = self.groups(cx).into_iter().map(|group| group.hits.len());
-            let ends = shapes.scan(0, |end, count| Some(*end += count).map(|()| *end));
-            let part = ends.take_while(|end| *end <= chosen).count();
-            self.scroll.scroll_to_item(part + usize::from(self.said.is_some()));
-            return cx.notify();
-        }
-        // The words over each group are lines in the list too, and so are those under photos.
+        // The words over each group are lines in the list too, and so are those under photos. The start window has none.
+        let has_names = !self.stays() || self.has_words(cx);
         let mut left = chosen;
         let mut line = 0;
         for group in self.groups(cx) {
-            let columns = group.look.columns();
-            line += usize::from(!group.name.is_empty());
+            let columns = self.shape(&group).columns;
+            line += usize::from(has_names && !group.name.is_empty());
             if left < group.hits.len() {
                 line += left / columns;
                 break;
@@ -649,76 +647,59 @@ impl Finder {
             }
             Look::Photos => self.photos(group, first, cx),
             Look::Apps => {
-                let behind = self.behind.as_ref().map(|behind| behind.read(cx)).filter(|behind| behind.is_picture());
-                let backdrop = behind.map(|behind| behind.backdrop().clone());
-                let rows = self.apps.chunks(APPS).enumerate().map(|(row, entries)| {
-                    let entries = entries.iter().zip(first + row * APPS..);
-                    let apps: Vec<_> = entries
-                        .map(|(entry, index)| {
-                            let tile = apps::tile(entry, marked == Some(index), backdrop.as_ref(), self.leave(), cx);
-                            self.answers(tile, index, cx)
-                        })
-                        .collect();
-                    div().flex().flex_none().children(apps).into_any_element()
+                let grid = self.grid();
+                let rows = self.apps.chunks(grid.columns).enumerate().map(|(row, entries)| {
+                    let entries = entries.iter().zip(first + row * grid.columns..);
+                    let apps = entries.map(|(entry, index)| {
+                        let tile = apps::tile(entry, grid, marked == Some(index), self.leave(), cx);
+                        self.answers(tile, index, cx)
+                    });
+                    let apps: Vec<_> = apps.collect();
+                    let apps = div().flex().flex_none().w(grid.width()).children(apps);
+                    div().flex().flex_none().justify_center().child(apps).into_any_element()
                 });
                 rows.collect()
             }
-            Look::Widgets => {
-                let offers = self.offers.iter().zip(first..).map(|(offer, index)| {
-                    div()
-                        .id(("offer", index))
-                        .flex()
-                        .flex_none()
-                        .justify_center()
-                        .w(apps::columns(offer.width()) as f32 * apps::column())
-                        .py(px(10.))
-                        .rounded(cx.style().metrics.control_radius)
-                        .when(marked == Some(index), |this| this.bg(cx.style().colors.selected))
-                        .child(offer.draw(cx))
-                });
-                let offers: Vec<_> = offers.collect();
-                vec![div().flex().flex_none().children(offers).into_any_element()]
-            }
+            Look::Widgets => vec![self.widgets_to_add(first, cx)],
         }
     }
 
-    /// Who is here, and the way to everything on the desktop. A computer with Home has both there.
-    fn foot(&self, cx: &mut Context<Self>) -> Div {
-        let style = cx.style();
+    /// Who is here.
+    fn account(&self, cx: &App) -> Menu {
         let me = cx.global::<Account>().me.person.clone();
-        let leave = self.leave();
         let me = Profile::new("me", me.name, me.id).named();
-        let widgets = Button::new("widgets", "Edit widgets").icon(Icon::Named("large-icons")).kind(Kind::Subtle);
+        account_menu(&self.leaves, me, Anchor::BottomLeft, self.leave(), cx)
+    }
+
+    /// The way to everything on the desktop.
+    fn edit_widgets(&self) -> Button {
+        let leave = self.leave();
+        let button = Button::new("widgets", "Edit widgets").icon(Icon::Named("large-icons"));
+        button.on_click(move |_, window, cx| {
+            leave(window, cx);
+            show_gallery(cx);
+        })
+    }
+
+    /// The line at the bottom of the small one. A computer with Home has both there.
+    fn foot(&self, cx: &App) -> Div {
         div()
-            .relative()
             .flex()
             .flex_none()
             .items_center()
             .justify_between()
             .h(FOOT)
             .px(px(BESIDE))
-            .map(|this| match style.on_photo {
-                true => this.m(px(BESIDE)).mt_0().child(clear_glass(TILE_RADIUS)),
-                false => this.border_t_1().border_color(style.colors.divider),
-            })
-            .child(account_menu(&self.leaves, me, Anchor::BottomLeft, leave, cx))
-            .child(widgets.on_click(move |_, window, cx| {
-                leave(window, cx);
-                show_gallery(cx);
-            }))
-    }
-
-    /// Somebody wants no widgets, or knows where to find them.
-    fn hide_offers(&mut self, cx: &mut Context<Self>) {
-        offer_no_more(cx);
-        self.offers.clear();
-        self.change(cx, Self::offer);
+            .border_t_1()
+            .border_color(cx.style().colors.divider)
+            .child(self.account(cx))
+            .child(self.edit_widgets().kind(Kind::Subtle))
     }
 
     fn photos(&self, group: &Group, first: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (shelf, chosen) = (&self.shelf, self.chosen);
         let gaps = PICTURE_GAP * (PICTURES - 1) as f32;
-        let side = ((WIDTH.as_f32() - 2. * BESIDE - 12. - gaps) / PICTURES as f32).floor();
+        let side = ((self.room().as_f32() - 12. - gaps) / PICTURES as f32).floor();
         let mut lines = Vec::new();
         for (row, hits) in group.hits.chunks(PICTURES).enumerate() {
             let pictures = hits.iter().zip(first + row * PICTURES..).filter_map(|(hit, index)| {
@@ -803,34 +784,45 @@ fn attention(cx: &mut App) -> Option<Hit> {
         count => format!("{count} items"),
     };
     let hit = Hit::apart(ATTENTION.icon, ATTENTION.name, count, |cx| hub_app::go_to(ATTENTION.id, cx));
-    Some(Hit { text: first.unwrap_or_else(|| "Private".into()).into(), is_accent: true, ..hit })
+    Some(Hit { text: first.unwrap_or_default().into(), is_accent: true, ..hit })
 }
 
-/// Every place to go and everything that can be made, whoever looks for it. The parts of pages and what is hidden are
-/// only for somebody who types a name, so that nobody has to go through them before that.
-fn known(is_typing: bool, from: Option<AnyWindowHandle>, cx: &mut App) -> Vec<Group> {
-    let entries = apps::all(cx);
-    let hits = entries.into_iter().enumerate().map(|(index, entry)| {
+/// Every place to go.
+fn places(cx: &mut App) -> Group {
+    let hits = apps::all(cx).into_iter().enumerate().map(|(index, entry)| {
         // The first ones have a number. The others say what they are for.
         let note = if index < 9 { shortcut(&format!("Ctrl+{}", index + 1)).into() } else { entry.about };
         let key = entry.key;
         Hit::apart(entry.icon, entry.name, note, move |cx| leads::open(&key, cx)).place()
     });
-    let apps = Group { look: Look::Apps, ..Group::new("Apps", hits.collect()) };
+    Group { look: Look::Apps, ..Group::new("Apps", hits.collect()) }
+}
 
-    let mine: Vec<_> = sections().filter(|section| section.is_for_me(cx)).collect();
-    let mut create = Vec::new();
-    for section in &mine {
+/// Everything new that somebody can make, in the order in which they have the apps.
+fn can_be_made(cx: &mut App) -> Group {
+    let apps = apps::all(cx);
+    let mut mine = my_sections(cx);
+    mine.sort_by_key(|section| apps.iter().position(|app| app.key == section.id).unwrap_or(apps.len()));
+    let mut hits = Vec::new();
+    for section in mine {
         let Some(first) = creates(section, cx) else { continue };
         for one in std::iter::once(first).chain(section.more.iter().copied()) {
             let id = section.id;
             let make = move |cx: &mut App| go_to_and(id, move |window, cx| (one.make)(window, cx), cx);
-            create.push(Hit::apart(Icon::Add, one.name, section.name_here(cx), make));
+            hits.push(Hit::apart(section.icon, one.name, section.name_here(cx), make).place());
         }
     }
+    Group::new("Create", hits)
+}
 
+fn my_sections(cx: &App) -> Vec<&'static Section> {
+    sections().filter(|section| section.is_for_me(cx)).collect()
+}
+
+/// What else can be done from everywhere.
+fn more(from: Option<AnyWindowHandle>, cx: &mut App) -> Group {
     let mut more = Vec::new();
-    for section in mine.iter().filter(|section| section.unlisted) {
+    for section in my_sections(cx).into_iter().filter(|section| section.unlisted) {
         let id = section.id;
         let go = move |cx: &mut App| hub_app::go_to(id, cx);
         more.push(Hit::apart(section.icon, section.name, "", go).place());
@@ -853,12 +845,17 @@ fn known(is_typing: bool, from: Option<AnyWindowHandle>, cx: &mut App) -> Vec<Gr
     }
     command(Icon::Named("keyboard"), "Keyboard shortcuts", "Ctrl+/", crate::shortcuts::show);
     command(Icon::SignOut, "Sign out", "", |_, cx| desk::sign_out(cx));
+    Group::new("More", more)
+}
 
-    let mut groups = vec![apps, Group::new("Create", create), Group::new("More", more)];
-    if !is_typing {
-        return groups;
+/// The parts of pages, what is hidden, and what the menu of the account has too. They are only for somebody who types a
+/// name, so that nobody has to go through them before that.
+fn settings_and_hidden(cx: &mut App) -> Group {
+    let mine = my_sections(cx);
+    let mut parts = vec![Hit::new(Icon::PersonAdd, "Switch user", "", leaves::switch_user)];
+    if leaves::can_lock(cx) {
+        parts.push(Hit::new(Icon::Lock, "Lock", "", |_, cx| desk::lock(cx)));
     }
-    let mut parts = Vec::new();
     for section in mine.iter().filter(|section| section.setting) {
         let id = section.id;
         let go = move |cx: &mut App| hub_app::go_to(id, cx);
@@ -882,77 +879,50 @@ fn known(is_typing: bool, from: Option<AnyWindowHandle>, cx: &mut App) -> Vec<Gr
         let key = place.key;
         parts.push(Hit::apart(place.icon, place.name, "Hidden", move |cx| leads::open(&key, cx)).place());
     }
-    groups.push(Group::new("Settings", parts));
-    groups
+    Group::new("Settings", parts)
+}
+
+/// What stands over a group.
+fn group_name(name: SharedString, cx: &App) -> Div {
+    let style = cx.style();
+    div().flex_none().text_caption(&style).text_color(style.colors.text_tertiary).child(name)
 }
 
 impl Finder {
     /// Everything in the list, with the names of its groups.
     fn list(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        self.parts(cx).into_iter().flat_map(|(_, lines)| lines).collect()
-    }
-
-    /// The same, with the lines of each group together.
-    fn parts(&self, cx: &mut Context<Self>) -> Vec<(Look, Vec<AnyElement>)> {
-        let style = cx.style();
-        let c = &style.colors;
-        let said = self.said.clone().map(|said| (Look::Add, vec![add::saved(said, cx)]));
-        let mut parts: Vec<_> = said.into_iter().collect();
-        if !parts.is_empty() && !self.stays() {
-            return parts;
+        // The one that stays says it somewhere else.
+        if let Some(said) = self.said.clone().filter(|_| !self.stays()) {
+            return vec![add::saved(said, cx).p(px(12.)).into_any_element()];
         }
+        let mut lines = Vec::new();
         let mut index = 0;
         let groups = self.groups(cx);
         let last_from_hub = groups.iter().rposition(|group| group.is_from_hub);
         for (at, group) in groups.iter().enumerate() {
-            let mut lines = Vec::new();
-            // Apps that lie right on a picture speak for themselves.
-            let has_name = !group.name.is_empty() && !(group.look == Look::Apps && self.is_in_parts(cx));
-            let name = has_name.then(|| {
-                let hide = (group.look == Look::Widgets).then(|| {
-                    let hide = Button::new("hide-offers", "Hide").kind(Kind::Subtle).small();
-                    let hide = hide.on_click(cx.listener(|this, _, _, cx| this.hide_offers(cx)));
-                    // Its word ends where everything else does.
-                    div().mr(px(-10.)).child(hide)
-                });
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_between()
-                    .px(px(12.))
-                    .pt(px(if index == 0 { 4. } else { 12. }))
-                    .pb(px(4.))
-                    .text_caption(&style)
-                    .text_color(c.text_tertiary)
-                    .child(group.name.clone())
-                    .children(hide)
-                    .into_any_element()
-            });
-            lines.extend(name);
+            if !group.name.is_empty() {
+                let name = group_name(group.name.clone(), cx).px(px(12.)).pb(px(4.));
+                lines.push(name.pt(px(if index == 0 { 4. } else { 12. })).into_any_element());
+            }
             lines.extend(self.lines(group, index, cx));
             index += group.hits.len();
             let left = self.results.total.saturating_sub(self.results.finds.len() as u32);
             if last_from_hub == Some(at) && left > 0 {
                 lines.push(self.more(left, cx));
             }
-            parts.push((group.look, lines));
         }
-        parts
+        lines
     }
 
     fn has_words(&self, cx: &App) -> bool {
         !self.words.read(cx).value().trim().is_empty()
     }
 
-    /// The kinds, as long as there is something to filter.
-    fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let filters = self.has_words(cx).then(|| {
-            let names = FILTERS.iter().enumerate().map(|(at, filter)| self.filter_named(at, filter.name, cx));
-            let names: Vec<_> = names.collect();
-            div().flex().flex_none().items_end().gap(px(4.)).h(FILTERS_HIGH).px(px(12.)).children(names)
-        });
-        smooth("filters").children(filters)
+    /// The kinds of things to look for.
+    fn filters(&self, cx: &mut Context<Self>) -> Div {
+        let names = FILTERS.iter().enumerate().map(|(at, filter)| self.filter_named(at, filter.name, cx));
+        let names: Vec<_> = names.collect();
+        div().flex().flex_none().items_end().gap(px(4.)).h(FILTERS_HIGH).px(px(12.)).children(names)
     }
 
     /// Where somebody types.
@@ -1036,7 +1006,7 @@ impl Render for Finder {
         let head = self.field(cx).flex_none().h(high(HEAD)).px(px(12.)).border_b_1();
         let card = floating::card(size(WIDTH, height), cx)
             .child(head.border_color(cx.style().colors.divider))
-            .child(self.filters(cx))
+            .child(smooth("filters").children(has_words.then(|| self.filters(cx))))
             // It gets higher and lower with what is found, and glides there.
             .child(
                 smooth("found").child(

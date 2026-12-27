@@ -12,8 +12,6 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::has_private;
-
 pub fn create(request: &FeatureRequest, repository: String, window: &mut Window, cx: &mut App) {
     let id = request.id;
     let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| Issue::new(id, repository, window, cx));
@@ -116,7 +114,8 @@ impl Issue {
     /// What somebody may not want everyone to know.
     fn warning(&self, cx: &App) -> Option<Notice> {
         let text = format!("{}\n{}", self.title.read(cx).value(), self.body.read(cx).value());
-        has_private(&private_in(&text, &self.private))
+        let list: Vec<String> = private_in(&text, &self.private).iter().map(ToString::to_string).collect();
+        (!list.is_empty()).then(|| Notice::new(Tone::Caution, "This text has private details").text(list.join("\n")))
     }
 
     fn similar(&self, style: &Style, cx: &mut Context<Self>) -> Option<AnyElement> {

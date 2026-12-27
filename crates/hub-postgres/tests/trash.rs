@@ -100,6 +100,29 @@ async fn it_comes_back_with_everything() {
     let thrown = trash::thrown(&mut *db, emil, Which::Deeds(&[deed])).await.unwrap();
     assert_eq!(thrown[0].restored_by, Some(emil));
 
+    // Things that somebody deletes one right after the other are one deed, which always comes as a whole.
+    let one = Unwanted { table: None, id: Uuid::from_u128(2), kind: "photo", name: "One", about: &json!(null) };
+    let first = By { deed: Uuid::now_v7(), ..by }.at_once(db).await.unwrap();
+    assert_ne!(first.deed, deed, "that one is restored");
+    trash::throw_away(db, first, one).await.unwrap();
+    let again = By { deed: Uuid::now_v7(), ..by };
+    assert_eq!(again.at_once(db).await.unwrap().deed, first.deed);
+    trash::throw_away(db, first, Unwanted { id: Uuid::from_u128(3), name: "Two", ..one }).await.unwrap();
+    assert_eq!(first.at_once(db).await.unwrap().deed, first.deed);
+    let theirs = By { person: anna, ..again };
+    assert_eq!(theirs.at_once(db).await.unwrap().deed, again.deed);
+    let assistants = By { by_assistant: true, ..again };
+    assert_eq!(assistants.at_once(db).await.unwrap().deed, again.deed);
+    let last = Which::Newest { before: None, most: 1 };
+    let thrown = trash::thrown(&mut *db, emil, last).await.unwrap();
+    assert_eq!(thrown.iter().map(|one| &*one.name).collect::<Vec<_>>(), ["Two", "One"]);
+    let earlier = Which::Newest { before: Some(thrown[0].at.to_jiff()), most: 1 };
+    let thrown = trash::thrown(&mut *db, emil, earlier).await.unwrap();
+    assert_eq!(thrown.iter().map(|one| &*one.name).collect::<Vec<_>>(), ["Holiday"]);
+    run(db, "update trash set at = at - interval '1 minute'").await;
+    assert_eq!(again.at_once(db).await.unwrap().deed, again.deed);
+    trash::lose(&mut *db, &[Uuid::from_u128(2), Uuid::from_u128(3)]).await.unwrap();
+
     // Once more, and meanwhile the hub gets a newer version and something goes that a message belonged to.
     assert!(trash::throw_away(db, by, unwanted).await.unwrap());
     run(
