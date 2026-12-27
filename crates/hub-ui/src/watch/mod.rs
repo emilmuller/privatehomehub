@@ -91,30 +91,34 @@ pub fn mark(what: &str) {
     }
 }
 
+/// What the thread of the windows did. Nothing for parts of a picture, and for the many small things.
+fn name_of(event: &ForegroundEvent) -> Option<String> {
+    Some(match event {
+        ForegroundEvent::TaskPoll(task) => {
+            let file = task.location.file();
+            // Where the sources of a library are says nothing about it.
+            let file = file.split_once("index.crates.io-").map_or(file, |(_, file)| file);
+            format!("the task from {file}:{}", task.location.line())
+        }
+        ForegroundEvent::Action(action) => format!("the action {}", action.name),
+        ForegroundEvent::Input(input) => format!("the input {}", input.kind),
+        ForegroundEvent::Draw(frame) => {
+            let DrawPhases { request_layout, prepaint, paint } = &frame.phases;
+            let [layout, prepaint, paint] = [request_layout, prepaint, paint].map(Duration::as_millis);
+            format!("a frame of {:?}: layout {layout}, prepaint {prepaint}, paint {paint}", frame.window_id)
+        }
+        ForegroundEvent::Present(_) => "bringing a frame to the screen".into(),
+        ForegroundEvent::View(_) | ForegroundEvent::SmallPolls(_) => return None,
+    })
+}
+
 /// What took so long that people see it, and the pages that had the most to do with it.
 fn in_words(incident: &HangIncident) -> Option<String> {
     let began = BEGAN.get()?;
     let events = &incident.snapshot.events;
     let mut parts = Vec::new();
     for event in events.iter().filter(|event| event.duration() >= A_PART) {
-        let what = match event {
-            ForegroundEvent::TaskPoll(task) => {
-                let file = task.location.file();
-                // Where the sources of a library are says nothing about it.
-                let file = file.split_once("index.crates.io-").map_or(file, |(_, file)| file);
-                format!("the task from {file}:{}", task.location.line())
-            }
-            ForegroundEvent::Action(action) => format!("the action {}", action.name),
-            ForegroundEvent::Input(input) => format!("the input {}", input.kind),
-            ForegroundEvent::Draw(frame) => {
-                let DrawPhases { request_layout, prepaint, paint } = &frame.phases;
-                let [layout, prepaint, paint] = [request_layout, prepaint, paint].map(Duration::as_millis);
-                format!("a frame of {:?}: layout {layout}, prepaint {prepaint}, paint {paint}", frame.window_id)
-            }
-            ForegroundEvent::Present(_) => "bringing a frame to the screen".into(),
-            // Those are parts of a frame, and the many small things.
-            ForegroundEvent::View(_) | ForegroundEvent::SmallPolls(_) => continue,
-        };
+        let Some(what) = name_of(event) else { continue };
         let start = event.start_time().saturating_duration_since(*began);
         parts.push(format!("{} ms from {} ms on: {what}", event.duration().as_millis(), start.as_millis()));
     }

@@ -3,7 +3,7 @@
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{
@@ -16,7 +16,7 @@ use gpui_kit::{
     take_built,
 };
 
-use super::mark;
+use super::{mark, name_of};
 use crate::effects::lately;
 
 const OFTEN: Duration = Duration::from_secs(1);
@@ -26,6 +26,16 @@ const MOVES: usize = 12;
 const MOST: usize = 3;
 /// A view that is built fewer times than this in a second is not worth a line.
 const OFTEN_BUILT: usize = 6;
+
+/// Whoever sees a picture this long after the one before notices it.
+const LATE: Duration = Duration::from_millis(30);
+
+/// Something the thread of the windows did, from when to when.
+struct Done {
+    what: String,
+    from: Instant,
+    to: Instant,
+}
 
 /// What one window drew in a second.
 #[derive(Default)]
@@ -49,14 +59,16 @@ pub(super) fn watch(cx: &App) {
             let shown = compositor.as_mut().and_then(super::compositor::Compositor::shown);
             #[cfg(not(windows))]
             let shown = None::<(u32, u32)>;
-            let mut windows = by_window(collector.collect_unseen());
+            let entries = collector.collect_unseen();
+            let done: Vec<_> = entries.entries.iter().filter_map(done).collect();
+            let mut windows = by_window(entries);
             let built = take_built();
             windows.retain(|_, drawn| drawn.frames.len() >= MOVES);
             if windows.is_empty() {
                 continue;
             }
             for (window, drawn) in &windows {
-                mark(&format!("window {window} moves: {}", drawn.in_words()));
+                mark(&format!("window {window} moves: {}{}", drawn.in_words(), drawn.late(&done)));
             }
             for (built, times) in &most_built(built) {
                 mark(&format!("built {} {times} times: {}", built.0, built.1));
@@ -90,6 +102,17 @@ fn most_built(all: Vec<Built>) -> Vec<((&'static str, SharedString), usize)> {
     });
     most.truncate(4 * MOST);
     most
+}
+
+fn done(entry: &ForegroundJournalEntry) -> Option<Done> {
+    let ForegroundJournalEntry::Event(event) = entry else { return None };
+    let what = match event {
+        ForegroundEvent::Draw(frame) => format!("drawing window {}", frame.window_id.as_u64()),
+        ForegroundEvent::SmallPolls(_) => "small things".into(),
+        other => name_of(other)?,
+    };
+    let from = event.start_time();
+    Some(Done { what, from, to: from + event.duration() })
 }
 
 fn by_window(entries: DrainedEntries) -> BTreeMap<u64, Drawn> {
@@ -141,6 +164,40 @@ impl Drawn {
             part(|phases| phases.paint),
             spread(between),
             self.most(),
+        )
+    }
+
+    /// What the app did while somebody waited for the pictures that came late.
+    fn late(&self, done: &[Done]) -> String {
+        let shown = self.presents.windows(2).map(|two| (two[0].present_end, two[1].present_end));
+        let late: Vec<_> = shown.filter(|(from, to)| *to - *from > LATE).collect();
+        let mut did = HashMap::<&str, (Duration, usize)>::new();
+        for (from, to) in &late {
+            for Done { what, from: began, to: ended } in done {
+                let part = (*ended).min(*to).saturating_duration_since((*began).max(*from));
+                if part > Duration::ZERO {
+                    let (whole, times) = did.entry(what).or_default();
+                    *whole += part;
+                    *times += 1;
+                }
+            }
+        }
+        if late.is_empty() {
+            return String::new();
+        }
+        let whole: Duration = late.iter().map(|(from, to)| *to - *from).sum();
+        let busy = did.values().map(|(took, _)| *took).sum();
+        let mut did: Vec<_> = did.into_iter().collect();
+        did.sort_by_key(|(_, (took, _))| Reverse(*took));
+        let in_words = |(what, (took, times)): &(&str, (Duration, usize))| {
+            format!("\n    {} ms for {what}, {times} times", in_ms(*took))
+        };
+        let did: String = did.iter().take(2 * MOST).map(in_words).collect();
+        format!(
+            "\n  {} came late, after {} ms in all, of which nothing was done in {}{did}",
+            late.len(),
+            in_ms(whole),
+            in_ms(whole.saturating_sub(busy)),
         )
     }
 
