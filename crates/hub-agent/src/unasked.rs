@@ -5,8 +5,8 @@
 //!
 //! Code decides this and not the model. A tool that changes something only runs without being asked if it says in which
 //! [`Area`] and if the hub can undo the call, see [`crate::backs`]. Everything else is something to suggest, see
-//! [`crate::ideas`]. Below the highest level it also leaves what people entered as it is, so it
-//! only adds things and fills in what is empty.
+//! [`crate::ideas`]. Below the highest level it also takes nothing away that people entered, and leaves their files, pages
+//! and rules as they are.
 //!
 //! The rules about private things stay the same. The AI of a person knows what only they may know, so without being asked
 //! it changes nothing that others see. What everyone shares is up to the AI of the household, which knows nothing private.
@@ -119,7 +119,8 @@ impl Work {
         matches!(self.talk.shown.kind, ConversationKind::Idea | ConversationKind::Task) || self.talk.for_task.is_some()
     }
 
-    /// Whether this may change what people entered themselves. Otherwise it only adds things and fills in what is empty.
+    /// Whether this may delete what people entered themselves, and move, rename or replace what they use. Otherwise it adds
+    /// things, and changes what stands in a table.
     pub fn may_replace(&self, area: Area) -> bool {
         !self.is_unasked() || self.account.autonomy_in_some(area) >= Autonomy::WorksFreely
     }

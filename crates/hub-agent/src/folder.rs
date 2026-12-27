@@ -224,5 +224,7 @@ don't work inside. The settings and hooks of the repository in .git can't be cha
 ";
 
 const OUTSIDE: &str = "\
+- To change files in another folder, name that in `folders`. The person is asked once. Folders that they have allowed can \
+be read without that.
 - What can't work inside runs with `outside`. The person is asked each time, so first look for a way that works inside, \
 and never use it only to be faster.";

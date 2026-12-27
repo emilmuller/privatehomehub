@@ -19,6 +19,8 @@ const TOP: usize = 12;
 const LONGEST: usize = 120;
 /// How many lines around a place are shown with it.
 const AROUND: usize = 2;
+/// Places that say the same, except for numbers, are shown so often before others with fewer of the words.
+const OF_ONE_KIND: usize = 3;
 /// Characters without a heading that need no further places in an outline.
 const STRETCH: usize = 10_000;
 /// Bytes of a line.
@@ -46,8 +48,6 @@ pub struct Line {
     /// Of the first line that is shown.
     pub line: usize,
     pub text: String,
-    /// How many of the words are there.
-    pub words: usize,
 }
 
 /// What is written on one page, or some of it.
@@ -114,10 +114,8 @@ pub fn outline(pages: &[TextPage], room: usize) -> Vec<Section> {
 /// How pages begin that have no headings. What stands at the top of all of them says nothing, and what stands at the top of
 /// some in a row is the name of that part.
 fn tops(pages: &[TextPage]) -> Vec<Section> {
-    let plain =
-        |line: &str| -> String { line.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect() };
     let firsts = |page: &TextPage| -> Vec<(usize, String, String)> {
-        let lines = (1..).zip(lines(&page.text)).map(|(nr, line)| (nr, line.trim(), plain(line)));
+        let lines = (1..).zip(lines(&page.text)).map(|(nr, line)| (nr, line.trim(), letters(line)));
         let lines = lines.filter(|(_, _, plain)| plain.chars().count() > 2).take(TOP);
         lines.map(|(nr, line, plain)| (nr, line.chars().take(LONGEST).collect(), plain)).collect()
     };
@@ -129,6 +127,13 @@ fn tops(pages: &[TextPage]) -> Vec<Section> {
         }
     }
     let count = |plain: &str| on.get(plain).copied().unwrap_or_default();
+    // The same with their numbers, but without that of the page.
+    let mut exactly_on: HashMap<String, usize> = HashMap::new();
+    for (page, lines) in &all {
+        for line in lines.iter().map(|(_, line, _)| without_number(line, page.page)).collect::<HashSet<_>>() {
+            *exactly_on.entry(line).or_default() += 1;
+        }
+    }
     // Shorter ones are mostly the number of the page, such as “Page 3 of 24” without the numbers.
     let is_a_name = |plain: &str| plain.chars().count() > 8;
     let is_of_a_part = |plain: &str| is_a_name(plain) && (PAGES_OF_A_PART..=pages.len() / 2).contains(&count(plain));
@@ -147,9 +152,20 @@ fn tops(pages: &[TextPage]) -> Vec<Section> {
         part = of_a_part.map(|(_, _, plain)| plain);
         if let Some((line, title, _)) = lines.iter().find(|(_, _, plain)| count(plain) < PAGES_OF_A_PART) {
             sections.push(section(page, *line, if part.is_some() { 2 } else { 1 }, title));
+        } else if let Some((line, title, _)) = lines.iter().find(|(_, line, plain)| {
+            is_a_name(plain) && exactly_on.get(&without_number(line, page.page)).is_some_and(|on| *on < PAGES_OF_A_PART)
+        }) {
+            // Names that only differ in their numbers say less, so they are the first to go if there is no room.
+            sections.push(section(page, *line, if part.is_some() { 3 } else { 2 }, title));
         }
     }
     sections
+}
+
+fn without_number(line: &str, number: u32) -> String {
+    let number = number.to_string();
+    let words = line.split(|c: char| !c.is_alphanumeric()).filter(|word| *word != number);
+    words.collect::<Vec<_>>().join(" ")
 }
 
 /// Divides what goes on without a heading for more than so many characters.
@@ -266,43 +282,66 @@ pub fn excerpt(
     (pieces, next.map(|page| (page.page, 1)))
 }
 
-/// Where words are written, also within longer words. Lines with the most of them come first.
-pub fn find(pages: &[TextPage], words: &str, most: usize) -> Vec<Line> {
+/// Where words are written, also within longer words, and how many places there are in all. Those with the most of them come
+/// first, and a word counts for more the less often it is written there.
+pub fn find(pages: &[TextPage], words: &str, most: usize) -> (Vec<Line>, usize) {
     let folded = Folded::new(words).text;
-    let words: Vec<&str> = folded.split(' ').filter(|word| word.chars().count() > 1).collect();
-    let mut found: Vec<Line> = Vec::new();
-    for page in pages {
-        let lines: Vec<&str> = lines(&page.text).collect();
-        let counts: Vec<usize> = lines
-            .iter()
-            .map(|line| {
+    let words: HashSet<&str> = folded.split(' ').filter(|word| word.chars().count() > 1).collect();
+    let words: Vec<&str> = words.into_iter().collect();
+    let all: Vec<(&TextPage, Vec<&str>)> = pages.iter().map(|page| (page, lines(&page.text).collect())).collect();
+    // Which of the words each line has.
+    let has: Vec<Vec<Vec<usize>>> = all
+        .iter()
+        .map(|(_, lines)| {
+            let has = |line: &&str| {
                 let line = Folded::new(line).text;
-                words.iter().filter(|word| line.contains(**word)).count()
-            })
-            .collect();
+                (0..words.len()).filter(|word| line.contains(words[*word])).collect()
+            };
+            lines.iter().map(has).collect()
+        })
+        .collect();
+    let mut on = vec![0_usize; words.len()];
+    for word in has.iter().flatten().flatten() {
+        on[*word] += 1;
+    }
+    let count: usize = has.iter().map(Vec::len).sum();
+    let weight = |word: &usize| (1.0 + count as f64 / on[*word].max(1) as f64).ln();
+
+    let mut found: Vec<(usize, f64, Line)> = Vec::new();
+    let mut of_one_kind: HashMap<String, usize> = HashMap::new();
+    for ((page, lines), has) in all.iter().zip(&has) {
         let mut nr = 0;
         while nr < lines.len() {
-            if counts[nr] == 0 {
+            if has[nr].is_empty() {
                 nr += 1;
                 continue;
             }
             // What is close together is one place.
             let begin = nr.saturating_sub(AROUND);
             let mut end = nr;
-            while let Some(next) = (end + 1..=end + 2 * AROUND).find(|at| counts.get(*at).is_some_and(|it| *it > 0))
+            while let Some(next) = (end + 1..=end + 2 * AROUND).find(|at| has.get(*at).is_some_and(|it| !it.is_empty()))
                 && next - nr < 12
             {
                 end = next;
             }
-            let words = counts[nr..=end].iter().copied().max().unwrap_or_default();
-            let shown = lines[begin..(end + 1 + AROUND).min(lines.len())].join("\n");
-            found.push(Line { page: page.page, line: begin + 1, text: shown, words });
+            let there: HashSet<&usize> = has[nr..=end].iter().flatten().collect();
+            let weight = there.into_iter().map(weight).sum();
+            let kind = (nr..=end).filter(|at| !has[*at].is_empty()).map(|at| letters(lines[at])).collect();
+            let before = of_one_kind.entry(kind).or_default();
+            let text = lines[begin..(end + 1 + AROUND).min(lines.len())].join("\n");
+            found.push((*before / OF_ONE_KIND, weight, Line { page: page.page, line: begin + 1, text }));
+            *before += 1;
             nr = end + 1;
         }
     }
-    found.sort_by_key(|line| std::cmp::Reverse(line.words));
-    found.truncate(most);
-    found
+    found.sort_by(|(turn, weight, _), (other, lighter, _)| turn.cmp(other).then(lighter.total_cmp(weight)));
+    let count = found.len();
+    (found.into_iter().take(most).map(|(_, _, line)| line).collect(), count)
+}
+
+/// Only the letters of a line, to see whether two say the same except for numbers.
+fn letters(line: &str) -> String {
+    line.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect()
 }
 
 fn heading(line: &str) -> Option<(usize, &str)> {
@@ -425,10 +464,34 @@ mod tests {
             (None, "one\ntwo\nDishwasher\nfour\nfive\nsix\nseven\neight\nnine"),
             (None, "The warranty of the dishwasher\nis five years"),
         ]);
-        let found = find(&all, "warranty dishwasher", 5);
-        assert_eq!((found[0].page, found[0].line, found[0].words), (2, 1, 2));
+        let (found, count) = find(&all, "warranty dishwasher", 5);
+        assert_eq!((found[0].page, found[0].line), (2, 1));
         assert_eq!((found[1].page, found[1].line, found[1].text.as_str()), (1, 1, "one\ntwo\nDishwasher\nfour\nfive"));
-        assert_eq!(found.len(), 2);
-        assert!(find(&all, "garden", 5).is_empty());
+        assert_eq!((found.len(), count, find(&all, "garden", 5).1), (2, 2, 0));
+    }
+
+    #[test]
+    fn what_is_rare_comes_before_what_is_everywhere() {
+        let mut pages = vec!["Fee and road\nThe road is cleared of snow".to_owned(); 20];
+        pages
+            .extend((1..=20).map(|house| format!("Case {house}\nThe room in number {house} may be used as a bedroom")));
+        pages.push("The room next to the road is only for storage".into());
+        let pages: Vec<_> = pages.iter().map(|page| (None, page.as_str())).collect();
+        let all = text(&pages);
+        let on = |words| find(&all, words, 5).0.into_iter().map(|place| place.page).collect::<Vec<_>>();
+        assert_eq!(on("road storage")[..2], [41, 1]);
+        // Some of those that say the same, and then the others.
+        assert_eq!(on("room bedroom"), [21, 22, 23, 41, 24]);
+        assert_eq!(find(&all, "room bedroom", 5).1, 21);
+    }
+
+    #[test]
+    fn letters_that_differ_in_their_numbers() {
+        let letter = |nr: usize| format!("Letters\nPage {nr} of 9\nDecision in case {}/12\nIt is approved.", 1990 + nr);
+        let letters: Vec<String> = (1..=9).map(letter).collect();
+        let all = text(&letters.iter().map(|letter| (None, letter.as_str())).collect::<Vec<_>>());
+        let shown = shown(&all);
+        assert_eq!(shown.len(), 9);
+        assert_eq!(shown[2], (3, 3, 2, "Decision in case 1993/12".into(), 4));
     }
 }

@@ -26,7 +26,7 @@ const MOST: usize = 250;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct AgendaInput {
-    /// home for the calendars of the family, private for those and all others that the person sees.
+    /// home for the family's calendars, private for all that the person sees.
     database: Place,
     /// Such as 2026-12-24.
     #[schemars(with = "String")]
@@ -41,7 +41,7 @@ pub struct AgendaInput {
     /// Only what has this in its title or place, or is with somebody of this name.
     #[serde(default)]
     text: Option<String>,
-    /// Also the ids and dates of special days such as easter-sunday and full-moon, which repeat can be relative to.
+    /// Also special days such as easter-sunday and full-moon, with the ids that repeat can use.
     #[serde(default)]
     special_days: bool,
 }
@@ -51,9 +51,9 @@ pub struct LookAtAgenda;
 impl Job for LookAtAgenda {
     type Input = AgendaInput;
     const NAME: &'static str = "agenda";
-    const ABOUT: &'static str = "Shows what is on in all calendars between two days, with everything that repeats, birthdays \
-        and holidays. For every question about when something is or who has time, and to check events you wrote. SQL only \
-        finds the first day of what repeats.";
+    const ABOUT: &'static str = "Shows what is on in all calendars between two days, with birthdays, holidays and everything \
+        that repeats, of which SQL only finds the first day. For every question about when something is or who has time, \
+        and to check events you wrote.";
 
     fn title(input: &Self::Input) -> String {
         match input.until.filter(|until| *until != input.from) {
@@ -63,7 +63,7 @@ impl Job for LookAtAgenda {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        agenda(&work.account, input).await
+        agenda(&work.account, input, &work.secrecy()).await
     }
 }
 
@@ -151,7 +151,8 @@ fn days(all: &[&Occurrence], from: Date, zone: &TimeZone, line: impl Fn(&Occurre
     text
 }
 
-async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure> {
+/// `known` is who may know of what has come up in the conversation so far.
+async fn agenda(account: &Account, input: AgendaInput, known: &Secrecy) -> Result<Output, Failure> {
     let until = input.until.unwrap_or(input.from);
     let database = input.database.there(account).await?;
     let (found, zone) = look_into(account, database, (input.from, until), input.calendars).await?;
@@ -187,12 +188,22 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
     }
     text.push_str("\nCalendars:\n");
     let names = account.groups.names().await?;
-    // The names of what not everyone sees are only told together with what is in there.
-    let is_told = |audience: Audience| secrecy.clone().and(audience.into()) == secrecy;
-    for calendar in found.calendars.iter().filter(|calendar| is_told(calendar.audience)) {
+    // The names of what not everyone sees are only told together with what is in there, or where something as private has
+    // come up already.
+    let secrecy_now = known.clone().and(secrecy.clone());
+    let (told, others): (Vec<_>, Vec<_>) =
+        found.calendars.iter().partition(|calendar| secrecy_now.includes(calendar.audience));
+    for calendar in told {
         let whose = names.of(calendar.audience);
         let kind = if calendar.details.content.can_change() { "takes events" } else { "fills itself" };
         text.push_str(&format!("- {} “{}” in {whose}, {kind}\n", calendar.id, calendar.details.name));
+    }
+    if !others.is_empty() {
+        text.push_str(&format!(
+            "[There are {} more that not everyone sees. Before you make a calendar, or put something private into one, look \
+             them up with SQL in the table calendars of the database private.]\n",
+            others.len()
+        ));
     }
     if input.special_days {
         text.push_str("\nSpecial days, next time:\n");

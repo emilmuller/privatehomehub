@@ -51,8 +51,24 @@ pub(crate) fn is(device: Device) {
     }
 }
 
+#[cfg(not(test))]
 pub(crate) fn device() -> &'static Device {
     DEVICE.get().expect("the program says which device this is before it shows anything")
+}
+
+/// Tests are about what all devices have in common.
+#[cfg(test)]
+pub(crate) fn device() -> &'static Device {
+    DEVICE.get_or_init(|| Device {
+        settings: &[],
+        without: &[],
+        has_home: |_| true,
+        open_hub: |_| {},
+        search: None,
+        leaves: || Rc::new(|_| Vec::new()),
+        stand_on_wall: None,
+        hub_here: None,
+    })
 }
 
 /// A new version of the app that somebody can change to now.
