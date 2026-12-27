@@ -124,7 +124,7 @@ fn body(model: &Model, request: &Request<'_>) -> Value {
         });
         body["tools"] = tools.collect();
     }
-    match request.max_thinking.filter(|_| model.endpoint.is_at_home()) {
+    match request.max_thinking.filter(|_| model.is_at_home()) {
         None => {}
         // llama.cpp, Ollama and vLLM all know this one.
         Some(0) => body["reasoning_effort"] = "none".into(),
@@ -201,7 +201,13 @@ mod tests {
     #[test]
     fn a_signature_goes_back_to_the_model_that_gave_it() {
         let model = |name: &str| Model {
-            endpoint: Endpoint { protocol: Protocol::OpenAiChat, base_url: None, api_key: None, plan: false },
+            endpoint: Endpoint {
+                protocol: Protocol::OpenAiChat,
+                base_url: None,
+                api_key: None,
+                plan: false,
+                passes_on: false,
+            },
             name: name.into(),
             context_window: 100_000,
             max_output: 8000,
@@ -230,7 +236,13 @@ mod tests {
         let sent = |address: &str, max_thinking| {
             let base_url = Some(address.to_owned());
             let model = Model {
-                endpoint: Endpoint { protocol: Protocol::OpenAiChat, base_url, api_key: None, plan: false },
+                endpoint: Endpoint {
+                    protocol: Protocol::OpenAiChat,
+                    base_url,
+                    api_key: None,
+                    plan: false,
+                    passes_on: false,
+                },
                 name: "qwen".into(),
                 context_window: 100_000,
                 max_output: 8000,

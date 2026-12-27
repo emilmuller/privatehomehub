@@ -51,6 +51,7 @@ pub async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mut
         key: Some("secret key".into()),
         has_key: true,
         account: None,
+        passes_on: false,
     };
     let model = AiModel {
         name: "Fake".into(),

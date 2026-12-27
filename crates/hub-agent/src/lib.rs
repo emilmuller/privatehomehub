@@ -450,7 +450,7 @@ impl Shared {
         };
         let (who, mut reply, _) = self.reply_in_turn(line, occasion, &request(MOST_THINKING)).await?;
         // The others stop by themselves, and asking them again would only cost the same once more.
-        if reply.stop == Stop::Length && who.model.endpoint.is_at_home() {
+        if reply.stop == Stop::Length && who.model.is_at_home() {
             tracing::info!(model = who.model.name, job, "The model thought for too long, so it answers without");
             (reply, _) = self.reply_and_note(&who, occasion, &request(0)).await?;
         }

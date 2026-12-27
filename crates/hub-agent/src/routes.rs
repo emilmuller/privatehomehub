@@ -513,6 +513,7 @@ async fn at_home(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiP
             key: None,
             has_key: false,
             account: None,
+            passes_on: false,
         };
         let ai = agents.0.shared.spending.client();
         async move {

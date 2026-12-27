@@ -611,8 +611,13 @@ mod tests {
     use crate::{Endpoint, ToolDefinition};
 
     fn model() -> Model {
-        let endpoint =
-            Endpoint { protocol: Protocol::Claude, base_url: None, api_key: Some("key".into()), plan: false };
+        let endpoint = Endpoint {
+            protocol: Protocol::Claude,
+            base_url: None,
+            api_key: Some("key".into()),
+            plan: false,
+            passes_on: false,
+        };
         Model {
             endpoint,
             name: "claude-opus-5-6".into(),

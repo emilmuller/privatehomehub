@@ -74,8 +74,7 @@ async fn model(owner: &Session, script: Script) {
     };
     let app = Router::new().route("/v1/chat/completions", post(answer));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    // The hub takes this for an address somewhere else, although it leads to this computer as well.
-    let address = format!("http://0.0.0.0:{}/v1", listener.local_addr().unwrap().port());
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let settings = AiSettings {
         providers: vec![AiProvider {
@@ -85,6 +84,7 @@ async fn model(owner: &Session, script: Script) {
             key: Some("secret key".into()),
             has_key: true,
             account: None,
+            passes_on: true,
         }],
         models: vec![AiModel {
             name: "Fake".into(),

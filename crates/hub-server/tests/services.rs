@@ -98,6 +98,7 @@ async fn a_service_cannot_read_what_it_keeps() {
         key: Some("the key for the AI".into()),
         has_key: true,
         account: None,
+        passes_on: false,
     };
     emil.ai().change_settings(&AiSettings { providers: vec![provider], ..AiSettings::default() }).await.unwrap();
 

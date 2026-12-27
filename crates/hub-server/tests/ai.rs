@@ -197,6 +197,7 @@ async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Sen
             key: Some("secret key".into()),
             has_key: true,
             account: None,
+            passes_on: false,
         }],
         models: vec![AiModel {
             name: "Fake".into(),
@@ -217,17 +218,15 @@ async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Sen
     model
 }
 
-/// Two models from two providers. The one called Away is outside for the hub, because its address, which leads to this
-/// computer as well, is none that a home would have.
+/// Two models from two providers. The one called Away is outside for the hub, because its provider passes everything on.
 async fn at_home_and_away(owner: &Session, script: impl Fn(&Seen) -> Say + Send + Sync + 'static) -> FakeModel {
     let model = model(owner, 100_000, script).await;
     let mut settings = owner.ai().settings().await.unwrap();
     let provider = settings.providers[0].clone();
-    let outside = provider.address.clone().unwrap().replace("127.0.0.1", "0.0.0.0");
     settings.providers.push(AiProvider {
         name: "Outside".into(),
-        address: Some(outside),
         key: Some("other key".into()),
+        passes_on: true,
         ..provider
     });
     settings.models[0].name = "Home".into();

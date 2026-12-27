@@ -14,6 +14,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The assistant knows which device you write on and which others you have, so it can tell you where something opens or runs.
 - The assistant does what's obvious instead of suggesting it, such as moving an appointment when you write that the time has changed. It tells you about it, and you can undo it. It still asks before anything costs money, reaches someone outside your home or is deleted. “Helps out” under Autonomy is now the default for that, except for email and devices. To get suggestions only, choose “Suggests”.
 - If a model that runs at home is removed, chats that used it stay at home: another model at home answers, or you choose a new one.
+- Models that Ollama runs in its cloud no longer count as running at home. If you use a program such as LiteLLM that passes requests on to a cloud service, choose “Sends requests to the internet” for it in the AI settings.
 - The assistant can move work between your computers, also changes that aren't in git yet. You can undo it like any other change.
 - Builds and tests that keep a computer busy run one after another there, even if several chats start them. The chat shows what a command is waiting for.
 - Commands can use other folders after you allow a folder once. You can undo what they change there, too.

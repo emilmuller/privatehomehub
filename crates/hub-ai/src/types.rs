@@ -30,6 +30,9 @@ pub struct Endpoint {
     /// then, and not everything else that the provider has is allowed.
     #[serde(default)]
     pub plan: bool,
+    /// Whoever answers there passes the questions on to a service outside.
+    #[serde(default)]
+    pub passes_on: bool,
 }
 
 impl std::fmt::Debug for Endpoint {
@@ -47,7 +50,7 @@ impl Endpoint {
 
     /// Whether it runs on a computer at home, so that nothing it reads leaves the house.
     pub fn is_at_home(&self) -> bool {
-        self.base_url.as_deref().is_some_and(hub_internet::is_at_home)
+        !self.passes_on && self.base_url.as_deref().is_some_and(hub_internet::is_at_home)
     }
 }
 
@@ -90,6 +93,21 @@ pub struct Model {
     /// What the provider charges, when the owner or the provider said so.
     #[serde(default)]
     pub price: Option<Price>,
+}
+
+impl Model {
+    /// Whether nothing that it reads leaves the house.
+    pub fn is_at_home(&self) -> bool {
+        self.endpoint.is_at_home() && !is_in_the_cloud(&self.name)
+    }
+}
+
+/// Ollama offers models that run on its own servers through the same address as those on the computer, and only their
+/// names tell. These are its rules.
+fn is_in_the_cloud(name: &str) -> bool {
+    let Some((_, tag)) = name.rsplit_once(':') else { return false };
+    let tag = tag.trim().to_lowercase();
+    tag == "cloud" || (tag.ends_with("-cloud") && !tag.contains('/'))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
