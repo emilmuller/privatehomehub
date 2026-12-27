@@ -501,6 +501,16 @@ impl ListState {
         Some(scroll_top >= scroll_max)
     }
 
+    /// Whether the list is scrolled so far that nothing of the item `item` is in sight anymore, nor of those before it.
+    /// A view that only asks this isn't built again for every step of a scroll, as it is with
+    /// [`Self::logical_scroll_top`].
+    pub fn is_past(&self, item: usize) -> bool {
+        let state = self.0.borrow();
+        let is_past = state.logical_scroll_top().item_ix > item;
+        crate::fast::layers::invalidate::note_past_read(&state.version, item, is_past);
+        is_past
+    }
+
     /// Inform the list state that the items in `old_range` have been replaced
     /// by `count` new items that must be recalculated.
     pub fn splice(&self, old_range: Range<usize>, count: usize) {

@@ -237,7 +237,7 @@ impl Feed {
         if rows == self.rows {
             return;
         }
-        let is_near = self.list.logical_scroll_top().item_ix <= 1;
+        let is_near = !self.list.is_past(1);
         let first = self.rows.iter().find_map(|row| match row {
             Row::Post(id) => rows.iter().position(|row| *row == Row::Post(*id)),
             _ => None,
@@ -292,7 +292,7 @@ impl Feed {
 
     /// Tells the hub that somebody has seen what is new.
     fn tell(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let is_near = self.list.logical_scroll_top().item_ix <= 2;
+        let is_near = !self.list.is_past(2);
         let Some(posts) = self.newest.read(cx).posts().ready() else { return };
         if is_near && posts.unseen > 0 && window.is_window_active() {
             self.new.extend(posts.posts.iter().filter(|post| post.is_new).map(|post| post.id));
@@ -392,7 +392,7 @@ impl Render for Feed {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.rise(window, cx);
         self.tell(window, cx);
-        if self.list.logical_scroll_top().item_ix == 0 {
+        if !self.list.is_past(0) {
             self.above.clear();
         }
         let rows = cx.processor(|this, index, window, cx| this.row(index, window, cx));

@@ -191,6 +191,20 @@ fn begin_scrolling_children(
         return bypass;
     };
     if !scrolls(style) || inside_layer(window) || !active(window, cx) {
+        #[cfg(feature = "profiler")]
+        if scrolls(style) && crate::fast::layers::invalidate::scrolled(window, id) {
+            crate::fast::why::note_scroll(
+                crate::fast::layers::invalidate::owner_view(window),
+                || {
+                    let why = if inside_layer(window) {
+                        "it's inside something else that scrolls"
+                    } else {
+                        "nothing is kept right now, as while something is dragged"
+                    };
+                    Some(why.into())
+                },
+            );
+        }
         return bypass;
     }
     let viewport = window.content_mask().bounds;
@@ -378,50 +392,28 @@ fn repaint_children(
     painting: Painting,
     f: impl FnOnce(&mut Window, &mut App),
 ) {
-    match bake_background(window) {
-        Some(background) => repaint(window, cx, painting, background, f),
-        None => paint_unbaked(window, cx, painting, f),
-    }
+    let background = bake_background(window);
+    repaint(window, cx, painting, background, f);
+}
+
+/// Whether the layer of `id` replays its content into the frame rather than
+/// compositing tiles of it: a list's does, and one over something that no
+/// tile can be cleared with (see [`LayerRecord::replayed`]). Its paint
+/// operations are drawn again, moved, over the viewport, costing the frame
+/// what drawing them costs, without rendering, laying out or prepainting
+/// them again, and without tiles to rasterize or to keep within budget.
+pub(crate) fn replays(layer: &Layer) -> bool {
+    layer.rows.list || layer.record.as_ref().is_some_and(|record| record.replayed)
 }
 
 /// The opaque colour a layer's tiles are cleared with: what the frame has
 /// painted so far under the viewport, the current content mask, if it is
 /// one solid quad covering it (spec §5.2).
-/// Whether the layer of `id` replays its content into the frame rather than
-/// compositing tiles of it: a list's does. Its rows' paint operations are
-/// drawn again, moved, over the viewport, costing the frame what drawing
-/// the rows it shows costs, without rendering, laying out or prepainting
-/// them again, and without tiles to rasterize or to keep within budget.
-pub(crate) fn replays(window: &Window, id: &GlobalElementId) -> bool {
-    window
-        .fast_layers
-        .layers
-        .get(id)
-        .is_some_and(|layer| layer.rows.list)
-}
-
 pub(crate) fn bake_background(window: &Window) -> Option<Rgba> {
     let window_opaque =
         window.platform_window.background_appearance() == WindowBackgroundAppearance::Opaque;
     let viewport = window.snapped_content_mask().bounds;
     background::bake(&window.next_frame.scene, viewport, window_opaque)
-}
-
-/// Paints content prepainted for a layer straight into the frame, as
-/// without one, because the layer's tiles could not be cleared with what is
-/// under them. The layer keeps no content, so that it is painted afresh.
-fn paint_unbaked(
-    window: &mut Window,
-    cx: &mut App,
-    painting: Painting,
-    f: impl FnOnce(&mut Window, &mut App),
-) {
-    let id = painting.id.clone();
-    // Nested views were prepainted inside the layer, and are painted so.
-    window.fast_layers.painting = Some(painting);
-    f(window, cx);
-    window.fast_layers.painting = None;
-    crate::fast::layers::policy::defer_unbaked(window, &id);
 }
 
 /// Carries out a `Composite` decision for the container `id`, scrolled to
@@ -440,7 +432,7 @@ pub(crate) fn composite_at(
     id: &GlobalElementId,
     translation: Point<ScaledPixels>,
 ) {
-    if replays(window, id) {
+    if window.fast_layers.layers.get(id).is_some_and(replays) {
         insert_layer(window, id, translation, 0);
         return;
     }
@@ -467,9 +459,10 @@ pub(crate) fn composite_at(
         }
         None => {
             // The tiles cannot be cleared with what is under them now: the
-            // content is drawn into the frame, and painted afresh next time.
+            // content is drawn into the frame, and painted afresh next time,
+            // to be replayed from then on.
             let record = layer.record.take().expect("checked above");
-            crate::fast::layers::policy::defer_unbaked(window, id);
+            layer.policy.forget_painted();
             draw_into_frame(window, record.content.operations(), translation);
             let viewports = viewports(window);
             insert_overlay(
@@ -487,8 +480,8 @@ pub(crate) fn composite_at(
 /// Composites the layer of the container `id` into the frame at
 /// `translation`, `dirtied` of its tiles new this frame: its tile quads
 /// over the viewport, the current content mask, and its [`LayerFrame`].
-/// Content whose overlay cannot be drawn over its tiles
-/// ([`LayerRecord::has_paths`]) is drawn into the frame instead.
+/// Content that is replayed (see [`replays`]) is drawn into the frame
+/// instead.
 pub(crate) fn insert_layer(
     window: &mut Window,
     id: &GlobalElementId,
@@ -502,7 +495,7 @@ pub(crate) fn insert_layer(
     let Some(record) = layer.record.as_ref() else {
         return;
     };
-    if layer.rows.list {
+    if replays(layer) {
         let content = record.content.clone();
         let viewport = viewports(window).snapped;
         let in_content = Bounds {
@@ -513,11 +506,6 @@ pub(crate) fn insert_layer(
         let stats = &mut window.layout_engine.as_mut().unwrap().retention.stats;
         stats.layer_frames_composited += 1;
         policy::note_work(window, id, 0.);
-        return;
-    }
-    if record.has_paths {
-        let content = record.content.clone();
-        draw_into_frame(window, content.operations(), translation);
         return;
     }
     let viewports = viewports(window);
@@ -848,12 +836,14 @@ pub(crate) fn all_tiles(hashes: &FxHashMap<TileCoord, u64>) -> Vec<TileCoord> {
     all
 }
 
-/// Paints the content into the layer's scene and records it.
+/// Paints the content into the layer's scene and records it. Without a
+/// `background` for its tiles it gets none, and is replayed (see
+/// [`LayerRecord::replayed`]).
 fn repaint(
     window: &mut Window,
     cx: &mut App,
     mut painting: Painting,
-    background: Rgba,
+    background: Option<Rgba>,
     f: impl FnOnce(&mut Window, &mut App),
 ) {
     window.content_mask_stack.push(ContentMask {
@@ -892,11 +882,16 @@ fn repaint(
         origin: region.origin + to_content,
         size: region.size,
     };
-    let (content, overlay) = crate::fast::layers::overlay::lift(content);
-    let has_paths = content
-        .paint_operations
-        .iter()
-        .any(|operation| matches!(operation, PaintOperation::Primitive(Primitive::Path(_))));
+    // What is replayed is drawn in its order, paths and all.
+    let (content, overlay) = match background {
+        Some(_) => crate::fast::layers::overlay::lift(content),
+        None => (content, Rc::from([])),
+    };
+    let replayed = background.is_none()
+        || content
+            .paint_operations
+            .iter()
+            .any(|operation| matches!(operation, PaintOperation::Primitive(Primitive::Path(_))));
     let mut visible = painting.viewport.scale(scale_factor);
     visible.origin += to_content;
     let mut rendered_work = 0;
@@ -912,7 +907,11 @@ fn repaint(
         &painting.id,
         rendered_work as f32 / visible_work.max(1) as f32 * crate::fast::layers::work::REPAINT_COST,
     );
-    let hashes = tile_hashes(&content, TILE_SIZE, region);
+    let hashes = match replayed {
+        true => FxHashMap::default(),
+        false => tile_hashes(&content, TILE_SIZE, region),
+    };
+    let background = background.unwrap_or_default();
 
     let views = crate::fast::layers::invalidate::content_views(window, &painting.prepaint_range);
     let layer = layer_mut(window, &painting.id);
@@ -937,7 +936,7 @@ fn repaint(
         dependencies: painting.dependencies.union(&paint_dependencies),
         views,
         handing: RenderDependencies::default(),
-        has_paths,
+        replayed,
         overlay,
         view_layouts: Rc::new(mem::take(&mut painting.view_layouts)),
         a11y: painting.a11y.take(),
