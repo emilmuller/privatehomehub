@@ -11,7 +11,7 @@ use std::{
 use gpui_util::collections::{FxHashMap, FxHashSet, TypeIdHashMap};
 use smallvec::SmallVec;
 
-use crate::{App, Context, Entity, EntityId, EntityMap, ListOffset, Window};
+use crate::{App, Context, Effect, Entity, EntityId, EntityMap, ListOffset, Window};
 
 /// The app's side of recording what retained subtrees read: when each global
 /// last changed, and what was read while a recording is open.
@@ -1010,6 +1010,9 @@ pub(crate) fn note_update(entities: &mut EntityMap, entity_id: EntityId) {
 /// every text field in it built again for that, with each picture. Upstream doesn't draw a frame for what a listener keeps to
 /// itself either. One that changes something and has it shown by somebody else tells them, with a notification, an event or
 /// something for later, and then everything it updated counts as always.
+///
+/// A global that it writes says nothing about what it updated: what reads the global is built again for that anyway.
+/// Text fields keep in one which of them takes the wheel.
 #[inline]
 pub(crate) fn listen(
     window: &mut Window,
@@ -1018,7 +1021,9 @@ pub(crate) fn listen(
 ) {
     let told = |window: &Window, cx: &App| {
         let later = window.next_frame_callbacks.borrow().len();
-        (cx.entities.access_log.notices, cx.pending_effects.len(), later)
+        let effects = cx.pending_effects.iter();
+        let effects = effects.filter(|effect| !matches!(effect, Effect::NotifyGlobalObservers { .. })).count();
+        (cx.entities.access_log.notices, effects, later)
     };
     let before = told(window, cx);
     let outer = cx.entities.access_log.heard.replace(Vec::new());

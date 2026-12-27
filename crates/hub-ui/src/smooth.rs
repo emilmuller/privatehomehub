@@ -254,8 +254,8 @@ impl Element for Smooth {
             if starts || laid.moving {
                 TO_COME.set(TO_COME.get() + wanted - bounds.size.height);
             }
-            // Children can turn out to be nothing, which only shows when they are laid out.
-            if wanted == px(0.) && laid.part == 1. {
+            // Children can turn out to be nothing, which only shows when they are laid out. Then the gap above them goes too.
+            if wanted == px(0.) && laid.part == 1. && self.gap != px(0.) {
                 window.request_animation_frame();
             }
             if starts {

@@ -38,6 +38,8 @@ struct Log {
     refreshed: Option<&'static Location<'static>>,
     /// Why a view wasn't drawn from the last frame around what changed in it.
     around: FxHashMap<EntityId, String>,
+    /// Why what scrolls in a view is drawn again for each step, instead of only moved.
+    scrolls: FxHashMap<EntityId, String>,
     built: Vec<Built>,
 }
 
@@ -109,6 +111,45 @@ pub(crate) fn note_around(id: &GlobalElementId, why: impl FnOnce() -> String) {
     }
 }
 
+/// Notes why a list builds the row again that `views` are in.
+#[inline(always)]
+pub(crate) fn note_row(views: &[EntityId], why: impl FnOnce() -> String) {
+    if trace_enabled() && !views.is_empty() {
+        let why = format!("its row is built again: {}", why());
+        LOG.with_borrow_mut(|log| {
+            for view in views {
+                log.around.insert(*view, why.clone());
+            }
+        });
+    }
+}
+
+/// Notes why what scrolls in `view` is drawn again instead of only moved. Without a reason, the one from before stays.
+#[inline(always)]
+pub(crate) fn note_scroll(view: Option<EntityId>, why: impl FnOnce() -> Option<String>) {
+    if trace_enabled()
+        && let Some(view) = view
+        && let Some(why) = why()
+    {
+        LOG.with_borrow_mut(|log| log.scrolls.insert(view, why));
+    }
+}
+
+/// Notes that what scrolls in `view` was only moved.
+#[inline(always)]
+pub(crate) fn note_moved(view: Option<EntityId>) {
+    if trace_enabled()
+        && let Some(view) = view
+    {
+        LOG.with_borrow_mut(|log| log.scrolls.remove(&view));
+    }
+}
+
+/// The type of the view that an entity is.
+pub(crate) fn type_of(entity: EntityId) -> &'static str {
+    LOG.with_borrow(|log| log.types.get(&entity).copied().unwrap_or("something"))
+}
+
 /// Notes that `view` is about to be built.
 #[inline(always)]
 pub(crate) fn note_built(
@@ -137,15 +178,20 @@ fn reason(entity: EntityId, id: &GlobalElementId, window: &Window, cx: &App) -> 
             None => "the whole window was refreshed".into(),
         };
     }
+    let around = LOG.with_borrow(|log| log.around.get(&entity).cloned());
     let retained = &window.rendered_frame.retained;
     let Some(record) = retained.find(id).map(|index| &retained.records[index]) else {
-        return "it wasn't there before".into();
+        return around.unwrap_or_else(|| "it wasn't there before".into());
     };
     let notified = |entity: &EntityId| LOG.with_borrow(|log| log.notified.get(entity).copied());
     if let Some(from) = notified(&entity) {
-        return format!("notified by {from}");
+        let scrolls = LOG.with_borrow(|log| log.scrolls.get(&entity).cloned());
+        let scrolls = scrolls.map_or(String::new(), |why| {
+            format!(", and what scrolls in it is drawn again because {why}")
+        });
+        return format!("notified by {from}{scrolls}");
     }
-    if let Some(why) = LOG.with_borrow(|log| log.around.get(&entity).cloned()) {
+    if let Some(why) = around {
         return why;
     }
     let reads = &record.dependencies;

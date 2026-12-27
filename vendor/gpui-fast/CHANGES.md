@@ -102,7 +102,7 @@ Inter and other fonts have a black heart, sun and arrow of their own. `❤️` s
 
 ## Why something is built
 
-With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views were built and why, in words: who called `notify`, what they read that changed and who updated it, or why they couldn't be taken from the last frame around something in them. It is in `src/fast/why.rs`. `notify`, `update` and `request_animation_frame` are `#[track_caller]` for this.
+With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views were built and why, in words: who called `notify`, what they read that changed and who updated it, or why they couldn't be taken from the last frame around something in them. While something scrolls, it also says why that is painted again instead of only moved, and why a list builds one of its rows again. It is in `src/fast/why.rs`. `notify`, `update` and `request_animation_frame` are `#[track_caller]` for this.
 
 ## What a window shows can be measured
 
@@ -110,9 +110,17 @@ While `HUB_TEXTS` names a folder, each window writes a file there whenever it dr
 
 ## A listener that tells nobody changes nothing
 
-gpui-fast builds a view again if something it read was updated, also without a notification, when it's in a view that is built. Text fields listen to every step of the wheel and every move of the pointer, and note in their state that it isn't for them. So all text fields of a page were built with each picture while a list next to them scrolled. With this change, what a listener for the pointer updates only counts if it also tells somebody: with a notification, an event, or something for later or for the next frame. It is `listen` in `src/fast/dependencies.rs`, `dispatch_mouse_event` in `src/window.rs` calls it, and the tests are in `src/fast/tests/page_parts.rs`.
+gpui-fast builds a view again if something it read was updated, also without a notification, when it's in a view that is built. Text fields listen to every step of the wheel and every move of the pointer, and note in their state that it isn't for them. So all text fields of a page were built with each picture while a list next to them scrolled. With this change, what a listener for the pointer updates only counts if it also tells somebody: with a notification, an event, or something for later or for the next frame. A global that it writes isn't enough, because what reads the global is built again anyway. It is `listen` in `src/fast/dependencies.rs`, `dispatch_mouse_event` in `src/window.rs` calls it, and the tests are in `src/fast/tests/page_parts.rs`.
 
 After somebody has scrolled, only what is under the pointer then is built, and not the whole window. That is in `src/fast/layers/hover_freeze.rs`.
+
+## What scrolls is only moved, whatever is behind it
+
+gpui-fast paints what is in a box that scrolls once, into tiles, and only moves them after that. The tiles need one opaque color behind the box. Over a photo, a color gradient or a page that lets the wallpaper through, gpui-fast painted everything again for each step. With this change, such a box keeps what it painted and draws that again, moved, as a `list` does with its rows. It is `replayed` in `src/fast/layers/record.rs` and `replays` in `src/fast/layers/paint.rs`.
+
+- `Window::with_id_beside` is for what an element draws around what it holds, such as the bar of a box that scrolls. If the bar fades, that isn't something that moves in the box, which would have to be painted again.
+- `ListState::is_past` says whether a list is scrolled past one of its items. A view that asks for the offset is built for each step, and one that only asks this is built when the answer changes. It is `Read::Past` in `src/fast/layers/invalidate.rs`.
+- The tests are in `src/fast/tests/layers.rs`, `layers_lists.rs` and `page_parts.rs`.
 
 ## A window that moves isn't built again
 

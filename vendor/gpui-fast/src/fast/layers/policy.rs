@@ -131,6 +131,11 @@ pub(crate) struct LayerPolicy {
 }
 
 impl LayerPolicy {
+    /// Has the content painted afresh, because the layer no longer holds it.
+    pub(crate) fn forget_painted(&mut self) {
+        self.painted_in = None;
+    }
+
     /// How often `owner` was notified since the container was last looked
     /// at, if it held the container then.
     pub(crate) fn owner_notifies_since(&self, owner: EntityId) -> Option<u64> {
@@ -248,8 +253,9 @@ pub(crate) fn decide(
     // no more than drawing the list without it, so it is not demoted for its
     // estimated work, and has no tiles to keep within budget. It is demoted
     // for content that changes on nearly every frame (see
-    // [`LIST_DEMOTE_AFTER_CHANGED_FRAMES`]).
-    let replayed = layer.rows.list;
+    // [`LIST_DEMOTE_AFTER_CHANGED_FRAMES`]). The same goes for other content
+    // that is replayed (see [`LayerRecord::replayed`]).
+    let replayed = super::paint::replays(layer);
     let mut demoted_until = policy.demoted_until;
     let changed_while_demoted =
         demoted_until.is_some() && invalidate::changed_without_layer(window, cx, id);
@@ -363,6 +369,37 @@ pub(crate) fn decide(
         demote |= history.count_ones() >= changed_frames;
     }
     let decision = if demote { Decision::Bypass } else { decision };
+    #[cfg(feature = "profiler")]
+    if scrolled && decision == Decision::Composite {
+        crate::fast::why::note_moved(invalidate::owner_view(window));
+    } else if scrolled {
+        crate::fast::why::note_scroll(invalidate::owner_view(window), || {
+            if owner_animating {
+                return Some("something beside it moves".into());
+            }
+            let layer = &window.fast_layers.layers[id];
+            let Some(record) = &layer.record else {
+                return match () {
+                    () if layer.policy.surfaces_without_layer => {
+                        Some("something in it is placed by the system".into())
+                    }
+                    () if leapt => Some("it moves by more than what is seen of it".into()),
+                    () if streak < PROMOTE_AFTER_SCROLLED_FRAMES => {
+                        Some("it only just began to scroll".into())
+                    }
+                    // It was tried before, and that reason stays.
+                    () => None,
+                };
+            };
+            if ineligible {
+                Some(why_ineligible(window, id, record))
+            } else if changed {
+                Some(invalidate::why_changed(window, cx, id, record))
+            } else {
+                demote.then(|| "drawing it once takes too much".into())
+            }
+        });
+    }
 
     let starting_cache = decision == Decision::Repaint && layer.record.is_none();
     let owner = invalidate::owner_view(window);
@@ -528,17 +565,15 @@ pub(crate) fn note_work(window: &mut Window, id: &GlobalElementId, work: f32) {
 }
 
 /// Whether the content `record` holds can ever be composited from a layer:
-/// its overlay can be drawn over its tiles (see [`LayerRecord::has_paths`]),
-/// and the tiles covering its viewport fit the budget.
-/// A layer whose content does not is demoted.
+/// the tiles covering its viewport fit the budget. A layer whose content does
+/// not is demoted. Content that is replayed has no tiles.
 fn fits(window: &Window, record: &LayerRecord) -> bool {
     let scale_factor = window.scale_factor();
     // A viewport straddles one more tile than it spans on each axis.
     let tiles = |extent: Pixels| (extent.0 * scale_factor / TILE_SIZE as f32).ceil() as u64 + 1;
     let viewport = record.viewport.size;
     let tile_bytes = TILE_SIZE * TILE_SIZE * 4;
-    !record.has_paths
-        && tiles(viewport.width) * tiles(viewport.height) * tile_bytes <= TILE_BUDGET_BYTES
+    tiles(viewport.width) * tiles(viewport.height) * tile_bytes <= TILE_BUDGET_BYTES
 }
 
 /// Whether the content `record` holds of the scroll container `id` can be
@@ -558,6 +593,21 @@ fn eligible(
         && paint.start.input_handlers_index == paint.end.input_handlers_index
         && !policy.content_anchored
         && !invalidate::animation_frame_requested(window, id)
+}
+
+/// What of [`eligible`] the content isn't, in words.
+#[cfg(feature = "profiler")]
+fn why_ineligible(window: &Window, id: &GlobalElementId, record: &LayerRecord) -> String {
+    let (prepaint, paint) = (&record.prepaint_range, &record.paint_range);
+    if prepaint.start.deferred_draws_index != prepaint.end.deferred_draws_index {
+        "something in it is drawn on top of the window".into()
+    } else if paint.start.input_handlers_index != paint.end.input_handlers_index {
+        "somebody types in it".into()
+    } else if let Some(who) = invalidate::who_animates(window, id) {
+        format!("something in it asks for the next frame: {who}")
+    } else {
+        "something in it is anchored, or tells others where it is".into()
+    }
 }
 
 /// Drops every layer when the window's size or scale factor changed since
@@ -661,20 +711,6 @@ fn covers(
         && wanted.origin.y >= painted.origin.y
         && wanted.right() <= painted.right()
         && wanted.bottom() <= painted.bottom()
-}
-
-/// Keeps the container `id`, whose background could not be baked into its
-/// tiles, on today's path for a while: a background that cannot be baked
-/// (a translucent window, a gradient) seldom becomes one that can, and
-/// painting a layer every scrolled frame that cannot be composited costs a
-/// repaint for nothing.
-pub(crate) fn defer_unbaked(window: &mut Window, id: &GlobalElementId) {
-    let frame = window.fast_layers.frame;
-    if let Some(layer) = window.fast_layers.layers.get_mut(id) {
-        layer.record = None;
-        layer.policy.painted_in = None;
-        layer.policy.retry_at = Some(frame + REPROMOTE_AFTER_STABLE_FRAMES);
-    }
 }
 
 impl Layer {
