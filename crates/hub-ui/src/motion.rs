@@ -123,13 +123,19 @@ impl Moves for Glide {
 
     fn transition(self) -> Transition {
         let takes = self.takes();
-        Transition::new(takes).ease(move |t| self.share(takes.mul_f32(t)))
+        Transition::new(takes).ease(move |t| part_of(self, takes, t))
     }
 
     fn animation(self) -> Animation {
         let takes = self.takes();
-        Animation::new(takes).with_easing(move |t| self.share(takes.mul_f32(t)))
+        Animation::new(takes).with_easing(move |t| part_of(self, takes, t))
     }
+}
+
+/// A spring only comes close to where it goes, and what fades has to be gone in the end. Otherwise it is still built, and
+/// the Tab key and screen readers get to what nobody sees.
+fn part_of(glide: Glide, takes: Duration, t: f32) -> f32 {
+    if t >= 1. { 1. } else { glide.share(takes.mul_f32(t)) }
 }
 
 /// How close to its end something counts as there, as a share of its way.
@@ -380,4 +386,17 @@ pub(crate) fn blend(from: gpui_kit::Hsla, to: gpui_kit::Hsla, t: f32) -> gpui_ki
 
 pub fn mix(from: f32, to: f32, share: f32) -> f32 {
     from + (to - from) * share
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_fades_is_gone_in_the_end() {
+        for glide in [USUAL, MOVES, ZOOMS] {
+            assert_eq!(part_of(glide, glide.takes(), 0.), 0.);
+            assert_eq!(part_of(glide, glide.takes(), 1.), 1.);
+        }
+    }
 }
