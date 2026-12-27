@@ -1355,8 +1355,7 @@ async fn it_works_on_its_own_and_with_helpers() {
     let due = "update schedules set next_at = now() - interval '1 hour'";
     sqlx::raw_sql(due).execute(&mut books).await.unwrap();
     let hub = hub.restart().await;
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert!(ai.schedules().await.unwrap()[0].last_at.is_some());
+    until_task(&ai, "the look at the plants", |task| task.last_at.is_some()).await;
     assert!(ai.conversation(schedule.conversation).await.unwrap().entries.is_empty());
 
     let mut home = hub.home().await;
