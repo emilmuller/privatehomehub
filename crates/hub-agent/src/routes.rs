@@ -12,6 +12,7 @@ use axum::{
 };
 use futures::{StreamExt, stream::BoxStream};
 use hub_browser::{Held, Press, Size, View};
+use hub_files::FilesError;
 use hub_live::To;
 use hub_notice::Here;
 use hub_protocol::{
@@ -52,7 +53,9 @@ use crate::{
     answer,
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of, word},
     computers::NotDone,
-    context, doubts,
+    context,
+    documents::AddError,
+    doubts,
     finds::CONVERSATIONS,
     handling, helpers, ideas, mcp, moving,
     own::Own,
@@ -110,6 +113,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/conversations/{id}/helpers", get(all_helpers))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
+        .route("/documents/{file}", post(read_for_the_wiki))
         .route("/projects", get(all_projects).post(make_project))
         .route("/projects/{id}", patch(change_project).delete(remove_project))
         .route("/projects/{id}/things", get(project_things).post(add_things))
@@ -1174,6 +1178,28 @@ async fn add_things(mine: Mine, Path(id): Path<Uuid>, add: Sent<AddThings>) -> R
 
 async fn take_thing_out(mine: Mine, Path((id, thing)): Path<(Uuid, Uuid)>) -> Reply<()> {
     Ok(Json(mine.account.take_out_of_project(id, thing).await?))
+}
+
+// Documents
+
+/// Somebody wants what stands in a file in the wiki of those who can see it.
+async fn read_for_the_wiki(mine: Mine, Path(file): Path<Uuid>) -> Reply<()> {
+    if mine.account.models().is_empty() {
+        return Err(ApiError::bad_request("Set up an AI model first"));
+    }
+    let added = mine.agents.read_for_the_wiki(&mine.account, file).await;
+    Ok(Json(added?))
+}
+
+impl From<AddError> for ApiError {
+    fn from(error: AddError) -> Self {
+        match error {
+            AddError::Files(FilesError::NotFound) => Self::not_found(),
+            AddError::Files(FilesError::BadRequest(why)) | AddError::Empty(why) => Self::bad_request(why),
+            AddError::Files(other) => anyhow::Error::from(other).into(),
+            AddError::Other(error) => error.into(),
+        }
+    }
 }
 
 // Schedules

@@ -21,6 +21,7 @@ mod copies;
 mod deeds;
 mod deleted;
 mod devices;
+mod documents;
 mod doubts;
 mod engines;
 mod filing;

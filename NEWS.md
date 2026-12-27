@@ -4,6 +4,12 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
+- Search finds pages, settings and buttons by what you call them, not only by their names. Type “bigger text”, “log out” or “stolen laptop”, in English or Norwegian. A typo in a long word is fine.
+- Write a whole event in its title, such as “Swimming with Leo every Tuesday at 17:00 at the pool”. The time, repeat, people and location are filled in below, where you can change them.
+- “Send” for photos and files: right-click them and choose a person, a group or an email. If you have no chat with that person yet, one is started.
+- Attach photos that are on your hub to messages, posts, emails and chats with the assistant, without downloading them first. Choose “From Photos” when you attach something.
+- Click a person under New chat to start the chat right away. Check several people for a group.
+- Photos has its trash in the list on the left, and a photo in a large window shows its details, comments and people from the start.
 - Answers you can use. When there's something left to do, the assistant builds what you need for it right in the chat, such as a list to check off, a calculation you can adjust, or buttons that add things or write to someone. It isn't limited to ready-made parts. What you check, pick or fill in is still there when you come back, also on your other devices, and the assistant takes it into account.
 - Choosing how something repeats is easier: press the days, such as Mon, or type “every other Friday” or “3 months after it was last done”. The date changes to the first day that matches. It's the same for tasks and events.
 - Upload without choosing a folder. The assistant looks at the beginning of each file, puts it in the right folder and gives files like “scan_0042.pdf” a better name. You see where everything is and can undo it. Files stay private, and the assistant asks before it moves one to a shared folder. To choose the folder yourself, use the arrow next to “Upload”.
@@ -35,6 +41,11 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home, then sign in with a passkey or approve the sign-in on another device. Chats and calls aren't available in a browser yet.
 - Safer installing: if you install another version over your hub, it backs up your data and checks that the version works. If it doesn't, the hub returns to the previous one.
 - One page for your computers: Settings > Computers shows which ones the assistant can work on, which folders it uses there, and what is running. Share a computer with a group or everyone at home, and each person's assistant gets a separate space there. Nobody can get to your files.
+- Fields for anything: add an allergy, a shoe size or a paint color to a contact, an event, a place or a page, or let the assistant do it. Each field shows who can see it.
+- The assistant reads long documents about your home, such as an inspection report, from the first page to the last and adds what matters to the wiki. To add any other file, choose “Add to wiki” in its menu.
+- Tables in the wiki list each table once. The rows show who can see them, and “Show all tables” adds the ones that the hub uses itself.
+- Sources in the wiki open where the information is: a memory, a version of a page, or the right page of a PDF.
+- Change your password in Settings > Sign-in and security. If you forgot it, confirm with a passkey instead. The app offers to create one when you create your account.
 - The start window shows more of your background: your apps are in even rows at the top, and everything you can create is under New.
 
 ## 0.4.0

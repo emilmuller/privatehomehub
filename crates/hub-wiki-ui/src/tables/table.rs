@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::table::{DataTable, TableEvent, TableState};
+use gpui_kit::component::table::{DataTable, TableDelegate, TableEvent, TableState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClipboardItem, Context, Entity, EventEmitter, Focusable, KeyDownEvent, Pixels,
@@ -14,23 +14,34 @@ use hub_app::{
     AccessChip, Account, AskHub, Fact, Loaded, can_undo, failure, gone, on_change_of, online, seen_by, seen_by_whom,
     words::many,
 };
-use hub_client::protocol::{
-    Audience,
-    tables::{
-        ChangedCell, ColumnKind, MOST_TABLE_ROWS, NewCell, TABLE_ROWS, TableCard, TableCell, TableChange, TableColumn,
-        TableRow, TableRows, TableView,
+use hub_client::{
+    Error, Session,
+    protocol::{
+        Audience,
+        tables::{
+            ChangedCell, Field as Known, MOST_TABLE_ROWS, NewCell, TABLE_ROWS, TableCard, TableCell, TableChange,
+            TableChanged, TableColumn, TableRow, TableRows, TableView,
+        },
+        wiki::{AppliesTo, Topic},
     },
-    wiki::{AppliesTo, Topic},
 };
 use hub_elements_ui::ask_to_change;
+use hub_fields_ui::{
+    edit as edit_detail, fill as fill_detail,
+    values::{choices, kind_of, to_write},
+};
 use hub_instructions_ui::Instructions;
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, Segmented, StyledText, Tone,
     Toolbar, open_menu, page_column, paper, screen, smooth,
 };
 
+use uuid::Uuid;
+
 use super::{
-    grid::{Editing, Grid, ROW},
+    all_of,
+    column::edit_column,
+    grid::{Editing, Grid, ROW, Which},
     row::edit_row,
 };
 use crate::reading::Leads;
@@ -39,8 +50,8 @@ use crate::reading::Leads;
 const PAUSE: Duration = Duration::from_millis(200);
 /// Whatever has more letters is not read in a cell.
 const LONG: usize = 90;
-/// There may be more things than the list to choose from has.
-const MOST_CHOICES: usize = 200;
+
+const NOT_APART: &str = "Nothing tells the rows of this table apart. Ask your assistant to change them.";
 
 /// What somebody looks at of a table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +73,6 @@ enum Ask {
 }
 
 pub struct TablePage {
-    of: Audience,
     name: String,
     card: Loaded<TableCard>,
     grid: Entity<TableState<Grid>>,
@@ -77,19 +87,49 @@ pub struct TablePage {
     room: Rc<Cell<Pixels>>,
 }
 
-/// Somebody writes what a column means, or what the table is for.
+/// Somebody writes what the table is for.
 struct Explaining {
-    column: Option<String>,
     was: String,
     text: Entity<InputState>,
     is_busy: bool,
     _typing: Subscription,
 }
 
+/// How somebody changes a value.
+enum Way {
+    /// Where it stands, in the table of these people.
+    Here(Audience),
+    /// As a detail of the thing that the row is about, for only some of those who see the row.
+    Detail(Uuid, Known),
+    /// The same for one that isn't there yet.
+    NewDetail(Uuid, Audience),
+    /// Not at all, and why.
+    No(SharedString),
+}
+
+/// How something is undone.
+enum Back {
+    Deed(Uuid),
+    Change(Audience, String, TableChange),
+}
+
+impl Back {
+    /// Undoes them all, the last one first.
+    async fn all(all: Vec<Self>, session: Session) -> Result<(), Error> {
+        for back in all.into_iter().rev() {
+            match back {
+                Self::Deed(deed) => drop(session.undo_change(deed).await?),
+                Self::Change(of, table, change) => drop(session.change_wiki_table(of, &table, &change).await?),
+            }
+        }
+        Ok(())
+    }
+}
+
 impl EventEmitter<Leads> for TablePage {}
 
 impl TablePage {
-    pub fn new(of: Audience, name: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(name: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let page = cx.weak_entity();
         let grid = cx.new(|cx| {
             TableState::new(Grid::new(page), window, cx)
@@ -111,9 +151,9 @@ impl TablePage {
             }
         })
         .detach();
-        on_change_of(cx, vec!["wiki".into(), "entities".into(), name.into()], |this, cx| this.fetch(Ask::Again, cx));
+        let from = vec!["wiki".into(), "entities".into(), name.into(), format!("{name}_details").into()];
+        on_change_of(cx, from, |this, cx| this.fetch(Ask::Again, cx));
         let mut this = Self {
-            of,
             name: name.into(),
             card: Loaded::Loading,
             grid,
@@ -160,8 +200,8 @@ impl TablePage {
             descending: grid.sort.as_ref().is_some_and(|(_, descending)| *descending),
             most: (ask == Ask::Again && there > TABLE_ROWS).then_some(there.min(MOST_TABLE_ROWS)),
         };
-        let (session, of, name) = (Account::session(cx), self.of, self.name.clone());
-        cx.ask(async move { session.wiki_table(of, &name, &view).await }, move |this, answer, cx| {
+        let (session, name) = (Account::session(cx), self.name.clone());
+        cx.ask(async move { session.table(&name, &view).await }, move |this, answer, cx| {
             if this.asked != asked {
                 return;
             }
@@ -209,7 +249,7 @@ impl TablePage {
             TableEvent::ClearSelection => grid.update(cx, |grid, _| grid.delegate_mut().selected = None),
             // The cell says where it is when it is drawn next.
             TableEvent::DoubleClickedCell(row, column) => {
-                cx.on_next_frame(window, move |this, window, cx| this.edit(row, column, window, cx));
+                cx.on_next_frame(window, move |this, window, cx| this.edit(row, column, 0, window, cx));
             }
             _ => {}
         }
@@ -225,8 +265,8 @@ impl TablePage {
         }
         let keys = &event.keystroke;
         match keys.key.as_str() {
-            "enter" | "f2" => self.edit(row, column, window, cx),
-            "delete" | "backspace" => self.empty(row, column, cx),
+            "enter" | "f2" => self.edit(row, column, 0, window, cx),
+            "delete" | "backspace" => self.empty(row, column, window, cx),
             "c" if keys.modifiers.secondary(cx) => self.copy(row, column, cx),
             _ => return,
         }
@@ -244,36 +284,57 @@ impl TablePage {
     }
 
     fn copy(&self, row: usize, column: usize, cx: &mut App) {
-        let cell = self.grid(cx).rows.get(row).and_then(|row| row.cells.get(column)).cloned();
-        if let Some(cell) = cell {
-            cx.write_to_clipboard(ClipboardItem::new_string(cell.reads().to_owned()));
+        let text = self.grid(cx).cell_text(row, column, cx);
+        if !text.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
-    /// Why nobody can change this value by hand, if that is so.
-    fn why_not(&self, row: &TableRow, column: &TableColumn, cell: &TableCell) -> Option<&'static str> {
-        match () {
-            () if column.is_fixed => Some("This value is filled in automatically."),
-            () if row.key.is_empty() => {
-                Some("Nothing tells the rows of this table apart. Ask your assistant to change them.")
-            }
-            () if cell.is_cut => Some("This text is too long to edit here. Ask your assistant to change it."),
-            () => None,
-        }
-    }
-
-    fn edit(&mut self, row: usize, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// How somebody can change a value by hand.
+    fn way(&self, row: &TableRow, column: &TableColumn, cell: &TableCell, cx: &App) -> Way {
         let grid = self.grid(cx);
+        // What is only for some of those who see the row belongs to the thing that it is about.
+        let thing = row.key.first().filter(|_| grid.is_about_things).and_then(|key| key.parse().ok());
+        match (cell.of, thing) {
+            _ if column.is_fixed => Way::No("This value is filled in automatically.".into()),
+            _ if row.key.is_empty() => Way::No(NOT_APART.into()),
+            _ if cell.is_cut => Way::No("This text is too long to edit here. Ask your assistant to change it.".into()),
+            (Some(of), Some(thing)) => {
+                let is_from_hub = self.card.ready().is_some_and(|card| card.is_from_hub);
+                let table = if is_from_hub { format!("{}_details", self.name) } else { self.name.clone() };
+                let is = TableCell { of: None, others: Vec::new(), ..cell.clone() };
+                Way::Detail(thing, Known { of, table, column: column.clone(), is })
+            }
+            _ if column.only.is_empty() || column.only.contains(&row.of) => Way::Here(row.of),
+            (_, Some(thing)) => Way::NewDetail(thing, column.only[0]),
+            _ => {
+                let of = all_of(&column.only, cx);
+                Way::No(format!("Only rows that are visible to {of} have “{}”.", column.title).into())
+            }
+        }
+    }
+
+    fn refuse(&mut self, why: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.trouble = Some(why.into());
+        cx.notify();
+    }
+
+    /// Changes one of the values in a cell, which can be there for different people. `place` is where it is in the grid.
+    fn edit(&mut self, row: usize, place: usize, which: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let grid = self.grid(cx);
+        let Some(at) = grid.at(place).filter(|at| grid.can_edit(*at)) else { return };
         let Some((line, column)) = grid.rows.get(row).zip(grid.columns.get(at)) else { return };
-        let cell = &line.cells[at];
-        if !grid.can_change {
-            return;
-        }
-        if let Some(why) = self.why_not(line, column, cell) {
-            self.trouble = Some(why.into());
-            return cx.notify();
-        }
-        let (key, was) = (line.key.clone(), cell.is.clone());
+        let Some(cell) = values(&line.cells[at]).nth(which) else { return };
+        let of = match self.way(line, column, cell, cx) {
+            Way::Here(of) => of,
+            Way::Detail(thing, known) => return edit_detail(thing, known, grid.own_titles(), window, cx),
+            Way::NewDetail(thing, of) => {
+                let name = line.cells.first().map(|cell| cell.reads().to_owned()).unwrap_or_default();
+                return fill_detail((thing, name.into()), of, column.clone(), grid.own_titles(), window, cx);
+            }
+            Way::No(why) => return self.refuse(why, cx),
+        };
+        let (key, was) = ((of, line.key.clone()), cell.is.clone());
         let choices = choices(column);
         if !choices.is_empty() {
             let place = grid.place.get();
@@ -305,7 +366,7 @@ impl TablePage {
             _ => {}
         });
         let editing =
-            Editing { key, column: at, was, before, text, has_failed: false, is_saving: false, _typing: typing };
+            Editing { row: key, column: at, was, before, text, has_failed: false, is_saving: false, _typing: typing };
         self.grid.update(cx, |grid, cx| {
             grid.delegate_mut().editing = Some(editing);
             cx.notify();
@@ -329,7 +390,7 @@ impl TablePage {
         let Some(column) = grid.columns.get(editing.column) else { return };
         let is = Some(text.to_string()).filter(|text| !text.trim().is_empty());
         let cells = vec![ChangedCell { was: editing.was.clone(), now: NewCell { column: column.name.clone(), is } }];
-        let key = editing.key.clone();
+        let (of, key) = editing.row.clone();
         self.grid.update(cx, |grid, cx| {
             if let Some(editing) = &mut grid.delegate_mut().editing {
                 editing.is_saving = true;
@@ -338,7 +399,7 @@ impl TablePage {
                 window.focus(&grid.focus_handle(cx), cx);
             }
         });
-        let answer = self.change(TableChange::Set { key, cells }, cx);
+        let answer = self.change(of, TableChange::Set { key, cells }, cx);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -358,49 +419,51 @@ impl TablePage {
     }
 
     /// Changes a value for one that was chosen. It is there at once.
-    fn set(&mut self, key: Vec<String>, at: usize, cells: Vec<ChangedCell>, cx: &mut Context<Self>) {
+    fn set(&mut self, which: Which, at: usize, cells: Vec<ChangedCell>, cx: &mut Context<Self>) {
         self.grid.update(cx, |grid, cx| {
             let grid = grid.delegate_mut();
-            if let (Some(row), Some(cell)) = (grid.row_of(&key), cells.first()) {
+            if let (Some(row), Some(cell)) = (grid.row_of(&which), cells.first()) {
                 let choice = choices(&grid.columns[at]).into_iter().find(|choice| choice.is == cell.now.is);
-                grid.rows[row].cells[at] = choice.unwrap_or_default();
+                let others = std::mem::take(&mut grid.rows[row].cells[at].others);
+                grid.rows[row].cells[at] = TableCell { others, ..choice.unwrap_or_default() };
             }
             cx.notify();
         });
-        self.change_and_say(TableChange::Set { key, cells }, cx);
+        let (of, key) = which;
+        self.change_and_say(of, TableChange::Set { key, cells }, cx);
     }
 
-    fn empty(&mut self, row: usize, at: usize, cx: &mut Context<Self>) {
+    fn empty(&mut self, row: usize, place: usize, window: &mut Window, cx: &mut Context<Self>) {
         let grid = self.grid(cx);
+        let Some(at) = grid.at(place).filter(|at| grid.can_edit(*at)) else { return };
         let Some((line, column)) = grid.rows.get(row).zip(grid.columns.get(at)) else { return };
         let cell = &line.cells[at];
-        if !grid.can_change || cell.is.is_none() {
+        if cell.is.is_none() {
             return;
         }
-        let why = self.why_not(line, column, cell);
-        let why = why.or(column.is_required.then_some("This value is required."));
-        if let Some(why) = why {
-            self.trouble = Some(why.into());
-            return cx.notify();
-        }
+        let of = match self.way(line, column, cell, cx) {
+            Way::Here(_) if column.is_required => return self.refuse("This value is required.", cx),
+            Way::Here(of) => of,
+            Way::No(why) => return self.refuse(why, cx),
+            // Its form says who sees it, and has a button for this.
+            Way::Detail(..) | Way::NewDetail(..) => return self.edit(row, place, 0, window, cx),
+        };
         let now = NewCell { column: column.name.clone(), is: None };
-        let (key, cells) = (line.key.clone(), vec![ChangedCell { was: cell.is.clone(), now }]);
-        self.set(key, at, cells, cx);
+        let (which, cells) = ((of, line.key.clone()), vec![ChangedCell { was: cell.is.clone(), now }]);
+        self.set(which, at, cells, cx);
     }
 
     fn remove(&mut self, row: usize, cx: &mut Context<Self>) {
         let Some(line) = self.grid(cx).rows.get(row) else { return };
-        let key = line.key.clone();
+        let (of, key) = (line.of, line.key.clone());
         if key.is_empty() {
-            self.trouble =
-                Some("Nothing tells the rows of this table apart. Ask your assistant to change them.".into());
-            return cx.notify();
+            return self.refuse(NOT_APART, cx);
         }
-        self.change_and_say(TableChange::Remove { key }, cx);
+        self.change_and_say(of, TableChange::Remove { key }, cx);
     }
 
-    fn change_and_say(&mut self, change: TableChange, cx: &mut Context<Self>) {
-        let answer = self.change(change, cx);
+    fn change_and_say(&mut self, of: Audience, change: TableChange, cx: &mut Context<Self>) {
+        let answer = self.change(of, change, cx);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| this.said(answer, cx));
@@ -408,21 +471,53 @@ impl TablePage {
         .detach();
     }
 
-    /// Changes something, so that it can be undone.
-    pub fn change(&self, change: TableChange, cx: &mut Context<Self>) -> Task<Result<(), SharedString>> {
-        let (session, of, name) = (Account::session(cx), self.of, self.name.clone());
-        let is_removed = matches!(change, TableChange::Remove { .. });
-        let answer = online(cx, async move { session.change_wiki_table(of, &name, &change).await });
+    /// Changes something in the table of these people, so that it can be undone.
+    pub fn change(&self, of: Audience, change: TableChange, cx: &mut Context<Self>) -> Task<Result<(), SharedString>> {
+        self.change_all(vec![(of, change)], String::new(), cx)
+    }
+
+    /// Changes several things one after the other, which are undone together. `meant` is what the table or the column meant
+    /// before, because another meaning is changed back like any other.
+    pub fn change_all(
+        &self,
+        changes: Vec<(Audience, TableChange)>,
+        meant: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), SharedString>> {
+        let (session, name) = (Account::session(cx), self.name.clone());
+        let is_gone = changes.iter().find_map(|(_, change)| match change {
+            TableChange::Remove { .. } => Some("Row deleted"),
+            TableChange::RemoveColumn { .. } => Some("Column deleted"),
+            _ => None,
+        });
+        let answer = online(cx, async move {
+            let mut back = Vec::new();
+            for (of, change) in &changes {
+                // What was done before one that failed stays, and can be undone too.
+                match (session.change_wiki_table(*of, &name, change).await, change) {
+                    (Ok(TableChanged { deed: Some(deed) }), _) => back.push(Back::Deed(deed)),
+                    (Ok(_), TableChange::Explain { column, .. }) => {
+                        let before = TableChange::Explain { column: column.clone(), about: meant.clone() };
+                        back.push(Back::Change(*of, name.clone(), before));
+                    }
+                    (Ok(_), _) => {}
+                    (Err(error), _) => return Ok((back, Some(error))),
+                }
+            }
+            Ok((back, None))
+        });
         cx.spawn(async move |_, cx| {
             let answer = answer.await;
             cx.update(|cx| {
-                let changed = answer.map_err(|error| failure(&error, cx))?;
-                if let Some(deed) = changed.deed {
-                    let back =
-                        move |session: hub_client::Session| async move { session.undo_change(deed).await.map(drop) };
-                    if is_removed { gone("Row deleted", back, cx) } else { can_undo(back, cx) }
+                let (back, error) = answer.map_err(|error| failure(&error, cx))?;
+                if !back.is_empty() {
+                    let back = move |session: Session| Back::all(back, session);
+                    match is_gone {
+                        Some(words) => gone(words, back, cx),
+                        None => can_undo(back, cx),
+                    }
                 }
-                Ok(())
+                error.map_or(Ok(()), |error| Err(failure(&error, cx)))
             })
         })
     }
@@ -436,60 +531,50 @@ impl TablePage {
 
     /// A form with all values of a row, or for a new one.
     fn edit_row(&mut self, row: Option<TableRow>, window: &mut Window, cx: &mut Context<Self>) {
-        let table = (self.of, self.name.clone());
-        edit_row(cx.entity(), table, self.grid(cx).columns.clone(), row, window, cx);
+        let grid = self.grid(cx);
+        // Values that can't be changed in the row itself are left out.
+        let is_open = |at: usize, column: &TableColumn| match &row {
+            _ if !grid.can_edit(at) || column.is_fixed => false,
+            Some(row) => matches!(self.way(row, column, &row.cells[at], cx), Way::Here(_)),
+            None => true,
+        };
+        let columns = grid.columns.iter().enumerate().filter(|(at, column)| is_open(*at, column));
+        let columns = columns.map(|(at, column)| (at, column.clone())).collect();
+        edit_row(cx.entity(), (self.name.clone(), grid.of.clone()), columns, row, window, cx);
     }
 
-    fn explain(&mut self, column: Option<&TableColumn>, window: &mut Window, cx: &mut Context<Self>) {
-        let was = match column {
-            Some(column) => column.about.clone(),
-            None => self.card.ready().map(|card| card.about.clone()).unwrap_or_default(),
-        };
-        let text = cx.new(|cx| {
-            let hint = if column.is_some() { "What this column means" } else { "What this table is for" };
-            InputState::new(window, cx).placeholder(hint).default_value(was.clone())
-        });
+    fn explain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was = self.card.ready().map(|card| card.about.clone()).unwrap_or_default();
+        let text =
+            cx.new(|cx| InputState::new(window, cx).placeholder("What this table is for").default_value(was.clone()));
         text.update(cx, |text, cx| text.focus(window, cx));
         let typing = cx.subscribe(&text, |this, _, event, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 this.explained(cx);
             }
         });
-        let column = column.map(|column| column.name.clone());
-        self.explaining = Some(Explaining { column, was, text, is_busy: false, _typing: typing });
+        self.explaining = Some(Explaining { was, text, is_busy: false, _typing: typing });
         cx.notify();
     }
 
     fn explained(&mut self, cx: &mut Context<Self>) {
         let Some(explaining) = self.explaining.as_mut().filter(|explaining| !explaining.is_busy) else { return };
         let about = explaining.text.read(cx).value().trim().to_owned();
-        let (column, was) = (explaining.column.clone(), explaining.was.clone());
+        let was = explaining.was.clone();
         if about == was {
             self.explaining = None;
             return cx.notify();
         }
         explaining.is_busy = true;
-        let (of, name) = (self.of, self.name.clone());
-        let answer = self.change(TableChange::Explain { column: column.clone(), about }, cx);
+        let explain = |of: &Audience| (*of, TableChange::Explain { column: None, about: about.clone() });
+        let changes = self.grid(cx).of.iter().map(explain).collect();
+        let answer = self.change_all(changes, was, cx);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                match &answer {
-                    Ok(()) => {
-                        this.explaining = None;
-                        let back = TableChange::Explain { column, about: was };
-                        can_undo(
-                            async move |session: hub_client::Session| {
-                                session.change_wiki_table(of, &name, &back).await.map(drop)
-                            },
-                            cx,
-                        );
-                    }
-                    Err(_) => {
-                        if let Some(explaining) = &mut this.explaining {
-                            explaining.is_busy = false;
-                        }
-                    }
+                match (&answer, &mut this.explaining) {
+                    (Err(_), Some(explaining)) => explaining.is_busy = false,
+                    (_, explaining) => *explaining = None,
                 }
                 this.said(answer, cx);
             });
@@ -499,8 +584,8 @@ impl TablePage {
     }
 
     /// The field in place of the words that it changes.
-    fn explaining(&self, column: Option<&str>, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let explaining = self.explaining.as_ref().filter(|one| one.column.as_deref() == column)?;
+    fn explaining(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let explaining = self.explaining.as_ref()?;
         let cancel = Button::cancel("cancel-explaining").kind(Kind::Subtle).on_click(cx.listener(|this, _, _, cx| {
             this.explaining = None;
             cx.notify();
@@ -519,9 +604,9 @@ impl TablePage {
         let style = cx.style();
         let c = &style.colors;
         let can_explain = !card.is_from_hub;
-        let about = self.explaining(None, cx).unwrap_or_else(|| {
+        let about = self.explaining(cx).unwrap_or_else(|| {
             let edit = |button: Button, cx: &mut Context<Self>| {
-                button.on_click(cx.listener(|this, _, window, cx| this.explain(None, window, cx)))
+                button.on_click(cx.listener(|this, _, window, cx| this.explain(window, cx)))
             };
             match (card.about.is_empty(), can_explain) {
                 (true, true) => edit(Button::new("explain", "Add description").kind(Kind::Subtle).icon(Icon::Add), cx)
@@ -541,7 +626,11 @@ impl TablePage {
         });
         let count = self.grid(cx).count.max(if self.is_searching(cx) { 0 } else { card.rows });
         let rows = many(count as usize, "row", "rows");
-        let chip = AccessChip::of("table-access", self.of, seen_by_whom(self.of, cx), [Fact::in_the_database()]);
+        // Otherwise each row says it.
+        let chip = Some(&card.seen_by).filter(|seen_by| seen_by.len() == 1).map(|seen_by| {
+            let of = seen_by[0];
+            AccessChip::of("table-access", of, seen_by_whom(of, cx), [Fact::in_the_database()]).plain()
+        });
         let facts = div()
             .flex()
             .flex_wrap()
@@ -549,7 +638,7 @@ impl TablePage {
             .gap_x(px(16.))
             .gap_y(px(4.))
             .text_caption(&style)
-            .child(chip.plain())
+            .children(chip)
             .child(rows)
             .child(div().text_code(&style).text_color(c.text_tertiary).child(card.name.clone()));
         div().flex().flex_col().items_start().gap(px(8.)).child(about).child(facts).into_any_element()
@@ -608,7 +697,8 @@ impl TablePage {
     fn columns(&self, card: &TableCard, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let columns = self.grid(cx).columns.clone();
+        let grid = self.grid(cx);
+        let (columns, all, can_add) = (grid.columns.clone(), grid.of.clone(), grid.can_add_columns);
         let lines = columns.iter().enumerate().map(|(at, column)| {
             let facts = [
                 Some(kind_of(column)),
@@ -616,17 +706,20 @@ impl TablePage {
                 (column.is_fixed || column.has_default).then_some("Filled in automatically"),
             ];
             let facts = facts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-            let explaining = self.explaining(Some(&column.name), cx);
-            let edit = (!card.is_from_hub && explaining.is_none()).then(|| {
-                let explained = column.clone();
-                Button::icon_only(("explain-column", at), Icon::Edit, "Edit description")
-                    .on_click(cx.listener(move |this, _, window, cx| this.explain(Some(&explained), window, cx)))
+            let edit = (!card.is_from_hub || column.is_own).then(|| {
+                let (column, of) =
+                    (column.clone(), if column.only.is_empty() { all.clone() } else { column.only.clone() });
+                Button::icon_only(("edit-column", at), Icon::Edit, "Edit column").on_click(cx.listener(
+                    move |_, _, window, cx| edit_column(cx.entity(), of.clone(), Some(column.clone()), window, cx),
+                ))
             });
-            let about = explaining.or_else(|| {
-                let about = Some(column.about.clone()).filter(|about| !about.is_empty())?;
-                Some(div().text_body(&style).child(about).into_any_element())
+            let only = column.only.iter().enumerate().map(|(at, of)| {
+                AccessChip::of(("column-access", at), *of, seen_by_whom(*of, cx), [Fact::in_the_database()]).plain()
             });
+            let only = only.collect::<Vec<_>>();
+            let about = (!column.about.is_empty()).then(|| div().text_body(&style).child(column.about.clone()));
             div()
+                .id(("column", at))
                 .flex()
                 .items_start()
                 .gap(px(8.))
@@ -650,13 +743,24 @@ impl TablePage {
                                 .child(div().text_code(&style).text_color(c.text_tertiary).child(column.name.clone())),
                         )
                         .children(about)
-                        .child(div().text_caption(&style).child(facts)),
+                        .child(
+                            div().text_caption(&style).flex().flex_wrap().gap_x(px(14.)).child(facts).children(only),
+                        ),
                 )
                 .children(edit)
         });
         let lines = lines.collect::<Vec<_>>();
+        let new = can_add.then(|| {
+            let new = Button::new("new-column", "New column").kind(Kind::Subtle).icon(Icon::Add);
+            let of = all.clone();
+            let new = new.on_click(cx.listener(move |_, _, window, cx| {
+                edit_column(cx.entity(), of.clone(), None, window, cx);
+            }));
+            div().flex().ml(px(-10.)).child(new)
+        });
         let about = "Your assistant reads these descriptions before it uses the table.";
-        self.in_the_middle(about, Card::new().flush().children(lines), cx)
+        let lines = div().flex().flex_col().gap(px(10.)).child(Card::new().flush().children(lines)).children(new);
+        self.in_the_middle(about, lines, cx)
     }
 
     /// What is read from the top to the bottom, unlike the rows.
@@ -677,10 +781,10 @@ impl TablePage {
     }
 
     fn instructions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (of, name) = (self.of, self.name.clone());
+        let (of, name) = (self.grid(cx).of.clone(), self.name.clone());
         let instructions = self.instructions.get_or_insert_with(|| {
             let about = AppliesTo::Topic(Topic::table(&name));
-            cx.new(|cx| Instructions::of(vec![about], vec![of], window, cx))
+            cx.new(|cx| Instructions::of(vec![about], of, window, cx))
         });
         let instructions = instructions.clone();
         let about = "How your assistant uses this table. It adds what it learns, and you can change it.";
@@ -689,15 +793,18 @@ impl TablePage {
 
     fn tools(&self, card: &TableCard, cx: &mut Context<Self>) -> Toolbar {
         let grid = self.grid(cx);
-        let can_change = grid.can_change;
+        let (can_change, can_add_columns) = (grid.can_change, grid.can_add_columns);
         let toolbar = Toolbar::new(card.title.clone())
             .inside("Tables", cx.listener(|_, _, _, cx| cx.emit(Leads::Tables)))
             .inner()
             .search(Field::new(&self.search, "Search").in_toolbar().icon(Icon::Search), px(200.));
-        if !can_change {
+        if !can_change && !can_add_columns {
             return toolbar;
         }
-        let what = format!("The table “{}” of the database that is visible to {}", card.name, seen_by(self.of, cx));
+        let what = match &grid.of[..] {
+            [of] => format!("The table “{}” of the database that is visible to {}", card.name, seen_by(*of, cx)),
+            _ => format!("The table “{}”", card.name),
+        };
         let ask = Button::icon_only("change-table", Icon::Assistant, "Change with assistant").on_click(
             move |_, window, cx| {
                 let hint = "For example: add a column for who pays, or sort out duplicates";
@@ -709,8 +816,14 @@ impl TablePage {
             .icon(Icon::Add)
             .folds()
             .on_click(cx.listener(|this, _, window, cx| this.edit_row(None, window, cx)));
-        toolbar.right(ask).right(new)
+        let toolbar = toolbar.right(ask);
+        if can_change { toolbar.right(new) } else { toolbar }
     }
+}
+
+/// All that a cell says, to different people.
+fn values(cell: &TableCell) -> impl Iterator<Item = &TableCell> {
+    std::iter::once(cell).chain(&cell.others)
 }
 
 /// What can be done with the value that somebody has clicked with the right button.
@@ -725,9 +838,22 @@ pub fn deeds(
         this.grid.update(cx, |grid, cx| grid.set_selected_cell(row, column, cx));
     });
     let mut deeds = vec![(Deed::Copy, Picked::from("Copy").icon(Icon::Copy))];
-    if this.read(cx).grid(cx).can_change {
-        deeds.insert(0, (Deed::Edit, Picked::from("Edit value").icon(Icon::Edit)));
-        deeds.insert(1, (Deed::EditRow, Picked::from("Edit row").icon(Icon::Table)));
+    let grid = this.read(cx).grid(cx);
+    let at = grid.at(column).filter(|at| grid.can_edit(*at));
+    if let Some(cell) = at.and_then(|at| grid.rows.get(row)?.cells.get(at)) {
+        let edit = |(which, value): (usize, &TableCell)| {
+            let words = match value.of {
+                Some(of) => format!("Edit value ({})", seen_by(of, cx)),
+                None => "Edit value".into(),
+            };
+            (Deed::Edit(which), Picked::from(words).icon(Icon::Edit))
+        };
+        deeds.splice(0..0, values(cell).enumerate().map(edit).collect::<Vec<_>>());
+    }
+    if grid.can_change {
+        deeds.insert(deeds.len() - 1, (Deed::EditRow, Picked::from("Edit row").icon(Icon::Table)));
+    }
+    if grid.can_change {
         deeds.push((Deed::Remove, Picked::from("Delete row").icon(Icon::Delete).divided()));
     }
     let (deeds, options) = deeds.into_iter().unzip();
@@ -736,7 +862,8 @@ pub fn deeds(
 
 #[derive(Clone, Copy)]
 enum Deed {
-    Edit,
+    /// The value for which people, if there are several.
+    Edit(usize),
     EditRow,
     Copy,
     Remove,
@@ -750,8 +877,8 @@ impl Deed {
     ) -> impl Fn(usize, &mut Window, &mut App) + use<> {
         move |index, window, cx| {
             let Some(deed) = deeds.get(index) else { return };
-            let _ = page.update(cx, |this, cx| match deed {
-                Self::Edit => this.edit(row, column, window, cx),
+            let _ = page.update(cx, |this, cx| match *deed {
+                Self::Edit(which) => this.edit(row, column, which, window, cx),
                 Self::EditRow => {
                     if let Some(row) = this.grid(cx).rows.get(row).cloned() {
                         this.edit_row(Some(row), window, cx);
@@ -761,43 +888,6 @@ impl Deed {
                 Self::Remove => this.remove(row, cx),
             });
         }
-    }
-}
-
-/// Everything that can stand in this column, if somebody chooses it from a list. Nothing is among it where that is fine.
-pub fn choices(column: &TableColumn) -> Vec<TableCell> {
-    let words = |is: &str, reads: &str| TableCell { is: Some(is.into()), reads: Some(reads.into()), is_cut: false };
-    let mut all = match column.kind {
-        ColumnKind::YesOrNo => vec![words("true", "Yes"), words("false", "No")],
-        _ if column.choices.len() >= MOST_CHOICES => Vec::new(),
-        _ => column.choices.clone(),
-    };
-    if !all.is_empty() && !column.is_required {
-        all.push(TableCell::default());
-    }
-    all
-}
-
-/// The words that somebody changes. A number has no spaces between its digits there.
-pub fn to_write(column: &TableColumn, cell: &TableCell) -> SharedString {
-    match column.kind {
-        ColumnKind::Date | ColumnKind::Time | ColumnKind::Moment | ColumnKind::Thing => cell.reads().to_owned().into(),
-        _ => cell.is.clone().unwrap_or_default().into(),
-    }
-}
-
-/// What can stand in a column, for people.
-fn kind_of(column: &TableColumn) -> &'static str {
-    match column.kind {
-        ColumnKind::Text if !column.choices.is_empty() => "Choice",
-        ColumnKind::Text => "Text",
-        ColumnKind::Number => "Number",
-        ColumnKind::YesOrNo => "Yes or no",
-        ColumnKind::Date => "Date",
-        ColumnKind::Time => "Time",
-        ColumnKind::Moment => "Date and time",
-        ColumnKind::Thing => "Person or thing",
-        ColumnKind::Other => "Data",
     }
 }
 
@@ -837,41 +927,5 @@ impl Render for TablePage {
         };
         let toolbar = self.tools(&card, cx);
         screen(toolbar, div().size_full().flex().flex_col().child(head).child(body), cx)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn column(kind: ColumnKind, is_required: bool) -> TableColumn {
-        TableColumn {
-            name: "paid".into(),
-            title: "Paid".into(),
-            about: String::new(),
-            kind,
-            is_required,
-            is_fixed: false,
-            has_default: false,
-            choices: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn a_value_is_chosen_where_there_are_only_a_few() {
-        let words = |column: &TableColumn| -> Vec<String> {
-            choices(column).iter().map(|choice| choice.reads().to_owned()).collect()
-        };
-        assert_eq!(words(&column(ColumnKind::YesOrNo, true)), ["Yes", "No"]);
-        assert_eq!(words(&column(ColumnKind::YesOrNo, false)), ["Yes", "No", ""]);
-        assert!(words(&column(ColumnKind::Text, false)).is_empty());
-    }
-
-    #[test]
-    fn dates_are_changed_the_way_they_are_read_and_numbers_without_spaces() {
-        let cell = |is: &str, reads: &str| TableCell { is: Some(is.into()), reads: Some(reads.into()), is_cut: false };
-        let date = to_write(&column(ColumnKind::Date, false), &cell("2026-10-14", "14 Oct 2026"));
-        let number = to_write(&column(ColumnKind::Number, false), &cell("12290.00", "12\u{a0}290.00"));
-        assert_eq!((date.as_ref(), number.as_ref()), ("14 Oct 2026", "12290.00"));
     }
 }

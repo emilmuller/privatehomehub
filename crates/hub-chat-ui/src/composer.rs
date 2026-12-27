@@ -27,6 +27,7 @@ use hub_client::protocol::{
         computers::{Ask, THE_HUB},
     },
 };
+use hub_files_ui::{AttachFrom, choose_to_attach};
 use hub_ui::{
     ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Picked, SendButton, Sends, StyledText, go_on_with, halo, high,
     menu,
@@ -386,6 +387,14 @@ impl Composer {
         found
     }
 
+    fn choose_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let take = move |files: &DraggedFiles, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.add_known(files, window, cx));
+        };
+        choose_to_attach(take, window, cx);
+    }
+
     pub fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = ask_files("Add photos and files", None, window);
         cx.spawn_in(window, async move |this, cx| {
@@ -592,12 +601,12 @@ impl Composer {
     /// What can go along with the words: photos and files, or a folder to work in.
     fn more_menu(&self, cx: &mut Context<Self>) -> Menu {
         enum More {
-            Files,
+            Attach(AttachFrom),
             Mention,
             Work(Where),
             AlsoWork(Where),
         }
-        let mut options = vec![(Picked::from("Add photos and files").icon(Icon::Attach), More::Files)];
+        let mut options = Vec::from(AttachFrom::ALL.map(|from| (from.choice(), More::Attach(from))));
         if self.now.computer.is_some() {
             options.push((Picked::from("Mention a file").icon(Icon::Named("at")).note("Or type @"), More::Mention));
         }
@@ -625,13 +634,20 @@ impl Composer {
                 let _ = this.update(cx, |_, cx| cx.emit(said));
                 return;
             }
-            let mentions = matches!(picks.get(index), Some(More::Mention));
+            let pick = match picks.get(index) {
+                Some(More::Attach(from)) => Some(*from),
+                _ => None,
+            };
             // The menu gives the focus back to its button when it closes, and people want to write now.
             let this = this.clone();
             window.defer(cx, move |window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.focus(window, cx);
-                    if mentions { this.begin_mention(window, cx) } else { this.choose_files(window, cx) }
+                    match pick {
+                        Some(AttachFrom::Photos) => this.choose_photos(window, cx),
+                        Some(AttachFrom::ThisComputer) => this.choose_files(window, cx),
+                        None => this.begin_mention(window, cx),
+                    }
                 });
             });
         })

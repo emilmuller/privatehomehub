@@ -9,7 +9,7 @@ const EXCEPT: [&str; 5] =
     ["hub-wording/", "hub-test-home/", "hub-eval/", "hub-agent/src/writing.rs", "hub-mail/src/write.rs"];
 
 /// Texts that are right as they are, although a rule finds something in them.
-const RIGHT: [&str; 1] = ["Does not repeat"];
+const RIGHT: [&str; 2] = ["Does not repeat", "Do not disturb"];
 
 #[test]
 fn nothing_sounds_like_an_ai() {

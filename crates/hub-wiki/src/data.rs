@@ -14,7 +14,7 @@ use hub_index::Audience;
 use hub_protocol::{
     self as protocol, Person,
     screens::{Look, Touch},
-    tables::{RowOrigin, TableCard, TableChange, TableChanged, TableRows, TableView},
+    tables::{RowOrigin, TableCard, TableChange, TableChanged},
     wiki::{AppliesTo, WikiCard, WikiPage, WikiValue, WikiValueNow},
     wiki_data::{LiveBlock, live_values},
 };
@@ -67,18 +67,7 @@ pub trait Data: Send + Sync {
     /// What stands between words, in the same order.
     fn values<'a>(&'a self, viewing: &'a Viewing, asks: Vec<&'a str>) -> BoxFuture<'a, Vec<Result<String, Wrong>>>;
 
-    /// All tables of the database, those that people and the AI made first.
-    fn tables<'a>(&'a self, viewing: &'a Viewing) -> BoxFuture<'a, Result<Vec<TableCard>, ApiError>>;
-
-    /// A part of one of them.
-    fn table<'a>(
-        &'a self,
-        viewing: &'a Viewing,
-        name: &'a str,
-        view: &'a TableView,
-    ) -> BoxFuture<'a, Result<TableRows, ApiError>>;
-
-    /// Changes one of them in the name of whoever is behind the request.
+    /// Changes a table in the name of whoever is behind the request.
     fn change_table<'a>(
         &'a self,
         viewing: &'a Viewing,
@@ -142,26 +131,6 @@ impl Wiki {
         (!is_chat).then(|| Viewing { of: self.of(), owner, person, time_zone })
     }
 
-    /// The tables of the database that belongs to the same people, with the page that says how to use each.
-    pub async fn tables(&self) -> Result<Vec<TableCard>, ApiError> {
-        // A chat has none.
-        let Ok((data, viewing)) = self.data(None, None) else { return Ok(Vec::new()) };
-        let mut cards = data.tables(&viewing).await?;
-        let pages = self.pages_about_tables().await?;
-        for card in &mut cards {
-            card.page = pages.iter().find(|(name, _)| *name == card.name).map(|(_, page)| *page);
-        }
-        Ok(cards)
-    }
-
-    pub async fn table(&self, name: &str, view: &TableView, zone: Option<String>) -> Result<TableRows, ApiError> {
-        let (data, viewing) = self.data(None, zone).map_err(|_| ApiError::not_found())?;
-        let mut table = data.table(&viewing, name, view).await?;
-        let pages = self.pages_about_tables().await?;
-        table.card.page = pages.into_iter().find(|(about, _)| about == name).map(|(_, page)| page);
-        Ok(table)
-    }
-
     pub async fn change_table(
         &self,
         name: &str,
@@ -221,15 +190,6 @@ impl Wiki {
             Some(home) => Ok(home.let_go_of(source).await?),
             None => Ok(()),
         }
-    }
-
-    async fn pages_about_tables(&self) -> Result<Vec<(String, Uuid)>> {
-        let cards = self.cards(Sight::All).await?;
-        let about = |card: &WikiCard| match &card.applies_to {
-            Some(AppliesTo::Topic(topic)) => Some((topic.as_table()?.to_owned(), card.id)),
-            _ => None,
-        };
-        Ok(cards.iter().filter_map(about).collect())
     }
 
     /// Who runs it, and for whom.

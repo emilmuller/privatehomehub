@@ -56,6 +56,8 @@ gpui builds the whole window for each change of the focus. Whatever opens takes 
 
 `ScrollHandle::goes_on_above` says how much of a box that scrolls is behind something, such as a toolbar. Its content begins below that, and so does what `ScrollHandle::bounds` gives. The keyboard doesn't leave a row behind the toolbar then, and a photo goes back to where its small picture is. It is in `src/elements/div.rs`.
 
+`Interactivity::tracked_scroll` says which handle an element got with `track_scroll`. `Scrolls::scrolls` of the app puts a scroll bar over a box, and has to keep that handle.
+
 ## What was clicked last
 
 `Window::last_clicked` says where the element was that was clicked last, and when. The app uses it to let a cover grow out of the card that somebody clicked, and not out of one that only happened to be in view. It is in `src/fast/press.rs`, and `src/elements/div.rs` notes each click.

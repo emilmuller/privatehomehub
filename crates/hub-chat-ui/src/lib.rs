@@ -103,14 +103,18 @@ pub const ASSISTANT: Section =
     Section::new("assistant", "Assistant", Icon::Assistant, |window, cx| Page::of(window, cx).into())
         .seen(Seen::Each)
         .about("Ask questions and get things done")
+        .also("ai, chatgpt, claude, gemini, copilot, chatbot, help, jarvis, hjelp")
         .size(1240., 820.)
         .comes_back()
-        .creates("New chat", |window, cx| {
-            Page::of(window, cx).update(cx, |page, cx| {
-                page.start(None, cx);
-                page.write(window, cx);
-            });
-        })
+        .creates(
+            Create::of("New chat", |window, cx| {
+                Page::of(window, cx).update(cx, |page, cx| {
+                    page.start(None, cx);
+                    page.write(window, cx);
+                });
+            })
+            .also("ask a question, ask the ai"),
+        )
         .also_creates(&[Create::of("New project", |window, cx| {
             Page::of(window, cx).update(cx, |page, cx| page.new_project(window, cx));
         })])

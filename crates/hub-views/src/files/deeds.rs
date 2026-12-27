@@ -29,6 +29,8 @@ pub enum Deed {
     Rename,
     /// Asks who can see it, at home and in other homes.
     Share,
+    /// Asks which chat or email it goes to.
+    Send,
     /// Has the assistant find a place for it.
     Organize,
     /// Takes what another home shares off the pages here.
@@ -39,6 +41,8 @@ pub enum Deed {
     OnHome,
     /// Asks what somebody has to do because of it.
     AddToDo,
+    /// Has the assistant read it, and put what matters into the wiki.
+    AddToWiki,
     /// Photos in a folder are not among the photos, or are again.
     OutOfPhotos,
     IntoPhotos,
@@ -66,12 +70,14 @@ impl Deed {
             Self::Unpin => "Unpin from sidebar",
             Self::Rename => "Rename",
             Self::Share => "Share",
+            Self::Send => "Send",
             Self::Organize => "Organize automatically",
             Self::Dismiss => "Hide",
             Self::Background => "Set as background",
             Self::OnDesktop => "Show on desktop",
             Self::OnHome => "Show on Home",
             Self::AddToDo => "Add to To-do",
+            Self::AddToWiki => "Add to wiki",
             Self::OutOfPhotos => "Hide from Photos",
             Self::IntoPhotos => "Show in Photos",
             Self::About => "Details",
@@ -110,6 +116,8 @@ pub struct Setting<'a> {
     pub has_desktop: bool,
     /// There is an AI that can find a place for something.
     pub can_organize: bool,
+    /// The app can put files into a chat or an email.
+    pub can_send: bool,
     /// Something was cut or copied. It is only asked when it matters, because that can take a while.
     pub can_paste: &'a dyn Fn() -> bool,
 }
@@ -134,6 +142,8 @@ impl Setting<'_> {
         }
         let [file] = files else {
             let mut deeds = vec![Deed::Save, Deed::Cut, Deed::Copy, Deed::Share];
+            let has_folder = files.iter().any(|file| file.kind == FileKind::Folder);
+            deeds.extend((self.can_send && !has_folder).then_some(Deed::Send));
             deeds.extend(self.can_organize.then_some(Deed::Organize));
             deeds.push(Deed::Trash);
             return deeds;
@@ -158,6 +168,7 @@ impl Setting<'_> {
             deeds.push(Deed::Paste);
         }
         deeds.extend([Deed::Rename, Deed::Share]);
+        deeds.extend((self.can_send && !is_folder).then_some(Deed::Send));
         deeds.extend(self.can_organize.then_some(Deed::Organize));
         match file.kind {
             FileKind::Photo => {
@@ -169,6 +180,9 @@ impl Setting<'_> {
         }
         if !is_folder {
             deeds.push(Deed::AddToDo);
+        }
+        if file.kind == FileKind::File {
+            deeds.push(Deed::AddToWiki);
         }
         deeds.extend([Deed::Trash, Deed::About]);
         deeds
@@ -253,7 +267,8 @@ mod tests {
     use crate::files::tests::file;
 
     fn deeds(here: &Where, files: &[File]) -> Vec<Deed> {
-        Setting { here, pinned: &[], has_desktop: true, can_organize: true, can_paste: &|| true }.deeds(files)
+        Setting { here, pinned: &[], has_desktop: true, can_organize: true, can_send: true, can_paste: &|| true }
+            .deeds(files)
     }
 
     #[test]

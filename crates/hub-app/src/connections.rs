@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Context, Entity, EntityId, Pixels, SharedString, Subscription, Window, div};
 use hub_client::protocol::Audience;
 use hub_ui::{ActiveStyle, Icon};
-use hub_views::search::fits;
+use hub_views::called::{Fit, Typed};
 
 use crate::{seen_by, seen_by_icon};
 
@@ -72,11 +72,11 @@ impl IsFor {
 }
 
 impl ToConnect {
-    /// How well it fits what somebody typed, in small letters. The best is the least.
-    pub fn fits(&self, typed: &str) -> Option<u8> {
-        let after_the_name = |found: u8| found + 3;
-        fits(&self.name, typed)
-            .or_else(|| fits(&format!("{} {} {}", self.name, self.about, self.kind), typed).map(after_the_name))
+    /// How well it fits what somebody typed. What it is for comes after its name. The best is the least.
+    pub fn fits(&self, typed: &Typed) -> Option<(bool, Fit)> {
+        let by_name = typed.fits(&self.name, "").map(|fit| (false, fit));
+        let all = || typed.fits(&format!("{} {} {}", self.name, self.about, self.kind), "");
+        by_name.or_else(|| Some((true, all()?)))
     }
 }
 
@@ -153,9 +153,9 @@ impl AnyConnected {
     }
 
     pub fn suits(all: &[Self], typed: &str, cx: &App) -> Suits {
-        let small = typed.to_lowercase();
+        let words = Typed::new(typed);
         let named = all.iter().flat_map(|one| one.to_connect(cx));
-        let mut named: Vec<_> = named.filter_map(|one| Some((one.fits(&small)?, one))).collect();
+        let mut named: Vec<_> = named.filter_map(|one| Some((one.fits(&words)?, one))).collect();
         named.sort_by_key(|(how_well, _)| *how_well);
         let named = named.into_iter().map(|(_, one)| one).collect();
         let understood = all.iter().flat_map(|one| (one.understands)(typed, cx));
