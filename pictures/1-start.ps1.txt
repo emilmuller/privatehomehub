@@ -1,8 +1,0 @@
-home is ready after 186.3562012 s, or it says last:
---- warnings and errors of home
-1 x WARN slow statement: execution time exceeded alert threshold summary="create database \"home_restore_01a2b72a1bfd709183458c592be3c18f\" template â€¦" db.statement="\n\ncreate database \"home_restore_01a2b72a1bfd709183458c592be3c18f\" template \"home\" strategy file_copy allow_connections false\n" rows_affected=0 rows_returned=0 elapsed=2.4173071s elapsed_secs=2.4173071 slow_threshold=1s
-6 x INFO ping on idle connection returned error error=error communicating with database: An existing connection was forcibly closed by the remote host. (os error 10054)
-1 x ERROR worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer resource_metadata=\"http://127.0.0.1:7489/.well-known/oauth-protected-resource/private/mcp\", scope=\"notes:read\"" })
-1 x WARN acquired connection, but time to acquire exceeded slow threshold acquired_after_secs=2.0526599 slow_acquire_threshold_secs=2.0
-1 x WARN acquired connection, but time to acquire exceeded slow threshold acquired_after_secs=3.4160247 slow_acquire_threshold_secs=2.0
-4 x WARN path dashing failed
