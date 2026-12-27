@@ -10,6 +10,7 @@ if [ -f target/look-commit ]; then
   git fetch -q --depth 1 origin "$kept" && git diff --name-only -z "$kept" HEAD | xargs -0 -r touch -c
   say "goes on from $kept, $(git diff --name-only "$kept" HEAD | wc -l) files changed"
 fi
+newest
 while :; do
   cargo build --locked -p hub-desktop -p hub-test-home > "$RUNNER_TEMP/build.log" 2>&1; result=$?
   tail -c 6000 "$RUNNER_TEMP/build.log" > "$LOOK_OUT/build.txt"

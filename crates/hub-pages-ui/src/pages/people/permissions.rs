@@ -14,7 +14,11 @@ use hub_client::{
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Choice, Icon, Link, Notice, StyledText, Tone, region, row, row_icon, smooth,
 };
+<<<<<<< HEAD
 use hub_views::children::{Asked, Does, Reader, about, about_alerts};
+=======
+use hub_views::children::{Asked, Does, Reader, about, about_adult_sites, about_alerts};
+>>>>>>> main
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -104,8 +108,12 @@ impl Permissions {
             _ => all.rule(area),
         };
         let end = if self.is_mine {
+<<<<<<< HEAD
             let style = cx.style();
             div().text_body(&style).text_color(style.colors.text_secondary).child(rule.title()).into_any_element()
+=======
+            fixed(rule.title(), cx)
+>>>>>>> main
         } else {
             let this = cx.entity();
             let names = ChildRule::ALL.map(|rule| rule.title().into()).to_vec();
@@ -126,7 +134,15 @@ impl Permissions {
         for (index, area) in ChildArea::ALL.into_iter().enumerate() {
             rules.push(self.rule(all, area, index == 0, cx));
         }
+<<<<<<< HEAD
         let alerts = about_alerts(&self.child, &self.people, self.is_mine);
+=======
+        // Nobody can change these two, but they belong to what happens here.
+        let never = fixed(ChildRule::Deny.title(), cx);
+        let sites = about_adult_sites(&self.child, self.is_mine);
+        let alerts = about_alerts(&self.child, &self.people, self.is_mine);
+        rules.push(row(row_icon(Icon::Shield, cx), "Adult websites", sites, vec![never], false, cx).into_any_element());
+>>>>>>> main
         rules.push(
             row(row_icon(Icon::Named("alert"), cx), "Emergency alerts", alerts, vec![], false, cx).into_any_element(),
         );
@@ -183,6 +199,15 @@ fn titled(title: &'static str, aside: Option<Link>, body: AnyElement, cx: &App) 
     div().flex().flex_col().gap(px(8.)).child(head).child(body)
 }
 
+<<<<<<< HEAD
+=======
+/// How it stands with a rule that whoever looks can't change.
+fn fixed(words: &'static str, cx: &App) -> AnyElement {
+    let style = cx.style();
+    div().text_body(&style).text_color(style.colors.text_secondary).child(words).into_any_element()
+}
+
+>>>>>>> main
 fn note(words: String, cx: &App) -> gpui_kit::Div {
     div().px(CARD_EDGE).text_caption(&cx.style()).child(words)
 }

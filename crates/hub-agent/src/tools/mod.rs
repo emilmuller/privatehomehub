@@ -1392,12 +1392,14 @@ mod tests {
         "use_page",
     ];
 
-    /// These only look, stay with the person, or start work that is as private as the conversation.
+    /// These only look, stay with the person, or start work that is as private as the conversation. What parents read in
+    /// an alert are words of the hub.
     const REACH_NOBODY: &[&str] = &[
         "agenda",
         "answer_for",
         "ask_home",
         "ask_person",
+        "alert_parents",
         "ask_who_sees",
         "bring_files",
         "browser_look",

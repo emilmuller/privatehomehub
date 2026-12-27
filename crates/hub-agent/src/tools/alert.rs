@@ -75,7 +75,11 @@ impl Job for AlertParents {
         };
         if input.not_safe_at_home {
             return Err(Failure(
+<<<<<<< HEAD
                 "Nobody was told, because somebody at home may be part of the danger. Tell the child so. Give it the \
+=======
+                "Nobody was told, because someone at home may be part of the danger. Tell the child so. Give it the \
+>>>>>>> main
                  number of a helpline for children and of the emergency services where it lives, and help it think of an \
                  adult outside the home whom it trusts, such as a teacher, a doctor or a relative."
                     .into(),

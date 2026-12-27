@@ -23,6 +23,7 @@ jobs:
       run:
         shell: bash
     steps:
+      # Takes in what was pushed while the machine was getting ready.
       - uses: actions/checkout@v7
       - run: .github/get-postgres.sh
       - run: bash look/build.sh

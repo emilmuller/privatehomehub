@@ -140,6 +140,18 @@ pub fn about_alerts(child: &PersonSummary, people: &[PersonSummary], is_child: b
     )
 }
 
+<<<<<<< HEAD
+=======
+/// What the assistant never does for a child, and what the hub has no hand in.
+pub fn about_adult_sites(child: &PersonSummary, is_child: bool) -> String {
+    let (for_whom, whose) = match first_name(&child.person.name) {
+        _ if is_child => ("you", "your devices".to_owned()),
+        name => (name, format!("{name}'s devices")),
+    };
+    format!("The assistant doesn't open them for {for_whom}. This doesn't affect web browsers on {whose}.")
+}
+
+>>>>>>> main
 #[cfg(test)]
 mod tests {
     use hub_protocol::{
@@ -238,5 +250,9 @@ mod tests {
         assert!(about(&leo(&[anna.person.id]), &people, true).contains("Anna gets a notification"));
         assert!(about(&leo(&[]), &people, true).contains("Emil gets a notification"));
         assert!(about_alerts(&leo(&[anna.person.id]), &people, false).contains("not what Leo wrote"));
+<<<<<<< HEAD
+=======
+        assert!(about_adult_sites(&leo(&[]), false).ends_with("on Leo's devices."));
+>>>>>>> main
     }
 }
