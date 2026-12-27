@@ -7295,6 +7295,7 @@ dependencies = [
  "hub-service",
  "hub-vault",
  "hub-web",
+ "hub-words",
  "jiff 1.1.1",
  "parking_lot 0.13.0",
  "serde",
