@@ -1715,14 +1715,32 @@ pub static DEEDS: &[Deed] = &[
         "{ on: boolean }",
         "Whether the hub installs new versions automatically. Only for administrators.",
     ),
-    deed("hub.from_anywhere", "GET", "/hub/away", Looks, "", "Whether apps reach the hub when they are not at home."),
+    deed(
+        "hub.from_anywhere",
+        "GET",
+        "/hub/away",
+        Looks,
+        "",
+        "Whether apps reach the hub when they are not at home (Remote access), and whether people can sign in with a browser (Browser access).",
+    ),
     deed(
         "hub.switch_from_anywhere",
         "PUT",
         "/hub/away",
         Final,
-        "{ on: boolean }",
-        "Whether the apps of the family reach the hub from anywhere, or only at home. Only for administrators.",
+        "{ on?: boolean /* Remote access */, browsers?: boolean /* Browser access */ }",
+        "Remote access: whether the apps of the family reach the hub from anywhere, or only at home. Browser access: \
+         whether people can also sign in with a browser. Only for administrators.",
+    )
+    .onto("/hub/away"),
+    deed(
+        "hub.web_address",
+        "GET",
+        "/hub/web-address",
+        Looks,
+        "",
+        "The web address of the home, for signing in with a browser, for meeting links and for connected apps, and \
+         whether it works. Administrators set it up in Settings > Your home. Only for administrators.",
     ),
     deed(
         "hub.start_with_computer",
@@ -2109,6 +2127,8 @@ mod tests {
                         continue;
                     }
                     let source = fs::read_to_string(&path).unwrap_or_default();
+                    // Tests have websites of their own.
+                    let source = source.split("#[cfg(test)]").next().unwrap_or_default();
                     // Everything about the AI is under one path, which the file itself says.
                     let within = if source.contains(".nest(\"/ai\", ") { "/ai" } else { "" };
                     for call in source.split(".route(").skip(1) {
@@ -2126,6 +2146,10 @@ mod tests {
         let start = call.trim_start();
         let start = start.strip_prefix("&format!(").unwrap_or(start);
         let Some((path, rest)) = start.strip_prefix('"').and_then(|start| start.split_once('"')) else { return vec![] };
+        // The page for the guests of a meeting is no part of what people do in the app.
+        if path.starts_with("{PATH}") {
+            return vec![];
+        }
         let mut open = 1;
         let mut is_open = |c: char| {
             open += i32::from(c == '(') - i32::from(c == ')');
