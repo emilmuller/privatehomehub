@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_dates::{Happening, expand};
 use hub_protocol::{
-    Audience,
+    Audience, Reader,
     calendar::{AgendaRequest, Calendar, CalendarContent, EditCalendar, EventDetails, Look, Occurrence},
     homes::Access,
 };
@@ -189,7 +189,7 @@ impl Shelf<'_> {
         };
         // Without access to what is private, only what the whole family may see.
         let viewer = self.private.then_some(self.viewer);
-        let found = agenda::agenda(&self.stores, viewer, &request).await?.occurrences;
+        let found = agenda::agenda(&self.stores, viewer, &request, &Reader::default()).await?.occurrences;
         // Programs can only show words.
         let found = found.into_iter().filter(|day| !matches!(day.look, Look::Photos { .. }));
         Ok(found.map(|day| Item::new(found_day(day))).collect())

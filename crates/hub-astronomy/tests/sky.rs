@@ -2,10 +2,11 @@
 //! International Meteor Organization.
 
 use hub_astronomy::{Body, Kind, Place, SkyEvent, View, between};
+use hub_words::Region;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 fn place(latitude: f64, longitude: f64, zone: &str) -> Place {
-    Place { latitude, longitude, zone: TimeZone::get(zone).unwrap() }
+    Place { latitude, longitude, zone: TimeZone::get(zone).unwrap(), region: Region::of_country(None) }
 }
 
 fn oslo() -> Place {

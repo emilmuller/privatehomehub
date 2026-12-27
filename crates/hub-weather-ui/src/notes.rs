@@ -12,7 +12,7 @@ use hub_client::protocol::weather::{Soon, Warning, WarningLevel};
 use hub_colors::Hue;
 use hub_ui::{
     ActiveStyle, Button, Icon, Link, Reachable as _, Style, StyledText, close_dialog, dialog_content, high,
-    open_one_beside,
+    open_one_beside, region,
 };
 use hub_views::weather::{from_to, in_force};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
@@ -141,7 +141,7 @@ pub fn soon(soon: &Soon, now: Timestamp, zone: &TimeZone, width: f32, cx: &App) 
         div().absolute().left_0().right_0().h(px(1.)).top(px(CURVE * (1. - height(rate)))).bg(c.control_border)
     });
     let cells = rates.iter().take(steps as usize).enumerate().map(|(at, (moment, rate))| {
-        let amount = if *rate < Soon::WET { "Dry".into() } else { format!("{rate:.1} mm/h") };
+        let amount = if *rate < Soon::WET { "Dry".into() } else { format!("{}/h", region().rain(*rate)) };
         let about = format!("{}  {amount}", words::clock(zone).time(*moment));
         let cell = div().id(("minute", at)).flex_1().h_full().hover(|this| this.bg(gpui_kit::white().opacity(0.14)));
         cell.tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))

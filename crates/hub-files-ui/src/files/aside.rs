@@ -174,7 +174,7 @@ impl Explorer {
             .child(div().pb(px(10.)).text_strong(&style).child("Images in this document"))
             .children((!rows.is_empty()).then(|| div().pb(px(10.)).children(rows)))
             .child(div().flex().flex_wrap().gap(px(GAP)).children(cards))
-            .children(more.map(|more| div().flex().ml(px(-10.)).pt(px(6.)).child(more)))
+            .children(more.map(|more| div().flex().ml(-Button::EDGE).pt(px(6.)).child(more)))
             .into_any_element()
     }
 

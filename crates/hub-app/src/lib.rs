@@ -227,6 +227,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(OtherHomes::default());
     cx.set_global(Circles::default());
     cx.set_global(HomeAssistant::default());
+    hub_client::people_write_like(hub_ui::region());
     news::init(cx);
     nudge::init(cx);
     windows::init(cx);

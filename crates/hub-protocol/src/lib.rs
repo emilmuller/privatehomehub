@@ -50,6 +50,7 @@ pub mod plugins;
 mod posts;
 mod problem;
 pub mod projects;
+mod reader;
 pub mod screens;
 pub mod search;
 pub mod setup;
@@ -88,6 +89,7 @@ pub use place::{
 };
 pub use posts::*;
 pub use problem::{Problem, ProblemCode};
+pub use reader::{AskedBy, Reader};
 pub use storage::*;
 pub use talk::*;
 

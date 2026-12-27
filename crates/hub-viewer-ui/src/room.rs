@@ -16,7 +16,7 @@ pub const STRIP: f32 = 68.;
 const SMALL: f32 = 42.;
 /// In a window narrower than this, such as on a phone, the tools of the [`Bar`] are at the bottom, where a thumb reaches
 /// them and the title has room.
-pub const NARROW: Pixels = px(560.);
+pub const NARROW: Pixels = px(700.);
 const TOOLS: f32 = 52.;
 
 /// How much of the bottom of this window the tools take. The small pictures are above them.
@@ -124,6 +124,7 @@ impl RenderOnce for Bar {
                     .flex()
                     .items_center()
                     .gap(px(10.))
+                    .overflow_hidden()
                     .text_caption(&style)
                     .text_color(c.text_secondary)
                     .child(div().min_w_0().truncate().child(self.detail))

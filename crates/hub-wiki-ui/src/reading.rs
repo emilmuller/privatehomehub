@@ -1079,7 +1079,7 @@ impl Reading {
                 .icon(Icon::Add)
                 .kind(Kind::Subtle)
                 .on_click(cx.listener(move |this, _, window, cx| this.write(Place::After(last), window, cx)));
-            div().flex().ml(px(-10.)).pt(px(10.)).child(add)
+            div().flex().ml(-Button::EDGE).pt(px(10.)).child(add)
         });
         div()
             .w_full()

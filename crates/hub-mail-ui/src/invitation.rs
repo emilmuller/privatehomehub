@@ -256,7 +256,7 @@ fn facts(shown: &Shown, on: &OnDeed, cx: &App) -> Div {
             .kind(Kind::Subtle)
             .hint(hub_sites::site(&link).unwrap_or_default())
             .on_click(move |_, window, cx| on(Deed::Join(link.clone()), window, cx));
-        div().flex().ml(px(-10.)).child(button).into_any_element()
+        div().flex().ml(-Button::EDGE).child(button).into_any_element()
     });
     let guests = (!one.guests.is_empty()).then(|| guests(&one.guests, cx));
     div()
@@ -423,7 +423,7 @@ fn buttons(shown: &Shown, on: &OnDeed) -> Option<Div> {
             let add = Button::new(id("add"), words).icon(Icon::Calendar);
             Some(row().child(add.on_click(click(|| Deed::Say(Answer::Yes)))))
         }
-        InvitationState::Hosts => kept.map(|kept| row().ml(px(-10.)).child(kept)),
+        InvitationState::Hosts => kept.map(|kept| row().ml(-Button::EDGE).child(kept)),
         InvitationState::Cancelled | InvitationState::Outdated | InvitationState::Over => None,
     }
 }

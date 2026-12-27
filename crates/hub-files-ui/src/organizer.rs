@@ -390,7 +390,7 @@ impl Organizer {
         let is_alone = undo.is_none() && again.is_none();
         let row = div().flex().items_center().gap(px(8.)).children(undo).children(again).child(open);
         // Nobody sees where this button begins, so its words begin where all others do.
-        row.when(is_alone, |this| this.ml(px(-10.)))
+        row.when(is_alone, |this| this.ml(-Button::SMALL_EDGE))
     }
 
     /// What the assistant may only do after a yes, or wants to know.

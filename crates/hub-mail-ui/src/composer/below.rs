@@ -135,7 +135,7 @@ impl Composer {
             return None;
         }
         // The icons stand exactly below the text.
-        let buttons = div().flex().flex_wrap().gap(px(4.)).ml(px(-10.)).children(buttons);
+        let buttons = div().flex().flex_wrap().gap(px(4.)).ml(-Button::EDGE).children(buttons);
         Some(buttons.into_any_element())
     }
 }

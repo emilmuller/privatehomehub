@@ -1295,7 +1295,7 @@ impl Viewer {
                 this.with_document(cx, |_, within, cx| open_document(within, cx));
             }));
             let find = find.on_click(cx.listener(|this, _, _, cx| this.with_document(cx, show_document)));
-            div().ml(px(-10.)).mt(px(-12.)).child(div().flex().child(open)).child(div().flex().child(find))
+            div().ml(-Button::EDGE).mt(px(-12.)).child(div().flex().child(open)).child(div().flex().child(find))
         });
         let about = file.within.as_ref().map(|within| within.about.clone()).filter(|about| !about.is_empty());
         div()
@@ -1317,7 +1317,7 @@ impl Viewer {
                 div().child(div().text_body(style).text_color(style.colors.text_secondary).child(words)).child(
                     div()
                         .mt(px(10.))
-                        .ml(px(-10.))
+                        .ml(-Button::EDGE)
                         .child(keep("keep-home", "Save a shared copy", Audience::Home, Icon::People))
                         .child(keep("keep-mine", "Save a private copy", Audience::Private, Icon::Lock)),
                 ),
@@ -1402,7 +1402,7 @@ impl Viewer {
                         .child(
                             div()
                                 .mt(px(6.))
-                                .ml(px(-10.))
+                                .ml(-Button::EDGE)
                                 .flex()
                                 .flex_wrap()
                                 .child(self.add_who.clone())
@@ -1422,13 +1422,13 @@ impl Viewer {
                                 .child(Icon::Album.size(px(16.)).text_color(c.accent_text))
                                 .child(album.name.clone())
                         })))
-                        .child(div().mt(px(6.)).ml(px(-10.)).flex().child(add_album)),
+                        .child(div().mt(px(6.)).ml(-Button::EDGE).flex().child(add_album)),
                 )
                 .child(
                     div()
                         .child(part("To-do"))
                         .child(smooth("tasks").in_gap(px(10.)).children(tasks))
-                        .child(div().mt(px(6.)).ml(px(-10.)).flex().child(add_to_do_button(source, ""))),
+                        .child(div().mt(px(6.)).ml(-Button::EDGE).flex().child(add_to_do_button(source, ""))),
                 )
                 .child(self.said(&style))
                 .child(
@@ -1446,7 +1446,7 @@ impl Viewer {
                         .child(details_row("Visible to", div().flex().child(access), &style))
                         .child(
                             div()
-                                .ml(px(-10.))
+                                .ml(-Button::EDGE)
                                 .flex()
                                 .flex_wrap()
                                 .child(

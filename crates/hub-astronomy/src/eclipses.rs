@@ -79,7 +79,7 @@ fn of_the_moon(full: Timestamp, place: &Place) -> Option<SkyEvent> {
         return None;
     }
     let total: Vec<_> = seen.iter().filter(|(_, covered, _)| *covered >= 1.).map(|(at, ..)| *at).collect();
-    let time = |at| clock(at, &place.zone);
+    let time = |at| clock(at, place);
     let (title, first) = match (total.first(), total.last()) {
         (Some(first), Some(last)) => (
             "Total lunar eclipse",
@@ -109,7 +109,7 @@ fn of_the_moon(full: Timestamp, place: &Place) -> Option<SkyEvent> {
         until,
         best,
         moment: None,
-        hint: hint(direction, best, &place.zone),
+        hint: hint(direction, best, place),
         words: first + more,
         shows: vec![Target::Body(Body::Moon)],
     })
@@ -199,7 +199,7 @@ fn of_the_sun(new: Timestamp, place: &Place) -> Option<SkyEvent> {
         until: last.at,
         best: best.at,
         moment: None,
-        hint: hint(place.view(best.at).look_at(Body::Sun), best.at, &place.zone),
+        hint: hint(place.view(best.at).look_at(Body::Sun), best.at, place),
         words: format!("{words}{more} {careful}"),
         shows: vec![Target::Body(Body::Sun)],
     })
