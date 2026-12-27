@@ -725,11 +725,13 @@ impl Import {
             Attachable::Thing(named) => self.goes_by(named).into_iter().map(Attachable::Thing).collect(),
             Attachable::Web { .. } => vec![what.clone()],
         };
-        for (to, what) in to.iter().flat_map(|to| what.iter().map(move |what| (to, what))) {
-            let add = ChangeAttachments::add([what.clone()]);
-            match patiently!(self, self.session.change_attachments(to, &add).await) {
-                Err(error) if error.is_not_found() => {}
-                attached => return attached.map(|_| true),
+        for to in to {
+            for what in &what {
+                let add = ChangeAttachments::add([what.clone()]);
+                match patiently!(self, self.session.change_attachments(to, &add).await) {
+                    Err(error) if error.is_not_found() => {}
+                    attached => return attached.map(|_| true),
+                }
             }
         }
         Ok(false)
