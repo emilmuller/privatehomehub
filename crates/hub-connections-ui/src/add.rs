@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, Window, div, px};
 use hub_app::AnyConnected;
 use hub_connectors_ui::{Chosen, Finder};
-use hub_ui::{Asked, Button, close_dialog, dialog_buttons, dialog_content, open_dialog};
+use hub_ui::{Asked, Button, close_dialog, dialog_buttons, dialog_content, expect_height, open_dialog};
 
 struct Add {
     finder: Entity<Finder>,
@@ -19,6 +19,8 @@ pub fn add(kinds: Vec<AnyConnected>, window: &mut Window, cx: &mut App) {
         let focus = add.read(cx).finder.read(cx).focus(cx);
         Asked::focused(add, focus)
     };
+    // There is a lot to choose from, which it scrolls through where the screen ends.
+    expect_height("Add connection", px(1250.), cx);
     open_dialog("Add connection", px(640.), make, window, cx);
 }
 
