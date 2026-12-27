@@ -34,7 +34,7 @@ use hub_app::{
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience, File, FileKind, WallPhoto, Within,
+        Audience, File, FileKind, FileVersion, WallPhoto, Within,
         notices::{self, ThingKind},
         to_dos::Source,
     },
@@ -181,6 +181,8 @@ pub struct Explorer {
     lines: Option<((Uuid, u64, jiff::Timestamp), Option<SharedString>)>,
     /// What is in the document that is shown at the side, and whether all of it is shown.
     enclosed: Option<(Uuid, Arc<Vec<File>>)>,
+    /// What the file at the side held before.
+    versions: Vec<FileVersion>,
     all_enclosed: bool,
     /// What people have to do because of the file that is shown at the side.
     tasks: Option<Entity<TasksOf>>,
@@ -258,6 +260,7 @@ impl Explorer {
             opening: None,
             lines: None,
             enclosed: None,
+            versions: Vec::new(),
             all_enclosed: false,
             tasks: None,
             roll: None,
@@ -771,7 +774,10 @@ impl Explorer {
             .child(Icon::Assistant.size(px(28.)).text_color(c.accent_text))
             .child(words);
         let land = div().relative().rounded(radius).child(glass(radius)).child(land);
-        only_while_dragging().flex().items_end().justify_center().p(px(24.)).child(land)
+        // The card in the corner would cover it.
+        let has_card = self.uploads.read(cx).has_card() || self.organizer.read(cx).has_card();
+        let place = only_while_dragging().flex().items_end().p(px(24.));
+        place.map(|this| if has_card { this.justify_start() } else { this.justify_center() }).child(land)
     }
 }
 
