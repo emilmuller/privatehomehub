@@ -35,7 +35,7 @@ impl ApiError {
             ProblemCode::SlowDown => StatusCode::TOO_MANY_REQUESTS,
             ProblemCode::LinkNotValid => StatusCode::GONE,
             ProblemCode::UsernameTaken | ProblemCode::Conflict => StatusCode::CONFLICT,
-            ProblemCode::NotAllowed | ProblemCode::NeedsPermission => StatusCode::FORBIDDEN,
+            ProblemCode::NotAllowed | ProblemCode::NeedsPermission | ProblemCode::ConfirmFirst => StatusCode::FORBIDDEN,
             ProblemCode::NotFound => StatusCode::NOT_FOUND,
             ProblemCode::NotSupported => StatusCode::NOT_IMPLEMENTED,
             ProblemCode::Refused => StatusCode::UNPROCESSABLE_ENTITY,

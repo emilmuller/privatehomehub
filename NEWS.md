@@ -4,6 +4,10 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
+- Create a recovery code under “Sign-in and security”, and print it or write it down. If you forget your password or lose your devices, choose “Forgot your password?” when you sign in, and enter the code to choose a new password. Everything in your account is still there, also your messages.
+- Recovery contacts: choose someone at home who can create a recovery code for you if you're locked out. It works after a waiting time that you choose. Until then, you're notified on all your devices and can deny it. They can't see anything that's private to you.
+- To create a passkey or choose an emergency contact, you confirm that it's you first, unless you've just signed in. Someone who finds your computer unlocked can't give themselves a way into your account.
+- Nobody else can reset the password of an adult anymore, not even on the hub's computer. If the owner forgets theirs, `homehub-server recover` creates a code that works after three days, and all of the owner's devices are notified. Parents can still reset the password of a child account.
 - Permissions for child accounts: you're asked before a child chats with people outside your home, shares something with them, connects an account, or lets the assistant order something or unlock a door. You allow or deny it in the notification, and on the child's page you choose what's always allowed. The child sees the same page.
 - The assistant opens no adult websites for a child. If it thinks that a child is in danger, it alerts the people who manage the account. The alert says why, and what the child wrote stays private.
 - Search finds pages, settings and buttons by what you call them, not only by their names. Type “bigger text”, “log out” or “stolen laptop”, in English or Norwegian. A typo in a long word is fine. If you put it another way, such as “nobody can hear me”, your hub works out what you mean. Search in Settings does the same.

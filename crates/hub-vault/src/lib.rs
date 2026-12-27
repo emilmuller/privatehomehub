@@ -11,6 +11,7 @@ mod codes;
 mod emergency;
 mod passkeys;
 mod pictures;
+mod recovery;
 mod removed;
 
 pub use apps::{AppOfUser, NewConnection, Tokens};
@@ -18,6 +19,7 @@ pub use away::KnownAddress;
 pub use children::{May, SentAlert, Wish};
 pub use codes::Code;
 pub use passkeys::{FoundPasskey, NewPasskey};
+pub use recovery::WithCode;
 
 use hub_crypto::{
     away::AwayKey,
@@ -40,6 +42,8 @@ const DEVICE_IDLE_DAYS: i32 = 180;
 const BROWSER_IDLE_MINUTES: i32 = 10;
 /// Then somebody has to sign in again, however much they use it.
 const BROWSER_HOURS: i32 = 12;
+/// How long it counts that somebody has shown that it is them.
+const CONFIRMED_MINUTES: i32 = 10;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
@@ -94,6 +98,20 @@ pub struct Link {
     pub user_id: Uuid,
     pub person_id: Uuid,
     pub role: Role,
+    /// Set if it is a recovery code, and only the person keeps the account key that it opens.
+    pub code: Option<WithCode>,
+}
+
+impl Link {
+    /// Whether it can be used now, and not only later.
+    pub fn works(&self) -> bool {
+        self.code.as_ref().is_none_or(|code| code.details.opens_at.is_none())
+    }
+
+    /// Whether whoever uses it gets the account key back.
+    pub fn has_account_key(&self) -> bool {
+        self.code.as_ref().is_some_and(|code| code.details.wrapped_account_key.is_some())
+    }
 }
 
 pub struct Credentials {
@@ -113,6 +131,8 @@ pub struct SignedInDevice {
     pub role: Role,
     pub key_thumbprint: [u8; 32],
     pub kind: DeviceKind,
+    /// Whether they have shown a moment ago that it is still them, and not somebody who found the device open.
+    pub is_confirmed: bool,
 }
 
 pub struct NewAccount<'a> {
@@ -187,8 +207,9 @@ impl Vault {
             .map(|(secret, _)| secret)
     }
 
-    /// Creates a link for a person to get an account, and makes earlier ones for that person useless. The account of a
-    /// child stays with those who look after them, or with whoever invites them if nobody does.
+    /// Creates a link for a person to get an account, and makes earlier ones for that person useless. If an account of
+    /// theirs was removed, it stays that way. The account of a child stays with those who look after them, or with whoever
+    /// invites them if nobody does.
     pub async fn join_link(&self, person_id: Uuid, is_child: bool, invited_by: Uuid) -> Result<(String, Timestamp)> {
         if self.account_of(person_id).await?.is_some() {
             return Err(VaultError::UsernameTaken);
@@ -208,6 +229,15 @@ impl Vault {
         }
         let role = if is_child { Role::Child } else { Role::Member };
         self.create_link(LinkPurpose::Join, Uuid::now_v7(), person_id, role, Some(invited_by), 7 * 24).await
+    }
+
+    /// Whose account it is, and what they may do here.
+    pub async fn role_of(&self, username: &str) -> Result<Option<(Uuid, Role)>> {
+        let found: Option<(Uuid, String)> = sqlx::query_as("select id, role from accounts where username = $1")
+            .bind(username)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(found.map(|(user, role)| (user, role_from(&role))))
     }
 
     /// Creates a link to choose a new password for an existing account. `by` is set if somebody else asks for it, who
@@ -251,23 +281,62 @@ impl Vault {
         Ok((secret, expires_at))
     }
 
+    /// What a link is for, or a recovery code by what shows that somebody has it.
     pub async fn link(&self, secret: &str) -> Result<Link> {
-        let (id, purpose, user_id, person_id, role): (Uuid, String, Uuid, Uuid, String) = sqlx::query_as(
+        let found: Option<(Uuid, String, Uuid, Uuid, String)> = sqlx::query_as(
             "select id, purpose, user_id, person_id, role from links where secret_hash = $1 and expires_at > now()",
         )
         .bind(hash_secret(secret).as_slice())
         .fetch_optional(&self.pool)
-        .await?
-        .ok_or(VaultError::LinkNotValid)?;
+        .await?;
+        let Some((id, purpose, user_id, person_id, role)) = found else { return self.link_of_code(secret).await };
         let purpose = match purpose.as_str() {
             "claim" => LinkPurpose::Claim,
             "join" => LinkPurpose::Join,
             _ => LinkPurpose::Recover,
         };
-        Ok(Link { id, purpose, user_id, person_id, role: role_from(&role) })
+        Ok(Link { id, purpose, user_id, person_id, role: role_from(&role), code: None })
     }
 
     // Accounts
+
+    /// Uses up a recovery code that opened the account key: replaces the password and signs the device in. Everything else
+    /// that opens the account stays, unless the others are to be signed out, as in [`Self::change_password`]. Returns the
+    /// new session token.
+    pub async fn get_back_in(
+        &self,
+        link: &Link,
+        password: NewPassword<'_>,
+        sign_out_others: bool,
+        device: NewDevice<'_>,
+    ) -> Result<String> {
+        let code = link.code.as_ref().filter(|_| link.has_account_key()).ok_or(VaultError::LinkNotValid)?;
+        let mut tx = self.pool.begin().await?;
+        recovery::use_up(&mut tx, code).await?;
+        new_password(&mut tx, link.user_id, password).await?;
+        // The same as when somebody who is signed in chooses another password.
+        recovery::forget_requests(&mut tx, link.user_id).await?;
+        for ends in
+            ["delete from links where user_id = $1", "delete from devices where user_id = $1 and kind = 'browser'"]
+        {
+            sqlx::query(ends).bind(link.user_id).execute(&mut *tx).await?;
+        }
+        if sign_out_others {
+            for others in [
+                "delete from devices where user_id = $1 and key_thumbprint <> $2",
+                "delete from known_devices where user_id = $1 and key_thumbprint <> $2",
+                "delete from codes where user_id = $1 and key_thumbprint <> $2",
+            ] {
+                let this = device.key.thumbprint();
+                sqlx::query(others).bind(link.user_id).bind(this.as_slice()).execute(&mut *tx).await?;
+            }
+        }
+        let token = sign_in(&mut tx, link.user_id, device, true).await?;
+        event(&mut tx, link.user_id, "recovered", device.name).await?;
+        tx.commit().await?;
+        self.tell_about_recovery([link.user_id].into_iter().chain(code.contact.map(|(user, _)| user)));
+        Ok(token)
+    }
 
     /// Uses up a link: creates the account or replaces its password, and signs the device in. All or nothing.
     ///
@@ -275,10 +344,12 @@ impl Vault {
     pub async fn redeem_link(&self, link: &Link, account: NewAccount<'_>, device: NewDevice<'_>) -> Result<String> {
         let mut tx = self.pool.begin().await?;
         // Deleting first makes sure that of two people using the link at the same moment only one gets through.
-        let used = sqlx::query("delete from links where id = $1 and expires_at > now()")
-            .bind(link.id)
-            .execute(&mut *tx)
-            .await?;
+        let used = sqlx::query(match link.code {
+            // From the computer of the hub.
+            Some(_) => "delete from recovery_codes where id = $1 and waited_hours >= wait_hours",
+            None => "delete from links where id = $1 and expires_at > now()",
+        });
+        let used = used.bind(link.id).execute(&mut *tx).await?;
         if used.rows_affected() == 0 {
             return Err(VaultError::LinkNotValid);
         }
@@ -290,8 +361,14 @@ impl Vault {
             sqlx::query("delete from codes where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
             // They lock an account key that is no more.
             sqlx::query("delete from passkeys where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
+            recovery::forget_all(&mut tx, link.user_id).await?;
             sqlx::query("delete from apps where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
         } else {
+            // Theirs are the only removed accounts that may have this name too.
+            let taken = "select exists (select from users where username = $1 and person_id <> $2)";
+            if sqlx::query_scalar(taken).bind(account.username).bind(link.person_id).fetch_one(&mut *tx).await? {
+                return Err(VaultError::UsernameTaken);
+            }
             sqlx::query(
                 "insert into users (id, person_id, username, role, password_record, wrapped_account_key,
                                     password_is_strong)
@@ -307,8 +384,8 @@ impl Vault {
             .execute(&mut *tx)
             .await
             .map_err(|error| match error.as_database_error().and_then(|e| e.constraint()) {
-                Some("users_username_key") => VaultError::UsernameTaken,
-                Some("users_person_id_key") => VaultError::LinkNotValid,
+                Some("accounts_username") => VaultError::UsernameTaken,
+                Some("accounts_person") => VaultError::LinkNotValid,
                 _ => error.into(),
             })?;
             if link.role != Role::Child {
@@ -326,7 +403,7 @@ impl Vault {
                 return Err(VaultError::LinkNotValid);
             }
         }
-        let token = sign_in(&mut tx, link.user_id, device).await?;
+        let token = sign_in(&mut tx, link.user_id, device, true).await?;
         event(&mut tx, link.user_id, purpose_text(link.purpose), device.name).await?;
         tx.commit().await?;
         Ok(token)
@@ -335,11 +412,13 @@ impl Vault {
     /// What proves that somebody knows the password. Also for accounts that were removed: whoever knows it hears what
     /// happened when they sign in.
     pub async fn credentials(&self, username: &str) -> Result<Option<Credentials>> {
-        let row: Option<(Uuid, Vec<u8>, Option<bool>)> =
-            sqlx::query_as("select id, password_record, password_is_strong from users where username = $1")
-                .bind(username)
-                .fetch_optional(&self.pool)
-                .await?;
+        let row: Option<(Uuid, Vec<u8>, Option<bool>)> = sqlx::query_as(
+            "select id, password_record, password_is_strong from users where username = $1
+             order by removed_at desc nulls first limit 1",
+        )
+        .bind(username)
+        .fetch_optional(&self.pool)
+        .await?;
         Ok(row.map(|(user_id, password_record, is_strong)| Credentials { user_id, password_record, is_strong }))
     }
 
@@ -363,10 +442,11 @@ impl Vault {
         Ok(())
     }
 
-    /// Signs a device in after the password was checked. Returns the session token.
-    pub async fn sign_in(&self, user_id: Uuid, device: NewDevice<'_>) -> Result<String> {
+    /// Signs a device in after the password was checked, or something else. `confirms` says whether that was enough to show
+    /// who it is, as the password and a passkey are. Returns the session token.
+    pub async fn sign_in(&self, user_id: Uuid, device: NewDevice<'_>, confirms: bool) -> Result<String> {
         let mut tx = self.pool.begin().await?;
-        let token = sign_in(&mut tx, user_id, device).await?;
+        let token = sign_in(&mut tx, user_id, device, confirms).await?;
         event(&mut tx, user_id, "sign-in", device.name).await?;
         tx.commit().await?;
         Ok(token)
@@ -378,10 +458,14 @@ impl Vault {
     pub async fn change_password(
         &self,
         by: &SignedInDevice,
+        code: Option<&WithCode>,
         password: NewPassword<'_>,
         sign_out_others: bool,
     ) -> Result<()> {
         let mut tx = self.pool.begin().await?;
+        if let Some(code) = code {
+            recovery::use_up(&mut tx, code).await?;
+        }
         new_password(&mut tx, by.user_id, password).await?;
         sqlx::query("delete from devices where user_id = $1 and kind = 'browser'")
             .bind(by.user_id)
@@ -389,6 +473,7 @@ impl Vault {
             .await?;
         // One to choose another password is of no use any more, except to somebody else.
         sqlx::query("delete from links where user_id = $1").bind(by.user_id).execute(&mut *tx).await?;
+        recovery::forget_requests(&mut tx, by.user_id).await?;
         if sign_out_others {
             sqlx::query("delete from devices where user_id = $1 and id <> $2")
                 .bind(by.user_id)
@@ -404,6 +489,16 @@ impl Vault {
         }
         event(&mut tx, by.user_id, "password", if sign_out_others { "signed out others" } else { "" }).await?;
         tx.commit().await?;
+        self.tell_about_recovery([by.user_id]);
+        Ok(())
+    }
+
+    /// Somebody has just shown on this device that it is still them.
+    pub async fn confirm(&self, device: &SignedInDevice) -> Result<()> {
+        sqlx::query("update devices set confirmed_at = now() where id = $1")
+            .bind(device.device_id)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -494,6 +589,7 @@ impl Vault {
             role: role_from(&role),
             key_thumbprint: [0; 32],
             kind: DeviceKind::App,
+            is_confirmed: false,
         }))
     }
 
@@ -508,10 +604,12 @@ impl Vault {
             key_thumbprint: Vec<u8>,
             kind: String,
             seen_recently: bool,
+            is_confirmed: bool,
         }
         let row: Option<Row> = sqlx::query_as(
             "select d.id, d.user_id, u.person_id, u.username, u.role, d.key_thumbprint, d.kind,
-                    d.last_seen_at > now() - interval '1 minute' as seen_recently
+                    d.last_seen_at > now() - interval '1 minute' as seen_recently,
+                    coalesce(d.confirmed_at > now() - make_interval(mins => $5), false) as is_confirmed
              from devices d join accounts u on u.id = d.user_id
              where d.token_hash = $1 and d.last_seen_at > now() - make_interval(days => $2)
                and (d.kind <> 'browser' or (d.last_seen_at > now() - make_interval(mins => $3)
@@ -521,6 +619,7 @@ impl Vault {
         .bind(DEVICE_IDLE_DAYS)
         .bind(BROWSER_IDLE_MINUTES)
         .bind(BROWSER_HOURS)
+        .bind(CONFIRMED_MINUTES)
         .fetch_optional(&self.pool)
         .await?;
         let Some(row) = row else { return Ok(None) };
@@ -539,6 +638,7 @@ impl Vault {
             role: role_from(&row.role),
             key_thumbprint: row.key_thumbprint.try_into().unwrap_or_default(),
             kind: kind_from(&row.kind),
+            is_confirmed: row.is_confirmed,
         }))
     }
 
@@ -633,7 +733,12 @@ impl Vault {
     }
 }
 
-async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewDevice<'_>) -> Result<String> {
+async fn sign_in(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+    device: NewDevice<'_>,
+    confirms: bool,
+) -> Result<String> {
     // Holds back whoever removes the account right now, so that no device stays behind.
     let removed: bool = sqlx::query_scalar("select removed_at is not null from users where id = $1 for share")
         .bind(user_id)
@@ -646,7 +751,7 @@ async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewD
     // A device that signs in again stays the one it was, also in its chats, and the last time it signed in is over.
     let known = sqlx::query(
         "update devices set name = case when is_named then name else $3 end, platform = $4, token_hash = $5, kind = $6,
-                signed_in_at = now(), last_seen_at = now()
+                signed_in_at = now(), last_seen_at = now(), confirmed_at = case when $7 then now() end
          where user_id = $1 and key_thumbprint = $2",
     )
     .bind(user_id)
@@ -655,12 +760,13 @@ async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewD
     .bind(device.platform)
     .bind(hash_secret(&token).as_slice())
     .bind(kind_name(device.kind))
+    .bind(confirms)
     .execute(&mut **tx)
     .await?;
     if known.rows_affected() == 0 {
         sqlx::query(
-            "insert into devices (user_id, name, platform, key_thumbprint, token_hash, kind)
-             values ($1, $2, $3, $4, $5, $6)",
+            "insert into devices (user_id, name, platform, key_thumbprint, token_hash, kind, confirmed_at)
+             values ($1, $2, $3, $4, $5, $6, case when $7 then now() end)",
         )
         .bind(user_id)
         .bind(device.name)
@@ -668,6 +774,7 @@ async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewD
         .bind(device.key.thumbprint().as_slice())
         .bind(hash_secret(&token).as_slice())
         .bind(kind_name(device.kind))
+        .bind(confirms)
         .execute(&mut **tx)
         .await?;
     }

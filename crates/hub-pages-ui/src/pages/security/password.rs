@@ -12,7 +12,7 @@ use hub_app::{
 };
 use hub_client::{
     Error, ItIsMe, Strength,
-    protocol::{MIN_PASSWORD_CHARS, PasswordState},
+    protocol::{MIN_PASSWORD_CHARS, PasswordState, Role},
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Field, Icon, Link, Notice, StyledText, Tone, close_dialog, dialog_buttons,
@@ -72,19 +72,28 @@ enum At {
     Elsewhere,
 }
 
+/// What says that it is them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum By {
+    Password,
+    Passkey,
+    RecoveryCode,
+}
+
 struct Change {
     old: Entity<InputState>,
     new: Entity<InputState>,
     /// Nothing before there is a new one.
     strength: Option<Strength>,
-    /// They don't know the old one any more.
-    forgot: bool,
+    /// What a forgotten one can be replaced with.
+    code: Entity<InputState>,
+    by: By,
     /// Whether they have a passkey, which says as well that it is them.
     has_passkey: bool,
     sign_out_others: bool,
     trouble: Option<(At, SharedString)>,
     busy: bool,
-    _listen: [Subscription; 2],
+    _listen: [Subscription; 3],
 }
 
 impl Change {
@@ -99,7 +108,8 @@ impl Change {
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let [old, new] = [(); 2].map(|()| cx.new(|cx| InputState::new(window, cx).masked(true)));
-        let listen = [(&old, At::Old), (&new, At::New)].map(|(field, at)| {
+        let code = cx.new(|cx| InputState::new(window, cx).placeholder("XXXX-XXXX-XXXX-…"));
+        let listen = [(&old, At::Old), (&code, At::Old), (&new, At::New)].map(|(field, at)| {
             cx.subscribe_in(field, window, move |this: &mut Self, _, event, window, cx| match event {
                 InputEvent::PressEnter { .. } if at == At::Old => this.new.focus_handle(cx).focus(window, cx),
                 InputEvent::PressEnter { .. } => this.change(window, cx),
@@ -117,7 +127,8 @@ impl Change {
             old,
             new,
             strength: None,
-            forgot: false,
+            code,
+            by: By::Password,
             has_passkey: false,
             sign_out_others: false,
             trouble: None,
@@ -140,7 +151,7 @@ impl Change {
     fn complain(&mut self, at: At, words: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
         self.trouble = Some((at, words.into()));
         match at {
-            At::Old => self.old.focus_handle(cx).focus(window, cx),
+            At::Old => self.proof().focus_handle(cx).focus(window, cx),
             At::New => self.new.focus_handle(cx).focus(window, cx),
             At::Elsewhere => {}
         }
@@ -148,12 +159,19 @@ impl Change {
     }
 
     fn change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || !self.is_possible() {
+        if self.busy {
             return;
         }
         let (old, new) = (self.old.read(cx).value().to_string(), self.new.read(cx).value().to_string());
-        if !self.forgot && old.is_empty() {
-            return self.complain(At::Old, "Enter your current password.", window, cx);
+        let code = self.code.read(cx).value().trim().to_string();
+        match self.by {
+            By::Password if old.is_empty() => {
+                return self.complain(At::Old, "Enter your current password.", window, cx);
+            }
+            By::RecoveryCode if code.is_empty() => {
+                return self.complain(At::Old, "Enter your recovery code.", window, cx);
+            }
+            _ => {}
         }
         if new.chars().count() < MIN_PASSWORD_CHARS {
             return self.complain(At::New, format!("Use at least {MIN_PASSWORD_CHARS} characters."), window, cx);
@@ -161,9 +179,11 @@ impl Change {
         if self.strength == Some(Strength::Weak) {
             return self.complain(At::New, "This password is too common. Try a few random words.", window, cx);
         }
-        let by = match passkeys::keeper(window).filter(|_| self.forgot) {
-            Some(keeper) => ItIsMe::Passkey(keeper),
-            None => ItIsMe::Password(old),
+        let by = match (self.by, passkeys::keeper(window)) {
+            (By::Password, _) => ItIsMe::Password(old),
+            (By::RecoveryCode, _) => ItIsMe::RecoveryCode(code),
+            (By::Passkey, Some(keeper)) => ItIsMe::Passkey(keeper),
+            (By::Passkey, None) => return,
         };
         self.busy = true;
         self.trouble = None;
@@ -179,6 +199,9 @@ impl Change {
                         say_here("Password changed".into(), cx);
                     }
                     Err(Error::WrongPassword) => this.complain(At::Old, "Wrong password. Try again.", window, cx),
+                    Err(error @ (Error::NotARecoveryCode | Error::RecoveryCodeNotValid)) => {
+                        this.complain(At::Old, explain(&error), window, cx)
+                    }
                     Err(error) if passkeys::is_cancelled(&error) => {}
                     Err(error) => this.complain(At::Elsewhere, explain(&error), window, cx),
                 }
@@ -189,9 +212,9 @@ impl Change {
         cx.notify();
     }
 
-    /// Whether there is any way for them to show that it is them.
-    fn is_possible(&self) -> bool {
-        !self.forgot || self.has_passkey
+    /// The field in which they show that it is them.
+    fn proof(&self) -> &Entity<InputState> {
+        if self.by == By::RecoveryCode { &self.code } else { &self.old }
     }
 
     fn trouble(&self, at: At) -> Option<SharedString> {
@@ -199,43 +222,41 @@ impl Change {
     }
 
     fn is_me(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let turn = |label: &'static str, cx: &mut Context<Self>| {
-            Link::new(
-                "forgot",
-                label,
-                cx.listener(|this, _, window, cx| {
-                    this.forgot = !this.forgot;
-                    this.trouble = None;
-                    let next = if this.forgot { &this.new } else { &this.old };
-                    next.focus_handle(cx).focus(window, cx);
-                    cx.notify();
-                }),
-            )
-            .comes_last()
+        let turn = |label: &'static str, by: By| {
+            let turn = cx.listener(move |this, _, window, cx| {
+                this.by = by;
+                this.trouble = None;
+                let next = if by == By::Passkey { &this.new } else { this.proof() };
+                next.focus_handle(cx).focus(window, cx);
+                cx.notify();
+            });
+            Link::new(label, label, turn).comes_last()
         };
-        let shown = if !self.forgot {
-            Field::new(&self.old, "Current password")
-                .password()
-                .content_type(InputContentType::Password)
-                .error(self.trouble(At::Old))
-                .disabled(self.busy)
-                .into_any_element()
-        } else if self.has_passkey {
-            Notice::new(Tone::Info, "You'll confirm with your passkey").into_any_element()
-        } else if passkeys::are_possible() {
-            Notice::new(Tone::Info, "Create a passkey first")
-                .text("Close this and create one under “Passkeys”. You can then confirm with it instead of your password.")
-                .into_any_element()
-        } else {
-            Notice::new(Tone::Info, "You need a reset link")
-                .text(
-                    "If someone manages your account, they can create one under “People”. Otherwise, ask the hub's \
-                     owner.",
-                )
-                .into_any_element()
+        let field = |field: Field| field.error(self.trouble(At::Old)).disabled(self.busy).into_any_element();
+        let to_password = turn("Use your current password", By::Password);
+        let (shown, links) = match self.by {
+            By::Password => {
+                let old = Field::new(&self.old, "Current password");
+                let forgot = if self.has_passkey { By::Passkey } else { By::RecoveryCode };
+                let links = vec![turn("Forgot your password?", forgot)];
+                (field(old.password().content_type(InputContentType::Password)), links)
+            }
+            By::Passkey => {
+                let shown = Notice::new(Tone::Info, "You'll confirm with your passkey").into_any_element();
+                (shown, vec![to_password, turn("Use a recovery code", By::RecoveryCode)])
+            }
+            By::RecoveryCode => {
+                let hint = if cx.global::<Account>().me.role == Role::Child {
+                    "If you don't have one, whoever manages your account can reset your password under “People”."
+                } else {
+                    "If you don't have one, close this and create one under “Account recovery”."
+                };
+                let code = Field::new(&self.code, "Recovery code").hint(hint);
+                (field(code), vec![to_password])
+            }
         };
-        let label = if self.forgot { "Use your current password" } else { "Forgot your password?" };
-        div().flex().flex_col().gap(px(8.)).child(shown).child(div().flex().child(turn(label, cx)))
+        let links = div().flex().justify_between().children(links);
+        div().flex().flex_col().gap(px(8.)).child(shown).child(links)
     }
 }
 
@@ -274,7 +295,6 @@ impl Render for Change {
         let save = Button::new("save", "Change password")
             .primary()
             .busy(self.busy)
-            .disabled(!self.is_possible())
             .on_click(cx.listener(|this, _, window, cx| this.change(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()

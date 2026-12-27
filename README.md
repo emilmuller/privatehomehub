@@ -176,7 +176,7 @@ Hubs and remote devices connect through a relay, which only sees encrypted data.
 
 | Task | Command |
 |---|---|
-| Reset a password | `cargo server recover <username>` |
+| Create a recovery code for the owner, or a link to reset a child's password | `cargo server recover <username>` |
 | List restore points of the shared data | `cargo server restore-points` |
 | Create a restore point | `cargo server restore-points create "Before the big change"` |
 | Restore one | `cargo server restore-points restore <id>` |

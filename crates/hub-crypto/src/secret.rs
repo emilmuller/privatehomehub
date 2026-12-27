@@ -16,7 +16,7 @@ pub fn new_secret() -> String {
 }
 
 /// Letters and digits that nobody mixes up when reading them from a screen.
-const CLEAR: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
+pub(crate) const CLEAR: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
 
 /// Random text in groups of four that is easy to type, with 5 bits per letter.
 fn groups<const N: usize>() -> String {

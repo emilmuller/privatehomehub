@@ -21,9 +21,11 @@ pub enum Ask {
     Folder,
     /// What opens it.
     RecoveryKey,
+    /// What somebody has for the day they forget their password.
+    RecoveryCode,
 }
 
-const ALL: [Ask; 10] = [
+const ALL: [Ask; 11] = [
     Ask::Place,
     Ask::HubName,
     Ask::Name,
@@ -34,6 +36,7 @@ const ALL: [Ask; 10] = [
     Ask::Assistant,
     Ask::Folder,
     Ask::RecoveryKey,
+    Ask::RecoveryCode,
 ];
 
 pub struct Form([Entity<InputState>; ALL.len()]);
@@ -52,7 +55,7 @@ impl Form {
                 Ask::HubName => "Our home",
                 Ask::Computer => "raspberrypi.local",
                 Ask::Assistant => "Assistant",
-                Ask::RecoveryKey => "XXXX-XXXX-XXXX-…",
+                Ask::RecoveryKey | Ask::RecoveryCode => "XXXX-XXXX-XXXX-…",
                 _ => "",
             };
             let state = cx.new(|cx| InputState::new(window, cx).placeholder(example).masked(ask == Ask::Password));
