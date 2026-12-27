@@ -39,7 +39,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - See which AI model the assistant uses and switch it right there: for a group chat, a task, your suggestions, mail, photos and the wiki. In a group chat, everyone sees who switched and where messages are sent.
 - Share with any groups and people together, such as “Football, Parents and Emma”. The app shows by name who can see it in the end, and people who join one of the groups later can see it too.
 - Photos, videos, email attachments and pictures from chats open in a window of their own, with all the others from the same place next to them. Close it, and you're back where you were.
-- Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home, open your home's web address and sign in with your password. Chats and calls aren't available in a browser yet.
+- Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home, open your home's web address and sign in with your password. Chats, calls and videos aren't available in a browser yet.
 - Web address: your hub can get a free address on the internet with Tailscale, or use a domain that you own. Meeting links use this address as well. Links you sent before this version no longer work.
 - Change your password in Settings > Sign-in and security. A password that is easy to guess only works in the app and not in a browser.
 - Safer installing: if you install another version over your hub, it backs up your data and checks that the version works. If it doesn't, the hub returns to the previous one.
