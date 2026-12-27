@@ -18,12 +18,15 @@ mod chats;
 mod coding;
 mod designs;
 mod features;
+mod how_to;
 mod judgment;
 mod keeper;
+mod large;
 mod letters;
 mod library;
 mod opinion;
 mod papers;
+mod pdf;
 mod programs;
 mod standing;
 mod teams;
@@ -137,6 +140,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(chats::ALL.iter().map(|task| (Place::Chat, task)))
         .chain(acts::ALL.iter().map(|task| (Place::Acts, task)))
         .chain(papers::ALL.iter().map(|task| (Place::Papers, task)))
+        .chain(large::ALL.iter().map(|task| (Place::Large, task)))
         .chain(library::ALL.iter().map(|task| (Place::Library, task)))
         .chain(coding::ALL.iter().map(|task| (Place::Folder, task)))
         .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
@@ -147,6 +151,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(audience::ALL.iter().map(|task| (Place::Audience, task)))
         .chain(builds::ALL.iter().map(|task| (Place::Builds, task)))
         .chain(features::ALL.iter().map(|task| (Place::Features, task)))
+        .chain(how_to::ALL.iter().map(|task| (Place::HowTo, task)))
         .chain(designs::ALL.iter().map(|task| (Place::Designs, task)))
         .chain(programs::ALL.iter().map(|task| (Place::Programs, task)))
         .chain(useful::ALL.iter().map(|task| (Place::Useful, task)))

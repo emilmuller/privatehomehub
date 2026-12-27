@@ -2,7 +2,7 @@ use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState, DateTim
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Focusable, Role, SharedString, Window, div, px};
-use hub_app::{Account, AddWho, Circles, SavedPicked, SavedPlaces, WhoPicked, failure, online, seen_by, who};
+use hub_app::{Account, AddWho, AskHub, Circles, SavedPicked, SavedPlaces, WhoPicked, failure, seen_by, who};
 use hub_client::protocol::{Audience, calendar::*};
 use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
@@ -24,6 +24,7 @@ use crate::{
     details::{Details, Which, ask_which},
     guests,
     inviting::{self, Inviting},
+    meetings,
     page::{Known, undoable},
     tint::Tint,
 };
@@ -347,10 +348,10 @@ impl Editor {
         let (before, people) = (self.details.title.clone(), self.who_meets(cx));
         match self.details.meeting {
             _ if !self.has_meeting => self.details.meeting = None,
-            Some(chat) => hub_calls_ui::change_meeting(chat, &before, title, people.as_deref(), cx),
+            Some(chat) => meetings::change_meeting(chat, &before, title, people.as_deref(), cx),
             None => {
                 let icon = self.icon.read(cx).icon().unwrap_or_else(|| "🎥".into());
-                self.details.meeting = hub_calls_ui::plan_meeting(title, &icon, people.as_deref(), cx);
+                self.details.meeting = meetings::plan_meeting(title, &icon, people.as_deref(), cx);
             }
         }
         self.details.meeting.is_some() == self.has_meeting
@@ -382,27 +383,29 @@ impl Editor {
         let session = Account::session(cx);
         let day = details.when.start().date();
         let (how, meeting) = (self.inviting.read(cx).how(cx), details.meeting);
-        let call = online(cx, async move {
-            let saved = match existing {
-                Some((id, version, original)) => {
-                    session.change_event(id, &EditEvent { version, scope, original, undo: Some(undo), details }).await?
-                }
-                None => session.add_event(&details).await?,
-            };
-            // What became of a part of a series is an event of its own.
-            let mut events: Vec<Uuid> = existing.map(|(id, ..)| id).into_iter().collect();
-            events.retain(|id| *id != saved.id);
-            events.push(saved.id);
-            // Whoever adds a meeting wants to send somebody its link, which is in the details of the event.
-            let with_meeting = match is_new_meeting {
-                true => session.first_of(saved.id, day, 1).await.ok().flatten(),
-                false => None,
-            };
-            Ok::<_, hub_client::Error>((with_meeting, events))
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                let saved = match existing {
+                    Some((id, version, original)) => {
+                        session
+                            .change_event(id, &EditEvent { version, scope, original, undo: Some(undo), details })
+                            .await?
+                    }
+                    None => session.add_event(&details).await?,
+                };
+                // What became of a part of a series is an event of its own.
+                let mut events: Vec<Uuid> = existing.map(|(id, ..)| id).into_iter().collect();
+                events.retain(|id| *id != saved.id);
+                events.push(saved.id);
+                // Whoever adds a meeting wants to send somebody its link, which is in the details of the event.
+                let with_meeting = match is_new_meeting {
+                    true => session.first_of(saved.id, day, 1).await.ok().flatten(),
+                    false => None,
+                };
+                Ok::<_, hub_client::Error>((with_meeting, events))
+            },
+            move |this, answer, window, cx| {
                 this.saving = false;
                 match answer {
                     Ok((with_meeting, events)) => {
@@ -422,8 +425,8 @@ impl Editor {
                     }
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }
@@ -509,7 +512,13 @@ impl Editor {
         let choice = switch("meeting", "Video meeting", self.has_meeting, cx, move |on, window, cx| {
             change(&on, window, cx);
         });
-        div().w_full().child(choice).child(smooth("about-meeting").children(words)).into_any_element()
+        // One that is there can always be taken out.
+        let is_offered = self.has_meeting || meetings::can_plan();
+        div()
+            .w_full()
+            .children(is_offered.then_some(choice))
+            .child(smooth("about-meeting").children(words))
+            .into_any_element()
     }
 
     fn form(&self, cx: &mut Context<Self>) -> AnyElement {

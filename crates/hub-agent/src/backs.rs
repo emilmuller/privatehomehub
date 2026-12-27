@@ -30,7 +30,7 @@ use crate::{
     Agents, FAMILY,
     account::{Account, WorksFor},
     books::{Books, NewLetter, Origin},
-    deeds, lock, timer,
+    deeds, timer,
     tools::{self, Work},
 };
 
@@ -84,6 +84,11 @@ pub enum Back {
         #[serde(default)]
         now: Option<String>,
     },
+    DescribeFile {
+        id: Uuid,
+        about: String,
+        now: String,
+    },
     MoveFile {
         id: Uuid,
         to: Destination,
@@ -101,6 +106,9 @@ pub enum Back {
         id: Uuid,
     },
     RemoveAlbum {
+        id: Uuid,
+    },
+    RestoreAlbum {
         id: Uuid,
     },
     RenameAlbum {
@@ -132,9 +140,10 @@ impl Back {
             Self::Rows { recorded, .. } => recorded.things().collect(),
             Self::Draft { id } | Self::Schedule { id } => vec![*id],
             Self::MailRule { id } | Self::MailRuleWas { id, .. } => vec![*id],
-            Self::RenameFile { id, .. } | Self::MoveFile { id, .. } | Self::RemoveFolder { id } => vec![*id],
+            Self::RenameFile { id, .. } | Self::MoveFile { id, .. } => vec![*id],
+            Self::DescribeFile { id, .. } | Self::RemoveFolder { id } => vec![*id],
             Self::ToTrash { id } | Self::FromTrash { id } | Self::Device { id, .. } => vec![*id],
-            Self::RemoveAlbum { id } | Self::RenameAlbum { id, .. } => vec![*id],
+            Self::RemoveAlbum { id } | Self::RestoreAlbum { id } | Self::RenameAlbum { id, .. } => vec![*id],
             Self::AddToAlbum { album, .. } | Self::RemoveFromAlbum { album, .. } => vec![*album],
             Self::AlbumCover { album, .. } => vec![*album],
             // Nothing about the mail itself is different, and the search does not know the pages of the app.
@@ -326,7 +335,7 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
             None
         }
         Back::Schedule { id } => {
-            stayed = usize::from(!timer::remove(account, id).await?);
+            stayed = usize::from(!timer::unplan(account, id).await?);
             None
         }
         Back::RenameFile { id, name, now } => {
@@ -336,6 +345,14 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
             }
             files.change(&viewer, id, ChangeFile { name: Some(name.clone()), ..ChangeFile::default() }).await?;
             Some(Back::RenameFile { id, name: current, now: Some(name) })
+        }
+        Back::DescribeFile { id, about, now } => {
+            let current = files.file(&viewer, id).await?.about;
+            if now != current {
+                return Ok((1, None));
+            }
+            files.change(&viewer, id, ChangeFile { about: Some(about.clone()), ..ChangeFile::default() }).await?;
+            Some(Back::DescribeFile { id, about: current, now: about })
         }
         Back::MoveFile { id, to, now } => {
             let file = files.file(&viewer, id).await?;
@@ -348,7 +365,7 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
             Some(Back::MoveFile { id, to: current, now: Some(to) })
         }
         Back::ToTrash { id } => {
-            files.move_to_trash(&viewer, id, None, true).await?;
+            files.move_to_trash_as_part(&viewer, id).await?;
             Some(Back::FromTrash { id })
         }
         Back::FromTrash { id } => {
@@ -360,11 +377,15 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
             if !files.list(&viewer, folder.space, Some(id), 0).await?.is_empty() {
                 return Ok((1, None));
             }
-            files.move_to_trash(&viewer, id, None, true).await?;
+            files.move_to_trash_as_part(&viewer, id).await?;
             Some(Back::FromTrash { id })
         }
         Back::RemoveAlbum { id } => {
             files.delete_album(&viewer, id).await?;
+            None
+        }
+        Back::RestoreAlbum { id } => {
+            stayed = usize::from(!files.restore_album(&viewer, id).await?);
             None
         }
         Back::RenameAlbum { id, name } => {
@@ -530,7 +551,7 @@ impl Elsewhere for Agents {
     fn turn_back(&self, viewer: Viewer, id: Uuid, again: bool) -> BoxFuture<'_, anyhow::Result<Option<Turned>>> {
         Box::pin(async move {
             if !again {
-                lock(&self.0.shared.undone).insert(id);
+                self.0.shared.undone.lock().insert(id);
             }
             let mut all: Option<Turned> = None;
             for account in self.seen_by(viewer).await?.into_iter().filter(|account| may_undo(viewer, account)) {

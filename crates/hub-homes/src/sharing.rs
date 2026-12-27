@@ -10,7 +10,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    sync::{Arc, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
@@ -243,11 +243,11 @@ impl Homes {
     /// Everything that people can share. Until this is said, nothing is, and nothing is taken back either.
     pub fn offers(&self, all: Vec<Arc<dyn Shareable>>) {
         let all = all.into_iter().map(|kind| (kind.area(), kind)).collect();
-        *self.0.kinds.write().unwrap_or_else(PoisonError::into_inner) = all;
+        *self.0.kinds.write() = all;
     }
 
     fn kinds(&self) -> HashMap<&'static str, Arc<dyn Shareable>> {
-        self.0.kinds.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.0.kinds.read().clone()
     }
 
     async fn sharers(&self) -> Result<HashMap<Uuid, Sharer>> {
@@ -474,7 +474,7 @@ impl Homes {
                 known.insert(of.clone(), thing);
             }
             let Some(thing) = known[&of].as_ref().filter(|thing| thing.why_not(area).is_none()) else {
-                self.stop_sharing(share.home, area, &share.item).await?;
+                self.stop_sharing_lost(share.home, area, &share.item).await?;
                 continue;
             };
             // Somebody else could have been allowed more than is possible now.

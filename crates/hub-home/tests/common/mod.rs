@@ -1,4 +1,5 @@
 //! Databases to try things in, and something in them that the AI could have made.
+#![allow(dead_code, reason = "not every test needs all of it")]
 
 use hub_home::{Home, RestorePoints};
 use hub_live::{Live, To};

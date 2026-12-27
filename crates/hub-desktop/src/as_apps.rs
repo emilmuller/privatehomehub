@@ -6,14 +6,12 @@ use std::io;
 
 use gpui_kit::{App, Global, Task};
 use hub_app::{Account, app_id_of, icon_path, is_arranged, keep_icons, when_arranged, when_icon_style};
+use hub_pages_ui::sections::{Is, Place, all_places};
 use hub_screens_ui::Screens;
 use hub_setup::{Part, keep_parts};
 use hub_ui::{Icon, IconLook, IconPainter};
 
-use crate::{
-    NAME, remember,
-    sections::{Is, Place, all_places},
-};
+use crate::{NAME, remember};
 
 /// The app itself, whose icon this is.
 const WHOLE: Icon = Icon::Named("homehub");

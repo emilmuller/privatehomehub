@@ -50,7 +50,7 @@ fn asking(me: &SignedIn) -> Asking {
     Asking { user: me.user_id, person: me.person_id }
 }
 
-/// Which tasks somebody wants: those that came of a [`Thing`], or all if it is empty.
+/// Which tasks somebody wants: those that came of a [`Thing`] or of any of its kind, or all if it is empty.
 #[derive(Deserialize)]
 struct Wanted {
     kind: Option<ThingKind>,
@@ -60,8 +60,9 @@ struct Wanted {
 async fn tasks(State(to_dos): State<ToDos>, me: SignedIn, Query(wanted): Query<Wanted>) -> Reply<Vec<Listed>> {
     let tasks = match (wanted.kind, wanted.id) {
         (Some(kind), Some(id)) => to_dos.of(asking(&me), &Thing { kind, id }).await?,
+        (Some(kind), None) => to_dos.of_any(asking(&me), kind).await?,
         (None, None) => to_dos.everything(asking(&me)).await?,
-        _ => return Err(ToDoError::Invalid("A thing has both a kind and an id").into()),
+        (None, Some(_)) => return Err(ToDoError::Invalid("A thing has both a kind and an id").into()),
     };
     Ok(Json(tasks))
 }

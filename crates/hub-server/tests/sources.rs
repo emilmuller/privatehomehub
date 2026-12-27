@@ -7,7 +7,7 @@ use std::{
     hash::{BuildHasher, BuildHasherDefault},
     io::Cursor,
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
@@ -27,6 +27,7 @@ use hub_client::{
         sources::{ChangeSource, NewSource, Service, Source, SourceState},
     },
 };
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -86,7 +87,7 @@ impl There {
 }
 
 async fn door(State(there): State<Shared>, request: Request, next: Next) -> Response {
-    if there.lock().unwrap().is_away {
+    if there.lock().is_away {
         return StatusCode::BAD_GATEWAY.into_response();
     }
     let has_key = request.headers().get("x-api-key").is_some_and(|key| key == KEY);
@@ -97,7 +98,7 @@ async fn door(State(there): State<Shared>, request: Request, next: Next) -> Resp
 }
 
 async fn search(State(there): State<Shared>, Json(what): Json<Value>) -> Json<Value> {
-    let there = there.lock().unwrap();
+    let there = there.lock();
     let mut all: Vec<&Value> = match what["albumIds"].as_array() {
         Some(albums) => {
             there.albums[albums[0].as_str().unwrap()].2.iter().filter_map(|id| there.assets.get(id)).collect()
@@ -123,7 +124,7 @@ async fn original(
     Path(id): Path<String>,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Response {
-    let mut there = there.lock().unwrap();
+    let mut there = there.lock();
     there.downloads += 1;
     let name = if query.contains_key("edited") { format!("{id}?edited") } else { id };
     let Some(content) = there.files.get(&name).cloned() else { return StatusCode::NOT_FOUND.into_response() };
@@ -138,7 +139,7 @@ async fn original(
 async fn immich() -> (SocketAddr, Shared) {
     let there = Shared::default();
     let albums = async |State(there): State<Shared>| {
-        let there = there.lock().unwrap();
+        let there = there.lock();
         let albums = there.albums.iter().map(|(id, (name, change, assets))| {
             json!({ "id": id, "albumName": name, "updatedAt": at(*change), "assetCount": assets.len() })
         });
@@ -202,7 +203,7 @@ async fn staying_connected_to_immich() {
     let (emil, anna) = family(&hub).await;
     let (address, there) = immich().await;
     {
-        let mut there = there.lock().unwrap();
+        let mut there = there.lock();
         let told = json!({
             "isFavorite": true, "people": [{ "name": "anna" }, { "name": "Someone else" }, { "name": "" }],
             "exifInfo": { "dateTimeOriginal": "2023-07-01T12:00:00+00:00", "latitude": 59.5, "longitude": 10.25, "description": "Ice cream" },
@@ -251,11 +252,11 @@ async fn staying_connected_to_immich() {
     assert_eq!(refusal(anna.remove_source(id).await.unwrap_err()), ProblemCode::NotFound);
 
     // Later, there is more, something changed there, and something here.
-    let downloads = there.lock().unwrap().downloads;
+    let downloads = there.lock().downloads;
     emil.move_to_trash(find("old.jpg")).await.unwrap();
     emil.erase(find("old.jpg")).await.unwrap();
     {
-        let mut there = there.lock().unwrap();
+        let mut there = there.lock();
         there.put("a7", "new.jpg", photo(7), json!({}));
         there.edit("a1", "isFavorite", false.into());
         there.edit("a2", "isFavorite", true.into());
@@ -265,14 +266,14 @@ async fn staying_connected_to_immich() {
     }
     look(&emil, id).await;
     assert_eq!(names(&emil).await, ["edited.jpg", "ice.jpg", "live.heic.jpg", "new.jpg"]);
-    assert_eq!(there.lock().unwrap().downloads, downloads + 1);
+    assert_eq!(there.lock().downloads, downloads + 1);
     assert_eq!(emil.details(find("ice.jpg")).await.unwrap().talk.hearts.len(), 0);
     assert_eq!(emil.details(find("live.heic.jpg")).await.unwrap().talk.hearts.len(), 1);
     assert_eq!(emil.albums().await.unwrap()[0].count, 3);
 
     // It is away for a while, and one photo does not work.
     {
-        let mut there = there.lock().unwrap();
+        let mut there = there.lock();
         there.is_away = true;
         there.put("a8", "later.jpg", photo(8), json!({}));
         there.put("a9", "broken.jpg", photo(9), json!({}));
@@ -280,13 +281,13 @@ async fn staying_connected_to_immich() {
     }
     emil.look_now(id).await.unwrap();
     until(&emil, id, |source| matches!(source.state, SourceState::Trouble { .. })).await;
-    there.lock().unwrap().is_away = false;
+    there.lock().is_away = false;
     emil.look_now(id).await.unwrap();
     let source = until(&emil, id, |source| source.failed == 1).await;
     assert_eq!(source.waiting, 0);
     assert!(names(&emil).await.contains(&"later.jpg".to_owned()));
     assert!(!names(&emil).await.contains(&"broken.jpg".to_owned()));
-    there.lock().unwrap().broken.clear();
+    there.lock().broken.clear();
     let hub = hub.restart().await;
     let source = look(&emil, id).await;
     assert_eq!((source.here, source.failed), (6, 0));
@@ -294,14 +295,14 @@ async fn staying_connected_to_immich() {
 
     // Paused, nothing comes. Without the connection, everything stays, and connecting again brings nothing twice.
     emil.change_source(id, &ChangeSource { paused: Some(true), ..Default::default() }).await.unwrap();
-    there.lock().unwrap().put("b1", "paused.jpg", photo(10), json!({}));
+    there.lock().put("b1", "paused.jpg", photo(10), json!({}));
     tokio::time::sleep(Duration::from_millis(300)).await;
     let before = names(&emil).await;
     assert!(!before.contains(&"paused.jpg".to_owned()));
     emil.remove_source(id).await.unwrap();
     assert!(emil.sources().await.unwrap().is_empty());
     assert_eq!(names(&emil).await, before);
-    there.lock().unwrap().assets.remove("b1");
+    there.lock().assets.remove("b1");
     let once = NewSource { stay_connected: false, ..new(address, KEY) };
     let again = emil.add_source(&once).await.unwrap().id;
     until(&emil, again, |source| source.state == SourceState::Done).await;

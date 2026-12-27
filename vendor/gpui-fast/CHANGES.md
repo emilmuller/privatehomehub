@@ -1,6 +1,6 @@
 # What is different here
 
-This is [gpui-fast](https://crates.io/crates/gpui-fast) 0.1.24, which lays out and paints the windows of the app on every system, with the changes below. Most of them are about drawing less, one tells why something was drawn, one tells where the shapes of an SVG are, and with one, Escape doesn't make focus rings appear. All but a few lines of each are in files of their own, or in `src/fast/`.
+This is [gpui-fast](https://crates.io/crates/gpui-fast) 0.1.24, which lays out and paints the windows of the app on every system, with the changes below. Most of them are about drawing less, one tells why something was drawn, one tells what a window shows, one tells where the shapes of an SVG are, and with one, Escape doesn't make focus rings appear. All but a few lines of each are in files of their own, or in `src/fast/`.
 
 ## While something is dragged, only what changed is drawn again
 
@@ -32,11 +32,21 @@ Something that goes together with a posed element around it doesn't go in its ow
 
 `swells_when_pressed` makes an element a few pixels wider while somebody holds the mouse button on it, as the glass of a button does. It has a hitbox of its own for that, and builds nothing either.
 
+A movement that begins with something new begins once its first picture is there. The clock of all movements goes on by one usual step after a picture that took long, so the second picture doesn't jump. It is in `src/fast/glide_clock.rs`. Springs and animations that run once, without steps or a limit for their pictures, go by it too, in `src/elements/animation.rs`. What works out by itself where something is asks `Window::glided` or `Window::glide_time`.
+
 - `window.rs` keeps the poses of a frame in `Frame::poses`, and looks for what was taken away before it paints and before each deferred draw.
 - `src/fast/hover_look.rs` calls it, because both change the paint operations of a frame and put them back.
 - `src/scene.rs` and `src/path_winding.rs` let pictures and paths have another size after they were painted.
 - A box that somebody scrolls keeps its content as a picture that is only moved (`src/fast/layers`). An element in there is painted in its pose right away, and the box goes without that picture while one of them moves. The test is in `src/fast/tests/layers.rs`.
 - In a window with round corners, timed pictures such as a spinner turn now, and a frame with a pose is put in order again. That is in `src/fast/rounded_clip_scene.rs` and `src/fast/layers/scene.rs`.
+
+## Only what shows the focus is built when it moves
+
+gpui builds the whole window for each change of the focus. Whatever opens takes the focus, so its first picture took as long as the whole window does. With this change, a view that asks a handle whether it has the focus, contains it or is within it depends on that answer, and is built when there is another one. So do what had the focus and what gets it. Elements ask for a focus style, a listener for keys and an input. `Window::focused` depends on every change.
+
+- `src/fast/focus_reads.rs` explains and does it, and `src/fast/tests/focus_reads.rs` has the tests.
+- `src/window.rs` calls it where `FocusId` and `Window` answer, in `focus` and `blur`, and at the end of a frame, because something can have the focus before it is drawn for the first time.
+- `src/fast/splice.rs` adds what the views built inside another one read while they were painted to what that one read. Without it, the next change in there had the outer view built.
 
 ## When the words about something come
 
@@ -92,6 +102,10 @@ Inter and other fonts have a black heart, sun and arrow of their own. `❤️` s
 
 With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views were built and why, in words: who called `notify`, what they read that changed, or why they couldn't be taken from the last frame around something in them. It is in `src/fast/why.rs`. `notify` and `request_animation_frame` are `#[track_caller]` for this.
 
+## What a window shows can be measured
+
+While `HUB_TEXTS` names a folder, each window writes a file there whenever it draws everything anew: its texts and icons, where they are, and in which color. `scripts/contrast.py` compares that with a picture of the window. It is in `src/fast/texts.rs`, and `src/window.rs` and `src/text_system/line.rs` call it.
+
 ## A press belongs to what is in front
 
 This is for a window that can be dragged by its background, as a dialog, and for everything else that begins on empty ground. gpui hands Windows every place on a drag area as a place to drag, also where a control lies on it, and then the control never gets its click.
@@ -109,7 +123,7 @@ gpui only shows a press on an element with an `active` style. With this change, 
 
 ## Tests, and a new version
 
-`src/fast/tests/` has `drag.rs`, `front_press.rs`, `hover_look.rs`, `page_parts.rs`, `pose.rs` and `press_look.rs`. `Cargo.toml` allows unused imports, because cargo shows the warnings of a crate in a folder.
+`src/fast/tests/` has `drag.rs`, `focus_reads.rs`, `front_press.rs`, `hover_look.rs`, `page_parts.rs`, `pose.rs` and `press_look.rs`. `Cargo.toml` allows unused imports, because cargo shows the warnings of a crate in a folder.
 
 The published crate lacks some files that its tests need: `examples/image/exif-orientation-rotate-180.jpg`, `test_fonts` and `assets/fonts`. To run the tests, copy the folder, put empty files there, add `static_assertions = "1"` to the dev-dependencies and `#![feature(drop_guard)]` to `src/gpui.rs`, and run `RUSTC_BOOTSTRAP=1 cargo test --lib --features test-support fast::` there.
 

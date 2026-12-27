@@ -6,7 +6,6 @@ use anyhow::{Context, bail, ensure};
 use axum::http::{Method, StatusCode};
 use hub_bridge::Welcome;
 use hub_protocol::{
-    add_ons::ADD_ONS,
     homes::{ALBUMS, CALENDARS, FILES, HomeLink, PEOPLE, SCREENS},
     known::is_name,
 };
@@ -27,7 +26,7 @@ pub struct Rule {
 
 /// What the specification has for each feature, as a request that a hub with this feature understands. If it is a list,
 /// it has one even if there is nothing to see.
-const REQUESTS: [(&str, &str, &str); 13] = [
+const REQUESTS: [(&str, &str, &str); 11] = [
     (PEOPLE, "GET", "/people"),
     ("chats", "GET", "/chats"),
     ("chats", "GET", "/chats/people"),
@@ -39,8 +38,6 @@ const REQUESTS: [(&str, &str, &str); 13] = [
     ("posts", "GET", "/posts"),
     (CALENDARS, "PROPFIND", "/calendars/{id}/"),
     (SCREENS, "POST", "/screens/{id}"),
-    (ADD_ONS, "POST", "/add-ons"),
-    (ADD_ONS, "POST", "/add-ons/requests"),
 ];
 
 const LISTS: [&str; 7] = ["/shared", "/people", "/chats", "/chats/people", "/chats/calls", "/chats/guests", "/posts"];

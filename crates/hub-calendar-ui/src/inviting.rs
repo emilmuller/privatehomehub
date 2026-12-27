@@ -4,7 +4,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, component::input::TextareaState, div, px};
 use hub_app::{Account, Loaded, failure, go_to_and, gone, online, went_wrong, window_used_last};
-use hub_calls_ui::meeting_link;
 use hub_client::{
     Session,
     protocol::{
@@ -18,7 +17,7 @@ use hub_views::calendar::guests::{self, Offer, Shape, on_their_way, what_they_mi
 use jiff::civil::Date;
 use uuid::Uuid;
 
-use crate::{CALENDAR, open::open_event_of};
+use crate::{CALENDAR, meetings::meeting_link, open::open_event_of};
 
 /// The part of a form that invites guests by email, with all that the app knows about them for it.
 pub struct Inviting {

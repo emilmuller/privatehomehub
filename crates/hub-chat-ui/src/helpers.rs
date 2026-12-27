@@ -1,15 +1,16 @@
 //! The helpers of a chat in one list: what each of them does right now, where, with which model, and what that took. It
 //! stands above the field where people write for as long as one of them works.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Window, div, px};
 use hub_app::{
     Account, Loaded, online, show,
     words::{dollars, many},
 };
 use hub_client::protocol::ai::{AiEvent, Conversation, ConversationKind, ConversationState, Helper};
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Icon, Scrolls, StyledText, dialog_content, high, open_one_beside, smooth,
 };
@@ -22,6 +23,7 @@ use uuid::Uuid;
 use crate::{
     assistant::{Assistant, Trouble},
     composer::WIDEST,
+    hands,
     page::{Page, thing_of},
 };
 
@@ -177,7 +179,8 @@ impl Helpers {
         let now = match chat.state {
             ConversationState::Working => helper.doing.clone().unwrap_or_else(|| "Thinking".into()),
             ConversationState::Waiting => {
-                chat.asks.clone().or(helper.doing.clone()).unwrap_or_else(|| "Waiting for an answer".into())
+                let why = chat.asks.clone().or(chat.problem.clone()).or(helper.doing.clone());
+                why.unwrap_or_else(|| "Waiting for an answer".into())
             }
             ConversationState::Failed => chat.problem.clone().unwrap_or_else(|| "Failed".into()),
             ConversationState::Idle if helper.was_stopped => "Stopped".into(),
@@ -187,7 +190,7 @@ impl Helpers {
         // In whole seconds, so that nothing flickers.
         let took = time((helper.milliseconds + since) / 1000 * 1000);
         let model = helper.by.as_ref().map(|by| with_effort(&by.name, helper.effort));
-        let place = chat.computer.as_ref().map_or("Hub".to_owned(), |computer| computer.name.clone());
+        let place = chat.computer.as_ref().map_or("Hub".into(), |computer| hands::name_of(computer, cx).to_string());
         let cost = (helper.dollars > 0.).then(|| dollars(helper.dollars));
         let facts: Vec<String> = [Some(place), model, Some(took), cost].into_iter().flatten().collect();
         let stop = is_busy(helper).then(|| {
@@ -202,6 +205,8 @@ impl Helpers {
         let opens = title.clone();
         div()
             .id(("helper", number))
+            .role(Role::Button)
+            .aria_label(title.clone())
             .flex()
             .items_center()
             .gap(px(12.))
@@ -270,6 +275,9 @@ impl Render for Helpers {
             let words: Vec<String> = [Some(format!("{busy} of {count} working")), cost].into_iter().flatten().collect();
             div()
                 .id("fold-helpers")
+                .role(Role::Button)
+                .aria_label(NAME)
+                .aria_expanded(!is_folded)
                 .flex()
                 .items_center()
                 .gap(px(8.))

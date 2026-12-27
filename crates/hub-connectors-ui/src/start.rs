@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, Offer, ask_file, failure, online};
 use hub_client::protocol::skills::Package;
-use hub_ui::{Button, Icon, Notice, Tone, close_dialog, dialog_buttons, dialog_content, open_dialog, smooth};
+use hub_ui::{Asked, Button, Icon, Notice, Tone, close_dialog, dialog_buttons, dialog_content, open_dialog, smooth};
 
 use crate::{
     add::Add,
@@ -29,7 +29,12 @@ struct Start {
 
 /// Asks where the skill is, shows it and adds it.
 pub fn add_skill(window: &mut Window, cx: &mut App) {
-    open_dialog("Add skill", px(WIDTH), |window, cx| cx.new(|cx| Start::new(window, cx)), window, cx);
+    let make = |window: &mut Window, cx: &mut App| {
+        let start = cx.new(|cx| Start::new(window, cx));
+        let focus = start.read(cx).finder.read(cx).focus(cx);
+        Asked::focused(start, focus)
+    };
+    open_dialog("Add skill", px(WIDTH), make, window, cx);
 }
 
 impl Start {

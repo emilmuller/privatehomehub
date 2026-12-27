@@ -5,7 +5,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     io::Read,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock},
 };
 
 use hub_protocol::calendar::{Anchor, Church, Country, DayRule, ReadyMade, Region};
@@ -14,6 +14,7 @@ use jiff::{
     civil::{Date, Weekday},
     tz::TimeZone,
 };
+use parking_lot::Mutex;
 use serde::Deserialize;
 
 use crate::rule_days;
@@ -104,7 +105,7 @@ fn listed(country: &str) -> Option<&'static Listed> {
 
 fn entry(country: &str) -> Option<Arc<Entry>> {
     static KNOWN: LazyLock<Mutex<HashMap<String, Arc<Entry>>>> = LazyLock::new(Mutex::default);
-    let mut known = KNOWN.lock().unwrap_or_else(|broken| broken.into_inner());
+    let mut known = KNOWN.lock();
     if let Some(entry) = known.get(country) {
         return Some(entry.clone());
     }

@@ -30,6 +30,15 @@ impl Recorded {
     /// The first thing that was there before and is now gone or different, for whoever may only add. Rows that were made
     /// here or in `earlier` do not count, and filling in what was empty replaces nothing.
     pub fn replaces(&self, earlier: &[Self]) -> Option<String> {
+        self.first_of_others(earlier, Change::replaced)
+    }
+
+    /// The same for what is gone altogether.
+    pub fn deletes(&self, earlier: &[Self]) -> Option<String> {
+        self.first_of_others(earlier, |change| change.replaced().filter(|_| change.became.is_none()))
+    }
+
+    fn first_of_others(&self, earlier: &[Self], what: impl Fn(&Change) -> Option<String>) -> Option<String> {
         let mut made: HashSet<&str> = HashSet::new();
         let mut first = None;
         for (change, is_here) in earlier
@@ -42,7 +51,7 @@ impl Recorded {
             if is_ours {
                 made.extend(change.became.as_deref());
             } else if is_here && first.is_none() {
-                first = change.replaced();
+                first = what(change);
             }
         }
         first
@@ -189,9 +198,14 @@ pub fn can_undo(statement: &str) -> bool {
     starts_with(statement, ROWS) || starts_with(statement, NEW)
 }
 
+/// The names of all tables that are there now.
+pub async fn tables(tx: &mut PgConnection) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(TABLES).fetch_all(tx).await
+}
+
 /// Writes down everything that this transaction changes from now on.
 pub async fn record(tx: &mut PgConnection) -> sqlx::Result<Recording> {
-    let tables = sqlx::query_scalar(TABLES).fetch_all(&mut *tx).await?;
+    let tables = tables(tx).await?;
     sqlx::raw_sql(
         "create temp table hub_recorded
             (id bigint generated always as identity, tab text not null, was jsonb, became jsonb) on commit drop;
@@ -218,7 +232,7 @@ impl Recording {
     /// What was changed. Call it before the end of the transaction. None if that is too much to keep.
     pub async fn end(self, tx: &mut PgConnection) -> sqlx::Result<Option<Recorded>> {
         sqlx::raw_sql("set local hub.records = 'off'").execute(&mut *tx).await?;
-        let mut tables: Vec<String> = sqlx::query_scalar(TABLES).fetch_all(&mut *tx).await?;
+        let mut tables = tables(tx).await?;
         tables.retain(|table| !self.tables.contains(table));
         for table in &tables {
             // It had no trigger while it was filled.
@@ -306,7 +320,7 @@ async fn put_back(tx: &mut PgConnection, Change { table, was, became }: &Change)
 }
 
 /// The columns that name a row, for every table that has some.
-pub(crate) async fn keys(tx: &mut PgConnection) -> sqlx::Result<HashMap<String, Vec<String>>> {
+pub async fn keys(tx: &mut PgConnection) -> sqlx::Result<HashMap<String, Vec<String>>> {
     let keys: Vec<(String, Vec<String>)> = sqlx::query_as(
         "select c.relname::text, array_agg(a.attname::text) from pg_index i
              join pg_class c on c.oid = i.indrelid and c.relnamespace = 'public'::regnamespace
@@ -367,6 +381,9 @@ mod tests {
         assert_eq!(replaces(Some(&dinner.replace("Pesto", "Pesto, without nuts"))).unwrap(), "notes in events");
         assert_eq!(replaces(Some(&dinner.replace("false", "true"))).unwrap(), "done in events");
         assert_eq!(replaces(None).unwrap(), "a row of events");
+        let deletes = |became: Option<&str>| recorded([change(Some(dinner), became)]).deletes(&[]);
+        assert_eq!(deletes(Some(&dinner.replace("Pesto", "Pesto, without nuts"))), None);
+        assert_eq!(deletes(None).unwrap(), "a row of events");
 
         // What it made itself, it can also change, also in a later step.
         let [first, second] = [r#"{"id": 2, "notes": "a"}"#, r#"{"id": 2, "notes": "b"}"#];

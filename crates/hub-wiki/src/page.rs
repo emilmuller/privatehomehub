@@ -8,7 +8,7 @@ use std::{
 use hub_index::{Audience, Key, Thing};
 use hub_protocol::{
     self as protocol,
-    wiki::{AppliesTo, WikiCard, WikiCite, WikiLine, WikiLink, WikiMention, WikiOrigin, WikiPage, WikiSource},
+    wiki::{AppliesTo, SaidIn, WikiCard, WikiCite, WikiLine, WikiLink, WikiMention, WikiOrigin, WikiPage, WikiSource},
     wiki_data::live_values,
 };
 use hub_words::shortened;
@@ -40,6 +40,8 @@ pub(crate) struct PageRow {
     pub known_as: String,
     pub former: Vec<String>,
     pub version: i32,
+    /// The highest number that a line of it ever had.
+    pub numbered: i32,
     /// The account of whoever added it. Nobody for what a keeper has added.
     pub added_by: Option<Uuid>,
 }
@@ -183,20 +185,22 @@ pub(crate) struct Source {
     pub said_at: Option<SqlTimestamp>,
     pub talk: Option<Uuid>,
     pub message: Option<Uuid>,
-    pub is_chat: bool,
+    #[sqlx(try_from = "String")]
+    pub said_in: SaidIn,
     pub private: bool,
     pub outside: bool,
     pub added_at: SqlTimestamp,
 }
 
-pub(crate) const PAGE: &str = "id, folder, name, always, applies_to, origin, known_as, former, version, added_by";
+pub(crate) const PAGE: &str =
+    "id, folder, name, always, applies_to, origin, known_as, former, version, numbered, added_by";
 pub(crate) const LINE: &str = "id, page, number, place, about, text, gap, by_person, by_name, private, made_in, \
                                made_at, against, check_on,
                                (select coalesce(jsonb_agg(jsonb_build_object(
                                            'source', source, 'quote', quote, 'version', version) order by nth), '[]')
                                 from line_sources where line = lines.id) as cites";
 pub(crate) const SOURCE: &str = "id, kind, part, thing, address, title, text, quote, said_by, said_by_name, \
-                                 said_at, talk, message, is_chat, private, outside, added_at";
+                                 said_at, talk, message, said_in, private, outside, added_at";
 
 impl Source {
     /// What the search calls it, for what another part of the hub keeps.
@@ -241,7 +245,7 @@ impl Source {
             at: self.said_at.map(SqlTimestamp::to_jiff),
             talk: self.talk,
             message: self.message,
-            is_chat: self.is_chat,
+            said_in: self.said_in,
             outside: self.outside,
         }
     }

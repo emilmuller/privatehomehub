@@ -9,7 +9,7 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Instant,
 };
 
@@ -25,6 +25,7 @@ use hub_protocol::{
     to_dos::{ListKind, TaskList},
 };
 use jiff::civil::Date;
+use parking_lot::Mutex;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -158,7 +159,7 @@ async fn main() -> anyhow::Result<()> {
     let results = stream::iter(&letters).map(|(name, about)| {
         let (ask, known, folder, spent) = (&*ask, &known, &folder, &spent);
         async move {
-            if *spent.lock().unwrap() > arguments.budget {
+            if *spent.lock() > arguments.budget {
                 return (name, about, None);
             }
             let started = Instant::now();
@@ -198,7 +199,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let percent = 100. * sum.0 as f64 / sum.1.max(1) as f64;
     println!("{:<10} {:>3} of {} ({percent:.1} %)", "all", sum.0, sum.1);
-    println!("${:.3}, {:.0} s", spent.lock().unwrap(), started.elapsed().as_secs_f32());
+    println!("${:.3}, {:.0} s", spent.lock(), started.elapsed().as_secs_f32());
     Ok(())
 }
 
@@ -235,7 +236,7 @@ fn ask(model: Model, spent: Arc<Mutex<f64>>) -> Box<Ask> {
         Box::pin(async move {
             let request = Request { system, tools, messages, job: "score", ..Request::default() };
             let reply = client.reply(&model, &request, |_| {}).await?;
-            *spent.lock().unwrap() += hub_ai::cost(&model, reply.usage);
+            *spent.lock() += hub_ai::cost(&model, reply.usage);
             Ok(reply)
         })
     })

@@ -41,7 +41,7 @@ pub use change::{Half, ask_for_change, ask_to_change, ask_to_remove};
 pub use figures::{ready, with_figures};
 pub use gallery::Gallery;
 pub use live::{Live, OnWidget, Program, Room};
-pub use own::{Pressed, asks, draws, press, shows_photos};
+pub use own::{Pressed, ask, asks, draws, press, shows_photos};
 pub use screens::{Brought, SCREEN, Screens, go_to_screen_at};
 pub use widget::ProgramWidget;
 

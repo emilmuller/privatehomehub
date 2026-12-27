@@ -48,7 +48,7 @@ impl Chats {
             let (session, id) = (Account::session(cx), photo.id);
             let answer = online(cx, async move {
                 let jpeg = session.photo_of_chat(chat, &photo).await?;
-                let face = tokio::task::spawn_blocking(move || Face::new(&jpeg)).await;
+                let face = hub_tasks::spawn_blocking(move || Face::new(&jpeg)).await;
                 face.expect("reading a picture does not panic").map_err(|_| Error::Protocol)
             });
             cx.spawn(async move |this, cx| {

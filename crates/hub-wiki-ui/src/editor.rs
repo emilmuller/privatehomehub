@@ -7,11 +7,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{AccessChip, Account, can_undo, failure, online, seen_by_means, visible_to};
+use hub_app::{AccessChip, Account, AskHub, Loaded, can_undo, failure, seen_by_means, visible_to};
 use hub_client::{
     Session,
     protocol::{
         Audience,
+        ai::AiStatus,
         search::Named,
         wiki::{SaveWikiPage, WikiPage, WikiSource},
     },
@@ -56,6 +57,8 @@ pub struct Editor {
     sources: Vec<WikiSource>,
     is_busy: bool,
     trouble: Option<SharedString>,
+    /// Whether there is an AI that can choose a folder.
+    ai: Loaded<AiStatus>,
     _typing: [Subscription; 3],
 }
 
@@ -125,6 +128,10 @@ impl Editor {
             cx.subscribe(&about, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&text, |_, _, _: &InputEvent, cx| cx.notify()),
         ];
+        if page.id.is_none() {
+            let ai = Account::session(cx).ai();
+            Loaded::fetch(cx, |this: &mut Self| &mut this.ai, async move { ai.status().await });
+        }
         Self {
             of: page.of,
             folder: page.folder.clone(),
@@ -137,6 +144,7 @@ impl Editor {
             sources,
             is_busy: false,
             trouble: None,
+            ai: Loaded::Loading,
             _typing: typing,
         }
     }
@@ -173,28 +181,24 @@ impl Editor {
         let (before, now) = (self.before.clone(), self.now(cx));
         (self.is_busy, self.trouble) = (true, None);
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.save_wiki_page(&now).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok(saved) => {
-                        let (of, id) = (saved.page.card.of, saved.page.card.id);
-                        let after = saved.page.unchanged();
-                        match before.id {
-                            Some(_) => can_undo_change(before, after, cx),
-                            None => {
-                                let back = async move |session: Session| session.remove_wiki_page(of, id).await;
-                                can_undo(back, cx);
-                            }
+        cx.ask(async move { session.save_wiki_page(&now).await }, |this, answer, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok(saved) => {
+                    let (of, id) = (saved.page.card.of, saved.page.card.id);
+                    let after = saved.page.unchanged();
+                    match before.id {
+                        Some(_) => can_undo_change(before, after, cx),
+                        None => {
+                            let back = async move |session: Session| session.remove_wiki_page(of, id).await;
+                            can_undo(back, cx);
                         }
-                        cx.emit(EditorEvent::Done(of, id));
                     }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                    cx.emit(EditorEvent::Done(of, id));
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -240,27 +244,26 @@ impl Editor {
         }
         self.is_busy = true;
         let (session, sources) = (Account::session(cx), self.sources.clone());
-        let answer = online(cx, async move {
-            let mut there = Vec::with_capacity(sources.len());
-            for source in sources {
-                there.push(match again(&source) {
-                    Some(new) => session.add_wiki_source(of, &new).await?,
-                    None => source,
-                });
-            }
-            Ok(there)
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                let mut there = Vec::with_capacity(sources.len());
+                for source in sources {
+                    there.push(match again(&source) {
+                        Some(new) => session.add_wiki_source(of, &new).await?,
+                        None => source,
+                    });
+                }
+                Ok(there)
+            },
+            move |this, answer, cx| {
                 this.is_busy = false;
                 match answer {
                     Ok(sources) => this.sources = sources,
                     Err(error) => (this.of, this.trouble) = (before, Some(failure(&error, cx))),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
     }
 
@@ -287,7 +290,9 @@ impl Editor {
         if !self.folder.is_empty() && !folders.contains(&self.folder) {
             folders.push(self.folder.clone());
         }
-        let mut options = vec![Picked::from("No folder")];
+        // The assistant puts a new page into one, unless somebody chooses it here.
+        let is_automatic = self.is_new() && self.ai.ready().is_none_or(|ai| ai.ready);
+        let mut options = vec![Picked::from(if is_automatic { "Automatic" } else { "No folder" })];
         options.extend(folders.iter().map(|folder| Picked::from(in_words(folder)).icon(Icon::Folder)));
         options.push(Picked::from("New folder").icon(Icon::Named("folder-add")).divided());
         let chosen = folders.iter().position(|folder| *folder == self.folder).map_or(0, |at| at + 1);

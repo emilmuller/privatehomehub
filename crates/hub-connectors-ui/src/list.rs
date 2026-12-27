@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, SharedString, Window, div, px};
-use hub_app::{AccessChip, Account, Connected, Fact, HomePeople, Loaded, ToConnect, failure, online};
+use hub_app::{AccessChip, Account, AskHub, Connected, Fact, HomePeople, Loaded, ToConnect, failure};
 use hub_client::protocol::connectors::{CONNECTORS, ChangeConnector, Connector, ConnectorState};
 use hub_ui::{
     ActiveStyle, Button, Card, Icon, Notice, Reachable, Tone, edges, in_order, letter_tile, menu, on_off, row, section,
@@ -40,20 +40,15 @@ impl ConnectorList {
         let Some(known) = known else { return };
         change_here(known, &change);
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.change_connector(id, &change).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if let Err(error) = answer {
-                    this.trouble = Some(failure(&error, cx));
-                    if let Some(known) =
-                        this.connectors.ready_mut().and_then(|all| all.iter_mut().find(|one| one.id == id))
-                    {
-                        known.is_off = !is_off;
-                    }
+        cx.ask(async move { session.change_connector(id, &change).await }, move |this, answer, cx| {
+            if let Err(error) = answer {
+                this.trouble = Some(failure(&error, cx));
+                if let Some(known) = this.connectors.ready_mut().and_then(|all| all.iter_mut().find(|one| one.id == id))
+                {
+                    known.is_off = !is_off;
                 }
-                cx.notify();
-            })
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Window, div, px};
 use hub_app::{
-    Account, HomeAssistant, Loaded, failure, on_change, online,
+    Account, AskHub, HomeAssistant, Loaded, failure, on_change,
     words::{capital, day_name},
 };
 use hub_chat_ui::model_input;
@@ -90,17 +90,13 @@ impl Activity {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        let answer = online(cx, fetch(Account::session(cx), self.thread));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(all) => this.found = Loaded::Ready(all),
-                    Err(error) if this.found.ready().is_none() => this.found = Loaded::Failed(failure(&error, cx)),
-                    Err(_) => {}
-                }
-                cx.notify();
-            })
+        cx.ask(fetch(Account::session(cx), self.thread), |this, answer, cx| {
+            match answer {
+                Ok(all) => this.found = Loaded::Ready(all),
+                Err(error) if this.found.ready().is_none() => this.found = Loaded::Failed(failure(&error, cx)),
+                Err(_) => {}
+            }
+            cx.notify();
         })
         .detach();
     }

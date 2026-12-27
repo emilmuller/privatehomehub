@@ -71,6 +71,9 @@ jobs:
           - { part: helper, on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
           - { part: helper, on: macos-15, target: aarch64-apple-darwin }
           - { part: helper, on: macos-15-intel, target: x86_64-apple-darwin }
+          # For servers, which have Linux.
+          - { part: relay, on: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { part: relay, on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 150
     env:
@@ -111,6 +114,10 @@ jobs:
       - name: Build the helper
         if: matrix.part == 'helper'
         run: cargo build --release --locked --bin homehub-helper
+
+      - name: Build the relay
+        if: matrix.part == 'relay'
+        run: cargo build --release --locked --bin homehub-relay
 
       - name: Get the libraries of Microsoft that PostgreSQL needs
         if: matrix.part == 'hub' && runner.os == 'Windows'
@@ -170,6 +177,15 @@ jobs:
         run: |
           target/release/homehub-release pack --part helper --target "$TARGET" --from target/release --to out
           gzip -9 < target/release/homehub-helper > "out/homehub-helper-$TARGET.gz"
+          ls -l out
+
+      - name: Pack the relay
+        if: matrix.part == 'relay'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          target/release/homehub-release pack --part relay --target "$TARGET" --from target/release --to out
+          gzip -9 < target/release/homehub-relay > "out/homehub-relay-$TARGET.gz"
           ls -l out
 
       # The installer has the package in it.

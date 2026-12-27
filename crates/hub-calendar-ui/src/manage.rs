@@ -1,10 +1,9 @@
-use std::path::PathBuf;
-
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, Role, SharedString, Toggled, Window, div, px};
 use hub_app::{
-    Account, Loaded, Offer, OtherHomes, ToShare, ask_file, can_restore, failure, online, share, visible_to, who, words,
+    Account, AskHub, Loaded, Offer, OtherHomes, ToShare, ask_file, ask_where_to, can_restore, failure, share,
+    visible_to, who, words,
 };
 use hub_client::{
     Session,
@@ -197,19 +196,15 @@ impl CalendarEditor {
         self.busy = true;
         self.trouble = None;
         self.good = None;
-        let call = online(cx, call);
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(value) => {
-                        done(this, value, window, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask_in(window, call, |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(value) => {
+                    done(this, value, window, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -310,7 +305,7 @@ impl CalendarEditor {
             let _ = this.update_in(cx, |this, window, cx| {
                 let session = Account::session(cx);
                 let call = async move {
-                    let file = tokio::fs::read(&path).await?;
+                    let file = hub_disk::read(&path).await?;
                     session.import_events(id, &String::from_utf8_lossy(&file)).await
                 };
                 let done = |this: &mut Self, imported: Imported, _: &mut Window, _: &mut Context<Self>| {
@@ -329,16 +324,14 @@ impl CalendarEditor {
 
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(calendar) = self.existing.clone() else { return };
-        let folder = std::env::home_dir().map(|home| home.join("Downloads")).filter(|folder| folder.is_dir());
-        let name = format!("{}.ics", calendar.details.name.replace(['/', '\\', ':'], " "));
-        let picked = cx.prompt_for_new_path(&folder.unwrap_or_else(|| PathBuf::from(".")), Some(&name));
+        let picked = ask_where_to(&format!("{}.ics", calendar.details.name), cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(path))) = picked.await else { return };
+            let Some(path) = picked.await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
                 let session = Account::session(cx);
                 let call = async move {
                     let file = session.export_events(calendar.id).await?;
-                    Ok(tokio::fs::write(path, file).await?)
+                    Ok(hub_disk::write(path, file).await?)
                 };
                 this.run(call, |_, (), _, _| {}, window, cx);
             });

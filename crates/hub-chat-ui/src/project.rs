@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, Focusable, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Point, SharedString, Task, WeakEntity, Window, div, px,
+    MouseDownEvent, Pixels, Point, Role, SharedString, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{Account, ask_for_whom, can_undo, seen_by_icon, seen_by_means, visible_to, words::short_time};
 use hub_client::protocol::{
@@ -28,7 +28,7 @@ use crate::{
     assistant::{Assistant, Trouble},
     composer::WIDEST,
     details::Details,
-    hands::{self, Where, places_to_work},
+    hands::{self, Where},
     list::title,
     page::{Page, Shown},
 };
@@ -82,7 +82,9 @@ impl Page {
 
     pub(crate) fn new_project_menu(&self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let new = Picked::from("New project").icon(Icon::Add);
-        let places = places_to_work(false, cx).into_iter().map(|(option, place)| (option, Some(place)));
+        let places = hands::folders_to_pick("New project from a folder", &[], cx)
+            .into_iter()
+            .map(|(option, place)| (option, Some(place)));
         let (options, picks): (Vec<_>, Vec<_>) = std::iter::once((new, None)).chain(places).unzip();
         let this = cx.weak_entity();
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
@@ -318,6 +320,13 @@ impl Page {
             true => details.into_any_element(),
             false => self.chats_of_project(project, cx),
         };
+        // Others have the project, but nobody else has these chats.
+        let is_shared = project.audience != Audience::Private;
+        let whose = (is_shared && !shows_details).then(|| {
+            let name = div().text_strong(&cx.style()).child("Your chats");
+            let chip = access::of_chat(None, cx);
+            div().flex().items_center().gap(px(10.)).px(px(6.)).pb(px(8.)).child(name).child(chip)
+        });
         div()
             .id("project-chats")
             .size_full()
@@ -328,7 +337,7 @@ impl Page {
             .px(PAGE_EDGE)
             .pt(px(18.))
             .pb(px(20.))
-            .child(div().w_full().max_w(px(WIDEST)).flex().flex_col().children(choice).child(content))
+            .child(div().w_full().max_w(px(WIDEST)).flex().flex_col().children(choice).children(whose).child(content))
             .into_any_element()
     }
 
@@ -395,6 +404,8 @@ impl Page {
         });
         div()
             .id(("chat-row", number))
+            .role(Role::Button)
+            .aria_label(title(&chat.title))
             .flex()
             .items_center()
             .gap(px(12.))
@@ -508,7 +519,7 @@ impl NewProjectForm {
         cx.observe(&assistant, |_, _, cx| cx.notify()).detach();
         let computer = match folder {
             Folder::New(computer) | Folder::Existing(computer, _) => computer,
-            Folder::None => hands::here(cx),
+            Folder::None => hands::first(cx),
         };
         Self {
             name,
@@ -677,6 +688,8 @@ impl Render for NewProjectForm {
         let is_empty = self.name.read(cx).value().trim().is_empty();
         let trouble =
             self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Couldn't create the project").text(words));
+        // In a browser there may be no computer that can be used right now.
+        let has_computer = self.folder != Folder::None || !hands::computers(cx).0.is_empty();
         let content = div()
             .flex()
             .flex_col()
@@ -686,7 +699,7 @@ impl Render for NewProjectForm {
                     .child(form_name(self.icon.clone(), Field::new(&self.name, "Name")))
                     .child(LongField::new(&self.about, "Instructions (optional)")),
             )
-            .child(FormGroup::new().child(self.who(cx)).child(self.where_it_is(cx)));
+            .child(FormGroup::new().child(self.who(cx)).children(has_computer.then(|| self.where_it_is(cx))));
         let content = dialog_content(content, window, cx);
         let create = Button::new("create", "Create")
             .primary()

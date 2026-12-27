@@ -2,12 +2,17 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Whose, access_rows};
-use hub_client::protocol::ai::{Area, Autonomy, AutonomySettings, HouseholdAutonomy, Ideas};
+use hub_app::{Account, ModelPicker, Whose, access_rows};
+use hub_client::protocol::ai::{AiUse, Area, Autonomy, AutonomySettings, HouseholdAutonomy, Ideas};
 use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Icon, StyledText, row, row_within};
-use hub_views::autonomy::{Level, about, about_shared, steps};
+use hub_views::{
+    autonomy::{Level, about, about_shared, steps},
+    models::picker::Place,
+};
 
 use crate::levels::{Levels, choice};
+
+const MODEL: &str = "Model for suggestions";
 
 /// The names of the two rows, which are also what each place follows until somebody chooses something else there.
 fn name(whose: Whose) -> &'static str {
@@ -30,6 +35,9 @@ pub struct HowMuch {
     /// What the sections of the app say about it, such as how much it does with mail.
     mine: Vec<AnyView>,
     shared: Vec<AnyView>,
+    /// Which models look for something to do or to suggest.
+    my_model: Entity<ModelPicker>,
+    shared_model: Entity<ModelPicker>,
 }
 
 impl HowMuch {
@@ -37,7 +45,10 @@ impl HowMuch {
         let (mine, shared) = (access_rows(Whose::Mine, cx), access_rows(Whose::Household, cx));
         let levels = Levels::of(cx);
         cx.observe(&levels, |_, _, cx| cx.notify()).detach();
-        Self { levels, mine, shared }
+        let mut model = |place| cx.new(|cx| ModelPicker::new(place, cx).in_row());
+        let my_model = model(Place::Mine(AiUse::Suggestions));
+        let shared_model = model(Place::Home(AiUse::Suggestions));
+        Self { levels, mine, shared, my_model, shared_model }
     }
 
     fn settings(&self, ideas: &Ideas, cx: &Context<Self>) -> AnyElement {
@@ -51,7 +62,8 @@ impl HowMuch {
         let mine = self.general("mine", level, household.most, |levels, level, cx| {
             levels.change(Whose::Mine, |settings| settings.level = level, cx);
         });
-        let mine = row(icon(Icon::Person), name(Whose::Mine), about(level), vec![mine], true, cx);
+        let words = format!("{}. Only you can change this", about(level));
+        let mine = row(icon(Icon::Person), name(Whose::Mine), words, vec![mine], true, cx);
 
         let shared = household.shared.level;
         let choice = match is_in_charge {
@@ -60,7 +72,8 @@ impl HowMuch {
             }),
             false => self.only_says(shared, cx),
         };
-        let shared = row(icon(Icon::Home), name(Whose::Household), about_shared(shared), vec![choice], false, cx);
+        let words = format!("{}. Only administrators can change this", about_shared(shared));
+        let shared = row(icon(Icon::Home), name(Whose::Household), words, vec![choice], false, cx);
 
         let most = is_in_charge.then(|| {
             let choice = self.general("most", household.most, Autonomy::WorksFreely, |levels, level, cx| {
@@ -80,10 +93,12 @@ impl HowMuch {
             .children(mine_earned.then(|| self.offer(Whose::Mine, cx)))
             .children(self.areas(Whose::Mine, autonomy, household.most, true, cx))
             .children(self.mine.iter().cloned())
+            .child(row_within(MODEL, None, vec![self.my_model.clone().into_any_element()], cx))
             .child(shared)
             .children(all_earned.then(|| self.offer(Whose::Household, cx)))
             .children(self.areas(Whose::Household, &household.shared, Autonomy::WorksFreely, is_in_charge, cx))
             .children(self.shared.iter().cloned())
+            .child(row_within(MODEL, None, vec![self.shared_model.clone().into_any_element()], cx))
             .children(most)
             .into_any_element()
     }

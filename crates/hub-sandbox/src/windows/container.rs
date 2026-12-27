@@ -4,13 +4,9 @@
 //! What a program may change is opened up to its own container. What it may only read is opened up to a capability that all
 //! of them have, so that a folder with thousands of files needs that only once.
 
-use std::{
-    io,
-    path::Path,
-    ptr,
-    sync::{Mutex, MutexGuard, PoisonError},
-};
+use std::{io, path::Path, ptr};
 
+use parking_lot::{Mutex, MutexGuard};
 use windows::{
     Win32::{
         Foundation::{ERROR_ALREADY_EXISTS, HLOCAL, LocalFree},
@@ -76,7 +72,7 @@ struct Registered(String);
 static IN_USE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn in_use() -> MutexGuard<'static, Vec<String>> {
-    IN_USE.lock().unwrap_or_else(PoisonError::into_inner)
+    IN_USE.lock()
 }
 
 impl Registered {

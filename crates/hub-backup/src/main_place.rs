@@ -2,7 +2,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -11,6 +10,7 @@ use futures::StreamExt;
 use hub_blobs::{Key, Moved, Store};
 use hub_live::To;
 use hub_protocol::{FilesHome, Folder, MoveFiles, Moving, PlaceConfig, clean_name};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
@@ -109,10 +109,6 @@ pub(crate) struct MainPlace {
     deciding: tokio::sync::Mutex<()>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl MainPlace {
     pub fn open(data: &Path) -> anyhow::Result<Self> {
         Ok(Self {
@@ -158,15 +154,15 @@ impl Backups {
     /// The folders on disks of this computer that the hub cannot do without: its own, and the one with the files if
     /// that is another one.
     pub fn folders(&self) -> Vec<PathBuf> {
-        let places = lock(&self.0.main.places);
+        let places = self.0.main.places.lock();
         std::iter::once(self.0.data.clone()).chain(places.now.folder().map(Path::to_owned)).collect()
     }
 
     pub(crate) fn files_home(&self) -> FilesHome {
         let main = &self.0.main;
-        let places = lock(&main.places);
+        let places = main.places.lock();
         let config = places.now.config(&self.0.data);
-        let Moved { done, total } = *lock(&main.progress);
+        let Moved { done, total } = *main.progress.lock();
         FilesHome {
             name: places.now.name.clone(),
             place: config.to_string(),
@@ -174,7 +170,7 @@ impl Backups {
             on_a_disk: matches!(config, PlaceConfig::Folder(_)),
             moving: places.leaving.as_ref().map(|spot| Moving { from: spot.name.clone(), done, total }),
             problem: match places.now.is_connected() {
-                true => lock(&main.problem).clone(),
+                true => main.problem.lock().clone(),
                 false => Some("The disk with your files isn't connected".into()),
             },
         }
@@ -182,21 +178,21 @@ impl Backups {
 
     /// Where files are kept now.
     pub(crate) fn place_of_files(&self) -> PlaceConfig {
-        lock(&self.0.main.places).now.config(&self.0.data)
+        self.0.main.places.lock().now.config(&self.0.data)
     }
 
     pub(crate) fn missing_disks_with_files(&self) -> Vec<PlaceConfig> {
-        lock(&self.0.main.places).missing_disks()
+        self.0.main.places.lock().missing_disks()
     }
 
     pub(crate) fn ensure_main_connected(&self) -> anyhow::Result<()> {
-        ensure!(lock(&self.0.main.places).now.is_connected(), "the disk with the files is not connected");
+        ensure!(self.0.main.places.lock().now.is_connected(), "the disk with the files is not connected");
         Ok(())
     }
 
     /// Whether files are kept in this place, or were until a moment ago.
     pub(crate) fn is_main(&self, place: &PlaceConfig) -> bool {
-        let places = lock(&self.0.main.places);
+        let places = self.0.main.places.lock();
         [Some(&places.now), places.leaving.as_ref()]
             .into_iter()
             .flatten()
@@ -206,7 +202,7 @@ impl Backups {
     /// Whether a disk that breaks would take this folder and something that is nowhere else.
     pub(crate) async fn is_beside(&self, folder: PathBuf) -> anyhow::Result<bool> {
         let mut others = vec![self.0.data.clone()];
-        others.extend(lock(&self.0.main.places).now.folder().map(Path::to_owned));
+        others.extend(self.0.main.places.lock().now.folder().map(Path::to_owned));
         tokio::task::spawn_blocking(move || {
             for other in others {
                 if disks::on_the_same_disk(&folder, &other)? {
@@ -241,7 +237,7 @@ impl Backups {
         }
         let config = new.config(&self.0.data);
         let (now, is_moving) = {
-            let places = lock(&main.places);
+            let places = main.places.lock();
             (places.now.clone(), places.leaving.is_some())
         };
         ensure!(!overlap(&now.config(&self.0.data), &config), "Your files are already stored there");
@@ -284,8 +280,8 @@ impl Backups {
             self.settle(Places { now, leaving: None })?;
             bail!(error);
         }
-        *lock(&main.progress) = Moved::default();
-        *lock(&main.problem) = None;
+        *main.progress.lock() = Moved::default();
+        *main.problem.lock() = None;
         main.wake.notify_one();
         Ok(())
     }
@@ -295,7 +291,7 @@ impl Backups {
         let main = &self.0.main;
         let _alone = main.deciding.lock().await;
         let (now, leaving) = {
-            let places = lock(&main.places);
+            let places = main.places.lock();
             (places.now.clone(), places.leaving.clone())
         };
         let before = leaving.clone().context("Your files have already been moved")?;
@@ -305,8 +301,8 @@ impl Backups {
             self.settle(Places { now, leaving })?;
             bail!(error);
         }
-        *lock(&main.progress) = Moved::default();
-        *lock(&main.problem) = None;
+        *main.progress.lock() = Moved::default();
+        *main.problem.lock() = None;
         main.wake.notify_one();
         Ok(())
     }
@@ -325,7 +321,7 @@ impl Backups {
 
     fn settle(&self, places: Places) -> anyhow::Result<()> {
         settings::save(&places, &self.0.data, FILE)?;
-        *lock(&self.0.main.places) = places;
+        *self.0.main.places.lock() = places;
         self.0.live.tell(To::Everyone, TOPIC);
         Ok(())
     }
@@ -336,13 +332,13 @@ impl Backups {
         const LATER: Duration = Duration::from_secs(60);
         let main = &self.0.main;
         loop {
-            if lock(&main.places).leaving.is_none() {
+            if main.places.lock().leaving.is_none() {
                 main.wake.notified().await;
                 continue;
             }
             let error = self.carry().await.err();
             let failed = error.is_some();
-            *lock(&main.problem) = error.map(|error| {
+            *main.problem.lock() = error.map(|error| {
                 tracing::warn!("Moving the files did not finish: {error:#}");
                 problem(&error, &self.place_of_files())
             });
@@ -358,14 +354,14 @@ impl Backups {
         const PAUSE: Duration = Duration::from_millis(700);
         let main = &self.0.main;
         self.ensure_main_connected()?;
-        let is_there = lock(&main.places).leaving.as_ref().is_none_or(Spot::is_connected);
+        let is_there = main.places.lock().leaving.as_ref().is_none_or(Spot::is_connected);
         ensure!(is_there, "The disk that still has some of your files isn't connected");
         let told = Mutex::new(Instant::now());
         let store = self.0.files.store();
         let damaged = store
             .carry_over(|moved| {
-                *lock(&main.progress) = moved;
-                let mut told = lock(&told);
+                *main.progress.lock() = moved;
+                let mut told = told.lock();
                 if told.elapsed() > PAUSE {
                     *told = Instant::now();
                     self.0.live.tell(To::Everyone, TOPIC);
@@ -379,7 +375,7 @@ impl Backups {
             return Ok(());
         }
         let (now, left) = {
-            let mut places = lock(&main.places);
+            let mut places = main.places.lock();
             (places.now.clone(), places.leaving.take())
         };
         self.settle(Places { now, leaving: None })?;

@@ -1,6 +1,9 @@
 //! Writing to people, and reading what they wrote in chats that the AI is in as well.
 
-use hub_protocol::ai::{AnswerWatch, Area, Schedule, Watch, When};
+use hub_protocol::{
+    Chosen,
+    ai::{AnswerWatch, Area, Schedule, Watch, When},
+};
 use hub_words::shortened;
 use jiff::Timestamp;
 use schemars::JsonSchema;
@@ -217,7 +220,7 @@ impl Job for SendMessage {
         if !is_sure && needs_consent {
             let to = match &way {
                 Way::Chat(_) => vec![],
-                Way::Assistant(neighbour) => vec![Spot::New(vec![neighbour.person])],
+                Way::Assistant(neighbour) => vec![Spot::New(Chosen::people([neighbour.person]))],
             };
             let what = format!("A message to {name}: {}", input.text);
             let plan = consent::Plan { who: name, what: &what, is_question: input.answer.is_some(), knows_more };
@@ -286,7 +289,7 @@ impl Job for SendMessage {
             }
             (Err(error), waits) => {
                 if let Some(waits) = waits {
-                    timer::remove(&work.account, waits.id).await?;
+                    timer::unplan(&work.account, waits.id).await?;
                 }
                 Err(error.into())
             }
@@ -316,6 +319,7 @@ async fn wait_for_answer(work: &Work, way: &Way, question: &str, answer: &Answer
         model: None,
         project: None,
         asked_in: None,
+        part_of: None,
     };
     Ok(timer::create(&work.account, new, Some(work.talk.shown.id)).await?)
 }

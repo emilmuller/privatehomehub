@@ -11,10 +11,10 @@
 use std::collections::HashSet;
 
 use hub_ai::ToolDefinition;
-use hub_protocol::ai::ConversationKind;
+use hub_protocol::{ai::ConversationKind, wiki::Topic};
 
 use super::{
-    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element,
+    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, computer, copy, data, delegate, element,
     event, feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page, piece,
     places, plugin, project, schedule, screen, script, served, visit, whereabouts,
 };
@@ -45,13 +45,16 @@ impl Group {
             talk.shown.task.is_none() && matches!(talk.shown.kind, ConversationKind::Idea | ConversationKind::Task);
         let was_used = |tool: &&str| talk.used.iter().any(|one| one == tool);
         talk.is_run() && (self.kinds.iter().any(is_about) || self.tools.iter().any(was_used))
-            // Most of what comes in belongs into one of these.
-            || talk.source.is_some() && [EVENTS, FILES, WIKI].contains(&self.name)
+            // Most of what comes in belongs into one of these. What somebody uploads is only put away.
+            || talk.source.as_ref().is_some_and(|topic| match *topic == Topic::files() {
+                true => self.name == FILES,
+                false => [EVENTS, FILES, WIKI].contains(&self.name),
+            })
             || self.name == DATA && is_idea
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
             || self.name == PROJECTS && talk.shown.project.is_some()
-            || self.name == COMPUTER && talk.is_in_a_folder
+            || [PYTHON, COMPUTER].contains(&self.name) && talk.is_in_a_folder
     }
 }
 
@@ -69,6 +72,7 @@ const EVENTS: &str = "events";
 const FILES: &str = "files";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
+const PYTHON: &str = "python";
 const COMPUTER: &str = "computer";
 
 /// The tool for one of the [`deeds::PARTS`].
@@ -78,25 +82,30 @@ const fn of(part: usize) -> &'static str {
 
 const GROUPS: &[Group] = &[
     Group {
+        name: PYTHON,
+        about: "run Python: work out what is in any file, calculate with data, and make files such as charts, documents, \
+            spreadsheets and sounds",
+        tools: super::ON_THE_HUB,
+        guides: &[Guide::Making],
+        kinds: &[],
+    },
+    Group {
         name: COMPUTER,
-        about: "make files: pictures, charts, documents, sounds, websites and apps, and run Python and any command on a \
-            computer of the person",
+        about: "make websites, apps and programs, and run any command on a computer of the person",
         tools: &[
-            <computer::RunPython as Job>::NAME,
-            <computer::RunCommand as Job>::NAME,
             <computer::ListFiles as Job>::NAME,
             <computer::ReadFile as Job>::NAME,
             <computer::SearchFiles as Job>::NAME,
             <computer::WriteFile as Job>::NAME,
             <computer::EditFile as Job>::NAME,
+            <computer::RunCommand as Job>::NAME,
             <computer::LookAtRunning as Job>::NAME,
             <computer::StopRunning as Job>::NAME,
             <computer::UsePage as Job>::NAME,
             <computer::UseComputer as Job>::NAME,
-            <carry::BringFiles as Job>::NAME,
-            <carry::SaveToHub as Job>::NAME,
+            <copy::CopyFiles as Job>::NAME,
         ],
-        guides: &[Guide::Making],
+        guides: &[Guide::Coding],
         kinds: &[],
     },
     Group {
@@ -108,36 +117,35 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: EVENTS,
-        about: "add, change, move and delete events in the calendar",
+        about: "add, change, move and delete calendar events",
         tools: &[<event::SaveEvent as Job>::NAME, <event::DeleteEvent as Job>::NAME],
         guides: &[],
         kinds: &["event"],
     },
     Group {
         name: "to_dos",
-        about: "their lists on the page To-do, such as chores and shopping: add, assign, change and tick off",
+        about: "lists on the page To-do, such as chores and shopping: add, assign, change, tick off",
         tools: &[of(deeds::TO_DOS)],
         guides: &[],
         kinds: &["to_dos"],
     },
     Group {
         name: "calendars",
-        about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there already",
+        about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there",
         tools: &[of(deeds::CALENDARS)],
         guides: &[Guide::Audience],
         kinds: &[],
     },
     Group {
         name: "people",
-        about: "birthdays, numbers, sizes, allergies and other details of people at home, contacts, and groups of people",
+        about: "what to know about people, such as birthdays and sizes, contacts, and groups of people",
         tools: &[of(deeds::PEOPLE)],
         guides: &[Guide::Audience],
         kinds: &["person", "contact"],
     },
     Group {
         name: "posts",
-        about: "notes on the wall at home, such as where someone is, and posts of the family and of friends in other \
-                homes",
+        about: "notes on the wall at home, such as where someone is, and posts, also of friends in other homes",
         tools: &[of(deeds::POSTS)],
         guides: &[],
         kinds: &[],
@@ -187,15 +195,15 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: DESIGN,
-        about: "with show: build whatever no ready-made part does, as a design of your own or as a program that runs right \
-            in the conversation and can do what any app can. Save it to use it again",
+        about: "with show: build what no ready-made part does, as a design or a program that runs in the conversation and \
+            can do what any app can. Save it to use it again",
         tools: &[<element::PreviewDesign as Job>::NAME, <element::SaveElement as Job>::NAME],
         guides: &[Guide::Designing, Guide::Programming],
         kinds: &[],
     },
     Group {
         name: TASKS,
-        about: "do something later, regularly or whenever something happens, also reminders, and change what you do already",
+        about: "do something later, regularly or when something happens, reminders, and change what you do already",
         tools: &[<schedule::CreateSchedule as Job>::NAME, <schedule::ChangeSchedule as Job>::NAME],
         guides: &[Guide::LaterWork],
         kinds: &[],
@@ -209,7 +217,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "letters",
-        about: "a letter, invoice, invitation or school note that they give you: open it at once, it shows the events, \
+        about: "a letter, invoice, invitation or school note that they give you: open it at once for the events, \
             reminders and tasks in it",
         tools: &[<letter::ReadLetter as Job>::NAME, of(deeds::LETTERS)],
         guides: &[],
@@ -282,8 +290,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: FEATURES,
-        about: "note what neither you nor this app can do yet, or what someone wants added or changed in it, so that it \
-            gets built",
+        about: "note what neither you nor this app can do yet, or what someone wants added or changed in it",
         tools: &[<feature::RequestFeature as Job>::NAME],
         guides: &[],
         kinds: &[],
@@ -489,8 +496,9 @@ impl Job for OpenTools {
         for list in lists {
             text = format!("{text}\n\n{list}");
         }
-        if names.iter().any(|name| name == <computer::RunCommand as Job>::NAME) {
-            // How commands are written depends on the computer.
+        let has = |name: &str| names.iter().any(|one| one == name);
+        if has(<computer::RunPython as Job>::NAME) || has(<computer::RunCommand as Job>::NAME) {
+            // What it can do and how commands are written depends on the computer.
             let place = match work.account.place_for(&work.talk).await {
                 Ok(place) => computer::described(place),
                 Err(why) => why.to_string(),

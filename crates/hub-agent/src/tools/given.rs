@@ -16,6 +16,9 @@ const LONGEST: usize = 2000;
 /// Something that the hub can't name still has to be seen, because it could be somebody who gets to see it.
 const UNKNOWN: &str = "an unnamed item";
 
+/// What the lines of a longer text begin with, except for the first one.
+pub const INSIDE: &str = "    ";
+
 /// One line for each thing that is given, such as `Name: Cabin`.
 pub async fn in_words(work: &Work, input: &Value) -> Result<String, Failure> {
     let mut ids = Vec::new();
@@ -47,7 +50,7 @@ fn ids_in(value: &Value, ids: &mut Vec<Uuid>) {
     }
 }
 
-/// What these are called: people, groups, and everything that the AI could find.
+/// What these are called: people, groups, devices, and everything that the AI could find.
 async fn names(work: &Work, ids: &[Uuid]) -> Result<HashMap<Uuid, String>, Failure> {
     let account = &work.account;
     let mut names = HashMap::new();
@@ -57,6 +60,10 @@ async fn names(work: &Work, ids: &[Uuid]) -> Result<HashMap<Uuid, String>, Failu
     let (people, groups) = (account.home.home.people().await?, account.groups.names().await?);
     names.extend(people.into_iter().map(|person| (person.id, person.name)));
     names.extend(groups.all().iter().map(|group| (group.id, groups.who(Audience::Circle(group.id)))));
+    if ids.iter().any(|id| !names.contains_key(id)) {
+        let devices = account.reachable().await?;
+        names.extend(devices.into_iter().map(|one| (one.device.id, format!("“{}”", one.device.name))));
+    }
     let index = &account.hub.index;
     let reader = find::reader(work).await?;
     for id in ids {
@@ -82,7 +89,8 @@ fn said(value: &Value, names: &HashMap<Uuid, String>) -> Option<String> {
         Value::Number(number) => number.to_string(),
         Value::String(text) => match text.parse::<Uuid>() {
             Ok(id) => names.get(&id).map_or(UNKNOWN, String::as_str).to_owned(),
-            Err(_) => text.trim().to_owned(),
+            // Whatever a text says, nobody takes it for a line that the hub wrote.
+            Err(_) => text.trim().lines().collect::<Vec<_>>().join(&format!("\n{INSIDE}")),
         },
         Value::Array(all) => {
             let all: Vec<String> = all.iter().filter_map(|one| said(one, names)).collect();

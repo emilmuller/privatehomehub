@@ -5,12 +5,13 @@
 //! next to [`family`] and calls it in [`fill`].
 
 mod access;
-mod add_ons;
 mod apps;
 mod calendar;
 mod chats;
 mod clinic;
 mod coding;
+mod companies;
+mod computers;
 mod connectors;
 mod contacts;
 mod day;
@@ -19,6 +20,7 @@ mod facts;
 mod family;
 mod features;
 mod files;
+mod filing;
 mod fork;
 mod friends;
 mod groups;
@@ -89,6 +91,10 @@ struct Arguments {
     /// The second half: restore the home from such a folder on this computer.
     #[arg(long, value_name = "FOLDER", conflicts_with = "practice_backup")]
     practice_restore_from: Option<PathBuf>,
+    /// Let devices, browsers and other homes in from the internet, through the relay that is chosen in the app. Everybody
+    /// knows the passwords here, so this is only for a moment.
+    #[arg(long)]
+    online: bool,
     #[command(flatten)]
     ai: real_ai::RealAi,
 }
@@ -133,17 +139,19 @@ async fn start() -> anyhow::Result<()> {
     if config.apps_listen.port() == APPS_PORT {
         config.apps_listen.set_port(APPS_PORT + 1);
     }
-    // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it.
-    config.homes_only_here = true;
+    // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it. Whoever
+    // starts a relay for this home wants to be somewhere else with it, such as in a browser.
+    config.homes_only_here = config.relays.is_empty() && !arguments.online;
     let data = config.data()?;
     prepare(&data, fresh)?;
     empty(&data.join("phones"), &["emma", "rose"])?;
 
-    pretend_ai::start(config.listen).await?;
+    config.pretend_web = Some(pretend_ai::start(config.listen).await?);
     connectors::start().await;
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
     }
+    config.logo_service = Some(companies::start().await?);
     let post = mail::open(practice_restore_from.as_deref().unwrap_or(&data)).await?;
     config.mail_service = Some(post.address().to_owned());
     if let Some(folder) = practice_restore_from {
@@ -176,6 +184,7 @@ async fn start() -> anyhow::Result<()> {
         return is_same(differences);
     }
     chats::stay(hub.address, &data).await;
+    computers::stay(hub.address, &data).await;
     if hub.setup_link.is_some() || ai.is_wanted() {
         ai.take_over(hub.address).await?;
     }
@@ -254,6 +263,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
         tracing::warn!("The wiki is not complete: {error:#}");
     }
     mail::arrivals::fill(family, post, &samples).await?;
+    filing::fill(&family.bob, &data.join("papers")).await?;
     pretend_ai::move_in(&family.bob).await
 }
 

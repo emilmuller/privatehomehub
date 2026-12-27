@@ -122,6 +122,7 @@ GET /trash
 GET /wiki
 GET /wiki/instructions
 GET /wiki/memos
+GET /wiki/memos/posts
 GET /wiki/questions
 GET /wiki/topics
 GET /wiki/{of}/pages/{id}
@@ -131,6 +132,7 @@ GET /wiki/{of}/pages/{id}/history
 # With the tool query
 GET /wiki/tables
 GET /wiki/{of}/table
+GET /wiki/{of}/table/origins
 
 # With the tool read_letter
 POST /papers
@@ -141,9 +143,6 @@ GET /papers/{id}/pages
 
 # With the tool request_feature
 POST /features
-
-# With the tool run_command
-GET /ai/computers
 
 # With the tool save_event
 POST /calendar/bring
@@ -250,7 +249,7 @@ POST /wiki/{of}/pages/{id}/versions/{version}
 DELETE /wiki/{of}/questions/{id}
 POST /wiki/{of}/sources
 
-# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, what becomes public or runs code from another home, skills from elsewhere, and answers to the questions of the AI itself
+# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, what becomes public, skills from elsewhere, and answers to the questions of the AI itself
 POST /accounts
 POST /accounts/begin
 POST /accounts/find
@@ -258,13 +257,6 @@ POST /accounts/finish
 GET /accounts/services
 PUT,DELETE /accounts/services/{id}
 POST /accounts/{id}/parts/{part}
-POST /add-ons/requests
-PUT /add-ons/requests/{id}
-POST /add-ons/send
-GET /add-ons/send/{screen}
-DELETE /add-ons/{id}
-POST /add-ons/{id}/add
-POST,DELETE /add-ons/{id}/try
 POST /ai/calls/{id}/answer
 GET /ai/calls/{id}/preview
 POST /ai/ideas/{id}/answer
@@ -281,6 +273,7 @@ POST /ai/websites/{id}/done
 POST /apps
 POST /apps/request
 POST /apps/request/answer
+POST /auth/browser
 DELETE /auth/code
 POST /auth/code/finish
 POST /auth/code/start
@@ -299,6 +292,7 @@ PUT,DELETE /backups/home
 GET /backups/offers
 GET /backups/recovery-key
 POST /backups/{id}/bring-back
+POST /browser/passkey
 POST /computers/arrive
 POST /computers/arrive/{id}
 POST /computers/arrive/{id}/number
@@ -318,8 +312,10 @@ POST /emergency-access/contacts/{person}/deny
 POST,DELETE /emergency-access/to/{person}
 GET,POST,PUT /features/{id}/issue
 GET /features/{id}/similar
+GET,PUT /hub/relay
 POST /packages/look
 POST /packages/open
+POST /packages/{id}/add
 GET /packages/{id}
 GET /packages/{id}/file
 GET,POST /passkeys
@@ -333,6 +329,8 @@ GET /people/{id}/devices
 DELETE /people/{id}/devices/{device}
 POST /people/{id}/password-link
 GET,PUT,DELETE /people/{id}/picture
+GET,PUT /contacts/{id}/picture
+PUT /contacts/{id}/picture/person/{person}
 PUT /people/{id}/role
 POST /photos/order/waiting/{space}
 PUT /search/models
@@ -436,6 +434,7 @@ GET /live
 GET /mail/counts
 GET /mail/drafts/{id}/original
 GET /mail/drafts/{id}/original/pictures/{number}
+GET /mail/logos/{id}
 GET /mail/mails/{id}/page
 GET /mail/mails/{id}/pictures/{number}
 POST /mail/news
@@ -456,7 +455,6 @@ POST /uploads/{id}/finish
 POST /wiki/{of}/pages/{id}/lines/{line}
 
 # Other homes and other programs ask for these
-POST /add-ons
 ANY /.well-known/caldav
 GET /.well-known/oauth-authorization-server
 GET /.well-known/oauth-protected-resource

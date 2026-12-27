@@ -11,6 +11,9 @@
 //! Its rows are a table then. `live list`, `live line`, `live bar` and `live donut` show them in another way. Instead of a
 //! query, there can be a program like in an answer of the AI. Between words, code that begins with `=` is a single value:
 //! `` `= max(day) from boiler_services` ``. In any other program that reads Markdown, all of this is code and nothing else.
+//!
+//! Code between words that has more signs around it than it needs is only code, as in ``` ``=SUM(A1:A3)`` ```. That is how
+//! a page shows a formula, and how [`only_code`] writes what others have written.
 
 use std::ops::Range;
 
@@ -138,11 +141,41 @@ pub fn live_values(line: &str) -> Vec<(Range<usize>, &str)> {
         }
         let Some(end) = end_of_code(line, inside, count) else { continue };
         at = end + count;
-        if let Some(asks) = line[inside..end].trim().strip_prefix('=').map(str::trim).filter(|asks| !asks.is_empty()) {
+        let code = &line[inside..end];
+        if count > signs_around(code) {
+            continue;
+        }
+        if let Some(asks) = code.trim().strip_prefix('=').map(str::trim).filter(|asks| !asks.is_empty()) {
             found.push((start..at, asks));
         }
     }
     found
+}
+
+/// How many signs it takes around this code between words.
+fn signs_around(code: &str) -> usize {
+    code.split(|letter| letter != '`').map(str::len).max().unwrap_or(0) + 1
+}
+
+/// The same line, in which nothing comes from the databases. It looks the same, and shows as code what it would have asked
+/// for. For whatever somebody has written who may not ask anything here.
+pub fn only_code(line: &str) -> String {
+    if LiveBlock::read(line).is_some()
+        && let Some((_, count)) = fence(line)
+    {
+        let signs = line.len() - line.trim_start_matches(' ').len() + count;
+        let code = line.split_once('\n').map_or("", |(_, code)| code);
+        return format!("{}text\n{code}", &line[..signs]);
+    }
+    let mut text = String::with_capacity(line.len());
+    let mut done = 0;
+    for (at, _) in live_values(line) {
+        let code = line[at.clone()].trim_matches('`');
+        let signs = "`".repeat(signs_around(code) + 1);
+        text += &format!("{}{signs}{code}{signs}", &line[done..at.start]);
+        done = at.end;
+    }
+    text + &line[done..]
 }
 
 /// Where the same number of signs stands again.
@@ -210,10 +243,28 @@ mod tests {
                 ("``= count(*) filter (where note = '`') from a``", "count(*) filter (where note = '`') from a"),
             ]
         );
-        for other in ["Press `a = b`", "`=`", "a \\`= 1`", "`= 1", "```live\n`= 1`\n```", "", "æ`ø`å"] {
+        for other in ["Press `a = b`", "`=`", "a \\`= 1`", "`= 1", "``=SUM(A1)``", "```live\n`= 1`\n```", "", "æ`ø`å"]
+        {
             assert_eq!(values(other), [], "{other}");
         }
         assert_eq!(query_of_value("max(day) from a"), "select max(day) from a");
         assert_eq!(query_of_value("With a as (select 1) select * from a"), "With a as (select 1) select * from a");
+    }
+
+    #[test]
+    fn what_others_wrote_is_only_code() {
+        for (line, written) in [
+            ("Write `=SUM(A1:A3)`, and `a`", "Write ``=SUM(A1:A3)``, and `a`"),
+            ("`= 1` and ``= '`'`` too", "``= 1`` and ```= '`'``` too"),
+            ("```live bar\nselect 1\n```", "```text\nselect 1\n```"),
+            ("  ~~~~ Live\n~~~\n~~~~", "  ~~~~text\n~~~\n~~~~"),
+            ("```live", "```text\n"),
+            ("```sql\nselect 1\n```", "```sql\nselect 1\n```"),
+            ("Press `a`", "Press `a`"),
+        ] {
+            assert_eq!(only_code(line), written);
+            assert!(live_values(written).is_empty() && LiveBlock::read(written).is_none(), "{written}");
+            assert_eq!(only_code(written), written);
+        }
     }
 }

@@ -282,6 +282,7 @@ impl Mail {
                 got?;
             }
             mail.get_new_looks(user).await?;
+            mail.get_new_logos(user).await?;
             store.forget_old_pictures().await
         };
         tokio::spawn(async move {

@@ -34,6 +34,7 @@ pub fn is_in_group(window: &Window) -> bool {
 #[derive(IntoElement, Default)]
 pub struct FormGroup {
     title: Option<SharedString>,
+    sign: Option<AnyElement>,
     asides: Vec<AnyElement>,
     note: Option<SharedString>,
     rows: Vec<AnyElement>,
@@ -48,6 +49,12 @@ impl FormGroup {
     /// Above it. Only where the rows don't say by themselves what they are for.
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    /// Right after the title, for something small that holds for all of it, such as who can see it.
+    pub fn sign(mut self, sign: impl IntoElement) -> Self {
+        self.sign = Some(sign.into_any_element());
         self
     }
 
@@ -111,7 +118,9 @@ impl RenderOnce for FormGroup {
             .w_full()
             .gap(px(7.))
             .children(self.title.map(|title| {
-                let title = div().flex_1().min_w_0().text_strong(&style).child(title);
+                let title = div().min_w_0().text_strong(&style).child(title);
+                let title =
+                    div().flex().flex_1().min_w_0().items_center().gap(px(10.)).child(title).children(self.sign);
                 beside(div()).flex().items_center().gap(px(16.)).child(title).children(self.asides)
             }))
             .child(ground.child(Says(InGroup, rows.into_any_element())))
@@ -216,6 +225,7 @@ pub struct FormOption {
     end: Vec<AnyElement>,
     mark: Mark,
     is_faint: bool,
+    is_settled: bool,
     on_click: Option<Clicked>,
 }
 
@@ -229,6 +239,7 @@ impl FormOption {
             end: Vec::new(),
             mark: Mark::Further,
             is_faint: false,
+            is_settled: false,
             on_click: None,
         }
     }
@@ -261,6 +272,12 @@ impl FormOption {
         self
     }
 
+    /// One that somebody can't change here, because it follows from something else. What stands at its end says from what.
+    pub fn settled(mut self) -> Self {
+        self.is_settled = true;
+        self
+    }
+
     /// For one that can be picked although something about it isn't ready yet, which its [`text`](Self::text) says.
     pub fn faint(mut self, is_faint: bool) -> Self {
         self.is_faint = is_faint;
@@ -288,7 +305,10 @@ impl RenderOnce for FormOption {
         let (role, front) = match self.mark {
             Mark::Further => (Role::Button, None),
             Mark::Chosen(is_on) => (Role::RadioButton, Some(radio(is_on, &style))),
-            Mark::Ticked(is_on) => (Role::CheckBox, Some(check_box(is_on, &style))),
+            Mark::Ticked(is_on) => {
+                let mark = check_box(is_on, &style).when(self.is_settled, |it| it.opacity(0.4));
+                (Role::CheckBox, Some(mark))
+            }
         };
         let further = front.is_none().then(|| Icon::ChevronRight.size(px(14.)).text_color(c.text_tertiary));
         let row = div()
@@ -307,8 +327,9 @@ impl RenderOnce for FormOption {
             .px(px(10.))
             .py(px(6.))
             .rounded(style.metrics.control_radius)
-            .hover(|this| this.bg(c.subtle_hover))
-            .active(|this| this.bg(c.subtle_pressed))
+            .when(!self.is_settled, |this| {
+                this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed))
+            })
             .children(front)
             .children(
                 self.picture.map(|picture| div().flex_none().when(self.is_faint, |it| it.opacity(0.5)).child(picture)),

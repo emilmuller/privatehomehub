@@ -322,10 +322,22 @@ pub fn title(path: &str) -> &str {
     [".instructions.md", ".mdc", ".md"].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(name)
 }
 
+/// Whether files in many projects are called like this, so that the name says nothing about what is in there.
+pub fn has_common_name(path: &str) -> bool {
+    let mut common = GENERAL.iter().flat_map(|names| names.iter()).chain(&FOR_ONE);
+    common.any(|common| name_of(common).eq_ignore_ascii_case(name_of(path)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::folder;
+
+    #[test]
+    fn some_names_are_the_same_everywhere() {
+        assert!(has_common_name("docs/CLAUDE.md") && has_common_name(".github/copilot-instructions.md"));
+        assert!(!has_common_name(".claude/rules/testing.md"));
+    }
 
     fn rules(path: &str, text: &str) -> Rules {
         Rules { path: path.into(), text: text.into() }

@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, words::count};
+use hub_app::{Account, AskHub, Loaded, failure, online, words::count};
 use hub_client::protocol::search::{EmbeddingModel, ModelServer, SearchModels, SearchStage, SearchStatus};
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, FormGroup, Icon, LineAbove, Notice, Picked, StyledText, Tone,
@@ -122,26 +122,22 @@ impl Search {
         change(&mut models);
         (self.is_saving, self.problem) = (true, None);
         let session = Account::session(cx).clone();
-        let answer = online(cx, async move { session.change_search_models(&models).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_saving = false;
-                match answer {
-                    Ok(status) => {
-                        this.status = Loaded::Ready(status);
-                        this.connecting = None;
-                    }
-                    Err(error) => {
-                        let problem = Some(failure(&error, cx));
-                        match &mut this.connecting {
-                            Some(connecting) => connecting.problem = problem,
-                            None => this.problem = problem,
-                        }
+        cx.ask(async move { session.change_search_models(&models).await }, |this, answer, cx| {
+            this.is_saving = false;
+            match answer {
+                Ok(status) => {
+                    this.status = Loaded::Ready(status);
+                    this.connecting = None;
+                }
+                Err(error) => {
+                    let problem = Some(failure(&error, cx));
+                    match &mut this.connecting {
+                        Some(connecting) => connecting.problem = problem,
+                        None => this.problem = problem,
                     }
                 }
-                cx.notify();
-            });
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

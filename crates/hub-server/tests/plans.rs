@@ -2,12 +2,7 @@
 
 mod common;
 
-use std::{
-    collections::HashMap,
-    convert::Infallible,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, convert::Infallible, sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
@@ -25,6 +20,7 @@ use hub_client::{
         ai::*,
     },
 };
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -50,13 +46,13 @@ type ChatGpt = Arc<Mutex<Books>>;
 /// The page. Whoever opens it says yes right away. A program that it does not know gets a name.
 async fn page(State(there): State<ChatGpt>, Query(asked): Query<HashMap<String, String>>) -> Redirect {
     let to = format!("{}?state={}&code=yes&client_id=app-of-anna", asked["redirect_uri"], asked["state"]);
-    there.lock().unwrap().pages.push(asked);
+    there.lock().pages.push(asked);
     Redirect::to(&to)
 }
 
 async fn token(State(there): State<ChatGpt>, body: String) -> Response {
     let asked: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes()).into_owned().collect();
-    let mut there = there.lock().unwrap();
+    let mut there = there.lock();
     there.grants.push(asked["grant_type"].clone());
     assert_eq!((&*asked["client_id"], asked.get("client_secret")), ("app-of-anna", None));
     let is_right = match &*asked["grant_type"] {
@@ -87,7 +83,7 @@ async fn token(State(there): State<ChatGpt>, body: String) -> Response {
 }
 
 async fn revoke(State(there): State<ChatGpt>, body: String) {
-    there.lock().unwrap().given_back.push(body);
+    there.lock().given_back.push(body);
 }
 
 fn is_let_in(there: &Books, headers: &HeaderMap) -> bool {
@@ -96,7 +92,7 @@ fn is_let_in(there: &Books, headers: &HeaderMap) -> bool {
 }
 
 async fn models(State(there): State<ChatGpt>, headers: HeaderMap) -> Response {
-    if !is_let_in(&there.lock().unwrap(), &headers) {
+    if !is_let_in(&there.lock(), &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     Json(json!({ "models": [
@@ -108,7 +104,7 @@ async fn models(State(there): State<ChatGpt>, headers: HeaderMap) -> Response {
 }
 
 async fn responses(State(there): State<ChatGpt>, headers: HeaderMap, Json(asked): Json<Value>) -> Response {
-    let mut there = there.lock().unwrap();
+    let mut there = there.lock();
     if !is_let_in(&there, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -205,7 +201,7 @@ async fn somebody_signs_in_and_their_plan_pays_only_for_them() {
     assert_eq!(account.id, signed_in.id);
     assert_eq!((&*provider.name, &*account.service, &*account.username), ("ChatGPT", "chatgpt", EMAIL));
     {
-        let page = there.lock().unwrap().pages[0].clone();
+        let page = there.lock().pages[0].clone();
         assert_eq!(page["client_id"], "dynamic_agent_client");
         assert_eq!(page["resource"], "https://api.openai.com/v1");
         assert!(page["ext_agent_host_id"].starts_with("urn:uuid:") && page["redirect_uri"].ends_with("/auth/callback"));
@@ -236,7 +232,7 @@ async fn somebody_signs_in_and_their_plan_pays_only_for_them() {
     let made = ask(&anna, id).await;
     assert!(made.by.own && made.by.plan && !made.by.at_home && made.dollars == 0., "{made:?}");
     {
-        let asked = &there.lock().unwrap().asked[0];
+        let asked = &there.lock().asked[0];
         assert_eq!((&asked["store"], &asked["stream"]), (&json!(false), &json!(true)));
         assert!(asked.get("max_output_tokens").is_none());
     }
@@ -252,15 +248,15 @@ async fn somebody_signs_in_and_their_plan_pays_only_for_them() {
     assert!(emil.ai().change_own_settings(&stolen).await.is_err());
 
     // A key that was called back is replaced without anybody noticing.
-    there.lock().unwrap().access.clear();
+    there.lock().access.clear();
     assert!(ask(&anna, id).await.by.plan);
-    assert_eq!(there.lock().unwrap().grants, ["authorization_code", "refresh_token"]);
+    assert_eq!(there.lock().grants, ["authorization_code", "refresh_token"]);
 
     // The plan is used up, so the fallback of the home steps in.
     homes.standins = vec!["Fake".into()];
     homes.providers.truncate(1);
     emil.ai().change_settings(&homes).await.unwrap();
-    there.lock().unwrap().is_used_up = true;
+    there.lock().is_used_up = true;
     let made = ask(&anna, id).await;
     assert_eq!((made.by.own, made.instead.unwrap().why), (false, Absence::PlanUsedUp));
     assert_eq!(ai.own_troubles().await.unwrap()[0].why, Absence::PlanUsedUp);
@@ -268,17 +264,17 @@ async fn somebody_signs_in_and_their_plan_pays_only_for_them() {
 
     // She has thrown the hub out there. Signing in again is enough, and changes nothing else.
     {
-        let mut there = there.lock().unwrap();
+        let mut there = there.lock();
         (there.is_used_up, there.has_ended) = (false, true);
         there.access.clear();
     }
     assert_eq!(ask(&anna, id).await.instead.unwrap().why, Absence::SignedOut);
-    there.lock().unwrap().has_ended = false;
+    there.lock().has_ended = false;
     assert!(matches!(goes(&anna, account.id).await, PartState::SignIn { .. }));
     sign_in(&anna, Some(&signed_in)).await.unwrap();
     assert!(matches!(goes(&anna, account.id).await, PartState::Current { .. }));
     {
-        let page = there.lock().unwrap().pages[1].clone();
+        let page = there.lock().pages[1].clone();
         assert_eq!((&*page["client_id"], &*page["login_hint"]), ("app-of-anna", EMAIL));
         assert!(page.contains_key("id_token_hint"));
     }
@@ -286,8 +282,8 @@ async fn somebody_signs_in_and_their_plan_pays_only_for_them() {
     assert_eq!(ai.own_settings().await.unwrap(), mine);
 
     // Without the provider, there is no reason to keep the key.
-    assert!(there.lock().unwrap().given_back.is_empty());
+    assert!(there.lock().given_back.is_empty());
     ai.change_own_settings(&AiSettings::default()).await.unwrap();
-    assert_eq!(there.lock().unwrap().given_back.len(), 1);
+    assert_eq!(there.lock().given_back.len(), 1);
     assert!(!ask(&anna, id).await.by.own);
 }

@@ -599,7 +599,10 @@ impl Letter {
         for (name, photo) in photos::of(self.album, samples).into_iter().take(3) {
             mail = mail.attachment("image/jpeg", name, fs::read(photo)?);
         }
-        Ok(mail.write_to_string()?)
+        let (_, site) = self.from.1.split_once('@').context("no address")?;
+        // The service of the mailbox says so for all of them. Even one that pretends to be somebody has a name of its own.
+        let proof = format!("Authentication-Results: mx.bergs.example; dmarc=pass header.from={site}\r\n");
+        Ok(proof + &mail.write_to_string()?)
     }
 }
 

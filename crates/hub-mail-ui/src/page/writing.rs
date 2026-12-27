@@ -3,7 +3,7 @@
 
 use super::{list::nothing, *};
 use crate::leaving;
-use hub_app::moments;
+use hub_app::{AskHub, moments};
 use hub_views::{mail, moments::to_send};
 
 /// What a menu offers for one of them.
@@ -300,20 +300,16 @@ impl MailPage {
     /// Nothing goes out while somebody still changes it.
     pub(super) fn stop_and_open(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.stop_mail(id).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| match answer {
-                Ok(draft) => {
-                    this.here = Here::Drafts;
-                    this.write(draft, false, window, cx);
-                    this.begin_typing(window, cx);
-                }
-                Err(error) => {
-                    this.trouble = Some(failure(&error, cx));
-                    cx.notify();
-                }
-            })
+        cx.ask_in(window, async move { session.stop_mail(id).await }, |this, answer, window, cx| match answer {
+            Ok(draft) => {
+                this.here = Here::Drafts;
+                this.write(draft, false, window, cx);
+                this.begin_typing(window, cx);
+            }
+            Err(error) => {
+                this.trouble = Some(failure(&error, cx));
+                cx.notify();
+            }
         })
         .detach();
     }

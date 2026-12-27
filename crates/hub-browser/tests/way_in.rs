@@ -4,7 +4,7 @@
 use std::{
     io,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -18,10 +18,13 @@ use axum::{
     routing::get,
 };
 use futures::future::BoxFuture;
-use hub_browser::{Browsers, Does, Held, Internet, Keep, Press, Profile, Progress, Reach, View, WayIn};
+use hub_browser::{
+    Browsers, Does, Held, Helps, Internet, Keep, Press, Profile, Progress, Reach, ThisComputer, View, WayIn,
+};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
-const HERE: Reach = Reach { this_computer: true, internet: Internet::Only(Vec::new()) };
+const HERE: Reach = Reach { this_computer: ThisComputer::Everything, internet: Internet::Only(Vec::new()) };
 
 /// Everything stands where a test can press it.
 const STYLE: &str = "<!doctype html><style>* { margin: 0 } .a, .b, .c { position: absolute; left: 20px; width: 200px; \
@@ -114,12 +117,12 @@ struct Shelf(Mutex<Option<Vec<u8>>>);
 
 impl Keep for Shelf {
     fn read(&self) -> BoxFuture<'_, io::Result<Option<Vec<u8>>>> {
-        Box::pin(async { Ok(self.0.lock().unwrap().clone()) })
+        Box::pin(async { Ok(self.0.lock().clone()) })
     }
 
     fn write(&self, encrypted: Vec<u8>) -> BoxFuture<'_, io::Result<()>> {
         Box::pin(async {
-            *self.0.lock().unwrap() = Some(encrypted);
+            *self.0.lock() = Some(encrypted);
             Ok(())
         })
     }
@@ -200,7 +203,7 @@ async fn the_hub_does_the_steps_of_a_sign_in_the_next_time() {
         let tab = browsers.kept(me, &profile).await.unwrap();
         tab.lock().await.go_to(&address).await.unwrap();
         tab.lock().await.set_private(true);
-        browsers.lead_in(me, known, true).await.unwrap();
+        browsers.lead_in(me, known, Helps::Along).await.unwrap();
         tokio::time::sleep(Duration::from_millis(900)).await;
         let person = Person(tab.lock().await.view());
         (me, tab, person)

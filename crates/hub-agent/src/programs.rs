@@ -5,7 +5,7 @@
 
 use std::{
     collections::{BTreeMap, VecDeque},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
@@ -15,6 +15,7 @@ use hub_libraries::Libraries;
 use hub_protocol::screens::{Look, OnDevice, ShowProgram};
 use hub_sealed::{Begin, FILES, LETTERS, LIBRARIES, Said, Tell, Theme};
 use hub_snapshot::{Shot, Shots, Side, is_empty};
+use parking_lot::Mutex;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -221,13 +222,13 @@ impl Programs {
     }
 
     fn is_fine(&self, program: &OnDevice) -> bool {
-        let fine = self.fine.lock().unwrap_or_else(PoisonError::into_inner);
+        let fine = self.fine.lock();
         fine.contains(&blake3::hash(program.page.as_bytes()))
     }
 
     fn note_fine(&self, program: &OnDevice) {
         const MOST: usize = 200;
-        let mut fine = self.fine.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut fine = self.fine.lock();
         fine.push_front(blake3::hash(program.page.as_bytes()));
         fine.truncate(MOST);
     }

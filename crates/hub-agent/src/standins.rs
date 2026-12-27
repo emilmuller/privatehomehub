@@ -4,19 +4,16 @@
 //! order. The first one that answers does it. What was meant for a model at home is only ever done at home, see
 //! [`crate::settings::Settings::line`].
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use hub_ai::{Error, Model};
 use hub_protocol::ai::{Absence, AiChoice, AiTrouble, Instead};
 use jiff::{SignedDuration, Timestamp};
+use parking_lot::Mutex;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::{account::lock, own::Own};
+use crate::own::Own;
 
 /// Somebody has to put money into the account or a new key into the settings, so asking all the time is no use.
 const UNTIL_SOMEBODY_HELPS: Duration = Duration::from_secs(30 * 60);
@@ -111,7 +108,7 @@ impl Standins {
     }
 
     fn absence_at(&self, who: &Candidate, now: Timestamp) -> Option<Absence> {
-        let troubles = lock(&self.troubles);
+        let troubles = self.troubles.lock();
         let both = [who.by_provider(), who.by_model()];
         both.iter().filter_map(|who| troubles.get(who)).find(|trouble| trouble.until > now).map(|trouble| trouble.why)
     }
@@ -142,7 +139,7 @@ impl Standins {
         };
         // Whoever brought a model sees it in their settings, and the owner has nothing to do with it.
         let is_for_the_owner = who.person.is_none() && matches!(why, Absence::NoCredit | Absence::KeyRefused);
-        let mut troubles = lock(&self.troubles);
+        let mut troubles = self.troubles.lock();
         let known = troubles.get(&who).filter(|known| now.duration_since(known.last).unsigned_abs() < FORGOTTEN_AFTER);
         let times = known.map_or(1, |known| known.times + 1);
         let wait = match wait {
@@ -170,7 +167,7 @@ impl Standins {
 
     /// It answered, so whatever was wrong is over.
     pub fn answered(&self, who: &Candidate) {
-        let mut troubles = lock(&self.troubles);
+        let mut troubles = self.troubles.lock();
         if !troubles.is_empty() {
             troubles.remove(&who.by_model());
             troubles.remove(&who.by_provider());
@@ -179,13 +176,13 @@ impl Standins {
 
     /// The models of the home, or those of this person, get a new chance, because somebody has changed something.
     pub fn forget(&self, person: Option<Uuid>) {
-        lock(&self.troubles).retain(|who, _| who.person != person);
+        self.troubles.lock().retain(|who, _| who.person != person);
     }
 
     /// What is wrong with the models of the home, or with those that this person brought.
     pub fn troubles(&self, person: Option<Uuid>) -> Vec<AiTrouble> {
         let now = Timestamp::now();
-        let troubles = lock(&self.troubles);
+        let troubles = self.troubles.lock();
         let mut all: Vec<_> = troubles
             .iter()
             .filter(|(who, trouble)| who.person == person && trouble.until > now)

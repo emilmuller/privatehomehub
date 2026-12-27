@@ -5,12 +5,14 @@ use axum::{
     routing::{get, post},
 };
 use hub_connectors::Who;
-use hub_protocol::skills::{FoundSkills, LookForSkills, Package};
+use hub_home::Home;
+use hub_protocol::skills::{AddSkills, AddedSkill, FoundSkills, LookForSkills, Package};
 use hub_web::{ApiError, Body, Gate, SignedIn};
+use hub_wiki::{WikiError, Wikis};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{Error, Skills};
+use crate::{Error, Skills, picked::add as add_page};
 
 /// The largest file that somebody can choose.
 const LARGEST: usize = 64 * 1024 * 1024;
@@ -20,15 +22,18 @@ const LARGEST: usize = 64 * 1024 * 1024;
 struct RouterState {
     gate: Gate,
     skills: Skills,
+    wikis: Wikis,
+    home: Home,
 }
 
-pub fn router(gate: Gate, skills: Skills) -> Router {
+pub fn router(gate: Gate, skills: Skills, wikis: Wikis, home: Home) -> Router {
     Router::new()
         .route("/packages/look", post(look))
         .route("/packages/open", post(open).layer(DefaultBodyLimit::max(LARGEST)))
         .route("/packages/{id}", get(package))
         .route("/packages/{id}/file", get(file))
-        .with_state(RouterState { gate, skills })
+        .route("/packages/{id}/add", post(add))
+        .with_state(RouterState { gate, skills, wikis, home })
 }
 
 impl From<Error> for ApiError {
@@ -81,4 +86,27 @@ async fn file(
     Query(at): Query<At>,
 ) -> Reply<Option<String>> {
     Ok(Json(skills.file(who(&me), id, &at.path)?))
+}
+
+/// If one of them fails, those before it are there. Whoever tries again doesn't get them twice.
+async fn add(
+    State(skills): State<Skills>,
+    State(wikis): State<Wikis>,
+    State(home): State<Home>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(AddSkills { paths, audience }): Body<AddSkills>,
+) -> Reply<Vec<AddedSkill>> {
+    let picked = skills.picked(person(&me)?, id, &paths)?;
+    let wiki = wikis.of(audience, me.user_id, me.person_id).await?;
+    let who = hub_wiki::person(&home, &me).await?;
+    let mut added = Vec::new();
+    for one in picked {
+        let name = one.name.clone();
+        added.push(add_page(&wiki, &who, one).await.map_err(|error| match error {
+            WikiError::Refused(why) => WikiError::Refused(format!("Couldn't add “{name}”. {why}")),
+            other => other,
+        })?);
+    }
+    Ok(Json(added))
 }

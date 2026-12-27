@@ -76,7 +76,8 @@ const PAGES: &[Page] = &[
         name: "Boiler",
         about: ("The heating boiler: pressure, error codes and service", BOILER_MANUAL, "Varmebo VK 24 heating boiler"),
         lines: &[
-            ("Varmebo VK 24, serial number VK24-118-60233.", BOILER_MANUAL, "Serial number: VK24-118-60233"),
+            ("- **Model:** Varmebo VK 24", BOILER_MANUAL, "Varmebo VK 24 heating boiler"),
+            ("- **Serial number:** VK24-118-60233", BOILER_MANUAL, "Serial number: VK24-118-60233"),
             ("## Pressure", "", ""),
             (
                 "- Between 1.2 and 1.8 bar when the heating is cold.",
@@ -118,7 +119,7 @@ const PAGES: &[Page] = &[
             ("- The excess is NOK 6 000 for each claim.", INSURANCE, "NOK 6 000 for each claim"),
             ("- Bicycles are covered up to NOK 15 000 each if they were locked.", INSURANCE, "if they were locked"),
             ("- Report damage within 14 days.", INSURANCE, "Report damage within 14 days"),
-            ("- Burst pipes, day and night: 800 00 417.", INSURANCE, "800 00 417"),
+            ("- **Burst pipes, day and night:** 800 00 417", INSURANCE, "800 00 417"),
         ],
         question: None,
     },
@@ -260,6 +261,7 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     for (applies_to, text) in [
         (AppliesTo::Everything, "Keep answers short, and use bullet points for lists."),
         (AppliesTo::Everything, "I'm vegetarian. Suggest recipes without meat."),
+        (AppliesTo::Everything, "Every Sunday at six, help me plan the week's dinners."),
         (Topic::mail().into(), "Put bills into the calendar on the day they are due."),
         (Topic::mail().into(), "Don't notify me about parcels, the app of the carrier does that."),
     ] {

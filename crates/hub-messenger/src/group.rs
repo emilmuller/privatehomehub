@@ -10,10 +10,11 @@
 //!   epochs can be deleted at once.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hub_crypto::account::AccountKey;
 use hub_protocol::chats::{Change, PublicIdentity};
+use hub_tasks::Instant;
 use openmls::prelude::{
     BasicCredential, Capabilities, Ciphersuite, CredentialType, CredentialWithKey, Extension, ExtensionType,
     Extensions, GroupContext, GroupId, LeafNodeIndex, LeafNodeLifetimePolicy, LeafNodeParameters, MlsGroup,
@@ -124,7 +125,7 @@ impl Device {
     ) -> Result<Self, Error> {
         let provider = Provider::new().map_err(|_| Error::Keys)?;
         let identity = Identity::new(provider.crypto(), address, account_key)?;
-        let certificate = identity.certify(device, &public_key)?;
+        let certificate = identity.certify(device, &public_key);
         Ok(Self {
             provider,
             identity,

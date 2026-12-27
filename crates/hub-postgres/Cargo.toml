@@ -13,6 +13,7 @@ data-encoding.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true
 liblzma.workspace = true
+parking_lot.workspace = true
 reqwest = { workspace = true, features = ["rustls", "system-proxy"] }
 serde_json.workspace = true
 sqlx.workspace = true

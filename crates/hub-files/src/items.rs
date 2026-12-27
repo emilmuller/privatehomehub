@@ -2,12 +2,15 @@ use std::ops::Range;
 
 use futures::StreamExt;
 use hub_blobs::{BlobId, ByteStream};
+use hub_changes::who_deletes;
 use hub_index::Touch;
+use hub_postgres::trash::{self, Unwanted};
 use hub_protocol::{
     Audience, ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen, free_name,
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
+use serde_json::Value;
 use sqlx::{PgConnection, types::Json};
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
@@ -16,10 +19,13 @@ use crate::{
     Files, FilesError, Result, Viewer,
     enclosed::{Place, name_outside},
     previews::TRIES,
+    unsorted,
 };
 
 /// How many files one reply holds at most.
 pub(crate) const PAGE: i64 = 500;
+/// Characters that say what a file is.
+const LONGEST_ABOUT: usize = 300;
 
 pub(crate) struct Motion {
     pub item: Uuid,
@@ -61,6 +67,8 @@ pub(crate) struct Item {
     pub stack: Option<Uuid>,
     /// Which document it is in, and where.
     pub within: Option<Json<Place>>,
+    pub about: String,
+    pub unsorted: bool,
     pub uploaded_by: Uuid,
     pub added_at: SqlTimestamp,
     pub trashed_at: Option<SqlTimestamp>,
@@ -74,7 +82,7 @@ macro_rules! items {
                     coalesce(i.height, p.height) as height, i.seconds,
                     i.taken_at, i.edited_at, i.latitude, i.longitude, i.location, i.uploaded_by, i.added_at, i.trashed_at,
                     i.out_of_photos, i.motion_at, i.motion_len, i.motion, i.stack,
-                    i.edit is not null as edited,
+                    i.edit is not null as edited, i.about, i.unsorted_at is not null as unsorted,
                     p.source is not null as has_preview, p.glimpse,
                     case when i.kind = 'folder' then
                         (select count(*) from items c where c.parent = i.id and c.trashed_at is not distinct from i.trashed_at)
@@ -150,6 +158,8 @@ impl Item {
             moves: !self.edited && (self.motion.is_some() || self.motion_at.is_some()),
             motion: self.motion,
             within: self.within.map(|Json(place)| place.into()),
+            about: self.about,
+            unsorted: self.unsorted,
             uploaded_by: self.uploaded_by,
             added_at: self.added_at.to_jiff(),
             trashed_at: self.trashed_at.map(SqlTimestamp::to_jiff),
@@ -181,6 +191,17 @@ impl Files {
             Err(FilesError::NotFound) => self.file_elsewhere(id).await,
             item => Ok(item?.show(viewer)),
         }
+    }
+
+    /// The same for several of them at once, also of those in the trash. Those that nobody may see or that are gone are
+    /// missing.
+    pub async fn some(&self, viewer: &Viewer, ids: &[Uuid]) -> Result<Vec<File>> {
+        let items: Vec<Item> = sqlx::query_as(items!("where i.id = any($1) and i.audience = any($2)"))
+            .bind(ids)
+            .bind(viewer.audiences())
+            .fetch_all(&self.0.pool)
+            .await?;
+        Ok(items.into_iter().map(|item| item.show(viewer)).collect())
     }
 
     /// What is in a folder, folders first. Photos and videos that are in no folder are left out at the top: there can be
@@ -256,6 +277,20 @@ impl Files {
              order by i.added_at desc, i.id desc limit $2"
         ))
         .bind(viewer.audiences())
+        .bind(PAGE)
+        .fetch_all(&self.0.pool)
+        .await?;
+        Ok(items.into_iter().map(|item| item.show(viewer)).collect())
+    }
+
+    /// The files and folders with exactly this name, the newest first.
+    pub async fn called(&self, viewer: &Viewer, name: &str) -> Result<Vec<File>> {
+        let items: Vec<Item> = sqlx::query_as(items!(
+            "where i.audience = any($1) and i.name = $2 and i.trashed_at is null and i.kind not in ('part', 'enclosed')
+             order by i.added_at desc, i.id desc limit $3"
+        ))
+        .bind(viewer.audiences())
+        .bind(name)
         .bind(PAGE)
         .fetch_all(&self.0.pool)
         .await?;
@@ -351,6 +386,22 @@ impl Files {
                 .bind(clean_file_name(&name)?)
                 .execute(&self.0.pool)
                 .await?;
+        }
+        if let Some(about) = change.about {
+            sqlx::query("update items set about = $2 where id = $1")
+                .bind(id)
+                .bind(hub_words::shortened(&about.replace('\0', ""), LONGEST_ABOUT))
+                .execute(&self.0.pool)
+                .await?;
+        }
+        match change.unsorted {
+            Some(true) => {
+                unsorted::mark(&mut *self.0.pool.acquire().await?, id, viewer.user).await?;
+                self.0.new_unsorted.notify_one();
+            }
+            Some(false) => self.are_sorted(&[id]).await?,
+            None if change.move_to.is_some() => self.are_sorted(&[id]).await?,
+            None => {}
         }
         if let Some(keep_out) = change.keep_out_of_photos {
             if item.kind != "folder" {
@@ -552,13 +603,13 @@ impl Files {
             "with copies as (select * from unnest($1::uuid[], $2::uuid[]) as c (old, new))
              insert into items (id, audience, parent, kind, name, mime, blob, width, height, seconds, taken_at,
                                 latitude, longitude, uploaded_by, out_of_photos, live_name, motion_at, motion_len,
-                                edit, edited_from)
+                                edit, edited_from, about)
              select c.new, $3, case when i.id = $4 then $5 else p.new end, case when i.id = $4 then $8 else i.kind end,
                     case when i.id = $4 then $6 else i.name end, i.mime,
                     (select there.id from blobs here join blobs there on there.content = here.content
                      where here.id = i.blob and there.audience = $3),
                     i.width, i.height, i.seconds, i.taken_at, i.latitude, i.longitude, $7, i.out_of_photos,
-                    i.live_name, i.motion_at, i.motion_len, i.edit, i.edited_from
+                    i.live_name, i.motion_at, i.motion_len, i.edit, i.edited_from, i.about
              from copies c join items i on i.id = c.old left join copies p on p.old = i.parent",
         )
         .bind(&old)
@@ -680,8 +731,24 @@ impl Files {
 
     /// `seen` is what the person thinks they delete. If there is anything else, nothing happens.
     ///
-    /// With `whole`, a photo that moves takes its video along.
+    /// With `whole`, a photo that moves takes its video along. Whoever deletes it sees that in Activity.
     pub async fn move_to_trash(&self, viewer: &Viewer, id: Uuid, seen: Option<Seen>, whole: bool) -> Result<()> {
+        self.put_in_trash(viewer, id, seen, whole, true).await
+    }
+
+    /// The same, with its video, for what is a part of something that Activity shows already.
+    pub async fn move_to_trash_as_part(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
+        self.put_in_trash(viewer, id, None, true, false).await
+    }
+
+    async fn put_in_trash(
+        &self,
+        viewer: &Viewer,
+        id: Uuid,
+        seen: Option<Seen>,
+        whole: bool,
+        tells: bool,
+    ) -> Result<()> {
         let item = match self.own_item(viewer, id).await {
             Err(FilesError::NotFound) => return self.remove_elsewhere(id).await,
             item => item?,
@@ -705,8 +772,15 @@ impl Files {
         if seen.is_some_and(|seen| (seen.things, seen.latest) != (revisions.len() as u64, latest as u64)) {
             return Err(FilesError::Conflict);
         }
+        // Nobody here did what somebody in another home does.
+        if tells && !viewer.person.is_nil() && !revisions.is_empty() {
+            let by = who_deletes(viewer.person).at_once(&mut tx).await?;
+            let line = Unwanted { table: None, id, kind: &item.kind, name: &item.name, about: &Value::Null };
+            trash::throw_away(&mut tx, by, line).await?;
+        }
         tx.commit().await?;
         viewer.deleted(id, item.audience, (&item.kind, &item.name));
+        self.show_deleted(viewer);
         Ok(())
     }
 
@@ -728,18 +802,25 @@ impl Files {
             Err(error) => return Err(error),
         };
         let all: Vec<Uuid> = [id].into_iter().chain(self.video_in_trash(viewer, &item).await?).collect();
-        sqlx::query(
+        let mut tx = self.0.pool.begin().await?;
+        let restored: Vec<Uuid> = sqlx::query_scalar(
             "with recursive tree as (
                  select unnest($1::uuid[]) as id union select c.id from items c join tree on c.parent = tree.id
              ) update items set trashed_at = null, parent = case when id = any($1) then $3 else parent end
-               where id in (select id from tree) and trashed_at = $2",
+               where id in (select id from tree) and trashed_at = $2 returning id",
         )
         .bind(all)
         .bind(trashed_at)
         .bind(parent)
-        .execute(&self.0.pool)
+        .fetch_all(&mut *tx)
         .await?;
+        // Whoever deleted it sees in Activity that it was restored.
+        trash::restore(&mut tx, id, viewer.person).await?;
+        tx.commit().await?;
+        // Folders in it can be shared too.
+        self.0.homes.share_again(&restored, trashed_at.to_jiff()).await?;
         viewer.touched(id, item.audience, Touch::Added);
+        self.show_deleted(viewer);
         self.file(viewer, id).await
     }
 
@@ -755,7 +836,9 @@ impl Files {
         }
         let all: Vec<Uuid> = [id].into_iter().chain(self.video_in_trash(viewer, &item).await?).collect();
         sqlx::query("delete from items where id = any($1)").bind(all).execute(&self.0.pool).await?;
+        trash::lose(&self.0.pool, &inside.iter().map(|item| item.id).collect::<Vec<_>>()).await?;
         viewer.deleted(id, item.audience, (&item.kind, &item.name));
+        self.show_deleted(viewer);
         self.home_changed();
         self.remove_unused_blobs().await
     }

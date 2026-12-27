@@ -12,7 +12,7 @@ use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::prelude::*;
@@ -20,6 +20,7 @@ use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Point,
     Style, Window, div, point, px, relative, size,
 };
+use web_time::Instant;
 
 use crate::motion::{MOVES, Moves as _, ROOM};
 

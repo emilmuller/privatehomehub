@@ -98,6 +98,54 @@ async fn an_update_keeps_what_was_changed_here() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_others_wrote_asks_nothing_here() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    // The number would be a source of the page, and the wiki takes it out of the text.
+    let theirs = "Sum with `=SUM(A1:A3)`.\n\n```live\nselect name from people\n```\n\nAlso `[^1]= name from people`.";
+    let id = wiki.bring(&anna(), menu(None, "1", theirs, vec![])).await.unwrap();
+    let page = wiki.page(id, None, Sight::Open).await.unwrap();
+    let inert = ["Sum with ``=SUM(A1:A3)``.", "```text\nselect name from people\n```", "Also ``= name from people``."];
+    assert_eq!((texts(&page), page.values.len()), (inert.to_vec(), 0));
+
+    // It is the same text when it comes again, so there is nothing to work in.
+    let more = format!("{theirs}\nThat is all.");
+    wiki.bring(&anna(), menu(Some(id), "2", &more, vec![])).await.unwrap();
+    let page = wiki.page(id, None, Sight::Open).await.unwrap();
+    assert_eq!(texts(&page), [&inert[..], &["That is all."]].concat());
+    kit.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_is_found_by_where_it_is_from() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    let id = wiki.bring(&anna(), menu(None, "1", MENU, vec![])).await.unwrap();
+    let from = origin("1").unwrap().from;
+    let known = wiki.brought().await.unwrap();
+    assert_eq!((known.len(), known[0].page, known[0].origin.clone()), (1, id, origin("1").unwrap()));
+    assert_eq!(wiki.free_name("weekly  Menu").await.unwrap(), "weekly  Menu 2");
+    assert_eq!(wiki.free_name("Menu").await.unwrap(), "Menu");
+
+    // What it is called here stays, also if the newer one has another name.
+    let renamed = Brought { name: "Meals".into(), ..menu(Some(id), "2", MENU, vec![]) };
+    wiki.bring(&anna(), renamed).await.unwrap();
+    let known = wiki.brought().await.unwrap();
+    assert_eq!((known[0].name.as_str(), known[0].origin.version.as_str()), ("Weekly menu", "2"));
+
+    // New instructions get a page of their own and not this one.
+    let always = Brought { name: "Rules".into(), applies_to: AppliesTo::Everything, ..menu(None, "1", MENU, vec![]) };
+    let rules = wiki.bring(&anna(), always).await.unwrap();
+    let new = wiki.instruct(&anna(), &AppliesTo::Everything, "Answer in Norwegian.").await.unwrap();
+    assert_ne!(new.page, rules);
+    let told = wiki.instructions(&[AppliesTo::Everything], Sight::Open).await.unwrap();
+    assert_eq!(told.len(), 2, "the AI follows both");
+    wiki.remove_page(&anna(), id).await.unwrap();
+    assert_eq!(wiki.brought().await.unwrap().len(), 1);
+    kit.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn files_go_with_their_page() {
     let kit = Kit::new().await;
     let mine = kit.wikis.of(Private, EMIL, EMIL).await.unwrap();

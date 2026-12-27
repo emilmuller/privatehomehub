@@ -3,19 +3,17 @@
 //! It opens the page of the service at once, waits until somebody has signed in there, and goes on by itself. Some services
 //! only let in programs that they know. Then somebody registers the hub there first.
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Task, Window, div, px,
-};
-use hub_app::{Account, failure, online};
+use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Window, div, px};
+use hub_app::{Account, Errand, HubForm};
 use hub_client::{
-    ConnectorPage, Error, PageSignIn,
+    ConnectorPage, PageSignIn,
     protocol::connectors::{Connector, HubThere},
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Copyable, Field, FormGroup, Icon, Notice, StyledText, Tone, close_dialog,
-    come_back_to_front, dialog_buttons, dialog_content, letter_tile, motion::Appears, open_dialog, progress_ring, pt,
+    ActiveStyle, Button, CARD_EDGE, Copyable, Field, FormGroup, Icon, StyledText, close_dialog, come_back_to_front,
+    dialog_buttons, dialog_content, letter_tile, motion::Appears, open_dialog, progress_ring, pt,
 };
 use uuid::Uuid;
 
@@ -32,10 +30,7 @@ pub struct SignIn {
     step: Step,
     client: Entity<InputState>,
     secret: Entity<InputState>,
-    /// What is going on. Nobody wants the answer any more once this is gone.
-    busy: Option<Task<()>>,
-    trouble: Option<SharedString>,
-    _listens: Vec<Subscription>,
+    errand: Errand,
 }
 
 enum Step {
@@ -71,61 +66,35 @@ pub fn sign_in_again(connector: Uuid, name: impl Into<SharedString>, window: &mu
     open_dialog("Sign in", px(WIDTH), make, window, cx);
 }
 
-impl SignIn {
-    pub fn new(connector: Uuid, name: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = |hidden: bool, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| {
-                let mut field = InputState::new(window, cx);
-                field.set_masked(hidden, window, cx);
-                field
-            })
-        };
-        let (client, secret) = (field(false, window, cx), field(true, window, cx));
-        let listens = [&client, &secret].map(|field| {
-            cx.subscribe_in(field, window, |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { .. } => this.register(window, cx),
-                InputEvent::Change => {
-                    this.trouble = None;
-                    cx.notify();
-                }
-                _ => {}
-            })
-        });
-        let mut this = Self {
-            connector,
-            name,
-            step: Step::Opening,
-            client,
-            secret,
-            busy: None,
-            trouble: None,
-            _listens: listens.into(),
-        };
-        this.begin(None, window, cx);
-        this
+impl HubForm for SignIn {
+    fn errand(&mut self) -> &mut Errand {
+        &mut self.errand
     }
 
-    fn run<T: Send + 'static>(
-        &mut self,
-        call: impl Future<Output = Result<T, Error>> + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.trouble = None;
-        let call = online(cx, call);
-        self.busy = Some(cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.busy = None;
-                match answer {
-                    Ok(value) => done(this, value, window, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
+    /// Goes on with the client ID that somebody got from the service.
+    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let read = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
+        let (id, secret) = (read(&self.client), read(&self.secret));
+        if self.errand.is_busy() {
+            return;
+        }
+        if id.is_empty() {
+            self.errand.trouble = Some("Enter the client ID.".into());
+            cx.notify();
+            return;
+        }
+        let secret = Some(secret).filter(|secret| !secret.is_empty());
+        self.begin(Some(HubThere { id, secret }), window, cx);
+    }
+}
+
+impl SignIn {
+    pub fn new(connector: Uuid, name: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (client, secret) = (Self::field("", window, cx), Self::field("", window, cx));
+        secret.update(cx, |field, cx| field.set_masked(true, window, cx));
+        let mut this = Self { connector, name, step: Step::Opening, client, secret, errand: Errand::default() };
+        this.begin(None, window, cx);
+        this
     }
 
     /// Finds out where to sign in, and goes there.
@@ -161,27 +130,12 @@ impl SignIn {
                     this.secret.update(cx, |field, cx| field.set_value("", window, cx));
                     cx.emit(Signed::In(Box::new(connector)));
                 }
-                None => this.trouble = Some("The sign-in wasn't completed. Try again.".into()),
+                None => this.errand.trouble = Some("The sign-in wasn't completed. Try again.".into()),
             }
             // They are still in the browser.
             come_back_to_front(window);
         };
         self.run(call, done, window, cx);
-    }
-
-    fn register(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let read = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
-        let (id, secret) = (read(&self.client), read(&self.secret));
-        if self.busy.is_some() {
-            return;
-        }
-        if id.is_empty() {
-            self.trouble = Some("Enter the client ID.".into());
-            cx.notify();
-            return;
-        }
-        let secret = Some(secret).filter(|secret| !secret.is_empty());
-        self.begin(Some(HubThere { id, secret }), window, cx);
     }
 
     fn head(&self, words: impl Into<SharedString>, cx: &App) -> AnyElement {
@@ -195,7 +149,7 @@ impl SignIn {
             .flex_col()
             .gap(px(16.))
             .child(self.head(words, cx))
-            .when(self.busy.is_some(), |this| this.child(waits("Opening the sign-in page…", cx)))
+            .when(self.errand.is_busy(), |this| this.child(waits("Opening the sign-in page…", cx)))
             .into_any_element()
     }
 
@@ -206,7 +160,7 @@ impl SignIn {
             .flex_col()
             .gap(px(16.))
             .child(self.head(words, cx))
-            .when(self.busy.is_some(), |this| {
+            .when(self.errand.is_busy(), |this| {
                 this.child(waits("Finish signing in in your browser. The app continues automatically.", cx))
             })
             .into_any_element()
@@ -258,9 +212,9 @@ impl SignIn {
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
-        let is_busy = self.busy.is_some();
+        let is_busy = self.errand.is_busy();
         let leave = Button::cancel("leave").on_click(cx.listener(|this, _, _, cx| {
-            this.busy = None;
+            this.errand.ends();
             cx.emit(Signed::Left);
         }));
         let main = match &self.step {
@@ -270,7 +224,7 @@ impl SignIn {
                     button.on_click(move |_, _, cx| cx.open_url(&page)).into_any_element()
                 });
                 let go_on = Button::new("register", "Continue").busy(is_busy);
-                let go_on = go_on.on_click(cx.listener(|this, _, window, cx| this.register(window, cx)));
+                let go_on = go_on.on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx)));
                 return dialog_buttons(go_on.primary(), leave, there, cx).into_any_element();
             }
             _ if is_busy => {
@@ -333,7 +287,7 @@ impl Render for SignIn {
             .flex_col()
             .gap(px(12.))
             .child(dialog_content(div().child(content).appears(("sign-in", turn)), window, cx))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+            .children(self.errand.notice())
             .child(self.buttons(cx))
     }
 }

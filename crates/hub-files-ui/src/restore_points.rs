@@ -4,7 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Window, div, px};
 use hub_app::{
-    Account, Loaded, failure, online,
+    Account, AskHub, Loaded, failure,
     words::{ago, capital, size},
 };
 use hub_client::{
@@ -88,13 +88,12 @@ impl RestorePoints {
         let session = Account::session(cx);
         let call = call(session.clone());
         // The list changes in the same moment in which the button is ready again.
-        let call = online(cx, async move {
-            call.await?;
-            Ok::<_, Error>(session.restore_points().await.ok())
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                call.await?;
+                Ok::<_, Error>(session.restore_points().await.ok())
+            },
+            move |this, answer, cx| {
                 this.doing = None;
                 this.outcome = match answer {
                     Ok(points) => {
@@ -106,8 +105,8 @@ impl RestorePoints {
                     Err(error) => Some((Tone::Critical, failure(&error, cx))),
                 };
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

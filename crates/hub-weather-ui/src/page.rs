@@ -8,8 +8,8 @@ use gpui_kit::{
     SharedString, Stateful, StyleRefinement, Task, Window, div, px,
 };
 use hub_app::{
-    Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, could_not_load, failure, for_whom,
-    go_to, gone, keep_in, on_change, online,
+    Account, AskHub, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, could_not_load, failure,
+    for_whom, go_to, gone, keep_in, on_change, online, seen_sign,
 };
 use hub_client::{
     Session, WeatherPlace, is_same_place,
@@ -208,21 +208,16 @@ impl WeatherPage {
         }
         self.is_busy = true;
         let (session, spot) = (Account::session(cx), spot.clone());
-        let call = online(cx, async move { session.add_weather_calendar(&spot, audience).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok(made) => {
-                        let back =
-                            move |session: Session| async move { session.delete_calendar(made.id).await.map(drop) };
-                        can_undo(back, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(async move { session.add_weather_calendar(&spot, audience).await }, |this, answer, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok(made) => {
+                    let back = move |session: Session| async move { session.delete_calendar(made.id).await.map(drop) };
+                    can_undo(back, cx);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -234,21 +229,17 @@ impl WeatherPage {
         self.is_busy = true;
         self.trouble = None;
         let session = Account::session(cx);
-        let call = online(cx, async move { session.show_in(place, ShownIn::WEATHER).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok(shown) => {
-                        let back =
-                            move |session: Session| async move { session.undo_show_in(shown, ShownIn::WEATHER).await };
-                        can_undo(back, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(async move { session.show_in(place, ShownIn::WEATHER).await }, |this, answer, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok(shown) => {
+                    let back =
+                        move |session: Session| async move { session.undo_show_in(shown, ShownIn::WEATHER).await };
+                    can_undo(back, cx);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -265,21 +256,17 @@ impl WeatherPage {
             None => "Removed the weather from the calendar".into(),
         };
         let (session, spot) = (Account::session(cx), spot.clone());
-        let call = online(cx, async move { session.remove_weather_place(&spot).await });
         self.trouble = None;
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            let _ = this.update(cx, |this, cx| match answer {
-                Ok(taken) => {
-                    this.forget(place.as_ref(), cx);
-                    let back = move |session: Session| async move { session.bring_back_weather_place(taken).await };
-                    gone(words, back, cx);
-                }
-                Err(error) => {
-                    this.trouble = Some(failure(&error, cx));
-                    cx.notify();
-                }
-            });
+        cx.ask(async move { session.remove_weather_place(&spot).await }, move |this, answer, cx| match answer {
+            Ok(taken) => {
+                this.forget(place.as_ref(), cx);
+                let back = move |session: Session| async move { session.bring_back_weather_place(taken).await };
+                gone(words, back, cx);
+            }
+            Err(error) => {
+                this.trouble = Some(failure(&error, cx));
+                cx.notify();
+            }
         })
         .detach();
     }
@@ -335,7 +322,11 @@ impl WeatherPage {
             .map(|warning| Icon::Warning.size(px(16.)).flex_none().text_color(notes::colour(warning.level, &style)));
         let degrees = weather.map(|hour| region().temperature(hour.temperature));
         let degrees = degrees.map(|degrees| div().flex_none().text_subtitle(&style).child(degrees));
-        let name = div().truncate().text_body(&style).font_weight(FontWeight::MEDIUM).child(spot.name.clone());
+        let name =
+            div().min_w_0().truncate().text_body(&style).font_weight(FontWeight::MEDIUM).child(spot.name.clone());
+        // Somewhere they only have a look at isn't kept for anybody.
+        let sign = spot.seen_by().map(|audience| seen_sign(("spot-seen", at), audience, cx));
+        let name = div().flex().items_center().gap(px(6.)).child(name).children(sign);
         let row = div().id(("spot", at)).role(Role::Tab).aria_label(spot.name.clone()).aria_selected(is_here);
         let row = row.flex().flex_none().items_center().gap(px(12.)).h(high(48.)).px(px(12.));
         let place = spot.place.clone();

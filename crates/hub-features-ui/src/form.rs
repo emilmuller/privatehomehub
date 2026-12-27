@@ -3,12 +3,13 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, can_undo, failure, online, seen_by_means, visible_to};
+use hub_app::{Account, AskHub, can_undo, failure, seen_by_means, visible_to};
 use hub_client::{
     Session,
     protocol::{
         Audience,
         features::{EditFeature, FeatureRequest},
+        homes::Feature,
     },
 };
 use hub_ui::{
@@ -21,8 +22,22 @@ pub fn add(window: &mut Window, cx: &mut App) {
     add_with("new-feature".into(), EditFeature { audience: Audience::OF_NEW, ..EditFeature::default() }, window, cx);
 }
 
+/// For something that the hub of another home can do and this one can't. Whoever wants it here, too, gets a request that
+/// says where it comes from, down to its code.
+pub fn want(feature: &Feature, home: &str, window: &mut Window, cx: &mut App) {
+    let code = feature.source.iter().map(|source| format!("Code: {source}"));
+    let idea = std::iter::once(format!("Available at another home: {home}")).chain(code).collect::<Vec<_>>().join("\n");
+    let text = EditFeature {
+        title: feature.title().to_owned(),
+        missing: feature.about.clone().unwrap_or_default(),
+        idea,
+        audience: Audience::OF_NEW,
+    };
+    add_with(format!("want-feature:{}", feature.name).into(), text, window, cx);
+}
+
 /// The same with a text to begin with.
-pub(crate) fn add_with(key: SharedString, text: EditFeature, window: &mut Window, cx: &mut App) {
+fn add_with(key: SharedString, text: EditFeature, window: &mut Window, cx: &mut App) {
     let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| Form::new(None, text, window, cx));
     open_one_beside(key, "New feature request", px(500.), make, window, cx);
 }
@@ -85,15 +100,15 @@ impl Form {
         (self.busy, self.trouble) = (true, None);
         let (session, before) = (Account::session(cx), self.before.clone());
         let id = before.as_ref().map(|request| request.id);
-        let answer = online(cx, async move {
-            match id {
-                Some(id) => session.change_feature(id, &written).await,
-                None => session.add_feature(&written).await,
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                match id {
+                    Some(id) => session.change_feature(id, &written).await,
+                    None => session.add_feature(&written).await,
+                }
+            },
+            |this, answer, window, cx| {
                 this.busy = false;
                 match answer {
                     Ok(now) => {
@@ -107,8 +122,8 @@ impl Form {
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            });
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

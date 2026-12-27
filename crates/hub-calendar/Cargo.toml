@@ -26,6 +26,7 @@ hub-postgres.workspace = true
 hub-protocol.workspace = true
 hub-web.workspace = true
 jiff.workspace = true
+parking_lot.workspace = true
 regex-lite.workspace = true
 reqwest.workspace = true
 serde.workspace = true

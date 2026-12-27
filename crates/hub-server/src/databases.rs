@@ -7,7 +7,7 @@ use hub_postgres::{AccountDatabases, Database, Engine, Snapshots, close_shared_d
 use hub_protocol::Audience;
 use hub_vault::Vault;
 use sqlx::{
-    PgPool,
+    AssertSqlSafe, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 
@@ -21,25 +21,15 @@ pub struct Databases {
     pub restore_points: RestorePoints,
     pub accounts: AccountDatabases,
     pub private_homes: PrivateHomes,
-    /// For `hub-files`, which prepares it itself.
+    // Each of these is for the crate with this name, which prepares it itself.
     pub files: PgPool,
-    /// For `hub-messages`, the same.
     pub messages: PgPool,
-    /// For `hub-sources`, the same.
     pub sources: PgPool,
-    /// For `hub-homes`, the same.
     pub homes: PgPool,
-    /// For `hub-posts`, the same.
     pub posts: PgPool,
-    /// For `hub-plugins`, the same.
     pub plugins: PgPool,
-    /// For `hub-wiki`, the same.
     pub wiki: PgPool,
-    /// For `hub-contacts`, the same.
     pub contacts: PgPool,
-    /// For `hub-add-ons`, the same.
-    pub add_ons: PgPool,
-    /// For `hub-libraries`, the same.
     pub libraries: PgPool,
 }
 
@@ -68,6 +58,60 @@ fn features(family: &Home) -> Vec<Furnish> {
     ]
 }
 
+/// Opens the databases of the parts, and creates those that are missing.
+struct Opener<'a> {
+    admin: &'a PgConnectOptions,
+    /// Only for creating databases and copying them. The parts connect with other settings.
+    administrator: PgPool,
+    secrets: &'a Secrets,
+}
+
+impl<'a> Opener<'a> {
+    async fn new(admin: &'a PgConnectOptions, secrets: &'a Secrets) -> anyhow::Result<Self> {
+        let administrator = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(admin.clone())
+            .await
+            .context("the database cannot be reached")?;
+        close_shared_databases(&administrator).await?;
+        Ok(Self { admin, administrator, secrets })
+    }
+
+    /// The database of one part, for a role that can do nothing outside of it.
+    async fn open(&self, name: &str, max_connections: u32) -> anyhow::Result<PgPool> {
+        let (role, password) = (format!("hub_{name}"), self.secrets.database_password(name)?);
+        let database = Database { name, role: &role, password: &password, max_connections };
+        database.ensure(&self.administrator).await?;
+        Ok(database.pool(self.admin))
+    }
+
+    /// Removes what is left of the pages that other homes could send as a copy before the first public version: their own
+    /// database, the copies in which people tried them, and the roles that they had. A role that a restore point still
+    /// mentions stays until that is gone, and nobody can sign in with it.
+    async fn forget_add_ons(&self) -> anyhow::Result<()> {
+        let left = "select quote_ident(datname) from pg_database
+            where pg_get_userbyid(datdba) = 'hub_add_ons' or datname ~ '_trying_[0-9a-f]{32}$'";
+        let left: Vec<String> = sqlx::query_scalar(left).fetch_all(&self.administrator).await?;
+        for database in left {
+            let drop = AssertSqlSafe(format!("drop database if exists {database} with (force)"));
+            sqlx::raw_sql(drop).execute(&self.administrator).await?;
+        }
+        let roles = "do $$
+            declare role text;
+            begin
+                for role in select rolname from pg_roles where rolname ~ '^(hub_add_ons|guest_[0-9a-f]{32})$' loop
+                    begin
+                        execute format('drop role %I', role);
+                    exception when dependent_objects_still_exist then
+                        execute format('alter role %I nologin', role);
+                    end;
+                end loop;
+            end $$";
+        sqlx::raw_sql(roles).execute(&self.administrator).await?;
+        Ok(())
+    }
+}
+
 impl Databases {
     pub async fn open(config: &Config, data: &Path, secrets: &Secrets, live: &Live) -> anyhow::Result<Self> {
         let (engine, admin) = match &config.database_url {
@@ -81,38 +125,7 @@ impl Databases {
             }
         };
         match Self::prepare(&admin, secrets, live).await {
-            Ok((
-                vault,
-                home,
-                restore_points,
-                circles,
-                [files, messages, sources, homes, posts, plugins, wiki, contacts, add_ons, libraries],
-            )) => {
-                let secrets = secrets.clone();
-                let accounts = AccountDatabases::new(admin, move |role| {
-                    secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
-                });
-                home.open_door(&accounts);
-                let private_homes = PrivateHomes::new(&accounts, features(&home), live.clone(), circles);
-                Ok(Self {
-                    engine,
-                    vault,
-                    home,
-                    restore_points,
-                    accounts,
-                    private_homes,
-                    files,
-                    messages,
-                    sources,
-                    homes,
-                    posts,
-                    plugins,
-                    wiki,
-                    contacts,
-                    add_ons,
-                    libraries,
-                })
-            }
+            Ok(this) => Ok(Self { engine, ..this }),
             Err(error) => {
                 if let Some(engine) = engine {
                     engine.stop().await?;
@@ -122,63 +135,13 @@ impl Databases {
         }
     }
 
-    async fn prepare(
-        admin: &PgConnectOptions,
-        secrets: &Secrets,
-        live: &Live,
-    ) -> anyhow::Result<(Vault, Home, RestorePoints, Circles, [PgPool; 10])> {
-        let password = secrets.database_password("vault")?;
-        let vault = Database { name: "vault", role: "hub_vault", password: &password, max_connections: 20 };
+    async fn prepare(admin: &PgConnectOptions, secrets: &Secrets, live: &Live) -> anyhow::Result<Self> {
+        let opener = Opener::new(admin, secrets).await?;
         let password = secrets.database_password("home")?;
         let home = Database { name: "home", role: "hub_ai", password: &password, max_connections: 20 };
-        let password = secrets.database_password("files")?;
-        let files = Database { name: "files", role: "hub_files", password: &password, max_connections: 20 };
-        let password = secrets.database_password("messages")?;
-        let messages = Database { name: "messages", role: "hub_messages", password: &password, max_connections: 20 };
-        let password = secrets.database_password("sources")?;
-        let sources = Database { name: "sources", role: "hub_sources", password: &password, max_connections: 5 };
-        let password = secrets.database_password("homes")?;
-        let homes = Database { name: "homes", role: "hub_homes", password: &password, max_connections: 5 };
-        let password = secrets.database_password("posts")?;
-        let posts = Database { name: "posts", role: "hub_posts", password: &password, max_connections: 10 };
-        let password = secrets.database_password("plugins")?;
-        let plugins = Database { name: "plugins", role: "hub_plugins", password: &password, max_connections: 5 };
-        let password = secrets.database_password("wiki")?;
-        let wiki = Database { name: "wiki", role: "hub_wiki", password: &password, max_connections: 20 };
-        let password = secrets.database_password("contacts")?;
-        let contacts = Database { name: "contacts", role: "hub_contacts", password: &password, max_connections: 10 };
-        let password = secrets.database_password("add_ons")?;
-        let add_ons = Database { name: "add_ons", role: "hub_add_ons", password: &password, max_connections: 8 };
-        let password = secrets.database_password("libraries")?;
-        let libraries = Database { name: "libraries", role: "hub_libraries", password: &password, max_connections: 5 };
-        let password = secrets.database_password("circles")?;
-        let circles = Database { name: "circles", role: "hub_circles", password: &password, max_connections: 5 };
-
-        // Not the settings for the pools below: this role is only for creating databases and copying them.
-        let administrator = PgPoolOptions::new()
-            .max_connections(1)
-            .connect_with(admin.clone())
-            .await
-            .context("the database cannot be reached")?;
-        close_shared_databases(&administrator).await?;
-        vault.ensure(&administrator).await?;
-        home.ensure(&administrator).await?;
-        files.ensure(&administrator).await?;
-        messages.ensure(&administrator).await?;
-        sources.ensure(&administrator).await?;
-        homes.ensure(&administrator).await?;
-        posts.ensure(&administrator).await?;
-        plugins.ensure(&administrator).await?;
-        wiki.ensure(&administrator).await?;
-        contacts.ensure(&administrator).await?;
-        add_ons.ensure(&administrator).await?;
-        libraries.ensure(&administrator).await?;
-        circles.ensure(&administrator).await?;
-        administrator.close().await;
-
+        home.ensure(&opener.administrator).await?;
         let restore_points = RestorePoints::new(admin.clone(), &home, live, To::Everyone);
         restore_points.clean_up().await?;
-        let vault = Vault::open(vault.pool(admin), &default_hub_name(), live.clone()).await?;
         let home = Home::open(home.pool(admin), &restore_points, live, To::Everyone).await?;
         home.ensure_assistant().await?;
         hub_calendar::furnish(home.clone(), Audience::Home).await?;
@@ -189,10 +152,32 @@ impl Databases {
         hub_screens::furnish(&home).await?;
         hub_day::furnish(home.clone(), Audience::Home).await?;
         hub_projects::furnish(home.clone()).await?;
-        let circles = Circles::open(circles.pool(admin), live.clone()).await?;
-        let pools = [files, messages, sources, homes, posts, plugins, wiki, contacts, add_ons, libraries]
-            .map(|database| database.pool(admin));
-        Ok((vault, home, restore_points, circles, pools))
+
+        let passwords = secrets.clone();
+        let accounts = AccountDatabases::new(admin.clone(), move |role| {
+            passwords.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
+        });
+        let circles = Circles::open(opener.open("circles", 5).await?, live.clone()).await?;
+        let this = Self {
+            engine: None,
+            vault: Vault::open(opener.open("vault", 20).await?, &default_hub_name(), live.clone()).await?,
+            private_homes: PrivateHomes::new(&accounts, features(&home), live.clone(), circles),
+            home,
+            restore_points,
+            accounts,
+            files: opener.open("files", 20).await?,
+            messages: opener.open("messages", 20).await?,
+            sources: opener.open("sources", 5).await?,
+            homes: opener.open("homes", 5).await?,
+            posts: opener.open("posts", 10).await?,
+            plugins: opener.open("plugins", 5).await?,
+            wiki: opener.open("wiki", 20).await?,
+            contacts: opener.open("contacts", 10).await?,
+            libraries: opener.open("libraries", 5).await?,
+        };
+        opener.forget_add_ons().await?;
+        opener.administrator.close().await;
+        Ok(this)
     }
 
     /// `None` if they are in a PostgreSQL that is not the hub's own.

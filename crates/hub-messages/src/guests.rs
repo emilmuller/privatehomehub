@@ -3,10 +3,7 @@
 //!
 //! Like the calls, links are on the hub that keeps the chat. Other homes ask it.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::PoisonError,
-};
+use std::collections::{HashMap, HashSet};
 
 use hub_guests::{Link, Works};
 use hub_homes::FromHome;
@@ -75,7 +72,7 @@ impl Messages {
         let here = self.guests_here().into_iter().map(|guest| (self.0.key, guest));
         let mut guests: Vec<(HubKey, Guest)> = here.collect();
         {
-            let far = self.0.far_guests.lock().unwrap_or_else(PoisonError::into_inner);
+            let far = self.0.far_guests.lock();
             for home in self.0.homes.connected() {
                 guests.extend(far.get(&home.id).into_iter().flatten().map(|guest| (home.key, guest.clone())));
             }
@@ -111,7 +108,7 @@ impl Messages {
     /// Notes who is at the door of another home, which is nobody if it cannot be reached.
     pub(crate) async fn keep_guests(&self, home: Uuid, guests: Vec<Guest>) {
         let mut chats: HashSet<Uuid> = guests.iter().map(|guest| guest.chat).collect();
-        let before = self.0.far_guests.lock().unwrap_or_else(PoisonError::into_inner).insert(home, guests);
+        let before = self.0.far_guests.lock().insert(home, guests);
         chats.extend(before.into_iter().flatten().map(|guest| guest.chat));
         for chat in chats {
             if let Err(error) = self.tell_here(chat, GUESTS).await {

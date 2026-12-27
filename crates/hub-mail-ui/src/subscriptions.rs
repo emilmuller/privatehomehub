@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, EventEmitter, SharedString, Window, div, px};
 use hub_app::{
-    Account, Loaded, failure, gone, on_change, online,
+    Account, AskHub, Loaded, failure, gone, on_change, online,
     words::{ago, many},
 };
 use hub_client::{
@@ -79,18 +79,14 @@ impl Subscriptions {
             }
             self.busy.insert(address.clone());
             let (session, stop) = (Account::session(cx), StopSubscription { address: address.clone(), moves_old: old });
-            let answer = online(cx, async move { session.stop_mail_subscription(&stop).await });
-            cx.spawn(async move |this, cx| {
-                let answer = answer.await;
-                let _ = this.update(cx, |this, cx| {
-                    this.busy.remove(&address);
-                    if let Err(error) = answer {
-                        let why = failure(&error, cx);
-                        this.trouble = Some(format!("Couldn't unsubscribe from {}. {why}", one.from.called()).into());
-                    }
-                    Self::load(cx);
-                    cx.notify();
-                });
+            cx.ask(async move { session.stop_mail_subscription(&stop).await }, move |this, answer, cx| {
+                this.busy.remove(&address);
+                if let Err(error) = answer {
+                    let why = failure(&error, cx);
+                    this.trouble = Some(format!("Couldn't unsubscribe from {}. {why}", one.from.called()).into());
+                }
+                Self::load(cx);
+                cx.notify();
             })
             .detach();
         }
@@ -106,7 +102,7 @@ impl Subscriptions {
             let _ = this.update(cx, |this, cx| {
                 match answer {
                     Ok(rule) => {
-                        let undo = async move |session: Session| session.remove_mail_rule(rule.id).await;
+                        let undo = async move |session: Session| session.remove_mail_rule(rule.id).await.map(drop);
                         gone(format!("Blocked {name}. New emails from them go to spam"), undo, cx);
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),

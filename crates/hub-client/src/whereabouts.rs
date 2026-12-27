@@ -44,7 +44,7 @@ pub fn say_where<P: Clone + PartialEq + Send + 'static>(
                     changed.ok()?;
                     continue;
                 }
-                () = tokio::time::sleep(rest) => continue,
+                () = hub_tasks::sleep(rest) => continue,
                 place = found.recv() => match place {
                     Some(Ok(position)) => {
                         chats.be_at(position);
@@ -54,7 +54,7 @@ pub fn say_where<P: Clone + PartialEq + Send + 'static>(
                     // It gave up, and has said why. Somebody may allow it in the meantime.
                     None => {
                         looking = None;
-                        tokio::time::sleep(LOOK_AGAIN).await;
+                        hub_tasks::sleep(LOOK_AGAIN).await;
                         continue;
                     }
                 },

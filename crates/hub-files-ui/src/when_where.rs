@@ -3,7 +3,7 @@
 use gpui_kit::component::date_picker::DatePickerState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, PlacePicked, PlaceSearch, can_undo, failure, online, words};
+use hub_app::{Account, AskHub, PlacePicked, PlaceSearch, can_undo, failure, words};
 use hub_client::{
     Session,
     protocol::{Location, PhotoFacts, WallPhoto},
@@ -75,20 +75,16 @@ impl WhenAndWhere {
         }
         self.saving = true;
         let session = Account::session(cx);
-        let call = online(cx, async move { session.set_facts(&facts).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
-                this.saving = false;
-                match answer {
-                    Ok(before) => {
-                        can_undo(async move |session: Session| session.set_facts(&before).await.map(drop), cx);
-                        close_dialog(window, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask_in(window, async move { session.set_facts(&facts).await }, |this, answer, window, cx| {
+            this.saving = false;
+            match answer {
+                Ok(before) => {
+                    can_undo(async move |session: Session| session.set_facts(&before).await.map(drop), cx);
+                    close_dialog(window, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

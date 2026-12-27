@@ -381,7 +381,7 @@ async fn the_assistant_reads_how_long_a_note_stays() {
     let key = write("The spare key is at Rose's place").await;
     let end = read(key.id).await;
     assert_eq!((end.chosen_by, end.until, end.why.as_str()), (NoteEnd::Assistant, None, ""));
-    assert!(asked.lock().unwrap().iter().any(|asked| asked.contains("The spare key")));
+    assert!(asked.lock().iter().any(|asked| asked.contains("The spare key")));
 
     // Other words are read again, and what somebody decided counts.
     let words = ChangeNote { text: Some("I'm at the store again".into()), ..ChangeNote::default() };

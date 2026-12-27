@@ -261,11 +261,11 @@ mod tests {
 
     #[tokio::test]
     async fn the_app_hears_what_the_hub_says() {
-        let heard = std::sync::Mutex::new(Vec::new());
-        let hear = |stage| heard.lock().unwrap().push(stage);
+        let heard = parking_lot::Mutex::new(Vec::new());
+        let hear = |stage| heard.lock().push(stage);
         let said = "Welcome to Debian\n{\"doing\":\"Getting the programs\"}\n\"known\"\n{\"doing\":\"too late\"}\n";
         assert!(matches!(listen(said.as_bytes(), &hear).await, Ok(Done::Known)));
-        assert_eq!(*heard.lock().unwrap(), [Stage::Doing("Getting the programs".into())]);
+        assert_eq!(*heard.lock(), [Stage::Doing("Getting the programs".into())]);
         let failed = listen(&b"{\"failed\":\"no room\"}\n"[..], &hear).await;
         assert!(matches!(failed, Err(Error::Hub(why)) if why == "no room"));
         assert!(matches!(listen(&b""[..], &hear).await, Err(Error::Silent)));

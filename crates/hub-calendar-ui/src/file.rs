@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, SharedString, Window, div, px};
-use hub_app::{Account, Handed, HandedKind, Handles, did_not_work, failure, go_to_and, online};
+use hub_app::{Account, AskHub, Handed, HandedKind, Handles, did_not_work, failure, go_to_and, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Choice, FormGroup, Icon, Notice, Scrolls, StyledText, Tone, close_dialog,
@@ -57,7 +57,7 @@ fn look_into(path: PathBuf, cx: &mut App) {
     let session = Account::session(cx);
     let looked = online(cx, async move {
         // Old programs do not always write UTF-8.
-        let text = String::from_utf8_lossy(&tokio::fs::read(&path).await?).into_owned();
+        let text = String::from_utf8_lossy(&hub_disk::read(&path).await?).into_owned();
         let file = session.look_into_events(&text).await?;
         Ok((text, file, session.calendars().await?))
     });
@@ -101,26 +101,22 @@ impl Import {
         let Some(calendar) = self.calendar.filter(|_| !self.busy) else { return };
         (self.busy, self.trouble) = (true, None);
         let (session, text) = (Account::session(cx), self.text.clone());
-        let imported = online(cx, async move { session.import_events(calendar, &text).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = imported.await;
-            this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(_) => {
-                        // The next one of them, or the last if all are over.
-                        let now = ZonedDateTime::now().datetime();
-                        let mut starts = this.file.events.iter().map(|event| words::here(&event.when).start());
-                        let day = starts.clone().find(|start| *start >= now).or_else(|| starts.next_back());
-                        close_dialog(window, cx);
-                        if let Some(day) = day {
-                            show_day(day.date(), cx);
-                        }
+        cx.ask_in(window, async move { session.import_events(calendar, &text).await }, |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(_) => {
+                    // The next one of them, or the last if all are over.
+                    let now = ZonedDateTime::now().datetime();
+                    let mut starts = this.file.events.iter().map(|event| words::here(&event.when).start());
+                    let day = starts.clone().find(|start| *start >= now).or_else(|| starts.next_back());
+                    close_dialog(window, cx);
+                    if let Some(day) = day {
+                        show_day(day.date(), cx);
                     }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

@@ -4,7 +4,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Pixels, SharedString, Window, div, px};
-use hub_app::{Account, HomeAssistant, failure, online};
+use hub_app::{Account, AskHub, HomeAssistant, failure};
 use hub_client::protocol::clean_name;
 use hub_files_ui::choose_picture;
 use hub_ui::{Button, CARD_EDGE, Card, Changeable, Field, Notice, Tone, row, wide};
@@ -51,14 +51,10 @@ impl Naming {
         let Some(name) = self.new_name(cx).filter(|_| !self.is_saving) else { return };
         (self.is_saving, self.trouble) = (true, None);
         let session = Account::session(cx);
-        let call = online(cx, async move { session.name_assistant(&name).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.is_saving = false;
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(async move { session.name_assistant(&name).await }, |this, answer, cx| {
+            this.is_saving = false;
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
         cx.notify();

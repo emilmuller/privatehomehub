@@ -1,7 +1,8 @@
 //! The time of the pictures. The screen shows them at even distances, but the app hears about each one a little early or
 //! a little late, depending on what else it does. Whatever flies would tremble if it went by that.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 pub(super) struct Clock {
     /// When the last picture was, as far as anybody can see.

@@ -2,7 +2,10 @@ use std::{collections::BTreeMap, rc::Rc};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, px, relative, transparent_black};
+use gpui_kit::{
+    AnyElement, App, Context, Div, FontWeight, Role, SharedString, Toggled, Window, div, px, relative,
+    transparent_black,
+};
 use hub_app::{
     OtherHomes, ToShare, app_settings, audiences, faces, group_deeds, hide_shared, named_group, search_field, seen_by,
     seen_by_picture, share,
@@ -49,8 +52,10 @@ fn content(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>)
     for audience in audiences(cx) {
         let seen = page.calendars.iter().filter(|calendar| calendar.audience == audience);
         let seen = seen.filter(|calendar| !is_combined(calendar) && !is_theirs(calendar)).collect();
-        let faces = faces(audience, 14., style.colors.window, cx).map(IntoElement::into_any_element);
         let group = named_group(audience, cx).cloned();
+        // Without a name of its own, it is already called after those in it.
+        let faces = group.as_ref().and_then(|_| faces(audience, 14., style.colors.window, cx));
+        let faces = faces.map(IntoElement::into_any_element);
         kinds.push((seen_by(audience, cx), seen_by_picture(audience, px(14.), cx), faces, group, seen));
     }
     let combined = page.calendars.iter().filter(|calendar| is_combined(calendar)).collect();
@@ -308,6 +313,9 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
         .child(more);
     div()
         .id(SharedString::from(format!("row-{id}")))
+        .role(Role::CheckBox)
+        .aria_label(calendar.details.name.clone())
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
         .group(group.clone())
         .flex()
         .items_center()

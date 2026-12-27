@@ -26,8 +26,8 @@ use hub_views::sharing::{
 use uuid::Uuid;
 
 use crate::{
-    Account, Circles, HomePeople, Loaded, before_sharing, can_undo, did_not_work, failure, go_to, gone, online,
-    seen_by, seen_by_icon, visible::whom_list, words::ago,
+    Account, AskHub, Circles, HomePeople, Loaded, audience::everyone, before_sharing, can_undo, did_not_work, failure,
+    go_to, gone, online, seen_by, seen_by_icon, visible::whom_list, words::ago,
 };
 
 /// What the other homes and the headings take in the dialog, below and above the list of who sees something at home.
@@ -181,7 +181,7 @@ impl Share {
         if self.moving.is_some() || self.audience() == Some(audience) {
             return;
         }
-        if self.seen().iter().all(|(_, was)| audience.is_within(*was)) {
+        if self.seen().iter().all(|(_, was)| everyone(cx).is_within(audience, *was)) {
             self.checked = None;
             return self.show_to(audience, cx);
         }
@@ -227,7 +227,7 @@ impl Share {
             return;
         }
         let before = self.seen();
-        let takes_back = before.iter().any(|(_, was)| !was.is_within(audience));
+        let takes_back = before.iter().any(|(_, was)| !everyone(cx).is_within(*was, audience));
         (self.moving, self.trouble, self.was_taken_back) = (Some(audience), None, false);
         self.is_slow = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(600)).await;
@@ -313,16 +313,15 @@ impl Share {
         self.trouble = None;
         let Some(item) = self.thing.only().map(str::to_owned) else { return };
         let (session, area) = (Account::session(cx), self.thing.area.clone());
-        let answer = online(cx, async move {
-            match access {
-                Some(access) => session.share_with_home(&area, &item, home, access).await?,
-                None => session.unshare_with_home(&area, &item, home).await?,
-            }
-            session.sharing(&area, &item).await
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                match access {
+                    Some(access) => session.share_with_home(&area, &item, home, access).await?,
+                    None => session.unshare_with_home(&area, &item, home).await?,
+                }
+                session.sharing(&area, &item).await
+            },
+            move |this, answer, cx| {
                 // Somebody can choose again before the hub has answered.
                 if this.chosen.get(&home) == Some(&access) {
                     this.chosen.remove(&home);
@@ -332,8 +331,8 @@ impl Share {
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            });
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

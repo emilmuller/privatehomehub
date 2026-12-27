@@ -3,9 +3,8 @@
 //! The databases of the family and of each person write that down by themselves, see `hub_home::changes`. A part with books
 //! of its own calls [`touched`] when it makes, changes or deletes something, which does nothing unless somebody watches.
 
-use std::sync::{Mutex, PoisonError};
-
 use hub_search::Key;
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::Audience;
@@ -41,7 +40,7 @@ pub async fn watched<F: Future>(work: F) -> (F::Output, Vec<Touched>) {
     TOUCHED
         .scope(Mutex::default(), async {
             let output = work.await;
-            let touched = TOUCHED.with(|all| std::mem::take(&mut *all.lock().unwrap_or_else(PoisonError::into_inner)));
+            let touched = TOUCHED.with(|all| std::mem::take(&mut *all.lock()));
             (output, touched)
         })
         .await
@@ -51,7 +50,7 @@ pub async fn watched<F: Future>(work: F) -> (F::Output, Vec<Touched>) {
 pub fn gone(source: &'static str, id: Uuid, (kind, name): (&str, &str), on: Option<Audience>) {
     touched(source, id, Touch::Deleted, on);
     let _ = TOUCHED.try_with(|all| {
-        let mut all = all.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = all.lock();
         if let Some(one) = all.iter_mut().find(|one| one.key == Key::new(source, id)) {
             one.was = Some((kind.into(), name.into()));
         }
@@ -61,7 +60,7 @@ pub fn gone(source: &'static str, id: Uuid, (kind, name): (&str, &str), on: Opti
 /// Says that this has just been made, changed or deleted, and on which shelf it stood or stands, if that is known.
 pub fn touched(source: &'static str, id: Uuid, how: Touch, on: Option<Audience>) {
     let _ = TOUCHED.try_with(|all| {
-        let mut all = all.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = all.lock();
         let key = Key::new(source, id);
         let known = all.iter().position(|one| one.key == key);
         let at = match known {

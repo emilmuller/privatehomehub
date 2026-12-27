@@ -12,7 +12,7 @@ use gpui_kit::component::input::OtpState;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Task, Window};
 use hub_app::{
-    Account, TestAccount, copies_of, follow, online, test_account,
+    Account, AskHub, TestAccount, copies_of, follow, online, passkeys, test_account,
     words::{capital, explain},
 };
 use hub_client::{
@@ -27,11 +27,12 @@ use hub_client::{
 use crate::{
     code::{self, ChooseCode},
     desktop::Inside,
-    drives, passkeys,
+    drives,
     remember::{self, Known, Person, WayIn},
+    strength::Strength,
     updates,
 };
-use form::{Ask, Form, Strength};
+use form::{Ask, Form};
 pub use make::PACKAGES;
 use make::{Making, STARTS_BY_ITSELF};
 use restore::Source;
@@ -351,12 +352,7 @@ impl Welcome {
         cx: &mut Context<Self>,
     ) {
         self.busy = true;
-        let start = online(cx, start);
-        cx.spawn_in(window, async move |this, cx| {
-            let start = start.await;
-            this.update_in(cx, |this, window, cx| this.begin(start, window, cx))
-        })
-        .detach();
+        cx.ask_in(window, start, |this, start, window, cx| this.begin(start, window, cx)).detach();
         cx.notify();
     }
 
@@ -886,17 +882,13 @@ impl Welcome {
         done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) {
         self.busy = true;
-        let call = online(cx, call);
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(value) => done(this, value, window, cx),
-                    Err(error) => this.fail(&error, window, cx),
-                }
-                cx.notify();
-            })
+        cx.ask_in(window, call, |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(value) => done(this, value, window, cx),
+                Err(error) => this.fail(&error, window, cx),
+            }
+            cx.notify();
         })
         .detach();
     }

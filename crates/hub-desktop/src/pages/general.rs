@@ -1,18 +1,20 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, Loaded, Part, Section, go_to};
+use hub_app::{Account, Loaded, Part, Section, Seen, go_to};
 use hub_client::protocol::StartByItself;
+use hub_pages_ui::pages::YOUR_HOME;
 use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, key_caps, on_off, page, row, smooth};
 
-use super::YOUR_HOME;
 use crate::{
     anywhere::{self, Anywhere, Trouble},
     at_taskbar::{self, AtTaskbar},
     menus, remember, start_by_itself,
 };
 
-pub const GENERAL: Section =
-    Section::new("general", "General", Icon::Settings, |_, cx| cx.new(General::new).into()).setting().parts(&[
+pub const GENERAL: Section = Section::new("general", "General", Icon::Settings, |_, cx| cx.new(General::new).into())
+    .seen(Seen::App)
+    .setting()
+    .parts(&[
         Part::of(SHORTCUT, Icon::Named("keyboard")),
         Part::of(ON_TASKBAR, Icon::Assistant),
         Part::of(START_WITH, Icon::Power),

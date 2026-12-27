@@ -8,6 +8,7 @@ mod access;
 mod albums;
 mod background;
 mod contacts;
+mod deleted;
 mod drive;
 mod edits;
 mod elsewhere;
@@ -41,6 +42,7 @@ mod sweep;
 mod talk;
 mod texts;
 mod tree;
+mod unsorted;
 mod upkeep;
 mod uploads;
 mod wall;
@@ -66,12 +68,14 @@ pub use drive::{AREA, outside_router};
 pub use elsewhere::LentPhoto;
 pub use error::{FilesError, Result};
 pub use heard::is_sound;
+pub use hub_reader::Glance;
 pub use lending::{Reach, SharedAlbums, SharedFiles};
 pub use order::{Diary, DiaryDay, FREELY, Form, Judge, Judging, Look, Shown, Verdict};
 pub use reader::FileReader;
 pub use routes::{between_homes, router};
 pub use seen::{Closely, Loose, Seen, Shows};
-pub use texts::{FileText, LooseText, TextPage};
+pub use texts::{FileText, LooseText, TextPage, can_read};
+pub use unsorted::{Shelf, Unsorted};
 
 /// Everything about files. Cheap to clone.
 #[derive(Clone)]
@@ -107,6 +111,8 @@ struct Inner {
     new_texts: Notify,
     new_sounds: Notify,
     new_documents: Notify,
+    /// Somebody has uploaded something without saying where it belongs.
+    new_unsorted: Notify,
     /// Photos have arrived, and the model has seen them.
     new_order: Notify,
     order: order::Order,
@@ -115,7 +121,7 @@ struct Inner {
     shared_otherwise: Notify,
     drive: drive::Shared,
     /// Uploads that are receiving or finishing right now, because two requests must not write to one file.
-    busy: std::sync::Mutex<HashSet<Uuid>>,
+    busy: parking_lot::Mutex<HashSet<Uuid>>,
 }
 
 /// The models that look at pictures and listen to recordings. Each is downloaded once there is something for it.
@@ -175,6 +181,7 @@ impl Files {
             new_texts: Notify::new(),
             new_sounds: Notify::new(),
             new_documents: Notify::new(),
+            new_unsorted: Notify::new(),
             new_order: Notify::new(),
             order: Default::default(),
             home_changed: Notify::new(),

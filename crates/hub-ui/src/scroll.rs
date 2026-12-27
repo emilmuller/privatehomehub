@@ -3,7 +3,7 @@
 //!
 //! Everything that scrolls uses [`Scrolls`] or [`with_bar`] and nothing else, so that no place is without its bar.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::accesskit::{Node, Role};
 use gpui_kit::base::{
@@ -15,9 +15,11 @@ use gpui_kit::{
     InspectorElementId, Interactivity, LayoutId, Pixels, ScrollHandle, SharedString, StyleRefinement, WeakEntity,
     Window, canvas, div, fill, point, px, size,
 };
+use web_time::Instant;
 
 use crate::{
     ActiveStyle, Colors,
+    ambience::Light,
     frame::{clear_of_frame, goes_behind, scroll_edge, tools_veil},
 };
 
@@ -331,12 +333,20 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
     ) {
         let behind = self.behind(bounds, window, cx);
         let whole = with_more_above(bounds, behind);
+        let gone = -handle.offset().y;
+        let light = window.surroundings::<Light>().filter(|_| behind > px(0.)).cloned();
+        if let Some(light) = &light {
+            light.paint(whole, gone, bounds, window);
+        }
         self.inside_mut().paint(id, inspector, whole, state, inside, window, cx);
         if behind > px(0.) {
             let tools = Bounds::new(whole.origin, size(whole.size.width, behind));
-            tools_veil(tools, -handle.offset().y, window, cx);
+            tools_veil(tools, gone, window, cx);
+            if let Some(light) = &light {
+                light.paint(whole, gone, tools, window);
+            }
         } else if self.axis != ScrollbarAxis::Horizontal {
-            scroll_edge(bounds, -handle.offset().y, window, cx);
+            scroll_edge(bounds, gone, window, cx);
         }
         if let Some(bar) = bar {
             bar.paint(window, cx);

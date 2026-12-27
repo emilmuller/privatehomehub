@@ -3,13 +3,19 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hub_files::FilesError;
-use hub_protocol::{Audience, Destination, File, FileKind, ai::Content};
+use hub_protocol::{
+    File, FileKind,
+    ai::{
+        Content,
+        computers::{COPIES_STAY, THE_HUB},
+    },
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{
     Failure, Job, Output, Request, Work,
-    computer::{There, to_change, works_with_files},
+    computer::{There, on_lent, to_change, works_with_files},
     loose::{self, FileId, Found},
     page,
     reading::viewer,
@@ -37,7 +43,7 @@ pub struct BringFilesInput {
     /// Also the pictures that the person added to the conversation last. They have no ids.
     #[serde(default)]
     pictures: bool,
-    /// The name of a page of the wiki, such as a skill, to copy the files that belong to it.
+    /// A page of the wiki, such as a skill, whose files you need.
     #[serde(default)]
     of_page: Option<String>,
 }
@@ -51,6 +57,7 @@ impl Job for BringFiles {
         Python and commands can use them. The originals stay as they are. search finds their ids.";
     const CHANGES: bool = true;
     const IS_ON_THE_COMPUTER: bool = true;
+    const IS_WITH_THE_HUB: bool = true;
 
     fn title(input: &Self::Input) -> String {
         match (&input.what.of_page, input.what.ids.len()) {
@@ -65,9 +72,10 @@ impl Job for BringFiles {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let (place, mut names) = (input.place(work)?, vec![]);
+        let (place, mut names, mut secrecy) = (input.place(work)?, vec![], Secrecy::Open);
         for file in files(work, &input.what.ids).await? {
             names.push(file.name().to_owned());
+            secrecy = secrecy.and(file.secrecy());
         }
         if let Some(page) = &input.what.of_page {
             names.extend(
@@ -75,7 +83,8 @@ impl Job for BringFiles {
             );
         }
         let question = format!("Copy {} to this folder on {}?", how_many(names.len().max(1)), place.name);
-        to_change(place, "", question, names.join("\n"))
+        let asked = to_change(place, "", question, names.join("\n"))?;
+        on_lent(work, place, asked, secrecy).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -126,7 +135,11 @@ impl Job for BringFiles {
         if there.is_empty() {
             return Err(Failure("There are no pictures in the conversation, and no ids were given".into()));
         }
-        Ok(Output::new(format!("Now in the folder:\n{}", there.join("\n")), secrecy))
+        let mut text = format!("Now in the folder:\n{}", there.join("\n"));
+        if computer.device_id == THE_HUB {
+            text += &format!("\n[Copies that aren't used for {COPIES_STAY} days are deleted. Bring them again then.]");
+        }
+        Ok(Output::new(text, secrecy))
     }
 }
 
@@ -212,11 +225,12 @@ impl Job for SaveToHub {
     type Input = There<SaveToHubInput>;
     const NAME: &'static str = "save_to_hub";
     const ABOUT: &'static str = "Saves files from the folder where you work to the hub, among the person's own photos and \
-        files, where they find them on all of their devices and nobody else sees them. With the ids, change_files can \
-        share them and arrange_photos can put them into an album. People see what you make in the conversation \
+        files, where they find them on all of their devices and nobody else sees them. The hub chooses the folder. With \
+        the ids, change_files can share them and arrange_photos can put them into an album. People see what you make in the conversation \
         already, so only do this when they want to keep, share or use it elsewhere.";
     const CHANGES: bool = true;
     const IS_ON_THE_COMPUTER: bool = true;
+    const IS_WITH_THE_HUB: bool = true;
 
     fn title(input: &Self::Input) -> String {
         match &input.what.paths[..] {
@@ -231,13 +245,12 @@ impl Job for SaveToHub {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let (computer, viewer) = (input.place(work)?, viewer(work).await?);
-        let mut kept = vec![];
+        let mut all = vec![];
         for path in &input.what.paths {
-            let to = Destination { space: Audience::Private, parent: None };
-            let file = work.account.keep_from(computer.device_id, &computer.folder, path, &viewer, to).await?;
-            recorder::about([&*file.name]);
-            kept.push(format!("- “{}”, id {}", file.name, file.id));
+            let kept = work.account.keep_from(computer.device_id, &computer.folder, path, &viewer).await?;
+            recorder::about([&*kept.file.name]);
+            all.push(loose::said_of(path.rsplit(['/', '\\']).next().unwrap_or(path), &kept));
         }
-        Ok(Output::new(format!("Among the person's own files now:\n{}", kept.join("\n")), Secrecy::Own))
+        Ok(Output::new(all.join("\n"), Secrecy::Own))
     }
 }

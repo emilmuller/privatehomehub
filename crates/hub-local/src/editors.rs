@@ -17,7 +17,7 @@ const KNOWN: [(&str, &str, &[&str]); 5] = [
 ];
 
 pub struct CodeEditor {
-    pub name: &'static str,
+    name: &'static str,
     program: PathBuf,
     before: &'static [&'static str],
 }
@@ -33,6 +33,10 @@ pub fn code_editor() -> Option<&'static CodeEditor> {
 }
 
 impl CodeEditor {
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
     /// Shows a file there, at this line of it.
     pub fn open(&self, file: &Path, line: usize) -> io::Result<()> {
         let mut place = file.as_os_str().to_owned();

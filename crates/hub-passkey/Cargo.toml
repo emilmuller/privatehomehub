@@ -11,6 +11,7 @@ publish.workspace = true
 pretend = ["dep:async-trait", "dep:futures", "dep:passkey-authenticator", "dep:passkey-crypto", "dep:passkey-types", "dep:aws-lc-rs"]
 
 [dependencies]
+parking_lot.workspace = true
 thiserror.workspace = true
 zeroize.workspace = true
 
@@ -24,6 +25,16 @@ passkey-types = { workspace = true, optional = true }
 [target.'cfg(windows)'.dependencies]
 tracing.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Networking_WindowsWebServices"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+hub-tasks.workspace = true
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+    "AuthenticationExtensionsClientOutputs", "AuthenticatorAssertionResponse", "AuthenticatorResponse", "CredentialRequestOptions", "CredentialsContainer",
+    "DomException", "Navigator", "PublicKeyCredential", "Window",
+] }
 
 [lints]
 workspace = true

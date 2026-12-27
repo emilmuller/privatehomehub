@@ -4,8 +4,8 @@ use std::{ops::Range, sync::Arc};
 
 use gpui_kit::component::input::{InlineToken, InlineTokenContext, InputContent};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, MouseButton, Pixels, SharedString, Window, deferred, div, px, relative};
-use hub_ui::{ActiveStyle, FileIcon, OnGlass, StyledText, glass, high, motion::Appears};
+use gpui_kit::{AnyElement, App, Context, MouseButton, Pixels, SharedString, Window, div, px, relative};
+use hub_ui::{ActiveStyle, FileIcon, OnGlass, StyledText, foremost, glass, high, motion::Appears};
 use hub_views::conversation::mention::{in_text, mentioned, split};
 
 use crate::composer::Composer;
@@ -121,6 +121,6 @@ impl Mention {
             true => place.bottom(relative(1.)).pb(px(6.)),
             false => place.top(relative(1.)).pt(px(6.)),
         };
-        Some(deferred(place).with_priority(1).into_any_element())
+        Some(foremost(place, 1).into_any_element())
     }
 }

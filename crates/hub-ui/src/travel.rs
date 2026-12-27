@@ -11,14 +11,15 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Clicked, ElementId, GlobalElementId, InspectorElementId, LayoutId, Length,
-    Pixels, Size, Style, Window, WindowId, bounds, point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Length, Pixels,
+    Size, Style, Window, WindowId, bounds, point, px, size,
 };
+use web_time::Instant;
 
 use crate::motion::{Moves as _, PHOTO_OPENS, mix};
 
@@ -77,17 +78,23 @@ struct Trip {
     from: Bounds<Pixels>,
     /// The place it came from. That is empty now, even if the page around it can still be seen.
     left: Weak<Place>,
+    /// By the clock that everything in the window glides by.
     since: Instant,
 }
 
 impl Trip {
-    fn is_over(&self) -> bool {
-        self.since.elapsed() >= TRIP
+    fn is_over(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.since) > TRIP
     }
 }
 
 thread_local! {
     static PLACES: RefCell<HashMap<(WindowId, ElementId), Vec<Weak<Place>>>> = RefCell::default();
+}
+
+/// Where the last click was, if it can be what this page came from.
+fn clicked_just_now(window: &Window) -> Option<Bounds<Pixels>> {
+    window.last_clicked().filter(|clicked| clicked.at.elapsed() < SOON).map(|clicked| clicked.bounds)
 }
 
 fn between(from: Bounds<Pixels>, to: Bounds<Pixels>, share: f32) -> Bounds<Pixels> {
@@ -107,14 +114,13 @@ impl Place {
 
     /// Goes on a trip from where the same thing was until now, if somebody just clicked it there, or if it came there
     /// from here.
-    fn arrive(self: &Rc<Self>, others: &mut Vec<Weak<Self>>, clicked: Option<Clicked>, now: Instant) {
+    fn arrive(self: &Rc<Self>, others: &mut Vec<Weak<Self>>, clicked: Option<Bounds<Pixels>>, now: Instant) {
         others.retain(|other| other.strong_count() > 0);
-        let clicked = clicked.filter(|clicked| now.saturating_duration_since(clicked.at) < SOON);
         let from = others.iter().filter_map(Weak::upgrade).find_map(|other| {
             // Where it is in several places on a page, it goes to the first one, and is in the others already.
-            let from = other.shown.get().filter(|_| !other.is_empty(others))?;
+            let from = other.shown.get().filter(|_| !other.is_empty(others, now))?;
             let goes_back = other.came_from.borrow().as_ref() == Some(&self.id);
-            let was_clicked = clicked.is_some_and(|clicked| clicked.bounds.contains(&from.center()));
+            let was_clicked = clicked.is_some_and(|clicked| clicked.contains(&from.center()));
             (goes_back || was_clicked).then_some((from, other))
         });
         if let Some((from, left)) = from {
@@ -125,18 +131,18 @@ impl Place {
     }
 
     /// Whether it is on its way from here to another place.
-    fn is_empty(self: &Rc<Self>, others: &[Weak<Self>]) -> bool {
+    fn is_empty(self: &Rc<Self>, others: &[Weak<Self>], now: Instant) -> bool {
         others.iter().filter_map(Weak::upgrade).any(|other| {
             let trip = other.trip.borrow();
-            trip.as_ref().is_some_and(|trip| !trip.is_over() && trip.left.ptr_eq(&Rc::downgrade(self)))
+            trip.as_ref().is_some_and(|trip| !trip.is_over(now) && trip.left.ptr_eq(&Rc::downgrade(self)))
         })
     }
 
     /// Where it is on the way, or nothing once it is there.
     fn on_the_way(&self, to: Bounds<Pixels>, now: Instant) -> Option<Bounds<Pixels>> {
         let mut trip = self.trip.borrow_mut();
-        let at = trip.as_ref().filter(|trip| !trip.is_over());
-        let at = at.map(|trip| between(trip.from, to, PHOTO_OPENS.share(now.duration_since(trip.since))));
+        let at = trip.as_ref().filter(|trip| !trip.is_over(now));
+        let at = at.map(|trip| between(trip.from, to, PHOTO_OPENS.share(now.saturating_duration_since(trip.since))));
         if at.is_none() {
             *trip = None;
         }
@@ -176,14 +182,14 @@ impl Element for Travels {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Drawn> {
-        let (now, draw) = (Instant::now(), self.draw.take()?);
+        let (now, draw) = (window.glide_time(cx), self.draw.take()?);
         let key = (window.window_handle().window_id(), self.key.clone());
         let mut others = PLACES.with_borrow_mut(|places| places.remove(&key)).unwrap_or_default();
         let id = id?;
         let place = window.with_element_state(id, |known: Option<Rc<Place>>, window| {
             let place = known.unwrap_or_else(|| {
                 let place = Place::new(id.to_string());
-                place.arrive(&mut others, window.last_clicked(), now);
+                place.arrive(&mut others, clicked_just_now(window), now);
                 place
             });
             (place.clone(), place)
@@ -191,7 +197,7 @@ impl Element for Travels {
         if cx.reduce_motion() {
             *place.trip.borrow_mut() = None;
         }
-        let is_empty = place.is_empty(&others);
+        let is_empty = place.is_empty(&others, now);
         PLACES.with_borrow_mut(|places| places.insert(key, others));
         if is_empty {
             window.request_animation_frame();
@@ -239,8 +245,8 @@ mod tests {
     }
 
     /// A click on something around it, such as its card.
-    fn click(left: f32, wide: f32, at_time: Instant) -> Option<Clicked> {
-        Some(Clicked { bounds: at(left, wide), at: at_time })
+    fn click(left: f32, wide: f32) -> Option<Bounds<Pixels>> {
+        Some(at(left, wide))
     }
 
     #[test]
@@ -255,11 +261,11 @@ mod tests {
 
         // It is there first, and then goes to the page that a click on its card opens.
         let mut places = Vec::new();
-        let on_card = comes("card", &mut places, click(0., 200., start));
+        let on_card = comes("card", &mut places, click(0., 200.));
         assert!(!is_on_the_way(&on_card));
         on_card.shown.set(Some(at(8., 48.)));
-        let on_page = comes("page", &mut places, click(0., 200., start));
-        assert!(on_card.is_empty(&places) && !on_page.is_empty(&places));
+        let on_page = comes("page", &mut places, click(0., 200.));
+        assert!(on_card.is_empty(&places, start) && !on_page.is_empty(&places, start));
         assert_eq!(on_page.on_the_way(at(300., 112.), start), Some(at(8., 48.)));
         let half = on_page.on_the_way(at(300., 112.), start + TRIP / 3).unwrap();
         assert!(half.left() > px(100.) && half.size.width > px(60.), "{half:?}");
@@ -270,17 +276,14 @@ mod tests {
         // is there already.
         drop(on_card);
         on_page.shown.set(Some(at(120., 80.)));
-        let back = comes("card", &mut places, click(600., 20., start));
+        let back = comes("card", &mut places, click(600., 20.));
         assert_eq!(back.on_the_way(at(8., 48.), start), Some(at(120., 80.)));
-        assert!(!is_on_the_way(&comes("card", &mut places, click(600., 20., start))));
+        assert!(!is_on_the_way(&comes("card", &mut places, click(600., 20.))));
 
-        // From a click in a sidebar, from one long ago, and from where nobody saw it, it doesn't go anywhere.
-        for (shown, clicked) in [
-            (Some(at(8., 48.)), click(600., 200., start)),
-            (Some(at(8., 48.)), None),
-            (Some(at(8., 48.)), start.checked_sub(SOON).and_then(|then| click(0., 200., then))),
-            (None, click(0., 200., start)),
-        ] {
+        // From a click in a sidebar, without one, and from where nobody saw it, it doesn't go anywhere.
+        for (shown, clicked) in
+            [(Some(at(8., 48.)), click(600., 200.)), (Some(at(8., 48.)), None), (None, click(0., 200.))]
+        {
             let mut places = Vec::new();
             let on_list = comes("list", &mut places, None);
             on_list.shown.set(shown);

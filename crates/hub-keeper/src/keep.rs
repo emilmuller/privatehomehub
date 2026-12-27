@@ -2,10 +2,12 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
+
+use parking_lot::Mutex;
 
 use crate::{KEEPER, SERVER, Update, file_name, files::remove, no_messages_from_windows, why_not_started};
 
@@ -54,17 +56,17 @@ struct Quitting {
 impl Quit {
     /// The hub stops, and [`keep`] returns after that.
     pub fn ask(&self) {
-        let mut quitting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut quitting = self.0.lock();
         quitting.is_asked = true;
         quitting.hub = None;
     }
 
     fn is_asked(&self) -> bool {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).is_asked
+        self.0.lock().is_asked
     }
 
     fn hold(&self, hub: Option<ChildStdin>) {
-        let mut quitting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut quitting = self.0.lock();
         quitting.hub = hub.filter(|_| !quitting.is_asked);
     }
 }

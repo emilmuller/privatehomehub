@@ -9,7 +9,7 @@ mod s3;
 use std::{
     collections::{BTreeMap, HashMap},
     ops::Range,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
 };
 
 use axum::{
@@ -21,6 +21,7 @@ use axum::{
 };
 use bytes::Bytes;
 use hub_protocol::{PlaceConfig, S3, Secret, WebDav};
+use parking_lot::{Mutex, MutexGuard};
 use percent_encoding::percent_decode_str;
 
 const BUCKET: &str = "bucket";
@@ -83,7 +84,7 @@ impl File {
 }
 
 fn lock(kept: &Shared) -> MutexGuard<'_, Kept> {
-    kept.lock().unwrap_or_else(PoisonError::into_inner)
+    kept.lock()
 }
 
 impl Storage {

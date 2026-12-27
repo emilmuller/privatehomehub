@@ -1,7 +1,9 @@
 //! What the app takes over from the system it runs on, so that it looks at home there: the accent colour that somebody
 //! chose, whether one may see through things, and whether they move.
 
-use gpui_kit::{App, BorrowAppContext, Global, Hsla};
+#[cfg(not(target_family = "wasm"))]
+use gpui_kit::BorrowAppContext;
+use gpui_kit::{App, Global, Hsla};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -112,6 +114,7 @@ pub(crate) fn init(platform: Platform, cx: &mut App) {
 }
 
 /// Other colours need another style, which every window makes sure of when it hears about this.
+#[cfg(not(target_family = "wasm"))]
 fn learn(system: System, cx: &mut App) {
     if *cx.global::<System>() != system {
         cx.update_global::<System, _>(|current, _| *current = system);

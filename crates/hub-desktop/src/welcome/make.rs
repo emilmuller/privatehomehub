@@ -9,7 +9,7 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Task, Window, div, px};
-use hub_app::{online, words::capital};
+use hub_app::{AskHub, online, words::capital};
 use hub_client::{Error, Hub, protocol::HubLink};
 use hub_setup::{Computer, Done, Place, Stage};
 use hub_ui::{
@@ -203,31 +203,27 @@ impl Welcome {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let hub = online(cx, hub);
-        cx.spawn_in(window, async move |this, cx| {
-            let hub = hub.await;
-            this.update_in(cx, |this, window, cx| {
-                match hub {
-                    // Nobody goes back from here to where it was made.
-                    Ok((hub, link)) => {
-                        this.step = Step::Looking;
-                        this.before.clear();
-                        this.has_made_hub = true;
-                        match link {
-                            Some((link, details)) => this.open_link(hub, link, details, window, cx),
-                            None => this.show_sign_in(hub, window, cx),
-                        }
-                    }
-                    Err(error) => {
-                        this.leave_making(window, cx);
-                        let words = "The hub was installed, but this computer can't connect to it. Check that both \
-                                     are on the same network, and try again.";
-                        tracing::warn!(%error, "the new hub does not answer");
-                        this.trouble = Some(words.into());
+        cx.ask_in(window, hub, |this, hub, window, cx| {
+            match hub {
+                // Nobody goes back from here to where it was made.
+                Ok((hub, link)) => {
+                    this.step = Step::Looking;
+                    this.before.clear();
+                    this.has_made_hub = true;
+                    match link {
+                        Some((link, details)) => this.open_link(hub, link, details, window, cx),
+                        None => this.show_sign_in(hub, window, cx),
                     }
                 }
-                cx.notify();
-            })
+                Err(error) => {
+                    this.leave_making(window, cx);
+                    let words = "The hub was installed, but this computer can't connect to it. Check that both \
+                                     are on the same network, and try again.";
+                    tracing::warn!(%error, "the new hub does not answer");
+                    this.trouble = Some(words.into());
+                }
+            }
+            cx.notify();
         })
         .detach();
     }

@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::{
     Agents, Inner,
-    account::{Account, WorksFor, lock},
+    account::{Account, WorksFor},
     books::Books,
     ideas::account_of,
     tools::SUGGEST,
@@ -123,7 +123,7 @@ impl Account {
     pub(crate) fn question_is(&self, conversation: Uuid, question: Option<String>) {
         let WorksFor::Person { user, .. } = self.works_for else { return };
         // Nobody knows what was there before the hub started.
-        if lock(&self.questions).insert(conversation, question.clone()) != Some(question) {
+        if self.questions.lock().insert(conversation, question.clone()) != Some(question) {
             self.hub.notices.changed(To::User(user));
         }
     }

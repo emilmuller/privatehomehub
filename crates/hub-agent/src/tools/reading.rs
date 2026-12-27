@@ -1,7 +1,7 @@
 //! What is in files, whether they are the family's or were sent by someone, and in anything else that can be found: as text
 //! that the AI reads in parts, or as pictures.
 
-use hub_files::{Closely, FilesError, TextPage, Viewer, passages};
+use hub_files::{Closely, FilesError, Glance, TextPage, Viewer, passages};
 use hub_index::{Audience as Kept, OUTSIDE, is_private};
 use hub_protocol::{Audience, File, FileKind};
 use hub_words::shortened;
@@ -129,15 +129,26 @@ pub(super) async fn file(work: &Work, id: Uuid, asked: &Asked<'_>, zone: &TimeZo
         return Ok(Some(opened(format!("{about}{count}{nothing}{said}")).with_pictures(seen.pictures)));
     }
     let read = files.text_of(&viewer, id).await?;
-    let text = format!("# {about}, {}\n{}", size(&read.pages), shown(&read.pages, asked, BEGINNING));
     let is_heard = hub_files::is_sound(&file.mime);
+    let glance = match !is_seen && !is_heard && is_better_at_a_glance(&read.pages, asked) {
+        true => Some(files.glance(&viewer, id).await?),
+        false => None,
+    };
     let is_picture = !is_heard && (read.unseen || characters(&read.pages) == 0);
-    let mut opened = opened(text + &missing(read.unseen, read.is_cut) + if is_heard { HEARD } else { "" });
+    let can_read = hub_files::can_read(&file.name, &file.mime, file.size);
+    let read = Read { pages: &read.pages, bytes: file.size, can_read, is_cut: read.is_cut, unseen: read.unseen };
+    let mut opened = opened(read.show(&about, glance, asked) + if is_heard { HEARD } else { "" });
     // Nobody would get anything out of a scan otherwise.
     if is_picture && asked.find.is_none() && !work.is_tidying() {
         opened.pictures = files.look_at(&viewer, id, closely(asked, &pages)).await?.pictures;
     }
     Ok(Some(opened))
+}
+
+/// Whether what something is about helps more than its beginning: nothing is written in it, or more than what fits.
+fn is_better_at_a_glance(pages: &[TextPage], asked: &Asked<'_>) -> bool {
+    let is_for_all = asked.find.is_none() && !asked.is_for_a_part();
+    is_for_all && !(1..=asked.room()).contains(&characters(pages))
 }
 
 /// Stands below what was transcribed.
@@ -157,17 +168,64 @@ fn said(heard: Result<Vec<TextPage>, FilesError>, asked: &Asked<'_>) -> String {
     }
 }
 
-/// What was not read of a document.
-fn missing(unseen: bool, is_cut: bool) -> String {
-    let mut text = String::new();
-    if unseen {
-        text +=
-            "\n[Some of it is a picture, which cannot be read as text at the moment. Open it as pictures to see it.]";
+/// How to get at what the hub itself does not read, and at everything in it together.
+const WITH_A_SCRIPT: &str =
+    "copy it to your folder with bring_files and work it out with run_python, both in the group python]";
+
+/// What the hub has read of a file.
+struct Read<'a> {
+    pages: &'a [TextPage],
+    /// How large the file is.
+    bytes: u64,
+    /// Whether the hub has a reader for it. Otherwise the text is only what it is about.
+    can_read: bool,
+    is_cut: bool,
+    /// Some of it is a picture that nothing can look at right now.
+    unseen: bool,
+}
+
+impl Read<'_> {
+    /// What was asked for, what the file is, and what is missing.
+    fn show(&self, about: &str, glance: Option<Glance>, asked: &Asked<'_>) -> String {
+        let pages = self.pages;
+        let size = match self.can_read && !self.is_cut {
+            true => size(pages),
+            false => hub_words::size(self.bytes.cast_signed()),
+        };
+        // The columns of a long table and some of its rows say more than its first pages.
+        let table = glance.as_ref().filter(|glance| characters(pages) > 0 && !glance.tables.is_empty());
+        let text = match (table, &glance) {
+            (Some(table), _) => {
+                let table = table.show(asked.room());
+                format!("\n{table}\n[These are only some of the rows. Use find, or page and line, to read others.]\n")
+            }
+            (None, Some(glance)) if characters(pages) == 0 => {
+                format!("{}\n{}", shown(pages, asked, BEGINNING), glance.show(asked.room()))
+            }
+            _ => shown(pages, asked, BEGINNING),
+        };
+        format!("# {about}, {size}\n{text}{}", self.missing(table.is_some()))
     }
-    if is_cut {
-        text += "\n[It is too long. The end was not read.]";
+
+    /// What was not read, and what to do about it.
+    fn missing(&self, is_table: bool) -> String {
+        if !self.can_read {
+            return format!("\n[The hub does not read all of this file. For the rest, {WITH_A_SCRIPT}");
+        }
+        let mut text = String::new();
+        if self.unseen {
+            text += "\n[Some of it is a picture, which cannot be read as text at the moment. Open it as pictures to see it.]";
+        }
+        if self.is_cut {
+            let read = self.pages.iter().rfind(|page| !page.text.trim().is_empty()).map_or(1, |page| page.page);
+            let end =
+                if is_one(self.pages) { "The end was not read".into() } else { format!("Only read up to page {read}") };
+            text += &format!("\n[It is too long. {end}. For the rest, {WITH_A_SCRIPT}");
+        } else if is_table {
+            text += &format!("\n[To count, add up or compare all rows, {WITH_A_SCRIPT}");
+        }
+        text
     }
-    text
 }
 
 /// What somebody sent in a chat, or with an email.
@@ -198,10 +256,15 @@ pub(super) async fn came_along(work: &Work, id: FileId, found: &Found, asked: &A
     }
     let loose = found.open(work).await?;
     let read = files.text_of_loose(&loose).await?;
-    let text = format!("# {about}, {}\n{}", size(&read.pages), shown(&read.pages, asked, BEGINNING));
     let is_heard = hub_files::is_sound(&loose.mime);
+    let glance = match !found.is_seen() && !is_heard && is_better_at_a_glance(&read.pages, asked) {
+        true => Some(files.glance_at_loose(&loose).await?),
+        false => None,
+    };
     let is_picture = !is_heard && (read.unseen || characters(&read.pages) == 0);
-    let mut opened = opened(text + &missing(read.unseen, read.is_cut) + if is_heard { HEARD } else { "" });
+    let can_read = hub_files::can_read(&loose.name, &loose.mime, found.size);
+    let read = Read { pages: &read.pages, bytes: found.size, can_read, is_cut: read.is_cut, unseen: read.unseen };
+    let mut opened = opened(read.show(&about, glance, asked) + if is_heard { HEARD } else { "" });
     if is_picture && asked.find.is_none() {
         opened.pictures = files.look_at_loose(&loose, closely(asked, &pages)).await.0;
     }
@@ -262,7 +325,7 @@ pub(super) async fn thing(
 
 /// Whether one of these words is written in it.
 pub(super) fn says(text: &str, words: &str) -> bool {
-    !passages::find(&one_page(text.to_owned()), words, 1).is_empty()
+    passages::find(&one_page(text.to_owned()), words, 1).1 > 0
 }
 
 /// Something without pages.
@@ -296,7 +359,8 @@ pub(super) fn shown(pages: &[TextPage], asked: &Asked<'_>, beginning: usize) -> 
     } else if characters <= asked.room() {
         part(pages, (1, 1), count, usize::MAX)
     } else {
-        part(pages, (1, 1), count, beginning.min(asked.room())) + &outline(pages)
+        let beginning = beginning.min(asked.room());
+        part(pages, (1, 1), count, beginning) + &outline(pages, asked.room() - beginning)
     }
 }
 
@@ -361,8 +425,8 @@ fn nothing(pages: &[TextPage], (page, line): (u32, usize)) -> String {
     }
 }
 
-fn outline(pages: &[TextPage]) -> String {
-    let sections = passages::outline(pages);
+fn outline(pages: &[TextPage], room: usize) -> String {
+    let sections = passages::outline(pages, room);
     if sections.iter().all(|section| section.title.is_empty()) {
         return "\nIt has no headings. Use find to get to the right part.\n".into();
     }
@@ -377,16 +441,18 @@ fn outline(pages: &[TextPage]) -> String {
 }
 
 fn places(pages: &[TextPage], words: &str) -> String {
-    let found = passages::find(pages, words, MOST_PLACES + 1);
+    let (found, count) = passages::find(pages, words, MOST_PLACES);
     if found.is_empty() {
         return "\nNone of these words is written in it.\n".into();
     }
     let mut text = String::new();
-    for place in found.iter().take(MOST_PLACES) {
+    for place in &found {
         text += &format!("{}{}\n", heading(pages, place.page, place.line), place.text);
     }
-    if found.len() > MOST_PLACES {
-        text += "\n[There are more places with fewer of the words.]\n";
+    if count > found.len() {
+        let more = count - found.len();
+        text +=
+            &format!("\n[There are {more} more places. Add words that only the right ones have, or open a page.]\n");
     }
     text
 }

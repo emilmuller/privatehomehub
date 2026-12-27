@@ -1,13 +1,12 @@
 //! Somebody shares where they are: a small map in the chat, and how long it goes on.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, Context, FontWeight, Role, SharedString, StyleRefinement, div, px};
+use gpui_kit::{Anchor, AnyElement, Context, Div, FontWeight, Role, SharedString, StyleRefinement, div, px};
 use hub_app::HomeAssistant;
-use hub_chat_ui::bubble::{self, Side};
 use hub_client::messenger::{Body, Message, Sharing};
 use hub_map_ui::{LABEL, MapEvent, MapView};
 use hub_position::Problem;
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Link, Picked, StyledText, flyout, high, menu, on_photo};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Link, Picked, StyledText, flyout, high, menu};
 use hub_views::{chat::first_name, locations::came_later};
 use jiff::{Timestamp, ZonedDateTime};
 
@@ -63,17 +62,10 @@ impl Conversation {
         }
     }
 
-    pub(super) fn location(
-        &mut self,
-        message: &Message,
-        sharing: &Sharing,
-        side: Side,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn location(&mut self, message: &Message, sharing: &Sharing, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let ink = if side == Side::Mine { c.on_said } else { c.text };
-        let quiet = ink.opacity(bubble::QUIET);
+        let quiet = c.text_secondary;
         let now = ZonedDateTime::now();
         let whose: SharedString = match message.is_mine {
             true => "Your live location".into(),
@@ -95,7 +87,7 @@ impl Conversation {
                 .pl(px(10.))
                 .pr(px(18.))
                 .py(px(9.))
-                .child(sign.bg(ink.opacity(0.1)).child(icon.size(px(17.)).text_color(quiet)))
+                .child(sign.bg(c.control).child(icon.size(px(17.)).text_color(quiet)))
                 .child(words(whose.clone(), more))
                 .into_any_element()
         };
@@ -121,14 +113,7 @@ impl Conversation {
             Some(map) => div().size_full().child(map.clone().cached(StyleRefinement::default().size_full())),
             None => {
                 let sign = Icon::Named("place").size(px(26.)).text_color(quiet);
-                div()
-                    .size_full()
-                    .rounded(px(11.))
-                    .bg(ink.opacity(0.07))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(sign)
+                div().size_full().rounded(px(11.)).bg(c.control).flex().items_center().justify_center().child(sign)
             }
         };
         let live = div()
@@ -148,57 +133,75 @@ impl Conversation {
             .text_color(c.on_waiting)
             .child(div().size(px(6.)).rounded_full().bg(c.on_waiting))
             .child(left(std::slice::from_ref(sharing)));
-        let ai = sharing.with_ai.then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .letters(style.metrics.caption)
-                .text_color(quiet)
-                .child(AssistantIcon::new(("location-light", number(sharing.id)), px(14.)))
-                .child(format!("Also shared with {}", HomeAssistant::called(cx)))
-        });
-        let mine = message.is_mine.then(|| self.steer(sharing, cx));
-        let trouble = lost.map(|lost| {
-            let (words, can_allow) = match lost {
-                Problem::NotAllowed => ("Location access is turned off in Windows.", true),
-                Problem::Unknown => ("Windows can't find your location right now.", true),
-                Problem::NotHere => ("Location sharing isn't supported on this system yet.", false),
-            };
-            div().letters(style.metrics.body).text_color(ink).child(words).when(can_allow, |this| {
-                this.child(Link::new(("allow", number(sharing.id)), "Open Windows settings", |_, _, cx| {
-                    cx.open_url(hub_position::SETTINGS);
-                }))
-            })
-        });
+        let label = format!("{whose}. {more}. {}", left(std::slice::from_ref(sharing)));
+        let below = self.below_map(sharing, (whose, more), lost, message.is_mine, cx);
         div()
             .id(("live-location", number(sharing.id)))
             .role(Role::Group)
-            .aria_label(format!("{whose}. {more}. {}", left(std::slice::from_ref(sharing))))
+            .aria_label(label)
             .w(px(WIDTH))
             .max_w_full()
             .p(px(4.))
             .flex()
             .flex_col()
             .child(div().relative().w_full().h(px(HEIGHT)).child(map).child(live))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(7.))
-                    .px(px(11.))
-                    .pt(px(9.))
-                    .pb(px(7.))
-                    .child(words(whose, more))
-                    .children(ai)
-                    .children(trouble)
-                    .children(mine),
-            )
+            .child(below)
             .into_any_element()
     }
 
+    /// Whose location it is, and what there is to say and do about it.
+    fn below_map(
+        &self,
+        sharing: &Sharing,
+        (whose, more): (SharedString, SharedString),
+        lost: Option<Problem>,
+        is_mine: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let style = cx.style();
+        let c = &style.colors;
+        let ai = sharing.with_ai.then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_caption(&style)
+                .text_color(c.text_secondary)
+                .child(AssistantIcon::new(("location-light", number(sharing.id)), px(14.)))
+                .child(format!("Also shared with {}", HomeAssistant::called(cx)))
+        });
+        let mine = is_mine.then(|| self.steer(sharing, cx));
+        let trouble = lost.map(|lost| {
+            let (words, can_allow) = match lost {
+                Problem::NotAllowed => ("Location access is turned off in Windows.", true),
+                Problem::Unknown => ("Windows can't find your location right now.", true),
+                Problem::NotHere => ("Location sharing isn't supported on this system yet.", false),
+            };
+            div().text_body(&style).child(words).when(can_allow, |this| {
+                this.child(Link::new(("allow", number(sharing.id)), "Open Windows settings", |_, _, cx| {
+                    cx.open_url(hub_position::SETTINGS);
+                }))
+            })
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(7.))
+            .px(px(11.))
+            .pt(px(9.))
+            .pb(px(7.))
+            .child(
+                div()
+                    .child(div().text_strong(&style).child(whose))
+                    .child(div().text_caption(&style).text_color(c.text_secondary).child(more)),
+            )
+            .children(ai)
+            .children(trouble)
+            .children(mine)
+    }
+
     /// What somebody can do about what they share themselves.
-    fn steer(&self, sharing: &Sharing, cx: &mut Context<Self>) -> AnyElement {
+    fn steer(&self, sharing: &Sharing, cx: &mut Context<Self>) -> Div {
         let id = number(sharing.id);
         let changing = self.changing.as_ref().filter(|(share, _)| *share == sharing.id).map(|(_, asks)| asks.clone());
         let is_changing = changing.is_some();
@@ -247,8 +250,6 @@ impl Conversation {
                 None => chats.read(cx).share_location_with_ai(&sharing, !sharing.with_ai),
             },
         );
-        let tools = div().flex().items_center().gap(px(7.)).child(stop).child(time).child(div().flex_1()).child(more);
-        // One's own messages have a strong colour, on which only light things can be read.
-        on_photo(tools).into_any_element()
+        div().flex().items_center().gap(px(7.)).child(stop).child(time).child(div().flex_1()).child(more)
     }
 }

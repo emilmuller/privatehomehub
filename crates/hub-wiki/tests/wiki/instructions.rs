@@ -1,14 +1,15 @@
 //! Pages that say what the AI should do.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use futures::future::BoxFuture;
+use hub_home::Doer;
 use hub_index::OPEN;
 use hub_protocol::{
     Audience::{Home, Private},
-    wiki::{AppliesTo, Topic, WikiSuggestion, WikiTopic},
+    wiki::{AppliesTo, Instruction, Topic, WikiSuggestion, WikiTopic},
 };
-use hub_wiki::{Ask, INSTRUCTIONS, Told, Topics};
+use hub_wiki::{Ask, INSTRUCTIONS, Orders, Told, Topics};
 
 use super::*;
 
@@ -19,8 +20,8 @@ struct Mail;
 
 impl Topics for Mail {
     fn topics(&self, user: Uuid, _: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<WikiTopic>>> {
-        let all = WikiTopic { applies_to: Topic::mail().into(), name: "Mail".into() };
-        let own = WikiTopic { applies_to: account(), name: "Mail to emil@example.org".into() };
+        let all = WikiTopic { applies_to: Topic::mail().into(), name: "Mail".into(), audience: Private };
+        let own = WikiTopic { name: "Mail to emil@example.org".into(), applies_to: account(), ..all.clone() };
         Box::pin(async move { Ok(if user == EMIL { vec![all, own] } else { vec![all] }) })
     }
 }
@@ -36,6 +37,10 @@ fn all_about_mail() -> Vec<AppliesTo> {
 
 fn asked(told: &[Told]) -> Vec<(&str, &str)> {
     told.iter().map(|told| (told.card.name.as_str(), told.asked.trim_end())).collect()
+}
+
+fn asked_of(told: &[Told]) -> Vec<(String, String)> {
+    asked(told).into_iter().map(|(name, words)| (name.to_owned(), words.to_owned())).collect()
 }
 
 fn page_for(applies_to: AppliesTo, name: &str, steps: Vec<Step>) -> Write {
@@ -120,6 +125,53 @@ async fn the_ai_goes_by_what_people_ask_for_and_by_nothing_else() {
     mine.write(Write { private: true, ..write(Some(id), gone(later)) }).await.unwrap();
     let told = mine.instructions(&[account()], Sight::Open).await.unwrap();
     assert_eq!(told[0].asked, "Notify him about flights at once\n");
+    kit.end().await;
+}
+
+/// Whoever does something about a line finds it again after somebody has changed it, moved it or restored it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_that_somebody_has_written_is_known_whatever_happens_to_it() {
+    let kit = Kit::new().await;
+    let home = kit.wikis.home();
+    let general = AppliesTo::Everything;
+    let short = home.instruct(&emil(), &general, "Keep it short").await.unwrap();
+    let dinner = home.instruct(&anna(), &general, "Dinner is at six").await.unwrap();
+    let list = changed(&page(&home, "General").await, |text| format!("# Every week\n- [ ] Water the *plants*\n{text}"));
+    home.save(&emil(), &list).await.unwrap();
+    let orders = async |user: Uuid| home.orders_of(user).await.unwrap().pop().unwrap();
+    let own = |orders: &Orders| -> Vec<(u32, String)> {
+        let own = orders.lines.iter().filter(|order| order.is_own);
+        own.map(|order| (order.line, order.text.clone())).collect()
+    };
+
+    let his = orders(EMIL).await;
+    assert_eq!((his.name.as_str(), &his.applies_to, his.lines.len()), ("General", &general, 4));
+    let plants = his.lines.iter().find(|order| order.text == "Water the plants").unwrap().line;
+    assert_eq!(own(&his), [(plants, "Water the plants".into()), (short.line, "Keep it short".into())]);
+    assert_eq!(own(&orders(ANNA).await), [(dinner.line, "Dinner is at six".to_owned())]);
+    assert!(his.lines.iter().any(|order| order.is_heading && order.text == "Every week"));
+
+    // Other words are another line, which knows what it was before. What marks it in a list stays.
+    let at = Instruction { page: short.page, line: plants };
+    assert_eq!(home.reword(&anna(), at, "Water the garden").await.unwrap(), None, "it is not hers");
+    let now = home.reword(&emil(), at, "Water\nthe garden").await.unwrap().unwrap();
+    let garden = orders(EMIL).await.lines.into_iter().find(|order| order.line == now.line).unwrap();
+    assert_eq!((garden.text.as_str(), &garden.before[..]), ("Water the garden", &[plants][..]));
+    assert!(page(&home, "General").await.text.contains("- [ ] Water the garden"));
+
+    let doer = Doer::new(Some(EMIL), false);
+    doer.does(home.withdraw(&emil(), now)).await.unwrap();
+    let ended = home.who_ended(now).await.unwrap().unwrap();
+    assert_eq!((ended.change, ended.is_assistant), (Some(doer.deed), false));
+    assert_eq!(home.who_ended(dinner).await.unwrap(), None);
+    assert_eq!(own(&orders(EMIL).await), [(short.line, "Keep it short".to_owned())]);
+    home.go_back(&emil(), short.page, 4).await.unwrap();
+    let back = orders(EMIL).await.lines.into_iter().find(|order| order.text == "Water the garden").unwrap();
+    assert_eq!(back.before, [now.line, plants]);
+    // What a task takes care of can be left out.
+    let but = HashSet::from([Instruction { page: short.page, line: back.line }]);
+    let told = home.instructions_but(&[general], Sight::Open, &but).await.unwrap();
+    assert_eq!(told[0].asked, "# Every week\nKeep it short\nDinner is at six\n");
     kit.end().await;
 }
 
@@ -215,12 +267,32 @@ async fn there_is_one_page_for_each_topic() {
     assert!(matches!(mine.page_about(&mail, Sight::All).await, Err(WikiError::NotFound)));
     mine.withdraw(&emil, all[0]).await.unwrap_err();
     mine.go_back(&emil, all[0].page, 3).await.unwrap();
+    let told = async || asked_of(&mine.instructions(std::slice::from_ref(&mail), Sight::All).await.unwrap());
+    let before = told().await;
+    assert_eq!((before.len(), before[0].0.as_str()), (1, "Mail (instructions)"));
     mine.drop_topic(&Topic::mail()).await.unwrap();
-    assert!(mine.instructions(&[mail], Sight::All).await.unwrap().is_empty());
+    assert_eq!(told().await, []);
     assert_eq!(
         mine.history(all[0].page, 1, Sight::All).await.unwrap()[0].why,
         "There is nothing left that it applies to"
     );
+
+    // It comes back with what it is about, and is called what that is called.
+    mine.restore_topic(&emil, &Topic::mail()).await.unwrap();
+    mine.restore_topic(&emil, &Topic::mail()).await.unwrap();
+    assert_eq!(told().await, before);
+    mine.rename_topic(&emil, &Topic::mail(), "Mail (instructions)", "Post [new]").await.unwrap();
+    mine.rename_topic(&emil, &Topic::mail(), "Mail", "Letters").await.unwrap();
+    assert_eq!(told().await, [("Post new".to_owned(), before[0].1.clone())]);
+    // Somebody who takes it away does not want it back.
+    mine.remove_page(&emil, all[0].page).await.unwrap();
+    mine.restore_topic(&emil, &Topic::mail()).await.unwrap();
+    assert_eq!(told().await, []);
+
+    // A longer text keeps its lines.
+    mine.instruct_at_length(&emil, &mail, "# Tone\nBe short.\n\n- No emojis\n- No greetings").await.unwrap();
+    let words = "# Tone\nBe short.\n\n- No emojis\n- No greetings".to_owned();
+    assert_eq!(told().await, [("Mail (instructions)".to_owned(), words)]);
     // Everybody at home can say what the AI should do for all of them.
     let home = kit.wikis.home();
     home.instruct(&anna(), &AppliesTo::Everything, "Speak Norwegian").await.unwrap();

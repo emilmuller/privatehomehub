@@ -1,7 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::component::input::{Escape, MoveDown};
@@ -10,6 +10,7 @@ use gpui_kit::{
     App, Bounds, Div, ElementId, FocusHandle, KeyDownEvent, Pixels, Point, Role, ScrollHandle, SharedString, Stateful,
     UniformListScrollHandle, Window, canvas, fill, point, px, size,
 };
+use web_time::Instant;
 
 use crate::{
     ActiveStyle, Icon,

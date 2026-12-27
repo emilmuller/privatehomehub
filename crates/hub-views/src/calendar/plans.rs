@@ -58,7 +58,7 @@ pub fn plans_on(day: Date, zone: &TimeZone, occurrences: &[Occurrence], calendar
             color,
             icon,
             is_mark,
-            is_private: calendar.is_some_and(|calendar| calendar.audience != Audience::Home),
+            is_private: it.seen_by(calendar) != Audience::Home,
         })
     };
     // Something without a length is on, too.

@@ -7,12 +7,13 @@
 use std::{
     collections::{HashMap, VecDeque},
     future::Future,
-    sync::{Arc, Mutex, PoisonError, RwLock},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use hub_words::cut;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use parking_lot::{Mutex, RwLock};
 use rquickjs::{CatchResultExt, Context, Ctx, Function, Runtime, context::EvalOptions};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -41,7 +42,7 @@ pub struct Log(Arc<Mutex<VecDeque<String>>>);
 
 impl Log {
     pub fn note(&self, words: &str) {
-        let mut notes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut notes = self.0.lock();
         if notes.len() == NOTES {
             notes.pop_front();
         }
@@ -50,7 +51,7 @@ impl Log {
     }
 
     pub fn read(&self) -> Vec<String> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).iter().cloned().collect()
+        self.0.lock().iter().cloned().collect()
     }
 }
 
@@ -160,7 +161,7 @@ fn runtime(
     runtime.set_memory_limit(MEMORY);
     runtime.set_max_stack_size(512 * 1024);
     runtime.set_interrupt_handler(Some(Box::new(move || {
-        let since = *busy_since.lock().unwrap_or_else(PoisonError::into_inner);
+        let since = *busy_since.lock();
         let is_late = ends.is_some_and(|ends| ends <= tokio::time::Instant::now());
         stop.is_cancelled() || is_late || since.elapsed() > LONGEST_THOUGHT
     })));
@@ -211,9 +212,9 @@ fn execute(
 ) -> Outcome {
     let busy_since = Arc::new(Mutex::new(Instant::now()));
     let secrets = world.secrets.clone();
-    let hide = |text: &str| secrets.read().unwrap_or_else(PoisonError::into_inner).hide(text);
+    let hide = |text: &str| secrets.read().hide(text);
     let mut settings = world.settings.clone();
-    for name in secrets.read().unwrap_or_else(PoisonError::into_inner).names() {
+    for name in secrets.read().names() {
         settings.insert(name.into(), Secrets::mark(name).into());
     }
     let does = match task {
@@ -228,7 +229,7 @@ fn execute(
         let host = Host { world, handle, stop: stop.clone(), ends, lines: HashMap::new(), next: 0, busy_since };
         let host = Mutex::new(host);
         let call = move |what: String, input: String| -> String {
-            let mut host = host.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut host = host.lock();
             host.call(&what, &input)
         };
         context.with(|ctx| {
@@ -295,7 +296,7 @@ impl Host {
             Err(No::Bad(why)) => json!({ "bad": why }),
             Err(No::Outside(why)) => json!({ "outside": why }),
         };
-        *self.busy_since.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+        *self.busy_since.lock() = Instant::now();
         answer.to_string()
     }
 
@@ -313,7 +314,7 @@ impl Host {
     }
 
     fn secrets(&self) -> Secrets {
-        self.world.secrets.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.world.secrets.read().clone()
     }
 
     fn answer(&mut self, what: &str, input: &str) -> Result<Value, No> {
@@ -358,7 +359,7 @@ impl Host {
                     other => Some(other.to_string()),
                 };
                 (self.world.keep)(&name, value.as_deref()).map_err(No::Outside)?;
-                let mut known = self.world.secrets.write().unwrap_or_else(PoisonError::into_inner);
+                let mut known = self.world.secrets.write();
                 Ok(match value {
                     Some(value) => {
                         known.put(&name, Zeroizing::new(value));

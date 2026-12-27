@@ -2,8 +2,8 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, MouseButton, MouseDownEvent, Window, div, px};
-use hub_app::{app_settings, icon_of};
-use hub_client::protocol::{Audience, MapPlace};
+use hub_app::{app_settings, icon_of, seen_sign};
+use hub_client::protocol::MapPlace;
 use hub_map::Spot;
 use hub_ui::{
     ActiveStyle, Edge, Field, Icon, Notice, Picture, Rows, Scrolls, Side, StyledText, Tone, Tools, in_order,
@@ -126,7 +126,6 @@ impl MapPage {
         let saved = self.saved.ready().map(Vec::as_slice).unwrap_or_default();
         let items = saved.iter().enumerate().map(|(number, saved)| {
             let (row, is_here) = (Row::Saved(saved.id), self.row == Some(Row::Saved(saved.id)));
-            let is_mine = saved.audience == Audience::Private;
             let icon = match icon_of(&saved.place, cx) {
                 Some(emoji) => Picture::new(&emoji).size(wide(18.)).into_any_element(),
                 None => side_icon(Icon::Named("bookmark"), cx).into_any_element(),
@@ -134,9 +133,7 @@ impl MapPage {
             let line = self
                 .keys
                 .item_with(("saved", number), icon, saved.place.name.clone(), None, is_here, cx)
-                .when(is_mine, |this| {
-                    this.child(Icon::Lock.size(px(14.)).flex_none().text_color(style.colors.text_tertiary))
-                })
+                .child(seen_sign(("saved-seen", number), saved.audience, cx))
                 .on_click(cx.listener(move |this, _, window, cx| this.select(row, window, cx)))
                 .on_mouse_down(MouseButton::Right, self.asks(row, cx));
             (saved.id, line)

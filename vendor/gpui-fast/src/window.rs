@@ -520,21 +520,24 @@ pub(crate) struct FocusRef {
 impl FocusId {
     /// Obtains whether the element associated with this handle is currently focused.
     pub fn is_focused(&self, window: &Window) -> bool {
+        crate::fast::focus_reads::has(window, *self);
         window.focus == Some(*self)
     }
 
     /// Obtains whether the element associated with this handle contains the focused
     /// element or is itself focused.
     pub fn contains_focused(&self, window: &Window, cx: &App) -> bool {
+        crate::fast::focus_reads::contains(window, *self);
         window
-            .focused(cx)
+            .focused_handle(cx)
             .is_some_and(|focused| self.contains(focused.id, window))
     }
 
     /// Obtains whether the element associated with this handle is contained within the
     /// focused element or is itself focused.
     pub fn within_focused(&self, window: &Window, cx: &App) -> bool {
-        let focused = window.focused(cx);
+        crate::fast::focus_reads::within(window);
+        let focused = window.focused_handle(cx);
         focused.is_some_and(|focused| focused.id.contains(*self, window))
     }
 
@@ -3150,6 +3153,12 @@ impl Window {
 
     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.
     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
+        crate::fast::focus_reads::which(self);
+        self.focused_handle(cx)
+    }
+
+    /// The same, but the view that is drawn doesn't depend on it.
+    fn focused_handle(&self, cx: &App) -> Option<FocusHandle> {
         self.focus
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
     }
@@ -3172,12 +3181,10 @@ impl Window {
         }
 
         self.end_composition_before_focusing_native_view(handle.id, cx);
-        self.focus = Some(handle.id);
+        crate::fast::focus_reads::go(self, Some(handle.id));
         self.sync_native_view_focus();
         self.focus_generation = self.focus_generation.wrapping_add(1);
         self.clear_pending_keystrokes(cx);
-
-        self.refresh();
     }
 
     /// Remove focus from all elements within this context's window.
@@ -3191,9 +3198,8 @@ impl Window {
         if self.focus.is_some() {
             self.focus_generation = self.focus_generation.wrapping_add(1);
         }
-        self.focus = None;
+        crate::fast::focus_reads::go(self, None);
         self.sync_native_view_focus();
-        self.refresh();
     }
 
     /// Blur the window and don't allow anything in it to be focused again.
@@ -4394,7 +4400,9 @@ impl Window {
             } else if self.sprite_atlas.take_glyphs_invalidated() {
                 self.glyph_cache.clear();
             }
+            crate::fast::texts::begin_frame(self);
             self.draw_roots(cx);
+            crate::fast::texts::end_frame(self);
             #[cfg(feature = "profiler")]
             {
                 let viewport_size = self.viewport_size;
@@ -4443,7 +4451,7 @@ impl Window {
         crate::fast::layout_key::WindowLayout::end_frame(&mut self.fast_layout);
         self.text_system().finish_frame();
         crate::fast::global_id::GlobalIdCache::finish_frame(&mut self.global_ids);
-        crate::fast::retained::finish_retained_frame(self);
+        crate::fast::retained::finish_retained_frame(self, cx);
         crate::fast::hover_look::present(self);
         self.next_frame.finish(&mut self.rendered_frame);
 
@@ -4461,6 +4469,7 @@ impl Window {
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
         let mut focus_before_listeners = self.focus;
+        let is_new_path = crate::fast::focus_reads::follow(self); // fast
 
         if previous_focus_path != current_focus_path
             || previous_window_active != current_window_active
@@ -4505,8 +4514,8 @@ impl Window {
         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
         // schedule another frame here to render the new focus state and dispatch the
         // resulting focus events.
-        if self.focus != focus_before_listeners {
-            self.refresh();
+        if is_new_path || self.focus != focus_before_listeners {
+            crate::fast::focus_reads::draw(self);
         }
         self.needs_present.set(true);
 
@@ -6087,6 +6096,13 @@ impl Window {
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
+        crate::fast::texts::note(
+            self,
+            "icon",
+            if path.is_empty() { "icon" } else { &path },
+            bounds,
+            color,
+        );
         let element_opacity = self.element_opacity();
         let bounds = self.snap_bounds(bounds);
 
@@ -8081,6 +8097,7 @@ impl Window {
 
     /// Returns the current context stack.
     pub fn context_stack(&self) -> Vec<KeyContext> {
+        crate::fast::focus_reads::which(self); // fast
         let node_id = self.focus_node_id_in_rendered_frame(self.focus);
         let dispatch_tree = &self.rendered_frame.dispatch_tree;
         dispatch_tree
@@ -8092,6 +8109,7 @@ impl Window {
 
     /// Returns all available actions for the focused element.
     pub fn available_actions(&self, cx: &App) -> Vec<Box<dyn Action>> {
+        crate::fast::focus_reads::which(self); // fast
         let node_id = self.focus_node_id_in_rendered_frame(self.focus);
         let mut actions = self.rendered_frame.dispatch_tree.available_actions(node_id);
         for action_type in cx.global_action_listeners.keys() {

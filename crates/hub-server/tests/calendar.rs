@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::{
     Router,
@@ -21,6 +21,7 @@ use hub_client::{
     },
 };
 use jiff::civil::{Date, date};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
@@ -374,7 +375,7 @@ impl School {
             format!("BEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:{title}\r\nDTSTART;VALUE=DATE:{day}\r\nEND:VEVENT\r\n")
         });
         let events: String = events.collect();
-        *self.file.lock().unwrap() = format!(
+        *self.file.lock() = format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//School//EN\r\nX-WR-CALNAME:Hill School\r\n{events}END:VCALENDAR\r\n"
         );
     }
@@ -382,10 +383,10 @@ impl School {
     async fn open(&self) -> String {
         let school = self.clone();
         let answer = async move |headers: HeaderMap| {
-            let file = school.file.lock().unwrap().clone();
+            let file = school.file.lock().clone();
             let tag = format!("\"{}\"", file.len());
             let same = headers.get("if-none-match").is_some_and(|known| known == tag.as_str());
-            school.asked.lock().unwrap().push(same);
+            school.asked.lock().push(same);
             let status = if same { StatusCode::NOT_MODIFIED } else { StatusCode::OK };
             (status, [("etag", tag)], if same { String::new() } else { file })
         };
@@ -443,7 +444,7 @@ async fn follows_a_calendar_of_somebody_else() {
     sqlx::query(due).execute(&mut hub.home().await).await.unwrap();
     calendars.look_at_followed().await;
     calendars.look_at_followed().await;
-    assert_eq!(school.asked.lock().unwrap()[1..], [false, true], "it asks for changes only, and not too often");
+    assert_eq!(school.asked.lock()[1..], [false, true], "it asks for changes only, and not too often");
 
     // Whoever stops following can keep what is there.
     let details = CalendarDetails { content: CalendarContent::Events, ..added.details.clone() };

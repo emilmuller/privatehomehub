@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::{collections::BTreeSet, path::Path, sync::Mutex};
+use std::{collections::BTreeSet, path::Path};
 
 use common::{TestHub, database, family, owner, people::Person, refusal};
 use hub_client::{
@@ -19,6 +19,7 @@ use hub_client::{
 use hub_export::{Outcome, Part, Wanted, export};
 use hub_import::{Choices, Hints, Import, look};
 use jiff::civil::date;
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 /// Every file in a folder, by the way to it.
@@ -137,7 +138,7 @@ async fn people_take_their_things_along() {
     // Only what is his, and what others wrote to him.
     let mine = Wanted { folder: folder.path().join("mine"), shared: false };
     let heard = Mutex::new(Vec::new());
-    let outcome = export(&emil.session, &chats, &mine, |now| heard.lock().unwrap().push(now)).await.unwrap();
+    let outcome = export(&emil.session, &chats, &mine, |now| heard.lock().push(now)).await.unwrap();
     let all = files(&mine.folder);
     let wanted = [
         "Calendars/Personal.ics",
@@ -162,7 +163,7 @@ async fn people_take_their_things_along() {
     ];
     assert_eq!(tables, known.map(str::to_owned).into());
     assert_eq!(outcome, Outcome { files: all.len(), left_out: vec![] });
-    let heard = heard.into_inner().unwrap();
+    let heard = heard.into_inner();
     let last = heard.iter().rfind(|now| now.part == Part::Files).unwrap();
     assert_eq!(last.done, last.all);
     let read = |name: &str| std::fs::read_to_string(mine.folder.join(name)).unwrap();

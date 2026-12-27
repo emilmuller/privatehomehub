@@ -10,7 +10,7 @@ use std::{
     collections::BTreeMap,
     future::poll_fn,
     task::Poll,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use futures::{
@@ -25,6 +25,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, AsyncApp, Context, Div, ElementId, Global, Task, WeakEntity, Window, div, posed,
 };
+use web_time::Instant;
 
 /// After this long, a page that isn't there yet says itself what it's waiting for. Whoever clicks wants an answer.
 pub const PATIENCE: Duration = Duration::from_millis(250);

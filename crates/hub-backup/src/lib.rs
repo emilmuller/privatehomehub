@@ -23,7 +23,7 @@ mod words;
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc,
         atomic::{
             AtomicBool,
             Ordering::{Relaxed, SeqCst},
@@ -41,6 +41,7 @@ use hub_postgres::Snapshots;
 use hub_protocol::{
     Backup, BackupOverview, Era, FilesHome, FoundBackup, NewBackup, Offer, PlaceConfig, Returning, clean_name,
 };
+use parking_lot::{Mutex, MutexGuard};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -129,11 +130,11 @@ impl Backups {
     }
 
     fn settings(&self) -> MutexGuard<'_, Settings> {
-        self.0.settings.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.settings.lock()
     }
 
     fn returning(&self) -> MutexGuard<'_, Option<Returning>> {
-        self.0.returning.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.returning.lock()
     }
 
     /// Keeps all copies up to date, and everything where it should be, for as long as the hub runs.

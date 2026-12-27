@@ -9,12 +9,7 @@
 //! Only Windows has the place for them so far. Elsewhere they are windows without a frame, which stay where they opened,
 //! and they have glass only with `HUB_WALLPAPER`.
 
-use std::{
-    collections::HashSet,
-    rc::Rc,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{collections::HashSet, rc::Rc, sync::Arc, time::Duration};
 
 use futures::{
     StreamExt,
@@ -27,6 +22,7 @@ use gpui_kit::{
     canvas, div, point, px, size,
 };
 use uuid::Uuid;
+use web_time::Instant;
 
 use crate::{
     ActiveStyle, OnGlass, Style, clear_glass, on_photo::beside_night, remove_system_shadow, see_through, window_options,

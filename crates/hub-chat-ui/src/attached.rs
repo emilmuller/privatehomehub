@@ -2,6 +2,7 @@
 //! which goes to the person's private files and is only named in the message.
 
 use std::{
+    io,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -85,23 +86,23 @@ pub fn format_of(path: &Path) -> Option<ImageFormat> {
     ImageFormat::from_mime_type(picture_type(path.file_name()?.to_str()?)?)
 }
 
-/// Reads files from this computer. Takes a moment.
-pub fn read(paths: Vec<PathBuf>) -> Vec<Found> {
-    let files = paths.into_iter().filter(|path| path.is_file());
-    let found = files.map(|path| {
-        let name = path.to_string_lossy();
-        let size = std::fs::metadata(&path).map_or(u64::MAX, |about| about.len());
-        let picture = format_of(&path).filter(|_| is_picture(&name, size));
-        match picture.and_then(|format| Some((format, std::fs::read(&path).ok()?))) {
-            Some((format, bytes)) => Found::Picture(Arc::new(Image::from_bytes(format, bytes))),
-            None => Found::File(path),
-        }
-    });
-    found.collect()
+/// Reads files from this computer. Folders are left out.
+pub async fn read(paths: Vec<PathBuf>) -> Vec<Found> {
+    let mut found = Vec::new();
+    for path in paths {
+        let Ok(size) = hub_disk::size(&path).await else { continue };
+        let picture = format_of(&path).filter(|_| is_picture(&path.to_string_lossy(), size));
+        let read = match picture {
+            Some(format) => hub_disk::read(&path).await.ok().map(|bytes| Image::from_bytes(format, bytes)),
+            None => None,
+        };
+        found.push(read.map_or(Found::File(path), |picture| Found::Picture(Arc::new(picture))));
+    }
+    found
 }
 
-/// A picture that somebody copied. If models cannot look at it as it is, it becomes a file.
-pub fn pasted(image: &Image) -> Option<Found> {
+/// What a picture that somebody copied is called from now on. Nothing if it can't go along.
+pub fn name_of_pasted(image: &Image) -> Option<String> {
     let ending = match image.format {
         ImageFormat::Png => "png",
         ImageFormat::Jpeg => "jpg",
@@ -111,15 +112,19 @@ pub fn pasted(image: &Image) -> Option<Found> {
         ImageFormat::Tiff => "tiff",
         _ => return None,
     };
-    let name = format!("Pasted {}.{ending}", ZonedDateTime::now().strftime("%Y-%m-%d %H.%M.%S"));
+    Some(format!("Pasted {}.{ending}", ZonedDateTime::now().strftime("%Y-%m-%d %H.%M.%S")))
+}
+
+/// If models cannot look at it as it is, it becomes a file.
+pub async fn pasted(name: String, image: Image) -> io::Result<Found> {
     if is_picture(&name, image.bytes.len() as u64) {
-        return Some(Found::Picture(Arc::new(image.clone())));
+        return Ok(Found::Picture(Arc::new(image)));
     }
     let folder = for_a_moment().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&folder).ok()?;
+    hub_disk::create_dir_all(&folder).await?;
     let path = folder.join(name);
-    std::fs::write(&path, &image.bytes).ok()?;
-    Some(Found::File(path))
+    hub_disk::write(&path, &image.bytes).await?;
+    Ok(Found::File(path))
 }
 
 #[cfg(test)]
@@ -128,8 +133,8 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn pictures_go_into_the_message_and_everything_else_is_a_file() {
+    #[tokio::test]
+    async fn pictures_go_into_the_message_and_everything_else_is_a_file() {
         let folder = std::env::temp_dir().join(format!("homehub-attached-{}", Uuid::new_v4()));
         std::fs::create_dir_all(folder.join("a folder.png")).unwrap();
         let path = |name: &str| folder.join(name);
@@ -137,7 +142,7 @@ mod tests {
         std::fs::write(path("invoice.pdf"), b"%PDF").unwrap();
         std::fs::write(path("huge.png"), vec![0; LARGEST_PICTURE as usize + 1]).unwrap();
         let names = ["note.JPG", "invoice.pdf", "huge.png", "a folder.png", "gone.pdf"];
-        let found = read(names.iter().map(|name| path(name)).collect());
+        let found = read(names.iter().map(|name| path(name)).collect()).await;
         std::fs::remove_dir_all(&folder).unwrap();
         let found: Vec<_> = found.iter().map(|found| matches!(found, Found::Picture(_))).collect();
         assert_eq!(found, [true, false, false]);

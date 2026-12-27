@@ -115,7 +115,8 @@ impl Shot {
             words: self.words.unwrap_or_default(),
             aurora: [self.aurora(), 0., 0., 0.],
         };
-        let sky = [turned(self.moment, longitude), latitude.to_radians() as f32, 0., 0.];
+        let turned = hub_earth::turned(self.moment) + longitude.to_radians();
+        let sky = [turned as f32, latitude.to_radians() as f32, 0., 0.];
         (view, sky)
     }
 }
@@ -155,10 +156,4 @@ fn lightning(life: f32, thunder: f32) -> (f32, f32) {
     }
     let bright = smooth(0., 0.12, since) * (-since * 2.6).exp();
     (0.15 + 0.7 * random(4.1), bright * thunder.min(1.) * (0.6 + 0.4 * random(9.2)))
-}
-
-/// How far the sky over a place has turned, in radians.
-fn turned(moment: Timestamp, longitude: f64) -> f32 {
-    let days = moment.as_millisecond() as f64 / 86_400_000. - 10_957.5;
-    (280.460_618_37 + 360.985_647_366_29 * days + longitude).rem_euclid(360.).to_radians() as f32
 }

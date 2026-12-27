@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -13,6 +13,7 @@ use std::{
 use hub_calls::{CallView, Caller, Chats, Ending, Entered, Entering, From, Giving, Guest, Setup, Stage, ToGuest};
 use hub_protocol::{HubKey, chats::Address};
 use hub_relay::{Joining, Left, Passing, Way};
+use parking_lot::Mutex;
 use tokio::{
     runtime::Runtime,
     sync::mpsc::{UnboundedSender, unbounded_channel},
@@ -69,7 +70,7 @@ struct Chat {
 impl Chats for Chat {
     fn signal(&self, chat: Uuid, data: Vec<u8>) {
         let from = From { chat, account: self.account, device: self.device };
-        let devices: Vec<Caller> = self.room.devices.lock().unwrap().iter().map(|it| it.2.clone()).collect();
+        let devices: Vec<Caller> = self.room.devices.lock().iter().map(|it| it.2.clone()).collect();
         devices.iter().for_each(|other| other.hear(from, &data));
     }
 
@@ -77,14 +78,14 @@ impl Chats for Chat {
         if self.room.is_new.load(Ordering::Relaxed) {
             return None;
         }
-        let epoch = *self.room.epoch.lock().unwrap();
+        let epoch = *self.room.epoch.lock();
         let mut key = [epoch as u8; 32];
         key[..16].copy_from_slice(call.as_bytes());
         Some((epoch, Zeroizing::new(key)))
     }
 
     fn over(&self, _: Uuid, _: bool, ending: Ending) {
-        self.room.over.lock().unwrap().push((self.account, ending));
+        self.room.over.lock().push((self.account, ending));
     }
 
     fn is_group(&self, _: Uuid) -> bool {
@@ -92,7 +93,7 @@ impl Chats for Chat {
     }
 
     fn is_away(&self) -> bool {
-        self.room.only_two && self.room.away.lock().unwrap().contains_key(&self.account)
+        self.room.only_two && self.room.away.lock().contains_key(&self.account)
     }
 
     fn enter(&self, entering: Entering, answer: Box<dyn FnOnce(Option<Entered>) + Send>) {
@@ -101,7 +102,7 @@ impl Chats for Chat {
         runtime.spawn(async move {
             let Entering { chat, call, video, part, terms, .. } = entering;
             let joining = Joining { chat, call, video, who: address(account), device, part, terms };
-            let is_away = room.away.lock().unwrap().contains_key(&account);
+            let is_away = room.away.lock().contains_key(&account);
             let joined = if is_away {
                 // Between the two hubs, everything takes 20 ms in each direction.
                 let (there, mut arrives) = unbounded_channel::<(Instant, Vec<u8>)>();
@@ -127,7 +128,7 @@ impl Chats for Chat {
                         passes.arrived(&packet);
                     }
                 });
-                room.away.lock().unwrap().insert(account, Some(passing));
+                room.away.lock().insert(account, Some(passing));
                 joined
             } else {
                 calls.join(joining).await.unwrap()
@@ -138,22 +139,22 @@ impl Chats for Chat {
     }
 
     fn decide(&self, _: Uuid, guest: Uuid, is_in: bool) {
-        self.room.decided.lock().unwrap().push((guest, is_in));
+        self.room.decided.lock().push((guest, is_in));
     }
 
     fn tell_guest(&self, told: ToGuest, answer: Box<dyn FnOnce(bool) + Send>) {
-        let mut all = self.room.told.lock().unwrap();
+        let mut all = self.room.told.lock();
         // The first one gets lost.
         answer(!all.is_empty());
         all.push(told);
     }
 
     fn new_key(&self, _: Uuid, epoch: u64) {
-        let mut now = self.room.epoch.lock().unwrap();
+        let mut now = self.room.epoch.lock();
         assert_eq!(*now, epoch);
         *now += 1;
         drop(now);
-        self.room.devices.lock().unwrap().iter().for_each(|it| it.2.look_at_keys());
+        self.room.devices.lock().iter().for_each(|it| it.2.look_at_keys());
     }
 
     fn leave(&self, chat: Uuid, _: bool, _: bool) {
@@ -163,7 +164,7 @@ impl Chats for Chat {
             let left = calls.leave(chat, address(account), device).await;
             if let Some(Left { was_last: true, lasted }) = left.filter(|_| !room.only_two) {
                 let ending = lasted.map_or(Ending::Missed, |lasted| Ending::Done { lasted });
-                room.over.lock().unwrap().push((account, ending));
+                room.over.lock().push((account, ending));
             }
         });
     }
@@ -179,7 +180,7 @@ fn device(room: &Arc<Room>, account: Uuid) -> Caller {
         ..Setup::default()
     };
     let caller = Caller::start(setup, Chat { room: room.clone(), account, device }).unwrap();
-    room.devices.lock().unwrap().push((account, device, caller.clone()));
+    room.devices.lock().push((account, device, caller.clone()));
     caller
 }
 
@@ -220,7 +221,7 @@ fn somebody_calls_and_somebody_answers() {
 
     // It is heard, stays heard with new keys, and both know what comes from the other.
     std::thread::sleep(Duration::from_millis(1500));
-    *room.epoch.lock().unwrap() += 1;
+    *room.epoch.lock() += 1;
     at_anna.look_at_keys();
     std::thread::sleep(Duration::from_millis(300));
     at_bob.look_at_keys();
@@ -238,7 +239,7 @@ fn somebody_calls_and_somebody_answers() {
     at_bob.hang_up(call.id);
     sees(&at_anna, "the end", <[_]>::is_empty);
     sees(&at_bob, "the end", <[_]>::is_empty);
-    let over = room.over.lock().unwrap().clone();
+    let over = room.over.lock().clone();
     assert!(matches!(over[..], [(who, Ending::Done { lasted })] if who == anna && lasted.as_secs() >= 3), "{over:?}");
 }
 
@@ -269,7 +270,7 @@ fn both_call_at_once() {
     two[1].hang_up(calls[1]);
     // Either of them may be the one who says that it is over.
     two.iter().for_each(|caller| _ = sees(caller, "the end", <[_]>::is_empty));
-    assert_eq!(room.over.lock().unwrap().len(), 1);
+    assert_eq!(room.over.lock().len(), 1);
 }
 
 #[test]
@@ -281,7 +282,7 @@ fn says_no() {
     assert!(call.video);
     two[1].hang_up(call.id);
     sees(&two[0], "the end", <[_]>::is_empty);
-    assert_eq!(room.over.lock().unwrap()[0].1, Ending::Declined);
+    assert_eq!(room.over.lock()[0].1, Ending::Declined);
 }
 
 #[test]
@@ -314,7 +315,7 @@ fn a_group_talks_through_the_hub() {
     });
 
     // New keys while three talk, and one more who comes later.
-    *room.epoch.lock().unwrap() += 1;
+    *room.epoch.lock() += 1;
     [&anna, &bob, &carla, &dan].into_iter().for_each(Caller::look_at_keys);
     dan.call(chat, false);
     for caller in [&anna, &bob, &carla, &dan] {
@@ -341,7 +342,7 @@ fn a_group_talks_through_the_hub() {
         std::thread::sleep(Duration::from_millis(20));
     }
     std::thread::sleep(Duration::from_millis(100));
-    let over = room.over.lock().unwrap().clone();
+    let over = room.over.lock().clone();
     // Only one of them. Dan goes as soon as he hears that Carla does, so either may be the last in the room.
     assert!(matches!(over[..], [(who, Ending::Done { .. })] if accounts[2..].contains(&who)), "{over:?}");
 }
@@ -351,7 +352,7 @@ fn two_homes_talk_through_both_hubs() {
     let room = Arc::new(Room::group());
     let chat = Uuid::new_v4();
     let accounts = [(); 3].map(|()| Uuid::new_v4());
-    room.away.lock().unwrap().extend([(accounts[1], None), (accounts[2], None)]);
+    room.away.lock().extend([(accounts[1], None), (accounts[2], None)]);
     let [anna, kari, nils] = accounts.map(|account| device(&room, account));
     let start = Instant::now();
     anna.call(chat, true);
@@ -374,7 +375,7 @@ fn two_homes_talk_through_both_hubs() {
     }
     let far = kari.calls().borrow()[0].quality.round_trip;
     assert!(far >= BETWEEN * 2 && far < BETWEEN * 4, "{far:?}");
-    let ports = room.away.lock().unwrap().values().filter(|passing| passing.is_some()).count();
+    let ports = room.away.lock().values().filter(|passing| passing.is_some()).count();
     assert_eq!(ports, 2);
 }
 
@@ -410,24 +411,24 @@ fn guests_get_a_new_key_once_somebody_admits_them() {
     // The hub alone cannot let anybody in.
     everybody(vec![maria.clone()]);
     std::thread::sleep(Duration::from_millis(700));
-    assert!(room.told.lock().unwrap().is_empty() && *room.epoch.lock().unwrap() == 0);
+    assert!(room.told.lock().is_empty() && *room.epoch.lock() == 0);
 
     maria.is_admitted = false;
     everybody(vec![maria.clone()]);
     bob.admit(maria.id);
-    waits("the hub hears of it", &|| room.decided.lock().unwrap().contains(&(maria.id, true)));
+    waits("the hub hears of it", &|| room.decided.lock().contains(&(maria.id, true)));
     maria.is_admitted = true;
     everybody(vec![maria.clone()]);
     for caller in [&anna, &bob] {
         sees(caller, "Maria", |calls| calls[0].others.iter().any(|other| other.guest.as_deref() == Some("Maria")));
     }
-    waits("she gets it again", &|| room.told.lock().unwrap().len() >= 2);
-    let told = room.told.lock().unwrap().pop().unwrap();
+    waits("she gets it again", &|| room.told.lock().len() >= 2);
+    let told = room.told.lock().pop().unwrap();
     assert_eq!((told.guest, told.epoch, told.people.len(), told.key[31]), (maria.id, 1, 3, 1));
 
     anna.remove(maria.id);
-    waits("the hub hears of it", &|| room.decided.lock().unwrap().contains(&(maria.id, false)));
-    waits("nobody uses a key she knows", &|| *room.epoch.lock().unwrap() == 2);
+    waits("the hub hears of it", &|| room.decided.lock().contains(&(maria.id, false)));
+    waits("nobody uses a key she knows", &|| *room.epoch.lock() == 2);
     sees(&bob, "that she is gone", |calls| calls[0].others.len() == 1);
 }
 
@@ -439,7 +440,7 @@ fn hears_one(calls: &[CallView]) -> bool {
 fn somebody_who_is_not_at_home_picks_up() {
     let room = Arc::new(Room::two());
     let (anna, bob, chat) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-    room.away.lock().unwrap().insert(bob, None);
+    room.away.lock().insert(bob, None);
     let (at_anna, at_bob, bobs_tablet) = (device(&room, anna), device(&room, bob), device(&room, bob));
     at_anna.call(chat, true);
     let ringing = |calls: &[CallView]| calls.len() == 1 && calls[0].stage == Stage::Ringing;
@@ -455,7 +456,7 @@ fn somebody_who_is_not_at_home_picks_up() {
     std::thread::sleep(Duration::from_secs(1));
     at_bob.hang_up(call);
     sees(&at_anna, "the end", <[_]>::is_empty);
-    let over = room.over.lock().unwrap().clone();
+    let over = room.over.lock().clone();
     assert!(matches!(over[..], [(who, Ending::Done { .. })] if who == anna), "{over:?}");
 }
 
@@ -474,7 +475,7 @@ fn a_call_goes_on_when_somebody_leaves_the_house() {
     let began = [&at_anna, &at_bob].map(since);
 
     // Bob's device notices that it is somewhere else.
-    room.away.lock().unwrap().insert(bob, None);
+    room.away.lock().insert(bob, None);
     let start = Instant::now();
     at_bob.moved();
     sees(&at_bob, "that it looks for a way", |calls| calls[0].interrupted);
@@ -484,14 +485,14 @@ fn a_call_goes_on_when_somebody_leaves_the_house() {
 
     // Now the way through the hub breaks, and nobody says so.
     std::thread::sleep(Duration::from_secs(1));
-    room.away.lock().unwrap().insert(bob, None);
+    room.away.lock().insert(bob, None);
     let start = Instant::now();
     sees(&at_bob, "that the line is gone", |calls| calls[0].interrupted);
     println!("Bob's device knows after {:?}", start.elapsed());
     let still = [&at_anna, &at_bob].map(since);
     println!("They hear each other again after {:?}", start.elapsed());
     assert_eq!(began, still, "it is the same call");
-    assert!(room.over.lock().unwrap().is_empty());
+    assert!(room.over.lock().is_empty());
     at_anna.hang_up(call);
     sees(&at_bob, "the end", <[_]>::is_empty);
 }

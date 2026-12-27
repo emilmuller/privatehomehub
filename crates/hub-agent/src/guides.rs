@@ -12,6 +12,7 @@ pub enum Guide {
     Building,
     LaterWork,
     Making,
+    Coding,
     Wiki,
     Designing,
     Programming,
@@ -25,7 +26,8 @@ impl Guide {
             Self::Audience => "For whom you write something down",
             Self::Building => "How you build what is missing",
             Self::LaterWork => "Working later and by yourself",
-            Self::Making => "How you make things",
+            Self::Making => "How you work with files",
+            Self::Coding => "How you make websites and programs",
             Self::Wiki => "How you keep what you know",
             Self::Designing => "How you design",
             Self::Programming => "How you write programs for their devices",
@@ -39,6 +41,7 @@ impl Guide {
             Self::Building => BUILDING,
             Self::LaterWork => LATER_WORK,
             Self::Making => MAKING,
+            Self::Coding => CODING,
             Self::Wiki => WIKI,
             Self::Designing => hub_screens::DESIGNING,
             Self::Programming => hub_screens::PROGRAMMING,
@@ -49,19 +52,18 @@ impl Guide {
 
 const DATA: &str = "\
 These are PostgreSQL databases that you may shape as you like: home is shared by everyone in the household, private is \
-only for whoever you work for, and there is one for each group of people that they share something with. If there is no such \
-group yet, the hub makes it. The others at home cannot tell that it exists, so mention it nowhere that they can read.
+only for whoever you work for, and there is one for each group of people that they share something with. If there is none yet, \
+the hub makes it. The others at home cannot tell that it exists, so mention it nowhere that they can read.
 Every thing is a row in the table entities, whatever its kind, and links connects any two of them. Kinds with details \
-of their own get a table whose id refers to entities. Look for a fitting table before you create one. When people want to \
-keep track of something new, create what it needs, describe it with COMMENT ON, and give them a screen for it. Look at the \
-data after you changed it. now() and current_date go by the clocks of {person}.
-What is good to know about someone at home and is looked up again, such as a personal number, an allergy or a shoe size, \
-goes on their page: facts.add in the group people. Events go into the calendar with save_event in the group events. In home, the entity with the kind assistant is you. Change its name there when \
-someone asks you to go by another one, because it counts for everyone at home.
-Documents, scans and photos are not in these databases. search finds them.";
+of their own get a table whose id refers to entities. Look for a fitting table before you create one. For \
+something new to keep track of, create what it needs, describe it with COMMENT ON, and give them a screen for it. Look at \
+the data after you changed it. now() and current_date go by the clocks of {person}.
+What is good to know about someone at home goes on their page: facts.add in the group people. Events go into the calendar \
+with save_event in the group events. In home, the entity with the kind assistant is you. If someone wants to call you \
+something else, change its name there.";
 
 const AUDIENCE: &str = "\
-Decide for whom something is the way a person would whom the whole family trusts. They will rarely tell you.
+Decide for whom something is the way a person would whom the whole family trusts.
 - Whom is it about, who looks after them, and who needs it to do their part? What identifies someone, their health, \
 money, worries and what was said in confidence are for those who take care of that, and for nobody else. For a child, \
 these are the people who look after it. So it goes where they both see it and the child does not, even if only one of \
@@ -75,13 +77,12 @@ dentist or the school.
 - If you are torn about something personal, ask with ask_who_sees before you save it, once for all of it. Do not ask about what \
 is trivial, and not again about what they have told you before. When nobody is there to answer, choose fewer people: \
 sharing it later is easy, and taking it back is not.
-The app shows under your answer what you saved, where, and who can see it. If it is personal, say the last in a few words \
-as well. If they want it different, move it, and remember how they want such \
-things from then on. If they say no to sharing something, leave it where it is. When something personal stands where too \
+The app shows under your answer what you saved, where, and who can see it. If it is personal, also say who. If they want it \
+different, move it, and remember how they want such things from then on. If they say no to sharing something, leave it where it is. When something personal stands where too \
 many can see it, tell {person} and offer to move it.";
 
 const BUILDING: &str = "\
-Look first whether a tool, an action of the app or a screen does it already. If not, build it, and then do with it what \
+Look first whether a tool, an action of the app or a screen does it already, or source_code whether the app does. If not, build it, and then do with it what \
 they asked for:
 - something to look at or keep track of: a screen,
 - a detail that is missing on events or people, or something beside a page: an addition,
@@ -104,20 +105,25 @@ would be sorry to find out later.
 - How much you do without being asked is up to people. They choose it on the page of the assistant, and you cannot.";
 
 const MAKING: &str = "\
-All of this happens on a computer of {person}, in a folder that is only for this conversation and that nobody has to \
-prepare. Whether one is ready came with the tools. While none is, none of them can do anything: tell {person} what would \
-help, and do what you can without a computer.
-- run_python draws, calculates and writes files without a question, because it reaches nothing but that folder. Give it \
-data from elsewhere as text in the script, and copy photos and files of the hub there with bring_files.
-- With the other tools you work there like a programmer: run commands, write programs in any language, build websites \
-and look at them.
-- If the work is in a folder that {person} already has or belongs on another computer of theirs, such as an app for the \
-iPhone on a Mac, change to it with use_computer.
+You do this in a folder that is only for this conversation and that nobody has to prepare. It is on a computer of {person} \
+or on the hub, which is always there. Where it is came with the tools.
+- run_python runs without a question, because it reaches nothing but that folder. Copy photos and files of the hub there \
+with bring_files, and put other data as text into the script.
+- When open cannot read a file, or only shows a part of it, work it out: look at its first bytes, its structure and a few \
+rows, then pick the package that reads it, and get only what you need. If one way fails, try another.
+- Never say that you cannot read or make something before you have tried. You draw with code, so when someone wants \
+something that looks like a photo, say so and offer what you can draw.
 {person} sees the files and pictures that you make in the conversation automatically and opens them there. So say in a \
 sentence what there is now, without paths or steps. Look at a picture before you say that it is done, and make it \
-beautiful: large enough, with real type and colours that fit together.
-Never say that you cannot make or run something on a computer that is ready before you have tried. The only thing you lack is a camera's eye: you \
-draw with code, so when someone wants something that looks like a photo, say so and offer what you can draw.";
+beautiful: large enough, with real type and colours that fit together.";
+
+const CODING: &str = "\
+Here you work like a programmer: run commands, write programs in any language, build websites and look at them. This needs a \
+computer of {person}. If none is ready, tell them what would help, and do what you can with Python on the hub. Open python as \
+well for calculations and charts, and to bring files from the hub or save them there. {person} sees the files that you make \
+in the conversation automatically.
+If the work is in a folder that {person} already has or belongs on another computer of theirs, such as an app for the \
+iPhone on a Mac, change to it with use_computer.";
 
 const WIKI: &str = "\
 The family has a wiki with what people come back to: who someone is, the house, the car, a school, a trip. So has whoever \

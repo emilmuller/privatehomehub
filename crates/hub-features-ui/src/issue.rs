@@ -4,15 +4,13 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, failure, online, open_address};
+use hub_app::{Account, AskHub, failure, online, open_address};
 use hub_client::protocol::features::{FeatureRequest, KnownIssue, NewIssue, PrivateWord, private_in};
 use hub_ui::{
     ActiveStyle, Button, Field, FormGroup, Kind, Link, LongField, Notice, Style, StyledText, Tone, close_dialog,
     dialog_buttons, intro, open_dialog, progress_ring, smooth,
 };
 use uuid::Uuid;
-
-use crate::has_private;
 
 pub fn create(request: &FeatureRequest, repository: String, window: &mut Window, cx: &mut App) {
     let id = request.id;
@@ -40,20 +38,16 @@ impl Issue {
         let body = cx.new(|cx| TextareaState::new(window, cx));
         cx.observe(&body, |_, _, cx| cx.notify()).detach();
         let session = Account::session(cx);
-        let draft = online(cx, async move { session.issue_draft(id).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let draft = draft.await;
-            _ = this.update_in(cx, |this, window, cx| {
-                match draft {
-                    Ok(draft) => {
-                        this.title.update(cx, |field, cx| field.set_value(draft.title, window, cx));
-                        this.body.update(cx, |field, cx| field.set_value(draft.body, window, cx));
-                        (this.private, this.is_there) = (draft.private, true);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask_in(window, async move { session.issue_draft(id).await }, |this, draft, window, cx| {
+            match draft {
+                Ok(draft) => {
+                    this.title.update(cx, |field, cx| field.set_value(draft.title, window, cx));
+                    this.body.update(cx, |field, cx| field.set_value(draft.body, window, cx));
+                    (this.private, this.is_there) = (draft.private, true);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         let session = Account::session(cx);
@@ -90,20 +84,16 @@ impl Issue {
         };
         (self.busy, self.trouble) = (true, None);
         let (session, id) = (Account::session(cx), self.id);
-        let answer = online(cx, async move { session.issue_page(id, &issue).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(page) => {
-                        open_address(&page.url, cx);
-                        close_dialog(window, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask_in(window, async move { session.issue_page(id, &issue).await }, |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(page) => {
+                    open_address(&page.url, cx);
+                    close_dialog(window, cx);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -111,16 +101,12 @@ impl Issue {
 
     fn follow(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         let (session, id) = (Account::session(cx), self.id);
-        let answer = online(cx, async move { session.follow_issue(id, Some(number)).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update_in(cx, |this, window, cx| {
-                match answer {
-                    Ok(_) => close_dialog(window, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        cx.ask_in(window, async move { session.follow_issue(id, Some(number)).await }, |this, answer, window, cx| {
+            match answer {
+                Ok(_) => close_dialog(window, cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -128,7 +114,8 @@ impl Issue {
     /// What somebody may not want everyone to know.
     fn warning(&self, cx: &App) -> Option<Notice> {
         let text = format!("{}\n{}", self.title.read(cx).value(), self.body.read(cx).value());
-        has_private(&private_in(&text, &self.private))
+        let list: Vec<String> = private_in(&text, &self.private).iter().map(ToString::to_string).collect();
+        (!list.is_empty()).then(|| Notice::new(Tone::Caution, "This text has private details").text(list.join("\n")))
     }
 
     fn similar(&self, style: &Style, cx: &mut Context<Self>) -> Option<AnyElement> {

@@ -44,12 +44,23 @@
             || [...form.querySelectorAll('iframe[allow*="payment"]')].some(has_room);
     };
 
+    // What a label says, without what is in the field that it belongs to.
+    const words_of = label => {
+        const said = [];
+        const walk = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+        while (walk.nextNode()) {
+            const around = walk.currentNode.parentElement;
+            if (!around.closest('select, textarea, script, style') && is_seen(around)) said.push(walk.currentNode.data);
+        }
+        return clean(said.join(' '));
+    };
+
     const label = element => {
         const from = (element.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean)
             .map(id => element.getRootNode().getElementById?.(id)?.textContent);
         const image = element.querySelector?.('img[alt], svg title');
         return clean(from.join(' ')) || clean(element.getAttribute('aria-label'))
-            || clean([...element.labels ?? []].map(label => label.innerText).join(' '))
+            || clean([...element.labels ?? []].map(words_of).join(' '))
             || clean(element.innerText) || clean(element.getAttribute('placeholder')) || clean(element.getAttribute('title'))
             || clean(image?.getAttribute('alt') ?? image?.textContent) || clean(element.getAttribute('name'))
             || (element.type === 'submit' || element.type === 'button' ? clean(element.value) : '');
@@ -259,7 +270,7 @@
 
     globalThis.__hub = {
         // For other scripts of ours.
-        parts: { clean, find, is_secret, is_seen, kind, label, number, short },
+        parts: { clean, find, is_secret, is_seen, kind, label, number, short, words_of },
 
         // For how long nothing has moved, in milliseconds.
         rests: () => performance.now() - changed,

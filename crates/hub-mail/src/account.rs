@@ -7,7 +7,7 @@ use hub_protocol::{
 };
 
 use crate::{
-    Leads, Mail, PART, Servers, Trouble, Use, is_address, lock,
+    Leads, Mail, PART, Servers, Trouble, Use, is_address,
     server::{self, IMAP_PORT, SMTP_PORT, Server},
     servers_of,
     work::Worker,
@@ -82,7 +82,7 @@ impl PartOfHub for Mail {
 
     fn end<'a>(&'a self, who: Who, account: &'a Account) -> Answer<'a, Result<()>> {
         Box::pin(async move {
-            lock(&self.0.workers).remove(&account.id);
+            self.0.workers.lock().remove(&account.id);
             self.store(who.user).await.map_err(here)?.remove_mailbox(account.id).await.map_err(here)?;
             self.forget_what_was_fetched(who.user, account.id).await;
             self.0.setup.handler.forget(who.user, account.id).await.map_err(here)?;
@@ -93,7 +93,7 @@ impl PartOfHub for Mail {
 
     fn goes<'a>(&'a self, _: Who, account: &'a Account) -> Answer<'a, Result<PartInUse>> {
         Box::pin(async move {
-            let state = lock(&self.0.workers).get(&account.id).map(Worker::state);
+            let state = self.0.workers.lock().get(&account.id).map(Worker::state);
             let servers = servers_of(account).into_iter().flat_map(|servers| [servers.has.host, servers.sends.host]);
             let mut servers: Vec<_> = servers.collect();
             servers.dedup();

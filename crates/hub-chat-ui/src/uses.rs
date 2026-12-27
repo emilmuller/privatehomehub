@@ -4,10 +4,13 @@ use std::{collections::BTreeMap, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online};
+use hub_app::{Account, AskHub, Loaded, failure};
 use hub_client::protocol::ai::{AiEvent, AiUse, AiUseNow, AiUses, ChooseForUse, ChosenBy};
 use hub_ui::{ActiveStyle, Card, Choice, Icon, Notice, Picked, Tone, row};
-use hub_views::models::uses::{Pays, about, name};
+use hub_views::models::{
+    picker::{cost, why},
+    uses::{Pays, about, name},
+};
 
 use crate::assistant::Assistant;
 
@@ -54,16 +57,14 @@ pub fn list(shown: Shown, cx: &App) -> Card {
             true => uses.home.iter().find(|home| home.what == what && by == ChosenBy::Person),
             false => Some(&now[index]),
         };
-        let usual_by = usual.map(|usual| usual.chosen_by);
-        let usual = usual.and_then(|usual| usual.model.as_ref());
-        let default = usual.map_or("Default".into(), |usual| format!("Default: {}", usual.name));
-        let default = Picked::from(default).note(match what.is_small() {
-            _ if usual_by == Some(ChosenBy::Home) => "Set for everyone at home",
-            true => "Model for small tasks",
-            false => "Default model",
-        });
+        let default = usual.and_then(|usual| usual.model.as_ref());
+        let default = Picked::from(default.map_or("Default".into(), |model| format!("Default: {}", model.name)));
+        let default = match usual {
+            Some(usual) => default.note(why(usual)),
+            None => default,
+        };
         let options = models.iter().map(|(name, pays)| {
-            let cost = uses.hundred.get(name).map_or("Free".into(), |dollars| cost_in_words(*dollars));
+            let cost = cost(uses.hundred.get(name).copied());
             Picked::from(name.clone()).note(match pays {
                 Pays::Home => cost,
                 Pays::Person => format!("Your account. {cost}"),
@@ -86,10 +87,6 @@ pub fn list(shown: Shown, cx: &App) -> Card {
         row(icon, name(what), words, vec![choice.into_any_element()], index == 0, cx)
     });
     Card::new().flush().children(rows.collect::<Vec<_>>())
-}
-
-fn cost_in_words(dollars: f64) -> String {
-    format!("About ${dollars:.2} for 100 messages")
 }
 
 /// The choice of one person, on top of what the home uses.
@@ -120,16 +117,12 @@ impl OwnUses {
     fn choose(&mut self, what: AiUse, model: Option<String>, cx: &mut Context<Self>) {
         self.trouble = None;
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.choose_for_use(&ChooseForUse { what, model }).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(uses) => this.uses = Loaded::Ready(uses),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { ai.choose_for_use(&ChooseForUse { what, model }).await }, |this, answer, cx| {
+            match answer {
+                Ok(uses) => this.uses = Loaded::Ready(uses),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

@@ -60,7 +60,8 @@ pub fn line(id: impl Into<ElementId>, hit: &Hit, is_chosen: bool, shelf: &Shelf,
                 .text_color(c.text_tertiary)
                 .children(hit.seen_by.map(|audience| {
                     let sign = seen_by_icon(audience).size(px(13.)).flex_none();
-                    div().id("seen-by").aria_label(format!("Visible to: {}", seen_by(audience, cx))).child(sign)
+                    let words = format!("Visible to: {}", seen_by(audience, cx));
+                    div().id("seen-by").role(Role::Image).aria_label(words).child(sign)
                 }))
                 .child(div().max_w(px(240.)).truncate().child(hit.note.clone())),
         )

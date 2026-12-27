@@ -10,7 +10,7 @@ pub mod habits;
 mod items;
 mod keys;
 mod pages;
-mod places;
+pub mod places;
 mod preview;
 mod tree;
 
@@ -18,18 +18,18 @@ use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, Context, Entity, ExternalPaths, FocusHandle, MouseButton, MouseDownEvent, NavigationDirection,
-    Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
+    App, ClickEvent, Context, Div, DragMoveEvent, Entity, ExternalPaths, FocusHandle, MouseButton, MouseDownEvent,
+    NavigationDirection, Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, DraggedFiles, InTab, Loaded, Section, Taker, TasksOf, Thing, Turns, failure, keep_in, on_change, online,
-    open, open_tab, open_window, show, show_and, soon,
+    Account, Create, DraggedFiles, InTab, Loaded, Section, Seen, Taker, TasksOf, Thing, Turns, failure, keep_in,
+    kept_in, on_change, online, open, open_tab, open_window, show, show_and, soon,
 };
 use hub_client::{
     Error, Session,
@@ -39,9 +39,10 @@ use hub_client::{
         to_dos::Source,
     },
 };
+use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Tone, is_text, list_room,
-    on_page, page_width, side_width, smooth, wide, with_list,
+    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, StyledText, Tone, glass,
+    is_text, list_room, on_page, page_width, side_width, smooth, wide, with_list,
 };
 use hub_views::{
     files::{
@@ -55,9 +56,12 @@ use uuid::Uuid;
 
 use crate::{
     bring::{open_by_id, save},
+    organizer::Organizer,
+    pick::ask_for_files,
     pictures::{Pictures, open_file},
-    uploads::Uploads,
-    viewer::{Viewer, ViewerEvent},
+    roll::{Roll, Turned},
+    uploads::{Goes, Uploads, drop_zone, only_while_dragging, takes_drops},
+    viewer::one_of,
 };
 use bar::Typing;
 use habits::{Habits, View};
@@ -69,24 +73,31 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
     window.focus(&page.read(cx).focus.clone(), cx);
     page.into()
 })
+.seen(Seen::Each)
 .about("Documents and folders on your hub")
 .size(SIZE.0, SIZE.1)
 .things(thing)
-.takes(|_, _| {
-    vec![Taker::new(Icon::Folder, "Files", "Upload to your private files", |paths, cx| save(paths, None, cx))]
+.takes(|_, cx| {
+    let words =
+        if Organizer::of(cx).read(cx).is_allowed() { "Organize automatically" } else { "Upload to your private files" };
+    vec![Taker::new(Icon::Folder, "Files", words, |paths, cx| save(paths, None, cx))]
 })
 .creates("New folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
+.also_creates(&[Create::of("Upload files", |window, cx| {
+    // The page shows what becomes of them.
+    keep_in(window, cx, Explorer::new);
+    ask_for_files(window, cx);
+})])
 .opens(|thing, _| {
     let file = Some(thing.id).filter(|_| thing.source == "files" && thing.kind != "album")?;
     Some(Rc::new(move |_, cx| open_by_id(file, cx)))
 });
 
-const SIZE: (f32, f32) = (1100., 740.);
+const SIZE: (f32, f32) = (1180., 760.);
 
 /// Opens the files of a group, or of whoever else can see them.
 pub fn show_files(space: Audience, cx: &mut App) {
-    let place = thing_at(Where::Top(space), cx);
-    show(place, cx);
+    show_place(Where::Top(space), cx);
 }
 
 /// A place in the files, for a window or a tab.
@@ -173,7 +184,8 @@ pub struct Explorer {
     all_enclosed: bool,
     /// What people have to do because of the file that is shown at the side.
     tasks: Option<Entity<TasksOf>>,
-    viewer: Option<Entity<Viewer>>,
+    /// What the window with one of these pictures goes through, once there is one.
+    roll: Option<Entity<Roll>>,
     /// The file that is shown large above the others.
     preview: Option<Preview>,
     search: Entity<InputState>,
@@ -183,6 +195,9 @@ pub struct Explorer {
     order: Order<Uuid>,
     pictures: Entity<Pictures>,
     uploads: Entity<Uploads>,
+    organizer: Entity<Organizer>,
+    /// Files of this computer are held over the place for whatever the assistant is to organize.
+    is_over_organizer: bool,
     trouble: Option<SharedString>,
     /// What was just done, and whether it can be taken back.
     said: Option<SharedString>,
@@ -210,7 +225,8 @@ impl Explorer {
         })
         .detach();
         let uploads = Uploads::of(cx);
-        let (folders, habits) = (AllFolders::of(cx), Habits::of(cx));
+        let (folders, habits, organizer) = (AllFolders::of(cx), Habits::of(cx), Organizer::of(cx));
+        cx.observe(&organizer, |_, _, cx| cx.notify()).detach();
         cx.observe(&uploads, |_, _, cx| cx.notify()).detach();
         cx.observe(&folders, |_, _, cx| cx.notify()).detach();
         cx.observe(&habits, |_, _, cx| cx.notify()).detach();
@@ -244,7 +260,7 @@ impl Explorer {
             enclosed: None,
             all_enclosed: false,
             tasks: None,
-            viewer: None,
+            roll: None,
             preview: None,
             search,
             searching: None,
@@ -252,6 +268,8 @@ impl Explorer {
             order: Order::default(),
             pictures: Pictures::of(cx),
             uploads,
+            organizer,
+            is_over_organizer: false,
             trouble: None,
             said: None,
             saying: None,
@@ -334,6 +352,9 @@ impl Explorer {
             self.seen.clear();
         }
         self.seen.insert(self.here.clone(), files.clone());
+        if let Some(roll) = &self.roll {
+            roll.update(cx, |roll, cx| roll.change(photos_of(&files), cx));
+        }
         self.shown = Loaded::Ready(files);
         self.look_aside(cx);
     }
@@ -432,6 +453,7 @@ impl Explorer {
             self.search.update(cx, |search, cx| search.set_value(word, window, cx));
         }
         self.here = step.place;
+        self.roll = None;
         self.going = None;
         self.trouble = None;
         self.said = None;
@@ -493,27 +515,32 @@ impl Explorer {
                 self.folders.update(cx, |folders, _| folders.learn(file));
                 self.go(Where::Folder(file.id), window, cx);
             }
-            _ if file.is_picture() && file.has_preview => self.look_at(self.files().to_vec(), file.id, window, cx),
+            _ if file.is_picture() && file.has_preview => self.look_at(file.id, cx),
             _ if !open::can_open(&file.name) => self.save(vec![file.clone()], window, cx),
             _ => self.open(file, cx),
         }
     }
 
-    /// Shows one picture of these large. The others are next to it.
-    fn look_at(&mut self, files: Vec<File>, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let photos: Vec<WallPhoto> = files.iter().filter_map(as_photo).collect();
-        let Some(index) = photos.iter().position(|photo| photo.id == id) else { return };
-        let viewer = cx.new(|cx| Viewer::new(Arc::new(photos), index, None, window, cx));
-        cx.subscribe_in(&viewer, window, |this, _, event, window, cx| {
-            if matches!(event, ViewerEvent::Closed) {
-                this.viewer = None;
-                window.focus(&this.focus, cx);
-                cx.notify();
-            }
-        })
-        .detach();
-        self.viewer = Some(viewer);
-        cx.notify();
+    /// Shows a picture large, in a window of its own. The others from here are next to it.
+    fn look_at(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let roll = self.roll.get_or_insert_with(|| {
+            let roll = cx.new(|_| Roll::new(photos_of(self.shown.ready().map_or(&[], |files| files))));
+            cx.subscribe(&roll, |this, roll, Turned(photo), cx| {
+                // Whoever has gone somewhere else since then stays there.
+                let is_here = this.roll.as_ref() == Some(&roll);
+                if let Some(index) = this.files().iter().position(|file| file.id == *photo).filter(|_| is_here) {
+                    this.chosen.only(*photo);
+                    this.bring_into_view(index);
+                    this.look_aside(cx);
+                    cx.notify();
+                }
+            })
+            .detach();
+            roll
+        });
+        if let Some(thing) = one_of(roll, id, cx) {
+            show(thing, cx);
+        }
     }
 
     fn open(&mut self, file: &File, cx: &mut Context<Self>) {
@@ -578,6 +605,10 @@ impl Explorer {
     }
 }
 
+fn photos_of(files: &[File]) -> Arc<Vec<WallPhoto>> {
+    Arc::new(files.iter().filter_map(as_photo).collect())
+}
+
 pub fn as_photo(file: &File) -> Option<WallPhoto> {
     WallPhoto::of(file)
 }
@@ -604,10 +635,10 @@ pub fn about(file: Uuid) -> notices::Thing {
 /// Opens a file from anywhere in the app.
 pub fn open_from_anywhere(file: &File, cx: &mut App) {
     if file.is_picture() && file.has_preview {
-        return crate::viewer::reopen(&file.id.to_string(), cx);
+        return crate::viewer::open_one(file.id, cx);
     }
     if file.kind == FileKind::Folder {
-        return show(thing_at(Where::Folder(file.id), cx), cx);
+        return show_place(Where::Folder(file.id), cx);
     }
     if is_text(&file.name) {
         return open_file(file, cx).detach();
@@ -642,9 +673,32 @@ pub fn show_document(space: Audience, within: &Within, cx: &mut App) {
     choose_in(Where::of(space, within.folder), within.file, cx);
 }
 
+/// Shows a place in the files.
+pub fn show_place(place: Where, cx: &mut App) {
+    show(thing_at(place, cx), cx);
+}
+
 /// Shows where a file lies.
 pub fn show_in_folder(file: &File, cx: &mut App) {
     choose_in(Where::around(file), file.within.as_ref().map_or(file.id, |within| within.file), cx);
+}
+
+/// Goes to a place in the page with files that somebody clicked in, and chooses a file there. From everywhere else, it
+/// opens like any other place.
+pub fn go_from_here(place: Where, file: Option<Uuid>, window: &mut Window, cx: &mut App) {
+    let Some(page) = kept_in::<Explorer>(window, cx) else {
+        return match file {
+            Some(file) => choose_in(place, file, cx),
+            None => show_place(place, cx),
+        };
+    };
+    page.update(cx, |page, cx| {
+        page.go(place, window, cx);
+        if let Some(file) = file {
+            page.expected = vec![file];
+            page.load(cx);
+        }
+    });
 }
 
 fn choose_in(place: Where, file: Uuid, cx: &mut App) {
@@ -689,6 +743,38 @@ async fn fetch(session: Session, place: Where, space: Option<Audience>) -> Resul
     }
 }
 
+impl Explorer {
+    /// Where to drop files so that the assistant finds a place for them. Everywhere else, they go into the folder.
+    fn organized_drop(&self, cx: &mut Context<Self>) -> Div {
+        let style = cx.style();
+        let c = &style.colors;
+        let radius = px(28.);
+        let over = cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+            let is_over = event.bounds.contains(&event.event.position);
+            if std::mem::replace(&mut this.is_over_organizer, is_over) != is_over {
+                cx.notify();
+            }
+        });
+        let words = div()
+            .min_w_0()
+            .child(div().text_strong(&style).child("Organize automatically"))
+            .child(div().text_caption(&style).text_color(c.text_secondary).child("Drop here instead of this folder"));
+        let land = takes_drops(&self.uploads, Goes::Organized, false, cx)
+            .on_drag_move(over)
+            .relative()
+            .rounded(radius)
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .px(px(28.))
+            .py(px(18.))
+            .child(Icon::Assistant.size(px(28.)).text_color(c.accent_text))
+            .child(words);
+        let land = div().relative().rounded(radius).child(glass(radius)).child(land);
+        only_while_dragging().flex().items_end().justify_center().p(px(24.)).child(land)
+    }
+}
+
 impl Render for Explorer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.name_what_is_new(window, cx);
@@ -702,6 +788,8 @@ impl Render for Explorer {
         let preview = self.preview_layer(window, cx);
         let content = self.content(window, cx);
         let target = self.folders.read(cx).target(&self.here);
+        let is_organized = self.organizer.read(cx).is_there();
+        let is_over_folder = !(self.is_over_organizer && cx.has_active_drag());
         let files = div()
             .id("files")
             .relative()
@@ -714,7 +802,7 @@ impl Render for Explorer {
                 }),
             )
             .when_some(target, |this, target| {
-                let line = c.accent;
+                let line = if is_over_folder { c.accent } else { gpui_kit::transparent_black() };
                 this.border_2()
                     .border_color(gpui_kit::transparent_black())
                     .drag_over::<ExternalPaths>(move |this, _, _, _| this.border_color(line))
@@ -725,7 +813,14 @@ impl Render for Explorer {
                         this.drop_on(dragged, target, window, cx);
                     }))
             })
-            .child(content);
+            .child(content)
+            .when(is_organized && target.is_some(), |this| this.child(self.organized_drop(cx)));
+        let files = match target {
+            None if is_organized && self.here != Where::Trash => {
+                drop_zone(files, &self.uploads, Some(Goes::Organized), false, cx)
+            }
+            _ => files,
+        };
         let files = match self.has_aside(window, cx) {
             true => self.aside(window, cx).lay(files, cx),
             false => div().size_full().child(files),
@@ -787,6 +882,5 @@ impl Render for Explorer {
             )
             .child(whole)
             .children(preview)
-            .children(self.viewer.clone())
     }
 }

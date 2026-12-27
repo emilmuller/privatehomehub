@@ -1,7 +1,7 @@
 //! Draws the icon by itself, for what isn't drawn by gpui, such as the field on the taskbar of Windows.
 #![allow(unsafe_code)]
 
-use std::time::Instant;
+use web_time::Instant;
 
 use anyhow::{Context as _, Result};
 use windows::Win32::{

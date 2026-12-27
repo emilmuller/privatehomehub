@@ -22,13 +22,13 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, MODELS_BY_TASK, could_not_load, failure, online, words};
+use hub_app::{Account, AskHub, Loaded, MODELS_BY_TASK, could_not_load, failure, online, words};
 use hub_client::{
     Error, Session,
     protocol::{
         PersonSummary, ProblemCode,
         accounts::{Part as Uses, Service},
-        ai::{AiProvider, AiSettings, AiSpending, AiTrouble, AiUses, ChosenBy, MyAiSpending},
+        ai::{self, AiProvider, AiSettings, AiSpending, AiTrouble, AiUses, ChosenBy, MyAiSpending},
     },
 };
 use hub_ui::{
@@ -178,7 +178,10 @@ impl Setup {
             let spending = |session: Session| async move { session.ai().spending().await };
             Loaded::follow(cx, &[], |this: &mut Self| &mut this.spending, spending);
             let settings = |session: Session| async move { session.ai().settings().await };
-            Loaded::follow(cx, &[], |this: &mut Self| &mut this.settings, settings);
+            // Somebody can choose a model elsewhere too.
+            Loaded::follow(cx, &[ai::MODELS], |this: &mut Self| &mut this.settings, settings);
+            let uses = |session: Session| async move { session.ai().uses().await };
+            Loaded::follow(cx, &[ai::MODELS], |this: &mut Self| &mut this.uses, uses);
             let found = online(cx, async move { ai.at_home().await });
             cx.spawn(async move |this, cx| {
                 if let Ok(found) = found.await {
@@ -247,23 +250,22 @@ impl Setup {
         self.problem = None;
         let ai = Account::session(cx).ai();
         let is_own = self.place == Place::Own;
-        let answer = online(cx, async move {
-            if !is_own {
-                return ai.change_settings(&settings).await;
-            }
-            let settings = ai.change_own_settings(&settings).await?;
-            let is_first = |provider: &String, model: &String| {
-                first.as_ref().is_some_and(|(at, name)| at == provider && name == model)
-            };
-            // The hub may have given it another name.
-            if let Some(model) = settings.models.iter().find(|model| is_first(&model.provider, &model.model)) {
-                ai.choose_model(Some(model.name.clone())).await?;
-            }
-            Ok(settings)
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                if !is_own {
+                    return ai.change_settings(&settings).await;
+                }
+                let settings = ai.change_own_settings(&settings).await?;
+                let is_first = |provider: &String, model: &String| {
+                    first.as_ref().is_some_and(|(at, name)| at == provider && name == model)
+                };
+                // The hub may have given it another name.
+                if let Some(model) = settings.models.iter().find(|model| is_first(&model.provider, &model.model)) {
+                    ai.choose_model(Some(model.name.clone())).await?;
+                }
+                Ok(settings)
+            },
+            |this, answer, cx| {
                 this.is_saving = false;
                 match answer {
                     Ok(settings) => {
@@ -281,8 +283,8 @@ impl Setup {
                     Err(error) => this.problem = Some(explain(&error, cx)),
                 }
                 cx.notify();
-            });
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

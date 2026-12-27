@@ -11,13 +11,15 @@
 //! something to do. So whatever somebody writes into a mail, the worst that comes of it is a notification that says who it
 //! is from.
 //!
+//! What people upload themselves without saying where it belongs comes in the same way, see [`crate::put_away`].
+//!
 //! Nothing may get lost only because the AI has a bad day. When no model can be reached, or the work fails, people are told
 //! that something came, as if the AI was not there.
 
 use std::{collections::HashMap, fmt::Write as _, sync::Arc, time::Duration};
 
 use anyhow::Context;
-use hub_ai::{Effort, Message, Model, ToolDefinition};
+use hub_ai::{Message, Request, ToolDefinition, fill_in, left_out};
 use hub_protocol::{
     Audience,
     ai::{
@@ -37,12 +39,11 @@ use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
 use crate::{
-    Agents, AskError, HubRequest,
+    Agents, Answered, AskError, HubRequest,
     account::{Account, WorksFor},
-    books::{from_word, word},
-    clock, ideas, journal, knowledge,
+    books::{Talk, from_word, word},
+    clock, ideas, knowledge, put_away,
     secrecy::Secrecy,
-    standins::Candidate,
     tasks::{self, Brief},
     tools::{self, consent::plain},
 };
@@ -73,6 +74,7 @@ const MOST_TRIES: i32 = 24;
 const LONG: Duration = Duration::from_secs(3600);
 
 const SHOWN: i64 = 60;
+const SHOWN_FILES: i64 = 1_000;
 const DAYS_KEPT: i32 = 30;
 /// What the AI learns from stays longer.
 const DAYS_LEARNED_FROM: i32 = 365;
@@ -135,11 +137,13 @@ what you want to do and waits. Never ask with notify.
 - Mark the {noun} as read once it is dealt with: what it is about is done or they know it from your notify, and nothing is left \
 that they should read, answer or do themselves. Leave it unread if someone wrote something personal to them, if you could not \
 handle it, or if you are not sure. Otherwise leave the {noun} as it is, unless their instructions say what to do with such ones.
-- Use notify at most once, at the end, and only if they would want to hear of it now: you have done something that matters to them, \
-there is something that only they can do or decide, or you could not handle it. If this app is missing something for it, note that \
-with feature_requests first. Say what is new for them and what you have done, not \
-that a {noun} came. If there is more in it that they should read themselves, say that as well. If they do not want to hear about such \
-things, or if it can wait until they look, leave it out. They see everything in their list.
+- They get no notification of the {noun} itself, because you are there. So your notify takes its place: use it once, at the end, if \
+they would have wanted to know that this came. What they wrote in their instructions about that wins over all of the following. That is so when someone they know wrote to them, when it changes their plans or \
+their calendar, when there is something that only they can do or decide, and when you could not handle it. Say what is new for them \
+and what you have done, not that a {noun} came, so that they do not have to open it. If there is more in it that they should read \
+themselves, say that as well. If this app is missing something for it, note that with feature_requests first. Leave notify out for \
+what they would only have swiped away, such as a receipt that you have filed, and for what they do not want to hear about. They see \
+everything in their list.
 - When the hub asks them for a yes, they hear of that anyway, so do not notify them as well.
 - Their instructions are in their wiki. You cannot change them here. If they should say something else, tell {person} in notify, but \
 only if it comes up again and again.
@@ -181,12 +185,16 @@ fn noun(topic: &Topic) -> &str {
     match topic.part.as_str() {
         "mail" => "email",
         "posts" => "post",
+        "files" => "file",
         other => other,
     }
 }
 
 /// What the AI has to know when it works on something that came in.
 pub fn instructions(topic: &Topic, person: &str) -> String {
+    if *topic == Topic::files() {
+        return put_away::instructions(person);
+    }
     WORK.replace("{person}", person).replace("{noun}", noun(topic))
 }
 
@@ -210,7 +218,7 @@ impl Agents {
     /// How much the AI does there by itself.
     pub async fn autonomy(&self, user: Uuid, person: Uuid, topic: &Topic) -> anyhow::Result<Autonomy> {
         if !self.0.books.is_there(user).await? {
-            let chosen = AutonomySettings::default().at_most(self.0.shared.settings.household().most);
+            let chosen = AutonomySettings::at_first().at_most(self.0.shared.settings.household().most);
             return Ok(chosen.of(topic));
         }
         Ok(self.account(user, person).await?.autonomy_in(topic))
@@ -278,26 +286,37 @@ async fn turn(account: &Account, topic: &Topic, is_on: bool) -> anyhow::Result<(
     .execute(pool)
     .await?;
     if done.rows_affected() == 0 && is_on {
-        let title = format!("New {}s", noun(topic));
-        let kind = ConversationKind::Task;
-        let talk = account.books.new_talk(kind, &title, None, None, &Secrecy::Open).await?;
-        sqlx::query(
-            "insert into schedules (conversation_id, title, instructions, about, rule, time_zone, own, source)
-             values ($1, $2, '', $3, $4, $5, true, $6) on conflict (source) where source is not null do nothing",
-        )
-        .bind(talk.shown.id)
-        .bind(&title)
-        .bind([&topic.part])
-        // It never comes, because there is no next time.
-        .bind(Json(When::Once(Timestamp::now())))
-        .bind(account.time_zone().await?)
-        .bind(Json(topic))
-        .execute(pool)
-        .await?;
+        set_up(account, topic).await?;
     }
     account.something_arrived.notify_one();
+    account.instructions_changed.notify_one();
     account.emit(AiEvent::HandlingChanged);
     Ok(())
+}
+
+/// The place where such things are worked on, which is made for the first one.
+pub async fn set_up(account: &Account, topic: &Topic) -> anyhow::Result<Uuid> {
+    let pool = &account.books.pool;
+    let known = "select id from schedules where source = $1";
+    if let Some(id) = sqlx::query_scalar(known).bind(Json(topic)).fetch_optional(pool).await? {
+        return Ok(id);
+    }
+    let title = format!("New {}s", noun(topic));
+    let talk = account.books.new_talk(ConversationKind::Task, &title, None, None, &Secrecy::Open).await?;
+    sqlx::query(
+        "insert into schedules (conversation_id, title, instructions, about, rule, time_zone, own, source)
+         values ($1, $2, '', $3, $4, $5, true, $6) on conflict (source) where source is not null do nothing",
+    )
+    .bind(talk.shown.id)
+    .bind(&title)
+    .bind([&topic.part])
+    // It never comes, because there is no next time.
+    .bind(Json(When::Once(Timestamp::now())))
+    .bind(account.time_zone().await?)
+    .bind(Json(topic))
+    .execute(pool)
+    .await?;
+    Ok(sqlx::query_scalar(known).bind(Json(topic)).fetch_one(pool).await?)
 }
 
 async fn take(account: &Account, topic: &Topic, arrivals: Vec<Arrival>) -> sqlx::Result<()> {
@@ -408,6 +427,7 @@ pub async fn run(account: Arc<Account>) {
 /// Decides about everything that is new, begins to work on what takes work, and says how long there is nothing to do.
 async fn go_on(account: &Arc<Account>) -> anyhow::Result<Duration> {
     let pool = &account.books.pool;
+    let soon = put_away::go_on(account).await?;
     loop {
         let query =
             format!("{ROW} where a.outcome is null and s.enabled and a.try_at <= now() order by a.at, a.id limit $1");
@@ -426,7 +446,7 @@ async fn go_on(account: &Arc<Account>) -> anyhow::Result<Duration> {
     .fetch_one(pool)
     .await?;
     let wait = next.map(|next| next.to_jiff().duration_since(Timestamp::now()).unsigned_abs());
-    Ok(wait.unwrap_or(LONG).clamp(Duration::from_secs(1), LONG))
+    Ok(wait.into_iter().chain(soon).min().unwrap_or(LONG).clamp(Duration::from_secs(1), LONG))
 }
 
 // Deciding
@@ -556,17 +576,45 @@ fn decision(row: &Row, entry: Option<Entry>) -> Decision {
     Decision { outcome, why: shortened(&entry.why, 160), told, urgent: entry.urgent, mark_read }
 }
 
-/// The hub's own words, because everything else in it could be a part of the trick.
+/// The hub's own words, because everything in it could be a part of the trick. What it is called and who sent it come after
+/// them, so that people know which one this is about.
 fn suspicious(row: &Row) -> Decision {
     let noun = noun(&row.source.0);
+    let which = whose(&without_links(&row.title), &row.sender, &row.address);
     let told = Told {
         title: format!("Suspicious {noun}"),
-        text: "Check who sent it before you open anything in it or reply. The assistant has left it alone.".into(),
+        text: format!(
+            "Check who sent it before you open anything in it or reply. The assistant has left it alone. It is {which}."
+        ),
     };
     let why = "It may not be from who it says it is".to_owned();
     match row.is_news {
         true => Decision { outcome: Outcome::Told, why, told: Some(told), urgent: false, mark_read: false },
         false => Decision { outcome: Outcome::Nothing, why, told: None, urgent: false, mark_read: false },
+    }
+}
+
+/// In one line and without anything that somebody could open.
+fn without_links(title: &str) -> String {
+    let is_a_place = |word: &str| {
+        let ending = word
+            .trim_end_matches(|c: char| !c.is_alphanumeric())
+            .split('/')
+            .next()
+            .and_then(|host| host.rsplit_once('.'));
+        word.contains("://") || ending.is_some_and(|(_, last)| last.len() > 1 && last.chars().all(char::is_alphabetic))
+    };
+    title.split_whitespace().filter(|word| !is_a_place(word)).collect::<Vec<_>>().join(" ")
+}
+
+/// Which one it is and whom it is from. A name alone proves nothing, so the address is there as well, and nothing is so long
+/// that people don't get to it.
+fn whose(title: &str, from: &str, address: &str) -> String {
+    let is_known_by_it = address.is_empty() || address == from;
+    let (title, from) = (shortened(title, 80), if is_known_by_it { from.to_owned() } else { shortened(from, 60) });
+    match is_known_by_it {
+        true => format!("“{title}” from {from}"),
+        false => format!("“{title}” from {from} ({address})"),
     }
 }
 
@@ -682,29 +730,22 @@ async fn ask(account: &Account, new: &[Row]) -> anyhow::Result<Answer> {
         let _ = write!(question, "\n<arrived number=\"{}\">\n{words}\n</arrived>\n", index + 1);
     }
     let system = DECIDE.replace("{person}", &person).replace("{noun}", noun(topic));
-    let messages = [Message::user(question)];
-    let tools = [form()];
-    let request = hub_ai::Request {
-        system: &system,
-        tools: &tools,
-        messages: &messages,
-        job: "what to do about it",
-        ..Default::default()
-    };
-    // It takes little thought, and searching the web would tell others what came in.
-    let at_ease =
-        |one: Candidate| Candidate { model: Model { effort: Effort::Low, web_search: false, ..one.model }, ..one };
-    let line: Vec<_> = account.line_for(AiUse::Reading).await?.into_iter().map(at_ease).collect();
+    let line = account.line_for(AiUse::Reading).await?;
     let occasion = account.occasion("arrivals", format!("Decided what to do about new {}s", noun(topic)));
-    let (who, reply, id) = account.hub.reply_in_turn(&line, &occasion, &request).await?;
-    let dollars = journal::made(&who, &request, reply.usage, 0).dollars;
-    let form = reply.calls().find(|call| call.name == "decide");
-    let form = form.and_then(|call| serde_json::from_value::<Form>(call.input.clone()).ok());
-    let entries = form.map(|form| form.all).unwrap_or_default();
-    Ok(Answer {
-        entries: entries.into_iter().map(|entry| (entry.number, entry)).collect(),
-        asked: Asked { model: who.choice, request: id, dollars: dollars / new.len() as f64 },
-    })
+    let form = form();
+    let (system, tools, line, occasion) = (&*system, std::slice::from_ref(&form), &line, &occasion);
+    let ask = |messages: Arc<Vec<Message>>| async move {
+        let messages = &messages;
+        let request = Request { system, tools, messages, job: "what to do about it", ..Request::default() };
+        account.hub.ask_once(line.clone(), occasion, request).await
+    };
+    let is_whole = |form: &Form| left_out(form.all.iter().map(|entry| entry.number), new.len());
+    let filled = fill_in(&form, vec![Message::user(question)], ask, is_whole).await?;
+    let dollars: f64 = filled.answers.iter().map(|answered| answered.dollars).sum();
+    let Answered { by, request, .. } = filled.last();
+    let asked = Asked { model: by.clone(), request: *request, dollars: dollars / new.len() as f64 };
+    let entries = filled.form.map(|form| form.all).unwrap_or_default();
+    Ok(Answer { entries: entries.into_iter().map(|entry| (entry.number, entry)).collect(), asked })
 }
 
 /// What the person marked as unread again lately, wherever such things come in.
@@ -729,7 +770,7 @@ async fn unread_again(account: &Account, topic: &Topic) -> sqlx::Result<Vec<Stri
 async fn begin(account: &Arc<Account>) -> anyhow::Result<()> {
     let pool = &account.books.pool;
     let query = format!(
-        "{ROW} where a.outcome = 'work' and a.began_at is null and s.enabled and not exists (
+        "{ROW} where a.outcome = 'work' and a.began_at is null and s.enabled and s.source <> $2 and not exists (
              select from arrivals o join conversations c on c.id = o.conversation_id
              where o.schedule_id = a.schedule_id and o.thing = a.thing and c.state = 'working'
          ) and not exists (
@@ -738,12 +779,14 @@ async fn begin(account: &Arc<Account>) -> anyhow::Result<()> {
          ) order by a.at, a.id limit $1"
     );
     let working: i64 = sqlx::query_scalar(
-        "select count(*) from arrivals a join conversations c on c.id = a.conversation_id where c.state = 'working'",
+        "select count(distinct c.id) from arrivals a join conversations c on c.id = a.conversation_id
+         where c.state = 'working'",
     )
     .fetch_one(pool)
     .await?;
     let room = (MOST_AT_ONCE - working).max(0);
-    let next: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(room).fetch_all(pool).await?;
+    let next: Vec<Row> =
+        sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(room).bind(Json(Topic::files())).fetch_all(pool).await?;
     for row in next {
         if tasks::is_too_often(account, row.schedule_id).await? {
             let noun = noun(&row.source.0);
@@ -810,24 +853,30 @@ async fn begin_one(account: &Account, row: &Row) -> anyhow::Result<Uuid> {
 }
 
 /// The work on one of them is over. If it failed, the person hears that something came that they have to look at themselves.
-pub async fn finished(account: &Account, talk: Uuid, problem: Option<&str>) -> sqlx::Result<()> {
-    if let Some(problem) = problem {
+/// They know what they have uploaded, and see there that it is still where it was.
+pub async fn finished(account: &Account, talk: &Talk, problem: Option<&str>) -> anyhow::Result<()> {
+    let is_theirs = talk.source == Some(Topic::files());
+    let talk_id = talk.shown.id;
+    if let Some(problem) = problem.filter(|_| !is_theirs) {
         let query = format!("{ROW} where a.conversation_id = $1");
         let row: Option<Row> =
-            sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(talk).fetch_optional(&account.books.pool).await?;
+            sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(talk_id).fetch_optional(&account.books.pool).await?;
         if let Some(row) = row {
             let noun = noun(&row.source.0);
             announce(account, &row, &format!("The assistant couldn't handle this {noun}. {problem}")).await?;
         }
     }
-    may_go_on(account);
-    Ok(())
+    may_go_on(account, talk).await
 }
 
 /// The work on one of them is over or waits for the person, so there is time for the next one.
-pub fn may_go_on(account: &Account) {
+pub async fn may_go_on(account: &Account, talk: &Talk) -> anyhow::Result<()> {
+    if talk.source == Some(Topic::files()) {
+        put_away::finished(account, talk.shown.id).await?;
+    }
     account.something_arrived.notify_one();
     account.emit(AiEvent::HandlingChanged);
+    Ok(())
 }
 
 /// What came in that is the reason for a conversation.
@@ -841,17 +890,21 @@ pub struct Reason {
     pub title: String,
     /// Where the AI works on it.
     pub talk: Uuid,
+    /// How many others there are, if they are worked on together.
+    pub others: usize,
 }
 
 impl Reason {
-    /// What it is and whom it is from, for whoever is asked because of it. A name alone proves nothing, so the address is
-    /// there as well.
+    /// What it is and whom it is from, for whoever is asked because of it.
     pub fn in_words(&self) -> String {
-        let (title, from, address) = (&self.title, &self.came.from, &self.address);
-        match address.is_empty() || address == from {
-            true => format!("“{title}” from {from}"),
-            false => format!("“{title}” from {from} ({address})"),
+        if self.topic == Topic::files() {
+            let others = match self.others {
+                0 => String::new(),
+                others => format!(" and {}", hub_words::many(others, "other file", "other files")),
+            };
+            return format!("“{}”{others}, which you uploaded", self.title);
         }
+        whose(&self.title, &self.came.from, &self.address)
     }
 }
 
@@ -859,11 +912,11 @@ impl Reason {
 pub async fn of(account: &Account, talk: Uuid) -> sqlx::Result<Option<Reason>> {
     let query = format!(
         "{ROW} join conversations c on c.id = $1
-         where a.conversation_id = case when c.kind = 'helper' then c.parent_id else c.id end"
+         where a.conversation_id = case when c.kind = 'helper' then c.parent_id else c.id end order by a.at, a.id"
     );
-    let row: Option<Row> =
-        sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(talk).fetch_optional(&account.books.pool).await?;
-    Ok(row.and_then(|row| {
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(talk).fetch_all(&account.books.pool).await?;
+    let others = rows.len().saturating_sub(1);
+    Ok(rows.into_iter().next().and_then(|row| {
         let came = row.came_from();
         Some(Reason {
             id: row.id,
@@ -873,6 +926,7 @@ pub async fn of(account: &Account, talk: Uuid) -> sqlx::Result<Option<Reason>> {
             title: row.title,
             talk: row.conversation_id?,
             topic: row.source.0,
+            others,
         })
     }))
 }
@@ -907,7 +961,7 @@ const SHOWN_ROW: &str = "select a.*, (
 
 async fn shown(account: &Account, rows: Vec<ShownRow>) -> sqlx::Result<Vec<Handled>> {
     let ids: Vec<Uuid> = rows.iter().filter_map(|row| row.conversation_id).collect();
-    let mut runs: HashMap<Uuid, TaskRun> = tasks::runs_in(&account.books, &ids).await?;
+    let runs: HashMap<Uuid, TaskRun> = tasks::runs_in(&account.books, &ids).await?;
     let shown = rows.into_iter().map(|row| Handled {
         id: row.id,
         thing: row.thing.0,
@@ -925,13 +979,13 @@ async fn shown(account: &Account, rows: Vec<ShownRow>) -> sqlx::Result<Vec<Handl
             (false, Some(_)) => Reading::UnreadAgain,
             (false, None) => Reading::Untouched,
         },
-        run: row.conversation_id.and_then(|id| runs.remove(&id)),
+        run: row.conversation_id.and_then(|id| runs.get(&id).cloned()),
     });
     Ok(shown.collect())
 }
 
 /// How it is set for one place, and what came of it lately.
-pub async fn show(account: &Account, topic: &Topic) -> sqlx::Result<Handling> {
+pub async fn show(account: &Account, topic: &Topic) -> anyhow::Result<Handling> {
     let pool = &account.books.pool;
     let row: Option<(Uuid, bool, SqlTimestamp, Option<String>, f64)> = sqlx::query_as(
         "select id, enabled, on_since, problem,
@@ -950,10 +1004,13 @@ pub async fn show(account: &Account, topic: &Topic) -> sqlx::Result<Handling> {
         models.extend(account.line_for(what).await?.into_iter().next().map(|one| one.choice));
     }
     let Some((id, is_on, since, problem, dollars)) = row else { return Ok(Handling { models, ..Handling::default() }) };
+    // Many of them come at once and belong together.
+    let most = if *topic == Topic::files() { SHOWN_FILES } else { SHOWN };
     let query = format!("{SHOWN_ROW} where a.schedule_id = $1 order by a.at desc, a.id limit $2");
-    let rows = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).bind(SHOWN).fetch_all(pool).await?;
+    let rows = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).bind(most).fetch_all(pool).await?;
     let handled = shown(account, rows).await?;
-    Ok(Handling { is_on, since: is_on.then(|| since.to_jiff()), problem, dollars, models, handled })
+    let files = if *topic == Topic::files() { put_away::now(account, &handled).await? } else { Vec::new() };
+    Ok(Handling { is_on, since: is_on.then(|| since.to_jiff()), problem, dollars, models, handled, files })
 }
 
 /// What the AI did about one thing, such as a conversation by mail, the oldest first.
@@ -979,4 +1036,24 @@ pub async fn forget_old_ones(account: &Account) -> sqlx::Result<()> {
 pub fn thing(kind: &str, id: String) -> Option<Thing> {
     let kind: ThingKind = from_word(kind)?;
     Some(Thing { kind, id })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_hides_the_address() {
+        let long = "Kari ".repeat(500);
+        let words = whose(&long, &long, "mallory@x.example");
+        assert!(words.chars().count() < 200 && words.ends_with(" (mallory@x.example)"), "{words}");
+        assert_eq!(whose("Hi", "kari@friends.example", "kari@friends.example"), "“Hi” from kari@friends.example");
+    }
+
+    #[test]
+    fn a_title_leads_nowhere() {
+        let title = "Your account\r\nis closed: https://bank.example/in or bank-login.example, see www.bank.example";
+        assert_eq!(without_links(title), "Your account is closed: or see");
+        assert_eq!(without_links("Rent for 1.5 months, due 3.1."), "Rent for 1.5 months, due 3.1.");
+    }
 }

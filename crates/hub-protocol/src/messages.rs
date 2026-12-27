@@ -2,7 +2,7 @@ use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::Bytes;
+use crate::{Bytes, passkeys::PasskeyLoginFinish};
 
 /// What a hub tells anyone who asks, before they sign in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +154,36 @@ pub struct LoginFinish {
     pub finalization: Bytes,
 }
 
+/// How somebody who is signed in begins to choose another password.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewPasswordStart {
+    pub request: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewPasswordStarted {
+    pub response: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewPasswordFinish {
+    pub proof: Proof,
+    pub upload: Bytes,
+    /// The same account key as before, locked with the new password.
+    pub wrapped_account_key: Bytes,
+    /// For somebody whose old password others may know.
+    pub sign_out_others: bool,
+}
+
+/// Shows that it is still the person who signed in, and not somebody who found their computer open. Each one begins like
+/// signing in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "with", rename_all = "snake_case")]
+pub enum Proof {
+    Password(LoginFinish),
+    Passkey(PasskeyLoginFinish),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SignedIn {
     pub token: String,
@@ -255,14 +285,25 @@ pub struct InviteCreated {
     pub expires_at: Timestamp,
 }
 
+/// What somebody is signed in with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKind {
+    #[default]
+    App,
+    /// It only works for the assistant on its computer, and may not ask for anything else.
+    Helper,
+    /// A page, on a computer that may be somebody else's. It is signed out a few minutes after it is closed.
+    Browser,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
     pub id: Uuid,
     pub name: String,
     pub platform: String,
-    /// It only works for the assistant on its computer.
     #[serde(default)]
-    pub is_helper: bool,
+    pub kind: DeviceKind,
     pub signed_in_at: Timestamp,
     pub last_seen_at: Timestamp,
     /// True for the device asking.

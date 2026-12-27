@@ -9,7 +9,7 @@ use hub_protocol::{
 use hub_search::{Key, Part, Thing};
 use uuid::Uuid;
 
-use crate::{Audience, HIDDEN, Index, Reader, Source, called, lock, source::is_private};
+use crate::{Audience, HIDDEN, Index, Reader, Source, called, source::is_private};
 
 impl Index {
     /// The whole of these things as they are now, for whoever may see them. The others are missing.
@@ -96,7 +96,7 @@ impl Index {
 
     /// Who has each of these, of everybody whose things can be found. If nobody can say, nobody has them.
     pub async fn who_has(&self, keys: &[Key]) -> HashMap<Key, Vec<Audience>> {
-        let audiences: Vec<Audience> = lock(&self.0.places).keys().copied().collect();
+        let audiences: Vec<Audience> = self.0.places.lock().keys().copied().collect();
         let sources = by_source(keys).into_iter().filter_map(|(name, ids)| Some((self.source(&name)?, ids)));
         let asked = sources.flat_map(|(source, ids)| {
             let ask = move |audience: &Audience| {

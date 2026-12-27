@@ -14,11 +14,13 @@ hub-accounts-ui.workspace = true
 hub-app.workspace = true
 hub-client.workspace = true
 hub-connectors-ui.workspace = true
+hub-disk.workspace = true
 hub-elements-ui.workspace = true
 hub-files-ui.workspace = true
-hub-local.workspace = true
+hub-instructions-ui.workspace = true
 hub-papers-ui.workspace = true
 hub-sites.workspace = true
+hub-tasks.workspace = true
 hub-release.workspace = true
 hub-ui.workspace = true
 hub-views.workspace = true
@@ -26,9 +28,15 @@ image.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { version = "1.55.0", features = ["macros", "sync"] }
 tracing.workspace = true
 uuid.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+hub-local.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
 
 [lints]
 workspace = true

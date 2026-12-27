@@ -1,6 +1,6 @@
 //! What the AI did to files on one of the person's computers: which lines are new and which are gone, and the way back.
 
-use std::{collections::HashSet, time::Instant};
+use std::collections::HashSet;
 
 use gpui_kit::component::diff::{Diff, DiffFile, DiffHunkSeparator, DiffState};
 use gpui_kit::prelude::*;
@@ -13,6 +13,7 @@ use hub_client::protocol::ai::{
     computer::ChangeKind,
     computers::{Ask, Step, StepsThere, Undone},
 };
+use hub_tasks::Instant;
 use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, fold_arrow, high, paper, smooth};
 use hub_views::conversation::{Changed, ChangedFile, is_for_photos, is_result};
 use uuid::Uuid;
@@ -118,6 +119,8 @@ pub struct Card {
     trouble: Option<SharedString>,
     saved: Saved,
     shows_all: bool,
+    /// The chat uses several computers.
+    pub says_where: bool,
 }
 
 /// Whether the files are on the hub as well, where the person finds them on all of their devices.
@@ -151,6 +154,7 @@ impl Card {
             trouble: None,
             saved: Saved::No,
             shows_all: false,
+            says_where: false,
         };
         this.set(conversation, changed, cx);
         let assistant = Assistant::listening(cx);
@@ -318,6 +322,7 @@ impl Card {
                 .h(px(width / shape))
                 .rounded(px(9.))
                 .overflow_hidden()
+                .role(Role::Image)
                 .aria_label(name.clone())
                 .children(picture(&shot).map(|it| img(it).size_full().object_fit(ObjectFit::Contain).rounded(px(9.))))
                 .when_some(opens, |this, opens| this.role(Role::Button).cursor_pointer().on_click(opens));
@@ -345,6 +350,14 @@ impl Card {
         let open = (files.len() == 1 && self.is_only_pictures() && !is_undone).then(|| self.open_button(0, true, cx));
         let save = (!is_undone).then(|| self.save_button(cx)).flatten();
         let (added, removed) = self.changed.lines();
+        // Undoing needs that computer, so it says which one that is.
+        let place = self.computer.as_ref().filter(|on| self.says_where || !hands::is_here(on, cx)).map(|on| {
+            let words = match self.was_on {
+                true => hands::on_which(on, cx),
+                false => format!("{}. {}", hands::on_which(on, cx), hands::OFF).into(),
+            };
+            div().min_w_0().truncate().text_caption(&style).text_color(c.text_tertiary).child(words)
+        });
         let undo = self.is_undone.map(|_| {
             let (words, icon) = if is_undone { ("Redo", Icon::Named("redo")) } else { ("Undo", Icon::Undo) };
             Button::new("undo", words)
@@ -367,6 +380,7 @@ impl Card {
                     .text_color(if is_undone { c.text_tertiary } else { c.text })
                     .child(words),
             )
+            .children(place)
             .children(counts(added, removed, cx).filter(|_| !is_undone))
             .child(div().flex_1())
             .children(save)

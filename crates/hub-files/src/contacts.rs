@@ -5,13 +5,19 @@
 //!
 //! Nobody's face is learned from them. Whoever lives here says yes to that first, and a contact was never asked.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
-use hub_contacts::ContactsError;
+use hub_contacts::{ContactsError, NewPicture};
 use hub_home::Asking;
 use hub_index::Audience as Shelf;
 use hub_live::To;
-use hub_protocol::{Audience, ContactInPhotos, Face, FaceIn, NewTag, Tag, Tagged, contacts::Contact};
+use hub_protocol::{
+    Audience, ContactInPhotos, Face, FaceIn, NewTag, Tag, Tagged,
+    contacts::{Contact, PictureFrom},
+};
 use uuid::Uuid;
 
 use crate::{Files, FilesError, Result, Viewer, albums::At, items::Item};
@@ -110,6 +116,9 @@ impl Files {
         .fetch_one(&self.0.pool)
         .await?;
         self.tell_of_contact(viewer, photo, contact.audience);
+        if let Some(face) = row.at.face() {
+            self.look_like(viewer, photo, contact.clone(), face);
+        }
         Ok(row.show(&contact))
     }
 
@@ -124,7 +133,44 @@ impl Files {
         let Some(contact) = self.contact(viewer, contact).await? else { return Ok(false) };
         sqlx::query("delete from contact_tags where id = $1").bind(tag).execute(&self.0.pool).await?;
         self.tell_of_contact(viewer, photo, contact.audience);
+        if let Some(me) = asking(viewer) {
+            self.0.contacts.forget_photo(me, &contact, photo.id).await?;
+        }
         Ok(true)
+    }
+
+    /// Shows a contact who has no picture with their face from this photo, while nobody waits for it.
+    fn look_like(&self, viewer: &Viewer, photo: &Item, contact: Contact, face: Face) {
+        // Everybody who can see the contact will see this part of the photo.
+        let seen_by = viewer.space(photo.audience);
+        let is_seen = contact.audience == Audience::Private || [Audience::Home, contact.audience].contains(&seen_by);
+        let (Some(me), Some(blob), true) = (asking(viewer), photo.blob.clone(), is_seen) else { return };
+        let (files, audience, photo) = (self.clone(), photo.audience, photo.id);
+        tokio::spawn(async move {
+            if let Err(error) = files.cut_out(me, &contact, (photo, blob, audience), face).await {
+                tracing::warn!("A contact stays without the picture from a photo: {error}");
+            }
+        });
+    }
+
+    async fn cut_out(
+        &self,
+        me: Asking,
+        contact: &Contact,
+        (photo, blob, audience): (Uuid, Vec<u8>, Uuid),
+        face: Face,
+    ) -> Result<()> {
+        if !self.0.contacts.wants_picture(contact).await? {
+            return Ok(());
+        }
+        let Some(preview) = self.large_preview(&blob).await? else { return Ok(()) };
+        let picture = Arc::unwrap_or_clone(self.picture(&preview, audience).await?).into();
+        let place = [face.x, face.y, face.width, face.height];
+        if let Ok(content) = tokio::task::spawn_blocking(move || hub_media::face_at(&picture, place)).await? {
+            let picture = NewPicture { content, from: PictureFrom::Photo { photo } };
+            self.0.contacts.keep_picture(me, contact, picture).await?;
+        }
+        Ok(())
     }
 
     /// Only the apps of those who can see the contact hear that there is something new.

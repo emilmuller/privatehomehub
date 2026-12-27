@@ -1,12 +1,9 @@
 //! What is in a tile. They come as Mapbox Vector Tiles, a small format of protocol buffers.
 
-use std::{
-    collections::HashMap,
-    io::Read,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::{collections::HashMap, io::Read, sync::Arc};
 
 use flate2::read::GzDecoder;
+use parking_lot::Mutex;
 
 use crate::{Pack, Piece, Tile, Town};
 
@@ -252,8 +249,8 @@ struct Known {
 }
 
 impl Map {
-    fn known(&self) -> std::sync::MutexGuard<'_, Known> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn known(&self) -> parking_lot::MutexGuard<'_, Known> {
+        self.0.lock()
     }
 
     /// Adds a piece. If there is more than `room` bytes, those that were not used for the longest time go.

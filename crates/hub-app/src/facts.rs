@@ -7,7 +7,7 @@ use gpui_kit::{App, Context, ElementId, Entity, Global, Pixels, SharedString};
 use hub_client::protocol::{
     Circle, Location, Me, Outside, Person, PersonSummary,
     background::{BACKGROUND, Background},
-    homes::{HOMES, HomeState, Homes, OtherHome},
+    homes::{HOMES, HomeState, Homes, OtherHome, PersonElsewhere},
     weather::Conditions,
 };
 use hub_ui::{AssistantIcon, Icon, Place, Weather, set_place, set_weather};
@@ -128,6 +128,11 @@ impl OtherHomes {
     pub fn name(home: Uuid, cx: &App) -> SharedString {
         let found = Self::all(cx).iter().find(|other| other.id == home);
         found.map_or("Another home".into(), |home| home.name.clone().into())
+    }
+
+    /// Somebody in one of them, by the id that this hub has for them.
+    pub fn person(person: Uuid, cx: &App) -> Option<(&OtherHome, &PersonElsewhere)> {
+        Self::all(cx).iter().find_map(|home| Some((home, home.people.iter().find(|one| one.id == person)?)))
     }
 
     /// Whether the hub of the home with this name doesn't respond at the moment.

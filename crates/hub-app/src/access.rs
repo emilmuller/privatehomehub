@@ -12,8 +12,9 @@ use std::{
     time::Duration,
 };
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, Role, SharedString, Stateful, Window, div, px};
 use hub_client::{
     Session,
     protocol::{
@@ -82,9 +83,13 @@ pub struct AccessChip {
     id: ElementId,
     audience: Audience,
     words: Option<SharedString>,
+    /// What the people in the audience can do.
+    can: &'static str,
     about: About,
     look: ChipLook,
 }
+
+const SEE: &str = "Visible to";
 
 #[derive(Clone, Copy, PartialEq)]
 enum ChipLook {
@@ -96,7 +101,7 @@ enum ChipLook {
 impl AccessChip {
     /// For something in the hub. `audience` is what is known of it already, and how it is now replaces that.
     pub fn new(id: impl Into<ElementId>, which: Named, audience: Audience) -> Self {
-        Self { id: id.into(), audience, words: None, about: About::Thing(which), look: ChipLook::Bordered }
+        Self { id: id.into(), audience, words: None, can: SEE, about: About::Thing(which), look: ChipLook::Bordered }
     }
 
     /// For what the hub doesn't keep as a thing. `people` are those who can see it, and `facts` say the rest.
@@ -107,7 +112,7 @@ impl AccessChip {
         facts: impl IntoIterator<Item = Fact>,
     ) -> Self {
         let about = About::Facts { people: people.into(), facts: facts.into_iter().collect(), change: None };
-        Self { id: id.into(), audience, words: None, about, look: ChipLook::Bordered }
+        Self { id: id.into(), audience, words: None, can: SEE, about, look: ChipLook::Bordered }
     }
 
     /// The same for whoever is in the audience, and nobody else.
@@ -134,6 +139,12 @@ impl AccessChip {
         self
     }
 
+    /// For something that people don't look at, such as a computer: “Can be used by”.
+    pub fn can(mut self, what: &'static str) -> Self {
+        self.can = what;
+        self
+    }
+
     /// Without a line around it, for a line of small text.
     pub fn plain(mut self) -> Self {
         self.look = ChipLook::Plain;
@@ -149,7 +160,7 @@ impl AccessChip {
 
 impl RenderOnce for AccessChip {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, audience, words, about, look } = self;
+        let Self { id, audience, words, can, about, look } = self;
         let now = match &about {
             About::Thing(which) => stands(which, cx).flatten(),
             About::Facts { .. } => None,
@@ -186,8 +197,8 @@ impl RenderOnce for AccessChip {
                 .hover(|this| this.bg(c.subtle_hover).text_color(c.text)),
         };
         let label = match homes {
-            Some(homes) => format!("Visible to: {words}, {homes}"),
-            None => format!("Visible to: {words}"),
+            Some(homes) => format!("{can}: {words}, {homes}"),
+            None => format!("{can}: {words}"),
         };
         Peek::new(id, label, chip).card(move |close, window, cx| match &about {
             About::Thing(which) => thing_card(which, audience, close, window, cx),
@@ -196,12 +207,26 @@ impl RenderOnce for AccessChip {
                     let act = act.clone();
                     ask_button(audience, close, move |audience, window, cx| act(audience, window, cx))
                 });
-                let head = head(audience, words.clone(), people.clone(), change, cx);
+                let head = head(can, audience, words.clone(), people.clone(), change, cx);
                 let lines = facts.iter().map(|fact| line(fact.icon, fact.words.clone(), cx)).collect::<Vec<_>>();
                 card(head, lines, None, close).into_any_element()
             }
         })
     }
+}
+
+/// Who can see one of many things in a list, as small as it gets. When it differs from one to the next, every line has it,
+/// also those that everyone at home can see: nobody should have to guess what a line without it means.
+pub fn seen_sign(id: impl Into<ElementId>, audience: Audience, cx: &App) -> Stateful<Div> {
+    let words: SharedString = format!("Visible to: {}", seen_by(audience, cx)).into();
+    let sign = seen_by_icon(audience).size(px(13.)).text_color(cx.style().colors.text_tertiary);
+    div()
+        .id(id)
+        .role(Role::Image)
+        .aria_label(words.clone())
+        .flex_none()
+        .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+        .child(sign)
 }
 
 /// What the hub says about one thing while its card is there.
@@ -236,7 +261,7 @@ fn thing_card(which: &Named, audience: Audience, close: &Close, window: &mut Win
     };
     let audience = access.as_ref().map_or(audience, |access| access.audience);
     let change = access.as_ref().and_then(|access| change_button(access, close));
-    let head = head(audience, seen_by(audience, cx), everyone(cx).one_by_one(audience).into(), change, cx);
+    let head = head(SEE, audience, seen_by(audience, cx), everyone(cx).one_by_one(audience).into(), change, cx);
     let Some(access) = access else {
         let words = trouble.unwrap_or_else(|| "Loading…".into());
         // As much room as it needs in a moment, so that nothing jumps.
@@ -319,7 +344,14 @@ fn card(head: Div, lines: Vec<Div>, share: Option<Button>, close: &Close) -> Div
         .child(div().flex().items_center().gap(px(6.)).children(share).child(about))
 }
 
-fn head(audience: Audience, words: SharedString, people: SharedString, change: Option<Button>, cx: &App) -> Div {
+fn head(
+    can: &'static str,
+    audience: Audience,
+    words: SharedString,
+    people: SharedString,
+    change: Option<Button>,
+    cx: &App,
+) -> Div {
     let style = cx.style();
     let c = &style.colors;
     let sign = match faces(audience, 26., c.flyout, cx) {
@@ -345,7 +377,7 @@ fn head(audience: Audience, words: SharedString, people: SharedString, change: O
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_caption(&style).text_color(c.text_tertiary).child("Visible to"))
+                .child(div().text_caption(&style).text_color(c.text_tertiary).child(can))
                 .child(div().text_strong(&style).truncate().child(words.clone()))
                 .when(people != words && !people.is_empty(), |this| {
                     this.child(div().text_caption(&style).text_color(c.text_secondary).child(people))
@@ -368,11 +400,6 @@ fn line_with(sign: AnyElement, words: impl Into<SharedString>, cx: &App) -> Div 
         .text_color(style.colors.text_secondary)
         .child(div().flex_none().pt(px(1.)).child(sign))
         .child(div().flex_1().min_w_0().child(words.into()))
-}
-
-/// This person and `others`, who share nothing yet that only they can see.
-pub fn you_and(others: &[Uuid], cx: &App) -> SharedString {
-    everyone(cx).you_and(others).into()
 }
 
 /// What is known about things that are in view somewhere, so that each is only asked for once.

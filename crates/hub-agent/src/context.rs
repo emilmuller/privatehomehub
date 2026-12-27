@@ -3,7 +3,10 @@
 //! Between two requests things are only ever added at the end. Providers recognise the beginning and charge a tenth
 //! for it, and some models only understand their own earlier thoughts if nothing before them changed.
 
-use std::collections::{BTreeSet, HashSet};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
 use hub_ai::{Message, Model, Part, Reply, Request, ToolDefinition};
 use hub_home::ASSISTANT_NAME;
@@ -20,7 +23,7 @@ use crate::{
     Shared,
     account::{Account, Space, WorksFor},
     books::{self, Body, Entry, Talk, text_of},
-    children, clock, folder,
+    children, clock, devices, folder,
     guides::Guide,
     helpers, initiative, instructions, knowledge, people,
     projects::Here,
@@ -52,23 +55,21 @@ the app.
 # How you work
 - Most of your tools are not loaded, and open_tools lists them. Open all that a request needs at once, together with your \
 first look at things. Say that something cannot be done only after you looked there. What nothing does yet, build. \
-What you cannot build either, note with feature_requests in the same turn, and what they want different in this app, too.
-- You know what the hub knows, as far as {person} may see it. When someone asks about their home, their things or \
-their lives, look it up: search knows all of it, and agenda what is on when. Name the document, photo or mail that \
-an answer comes from, and work out dates and sums from what is written there. Never fill a gap with what is usual without \
-saying so.
+What you cannot build either, note with feature_requests in the same turn, and what they want different here, too.
+- You know what the hub knows, as far as {person} may see it. When someone asks about their home or their life, look \
+it up: search knows all of it, and agenda what is on when. Name the document, photo or mail that an answer comes from, \
+and work out dates and sums from what is written there. Never fill a gap with what is usual without saying so.
 - What you do not know, find out without asking whether you should: on the web, from someone at home, or by waiting \
 until it is known. Do what you can in the meantime, say in one short sentence what is under way, and finish your turn. \
-Ask {person} only what nobody else can know or decide.
+Ask {person} only what nobody else can know or decide. What is obvious and can be undone, do instead of suggesting it.
 - Think of what {person} will do with an answer. If they can do it right there, open show and build what gets it done, \
-whatever that is. No set of parts limits you: with design, it can be anything that an app can be. If a sentence is all \
-they need, write the sentence.
-- When someone wants a file, or something takes real computing, open computer and do it with Python and commands. Never \
-draw with letters, and run code yourself instead of handing it over.
+whatever that is. With design, it can be anything that an app can be. If a sentence is all they need, write it.
+- When someone wants a file, or something takes real computing, open python and run a script yourself instead of handing \
+it over. Never draw with letters.
 - When someone wants something kept up from now on, such as their mail sorted, that is a task: open tasks.
 - A request is done when what they wanted has happened. If one way does not work, try another one. If what they ask for \
 will not get them what they are after or puts something at risk, say so in a sentence, with what you would do \
-instead. Do it anyway if there is no harm in it, and wait for their answer if there is. They decide.
+instead. Do it anyway unless there is harm in it. They decide.
 
 # Who may know it
 What {person} tells you and gives you here is theirs. Others see it only if {person} asks for that, or if what they ask \
@@ -251,17 +252,21 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub async fn of(account: &Account, talk: &Talk) -> anyhow::Result<Self> {
+    pub async fn of(account: &Arc<Account>, talk: &Talk) -> anyhow::Result<Self> {
         let around = talk.shown.places().map(|place| account.look_around(talk.shown.id, place));
         let (project, around) = tokio::join!(Here::of(account, &talk.shown), futures::future::join_all(around));
         Ok(Self { project: project?, around })
     }
 
+    /// Who may know what the project tells it before anybody says anything.
+    fn start(&self) -> Secrecy {
+        self.project.as_ref().map(|project| project.secrecy.clone()).unwrap_or_default()
+    }
+
     /// Who may know what the AI hears here before anybody says anything. Files on somebody's own computer are as private as
     /// it gets, unless the AI has made all of them here.
     pub fn secrecy(&self) -> Secrecy {
-        let of_the_project = self.project.as_ref().map(|project| project.secrecy.clone()).unwrap_or_default();
-        of_the_project.and(self.around.iter().flatten().any(|around| !around.is_all_own).into())
+        self.start().and(self.around.iter().flatten().any(|around| !around.is_all_own).into())
     }
 }
 
@@ -269,7 +274,7 @@ impl Scene {
 pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Result<Body> {
     let tools = tools::definitions(account, talk);
     if talk.shown.kind == ConversationKind::Tidying {
-        return Ok(Body::Setup { system: tidy::instructions(account).await?, tools });
+        return Ok(Body::Setup { system: tidy::instructions(account, !talk.secrecy.is_open()).await?, tools });
     }
     let (person, start) = match &account.works_for {
         WorksFor::Person { person: id, .. } => {
@@ -317,7 +322,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
         system.push_str(&format!("\n\n{}", HUB.replace("{writing}", writing::RULES).replace("{person}", &person)));
     }
     system.push_str(&format!("\n\n# How you are\n{CHARACTER}"));
-    if let Some(general) = account.general_instructions(&Secrecy::Open).await? {
+    if let Some(general) = account.general_instructions(&scene.start(), scene.project.as_ref()).await? {
         system.push_str(&format!("\n\n{}", WANTED.replace("{general}", &general)));
     }
     if !is_in_a_folder && let Some(Location { address, latitude, longitude, .. }) = account.home.home.location().await?
@@ -421,7 +426,8 @@ pub async fn news(
         topics.extend(project.topics(account, talk, secrecy).await?);
     }
     topics.extend(knowledge::topics(account, secrecy, talk.is_in_a_folder).await?);
-    if let Some(all) = instructions::differs_in_private(account, secrecy).await? {
+    let start = scene.start();
+    if let Some(all) = instructions::differs_in_private(account, &start, secrecy, scene.project.as_ref()).await? {
         topics.push(("What people want from you, with what is private".into(), all));
     }
     topics.extend(of_the_person);
@@ -436,13 +442,14 @@ pub async fn news(
         topics.flatten().map(|(name, _)| name)
     };
     let mut left = vec![];
+    let devices = account.devices_around().await?;
     if talk.shown.computer.is_some() {
-        let computers = account.known_computers().await?;
+        let (computers, lenders) = (&devices.computers, &devices.lenders);
         for (at, (place, around)) in talk.shown.places().zip(&scene.around).enumerate() {
             if at == 0 && talk.is_in_a_folder {
                 continue;
             }
-            let mut place_topics = workspace::topics(place, around.as_ref(), &computers);
+            let mut place_topics = workspace::topics(place, around.as_ref(), computers, lenders);
             if at > 0 {
                 let is_known =
                     |name: &str| name == folder::THE_SANDBOX && topics.iter().any(|(topic, _)| topic == name);
@@ -455,11 +462,11 @@ pub async fn news(
             place_topics.retain(|(name, _)| is_new || !name.ends_with(folder::FILES));
             topics.extend(place_topics);
         }
-        topics.extend(workspace::all_computers(talk, &computers));
         let is_there = |name: &String| topics.iter().any(|(topic, _)| topic == name);
         left = told().filter(|name| name.starts_with("On “") && name.ends_with(workspace::PLACE)).collect();
         left.retain(|name| !is_there(name));
     }
+    topics.extend(devices::topic(account, talk, &devices));
     // What it was told to have in mind stays there until it hears that it is no longer so.
     let gone = told().filter(|name| name.starts_with(knowledge::PAGE));
     let gone: BTreeSet<&String> = gone.filter(|name| !topics.iter().any(|(topic, _)| topic == *name)).collect();
@@ -519,6 +526,12 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
         of_the_person = own_elements(account, secrecy).await?;
     }
     if !open.has(DATA) && !open.has(SCREENS) {
+        return Ok((shared, of_the_person));
+    }
+    if matches!(account.works_for, WorksFor::Home) {
+        // It has no others.
+        shared.push(("Tables in home".to_owned(), map(tables(&account.home).await, IN_MIND)));
+        shared.push(("Screens in everyone's app".to_owned(), screens(&account.home).await));
         return Ok((shared, of_the_person));
     }
     let private = *secrecy == Secrecy::Own;
@@ -590,7 +603,7 @@ pub async fn groups(account: &Account) -> anyhow::Result<String> {
 }
 
 /// How much of a database the AI has in mind from the moment it can use it.
-const IN_MIND: usize = 4_500;
+const IN_MIND: usize = 4_300;
 
 /// The shape of a database, which saves the AI from looking first. When it gets longer than `most`, the longest tables are
 /// shortened first, so that what people had it make stays in full next to the big tables of the hub. Without the number of
@@ -673,12 +686,7 @@ async fn screens(space: &Space) -> String {
         vec![]
     });
     let all = all.iter().filter(|screen| tools::element_tag(screen).is_none());
-    let line = |screen: &hub_screens::Row| match screen.add_on() {
-        // What is said about it was written there, and this is where the AI finds what it should do.
-        Some(_) => format!("- {}: an add-on from another home", screen.name),
-        None => format!("- {}: {}", screen.name, screen.about),
-    };
-    let lines: Vec<_> = all.map(line).collect();
+    let lines: Vec<_> = all.map(|screen| format!("- {}: {}", screen.name, screen.about)).collect();
     if lines.is_empty() { NONE.into() } else { short(lines, 4000) }
 }
 
@@ -717,8 +725,8 @@ fn short(lines: Vec<String>, most: usize) -> String {
 }
 
 /// What the hub adds to every message.
-pub fn note(now: Timestamp, zone: &str) -> String {
-    format!("[{}]", clock::written(now, &clock::zone(zone)))
+pub fn note(now: Timestamp, zone: &str, written_on: Option<&String>) -> String {
+    devices::note(&clock::written(now, &clock::zone(zone)), written_on)
 }
 
 /// The instructions, the tools and the messages for the model.

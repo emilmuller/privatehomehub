@@ -12,7 +12,9 @@ use data_encoding::HEXLOWER;
 use hub_blobs::Key;
 use hub_connectors::Setup;
 use hub_live::Live;
+use hub_protocol::wiki::AppliesTo;
 use hub_safe::Safe;
+use hub_wiki::PageFile;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -173,23 +175,42 @@ async fn what_somebody_picked_becomes_pages() {
     let [drawing, brief] = &found[..] else { panic!("{found:#?}") };
     assert_eq!((&*drawing.name, &*drawing.about), ("Draw maps", "Only when someone asks for it: Draws maps"));
     assert_eq!(drawing.text, "Run it.\n\nThis skill needs: Python 3");
-    assert_eq!(drawing.files, Folder::from([("scripts/draw.py".into(), b"print('north')".to_vec())]));
-    let from = drawing.from.as_ref().unwrap();
-    assert_eq!(from.link, "https://github.com/someone/things/tree/main/all/skills/maps");
-    assert_eq!(from.version.as_deref(), Some("2"));
-    assert!(brief.is_always && !drawing.is_always);
+    assert_eq!(drawing.files, [PageFile { path: "scripts/draw.py".into(), bytes: b"print('north')".to_vec() }]);
+    let origin = drawing.origin.as_ref().unwrap();
+    assert_eq!(origin.from, "https://github.com/someone/things/tree/main/all/skills/maps");
+    assert_eq!(origin.version, "2");
+    assert_eq!((&brief.applies_to, &drawing.applies_to), (&AppliesTo::Everything, &AppliesTo::WhenItFits));
     assert_eq!((&*brief.text, brief.files.len()), ("Be brief.", 0));
+    assert_eq!(brief.name, "Things (AGENTS.md)", "many projects have a file with this name");
     // The link leads to it alone, in case somebody looks for a newer one.
-    let Some(Place::Repository(again)) = link::read(&from.link) else { panic!("{from:?}") };
+    let Some(Place::Repository(again)) = link::read(&origin.from) else { panic!("{origin:?}") };
     assert_eq!((&*again.name, again.within.join("/")), ("someone/things", "main/all/skills/maps".into()));
 
     // Without a repository, the name says which one it is.
     let package = keep(From { link: Some("https://maps.example/".into()), ..From::default() });
     let found = pick(&package, &["skills/letters/SKILL.md"]).unwrap();
-    assert_eq!(found[0].from.as_ref().unwrap().link, "https://maps.example/#letters");
-    assert_eq!(pick(&keep(From::default()), &["AGENTS.md"]).unwrap()[0].from, None);
+    assert_eq!(found[0].origin.as_ref().unwrap().from, "https://maps.example/#letters");
+    assert_eq!(pick(&keep(From::default()), &["AGENTS.md"]).unwrap()[0].origin, None);
+    let chosen = skills.open(me, "letters.md", LETTERS.into()).await.unwrap();
+    let path = chosen.skills[0].path.clone();
+    assert_eq!(pick(&chosen, &[&path]).unwrap()[0].origin.as_ref().unwrap().from, "letters.md");
     assert!(pick(&package, &["skills/maps/SKILL.md", "skills/other/SKILL.md"]).is_err());
     assert!(pick(&package, &[]).is_err());
+}
+
+#[test]
+fn a_file_says_which_others_it_needs() {
+    let file = |path: &str, text: &str| (path.to_owned(), text.as_bytes().to_vec());
+    let mut files = Folder::from([file("docs/CLAUDE.md", "Be brief.\n\n@../rules/names.md\n")]);
+    let (_, missing) = read::rules_in(&files, "docs/CLAUDE.md").unwrap();
+    assert_eq!(missing, ["rules/names.md"]);
+    files.extend([file("rules/names.md", "Use names.")]);
+    let (contents, missing) = read::rules_in(&files, "docs/CLAUDE.md").unwrap();
+    assert!(missing.is_empty(), "{missing:?}");
+    let [rules] = &contents.instructions[..] else { panic!("{:?}", contents.instructions) };
+    assert!(rules.text.contains("Be brief.") && rules.text.contains("Use names."), "{}", rules.text);
+    assert_eq!((&*rules.path, read::begins("docs/CLAUDE.md", &contents)), ("CLAUDE.md", "docs"));
+    assert!(read::rules_in(&Folder::from([file("a.md", "")]), "a.md").is_err());
 }
 
 #[tokio::test]
@@ -202,6 +223,24 @@ async fn only_what_was_opened_last_is_kept() {
     }
     assert!(skills.package(me, first.id).is_err());
     assert_eq!(skills.all().len(), MOST_KEPT);
+}
+
+/// Goes to the internet, so only `cargo test -p hub-skills -- --ignored` runs it.
+#[tokio::test]
+#[ignore]
+async fn one_file_of_a_large_repository_is_fetched_alone() {
+    let place = tempfile::tempdir().unwrap();
+    let (skills, me) = (skills(&place), somebody());
+    for (link, words) in [
+        ("https://github.com/anthropics/claude-cookbooks/blob/main/CLAUDE.md", "Cookbooks"),
+        // It says only where the others are.
+        ("https://github.com/modelcontextprotocol/python-sdk/blob/main/CLAUDE.md", "uv"),
+    ] {
+        let package = skills.look(me, link).await.unwrap().package.unwrap();
+        println!("{package:#?}");
+        assert!(package.instructions[0].text.contains(words), "{link}");
+        assert_eq!(package.link.as_deref(), Some(&*link.replace("/blob/", "/tree/")));
+    }
 }
 
 /// Goes to the internet, so only `cargo test -p hub-skills -- --ignored` runs it.

@@ -33,7 +33,7 @@ pub fn texts(bytes: &[u8], most: usize) -> Option<Vec<(String, String)>> {
     Some(sheets)
 }
 
-fn cell(cell: &Data) -> String {
+pub fn cell(cell: &Data) -> String {
     match cell {
         // Days are numbers in there, which nobody would search for.
         Data::DateTime(when) if when.is_datetime() => {

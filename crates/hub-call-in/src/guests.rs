@@ -1,11 +1,7 @@
 //! People without an account who join calls with a link: making the link, seeing who knocks, and telling them what they
 //! need. `hub-meet` says how the keys work, and `hub-call` decides who gets the one of a call.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use hub_calls::{Caller, Coding, Giving, Guest, ToGuest};
 use hub_client::{
@@ -22,6 +18,7 @@ use hub_meet::{
     talk::{Card, Gives, Person, Room, Visitor},
 };
 use jiff::{SignedDuration, Timestamp};
+use parking_lot::Mutex;
 use tokio::sync::{
     Notify,
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -77,10 +74,6 @@ struct Known {
     visitor: Visitor,
     /// Those of the link they came with.
     keys: Arc<Keys>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn giving(gives: Gives) -> Giving {
@@ -191,7 +184,7 @@ impl Guests {
 
     /// Tells the hub that a guest may come in or not. It takes the word of the devices in the call for who gets the key.
     pub async fn decide(&self, guest: Uuid, is_in: bool) {
-        let Some(known) = lock(&self.0.known).get(&guest).cloned() else { return };
+        let Some(known) = self.0.known.lock().get(&guest).cloned() else { return };
         let decision = if is_in { Decision::Admit } else { Decision::Deny };
         for turn in 1..=TRIES {
             match self.0.session.decide_guest(known.chat, known.at_hub, decision).await {
@@ -222,7 +215,7 @@ impl Guests {
     async fn tell_one(&self, what: &ToGuest) -> Result<(), Error> {
         let ToGuest { chat, guest, epoch, key, people } = what;
         // Whoever has left in the meantime does not have to know anything.
-        let Some(known) = lock(&self.0.known).get(guest).cloned() else { return Ok(()) };
+        let Some(known) = self.0.known.lock().get(guest).cloned() else { return Ok(()) };
         let Some(view) = self.chat(*chat) else { return Ok(()) };
         let name = |account: Uuid| {
             let member = view.members.iter().find(|member| member.address.mark() == account);
@@ -295,7 +288,7 @@ impl Guests {
     /// Opens what guests say about themselves.
     fn open(&self, guests: Vec<AtHub>) -> HashMap<Uuid, Vec<Guest>> {
         let view = self.0.client.view().borrow().clone();
-        let mut all_keys = lock(&self.0.keys);
+        let mut all_keys = self.0.keys.lock();
         for link in view.chats.iter().filter_map(|chat| chat.link.as_ref()) {
             if let Ok(link) = Link::read(&link.link) {
                 let keys = link.keys();
@@ -327,7 +320,7 @@ impl Guests {
             known.insert(guest.id, Known { chat, at_hub: id, visitor, keys });
             by_chat.entry(chat).or_default().push(guest);
         }
-        *lock(&self.0.known) = known;
+        *self.0.known.lock() = known;
         self.0.waiting.send_if_modified(|before| {
             let is_new = *before != waiting;
             *before = waiting;

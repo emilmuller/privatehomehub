@@ -5,7 +5,6 @@
 use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
-    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -24,6 +23,7 @@ use hub_protocol::{
     },
 };
 use hub_web::{ApiError, SignedIn};
+use parking_lot::{Mutex, MutexGuard};
 use tokio::{sync::watch, time::timeout};
 use uuid::Uuid;
 
@@ -88,7 +88,7 @@ impl Waiting {
 
 impl Arrivals {
     fn lock(&self) -> MutexGuard<'_, HashMap<Uuid, Waiting>> {
-        self.all.lock().unwrap_or_else(PoisonError::into_inner)
+        self.all.lock()
     }
 
     /// What the computer itself asks for.

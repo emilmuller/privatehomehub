@@ -8,7 +8,9 @@
 //!   are while it can't reach the hub, and keeps it ([`fetch_with`]).
 //! - Whoever needs one asks for it with [`Extra::get`], [`Extra::get_sometime`] or [`Extra::wait`], and does without it
 //!   until then. [`coming`] says what is being downloaded, so that people can read it.
+//! - A page has no extras.
 
+#[cfg_attr(target_family = "wasm", path = "getting_in_browser.rs")]
 mod getting;
 
 use std::{
@@ -18,8 +20,10 @@ use std::{
     sync::OnceLock,
 };
 
+#[cfg(not(target_family = "wasm"))]
 use hub_release::Download;
 
+#[cfg(not(target_family = "wasm"))]
 pub use getting::{Coming, Error, Heard, Need, Needed, coming, fetch_with, needed, try_again};
 
 include!(concat!(env!("OUT_DIR"), "/list.rs"));
@@ -81,6 +85,7 @@ impl Extra {
     }
 
     /// The package, if it isn't in the app.
+    #[cfg(not(target_family = "wasm"))]
     pub fn download(self) -> Option<Download> {
         match self.place()? {
             Place::BuiltIn(_) => None,

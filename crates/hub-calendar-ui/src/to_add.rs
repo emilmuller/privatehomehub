@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, EventEmitter, SharedString, div, px};
-use hub_app::{AccessChip, Account, HubIs, can_undo, failure, online, seen_by};
+use hub_app::{AccessChip, Account, AskHub, HubIs, can_undo, failure, online, seen_by};
 use hub_client::protocol::{
     Audience, Person,
     calendar::*,
@@ -264,26 +264,22 @@ impl ToAdd {
             clock_24: region().clock_24,
         };
         let session = Account::session(cx);
-        let call = online(cx, async move { session.read_event(&typed).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                if this.asked != asked {
-                    return;
-                }
-                let is_to_add = std::mem::take(&mut this.adds_when_ready);
-                match answer {
-                    Ok(draft) => {
-                        (this.draft, this.is_read) = (Some(draft), true);
-                        if is_to_add {
-                            this.add(cx);
-                        }
+        cx.ask(async move { session.read_event(&typed).await }, move |this, answer, cx| {
+            if this.asked != asked {
+                return;
+            }
+            let is_to_add = std::mem::take(&mut this.adds_when_ready);
+            match answer {
+                Ok(draft) => {
+                    (this.draft, this.is_read) = (Some(draft), true);
+                    if is_to_add {
+                        this.add(cx);
                     }
-                    // What was read before is not what it says now.
-                    Err(error) => (this.draft, this.trouble) = (None, Some(failure(&error, cx))),
                 }
-                cx.notify();
-            })
+                // What was read before is not what it says now.
+                Err(error) => (this.draft, this.trouble) = (None, Some(failure(&error, cx))),
+            }
+            cx.notify();
         })
         .detach();
     }

@@ -14,7 +14,7 @@ use std::{borrow::Cow, collections::HashMap, sync::Arc};
 use anyhow::{Context, ensure};
 use hub_protocol::{
     access::Saved,
-    ai::{AiEvent, ConversationKind, ConversationState, NewTask, Schedule, TaskRun, Undone, WaitsFor, When},
+    ai::{AiEvent, Approval, ConversationKind, ConversationState, NewTask, Schedule, TaskRun, Undone, WaitsFor, When},
     notices::Thing,
 };
 use hub_words::shortened;
@@ -127,33 +127,52 @@ impl Agents {
 
 /// Somebody has written down what they want. The AI sets it up right away.
 pub async fn add(account: &Arc<Account>, new: NewTask) -> anyhow::Result<Schedule> {
-    let words = readable(&new.words)?;
+    readable(&new.words)?;
     if let Some(zone) = new.time_zone.filter(|zone| jiff::tz::TimeZone::get(zone).is_ok()) {
         account.set_time_zone(&zone).await?;
     }
-    let title = shortened(&words, 60);
-    let talk = account.books.new_talk(ConversationKind::Task, &title, None, None, &Secrecy::Open).await?;
-    let id: Uuid = sqlx::query_scalar(
-        "insert into schedules (conversation_id, title, instructions, words, about, rule, time_zone, enabled, is_ready, own)
-         values ($1, $2, '', $3, $4, $5, $6, false, false, true) returning id",
-    )
-    .bind(talk.shown.id)
-    .bind(&title)
-    .bind(&words)
-    .bind(&new.about)
-    // Nothing counts of this until it is set up.
-    .bind(Json(When::Once(Timestamp::now())))
-    .bind(account.time_zone().await?)
-    .fetch_one(&account.books.pool)
-    .await?;
-    account.changed(TASKS, id);
     let place = match new.about.as_slice() {
         [] => String::new(),
         about => format!("They wrote it where they have only this in front of them: {}.\n", about.join(", ")),
     };
-    let orders = format!("{place}{}", SET_UP.replace("{id}", &id.to_string()));
-    set_up(account, talk.shown.id, id, show::given(&words, &orders)).await?;
+    let id = add_from(account, &new.words, &Given { place: &place, about: &new.about, secrecy: Secrecy::Open }).await?;
     shown(account, id).await
+}
+
+/// Where somebody has written what they want.
+pub struct Given<'a> {
+    /// In words for the AI.
+    pub place: &'a str,
+    /// The kinds of things that it is about.
+    pub about: &'a [String],
+    pub secrecy: Secrecy,
+}
+
+/// The same for what they have written elsewhere. Returns the task.
+pub async fn add_from(account: &Arc<Account>, words: &str, given: &Given<'_>) -> anyhow::Result<Uuid> {
+    let words = readable(words)?;
+    let title = shortened(&words, 60);
+    let talk = account.books.new_talk(ConversationKind::Task, &title, None, None, &given.secrecy).await?;
+    let id: Uuid = sqlx::query_scalar(
+        "insert into schedules (conversation_id, title, instructions, words, about, rule, time_zone, private, groups,
+             enabled, is_ready, own)
+         values ($1, $2, '', $3, $4, $5, $6, $7, $8, false, false, true) returning id",
+    )
+    .bind(talk.shown.id)
+    .bind(&title)
+    .bind(&words)
+    .bind(given.about)
+    // Nothing counts of this until it is set up.
+    .bind(Json(When::Once(Timestamp::now())))
+    .bind(account.time_zone().await?)
+    .bind(!given.secrecy.is_open())
+    .bind(given.secrecy.groups())
+    .fetch_one(&account.books.pool)
+    .await?;
+    account.changed(TASKS, id);
+    let orders = format!("{}{}", given.place, SET_UP.replace("{id}", &id.to_string()));
+    set_up(account, talk.shown.id, id, show::given(&words, &orders)).await?;
+    Ok(id)
 }
 
 /// They have changed their words. Until the AI has adapted it, the task goes on as it was, but with the new words.
@@ -353,7 +372,7 @@ pub async fn sum_up(account: &Account, talk: &Talk, last_words: &str) -> anyhow:
 /// That work is over.
 pub async fn finished(account: &Account, talk: &Talk) -> anyhow::Result<()> {
     if talk.source.is_some() {
-        handling::finished(account, talk.shown.id, None).await?;
+        handling::finished(account, talk, None).await?;
     }
     account.emit(AiEvent::SchedulesChanged);
     Ok(())
@@ -370,14 +389,17 @@ struct RunRow {
     did: Vec<String>,
     undone: bool,
     can_undo: bool,
+    call: Option<Uuid>,
     waits_for: Option<Json<WaitsFor>>,
 }
 
 const RUN: &str = "select c.id, c.created_at, c.state, coalesce(c.summary, '') as summary, c.did, c.undone,
         not c.undone and exists (select from backs b where b.conversation_id = c.id and b.undone_at is null) as can_undo,
-        (select q.waits_for from calls q where q.conversation_id = c.id and q.state = 'waiting'
-            and q.answer is null and q.waits_for is not null order by q.position limit 1) as waits_for
-    from conversations c";
+        q.id as call, q.waits_for
+    from conversations c left join lateral (
+        select id, waits_for from calls where conversation_id = c.id and state = 'waiting' and answer is null
+            and waits_for is not null order by position limit 1
+    ) q on true";
 
 /// The latest times that each task did something or wants to know something, with the id of the task.
 pub async fn runs(books: &Books) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
@@ -407,6 +429,12 @@ async fn all(books: &Books, rows: Vec<RunRow>) -> sqlx::Result<Vec<(Uuid, TaskRu
 }
 
 fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
+    let waits_for = row.waits_for.map(|waits_for| waits_for.0);
+    let question = waits_for.as_ref().and_then(|waits_for| waits_for.asks().map(Cow::into_owned));
+    let approval = match (waits_for, row.call) {
+        (Some(WaitsFor::Approval { details, .. }), Some(call)) => Some(Approval { call, details }),
+        _ => None,
+    };
     TaskRun {
         saved,
         conversation: row.id,
@@ -416,7 +444,8 @@ fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
         did: row.did,
         can_undo: row.can_undo,
         undone: row.undone,
-        question: row.waits_for.and_then(|waits_for| waits_for.0.asks().map(Cow::into_owned)),
+        question,
+        approval,
     }
 }
 

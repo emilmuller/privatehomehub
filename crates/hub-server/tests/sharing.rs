@@ -251,6 +251,23 @@ async fn only_what_somebody_sees_can_be_shared() {
     })
     .await;
 
+    // Whoever restores something shares it again with those who saw it when it was deleted, and with nobody else.
+    let gone = async |name: &str| {
+        until("the end of it", || async {
+            let calendars = kari.calendars().await.unwrap();
+            calendars.iter().all(|calendar| calendar.details.name != name).then_some(())
+        })
+        .await;
+    };
+    for (calendar, name) in [(plans.id, "Plans"), (secret.id, "Surprises")] {
+        let deleted = anna.delete_calendar(calendar).await.unwrap().change;
+        gone(name).await;
+        anna.undo_change(deleted).await.unwrap();
+    }
+    let theirs = sees_calendar(kari, "Surprises").await;
+    has(kari, theirs.id, &["Balloons"]).await;
+    gone("Plans").await;
+
     // What another home shares goes when the connection ends.
     emil.end_home(*kari_home).await.unwrap();
     until("the end of everything", || async {
@@ -406,6 +423,7 @@ async fn a_folder_of_one_home_is_open_to_another() {
             modified_at: None,
             replaces: Some(Replaces { file: file.id, content: was.into() }),
             history: None,
+            unsorted: false,
         };
         let mut file = tempfile::tempfile().unwrap();
         std::io::Write::write_all(&mut file, content).unwrap();
@@ -460,6 +478,14 @@ async fn a_folder_of_one_home_is_open_to_another() {
     .await;
     assert_eq!(&kari.content(only[0].id, 0..100).await.unwrap()[..], b"Nothing for Kari");
     assert!(kari.content(their_photo.id, 0..10).await.is_err());
+    // Restored, it is back there as well, and Kari can still change what is in it.
+    emil.bring_back(cabin.id).await.unwrap();
+    until("the folder again", || async {
+        let files = inside(kari, None).await;
+        let there = files.iter().find(|file| file.kind == FileKind::Folder && file.home.is_some())?;
+        there.home.as_ref().unwrap().can_edit.then_some(())
+    })
+    .await;
 }
 
 #[tokio::test]

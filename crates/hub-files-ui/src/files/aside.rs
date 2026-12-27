@@ -12,7 +12,10 @@ use hub_views::sharing::access_words;
 use jiff::{Timestamp, tz::TimeZone};
 
 use super::{ASIDE, Explorer, about, as_photo};
-use crate::cover::{photo, whole};
+use crate::{
+    cover::{photo, whole},
+    shelf::show_photos,
+};
 
 /// How much of a text is fetched. Nobody reads more in a narrow column.
 const LINES: u64 = 6_000;
@@ -111,7 +114,7 @@ impl Explorer {
                     .aria_label(words.clone())
                     .w(px(width))
                     .hover(|this| this.opacity(0.88))
-                    .on_click(cx.listener(move |this, _, window, cx| this.look_at(all.to_vec(), id, window, cx)))
+                    .on_click(move |_, _, cx| show_photos(all.iter().filter_map(as_photo).collect(), id, cx))
                     .child(
                         div()
                             .relative()
@@ -307,6 +310,10 @@ impl Explorer {
             .items_center()
             .child(div().flex().w_full().min_h(px(120.)).items_center().justify_center().child(shown))
             .child(div().w_full().pt(px(14.)).text_strong(&style).child(file.title().to_owned()))
+            .children((!file.about.is_empty()).then(|| {
+                let words = div().w_full().pt(px(4.)).text_caption(&style).text_color(c.text_secondary);
+                words.child(file.about.clone())
+            }))
             .child(facts_of(facts, access, cx))
             .children(tasks)
             .children(enclosed)

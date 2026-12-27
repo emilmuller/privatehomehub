@@ -63,9 +63,9 @@ impl Which<'_> {
 }
 
 /// A page of the wiki or a file that belongs to one, by its name. Several people can have one with the same.
-pub(super) async fn read(work: &Work, name: &str, asked: &Asked<'_>) -> Result<Opened, Failure> {
+pub(super) async fn read(work: &Work, name: &str, asked: &Asked<'_>) -> Result<Option<Opened>, Failure> {
     if let Some(opened) = find(work, Which::Name(name), asked).await? {
-        return Ok(opened);
+        return Ok(Some(opened));
     }
     if let Some((_, file, secrecy)) =
         files(work, name).await?.into_iter().find(|(_, file, _)| name.ends_with(&file.path))
@@ -77,9 +77,9 @@ pub(super) async fn read(work: &Work, name: &str, asked: &Asked<'_>) -> Result<O
             Some(_) => reading::shown(&reading::one_page(text), asked, 0),
             None => part(&text, asked)?,
         };
-        return Ok(Opened::new(text, secrecy).titled("Reading a file of the wiki", file.path));
+        return Ok(Some(Opened::new(text, secrecy).titled("Reading a file of the wiki", file.path)));
     }
-    Err(Failure(format!("There is no page called “{name}”. search finds all of them")))
+    Ok(None)
 }
 
 /// The files that belong to a page, with what the page is called and who may know them. `name` is the page, or one of them
@@ -376,7 +376,7 @@ enum Do {
 }
 
 #[derive(Clone, Deserialize, JsonSchema)]
-pub struct SourceInput {
+pub(super) struct SourceInput {
     /// The id of a memo, a document, a mail or anything else that search or open show, or the address of a web page
     /// that you opened in this conversation.
     id: String,
@@ -452,11 +452,7 @@ impl Job for WritePage {
             return Err(Failure("While tidying up you only change pages of this wiki".into()));
         }
         let audience = place.made(account).await?;
-        let shelf = match audience {
-            audience if audience == own.audience => own,
-            Audience::Circle(group) => account.shelf_of_a_group(group).await?,
-            _ => account.shelf_of_the_home().ok_or_else(|| Failure("Someone here does not live here".into()))?,
-        };
+        let shelf = shelf_for(account, own, audience).await?;
         let used = match &input.when_using {
             Some(words) => match notes::named(work, &shelf, words).await? {
                 Some(topic) => Some(topic),
@@ -500,7 +496,7 @@ impl Job for WritePage {
             Some(AppliesTo::Topic(topic)) if topic.is_used() && grows => {
                 let words = input.how_to.iter().map(String::as_str);
                 let words = words.chain(input.steps.iter().filter(is_note).map(|step| step.text.as_str()));
-                notes::may_note(work, topic, &words.collect::<Vec<_>>(), size)?;
+                notes::may_note(work, topic, &words.collect::<Vec<_>>(), size).await?;
             }
             _ => {}
         }
@@ -576,6 +572,44 @@ impl Job for WritePage {
         // In a page that has private lines as well, the numbers and doubts can say something about them.
         Ok(Output::new(text, shelf.is_private))
     }
+}
+
+/// Lines of a page are rows of a table now, so that it shows those instead.
+pub(super) async fn show_instead(
+    work: &Work,
+    visible_to: super::Place,
+    page: String,
+    lines: &[u32],
+    block: String,
+    why: String,
+) -> Result<Output, Failure> {
+    let step = |r#do: Do, line: u32, text: String| StepInput {
+        r#do,
+        under: None,
+        line: Some(line),
+        text,
+        space_before: false,
+        sources: Vec::new(),
+        against: None,
+        look_again_on: None,
+    };
+    let last = lines.iter().max().copied().ok_or_else(|| Failure("Name the lines".into()))?;
+    let mut steps = vec![step(Do::Add, last, block)];
+    steps.extend(lines.iter().map(|line| step(Do::Remove, *line, String::new())));
+    let input = WriteInput {
+        name: page,
+        visible_to: Some(visible_to),
+        folder: None,
+        rename: None,
+        about: None,
+        always: None,
+        how_to: None,
+        when_using: None,
+        steps,
+        questions: Vec::new(),
+        why,
+    };
+    WritePage::run(work, input).await
 }
 
 /// When a page applies that says how to do something, after this. Nothing if it stays as it is, or says what is known.
@@ -715,8 +749,17 @@ fn without_marks(line: &str) -> &str {
     rest
 }
 
+/// The wiki of the people that something is for. `own` is the one of whoever the AI works for here.
+pub(super) async fn shelf_for(account: &Account, own: Shelf, audience: Audience) -> Result<Shelf, Failure> {
+    Ok(match audience {
+        audience if audience == own.audience => own,
+        Audience::Circle(group) => account.shelf_of_a_group(group).await?,
+        _ => account.shelf_of_the_home().ok_or_else(|| Failure("Someone here does not live here".into()))?,
+    })
+}
+
 /// `listed` are the sources that the page has already. They have a number there, which may stand for the id.
-async fn cites(
+pub(super) async fn cites(
     work: &Work,
     shelf: &Shelf,
     sources: Vec<SourceInput>,

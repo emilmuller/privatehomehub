@@ -6,12 +6,11 @@ use gpui_kit::base::input::{Backspace, IndentInline, MoveDown, MoveUp};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, SharedString, Task, Window, deferred,
-    div, px,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, SharedString, Task, Window, div, px,
 };
 use hub_app::{Account, online};
 use hub_client::protocol::mail::Party;
-use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, glass, high, motion::Appears};
+use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, foremost, glass, high, motion::Appears};
 use hub_views::mail;
 
 use crate::who;
@@ -217,7 +216,7 @@ impl Receivers {
             .children(rows.collect::<Vec<_>>())
             .appears("offers");
         let place = div().absolute().top(px(34.)).left(px(48.)).child(list);
-        Some(deferred(place).with_priority(1).into_any_element())
+        Some(foremost(place, 1).into_any_element())
     }
 }
 

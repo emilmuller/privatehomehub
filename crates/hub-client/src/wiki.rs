@@ -1,7 +1,7 @@
 use hub_protocol::{
     Audience,
     screens::{Look, Touch},
-    tables::{TableCard, TableChange, TableChanged, TableRows, TableView},
+    tables::{RowOrigin, TableCard, TableChange, TableChanged, TableRows, TableView},
     wiki::{
         AppliesTo, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki,
         WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
@@ -37,6 +37,14 @@ impl Session {
         let address = here(&format!("/wiki/{of}/table"));
         let response = self.send(Method::GET, &address, |request| request.query(&[("name", name)]).query(view)).await?;
         Ok(response.json().await?)
+    }
+
+    /// Where the values of a row are from. `key` tells it from all others, as it stands beside the row.
+    pub async fn row_origins(&self, of: Audience, table: &str, key: &[String]) -> Result<Vec<RowOrigin>, Error> {
+        let key = serde_json::to_string(key).unwrap_or_default();
+        let path = format!("/wiki/{of}/table/origins");
+        let ask = self.send(Method::GET, &path, |request| request.query(&[("name", table), ("key", &key)]));
+        Ok(ask.await?.json().await?)
     }
 
     pub async fn change_wiki_table(
@@ -115,6 +123,11 @@ impl Session {
     pub async fn shared_wiki_memos(&self, before: Option<Uuid>) -> Result<Vec<WikiMemo>, Error> {
         let before = before.map(|before| format!("&before={before}")).unwrap_or_default();
         self.get(&format!("/wiki/memos?shared=true{before}")).await
+    }
+
+    /// The latest that the AI kept from posts and notes that everyone at home sees.
+    pub async fn wiki_memos_from_posts(&self) -> Result<Vec<WikiMemo>, Error> {
+        self.get("/wiki/memos/posts").await
     }
 
     /// Something that the AI should know from now on.

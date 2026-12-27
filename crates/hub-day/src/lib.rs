@@ -18,7 +18,7 @@ mod tests;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -35,6 +35,7 @@ use hub_protocol::{
 use hub_vault::Vault;
 use hub_weather::WeatherService;
 use jiff::{Timestamp, ToSpan, civil::Date};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
@@ -154,7 +155,7 @@ impl Days {
     async fn known(&self, asked: &Asked) -> Result<Arc<Known>> {
         let question = (asked.user, asked.now, Preview::now());
         let shared = {
-            let mut known = self.0.known.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut known = self.0.known.lock();
             let shared = known.iter().find(|(other, _)| *other == question).map(|(_, shared)| shared.clone());
             shared.unwrap_or_else(|| {
                 let shared = Shared::default();
@@ -340,7 +341,7 @@ impl Days {
 
     /// Takes a question to a model, unless it has it already or had no answer a while ago.
     fn turn(&self, user: Uuid, question: &str) -> Option<(Uuid, String)> {
-        let mut asked = self.0.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut asked = self.0.asked.lock();
         asked.retain(|_, at| at.elapsed() < TRY_AGAIN);
         let turn = (user, question.to_owned());
         if asked.contains_key(&turn) {
@@ -351,7 +352,7 @@ impl Days {
     }
 
     fn done(&self, turn: (Uuid, String)) {
-        self.0.asked.lock().unwrap_or_else(PoisonError::into_inner).remove(&turn);
+        self.0.asked.lock().remove(&turn);
     }
 
     /// Finds the words for the next day before somebody gets up, for everybody who has looked at theirs lately. Never

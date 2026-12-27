@@ -2,13 +2,14 @@ use hub_protocol::{
     Audience,
     access::Saved,
     ai::{
-        AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, Draft,
-        Effects, Entry, EntryBody, Preview, Queued, WaitsFor,
+        AiEvent, AiPart, Call, Computer, Content, Conversation, ConversationDetails, ConversationKind,
+        ConversationState, Draft, Effects, Entry, EntryBody, Freedom, Preview, Queued, RunsOn, WaitsFor,
+        computer::{ChangeKind, FileChange},
         record::{Act, Did, Record, WebPage},
     },
     changes::How,
 };
-use hub_views::conversation::{Doing, Effect, Row, StepState, Talk, is_result, listening};
+use hub_views::conversation::{Doing, Effect, Row, StepState, Talk, computers_of, is_result, listening};
 use jiff::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
@@ -160,6 +161,7 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
         failed: false,
         pictures: vec![],
         changed_on: None,
+        ran_on: None,
         changes: vec![],
         paper: None,
         sent: vec![],
@@ -178,6 +180,7 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
         failed: true,
         pictures: vec![],
         changed_on: None,
+        ran_on: None,
         changes: vec![],
         paper: None,
         sent: vec![],
@@ -201,6 +204,7 @@ fn a_letter_is_shown_with_what_was_found_in_it() {
         failed: false,
         pictures: vec![],
         changed_on: None,
+        ran_on: None,
         changes: vec![],
         paper: Some(paper),
         sent: vec![],
@@ -229,6 +233,7 @@ fn a_question_takes_the_place_of_its_step_until_it_is_answered() {
             name: "x".into(),
             title: "x".into(),
             waits_for,
+            runs_on: None,
             began_at: None,
             record: Record::default(),
         },
@@ -324,6 +329,7 @@ fn a_preview_waits_for_somebody_like_a_question_does() {
             name: "x".into(),
             title: "x".into(),
             waits_for,
+            runs_on: None,
             began_at: None,
             record: Record::default(),
         },
@@ -353,6 +359,7 @@ fn something_always_says_that_the_ai_is_at_work_and_never_in_another_line() {
         failed: false,
         pictures: vec![],
         changed_on: None,
+        ran_on: None,
         changes: vec![],
         paper: None,
         sent: vec![],
@@ -442,6 +449,7 @@ fn a_step_shows_what_it_does_while_it_runs_and_the_answer_says_what_it_is_from()
         name: "change_data".into(),
         title: "Add milk".into(),
         waits_for: None,
+        runs_on: None,
         began_at: Some(Timestamp::now()),
         record: Record::default(),
     };
@@ -467,6 +475,7 @@ fn a_step_shows_what_it_does_while_it_runs_and_the_answer_says_what_it_is_from()
         pictures: vec![],
         changes: vec![],
         changed_on: None,
+        ran_on: None,
         paper: None,
         sent: vec![],
         deed: None,
@@ -484,6 +493,51 @@ fn a_step_shows_what_it_does_while_it_runs_and_the_answer_says_what_it_is_from()
     let Some(Row::Foot { turn, .. }) = rows.last() else { panic!("{rows:?}") };
     let sources: Vec<_> = turn.sources.iter().map(|page| &*page.address).collect();
     assert_eq!(sources, ["https://b.example", "https://c.example"], "quoted or linked, and not only found");
+}
+
+#[test]
+fn files_on_each_computer_are_a_list_of_their_own() {
+    let mut talk = talk(None);
+    let [desk, mac] = ["Desk", "MacBook"].map(|name| Computer {
+        device_id: Uuid::now_v7(),
+        name: name.into(),
+        folder: "/shop".into(),
+        platform: String::new(),
+        freedom: Freedom::default(),
+        is_own: false,
+    });
+    talk.apply(entry(EntryBody::Ai { parts: vec![call("a"), call("b")], interrupted: false, made: None }));
+    let runs_on = |on: &Computer| RunsOn { device_id: on.device_id, name: on.name.clone(), in_sandbox: true };
+    let change =
+        FileChange { path: "a.txt".into(), kind: ChangeKind::Created, added: 1, removed: 0, diff: "+a".into() };
+    for (call, on) in [("a", &desk), ("b", &mac)] {
+        talk.apply(entry(EntryBody::Result {
+            call: call.into(),
+            output: "Done".into(),
+            failed: false,
+            pictures: vec![],
+            changes: vec![change.clone()],
+            changed_on: Some(on.clone()),
+            ran_on: Some(runs_on(on)),
+            paper: None,
+            sent: vec![],
+            deed: None,
+            saved: vec![],
+            record: Record::default(),
+        }));
+    }
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    let rows = talk.rows();
+    let Row::Work { steps, .. } = &rows[0] else { panic!("{rows:?}") };
+    let names: Vec<_> = computers_of(steps).into_iter().map(|on| on.name.as_str()).collect();
+    assert_eq!(names, ["Desk", "MacBook"]);
+    let lists = rows.iter().filter_map(|row| match row {
+        Row::Changed { changed, .. } => {
+            Some((changed.on.clone().unwrap().name, changed.files.len(), changed.calls.len()))
+        }
+        _ => None,
+    });
+    assert_eq!(lists.collect::<Vec<_>>(), [("Desk".to_owned(), 1, 1), ("MacBook".to_owned(), 1, 1)]);
 }
 
 #[test]

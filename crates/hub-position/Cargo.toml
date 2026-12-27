@@ -8,9 +8,10 @@ publish.workspace = true
 
 [dependencies]
 hub-messenger.workspace = true
+hub-tasks.workspace = true
 jiff.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { version = "1.55.0", features = ["sync"] }
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]

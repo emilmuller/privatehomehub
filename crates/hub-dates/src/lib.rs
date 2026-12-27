@@ -35,7 +35,7 @@ pub use repeat::{
     tidy_rule, without_end,
 };
 pub use sky::{moon_phases, sun_turn};
-pub use sun::{sun_height, sun_on};
+pub use sun::{sun_height, sun_on, sun_over};
 pub use tasks::{common_repeats, days_due, describe_task, first_due, next_due};
 
 use jiff::{

@@ -52,7 +52,7 @@ pub struct SearchInput {
     /// Up to 200, usually 8.
     #[serde(default)]
     most: Option<u32>,
-    /// How many hits to skip.
+    /// Hits to skip.
     #[serde(default)]
     after: u32,
 }
@@ -126,7 +126,11 @@ impl Job for Search {
         }
         let seen = input.after + finds.finds.len() as u32;
         if finds.finds.is_empty() {
-            text += if input.after == 0 { "No results." } else { "No more results." };
+            text += match input.after {
+                0 if work.is_tidying() => "No results.",
+                0 => "No results. For how something is done in this app, open source_code with find.",
+                _ => "No more results.",
+            };
         } else if is_elsewhere && finds.total > seen {
             text += &format!("\n[{} more. Search without kinds to see them.]", finds.total - seen);
         } else if finds.total > seen {

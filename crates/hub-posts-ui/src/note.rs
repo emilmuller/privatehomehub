@@ -4,17 +4,18 @@
 
 use std::rc::Rc;
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, Hsla, Pixels, Role, Size, Window, black, div, linear_color_stop, linear_gradient,
-    px, size, white,
+    AnyElement, App, ClickEvent, Div, Hsla, Pixels, Role, SharedString, Size, Window, black, div, linear_color_stop,
+    linear_gradient, px, size, white,
 };
 use hub_app::tint::Tint;
 use hub_client::protocol::Post;
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, HomeTile, Icon, Kind, Letters, Style, StyledText, TILE_RADIUS, emoji_row, high,
-    region, wide,
+    ActiveStyle, Avatar, Button, HomeTile, Icon, Kind, LEAST_FACE, Letters, Style, StyledText, TILE_RADIUS, emoji_row,
+    high, region, wide,
 };
 use hub_views::{
     emoji::only_emoji,
@@ -25,10 +26,18 @@ use jiff::ZonedDateTime;
 /// From the edges to what is on it.
 const ASIDE: Pixels = px(14.);
 const ABOVE: Pixels = px(12.);
-/// The line at the bottom that says from whom it is.
-pub const FOOT: f32 = 20.;
-/// Between the words and that line.
+/// Between the words and the line at the bottom.
 const UNDER: Pixels = px(8.);
+
+/// Whether a note of this width has room for the face of whoever wrote it. With less, the name says enough.
+fn has_face(width: Pixels) -> bool {
+    width >= wide(170.)
+}
+
+/// How high the line at the bottom is that says from whom it is.
+pub fn foot_high(width: Pixels) -> Pixels {
+    if has_face(width) { high(28.) } else { high(20.) }
+}
 
 /// How large the words are.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -66,7 +75,7 @@ impl Voice {
 pub fn is_long(note: &Post, width: Pixels, height: Pixels, style: &Style) -> bool {
     let words = plain(&note.text);
     let reading: Letters = style.metrics.reading;
-    let room = height - ABOVE * 2. - high(FOOT) - UNDER;
+    let room = height - ABOVE * 2. - foot_high(width) - UNDER;
     lines(&words, (width - ASIDE * 2.).into(), reading.size.into()) as f32 * reading.line > room
 }
 
@@ -80,8 +89,10 @@ pub struct Foot {
     pub more: Option<(usize, OnPress)>,
     /// Lets somebody write another one there.
     pub adds: Option<OnPress>,
-    /// What the assistant offers to do about it, or did. There is no room for much else then.
+    /// What the assistant offers to do about it, or did. On a narrow note, there is no room for much else then.
     pub offer: Option<AnyElement>,
+    /// What the hub made of it by itself, as a sign, and in words for whoever points at it.
+    pub came: Option<(Icon, SharedString)>,
 }
 
 /// Where a note is, which it fills.
@@ -132,7 +143,7 @@ pub fn paper_with(
     let photo = shots.first();
     let is_on_photo = photo.is_some();
     let ink = if is_on_photo { white() } else { tint.text };
-    let inside = size(room.width - around.width, room.height - around.height - high(FOOT) - UNDER);
+    let inside = size(room.width - around.width, room.height - around.height - foot_high(room.width) - UNDER);
     // On a photo the words are below what it shows.
     let inside = if is_on_photo { size(inside.width, inside.height * 0.6) } else { inside };
     let voice = Voice::of(&words, inside, from_afar, &style);
@@ -185,12 +196,12 @@ pub fn paper_with(
 }
 
 /// From whom it is, when it is over, and that people said something about it.
-fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot, cx: &App) -> AnyElement {
+fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer, came }: Foot, cx: &App) -> AnyElement {
     let style = cx.style();
-    let is_free = offer.is_none();
-    // With little room, the name says enough.
-    let has_face = width >= wide(170.);
-    let has_talk = (more.is_none() && is_free) || width >= wide(290.);
+    let is_wide = width >= wide(290.);
+    let has_words = is_wide || offer.is_none();
+    let has_face = has_face(width);
+    let has_talk = is_wide || (more.is_none() && offer.is_none());
     let sign = |icon: Icon, count: usize| {
         (count > 0 && has_talk).then(|| {
             div()
@@ -202,6 +213,10 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot,
                 .child(count.to_string())
         })
     };
+    let came = came.filter(|_| has_words).map(|(icon, words)| {
+        let sign = div().id("came").flex_none().child(icon.size(px(12.)).plain().text_color(ink));
+        sign.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+    });
     let has_signs = more.is_some() || adds.is_some() || !note.talk.hearts.is_empty() || !note.talk.comments.is_empty();
     let words = match has_face || !has_signs {
         true => format!("{} · {}", note.author.first_name(), notes::when(note, &ZonedDateTime::now(), region())),
@@ -211,16 +226,16 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot,
         .flex()
         .items_center()
         .gap(px(7.))
-        .h(high(FOOT))
+        .h(foot_high(width))
         .text_caption(&style)
-        .text_color(ink.opacity(0.86))
-        .when(has_face || !is_free, |this| {
-            this.child(Avatar::new(note.author.name.clone()).of(note.author.id).size(px(20.)))
+        .text_color(ink)
+        .when(has_face, |this| this.child(Avatar::new(note.author.name.clone()).of(note.author.id).size(LEAST_FACE)))
+        .when(has_words, |this| {
+            let words = div().truncate().child(words);
+            this.child(if offer.is_some() { words.flex_none() } else { words.flex_1().min_w_0() })
         })
-        .child(match offer {
-            None => div().flex_1().min_w_0().truncate().child(words),
-            Some(offer) => div().flex().flex_1().min_w_0().justify_end().child(offer),
-        })
+        .children(offer.map(|offer| div().flex().flex_1().min_w_0().justify_end().child(offer)))
+        .children(came)
         .children(sign(Icon::Loved, note.talk.hearts.len()))
         .children(sign(Icon::Comment, note.talk.comments.len()))
         .when_some(more, |this, (more, show)| {

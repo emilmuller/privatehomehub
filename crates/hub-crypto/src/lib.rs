@@ -8,7 +8,7 @@
 //! * [`away`]: what a device is called when it is not at home.
 //! * [`locker`]: seals anything with a key of 256 bits.
 //!
-//! Only well reviewed implementations are used: `opaque-ke` and `argon2` for passwords, AWS-LC for the rest.
+//! Only well reviewed implementations are used: `opaque-ke` and `argon2` for passwords, `hub-primitives` for the rest.
 
 pub mod account;
 pub mod arrival;

@@ -3,14 +3,7 @@
 //!
 //! It does not see what goes through, because nearly all of that is encrypted.
 
-use std::{
-    collections::HashSet,
-    convert::Infallible,
-    io,
-    net::Ipv4Addr,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashSet, convert::Infallible, io, net::Ipv4Addr, sync::Arc, time::Duration};
 
 use http_body_util::{Either, Full};
 use hub_internet::find_public;
@@ -23,13 +16,14 @@ use hyper::{
     service::service_fn,
 };
 use hyper_util::rt::TokioIo;
+use parking_lot::Mutex;
 use tokio::{
     net::{TcpListener, TcpStream},
     task::AbortHandle,
     time::timeout,
 };
 
-use crate::{lock, runner::Tell};
+use crate::runner::Tell;
 
 /// Where packages, compilers and code come from. A `*.` stands for everything below a name.
 const KNOWN: &[&str] = &[
@@ -200,7 +194,7 @@ impl Door {
 
     fn refuse(&self, host: &str) -> String {
         let text = format!("The sandbox blocked a connection to {host}");
-        if lock(&self.refused).insert(host.to_owned()) {
+        if self.refused.lock().insert(host.to_owned()) {
             (self.tell)(&format!("[{text}]"));
         }
         format!("{text}.\n")
@@ -273,14 +267,14 @@ mod tests {
     async fn only_known_hosts_can_be_reached() {
         let told = Arc::new(Mutex::new(Vec::new()));
         let tell = told.clone();
-        let tell: Tell = Arc::new(move |line: &str| lock(&tell).push(line.to_owned()));
+        let tell: Tell = Arc::new(move |line: &str| tell.lock().push(line.to_owned()));
         let proxy = Proxy::open(&["Example.com".into()], tell).await.unwrap();
         for _ in 0..2 {
             let out =
                 ask(proxy.port, "CONNECT evil.example.net:443 HTTP/1.1\r\nHost: evil.example.net:443\r\n\r\n").await;
             assert!(out.starts_with("HTTP/1.1 403"), "{out}");
         }
-        assert_eq!(*lock(&told), ["[The sandbox blocked a connection to evil.example.net]"]);
+        assert_eq!(*told.lock(), ["[The sandbox blocked a connection to evil.example.net]"]);
         // What somebody allows still has to be on the internet.
         let proxy = Proxy::open(&["localhost".into()], Arc::new(|_: &str| ())).await.unwrap();
         let out = ask(proxy.port, "GET http://localhost:1/ HTTP/1.1\r\nHost: localhost:1\r\n\r\n").await;

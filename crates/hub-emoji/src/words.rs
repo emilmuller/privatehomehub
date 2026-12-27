@@ -3,10 +3,11 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{LazyLock, Mutex},
+    sync::LazyLock,
 };
 
 use emojis::{Emoji, Group};
+use parking_lot::Mutex;
 
 use crate::{find, has_picture, unpack};
 
@@ -81,7 +82,7 @@ impl Languages {
 /// Reads a language when it is needed for the first time.
 fn language(name: &'static str) -> Option<&'static Language> {
     static READ: LazyLock<Mutex<HashMap<&'static str, &'static Language>>> = LazyLock::new(Mutex::default);
-    let mut read = READ.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut read = READ.lock();
     if let Some(language) = read.get(name) {
         return Some(language);
     }
@@ -240,7 +241,7 @@ pub fn best(name: &str) -> Option<&'static Emoji> {
     /// More are not worth the memory.
     const MOST: usize = 2000;
     static KNOWN: LazyLock<Mutex<HashMap<String, Option<&'static Emoji>>>> = LazyLock::new(Mutex::default);
-    let known = || KNOWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let known = || KNOWN.lock();
     if let Some(emoji) = known().get(name) {
         return *emoji;
     }

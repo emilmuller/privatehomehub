@@ -8,14 +8,15 @@ use std::collections::HashMap;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Global, Pixels, Role, SharedString, Subscription, Window,
-    WindowId, anchored, canvas, deferred, div, point, px,
+    WindowId, anchored, canvas, div, point, px,
 };
 
 use crate::{
     ActiveStyle, Button, Icon, Side, StyledText,
     choose::{floats, is_menu_open},
     focus::KeyboardFocus,
-    motion::{Appears, INSPECTOR, Moving, Opener, SIDEBAR, follow},
+    in_front::foremost,
+    motion::{Appears, INSPECTOR, Moving, SIDEBAR, follow},
     page_bounds, page_width, side_width,
     style::wide,
 };
@@ -66,7 +67,7 @@ pub(crate) fn list_shown(window: &Window, cx: &App) -> f32 {
 
 fn show(is_shown: bool, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
-    let mut shown = cx.default_global::<Shown>().0.get(&id).copied().unwrap_or(Moving::at_rest(1.));
+    let mut shown = cx.default_global::<Shown>().0.get(&id).cloned().unwrap_or(Moving::at_rest(1.));
     shown.send(if is_shown { 1. } else { 0. }, SIDEBAR, cx);
     cx.default_global::<Shown>().0.insert(id, shown);
     window.draw_changed();
@@ -128,7 +129,7 @@ pub fn beside_list(content: Side, page: impl IntoElement, window: &Window, cx: &
     }
 }
 
-fn open_under(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+pub(crate) fn open_under(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
     cx.try_global::<Open>()?.0.get(&window.window_handle().window_id()).copied()
 }
 
@@ -265,10 +266,10 @@ pub fn with_list(content: Side, page: impl IntoElement, after: AfterClick, windo
             }
         })
         .child(content)
-        .pops_out_of(Opener::at(under), "list-opens");
+        .fades_out("list-opens");
     let list = at(beside, list.into_any_element()).snap_to_window_with_margin(px(AROUND));
     let both = div().child(at(rail, behind.into_any_element())).child(list);
-    whole.child(page).child(deferred(both).with_priority(1))
+    whole.child(page).child(foremost(both, 1))
 }
 
 /// Something that belongs to a page, on its right, such as what is being made in a conversation. Where both have no room

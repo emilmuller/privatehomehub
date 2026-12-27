@@ -5,7 +5,7 @@ use std::{
     io,
     os::windows::fs::OpenOptionsExt,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::Arc,
     thread,
     time::Duration,
 };
@@ -18,6 +18,7 @@ use cloud_filter::{
     },
 };
 use hub_client::Session;
+use parking_lot::Mutex;
 use tokio::{runtime::Handle, sync::mpsc::UnboundedSender};
 use uuid::Uuid;
 use windows::Win32::{
@@ -28,7 +29,7 @@ use windows::Win32::{
 use super::{
     WindowsDisk,
     answers::Answers,
-    lock, plain,
+    plain,
     previews::Previews,
     tell::{Told, tell},
 };
@@ -66,7 +67,7 @@ fn id(person: Uuid) -> io::Result<SyncRootId> {
 /// here as a whole when it lets go of a folder.
 fn register(id: &SyncRootId, info: &SyncRootInfo, is_there: bool) -> io::Result<()> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let _turn = lock(&ONE_AT_A_TIME);
+    let _turn = ONE_AT_A_TIME.lock();
     let mut tries = 0;
     loop {
         let Err(error) = id.register(info.clone()) else { return Ok(()) };

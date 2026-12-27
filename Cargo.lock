@@ -195,12 +195,33 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aead"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d122413f284cf2d62fb1b7db97e02edb8cda96d769b16e443a4f6195e35662b0"
+dependencies = [
+ "crypto-common 0.1.7",
+ "generic-array",
+]
+
+[[package]]
+name = "aead"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1973cfbc1a2daf9cf550e74e1f088c28e7f7d8c1e1418fb6c9dc5184b7e84c99"
 dependencies = [
  "crypto-common 0.2.2",
- "inout",
+ "inout 0.2.6",
+]
+
+[[package]]
+name = "aes"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0"
+dependencies = [
+ "cfg-if",
+ "cipher 0.4.4",
+ "cpufeatures 0.2.17",
 ]
 
 [[package]]
@@ -209,7 +230,7 @@ version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc0fc36d7440d015b45468ba08a21e80e056ebbd014c611c6298bb7503e04bd1"
 dependencies = [
- "cipher",
+ "cipher 0.5.3",
  "cpubits",
  "cpufeatures 0.3.2",
  "zeroize",
@@ -221,12 +242,27 @@ version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f2b8006a0c83f52b62ba44a97b58bf76fe2f70a329e588f67f89691d93d498f"
 dependencies = [
- "aead",
- "aes",
- "cipher",
- "ctr",
+ "aead 0.6.1",
+ "aes 0.9.4",
+ "cipher 0.5.3",
+ "ctr 0.10.1",
  "ctutils",
  "ghash",
+ "zeroize",
+]
+
+[[package]]
+name = "aes-gcm-siv"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ae0784134ba9375416d469ec31e7c5f9fa94405049cf08c5ce5b4698be673e0d"
+dependencies = [
+ "aead 0.5.2",
+ "aes 0.8.4",
+ "cipher 0.4.4",
+ "ctr 0.9.2",
+ "polyval 0.6.2",
+ "subtle",
  "zeroize",
 ]
 
@@ -236,7 +272,7 @@ version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41ac571010bd60765c56085a4f1d412012a9be2663b1a2f2b19b49318653fd0d"
 dependencies = [
- "aes",
+ "aes 0.9.4",
  "const-oid 0.10.3",
 ]
 
@@ -1848,7 +1884,7 @@ dependencies = [
  "memmap2",
  "num-traits",
  "num_cpus",
- "parking_lot",
+ "parking_lot 0.12.5",
  "rand 0.9.5",
  "rand_distr",
  "rayon",
@@ -1881,7 +1917,7 @@ version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce2dc9ee5f88d11e0beb842c88b33c8a5cf0d1329c4b19494af42b07dbfe8896"
 dependencies = [
- "cipher",
+ "cipher 0.5.3",
 ]
 
 [[package]]
@@ -1938,9 +1974,9 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0be9b34d99d395af800e996c5784f810f8400ccd64202f91859dc677825b5378"
 dependencies = [
- "aead",
- "cipher",
- "ctr",
+ "aead 0.6.1",
+ "cipher 0.5.3",
+ "ctr 0.10.1",
  "ctutils",
 ]
 
@@ -1999,7 +2035,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
- "cipher",
+ "cipher 0.5.3",
  "cpufeatures 0.3.2",
  "rand_core 0.10.1",
  "zeroize",
@@ -2011,9 +2047,9 @@ version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b89e1c441e926b9c82a8d023f6e1b7ae0adcfaa7d621814e4d60789bac751cb"
 dependencies = [
- "aead",
+ "aead 0.6.1",
  "chacha20",
- "cipher",
+ "cipher 0.5.3",
  "poly1305",
 ]
 
@@ -2079,13 +2115,23 @@ dependencies = [
 
 [[package]]
 name = "cipher"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad"
+dependencies = [
+ "crypto-common 0.1.7",
+ "inout 0.1.4",
+]
+
+[[package]]
+name = "cipher"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "45b4c992923b8e9b6bbf40cbc26a6e531c07c128d8baf2ec9ff67fddbfaf88b5"
 dependencies = [
  "block-buffer 0.12.3",
  "crypto-common 0.2.2",
- "inout",
+ "inout 0.2.6",
  "zeroize",
 ]
 
@@ -2706,6 +2752,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
 dependencies = [
  "generic-array",
+ "rand_core 0.6.4",
  "typenum",
 ]
 
@@ -2726,13 +2773,13 @@ version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57d90fe73514cb72a4ad8568a184472dfb4c2ffa65409a8e85720b83202cec83"
 dependencies = [
- "aes",
+ "aes 0.9.4",
  "aes-gcm",
  "aes-kw",
  "argon2 0.6.0",
  "base64 0.23.1",
  "cbc",
- "cipher",
+ "cipher 0.5.3",
  "const-oid 0.10.3",
  "crypto-common 0.2.2",
  "cts",
@@ -2831,11 +2878,20 @@ dependencies = [
 
 [[package]]
 name = "ctr"
+version = "0.9.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0369ee1ad671834580515889b80f2ea915f23b8be8d0daa4bbaf2ac5c7590835"
+dependencies = [
+ "cipher 0.4.4",
+]
+
+[[package]]
+name = "ctr"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "baaca1c4b237092596f64d571e9db6ce4109c4ef9742e27590f1709594461f21"
 dependencies = [
- "cipher",
+ "cipher 0.5.3",
 ]
 
 [[package]]
@@ -2844,7 +2900,7 @@ version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6ae47d18aa4f3701bc9b644cf9a74a45e6eace39feabeab15864728aa1e45a9"
 dependencies = [
- "cipher",
+ "cipher 0.5.3",
 ]
 
 [[package]]
@@ -2992,6 +3048,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b1e3a325bc115f096c8b77bbf027a7c2592230e70be2d985be950d3d5e60ebe"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "dashmap"
+version = "6.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6361d5c062261c78a176addb82d4c821ae42bed6089de0e12603cd25de2059c"
+dependencies = [
+ "cfg-if",
+ "crossbeam-utils",
+ "hashbrown 0.14.5",
+ "lock_api 0.4.14",
+ "once_cell",
+ "parking_lot_core 0.9.12",
 ]
 
 [[package]]
@@ -3211,7 +3281,7 @@ version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "916a94e407b54f9034d71dd748234cd1e516ced6284009906ae246f177eafe5a"
 dependencies = [
- "cipher",
+ "cipher 0.5.3",
 ]
 
 [[package]]
@@ -3250,7 +3320,7 @@ version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b2c7b707106416bb46237cf25b702975015079fc5fa8791232b639bc4619c2de"
 dependencies = [
- "aes",
+ "aes 0.9.4",
  "arrayvec",
  "aws-lc-rs",
  "ccm",
@@ -3415,6 +3485,15 @@ name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+
+[[package]]
+name = "dta"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7dc1471d5023b6710062b4db0c09b786ac37e5bdba62a350eacd44912bc73bef"
+dependencies = [
+ "encoding_rs",
+]
 
 [[package]]
 name = "dtoa"
@@ -4085,6 +4164,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "file-format"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "55d9ccda37e95b4f0978a3074b4a9939979103a7256459cfb449c9c84d1adf23"
+
+[[package]]
 name = "file_icon_provider"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4436,8 +4521,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d930c203dd0b6ff06e0201a4a2fe9149b43c684fd4420555b26d21b1a02956f"
 dependencies = [
  "futures-core",
- "lock_api",
- "parking_lot",
+ "lock_api 0.4.14",
+ "parking_lot 0.12.5",
 ]
 
 [[package]]
@@ -4795,7 +4880,7 @@ version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2eecf2d5dc9b66b732b97707a0210906b1d30523eb773193ab777c0c84b3e8d5"
 dependencies = [
- "polyval",
+ "polyval 0.7.3",
  "zeroize",
 ]
 
@@ -5099,7 +5184,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-video",
  "parking",
- "parking_lot",
+ "parking_lot 0.12.5",
  "pin-project",
  "pollster 0.4.0",
  "profiling",
@@ -5269,7 +5354,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-video",
  "parking",
- "parking_lot",
+ "parking_lot 0.12.5",
  "pin-project",
  "pollster 1.0.3",
  "profiling",
@@ -5328,7 +5413,7 @@ dependencies = [
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
  "objc2-security",
- "parking_lot",
+ "parking_lot 0.12.5",
  "pathfinder_geometry",
  "smallvec",
  "thiserror 2.0.21",
@@ -5347,7 +5432,7 @@ dependencies = [
  "hub-glass",
  "itertools 0.14.0",
  "log",
- "parking_lot",
+ "parking_lot 0.12.5",
  "windows 0.62.2",
  "windows-core 0.62.2",
 ]
@@ -5369,7 +5454,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
  "objc2-ui-kit",
- "parking_lot",
+ "parking_lot 0.12.5",
  "raw-window-handle",
  "uuid",
 ]
@@ -5401,7 +5486,7 @@ dependencies = [
  "notify-rust",
  "oo7",
  "open",
- "parking_lot",
+ "parking_lot 0.12.5",
  "raw-window-handle",
  "smallvec",
  "strum 0.28.0",
@@ -5449,7 +5534,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-uniform-type-identifiers",
  "objc2-user-notifications",
- "parking_lot",
+ "parking_lot 0.12.5",
  "raw-window-handle",
  "semver",
  "serde_json",
@@ -5496,7 +5581,7 @@ dependencies = [
  "backtrace",
  "flume",
  "futures",
- "parking_lot",
+ "parking_lot 0.12.5",
  "rand 0.9.5",
  "web-time",
 ]
@@ -5504,8 +5589,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast-web"
 version = "0.1.24"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a553913edb933c7d371ff63894e5785b844b90d2280e5d27737241962bf482d2"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -5518,7 +5601,7 @@ dependencies = [
  "gpui_util",
  "js-sys",
  "log",
- "parking_lot",
+ "parking_lot 0.12.5",
  "raw-window-handle",
  "smallvec",
  "unicode-properties",
@@ -5545,7 +5628,7 @@ dependencies = [
  "itertools 0.14.0",
  "js-sys",
  "log",
- "parking_lot",
+ "parking_lot 0.12.5",
  "profiling",
  "raw-window-handle",
  "skrifa 0.40.0",
@@ -5579,7 +5662,7 @@ dependencies = [
  "image",
  "itertools 0.14.0",
  "log",
- "parking_lot",
+ "parking_lot 0.12.5",
  "rand 0.9.5",
  "raw-window-handle",
  "smallvec",
@@ -5664,7 +5747,7 @@ dependencies = [
  "futures",
  "http",
  "http-body",
- "parking_lot",
+ "parking_lot 0.12.5",
  "serde",
  "serde_json",
  "serde_urlencoded",
@@ -5719,7 +5802,7 @@ dependencies = [
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
  "objc2-security",
- "parking_lot",
+ "parking_lot 0.12.5",
  "pathfinder_geometry",
  "serde_json",
  "smallvec",
@@ -5744,7 +5827,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
  "objc2-ui-kit",
- "parking_lot",
+ "parking_lot 0.12.5",
  "raw-window-handle",
  "uuid",
 ]
@@ -5774,7 +5857,7 @@ dependencies = [
  "notify-rust",
  "oo7",
  "open",
- "parking_lot",
+ "parking_lot 0.12.5",
  "raw-window-handle",
  "smallvec",
  "smol",
@@ -5824,7 +5907,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-uniform-type-identifiers",
  "objc2-user-notifications",
- "parking_lot",
+ "parking_lot 0.12.5",
  "raw-window-handle",
  "semver",
  "serde_json",
@@ -5850,7 +5933,7 @@ dependencies = [
  "gpui_util",
  "js-sys",
  "log",
- "parking_lot",
+ "parking_lot 0.12.5",
  "raw-window-handle",
  "smallvec",
  "unicode-properties",
@@ -5881,7 +5964,7 @@ dependencies = [
  "image",
  "itertools 0.14.0",
  "log",
- "parking_lot",
+ "parking_lot 0.12.5",
  "rand 0.9.5",
  "raw-window-handle",
  "smallvec",
@@ -5914,7 +5997,7 @@ dependencies = [
  "gpui_util",
  "itertools 0.14.0",
  "log",
- "parking_lot",
+ "parking_lot 0.12.5",
  "windows 0.62.2",
 ]
 
@@ -5933,7 +6016,7 @@ dependencies = [
  "itertools 0.14.0",
  "js-sys",
  "log",
- "parking_lot",
+ "parking_lot 0.12.5",
  "profiling",
  "raw-window-handle",
  "smallvec",
@@ -5956,7 +6039,7 @@ dependencies = [
  "backtrace",
  "flume",
  "futures",
- "parking_lot",
+ "parking_lot 0.12.5",
  "rand 0.9.5",
  "web-time",
 ]
@@ -6828,6 +6911,7 @@ dependencies = [
  "hub-safe",
  "hub-web",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -6861,48 +6945,6 @@ dependencies = [
  "hub-ui",
  "hub-views",
  "jiff 1.1.1",
- "uuid",
-]
-
-[[package]]
-name = "hub-add-ons"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "blake3",
- "futures",
- "hub-features",
- "hub-home",
- "hub-homes",
- "hub-libraries",
- "hub-live",
- "hub-notice",
- "hub-postgres",
- "hub-protocol",
- "hub-screens",
- "hub-web",
- "jiff 1.1.1",
- "jiff-sqlx",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "hub-add-ons-ui"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "hub-app",
- "hub-chat-ui",
- "hub-client",
- "hub-elements-ui",
- "hub-ui",
  "uuid",
 ]
 
@@ -6950,12 +6992,14 @@ dependencies = [
  "hub-sealed",
  "hub-sites",
  "hub-snapshot",
+ "hub-source-code",
  "hub-to-dos",
  "hub-web",
  "hub-wiki",
  "hub-words",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "parking_lot 0.13.0",
  "regex-lite",
  "reqwest",
  "rmcp",
@@ -6968,6 +7012,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
+ "tokio-util",
  "tracing",
  "uuid",
  "zeroize",
@@ -7012,22 +7057,50 @@ dependencies = [
  "gpui-kit",
  "hub-client",
  "hub-colors",
+ "hub-disk",
  "hub-extras",
  "hub-release",
+ "hub-tasks",
  "hub-ui",
  "hub-views",
  "hub-words",
  "jiff 1.1.1",
+ "js-sys",
  "keepawake",
+ "parking_lot 0.13.0",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
  "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "windows 0.62.2",
  "windows-core 0.62.2",
  "windows-registry 0.101.0",
+]
+
+[[package]]
+name = "hub-approval"
+version = "0.1.0"
+dependencies = [
+ "argon2 0.5.3",
+ "data-encoding",
+ "hub-crypto",
+ "hub-primitives",
+ "hub-protocol",
+ "hub-reach",
+ "hub-tasks",
+ "iroh",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -7045,6 +7118,7 @@ dependencies = [
  "hub-vault",
  "hub-web",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "reqwest",
  "serde",
  "serde_json",
@@ -7102,6 +7176,7 @@ dependencies = [
  "hub-protocol",
  "hub-search",
  "hub-web",
+ "parking_lot 0.13.0",
  "parquet",
  "reqwest",
  "serde",
@@ -7140,6 +7215,7 @@ dependencies = [
  "cpal",
  "hub-extras",
  "hub-sound",
+ "parking_lot 0.13.0",
  "rtrb",
  "rubato",
  "thiserror 2.0.21",
@@ -7166,12 +7242,16 @@ dependencies = [
  "hub-protocol",
  "hub-reach",
  "iroh",
+ "n0-future",
  "n0-watcher",
  "netwatch",
+ "parking_lot 0.13.0",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -7195,6 +7275,7 @@ dependencies = [
  "hub-vault",
  "hub-web",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "sysinfo 0.40.5",
@@ -7219,6 +7300,7 @@ dependencies = [
  "hub-pretend-storage",
  "hub-protocol",
  "opendal",
+ "parking_lot 0.13.0",
  "percent-encoding",
  "reqsign-aws-v4",
  "reqsign-core",
@@ -7248,6 +7330,7 @@ dependencies = [
  "hyper-util",
  "iroh",
  "noq-proto",
+ "parking_lot 0.13.0",
  "rustls",
  "serde",
  "serde_json",
@@ -7268,10 +7351,12 @@ dependencies = [
  "futures",
  "hub-crypto",
  "hub-internet",
+ "hub-passkey",
  "hub-protocol",
  "hub-sealed",
  "hub-sites",
  "image",
+ "parking_lot 0.13.0",
  "percent-encoding",
  "serde",
  "serde_json",
@@ -7309,6 +7394,7 @@ dependencies = [
  "hub-protocol",
  "hub-web",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "regex-lite",
  "reqwest",
  "serde",
@@ -7330,6 +7416,7 @@ dependencies = [
  "hub-astronomy-ui",
  "hub-calls-ui",
  "hub-client",
+ "hub-disk",
  "hub-elements-ui",
  "hub-files-ui",
  "hub-repeat-ui",
@@ -7373,6 +7460,7 @@ dependencies = [
  "hub-relay",
  "hub-views",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "serde_json",
  "tokio",
  "tracing",
@@ -7398,6 +7486,7 @@ dependencies = [
  "hub-video",
  "image",
  "ogg",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "tokio",
@@ -7441,6 +7530,7 @@ dependencies = [
  "futures",
  "hub-dates",
  "hub-home",
+ "hub-homes",
  "hub-postgres",
  "hub-protocol",
  "hub-vault",
@@ -7474,6 +7564,7 @@ dependencies = [
  "hub-vault",
  "hub-web",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "tokio",
  "tracing",
  "uuid",
@@ -7490,12 +7581,15 @@ dependencies = [
  "hub-app",
  "hub-client",
  "hub-connectors-ui",
+ "hub-disk",
  "hub-elements-ui",
  "hub-files-ui",
+ "hub-instructions-ui",
  "hub-local",
  "hub-papers-ui",
  "hub-release",
  "hub-sites",
+ "hub-tasks",
  "hub-ui",
  "hub-views",
  "image",
@@ -7513,20 +7607,26 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "bytes",
+ "data-encoding",
  "dirs 7.0.0",
  "eventsource-stream",
  "futures",
  "gethostname",
  "http",
+ "hub-approval",
  "hub-away",
  "hub-crypto",
+ "hub-disk",
+ "hub-http",
  "hub-map",
  "hub-media",
  "hub-messenger",
  "hub-passkey",
  "hub-protocol",
+ "hub-reach",
  "hub-release",
  "hub-service",
+ "hub-tasks",
  "hub-tls",
  "hub-words",
  "image",
@@ -7563,6 +7663,7 @@ dependencies = [
  "hub-bridge",
  "hub-protocol",
  "hub-tls",
+ "parking_lot 0.13.0",
  "serde_json",
  "tokio",
  "tracing-subscriber",
@@ -7605,6 +7706,7 @@ dependencies = [
  "hub-web",
  "hub-words",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "rmcp",
  "serde",
  "serde_json",
@@ -7639,17 +7741,27 @@ dependencies = [
  "anyhow",
  "axum",
  "calcard",
+ "data-encoding",
  "futures",
  "hub-home",
  "hub-homes",
+ "hub-internet",
+ "hub-live",
+ "hub-logos",
+ "hub-media",
  "hub-notice",
  "hub-protocol",
+ "hub-sites",
+ "hub-vision",
  "hub-web",
  "jiff 1.1.1",
+ "jiff-sqlx",
  "serde",
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -7658,9 +7770,11 @@ name = "hub-crypto"
 version = "0.1.0"
 dependencies = [
  "argon2 0.5.3",
- "aws-lc-rs",
  "data-encoding",
+ "getrandom 0.2.17",
+ "hub-primitives",
  "hub-protocol",
+ "jiff 1.1.1",
  "opaque-ke",
  "rand 0.8.8",
  "serde",
@@ -7692,6 +7806,7 @@ dependencies = [
  "jiff 1.1.1",
  "occur",
  "occur-icu",
+ "parking_lot 0.13.0",
  "regex",
  "say-when",
  "serde",
@@ -7728,6 +7843,7 @@ dependencies = [
  "hub-web",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "sqlx",
@@ -7742,7 +7858,6 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "hub-accounts-ui",
- "hub-add-ons-ui",
  "hub-app",
  "hub-calendar-ui",
  "hub-chat-ui",
@@ -7751,6 +7866,7 @@ dependencies = [
  "hub-files-ui",
  "hub-mail-ui",
  "hub-messages-ui",
+ "hub-tasks",
  "hub-ui",
  "hub-views",
  "hub-weather-ui",
@@ -7783,32 +7899,23 @@ dependencies = [
  "futures",
  "global-hotkey",
  "gpui-kit",
- "hub-activity-ui",
- "hub-add-ons-ui",
  "hub-app",
- "hub-atlas-ui",
  "hub-calendar-ui",
  "hub-calls-ui",
  "hub-chat-ui",
  "hub-client",
  "hub-colors",
- "hub-connections-ui",
  "hub-day-ui",
  "hub-elements-ui",
  "hub-export-ui",
  "hub-extras",
- "hub-features-ui",
  "hub-files-ui",
  "hub-find-ui",
- "hub-homes-ui",
  "hub-house-ui",
  "hub-import-ui",
  "hub-keeper",
- "hub-licenses",
- "hub-mail-ui",
- "hub-map-ui",
  "hub-messages-ui",
- "hub-posts-ui",
+ "hub-pages-ui",
  "hub-release",
  "hub-screens-ui",
  "hub-setup",
@@ -7816,14 +7923,11 @@ dependencies = [
  "hub-sync",
  "hub-ui",
  "hub-views",
- "hub-weather-ui",
  "hub-widgets-ui",
- "hub-wiki-ui",
  "image",
  "interprocess",
  "jiff 1.1.1",
  "notify",
- "raw-window-handle",
  "serde",
  "serde_json",
  "tokio",
@@ -7842,8 +7946,23 @@ dependencies = [
  "hub-figures",
  "hub-stamp",
  "merman",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "hub-disk"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "hub-tasks",
+ "js-sys",
+ "tokio",
+ "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -7854,6 +7973,7 @@ dependencies = [
  "bytemuck",
  "glam",
  "hub-astronomy",
+ "hub-dates",
  "hub-gpu",
  "image",
  "jiff 1.1.1",
@@ -7877,6 +7997,7 @@ dependencies = [
  "hub-repeat-ui",
  "hub-runner-ui",
  "hub-sealed",
+ "hub-tasks",
  "hub-ui",
  "hub-views",
  "hub-written",
@@ -7894,6 +8015,7 @@ name = "hub-emoji"
 version = "0.1.0"
 dependencies = [
  "emojis",
+ "parking_lot 0.13.0",
  "zstd",
 ]
 
@@ -7905,7 +8027,10 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "clap",
+ "dta",
+ "fastrand",
  "futures",
+ "hub-agent-files",
  "hub-ai",
  "hub-client",
  "hub-design",
@@ -7920,6 +8045,7 @@ dependencies = [
  "hub-vision",
  "include_dir",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "sqlx",
@@ -7968,6 +8094,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "hub-release",
+ "parking_lot 0.13.0",
  "pollster 1.0.3",
  "sha2 0.11.3",
  "tempfile",
@@ -8024,7 +8151,6 @@ dependencies = [
  "hub-app",
  "hub-chat-ui",
  "hub-client",
- "hub-elements-ui",
  "hub-ui",
  "uuid",
 ]
@@ -8033,6 +8159,7 @@ dependencies = [
 name = "hub-figures"
 version = "0.1.0"
 dependencies = [
+ "parking_lot 0.13.0",
  "ratex-layout",
  "ratex-parser",
  "ratex-svg",
@@ -8076,6 +8203,7 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "parking_lot 0.13.0",
  "percent-encoding",
  "serde",
  "serde_json",
@@ -8098,12 +8226,15 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-disk",
  "hub-elements-ui",
  "hub-media",
  "hub-player",
  "hub-soundtrack",
  "hub-talk-ui",
+ "hub-tasks",
  "hub-ui",
+ "hub-viewer-ui",
  "hub-views",
  "image",
  "jiff 1.1.1",
@@ -8153,6 +8284,7 @@ dependencies = [
  "hub-web",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "parking_lot 0.13.0",
  "serde",
  "sqlx",
  "thiserror 2.0.21",
@@ -8170,7 +8302,9 @@ dependencies = [
  "find-msvc-tools",
  "image",
  "naga",
+ "parking_lot 0.13.0",
  "pollster 1.0.3",
+ "web-time",
  "wgpu",
  "windows 0.62.2",
  "windows-core 0.62.2",
@@ -8183,6 +8317,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "image",
+ "parking_lot 0.13.0",
  "pollster 1.0.3",
  "wgpu",
  "windows 0.62.2",
@@ -8199,6 +8334,7 @@ dependencies = [
  "hub-line",
  "hub-meet",
  "hub-protocol",
+ "hub-reach",
  "hub-relay",
  "hub-sockets",
  "hub-sound",
@@ -8206,6 +8342,7 @@ dependencies = [
  "iroh",
  "iroh-relay",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "tokio",
@@ -8249,6 +8386,7 @@ dependencies = [
  "hub-server",
  "image",
  "keepawake",
+ "parking_lot 0.13.0",
  "self-replace",
  "serde_json",
  "sqlx",
@@ -8270,6 +8408,7 @@ dependencies = [
  "hub-protocol",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "sqlx",
@@ -8301,6 +8440,7 @@ dependencies = [
  "hub-words",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "parking_lot 0.13.0",
  "percent-encoding",
  "serde",
  "serde_json",
@@ -8341,6 +8481,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-http"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "futures",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hub-tasks",
+ "hub-tls",
+ "hyper",
+ "hyper-util",
+ "parking_lot 0.13.0",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "hub-icons"
 version = "0.1.0"
 dependencies = [
@@ -8358,6 +8525,7 @@ dependencies = [
  "hub-media",
  "hub-words",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "regex",
  "serde",
  "serde_json",
@@ -8378,6 +8546,7 @@ dependencies = [
  "hub-client",
  "hub-files-ui",
  "hub-import",
+ "hub-tasks",
  "hub-ui",
  "hub-views",
  "jiff 1.1.1",
@@ -8385,6 +8554,27 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "hub-in-browser"
+version = "0.1.0"
+dependencies = [
+ "console_error_panic_hook",
+ "futures",
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-pages-ui",
+ "hub-tasks",
+ "hub-ui",
+ "hub-words",
+ "jiff 1.1.1",
+ "tracing",
+ "tracing-subscriber",
+ "tracing-web",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -8401,6 +8591,7 @@ dependencies = [
  "hub-search",
  "hub-web",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "serde_json",
  "sqlx",
  "tokio",
@@ -8420,6 +8611,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-instructions-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-elements-ui",
+ "hub-ui",
+ "hub-views",
+ "uuid",
+]
+
+[[package]]
 name = "hub-internet"
 version = "0.1.0"
 dependencies = [
@@ -8428,6 +8632,7 @@ dependencies = [
  "html-escape",
  "hub-sites",
  "hub-words",
+ "regex-lite",
  "reqwest",
  "tokio",
 ]
@@ -8439,6 +8644,7 @@ dependencies = [
  "dirs 7.0.0",
  "hub-stamp",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "rustix",
  "serde",
  "serde_json",
@@ -8500,6 +8706,7 @@ dependencies = [
 name = "hub-live"
 version = "0.1.0"
 dependencies = [
+ "parking_lot 0.13.0",
  "tokio",
  "tracing",
  "uuid",
@@ -8533,12 +8740,14 @@ dependencies = [
  "imara-diff",
  "jiff 1.1.1",
  "mime_guess",
+ "parking_lot 0.13.0",
  "percent-encoding",
  "redb",
  "regex",
  "serde",
  "serde_json",
  "sysinfo 0.40.5",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -8547,6 +8756,27 @@ dependencies = [
  "uuid",
  "windows-registry 0.101.0",
  "zstd",
+]
+
+[[package]]
+name = "hub-logos"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "html-escape",
+ "hub-internet",
+ "hub-media",
+ "hub-sites",
+ "image",
+ "n0-dns-resolver",
+ "psl",
+ "regex-lite",
+ "resvg",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -8591,6 +8821,7 @@ dependencies = [
  "hub-index",
  "hub-internet",
  "hub-live",
+ "hub-logos",
  "hub-media",
  "hub-notice",
  "hub-papers",
@@ -8609,6 +8840,7 @@ dependencies = [
  "mail-parser 1.0.6",
  "mail-send",
  "markdown",
+ "parking_lot 0.13.0",
  "regex-lite",
  "roxmltree",
  "rustls",
@@ -8636,13 +8868,16 @@ dependencies = [
  "hub-calendar-ui",
  "hub-chat-ui",
  "hub-client",
+ "hub-disk",
  "hub-format",
+ "hub-instructions-ui",
  "hub-page",
  "hub-papers-ui",
  "hub-sites",
+ "hub-tasks",
  "hub-ui",
+ "hub-viewer-ui",
  "hub-views",
- "hub-wiki-ui",
  "image",
  "jiff 1.1.1",
  "tokio",
@@ -8658,6 +8893,7 @@ dependencies = [
  "flate2",
  "hub-icons",
  "image",
+ "parking_lot 0.13.0",
  "resvg",
  "serde",
  "serde_json",
@@ -8673,6 +8909,7 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-map",
+ "hub-tasks",
  "hub-ui",
  "hub-views",
  "image",
@@ -8687,6 +8924,7 @@ dependencies = [
  "data-encoding",
  "hub-models",
  "hub-search",
+ "parking_lot 0.13.0",
  "rten",
  "rten-tensor",
  "serde",
@@ -8712,6 +8950,7 @@ dependencies = [
  "mime_guess",
  "moxcms",
  "nom-exif",
+ "parking_lot 0.13.0",
  "re_mp4",
  "rust_h264",
  "thiserror 2.0.21",
@@ -8754,6 +8993,7 @@ dependencies = [
  "hub-web",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "sqlx",
@@ -8768,22 +9008,25 @@ name = "hub-messages-ui"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "dirs 7.0.0",
  "futures",
  "gpui-kit",
  "hub-app",
  "hub-calls-ui",
  "hub-chat-ui",
  "hub-client",
+ "hub-disk",
  "hub-emoji",
  "hub-files-ui",
  "hub-map-ui",
  "hub-position",
+ "hub-tasks",
  "hub-ui",
+ "hub-viewer-ui",
  "hub-views",
  "hub-words",
  "image",
  "jiff 1.1.1",
+ "tempfile",
  "thumbhash",
  "tokio",
  "tracing",
@@ -8794,11 +9037,12 @@ dependencies = [
 name = "hub-messenger"
 version = "0.1.0"
 dependencies = [
- "aws-lc-rs",
  "data-encoding",
  "futures",
  "hub-crypto",
+ "hub-primitives",
  "hub-protocol",
+ "hub-tasks",
  "jiff 1.1.1",
  "openmls",
  "openmls_libcrux_crypto",
@@ -8822,6 +9066,7 @@ dependencies = [
  "aws-lc-rs",
  "data-encoding",
  "futures",
+ "parking_lot 0.13.0",
  "reqwest",
  "thiserror 2.0.21",
  "tokio",
@@ -8841,6 +9086,7 @@ dependencies = [
  "hub-web",
  "hub-words",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "sqlx",
@@ -8848,6 +9094,40 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "hub-own-relay"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "bytes",
+ "clap",
+ "http",
+ "http-body-util",
+ "hub-licenses",
+ "hub-primitives",
+ "hub-release",
+ "hyper",
+ "hyper-util",
+ "instant-acme",
+ "iroh",
+ "iroh-relay",
+ "jiff 1.1.1",
+ "parking_lot 0.13.0",
+ "rcgen",
+ "reqwest",
+ "rustix",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -8861,10 +9141,56 @@ dependencies = [
  "blitz-paint",
  "blitz-traits",
  "bytes",
+ "futures",
+ "hub-tasks",
  "image",
  "kurbo",
+ "parking_lot 0.13.0",
  "peniko",
  "tracing",
+]
+
+[[package]]
+name = "hub-pages-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-activity-ui",
+ "hub-app",
+ "hub-atlas-ui",
+ "hub-calendar-ui",
+ "hub-chat-ui",
+ "hub-client",
+ "hub-colors",
+ "hub-connections-ui",
+ "hub-day-ui",
+ "hub-disk",
+ "hub-elements-ui",
+ "hub-export-ui",
+ "hub-features-ui",
+ "hub-files-ui",
+ "hub-find-ui",
+ "hub-homes-ui",
+ "hub-house-ui",
+ "hub-licenses",
+ "hub-mail-ui",
+ "hub-map-ui",
+ "hub-messages-ui",
+ "hub-posts-ui",
+ "hub-release",
+ "hub-screens-ui",
+ "hub-tasks",
+ "hub-ui",
+ "hub-views",
+ "hub-weather-ui",
+ "hub-widgets-ui",
+ "hub-wiki-ui",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -8886,13 +9212,14 @@ dependencies = [
  "hub-media",
  "hub-notice",
  "hub-protocol",
+ "hub-reader",
  "hub-to-dos",
  "hub-web",
  "image",
  "jiff 1.1.1",
  "jiff-sqlx",
  "mail-parser 1.0.6",
- "roxmltree",
+ "parking_lot 0.13.0",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -8901,7 +9228,6 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
- "zip",
 ]
 
 [[package]]
@@ -8925,11 +9251,17 @@ dependencies = [
  "async-trait",
  "aws-lc-rs",
  "futures",
+ "hub-tasks",
+ "js-sys",
+ "parking_lot 0.13.0",
  "passkey-authenticator",
  "passkey-crypto",
  "passkey-types",
  "thiserror 2.0.21",
  "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "windows 0.62.2",
  "zeroize",
 ]
@@ -8950,6 +9282,7 @@ dependencies = [
  "hub-sound",
  "hub-soundtrack",
  "hub-video",
+ "parking_lot 0.13.0",
  "tokio",
  "tracing",
 ]
@@ -8973,6 +9306,7 @@ dependencies = [
  "hub-web",
  "hub-words",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "reqwest",
  "rquickjs",
  "rustls",
@@ -8996,6 +9330,7 @@ name = "hub-position"
 version = "0.1.0"
 dependencies = [
  "hub-messenger",
+ "hub-tasks",
  "jiff 1.1.1",
  "thiserror 2.0.21",
  "tokio",
@@ -9014,6 +9349,7 @@ dependencies = [
  "jiff 1.1.1",
  "jiff-sqlx",
  "liblzma",
+ "parking_lot 0.13.0",
  "reqwest",
  "serde_json",
  "sqlx",
@@ -9071,6 +9407,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-files-ui",
  "hub-talk-ui",
+ "hub-tasks",
  "hub-ui",
  "hub-views",
  "jiff 1.1.1",
@@ -9084,6 +9421,7 @@ dependencies = [
  "data-encoding",
  "jiff 1.1.1",
  "mail-parser 1.0.6",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "tokio",
@@ -9097,6 +9435,7 @@ dependencies = [
  "axum",
  "data-encoding",
  "flate2",
+ "parking_lot 0.13.0",
  "serde_json",
  "sha2 0.11.3",
  "tar",
@@ -9111,9 +9450,26 @@ dependencies = [
  "axum",
  "bytes",
  "hub-protocol",
+ "parking_lot 0.13.0",
  "percent-encoding",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "hub-primitives"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm-siv",
+ "aws-lc-rs",
+ "libcrux-ml-dsa",
+ "libcrux-ml-kem",
+ "rcgen",
+ "ring",
+ "rustls",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "zeroize",
 ]
 
 [[package]]
@@ -9169,6 +9525,7 @@ dependencies = [
  "aws-lc-rs",
  "data-encoding",
  "hub-sandbox",
+ "parking_lot 0.13.0",
  "regex",
  "reqwest",
  "tempfile",
@@ -9183,13 +9540,16 @@ name = "hub-reach"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "hub-primitives",
  "hub-protocol",
  "iroh",
+ "iroh-relay",
+ "n0-future",
  "noq-proto",
- "rustls",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "web-time",
 ]
 
 [[package]]
@@ -9197,19 +9557,33 @@ name = "hub-reader"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "bytes",
  "calamine",
  "cfb",
+ "dta",
  "emf-core",
+ "encoding_rs",
+ "file-format",
+ "flate2",
  "hayro",
  "htmd",
  "hub-media",
  "hub-protocol",
  "hub-vision",
+ "hub-words",
  "image",
  "mail-parser 1.0.6",
+ "office_oxide",
+ "parquet",
  "percent-encoding",
+ "quick-xml 0.42.0",
  "resvg",
  "roxmltree",
+ "rtf-parser-tt",
+ "serde_json",
+ "sevenz-rust2",
+ "symphonia",
+ "tar",
  "thiserror 2.0.21",
  "tokio",
  "zip",
@@ -9222,6 +9596,7 @@ dependencies = [
  "hub-line",
  "hub-protocol",
  "hub-sockets",
+ "parking_lot 0.13.0",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -9275,11 +9650,15 @@ dependencies = [
  "hub-app",
  "hub-browser",
  "hub-client",
+ "hub-disk",
  "hub-sealed",
+ "hub-tasks",
  "hub-ui",
  "hub-words",
  "image",
+ "parking_lot 0.13.0",
  "serde_json",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "uuid",
@@ -9293,6 +9672,7 @@ dependencies = [
  "hub-blobs",
  "hub-crypto",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -9308,6 +9688,7 @@ dependencies = [
  "flatbuffers",
  "landlock",
  "libc",
+ "parking_lot 0.13.0",
  "seccompiler",
  "tempfile",
  "tokio",
@@ -9320,7 +9701,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
- "glam",
  "hub-earth",
  "hub-extras",
  "hub-gpu",
@@ -9370,7 +9750,6 @@ name = "hub-screens-ui"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
- "hub-add-ons-ui",
  "hub-app",
  "hub-chat-ui",
  "hub-client",
@@ -9424,6 +9803,7 @@ dependencies = [
  "hub-safe",
  "hub-search",
  "hub-web",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "tempfile",
@@ -9449,7 +9829,6 @@ dependencies = [
  "futures",
  "gethostname",
  "hub-accounts",
- "hub-add-ons",
  "hub-agent",
  "hub-ai",
  "hub-apps",
@@ -9478,6 +9857,7 @@ dependencies = [
  "hub-front",
  "hub-home",
  "hub-homes",
+ "hub-http",
  "hub-import",
  "hub-index",
  "hub-internet",
@@ -9487,6 +9867,7 @@ dependencies = [
  "hub-line",
  "hub-live",
  "hub-local",
+ "hub-logos",
  "hub-mail",
  "hub-media",
  "hub-messages",
@@ -9499,6 +9880,7 @@ dependencies = [
  "hub-pretend-mail",
  "hub-pretend-mcp",
  "hub-pretend-storage",
+ "hub-primitives",
  "hub-projects",
  "hub-protocol",
  "hub-release",
@@ -9508,6 +9890,7 @@ dependencies = [
  "hub-service",
  "hub-setup",
  "hub-skills",
+ "hub-source-code",
  "hub-sources",
  "hub-stamp",
  "hub-sync",
@@ -9526,6 +9909,7 @@ dependencies = [
  "interprocess",
  "jiff 1.1.1",
  "mdns-sd",
+ "parking_lot 0.13.0",
  "reqwest",
  "rustix",
  "rustls",
@@ -9572,6 +9956,7 @@ dependencies = [
  "hub-protocol",
  "hub-release",
  "hub-service",
+ "parking_lot 0.13.0",
  "russh",
  "self-replace",
  "serde",
@@ -9598,6 +9983,7 @@ dependencies = [
  "hub-sandbox",
  "hyper",
  "hyper-util",
+ "parking_lot 0.13.0",
  "process-wrap",
  "reqwest",
  "sevenz-rust2",
@@ -9627,12 +10013,15 @@ dependencies = [
  "hub-agent-files",
  "hub-blobs",
  "hub-connectors",
+ "hub-home",
  "hub-internet",
  "hub-live",
  "hub-protocol",
  "hub-safe",
  "hub-web",
+ "hub-wiki",
  "hub-words",
+ "parking_lot 0.13.0",
  "percent-encoding",
  "reqwest",
  "serde",
@@ -9714,6 +10103,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-source-code"
+version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+ "anyhow",
+ "tempfile",
+ "zstd",
+]
+
+[[package]]
 name = "hub-sources"
 version = "0.1.0"
 dependencies = [
@@ -9728,6 +10127,7 @@ dependencies = [
  "hub-web",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "parking_lot 0.13.0",
  "reqwest",
  "serde",
  "serde_json",
@@ -9756,6 +10156,7 @@ dependencies = [
  "hub-client",
  "image",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "redb",
  "serde",
  "serde_json",
@@ -9820,12 +10221,23 @@ dependencies = [
  "hub-app",
  "hub-client",
  "hub-elements-ui",
+ "hub-tasks",
  "hub-ui",
  "hub-views",
  "hub-written",
  "jiff 1.1.1",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "hub-tasks"
+version = "0.1.0"
+dependencies = [
+ "n0-future",
+ "send_wrapper",
+ "tokio",
+ "web-time",
 ]
 
 [[package]]
@@ -9846,9 +10258,11 @@ dependencies = [
  "hub-conformance",
  "hub-dates",
  "hub-homes",
+ "hub-local",
  "hub-pretend-mail",
  "hub-pretend-mcp",
  "hub-server",
+ "hub-words",
  "image",
  "jiff 1.1.1",
  "mail-builder 2.0.2",
@@ -9867,7 +10281,7 @@ dependencies = [
 name = "hub-tls"
 version = "0.1.0"
 dependencies = [
- "aws-lc-rs",
+ "hub-primitives",
  "hub-protocol",
  "rcgen",
  "rustls",
@@ -9886,11 +10300,11 @@ dependencies = [
  "hub-web",
  "jiff 1.1.1",
  "jiff-sqlx",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
- "tokio",
  "uuid",
 ]
 
@@ -9919,6 +10333,7 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "mime_guess",
+ "parking_lot 0.13.0",
  "raw-window-handle",
  "serde",
  "serde_json",
@@ -9926,8 +10341,8 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "web-time",
  "windows 0.62.2",
- "windows-core 0.62.2",
  "windows-registry 0.101.0",
  "x11rb",
 ]
@@ -9946,6 +10361,7 @@ dependencies = [
  "hub-release",
  "hub-web",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "tempfile",
@@ -9982,6 +10398,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-viewer-ui"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-tasks",
+ "hub-ui",
+ "image",
+ "uuid",
+]
+
+[[package]]
 name = "hub-views"
 version = "0.1.0"
 dependencies = [
@@ -10007,6 +10437,7 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
+ "web-time",
 ]
 
 [[package]]
@@ -10016,6 +10447,7 @@ dependencies = [
  "candle-core",
  "hub-models",
  "image",
+ "parking_lot 0.13.0",
  "rayon",
  "rten",
  "rten-tensor",
@@ -10044,6 +10476,7 @@ dependencies = [
  "hub-vault",
  "hub-web",
  "jiff 1.1.1",
+ "parking_lot 0.13.0",
  "reqwest",
  "serde",
  "serde_json",
@@ -10063,6 +10496,7 @@ dependencies = [
  "hub-colors",
  "hub-dates",
  "hub-sky",
+ "hub-tasks",
  "hub-ui",
  "hub-views",
  "jiff 1.1.1",
@@ -10080,6 +10514,7 @@ dependencies = [
  "hub-home",
  "hub-protocol",
  "hub-vault",
+ "parking_lot 0.13.0",
  "serde",
  "sqlx",
  "tracing",
@@ -10128,12 +10563,15 @@ dependencies = [
  "hub-postgres",
  "hub-protocol",
  "hub-search",
+ "hub-vault",
  "hub-web",
  "hub-words",
  "jiff 1.1.1",
  "jiff-sqlx",
  "markdown",
+ "parking_lot 0.13.0",
  "serde",
+ "serde_json",
  "sqlx",
  "strsim",
  "tempfile",
@@ -10153,8 +10591,11 @@ dependencies = [
  "hub-activity-ui",
  "hub-app",
  "hub-client",
+ "hub-connectors-ui",
+ "hub-disk",
  "hub-elements-ui",
  "hub-find-ui",
+ "hub-instructions-ui",
  "hub-ui",
  "hub-views",
  "jiff 1.1.1",
@@ -10229,6 +10670,8 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls",
+ "rustls-native-certs",
+ "rustls-platform-verifier",
  "tokio",
  "tokio-rustls",
  "tower-service",
@@ -10698,12 +11141,47 @@ dependencies = [
 
 [[package]]
 name = "inout"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01"
+dependencies = [
+ "generic-array",
+]
+
+[[package]]
+name = "inout"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
 dependencies = [
  "block-padding",
  "hybrid-array",
+]
+
+[[package]]
+name = "instant-acme"
+version = "0.8.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6960de33c1f8e1e4915a6fdf070c5c31d3befda6524a8f518b6e9a478e2f76e"
+dependencies = [
+ "async-trait",
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "bytes",
+ "http",
+ "http-body",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -10859,12 +11337,20 @@ version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e136dab0f56d67ae1e8e4de75f84e271b6b2ccf0cdbed1be79936783247c1590"
 dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "iroh-metrics-derive",
  "itoa",
  "n0-error",
  "portable-atomic",
+ "reqwest",
+ "rustls",
+ "rustls-platform-verifier",
  "ryu",
  "serde",
+ "tokio",
+ "tokio-util",
  "tracing",
 ]
 
@@ -10889,6 +11375,8 @@ dependencies = [
  "blake3",
  "bytes",
  "cfg_aliases",
+ "clap",
+ "dashmap",
  "data-encoding",
  "derive_more",
  "getrandom 0.4.4",
@@ -10898,6 +11386,7 @@ dependencies = [
  "hyper-util",
  "iroh-base",
  "iroh-dns",
+ "iroh-metrics",
  "lru 0.19.2",
  "n0-error",
  "n0-future",
@@ -10908,18 +11397,29 @@ dependencies = [
  "pin-project",
  "postcard",
  "rand 0.10.5",
+ "rcgen",
+ "reloadable-state",
  "reqwest",
  "rustls",
+ "rustls-cert-file-reader",
+ "rustls-cert-reloadable-resolver",
  "rustls-pki-types",
  "rustls-platform-verifier",
  "serde",
  "serde_bytes",
+ "serde_json",
+ "sha1 0.11.0",
+ "simdutf8",
  "strum 0.28.0",
+ "time",
  "tokio",
  "tokio-rustls",
+ "tokio-rustls-acme",
  "tokio-util",
  "tokio-websockets",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
+ "tracing-subscriber",
  "url",
  "webpki-roots",
  "ws_stream_wasm",
@@ -11236,12 +11736,13 @@ checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
 
 [[package]]
 name = "js-sys"
-version = "0.3.107"
+version = "0.3.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+checksum = "33915f1f0a132c7128a9498205a2a52446ad796544e3e3b95dda059c48b7a849"
 dependencies = [
  "cfg-if",
  "futures-util",
+ "tokio",
  "wasm-bindgen",
 ]
 
@@ -11826,6 +12327,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lock_api"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65d91b22da179613dcf4d6ec8349563f52a363f6849e03b00dd0a185ec4a59af"
+dependencies = [
+ "scopeguard",
+]
+
+[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11912,6 +12422,15 @@ checksum = "5c463f9c428b7fc5ec885dcd39ce4aa61e29111d0e33483f6f98c74e89d8621e"
 dependencies = [
  "lyon_geom",
  "num-traits",
+]
+
+[[package]]
+name = "lz4_flex"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
+dependencies = [
+ "twox-hash",
 ]
 
 [[package]]
@@ -13235,16 +13754,20 @@ dependencies = [
  "getrandom 0.4.4",
  "identity-hash",
  "lru-slab",
+ "ml-kem",
  "rand 0.10.5",
  "rand_pcg",
+ "ring",
  "rustc-hash 2.1.5",
  "rustls",
  "rustls-pki-types",
+ "rustls-platform-verifier",
  "slab",
  "thiserror 2.0.21",
  "tinyvec",
  "tracing",
  "web-time",
+ "zeroize",
 ]
 
 [[package]]
@@ -13984,6 +14507,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "office_oxide"
+version = "0.1.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1985d384db629099807a236b6aa07f7cc8f7d0b4e821e02b8aea7175de4e164"
+dependencies = [
+ "atoi_simd",
+ "encoding_rs",
+ "fast-float2",
+ "flate2",
+ "log",
+ "memchr",
+ "quick-xml 0.42.0",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
 name = "ogg"
 version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -14019,7 +14561,7 @@ version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ec8290d90d67eebc9b4cbd26536f222c52a4ef99c449ee4d462057e70af2fc8"
 dependencies = [
- "aes",
+ "aes 0.9.4",
  "ashpd 0.14.3",
  "async-fs",
  "async-io",
@@ -14050,6 +14592,12 @@ name = "oorandom"
 version = "11.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
+
+[[package]]
+name = "opaque-debug"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
 name = "opaque-ke"
@@ -14217,6 +14765,7 @@ version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "36162dca903ac9162dd359d6683b343373028bdc16a2fff2701ab4b614b207b7"
 dependencies = [
+ "getrandom 0.4.4",
  "log",
  "openmls_basic_credential",
  "openmls_libcrux_crypto",
@@ -14231,6 +14780,7 @@ dependencies = [
  "serde_bytes",
  "thiserror 2.0.21",
  "tls_codec 0.5.0",
+ "web-time",
  "zeroize",
 ]
 
@@ -14556,8 +15106,18 @@ version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
 dependencies = [
- "lock_api",
- "parking_lot_core",
+ "lock_api 0.4.14",
+ "parking_lot_core 0.9.12",
+]
+
+[[package]]
+name = "parking_lot"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9cf937ca4e1d0b7578784559063422fc39ae7c5a00f02471f2614d5486fd226"
+dependencies = [
+ "lock_api 0.5.0",
+ "parking_lot_core 0.10.0",
 ]
 
 [[package]]
@@ -14568,7 +15128,19 @@ checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
 dependencies = [
  "cfg-if",
  "libc",
- "redox_syscall",
+ "redox_syscall 0.5.18",
+ "smallvec",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "parking_lot_core"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826"
+dependencies = [
+ "libc",
+ "redox_syscall 0.9.5",
  "smallvec",
  "windows-link 0.2.1",
 ]
@@ -14654,13 +15226,16 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "chrono",
+ "flate2",
  "half",
  "hashbrown 0.17.2",
+ "lz4_flex",
  "num-bigint 0.5.1",
  "num-integer",
  "num-traits",
  "seq-macro",
  "serde_json",
+ "snap",
  "twox-hash",
  "zstd",
 ]
@@ -14780,6 +15355,16 @@ checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
 dependencies = [
  "digest 0.11.3",
  "hmac 0.13.0",
+]
+
+[[package]]
+name = "pem"
+version = "4.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560"
+dependencies = [
+ "base64 0.23.1",
+ "serde_core",
 ]
 
 [[package]]
@@ -15068,7 +15653,7 @@ version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63d440a804ec8d6fafbb6b84471e013286658d373248927692ab3366686220ca"
 dependencies = [
- "aes",
+ "aes 0.9.4",
  "aes-gcm",
  "cbc",
  "der 0.8.3",
@@ -15194,7 +15779,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e2d0073b297041425c7c3df6eb4792d598a15323fe63346852b092eca02904c"
 dependencies = [
  "cpufeatures 0.3.2",
- "universal-hash",
+ "universal-hash 0.6.1",
  "zeroize",
 ]
 
@@ -15209,13 +15794,25 @@ dependencies = [
 
 [[package]]
 name = "polyval"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d1fe60d06143b2430aa532c94cfe9e29783047f06c0d7fd359a9a51b729fa25"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "opaque-debug",
+ "universal-hash 0.5.1",
+]
+
+[[package]]
+name = "polyval"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0fa31d631f2b2cb2a544d0aa321ce847a94764d701ca2becc411138b93d49cd"
 dependencies = [
  "cpubits",
  "cpufeatures 0.3.2",
- "universal-hash",
+ "universal-hash 0.6.1",
  "zeroize",
 ]
 
@@ -16000,6 +16597,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
 dependencies = [
  "aws-lc-rs",
+ "pem",
+ "ring",
  "rustls-pki-types",
  "time",
  "x509-parser",
@@ -16124,6 +16723,15 @@ name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
+dependencies = [
+ "bitflags 2.13.2",
+]
+
+[[package]]
+name = "redox_syscall"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
 dependencies = [
  "bitflags 2.13.2",
 ]
@@ -16266,6 +16874,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "efd67dfe9799ae99114bb9b722150079d2b907a178d66492f4402df6b84f4d68"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "reloadable-core"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1dc20ac1418988b60072d783c9f68e28a173fb63493c127952f6face3b40c6e0"
+
+[[package]]
+name = "reloadable-state"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3853ef78d45b50f8b989896304a85239539d39b7f866a000e8846b9b72d74ce8"
+dependencies = [
+ "arc-swap",
+ "reloadable-core",
+ "tokio",
 ]
 
 [[package]]
@@ -16714,6 +17339,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtf-parser-tt"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b81a0faf3c095c0169277c0d5db71614a6bac38b18aea73ae633a7866499268"
+dependencies = [
+ "encoding_rs",
+ "serde",
+]
+
+[[package]]
 name = "rtrb"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -16765,14 +17400,14 @@ version = "0.67.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40833aaf5f9a97e05238fc541e7439389c61588b5b9249bc74bf93e13821b50f"
 dependencies = [
- "aes",
+ "aes 0.9.4",
  "aws-lc-rs",
  "bitflags 2.13.2",
  "byteorder",
  "bytes",
- "cipher",
+ "cipher 0.5.3",
  "crypto-bigint 0.7.12",
- "ctr",
+ "ctr 0.10.1",
  "curve25519-dalek 5.1.0",
  "data-encoding",
  "delegate",
@@ -16786,7 +17421,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hex-literal",
  "hmac 0.13.0",
- "inout",
+ "inout 0.2.6",
  "keccak",
  "libc",
  "log",
@@ -16977,10 +17612,45 @@ dependencies = [
  "aws-lc-rs",
  "log",
  "once_cell",
+ "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "rustls-cert-file-reader"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8bb47c2a50fdfdaf95b0ac8b12620fc327da1fd4adbb30d0c56d866b005873ff"
+dependencies = [
+ "rustls-cert-read",
+ "rustls-pki-types",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "rustls-cert-read"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd46e8c5ae4de3345c4786a83f99ec7aff287209b9e26fa883c473aeb28f19d5"
+dependencies = [
+ "rustls-pki-types",
+]
+
+[[package]]
+name = "rustls-cert-reloadable-resolver"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe1baa8a3a1f05eaa9fc55aed4342867f70e5c170ea3bfed1b38c51a4857c0c8"
+dependencies = [
+ "futures-util",
+ "reloadable-state",
+ "rustls",
+ "rustls-cert-read",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -17082,7 +17752,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2f874456e72520ff1375a06c588eaf074b0f01f9e9e1aada45bd9b7954a6e42c"
 dependencies = [
  "cfg-if",
- "cipher",
+ "cipher 0.5.3",
 ]
 
 [[package]]
@@ -17881,6 +18551,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "snap"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
+
+[[package]]
 name = "socket-pktinfo"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -18003,7 +18679,7 @@ version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 dependencies = [
- "lock_api",
+ "lock_api 0.4.14",
 ]
 
 [[package]]
@@ -18012,7 +18688,7 @@ version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3"
 dependencies = [
- "lock_api",
+ "lock_api 0.4.14",
 ]
 
 [[package]]
@@ -18273,11 +18949,11 @@ version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42f7ada35b05fb4161cf275217828f28a54a3969e6b9abcac53a7d2c3c2a3e19"
 dependencies = [
- "aead",
- "aes",
+ "aead 0.6.1",
+ "aes 0.9.4",
  "aes-gcm",
  "chacha20",
- "cipher",
+ "cipher 0.5.3",
  "des",
  "poly1305",
  "ssh-encoding",
@@ -18434,7 +19110,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bf776ba3fa74f83bf4b63c3dcbbf82173db2632ed8452cb2d891d33f459de70f"
 dependencies = [
  "new_debug_unreachable",
- "parking_lot",
+ "parking_lot 0.12.5",
  "phf_shared 0.11.3",
  "precomputed-hash",
  "serde",
@@ -18447,7 +19123,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ffa8a5dbe8b3f0bbe29d4c3225daafaeead63afdc1b65fc4c01a1384166038e6"
 dependencies = [
  "new_debug_unreachable",
- "parking_lot",
+ "parking_lot 0.12.5",
  "phf_shared 0.14.0",
  "precomputed-hash",
  "serde",
@@ -18564,7 +19240,7 @@ dependencies = [
  "num-integer",
  "num-traits",
  "num_cpus",
- "parking_lot",
+ "parking_lot 0.12.5",
  "precomputed-hash",
  "rand 0.8.8",
  "rayon",
@@ -18639,7 +19315,7 @@ dependencies = [
  "cssparser",
  "euclid",
  "hashbrown 0.17.2",
- "parking_lot",
+ "parking_lot 0.12.5",
  "selectors",
  "servo_arc",
  "smallbitvec",
@@ -19585,6 +20261,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-rustls-acme"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2e2a210c9601ec39aded15a23beba9b2a7be8a41b6615798a20892cac3562e8"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "futures-core",
+ "n0-future",
+ "num-bigint 0.4.8",
+ "pem",
+ "rcgen",
+ "reqwest",
+ "ring",
+ "rustls",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "url",
+ "webpki-roots",
+ "x509-parser",
+]
+
+[[package]]
 name = "tokio-stream"
 version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -19638,6 +20344,7 @@ dependencies = [
  "http",
  "httparse",
  "rand 0.10.5",
+ "ring",
  "rustls-pki-types",
  "sha1_smol",
  "simdutf8",
@@ -19914,6 +20621,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tracing-web"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad1b385bc34748a00827cfaf5862756937e6738d6df2c9921a1a01ee39fd9bdb"
+dependencies = [
+ "js-sys",
+ "tracing-core",
+ "tracing-subscriber",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "transpose"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -20169,6 +20889,16 @@ name = "unicode_categories"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39ec24b3121d976906ece63c9daad25b85969647682eee313cb5779fdd69e14e"
+
+[[package]]
+name = "universal-hash"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc1de2c688dc15305988b563c3854064043356019f97a4b46276fe734c4f07ea"
+dependencies = [
+ "crypto-common 0.1.7",
+ "subtle",
+]
 
 [[package]]
 name = "universal-hash"
@@ -20496,9 +21226,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+checksum = "18e5f814917065b8ddd19846d13f505774b4a5467eecb0bbe8d4b09212855868"
 dependencies = [
  "cfg-if",
  "rustversion",
@@ -20508,20 +21238,19 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-futures"
-version = "0.4.80"
+version = "0.4.81"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
+checksum = "251b574f4957d9436b8af2536b4a26570593b4d752187881b07d9e231d5e608c"
 dependencies = [
  "js-sys",
- "tokio",
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+checksum = "d872aa2e0562d356030319721e531a8ed7d9a5993665fdbec34164f39b91b1a8"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -20529,9 +21258,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+checksum = "7ee02243e690d838d8614750216a99a50c90d06273916bfe0fc863c708b95fe1"
 dependencies = [
  "bumpalo",
  "proc-macro2",
@@ -20542,9 +21271,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+checksum = "dade1fafdb9d96e4fe7a4797eab844745770c213fed7782d44f9315167bc87b4"
 dependencies = [
  "unicode-ident",
 ]
@@ -20663,9 +21392,9 @@ dependencies = [
 
 [[package]]
 name = "web-sys"
-version = "0.3.107"
+version = "0.3.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
+checksum = "9c9d4be7b2cd23cc3846041f92aad9858065ac34a8c384770c82e5f6a5a2f937"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -20678,6 +21407,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
+ "serde",
  "wasm-bindgen",
 ]
 
@@ -20963,9 +21693,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d69b34b28350a5c6690d7023ebf72be32c9d1abed381045a0b6bdc067f20ba8"
 dependencies = [
  "cfg-if",
- "lock_api",
+ "lock_api 0.4.14",
  "once_cell",
- "parking_lot",
+ "parking_lot 0.12.5",
  "portable-atomic",
  "portable-atomic-util",
 ]
@@ -21118,7 +21848,7 @@ version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a4df73e95feddb9ec1a7e9c2ca6323b8c97d5eeeff78d28f1eccdf19c882b24"
 dependencies = [
- "parking_lot",
+ "parking_lot 0.12.5",
  "rayon",
  "thiserror 2.0.21",
  "windows 0.61.3",
@@ -21939,6 +22669,7 @@ dependencies = [
  "lazy_static",
  "nom 7.1.3",
  "oid-registry",
+ "ring",
  "rusticata-macros",
  "thiserror 2.0.21",
  "time",

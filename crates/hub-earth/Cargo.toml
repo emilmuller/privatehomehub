@@ -11,6 +11,7 @@ bytemuck = { workspace = true, features = ["derive"] }
 glam = { workspace = true, features = ["bytemuck"] }
 hub-gpu.workspace = true
 hub-astronomy.workspace = true
+hub-dates.workspace = true
 image.workspace = true
 jiff.workspace = true
 

@@ -19,7 +19,7 @@ use futures::{
 use hub_away::{Flow, Network, Way};
 use hub_crypto::away::AwayKey;
 use hub_protocol::{HubInfo, HubKey, Place};
-use hub_tls::{Trust, client_config};
+use hub_tls::{LearnedKey, Trust, client_config};
 use reqwest::{Client, ClientBuilder};
 use tokio::sync::watch;
 
@@ -42,6 +42,9 @@ const AWAY: Duration = Duration::from_millis(400);
 /// When to look for the short way again, first and at the most.
 const SOON: Duration = Duration::from_secs(10);
 const LATER: Duration = Duration::from_secs(5 * 60);
+
+/// How long an address that somebody typed may take to answer.
+const TYPED: Duration = Duration::from_secs(6);
 
 /// How many addresses of a hub are worth remembering.
 const MOST: usize = 12;
@@ -135,7 +138,7 @@ impl Road {
 
     /// Looks for the hub again whenever this device comes to another network, for as long as anybody needs it.
     pub fn follow(self: &Arc<Self>) {
-        tokio::spawn(follow(Arc::downgrade(self), self.turned()));
+        hub_tasks::spawn(follow(Arc::downgrade(self), self.turned()));
     }
 
     pub fn key(&self) -> HubKey {
@@ -219,7 +222,7 @@ impl Road {
     /// another address.
     pub async fn look(self: &Arc<Self>) -> Result<HubInfo, Error> {
         let from_afar = async {
-            tokio::time::sleep(AWAY).await;
+            hub_tasks::sleep(AWAY).await;
             self.go_away().await
         };
         // Boxed, because most of what an app does goes through here, and would carry the room for both along.
@@ -232,7 +235,7 @@ impl Road {
     async fn look_here(&self) -> Result<(Found, HubInfo), Error> {
         let addresses = self.addresses();
         let around = async {
-            tokio::time::sleep(NEARBY).await;
+            hub_tasks::sleep(NEARBY).await;
             self.ask(&nearby::whereabouts(self.key, PATIENCE).await.ok_or(Error::Unreachable)?).await
         };
         first(self.ask(&addresses), around).await
@@ -277,7 +280,7 @@ impl Road {
             }
             Found::Afar(afar) => {
                 if is_other_way {
-                    tokio::spawn(come_home(Arc::downgrade(self), Arc::downgrade(&afar.way)));
+                    hub_tasks::spawn(come_home(Arc::downgrade(self), Arc::downgrade(&afar.way)));
                 }
                 state.afar = Some(afar);
             }
@@ -302,7 +305,7 @@ impl Road {
 async fn come_home(road: Weak<Road>, way: Weak<Way>) {
     let mut pause = SOON;
     loop {
-        tokio::time::sleep(pause).await;
+        hub_tasks::sleep(pause).await;
         let goes_there = |road: &Arc<Road>| road.state().afar.as_ref().is_some_and(|afar| is(&way, &afar.way));
         let Some(road) = road.upgrade().filter(goes_there) else { return };
         if let Ok((found, _)) = road.look_here().await {
@@ -325,7 +328,7 @@ async fn follow(road: Weak<Road>, mut turned: watch::Receiver<()>) {
                 Err(_) => return, // Nobody needs it any more.
             },
         }
-        tokio::time::sleep(SETTLING).await;
+        hub_tasks::sleep(SETTLING).await;
         let Some(road) = road.upgrade() else { return };
         tracing::debug!("this device is in another network");
         _ = road.look().await;
@@ -346,6 +349,14 @@ async fn first<T>(
         Either::Left((Err(error), other)) => other.await.map_err(|_| error),
         Either::Right((Err(_), one)) => one.await,
     }
+}
+
+/// Who answers at an address that somebody typed.
+pub(crate) async fn key_at(address: &str) -> Result<HubKey, Error> {
+    let learned = LearnedKey::default();
+    let http = client(Trust::Learn(learned.clone()))?.connect_timeout(TYPED).build().map_err(|_| Error::Protocol)?;
+    hello(&http, address).await?;
+    learned.get().ok_or(Error::Protocol)
 }
 
 async fn hello(http: &Client, address: &str) -> Result<HubInfo, Error> {
@@ -373,7 +384,7 @@ async fn way_of(name: &AwayKey, place: Place) -> Result<Arc<Way>, Error> {
     Ok(way)
 }
 
-pub(crate) fn client(trust: Trust) -> Result<ClientBuilder, Error> {
+fn client(trust: Trust) -> Result<ClientBuilder, Error> {
     let tls = client_config(trust).map_err(|_| Error::Protocol)?;
     Ok(Client::builder()
         .tls_backend_preconfigured(tls)
@@ -384,7 +395,7 @@ pub(crate) fn client(trust: Trust) -> Result<ClientBuilder, Error> {
 
 /// Everything goes through one connection. Notice soon when it is gone, such as after the computer slept, and let
 /// nothing hold up the rest because it is read slowly.
-pub(crate) fn direct(key: HubKey) -> Result<Client, Error> {
+fn direct(key: HubKey) -> Result<Client, Error> {
     client(Trust::Only(key))?
         .connect_timeout(Duration::from_secs(6))
         .http2_keep_alive_interval(Duration::from_secs(5))

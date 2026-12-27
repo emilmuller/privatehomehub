@@ -11,6 +11,7 @@ mod carry;
 mod commands;
 mod computer;
 pub mod consent;
+mod copy;
 mod data;
 mod delegate;
 mod detail;
@@ -37,6 +38,7 @@ mod memory;
 mod message;
 mod needs_yes;
 mod open;
+pub mod other_folder;
 mod page;
 mod past;
 mod piece;
@@ -48,6 +50,7 @@ mod schedule;
 pub mod screen;
 mod script;
 pub mod served;
+mod source;
 mod stranger;
 mod suggest;
 mod toolbox;
@@ -59,10 +62,12 @@ mod words;
 pub use ask::{AnswerFor, AskWhoSees};
 pub use browser::BrowserTakeOver;
 pub use calendar::coming_up;
-pub use computer::{got as got_place, place_of, wanted as wanted_computer};
+pub use commands::heavy;
+pub use computer::{got as got_place, place_of, runs_by_itself, wanted as wanted_computer};
+pub use copy::places_of;
 pub use data::{look, shape, tables};
 pub use element::{known as known_elements, tag_of as element_tag};
-pub use given::in_words;
+pub use given::{INSIDE, in_words};
 pub use house::{USE_DEVICES, known as known_devices};
 pub use hub::{answer as answer_of_deed, described as described_deed};
 pub use message::is_person;
@@ -82,13 +87,14 @@ pub use words::Words;
 
 pub use served::{says_nothing, title as connector_title};
 
+use parking_lot::Mutex;
 use served::Kit;
 
 use std::{
     collections::{HashMap, HashSet},
     marker::PhantomData,
     ops::Deref,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock},
 };
 
 use futures::future::BoxFuture;
@@ -110,13 +116,13 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    account::{Account, WorksFor, lock},
+    account::{Account, WorksFor},
     books::{Extras, Origin, Talk},
     context, deeds, hidden, presses,
     previews::Planned,
     saved::{self, Told},
     secrecy::Secrecy,
-    websites,
+    tidy, websites,
 };
 
 tokio::task_local! {
@@ -178,7 +184,7 @@ impl Work {
     }
 
     pub fn secrecy(&self) -> Secrecy {
-        lock(&self.secrecy).clone()
+        self.secrecy.lock().clone()
     }
 
     /// How many characters of a result there is room for, if it may have `longest`. Whoever steps in for the model has to be
@@ -191,7 +197,7 @@ impl Work {
 
     /// Whether it contains something that not everyone at home may know.
     pub fn is_private(&self) -> bool {
-        !lock(&self.secrecy).is_open()
+        !self.secrecy.lock().is_open()
     }
 
     /// Whether nothing from here may leave the house without a yes. What everyone at home knows is no business of a
@@ -202,7 +208,7 @@ impl Work {
 
     /// Whether it contains something that is only for whoever it works for.
     pub fn is_own(&self) -> bool {
-        *lock(&self.secrecy) == Secrecy::Own
+        *self.secrecy.lock() == Secrecy::Own
     }
 
     /// Shows something with the result of the call that is running.
@@ -212,24 +218,24 @@ impl Work {
 
     /// The same for a call that runs in another way.
     pub fn show_with(&self, call: &str, add: impl FnOnce(&mut Extras)) {
-        add(lock(&self.extras).entry(call.to_owned()).or_default());
+        add(self.extras.lock().entry(call.to_owned()).or_default());
     }
 
     pub fn extras_of(&self, call: &str) -> Extras {
-        lock(&self.extras).remove(call).unwrap_or_default()
+        self.extras.lock().remove(call).unwrap_or_default()
     }
 
     pub fn has_heard(&self, words: &str) -> bool {
-        lock(&self.heard).contains(words)
+        self.heard.lock().contains(words)
     }
 
     pub fn has_heard_now(&self, words: String) {
-        lock(&self.heard).insert(words);
+        self.heard.lock().insert(words);
     }
 
     /// Without what another call of the same deed has shown already.
     pub fn not_told_yet(&self, mut saved: Vec<Saved>) -> Vec<Saved> {
-        let mut told = lock(&self.told);
+        let mut told = self.told.lock();
         saved.retain(|one| told.insert((one.source.clone(), one.id, one.how, one.audience)));
         saved
     }
@@ -256,7 +262,7 @@ impl Work {
             return Ok(());
         }
         let is_known = {
-            let mut secrecy = lock(&self.secrecy);
+            let mut secrecy = self.secrecy.lock();
             let both = secrecy.clone().and(new.clone());
             std::mem::replace(&mut *secrecy, both.clone()) == both
         };
@@ -372,6 +378,8 @@ trait Job: Send + Sync + 'static {
     const CHANGES: bool = false;
     /// The app on the person's computer does it, one after another when something changes there.
     const IS_ON_THE_COMPUTER: bool = false;
+    /// The hub takes part in what happens there, so the computer can't put it after what it does already.
+    const IS_WITH_THE_HUB: bool = false;
     /// So many characters of the result reach the AI. The rest is cut off, so a tool that can say more says itself what is
     /// missing, see [`Work::room`].
     const LONGEST: usize = 30_000;
@@ -432,6 +440,9 @@ pub trait Tool: Send + Sync {
     fn name(&self) -> &str;
     fn changes(&self) -> bool;
     fn is_on_the_computer(&self) -> bool;
+    fn is_with_the_hub(&self) -> bool {
+        false
+    }
     fn longest(&self) -> usize;
     fn is_offered(&self, talk: &Talk) -> bool;
     fn definition(&self) -> ToolDefinition;
@@ -579,6 +590,10 @@ impl<J: Job> Tool for Hidden<J> {
 
     fn is_on_the_computer(&self) -> bool {
         J::IS_ON_THE_COMPUTER
+    }
+
+    fn is_with_the_hub(&self) -> bool {
+        J::IS_WITH_THE_HUB
     }
 
     fn longest(&self) -> usize {
@@ -729,6 +744,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<computer::UsePage>(),
         hidden::<carry::BringFiles>(),
         hidden::<carry::SaveToHub>(),
+        hidden::<copy::CopyFiles>(),
     ]
 });
 
@@ -742,12 +758,17 @@ const FOR_TIDYING: &[&str] = &[
     <left_out::LeaveOut as Job>::NAME,
 ];
 
+/// The same for the database that belongs to a wiki.
+const FOR_TIDYING_DATA: &[&str] =
+    &[<data::DescribeData as Job>::NAME, <data::Query as Job>::NAME, <data::ChangeData as Job>::NAME];
+
 /// What the keeper of the wiki of the family or of a group does without. It has no conversations with anybody.
 const FOR_PEOPLE: &[&str] = &[<memory::Remember as Job>::NAME];
 
 /// What the AI of the household does without, because it takes somebody whom it is for.
 const ONLY_OF_SOMEBODY: &[&str] = &[
     <loose::KeepFile as Job>::NAME,
+    <carry::SaveToHub as Job>::NAME,
     <schedule::CreateSchedule as Job>::NAME,
     <schedule::ChangeSchedule as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
@@ -832,6 +853,19 @@ pub const ASK_WHO_SEES: &str = <ask::AskWhoSees as Job>::NAME;
 pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
 
 pub const USE_COMPUTER: &str = <computer::UseComputer as Job>::NAME;
+
+/// What the AI can do on the hub itself, and not only on a computer of a person. They all stay within the folder of a
+/// conversation.
+pub const ON_THE_HUB: &[&str] = &[
+    <computer::RunPython as Job>::NAME,
+    <computer::ListFiles as Job>::NAME,
+    <computer::ReadFile as Job>::NAME,
+    <computer::SearchFiles as Job>::NAME,
+    <computer::WriteFile as Job>::NAME,
+    <computer::EditFile as Job>::NAME,
+    <carry::BringFiles as Job>::NAME,
+    <carry::SaveToHub as Job>::NAME,
+];
 pub const SEARCH_WEB: &str = <web::SearchWeb as Job>::NAME;
 
 pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
@@ -874,6 +908,10 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_in_a_folder = talk.is_in_a_folder;
     let is_for_a_person = matches!(account.works_for, WorksFor::Person { .. });
     let is_idea = talk.shown.kind == ConversationKind::Idea;
+    let needs_a_computer = tool.is_on_the_computer() || tool.name() == USE_COMPUTER;
+    let is_on_the_hub = ON_THE_HUB.contains(&tool.name())
+        && account.the_hub().is_some()
+        && account.chat().is_none_or(|chat| !chat.has_guests());
     // In a chat, a question is simply something to say.
     let is_screen = tool.name().ends_with("_screen") || tool.name() == <element::SaveElement as Job>::NAME;
     let is_calendar = tool.name() == <calendar::LookAtAgenda as Job>::NAME;
@@ -904,12 +942,14 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     tool.is_offered(talk)
         && (!is_report || account.autonomy().acts())
         && (!is_mail || has_mail(account))
-        && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
+        && (!is_tidying
+            || FOR_TIDYING.contains(&tool.name())
+            || FOR_TIDYING_DATA.contains(&tool.name()) && tidy::has_data(account, !talk.secrecy.is_open()))
         && (!is_in_a_folder
             || tool.is_on_the_computer()
             || IN_A_FOLDER.contains(&tool.name())
             || tool.served().is_some())
-        && (is_for_a_person || !tool.is_on_the_computer() && tool.name() != USE_COMPUTER)
+        && (is_for_a_person || !needs_a_computer || is_on_the_hub)
         && (!matches!(account.works_for, WorksFor::Home | WorksFor::Group(_))
             || !FOR_PEOPLE.contains(&tool.name()) && (is_tidying || !is_deed && !ONLY_OF_SOMEBODY.contains(&tool.name())))
         && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()) || may_change())
@@ -972,14 +1012,24 @@ pub fn about_permission(key: &str) -> String {
     if let Some((_, name)) = key.strip_prefix("connector:").and_then(|rest| rest.split_once(":tells:")) {
         return format!("Send private information to {name}");
     }
+    if let Some((_, what)) = key.strip_prefix(computer::LENT).and_then(|rest| rest.split_once(':')) {
+        let (_, name) = what.split_once(':').unwrap_or_default();
+        return format!("Work on “{name}”, which someone shares with you");
+    }
     let folder = key.strip_prefix("computer:").and_then(|rest| rest.split_once(':')).map(|(_, rest)| rest);
     let Some(rest) = folder else { return key.into() };
     let place = |folder: &str| match folder {
         computer::OWN_FOLDERS => "chats without a folder".to_owned(),
         folder => folder.to_owned(),
     };
-    match rest.split_once(":run:") {
-        Some((folder, command)) => format!("Run `{}` in {}", shortened(command, 80), place(folder)),
+    let to = |what: &str| rest.split_once(&format!(":{what}"));
+    if let Some((folder, command)) = to("run:") {
+        return format!("Run `{}` in {}", shortened(command, 80), place(folder));
+    }
+    let to_other =
+        to(other_folder::READ).map(|found| ("Read", found)).or(to(other_folder::CHANGE).map(|it| ("Edit", it)));
+    match to_other {
+        Some((what, (folder, other))) => format!("{what} files in {other} while working in {}", place(folder)),
         None => format!("Edit files in {}", place(rest.trim_end_matches(":write"))),
     }
 }
@@ -1249,6 +1299,7 @@ mod tests {
         "bring_files",
         "browser_look",
         "change_mail",
+        "copy_files",
         "delegate",
         "delete_mail_permanently",
         "describe_data",

@@ -18,6 +18,8 @@ mod holidays;
 mod inviting;
 mod manage;
 mod marks;
+#[cfg_attr(target_family = "wasm", path = "meetings_in_browser.rs")]
+mod meetings;
 mod month;
 mod next;
 mod open;
@@ -43,7 +45,7 @@ use std::rc::Rc;
 
 pub use element::element;
 use hub_accounts_ui::offer_part;
-use hub_app::{Create, Part, Section, tint};
+use hub_app::{Create, Part, Section, Seen, tint};
 use hub_client::protocol::accounts;
 use hub_ui::Icon;
 pub use hub_views::calendar as layout;
@@ -77,6 +79,7 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
     page.update(cx, |page, cx| page.focus_days(window, cx));
     page.into()
 })
+.seen(Seen::Each)
 .about("Events and birthdays")
 .starts(|cx| {
     reminders::start(cx);

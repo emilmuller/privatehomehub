@@ -3,16 +3,14 @@
 //!
 //! What is in it has its full size from the first moment, so a click or a key never waits for the movement.
 
-use std::{
-    cell::Cell,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Display, Edges, ElementId, FlexDirection, GlobalElementId, InspectorElementId, LayoutId,
     Length, Pixels, Pose, Size, Style, Window, div, point, posed, px, relative,
 };
+use web_time::Instant;
 
 use crate::{
     motion::{Glide, Moving, ROOM, USUAL},
@@ -109,7 +107,7 @@ impl<K: PartialEq> JustClosed<K> {
 type Room = (Pixels, usize);
 
 /// How high it is, and how it gets higher or lower.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Height {
     moving: Moving,
     /// The height it began with.
@@ -176,19 +174,20 @@ impl Element for Smooth {
     ) -> (LayoutId, Laid) {
         let before = MOVING.get();
         let height = id.and_then(|id| {
-            window.with_element_state(id, |height: Option<Option<Height>>, _| {
+            window.with_element_state(id, |height: Option<Option<Height>>, window| {
                 let height = height.flatten();
-                (height, height)
+                height.iter().for_each(|height| height.moving.keeps_time_with(window, cx));
+                (height.clone(), height)
             })
         });
         let height = height.filter(|height| height.room == room(window, cx) && !cx.reduce_motion());
-        let moving = height.is_some_and(|height| height.moving.moves());
-        if self.is_folded && !moving && height.is_none_or(|height| height.to() == px(0.)) {
+        let moving = height.as_ref().is_some_and(|height| height.moving.moves());
+        if self.is_folded && !moving && height.as_ref().is_none_or(|height| height.to() == px(0.)) {
             self.children.clear();
         }
         let is_empty = self.children.is_empty();
         // What comes or goes also fades.
-        let clear = height.filter(|height| moving && height.folds).map_or(1., |height| height.part());
+        let clear = height.as_ref().filter(|height| moving && height.folds).map_or(1., Height::part);
         let inside = div().flex().flex_col().flex_none().w_full().children(self.children.drain(..));
         let inside = inside.when(clear < 1., |this| this.opacity(clear));
         // What closes stays until it's covered. Everything else is gone already when this gets to know, and still fades.
@@ -199,7 +198,7 @@ impl Element for Smooth {
         let place = inside.request_layout(window, cx);
         let moves_inside = MOVING.get() > before;
         // Something inside that glides takes this one along.
-        let held = height.filter(|_| moving || !moves_inside).map(|height| height.now());
+        let held = height.as_ref().filter(|_| moving || !moves_inside).map(Height::now);
         if moving {
             MOVING.set(MOVING.get() + 1);
             window.request_animation_frame();

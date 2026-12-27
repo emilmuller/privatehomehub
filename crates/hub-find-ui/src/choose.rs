@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable, KeyBinding, Pixels, ScrollHandle, SharedString, Task, Window, actions,
     div, px,
 };
-use hub_app::{Account, Hit, failure, online};
+use hub_app::{Account, AskHub, Hit, failure, online};
 use hub_client::{
     Error,
     protocol::{
@@ -167,20 +167,16 @@ impl Choosing {
         self.is_loading = true;
         let session = Account::session(cx);
         let find = Find { skip: self.found.finds.len() as u32, most: MORE, ..self.question(cx) };
-        let answer = online(cx, async move { session.find(&find).await });
-        self.asking = Some(cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_loading = false;
-                match answer {
-                    Ok(found) => {
-                        this.found.finds.extend(found.finds);
-                        this.found.total = found.total;
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        self.asking = Some(cx.ask(async move { session.find(&find).await }, |this, answer, cx| {
+            this.is_loading = false;
+            match answer {
+                Ok(found) => {
+                    this.found.finds.extend(found.finds);
+                    this.found.total = found.total;
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         }));
         cx.notify();
     }

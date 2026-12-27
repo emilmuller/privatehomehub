@@ -10,7 +10,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, Pixels, SharedString, StyleRefinement,
     Subscription, Task, Window, div, px, relative,
 };
-use hub_app::{Account, InTab, Thing, failure, on_change, online, online_at_quit, open, show, words::ago};
+use hub_app::{Account, AskHub, InTab, Thing, failure, on_change, online, online_at_quit, open, show, words::ago};
 use hub_client::{
     Error, Session,
     protocol::{Bytes, File},
@@ -203,28 +203,24 @@ impl Reader {
         (self.is_loading, self.is_outdated) = (true, false);
         let known = self.file.clone().filter(|_| matches!(self.state, State::Here(_)));
         let (session, id) = (self.session.clone(), self.id);
-        let answer = online(cx, async move { fetch(&session, id, known.as_ref()).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.is_loading = false;
-                // What was saved in the meantime is newer than the answer.
-                if this.is_saving || this.is_outdated {
-                    this.is_outdated = true;
-                    return this.load(cx);
+        cx.ask(async move { fetch(&session, id, known.as_ref()).await }, |this, answer, cx| {
+            this.is_loading = false;
+            // What was saved in the meantime is newer than the answer.
+            if this.is_saving || this.is_outdated {
+                this.is_outdated = true;
+                return this.load(cx);
+            }
+            match answer {
+                Ok(Fetched::Same(file)) => this.file = Some(file),
+                Ok(Fetched::New(file, there)) => {
+                    this.file = Some(file);
+                    this.arrived(there, cx);
                 }
-                match answer {
-                    Ok(Fetched::Same(file)) => this.file = Some(file),
-                    Ok(Fetched::New(file, there)) => {
-                        this.file = Some(file);
-                        this.arrived(there, cx);
-                    }
-                    Ok(Fetched::TooLong) => this.give_up(TOO_LONG, cx),
-                    Ok(Fetched::Gone) => this.give_up("This file was deleted or is no longer shared with you.", cx),
-                    Err(error) => this.fail(&error, cx),
-                }
-                cx.notify();
-            })
+                Ok(Fetched::TooLong) => this.give_up(TOO_LONG, cx),
+                Ok(Fetched::Gone) => this.give_up("This file was deleted or is no longer shared with you.", cx),
+                Err(error) => this.fail(&error, cx),
+            }
+            cx.notify();
         })
         .detach();
     }

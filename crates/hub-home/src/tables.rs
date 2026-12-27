@@ -1,7 +1,7 @@
 use std::{collections::HashSet, iter::Peekable};
 
 use sqlx::{AssertSqlSafe, migrate::Migrator};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 
 use crate::{Home, Part, Result};
 
@@ -24,15 +24,22 @@ impl Tables {
     /// Creates or updates them if a database needs it. Cheap after the first time, so it is done for every request: going
     /// back to an old restore point can take the tables away while the hub runs.
     pub async fn furnish(&self, home: &Home) -> Result<()> {
+        match self.missing(home).await? {
+            Some(missing) => missing.bring().await,
+            None => Ok(()),
+        }
+    }
+
+    /// The same for a feature that does more than that. Nobody else gets to the tables until it has dropped this.
+    pub async fn missing<'a>(&'a self, home: &'a Home) -> Result<Option<Missing<'a>>> {
         home.needs(self.needed);
         home.brings(self.list, || made_by((self.migrations)().iter().map(|migration| migration.sql.as_str())));
-        if !self.are_there(home).await? {
-            let _one = self.turn.lock().await;
-            if !self.are_there(home).await? {
-                home.update((self.migrations)(), self.list).await?;
-            }
+        if self.are_there(home).await? {
+            return Ok(None);
         }
-        Ok(())
+        let turn = self.turn.lock().await;
+        // Somebody else may have brought them in the meantime.
+        Ok((!self.are_there(home).await?).then_some(Missing { tables: self, home, _turn: turn }))
     }
 
     async fn are_there(&self, home: &Home) -> Result<bool> {
@@ -44,9 +51,23 @@ impl Tables {
         if !is_known {
             return Ok(false);
         }
-        let done = format!("select max(version) from {} where success", self.list);
-        let done: Option<i64> = sqlx::query_scalar(AssertSqlSafe(done)).fetch_one(&mut *connection).await?;
-        Ok(done >= (self.migrations)().iter().map(|migration| migration.version).max())
+        // Each of them, because parts of a feature that grow at the same time can get theirs out of order.
+        let done = format!("select version from {} where success", self.list);
+        let done: Vec<i64> = sqlx::query_scalar(AssertSqlSafe(done)).fetch_all(&mut *connection).await?;
+        Ok((self.migrations)().iter().all(|migration| done.contains(&migration.version)))
+    }
+}
+
+/// Tables that a database does not have yet, or not as they are now.
+pub struct Missing<'a> {
+    tables: &'a Tables,
+    home: &'a Home,
+    _turn: MutexGuard<'a, ()>,
+}
+
+impl Missing<'_> {
+    pub async fn bring(&self) -> Result<()> {
+        self.home.update((self.tables.migrations)(), self.tables.list).await
     }
 }
 

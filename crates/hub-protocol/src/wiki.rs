@@ -66,6 +66,7 @@ pub struct Topic {
 }
 
 const MAIL: &str = "mail";
+const FILES: &str = "files";
 const PROJECT: &str = "project";
 const TABLE: &str = "table";
 const SITE: &str = "site";
@@ -91,6 +92,11 @@ impl Topic {
     /// Everything that people at home write for everyone there.
     pub fn posts() -> Self {
         Self { part: POSTS.into(), thing: None }
+    }
+
+    /// All that people upload without saying where it belongs.
+    pub fn files() -> Self {
+        Self::all(FILES)
     }
 
     pub fn project(id: Uuid) -> Self {
@@ -244,6 +250,9 @@ pub struct WikiTopic {
     pub applies_to: AppliesTo,
     /// Such as `Mail to emil@example.org`. A new page about it is called that.
     pub name: String,
+    /// Whose wiki says what to do about it, such as that of the group whose project it is. The AI passes over a page about
+    /// it that is in another one.
+    pub audience: Audience,
 }
 
 /// One thing that a person wants the AI to do from now on.
@@ -256,10 +265,18 @@ pub struct NewInstruction {
 }
 
 /// The line that says so.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Instruction {
     pub page: Uuid,
     pub line: u32,
+}
+
+/// The same, with whose wiki it is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct InstructionIn {
+    pub of: Audience,
+    #[serde(flatten)]
+    pub at: Instruction,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -513,12 +530,45 @@ pub struct WikiSource {
     pub text: String,
     pub by: Option<String>,
     pub at: Option<Timestamp>,
-    /// The chat between people it comes from, or the conversation with the AI, and the message.
+    /// Where somebody said it, and the message or comment there.
     pub talk: Option<Uuid>,
     pub message: Option<Uuid>,
-    pub is_chat: bool,
+    pub said_in: SaidIn,
     /// Somebody who does not live here says so.
     pub outside: bool,
+}
+
+/// Where people say something that the hub keeps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaidIn {
+    /// A conversation with the AI.
+    #[default]
+    Assistant,
+    /// A chat between people.
+    Chat,
+    /// A post or a note, or a comment about it.
+    Post,
+}
+
+impl SaidIn {
+    const ALL: [Self; 3] = [Self::Assistant, Self::Chat, Self::Post];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Assistant => "assistant",
+            Self::Chat => "chat",
+            Self::Post => "post",
+        }
+    }
+}
+
+impl TryFrom<String> for SaidIn {
+    type Error = &'static str;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        Self::ALL.into_iter().find(|place| place.as_str() == word).ok_or("nobody says anything there")
+    }
 }
 
 /// Something that a person wants to name as a source on a page.
@@ -613,10 +663,10 @@ pub struct WikiMemo {
     /// The account of whoever said it. Only they can change who sees it.
     pub said_by: Option<Uuid>,
     pub at: Timestamp,
-    /// The chat between people it comes from, or the conversation with the AI, and the message.
+    /// Where somebody said it, and the message or comment there.
     pub talk: Option<Uuid>,
     pub message: Option<Uuid>,
-    pub is_chat: bool,
+    pub said_in: SaidIn,
     /// Pages that rest on it.
     pub pages: Vec<String>,
     /// It comes from a private conversation.

@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyElement, AnyView, App, Context, Div, Entity, Focusable, Hsla, SharedString, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    Account, Loaded, failure, gone, online, open_thing_from_afar,
+    Account, AskHub, Loaded, failure, gone, open_thing_from_afar,
     words::{ago, capital, dollars},
 };
 use hub_client::{
@@ -159,20 +159,16 @@ impl Arrivals {
         }
         self.trouble = None;
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.undo_run(chat).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(Undone { stayed: 0, out_of_reach: 0 }) => {}
-                    Ok(undone) => drop(this.stayed.insert(chat, undone.in_words().into())),
-                    Err(error) => {
-                        this.trouble = Some(failure(&error, cx));
-                        this.load(cx);
-                    }
+        cx.ask(async move { ai.undo_run(chat).await }, move |this, answer, cx| {
+            match answer {
+                Ok(Undone { stayed: 0, out_of_reach: 0 }) => {}
+                Ok(undone) => drop(this.stayed.insert(chat, undone.in_words().into())),
+                Err(error) => {
+                    this.trouble = Some(failure(&error, cx));
+                    this.load(cx);
                 }
-                cx.notify();
-            })
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -230,25 +226,21 @@ impl Arrivals {
         let whole = Topic { part: topic.part.clone(), thing: None };
         let new = NewInstruction { of: Audience::Private, applies_to: whole.into(), text };
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.instruct(&new).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(line) => {
-                        this.instructing = None;
-                        let back = move |session: Session| async move {
-                            session.withdraw_instruction(Audience::Private, line).await
-                        };
-                        gone("Added to your instructions", back, cx);
-                    }
-                    Err(error) => {
-                        this.trouble = Some(failure(&error, cx));
-                        this.instructing.iter_mut().for_each(|instructing| instructing.is_saving = false);
-                    }
+        cx.ask(async move { session.instruct(&new).await }, |this, answer, cx| {
+            match answer {
+                Ok(line) => {
+                    this.instructing = None;
+                    let back = move |session: Session| async move {
+                        session.withdraw_instruction(Audience::Private, line).await
+                    };
+                    gone("Added to your instructions", back, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => {
+                    this.trouble = Some(failure(&error, cx));
+                    this.instructing.iter_mut().for_each(|instructing| instructing.is_saving = false);
+                }
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

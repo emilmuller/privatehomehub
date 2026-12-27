@@ -9,7 +9,6 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 bytemuck = { workspace = true, features = ["derive"] }
-glam = { workspace = true, features = ["bytemuck"] }
 hub-earth.workspace = true
 hub-extras.workspace = true
 hub-gpu.workspace = true

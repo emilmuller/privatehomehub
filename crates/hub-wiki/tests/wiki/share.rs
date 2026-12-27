@@ -1,6 +1,9 @@
 //! Showing pages and memories to other people, and taking them back.
 
-use hub_protocol::Audience::{Circle, Home, Private};
+use hub_protocol::{
+    Audience::{Circle, Home, Private},
+    Chosen,
+};
 use hub_wiki::KeptFrom;
 use sqlx::{PgPool, Row};
 
@@ -65,7 +68,7 @@ fn known_from(page: &WikiPage) -> Vec<Vec<&str>> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_goes_to_those_who_may_see_it_and_back() {
     let kit = Kit::new().await;
-    let group = Circle(kit.circles.with(EMIL, [ANNA]).await.unwrap().id);
+    let group = Circle(kit.circles.with(EMIL, &Chosen::people([ANNA])).await.unwrap().id);
     let mine = kit.of(Private, EMIL).await;
 
     let signed = kit.said("Nordlys has signed", "Nordlys has signed, but they pay badly", false).await;
@@ -168,7 +171,7 @@ fn as_first_texts(page: &WikiPage, first: &WikiPage) {
 #[tokio::test(flavor = "multi_thread")]
 async fn what_the_keeper_of_the_family_wrote_is_theirs() {
     let kit = Kit::new().await;
-    let group = Circle(kit.circles.with(EMIL, [ANNA]).await.unwrap().id);
+    let group = Circle(kit.circles.with(EMIL, &Chosen::people([ANNA])).await.unwrap().id);
     let home = kit.wikis.home();
     let nuts = kit.remember(&[Audience::Home], "Leo is allergic to nuts", "Leo can't eat nuts", false).await;
     let page_of_leo = new_page("Leo", vec![add("Allergic to nuts", from(Evidence::Source(nuts), "nuts"))]);
@@ -196,7 +199,7 @@ async fn what_the_keeper_of_the_family_wrote_is_theirs() {
 #[tokio::test(flavor = "multi_thread")]
 async fn whoever_said_something_can_take_it_back_from_the_others() {
     let kit = Kit::new().await;
-    let group = Circle(kit.circles.with(EMIL, [ANNA]).await.unwrap().id);
+    let group = Circle(kit.circles.with(EMIL, &Chosen::people([ANNA])).await.unwrap().id);
     let (home, hers) = (kit.wikis.home(), kit.of(Private, ANNA).await);
     // Anna said it, and somehow everybody got to know.
     let raise = kit.remember(&[Audience::Home], "Anna gets a raise", "I'm getting a raise in May", false).await;

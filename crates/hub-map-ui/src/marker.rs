@@ -1,7 +1,4 @@
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -9,6 +6,7 @@ use gpui_kit::{
     black, canvas, div, img, point, px,
 };
 use hub_map::{Spot, World};
+use hub_tasks::Instant;
 use hub_ui::{ActiveStyle, Avatar, Icon, OnGlass, Picture, StyledText, glass};
 use uuid::Uuid;
 
@@ -194,7 +192,7 @@ pub fn draw(marker: &Marker, radius: Pixels, cx: &App) -> AnyElement {
     let circle = div().flex().items_center().justify_center().size(radius * 2.).rounded_full().shadow(shadow);
     match &marker.looks {
         Looks::Home => circle
-            .bg(style.colors.accent)
+            .bg(style.colors.accent_ground)
             .border_2()
             .border_color(gpui_kit::white())
             .child(Icon::Home.size(radius).plain().text_color(style.colors.on_accent))

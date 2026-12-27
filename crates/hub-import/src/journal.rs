@@ -8,9 +8,9 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
 };
 
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -106,11 +106,11 @@ impl Journal {
     }
 
     fn with<T>(&self, look: impl FnOnce(&Notes) -> T) -> T {
-        look(&self.notes.lock().unwrap_or_else(PoisonError::into_inner).0)
+        look(&self.notes.lock().0)
     }
 
     fn write(&self, note: Note) {
-        let (notes, file) = &mut *self.notes.lock().unwrap_or_else(PoisonError::into_inner);
+        let (notes, file) = &mut *self.notes.lock();
         let mut line = serde_json::to_vec(&note).expect("plain data");
         line.push(b'\n');
         if let Err(error) = file.write_all(&line) {

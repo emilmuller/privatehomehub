@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{Bytes, known::all_known};
@@ -33,10 +34,75 @@ pub struct WayHome {
     pub place: Option<Place>,
 }
 
-/// Whether devices find the hub from everywhere. Only administrators decide that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Who gets to the hub from everywhere. Only administrators decide that.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FromAnywhere {
+    /// Devices that were at home before, and people with an invitation.
     pub on: bool,
+    /// People of the home with any browser as well, if `on` is.
+    #[serde(default)]
+    pub browsers: bool,
+}
+
+/// What everybody in the home hears about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteAccess {
+    #[serde(flatten)]
+    pub who: FromAnywhere,
+    /// The page to sign in on with a browser.
+    #[serde(default)]
+    pub page: String,
+    #[serde(default)]
+    pub relay: RelayInUse,
+}
+
+/// Where devices and homes find each other that are behind different routers. If there is no direct way between them, it
+/// also passes on what they say, which it cannot open.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayInUse {
+    /// The address of the one that the owner runs. None for the public ones. Whoever knows it can use it.
+    pub address: Option<String>,
+    /// Since when the own one does not respond.
+    #[serde(default)]
+    pub silent_since: Option<Timestamp>,
+    /// Somebody chose it with an option of the server, and it can only be changed there.
+    #[serde(default)]
+    pub is_fixed: bool,
+}
+
+impl RelayInUse {
+    /// The computer that it runs on, without the secret at the end of the address.
+    pub fn host(&self) -> Option<&str> {
+        let address = self.address.as_deref()?;
+        address.split_once("://").map_or(address, |(_, rest)| rest).split('/').next()
+    }
+}
+
+/// Which relay to use from now on.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChooseRelay {
+    /// None for the public ones. For one that was made with [`NewRelay`], the address of its server is enough.
+    pub address: Option<String>,
+}
+
+/// How to set up a relay for this home.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewRelay {
+    /// What an administrator runs on a Linux server.
+    pub command: String,
+    /// Whether the command also downloads the relay. Otherwise somebody has to build it and copy it to the server.
+    pub downloads: bool,
+}
+
+impl RemoteAccess {
+    pub fn is_in_browsers(&self) -> bool {
+        self.who.on && self.who.browsers
+    }
+
+    /// The page the way people type it.
+    pub fn page_to_type(&self) -> &str {
+        self.page.trim_start_matches("https://").trim_end_matches('/')
+    }
 }
 
 mod bytes32 {

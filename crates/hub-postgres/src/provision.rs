@@ -56,7 +56,7 @@ impl Database<'_> {
 }
 
 /// Creates a role that can log in and nothing else, or resets its password and limits.
-pub(crate) async fn ensure_role(admin: &PgPool, role: &str, password: &str, connections: u32) -> sqlx::Result<()> {
+async fn ensure_role(admin: &PgPool, role: &str, password: &str, connections: u32) -> sqlx::Result<()> {
     let name = quote_name(role);
     let exists: bool = sqlx::query_scalar("select exists (select from pg_roles where rolname = $1)")
         .bind(role)

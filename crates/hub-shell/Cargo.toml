@@ -13,6 +13,7 @@ hub-internet.workspace = true
 hub-sandbox.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+parking_lot.workspace = true
 process-wrap.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 tracing.workspace = true

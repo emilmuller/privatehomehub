@@ -1,12 +1,10 @@
 //! Sending large files to WebDAV. OpenDAL can only do that with all of a file in memory.
 
-use std::{
-    sync::{Arc, Mutex, PoisonError},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
+use parking_lot::Mutex;
 
 use crate::{ByteStream, Error, Result, WebDav, thaw::address_of};
 
@@ -36,7 +34,7 @@ impl Dav {
             let broken = broken.clone();
             move |error| {
                 let words = error.to_string();
-                *broken.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+                *broken.lock() = Some(error);
                 std::io::Error::other(words)
             }
         });
@@ -50,7 +48,7 @@ impl Dav {
             .send()
             .await;
         // What was wrong with the content says more than that it could not be sent.
-        if let Some(error) = broken.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        if let Some(error) = broken.lock().take() {
             return Err(error);
         }
         let status = sent?.status();

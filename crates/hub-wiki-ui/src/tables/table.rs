@@ -11,7 +11,7 @@ use gpui_kit::{
     SharedString, Subscription, Task, WeakEntity, Window, canvas, div, px,
 };
 use hub_app::{
-    AccessChip, Account, Fact, Loaded, can_undo, failure, gone, on_change_of, online, seen_by, seen_by_whom,
+    AccessChip, Account, AskHub, Fact, Loaded, can_undo, failure, gone, on_change_of, online, seen_by, seen_by_whom,
     words::many,
 };
 use hub_client::protocol::{
@@ -23,6 +23,7 @@ use hub_client::protocol::{
     wiki::{AppliesTo, Topic},
 };
 use hub_elements_ui::ask_to_change;
+use hub_instructions_ui::Instructions;
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, Segmented, StyledText, Tone,
     Toolbar, open_menu, page_column, paper, screen, smooth,
@@ -32,7 +33,7 @@ use super::{
     grid::{Editing, Grid, ROW},
     row::edit_row,
 };
-use crate::{instructions::Instructions, reading::Leads};
+use crate::reading::Leads;
 
 /// Between the last letter and the question to the hub.
 const PAUSE: Duration = Duration::from_millis(200);
@@ -160,27 +161,23 @@ impl TablePage {
             most: (ask == Ask::Again && there > TABLE_ROWS).then_some(there.min(MOST_TABLE_ROWS)),
         };
         let (session, of, name) = (Account::session(cx), self.of, self.name.clone());
-        let answer = online(cx, async move { session.wiki_table(of, &name, &view).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.asked != asked {
-                    return;
-                }
-                match answer {
-                    Ok(table) => this.arrived(table, ask, cx),
-                    Err(error) if error.is_not_found() => cx.emit(Leads::Away),
-                    Err(error) => {
-                        let words = failure(&error, cx);
-                        this.grid.update(cx, |grid, _| grid.delegate_mut().is_loading = false);
-                        match &this.card {
-                            Loaded::Ready(_) => this.trouble = Some(words),
-                            _ => this.card = Loaded::Failed(words),
-                        }
+        cx.ask(async move { session.wiki_table(of, &name, &view).await }, move |this, answer, cx| {
+            if this.asked != asked {
+                return;
+            }
+            match answer {
+                Ok(table) => this.arrived(table, ask, cx),
+                Err(error) if error.is_not_found() => cx.emit(Leads::Away),
+                Err(error) => {
+                    let words = failure(&error, cx);
+                    this.grid.update(cx, |grid, _| grid.delegate_mut().is_loading = false);
+                    match &this.card {
+                        Loaded::Ready(_) => this.trouble = Some(words),
+                        _ => this.card = Loaded::Failed(words),
                     }
                 }
-                cx.notify();
-            });
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -439,7 +436,8 @@ impl TablePage {
 
     /// A form with all values of a row, or for a new one.
     fn edit_row(&mut self, row: Option<TableRow>, window: &mut Window, cx: &mut Context<Self>) {
-        edit_row(cx.entity(), self.grid(cx).columns.clone(), row, window, cx);
+        let table = (self.of, self.name.clone());
+        edit_row(cx.entity(), table, self.grid(cx).columns.clone(), row, window, cx);
     }
 
     fn explain(&mut self, column: Option<&TableColumn>, window: &mut Window, cx: &mut Context<Self>) {

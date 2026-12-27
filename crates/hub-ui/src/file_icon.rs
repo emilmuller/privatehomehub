@@ -1,14 +1,13 @@
 use std::{
     collections::HashMap,
-    fs,
     hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Global, Pixels, RenderImage, SharedString, Window, div, img, px};
 use image::{Frame, RgbaImage};
-use uuid::Uuid;
+use parking_lot::Mutex;
 
 use crate::{ActiveStyle, Icon, file_kind};
 
@@ -139,7 +138,7 @@ fn is_empty_page(picture: &RgbaImage, pixels: u16) -> bool {
     /// By how many pixels they are wide.
     static PAGES: Mutex<Option<HashMap<u16, u64>>> = Mutex::new(None);
     let mark = |picture: &RgbaImage| BuildHasherDefault::<DefaultHasher>::default().hash_one(picture.as_raw());
-    let mut pages = PAGES.lock().unwrap();
+    let mut pages = PAGES.lock();
     let page = *pages.get_or_insert_default().entry(pixels).or_insert_with(|| {
         // Something else than what every picture has, if there is none.
         of_system(&Kind::File("nobodyhas1".into()), pixels).as_ref().map_or(0, mark)
@@ -147,8 +146,19 @@ fn is_empty_page(picture: &RgbaImage, pixels: u16) -> bool {
     mark(picture) == page
 }
 
+/// A browser has no icons for files.
+#[cfg(target_family = "wasm")]
+fn of_system(_: &Kind, _: u16) -> Option<RgbaImage> {
+    None
+}
+
 /// The system wants something real to look at, so there is an empty file for that.
+#[cfg(not(target_family = "wasm"))]
 fn of_system(kind: &Kind, pixels: u16) -> Option<RgbaImage> {
+    use std::fs;
+
+    use uuid::Uuid;
+
     let around = std::env::temp_dir().join(format!("homehub-icon-{}", Uuid::new_v4()));
     let path = match kind {
         Kind::Folder => around.join("folder"),

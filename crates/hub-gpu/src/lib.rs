@@ -3,10 +3,11 @@
 
 mod paper;
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, bail};
 use image::{DynamicImage, GenericImageView};
+use parking_lot::Mutex;
 
 pub use paper::Paper;
 pub use wgpu;
@@ -93,7 +94,7 @@ impl Gpu {
         let note = |trouble: &Arc<Mutex<Option<String>>>| {
             let trouble = trouble.clone();
             move |words: String| {
-                trouble.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert(words);
+                trouble.lock().get_or_insert(words);
             }
         };
         let (wrong, lost) = (note(&trouble), note(&trouble));
@@ -172,7 +173,7 @@ impl Gpu {
     /// Waits until the graphics card has done everything until now. If any of it went wrong, nothing works from then on.
     pub fn finish(&self) -> Result<()> {
         self.device.poll(wgpu::PollType::wait_indefinitely())?;
-        match &*self.trouble.lock().unwrap_or_else(PoisonError::into_inner) {
+        match &*self.trouble.lock() {
             Some(words) => bail!("{words}"),
             None => Ok(()),
         }

@@ -4,7 +4,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, change_details, failure, online, turn_back};
+use hub_app::{Account, AskHub, Loaded, change_details, failure, turn_back};
 use hub_client::protocol::changes::{CHANGES, Change};
 use hub_ui::{Button, DetailRows, Icon, Kind, Notice, Tone};
 use hub_views::{
@@ -75,17 +75,13 @@ impl How {
             return;
         }
         self.said = None;
-        let answer = online(cx, turn_back(Account::session(cx), id, is_undone));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.busy.remove(&id);
-                this.said = match answer {
-                    Ok(words) => words.map(|words| (Tone::Info, words)),
-                    Err(error) => Some((Tone::Critical, failure(&error, cx))),
-                };
-                cx.notify();
-            })
+        cx.ask(turn_back(Account::session(cx), id, is_undone), move |this, answer, cx| {
+            this.busy.remove(&id);
+            this.said = match answer {
+                Ok(words) => words.map(|words| (Tone::Info, words)),
+                Err(error) => Some((Tone::Critical, failure(&error, cx))),
+            };
+            cx.notify();
         })
         .detach();
         cx.notify();

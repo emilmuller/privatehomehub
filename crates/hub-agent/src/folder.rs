@@ -98,8 +98,7 @@ pub fn topics(computer: &Computer, about: &AboutComputer, around: Option<&Surrou
     };
     let computer = system_and_programs(&around.system, &around.programs);
     topics.push(("The computer".into(), format!("{computer}\n{git}")));
-    let files = if around.files.is_empty() { "Nothing yet.".into() } else { around.files.join("\n") };
-    topics.push((FILES.into(), files));
+    topics.push((FILES.into(), files_in(around)));
     topics.extend(around.rules.iter().map(rules_of_a_project));
     if !around.later.is_empty() {
         let later = around.later.iter().map(|rules| format!("- {}: {}", rules.path, rules.files.join(", ")));
@@ -126,6 +125,13 @@ pub fn topics(computer: &Computer, about: &AboutComputer, around: Option<&Surrou
     topics
 }
 
+pub fn files_in(around: &Surroundings) -> String {
+    if around.files.is_empty() { "Nothing yet.".into() } else { around.files.join("\n") }
+}
+
+/// The topic about what it may do without a question.
+pub const MAY: &str = "What you may do here";
+
 /// The topic about how commands run, which is the same on every computer that has it.
 pub const THE_SANDBOX: &str = "The sandbox";
 
@@ -144,9 +150,22 @@ pub fn system_and_programs(system: &str, programs: &[String]) -> String {
     }
 }
 
+const OTHER_FOLDERS: &str = "\
+For a file in another folder of this computer, give the tools for files its complete path. The hub asks the person about \
+that folder when you make the call. Only go there when the work needs it.";
+
 /// What it may do on a computer without asking, and what a command reaches there.
 pub fn what_it_may(freedom: Freedom, about: &AboutComputer) -> Vec<(String, String)> {
     let may = match freedom {
+        _ if about.is_lent && !about.has_sandbox_for_commands => match about.has_sandbox {
+            true => ONLY_PYTHON,
+            false => ONLY_FILES,
+        },
+        Freedom::Files | Freedom::Everything if about.is_lent => {
+            "Change files and run commands as you need to. This computer belongs to someone else, so everything runs in the \
+             sandbox, and nothing outside of this folder can be reached. The person is only asked before what can't be \
+             undone. The hub does that when you make the call, so do not ask in words as well."
+        }
         Freedom::Look => {
             "Look at everything, and run commands that only read. The person wants to talk about it first. So change \
              nothing, find out what is needed, and tell them what you would do: what they will get, the parts of the \
@@ -170,12 +189,26 @@ pub fn what_it_may(freedom: Freedom, about: &AboutComputer) -> Vec<(String, Stri
              the call."
         }
     };
-    let mut topics = vec![("What you may do here".to_owned(), may.to_owned())];
-    if about.has_sandbox_for_commands && freedom != Freedom::Everything {
-        topics.push((THE_SANDBOX.into(), SANDBOX.into()));
+    // On the computer of somebody else, there is no other folder for them.
+    let may = if about.is_lent { may.to_owned() } else { format!("{may}\n{OTHER_FOLDERS}") };
+    let mut topics = vec![(MAY.to_owned(), may)];
+    if about.has_sandbox_for_commands && (freedom != Freedom::Everything || about.is_lent) {
+        topics.push((THE_SANDBOX.into(), format!("{SANDBOX}{}", if about.is_lent { INSIDE } else { OUTSIDE })));
     }
     topics
 }
+
+const ONLY_PYTHON: &str = "\
+Change files as you need to, and run Python scripts. This computer belongs to someone else and can't run commands in a \
+sandbox, so run_command doesn't work there. For what needs commands, use a computer of the person.";
+
+const ONLY_FILES: &str = "\
+Change files as you need to. This computer belongs to someone else and has no sandbox, so commands and scripts don't run \
+there. For what needs them, use a computer of the person.";
+
+/// Ends the topic on a computer of somebody else.
+const INSIDE: &str = "\
+- `outside` doesn't work on this computer. What can't work inside has to happen on a computer of the person.";
 
 const SANDBOX: &str = "\
 Commands run in a sandbox. In there they can change this folder and nothing else of the person, and use all programs that \
@@ -188,5 +221,10 @@ start there works in other commands, in use_page and in the browser of the perso
 - Temporary files belong into `$TMPDIR`, because `/tmp` isn't there on every computer.
 - Sign-ins and keys of the person aren't there. So `git push`, private repositories, `ssh`, Docker and apps with windows \
 don't work inside. The settings and hooks of the repository in .git can't be changed there.
+";
+
+const OUTSIDE: &str = "\
+- To change files in another folder, name that in `folders`. The person is asked once. Folders that they have allowed can \
+be read without that.
 - What can't work inside runs with `outside`. The person is asked each time, so first look for a way that works inside, \
 and never use it only to be faster.";

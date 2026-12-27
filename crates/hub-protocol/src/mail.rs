@@ -404,11 +404,19 @@ pub struct Party {
     /// Who that is, for whoever asked. The hub says it by the address, and never for a mail that it has doubts about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known: Option<Known>,
+    /// The logo of the company that has this address, by an id of its own. Only for mail that provably comes from there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Uuid>,
 }
 
 impl Party {
     pub fn new(name: impl Into<String>, address: impl Into<String>) -> Self {
-        Self { name: name.into(), address: address.into(), known: None }
+        Self { name: name.into(), address: address.into(), known: None, picture: None }
+    }
+
+    /// Leaves out what the hub says about them, because that can change.
+    pub fn forget(&mut self) {
+        (self.known, self.picture) = (None, None);
     }
 
     /// What to call them. The person knows them by the name in their contacts.
@@ -550,6 +558,9 @@ pub struct AboutAddress {
     pub blocked_by: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known: Option<Known>,
+    /// The site that the logo of this company came from, if the hub has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo_from: Option<String>,
     /// Somebody the person knows who is called what the mail says. Whether it is them is for the person to say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub may_be: Option<Known>,

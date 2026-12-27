@@ -39,7 +39,7 @@ pub async fn run(config: &Config, started: impl Fn(&Hub)) -> anyhow::Result<End>
         tracing::info!("The hub is running on {}, identity {}", hub.address, hub.key.short());
         tracing::info!("Other apps can connect at http://{}", hub.apps_address);
         started(&hub);
-        let updates = hub.updates.clone();
+        let updates = hub.app.updates.clone();
         let (end, _waiting) = tokio::select! {
             signal = stop_signal() => { signal?; (Some(End::Stopped), None) }
             asked = control.asked() => match asked {

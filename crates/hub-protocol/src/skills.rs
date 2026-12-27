@@ -8,6 +8,10 @@ use uuid::Uuid;
 
 use crate::{Audience, connectors::Offer};
 
+/// The links of the skills that come with the hub begin like this. People can read them there and see what has changed. The
+/// hub has them itself, so it works without the internet.
+pub const INCLUDED: &str = "https://github.com/emilmuller/privatehomehub/tree/main/crates/hub-skills/included/";
+
 /// What somebody pasted: the link of a skill, of a repository or of a website, a command from some instructions, or the
 /// text of a skill itself. Or a word to search for. Nothing for all that the hub knows.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,4 +138,19 @@ fn private() -> Audience {
 pub struct AddedSkill {
     pub page: Uuid,
     pub name: String,
+    /// What this has changed.
+    #[serde(default)]
+    pub how: Adding,
+}
+
+/// Whoever adds something again from the same place gets the newer one, and no second page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Adding {
+    #[default]
+    New,
+    /// There was an older one. What people and the assistant have changed on its page stays.
+    Updated,
+    /// Nothing is different.
+    Same,
 }

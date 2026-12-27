@@ -24,6 +24,7 @@ hub-service.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true
 jiff.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sysinfo = { workspace = true, features = ["disk"] }

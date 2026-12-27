@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     path::Path,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
@@ -37,7 +37,8 @@ use hub_client::{
 };
 use hub_pretend_mail::{PretendMail, Skills};
 use hub_server::Hub;
-use jiff::{Timestamp, ToSpan, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use parking_lot::Mutex;
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -205,7 +206,8 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
 
 /// What nobody can share with a group from the start, such as their mail.
 async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
-    let address = format!("{}@post.example", who.name.to_lowercase());
+    // Nobody else gets to know that they have this mailbox.
+    let address = format!("{word}@post.example");
     mail.add_mailbox(&address, "abcd efgh");
     let sent = Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
     mail.deliver(
@@ -351,14 +353,20 @@ impl Talks {
     }
 }
 
+/// One day for the whole run: what is asked is compared with what was asked before, also when it is midnight in between.
+fn today() -> Date {
+    static TODAY: OnceLock<Date> = OnceLock::new();
+    *TODAY.get_or_init(|| Timestamp::now().to_zoned_datetime(TimeZone::get(ZONE).unwrap()).date())
+}
+
 /// What a request asks for besides the path. One address takes what it knows of these and ignores the rest.
 fn queries(who: &Somebody, child: &str) -> Vec<String> {
-    let today = Timestamp::now().strftime("%Y-%m-%d");
+    let today = today();
     let all = |space: &str, word: &str| {
         format!(
             "space={space}&of={space}&time_zone={ZONE}&today={today}&person={child}&text={word}&q={word}&words={word}\
              &search={word}&south=-90&north=90&west=-180&east=180&latitude=59.9&longitude=10.7&is_check=true&applies_to=everything&address={word}@friends.example&apart=1&beginning={word}\
-             &name=list_{word}"
+             &name=list_{word}&key=%5B%221%22%5D"
         )
     };
     let words = who.words.iter().copied().chain(["a"]);
@@ -378,8 +386,7 @@ struct Seen {
 
 /// What people ask for without changing anything, although it looks as if they did.
 fn questions(who: &Somebody) -> Vec<(&'static str, Value)> {
-    let today = Timestamp::now().to_zoned_datetime(TimeZone::get(ZONE).unwrap()).date();
-    let (from, to) = (today - 1.month(), today + 1.year());
+    let (from, to) = (today() - 1.month(), today() + 1.year());
     let mut all = vec![
         ("/mail/threads/find", json!({})),
         ("/calendar/agenda", json!({ "from": from, "to": to, "time_zone": ZONE })),
@@ -680,10 +687,12 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["contacts"],
         r#"{"id":"$id","audience":"home","name":"mine","phones":[],"emails":[],"addresses":[],"links":[]}"#,
     ),
+    ("PUT", "/contacts/{id}/picture/found", &[], r#"{"page":"https://quokka.example/team"}"#),
     ("PUT", "/facts/{id}", &[], r#"{"id":"$id","audience":"home","about":"$child","name":"mine","value":"mine"}"#),
     ("PUT", "/places/{id}/shown", &[], r#"{"clock":true,"weather":true}"#),
     ("POST", "/connectors/{id}", &[], r#"{"name":"mine","audience":"home","rights":{"read":"allow"}}"#),
     ("POST", "/connectors/{id}/begin", &[], r#"{"port":47653}"#),
+    ("POST", "/packages/{id}/add", &[], r#"{"paths":["SKILL.md"],"audience":"private"}"#),
     ("PUT", "/places/{id}", &[], r#"{"audience":"home","name":"mine","address":"","latitude":1.0,"longitude":2.0}"#),
     (
         "POST",
@@ -760,6 +769,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/ai/computer/news/{conversation}", &["ai/conversations"], r#"{"text":"mine","now":true}"#),
     ("POST", "/ai/computers/{id}/ask", &[], r#"{"for":"names","folder":"/"}"#),
     ("POST", "/ai/computers/{id}/keep", &[], r#"{"folder":"/","path":"mine.txt"}"#),
+    ("PUT", "/ai/computers/{id}/open-to", &[], r#"{"audience":"home"}"#),
     (
         "POST",
         "/ai/sharing/check",
@@ -773,17 +783,6 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/notices/take-back", &["mail/threads"], r#"{"id":"mail:a","with":{"needs_no_answer":"$id"}}"#),
     ("POST", "/notices/take-back", &["mail/drafts"], r#"{"id":"mail:a","with":{"send_again":"$id"}}"#),
     ("POST", "/notices/take-back", &["calendar/events"], r#"{"id":"day:a","with":"$id"}"#),
-    // Sending what somebody else has to another home, and what other homes have sent.
-    ("POST", "/add-ons/send", &["screens"], r#"{"screen":"$id","home":"$id","note":"","mark":""}"#),
-    (
-        "POST",
-        "/add-ons/requests",
-        &["features"],
-        r#"{"home":"$id","request":"$id","title":"mine","missing":"mine","idea":"mine"}"#,
-    ),
-    ("PUT", "/add-ons/requests/{id}", &[], r#"{"is_dismissed":true}"#),
-    ("POST", "/add-ons/{id}/try", &[], r#"{"audience":"home"}"#),
-    ("POST", "/add-ons/{id}/add", &[], r#"{"audience":"home"}"#),
     // What people want the hub to be able to do.
     ("PUT", "/features/{id}", &[], r#"{"title":"mine","missing":"mine","idea":"mine","audience":"home"}"#),
     (
@@ -796,6 +795,8 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/features/{id}/issue", &[], r#"{"title":"mine","body":"mine"}"#),
     // Chats between people. The hub cannot read what is said there, and keeps others out all the same.
     ("POST", "/chats/{id}/call", &[], r#"{"call":"$id","video":false,"part":"AAAAAAAAAAAAAAAAAAAAAA","terms":{}}"#),
+    ("PUT", "/chats/{id}/ai/model", &[], r#"{"model":null}"#),
+    ("PUT", "/chats/{id}/ai/effort", &[], r#"{"effort":"low"}"#),
     ("POST", "/chats/{id}/letters", &[], r#"{"id":"$id","epoch":0,"data":"AAAA"}"#),
     ("POST", "/chats/{id}/read", &[], r#"{"number":1}"#),
     ("POST", "/chats/{id}/signals", &[], r#"{"epoch":0,"about":null,"data":"AAAA"}"#),
@@ -1352,7 +1353,7 @@ impl Lived {
             tokio::time::sleep(Duration::from_secs(1)).await;
             for (name, (topics, listening)) in heard {
                 // The hub says for everyone that it works on something, but not on what.
-                let mut topics = topics.lock().unwrap().clone();
+                let mut topics = topics.lock().clone();
                 topics.retain(|topic| !["activity", "notices"].contains(&topic.as_str()));
                 if !topics.is_empty() {
                     found.push(format!("{name} hears of {topics:?} while {} saves private things", who.name));
@@ -1397,6 +1398,13 @@ impl Lived {
                 seen.add(path, "chats".into(), both.into());
             }
         }
+        // The hub lists nowhere which skills somebody is looking at.
+        for (who, seen) in people.iter().zip(&mut seen) {
+            let skill = format!("---\nname: letters\ndescription: Writes letters\n---\nBegin with {}.", who.words[0]);
+            let package = who.session.open_package("SKILL.md", skill.into()).await.unwrap();
+            assert_eq!(package.skills[0].path, "SKILL.md");
+            seen.add(format!("/packages/{}", package.id), "packages".into(), serde_json::to_vec(&package).unwrap());
+        }
         Self { hub, people, seen, talks, child, ways, asked, devices, _mail: mail }
     }
 }
@@ -1411,6 +1419,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/apps",
     "/apps/request",
     "/apps/request/answer",
+    "/browser/passkey",
     "/connectors/finish",
     "/oauth/revoke",
     "/oauth/token",
@@ -1430,6 +1439,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/ai/sees",
     "/ai/settings",
     "/ai/uses",
+    "/ai/uses/home",
     "/ai/websites",
     "/assistant/name",
     "/customizations",
@@ -1488,7 +1498,6 @@ const WITHOUT_IDS: &[&str] = &[
     "/chats/archive",
     "/chats/identity",
     // Other homes ask for these, see `another_hub_asks`.
-    "/add-ons",
     "/card",
     "/changed",
     "/goodbye",
@@ -1635,7 +1644,7 @@ async fn nobody_gets_at_it_in_another_way() {
     lies_around("On the computer of the hub", hub.folder.path(), &[SAID]);
     assert!(!plain_in(hub.folder.path(), WORDS[0]).is_empty(), "the page about privacy says something else");
     // Whoever the assistant works for, a model never gets to see what is private to two people at once.
-    for request in asked.lock().unwrap().iter() {
+    for request in asked.lock().iter() {
         let words: Vec<&str> = WORDS.iter().copied().filter(|word| says(request, word)).collect();
         let is_somebody = people.iter().any(|who| words.iter().all(|word| who.words.contains(word)));
         if !is_somebody || says(request, SAID) {
@@ -1656,9 +1665,9 @@ fn nothing_was(found: Vec<String>) {
 /// Waits until nobody has heard of anything for a while.
 async fn until_quiet<'a>(all: impl Iterator<Item = &'a Arc<Mutex<BTreeSet<String>>>> + Clone) {
     for _ in 0..30 {
-        all.clone().for_each(|topics| topics.lock().unwrap().clear());
+        all.clone().for_each(|topics| topics.lock().clear());
         tokio::time::sleep(Duration::from_secs(3)).await;
-        if all.clone().all(|topics| topics.lock().unwrap().is_empty()) {
+        if all.clone().all(|topics| topics.lock().is_empty()) {
             return;
         }
     }
@@ -1673,7 +1682,7 @@ fn listens(session: &Session) -> (Arc<Mutex<BTreeSet<String>>>, tokio::task::Joi
         let topics = topics.clone();
         async move {
             while let Some(changed) = changes.next().await {
-                topics.lock().unwrap().extend(changed.topics.unwrap_or_else(|| vec!["everything".into()]));
+                topics.lock().extend(changed.topics.unwrap_or_else(|| vec!["everything".into()]));
             }
         }
     });

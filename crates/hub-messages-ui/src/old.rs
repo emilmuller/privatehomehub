@@ -9,16 +9,16 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, ListAlignment, ListOffset, Pixels, SharedString, StyleRefinement,
     Window, div, px,
 };
-use hub_app::{Account, Loaded, Thing, failure, keep, keep_in, online, words};
+use hub_app::{Account, AskHub, Loaded, Thing, failure, keep, keep_in, online, words};
 use hub_chat_ui::{
     bubble::{self, Side, WIDTH},
     days::between,
     written::Writings,
 };
-use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
+use hub_client::{OldAuthor, OldChat, OldMessage, protocol::chats::OLD_CHATS};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, emoji_row, messages,
-    progress_ring, pt, screen,
+    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, emoji_row, in_message,
+    messages, progress_ring, pt, screen,
 };
 use hub_views::{
     chat::{OldRow, first_name, old_rows},
@@ -129,7 +129,8 @@ impl OldTalk {
             cx.notify();
         })
         .detach();
-        let files = cx.new(|cx| Files::new(id, cx));
+        let talk = cx.weak_entity();
+        let files = cx.new(|cx| Files::new(id, Some(talk), cx));
         cx.observe(&files, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             id,
@@ -167,19 +168,28 @@ impl OldTalk {
         }
         self.is_opening = true;
         let (session, chat) = (Account::session(cx), self.id);
-        let answer = online(cx, async move { session.old_page(chat, page).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_opening = false;
-                match answer {
-                    Ok(messages) => this.put_before(messages, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        cx.ask(async move { session.old_page(chat, page).await }, |this, answer, cx| {
+            this.is_opening = false;
+            match answer {
+                Ok(messages) => this.put_before(messages, cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
+    }
+
+    /// Opens the page before those that are open, unless that is being done or did not work.
+    pub fn look_back(&mut self, cx: &mut Context<Self>) {
+        if self.closed > 0 && !self.is_opening && self.trouble.is_none() {
+            self.open_page(cx);
+        }
+    }
+
+    /// What is said on the pages that are open, and by whom.
+    pub fn said<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = (&'a OldMessage, Option<&'a OldAuthor>)> {
+        let people = self.chats.read(cx).chat(self.id).map(|chat| &chat.people);
+        self.messages.iter().map(move |message| (&**message, message.from.and_then(|from| people?.get(from))))
     }
 
     fn put_before(&mut self, page: Vec<OldMessage>, cx: &mut Context<Self>) {
@@ -203,8 +213,8 @@ impl OldTalk {
     }
 
     fn row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if index < AHEAD && self.closed > 0 && !self.is_opening && self.trouble.is_none() {
-            self.open_page(cx);
+        if index < AHEAD {
+            self.look_back(cx);
         }
         let Some(row) = self.rows.get(index).cloned() else { return div().into_any_element() };
         let gap = match (&row, index.checked_sub(1).map(|before| &self.rows[before])) {
@@ -219,7 +229,7 @@ impl OldTalk {
             OldRow::Beginning => self.beginning(cx),
             OldRow::Day(day) => between(words::day_name(day, ZonedDateTime::now().date()).into(), cx),
             OldRow::Notice(number) => aside(self.messages[number - self.before].text.clone().into(), cx),
-            OldRow::Said { number, opens, closes } => self.said(number, opens, closes, window, cx),
+            OldRow::Said { number, opens, closes } => self.bubble(number, opens, closes, window, cx),
         };
         div()
             .w_full()
@@ -264,7 +274,7 @@ impl OldTalk {
             .into_any_element()
     }
 
-    fn said(
+    fn bubble(
         &mut self,
         number_in_chat: usize,
         opens: bool,
@@ -283,7 +293,6 @@ impl OldTalk {
         let name = author.map(|author| author.name.clone()).unwrap_or_default();
         let id = number_in_chat as u64;
         let side = if is_mine { Side::Mine } else { Side::Theirs };
-        let ink = if is_mine { c.on_said } else { c.text };
 
         let frame = div().max_w(bubble::widest(&style)).min_w_0();
         let alone = only_emoji(&message.text).filter(|_| message.files.is_empty() && !message.is_left_out);
@@ -291,27 +300,30 @@ impl OldTalk {
             frame.p(px(4.)).child(emoji_row(emoji, pt(LONE_EMOJI)))
         } else {
             let room = self.room;
-            let files = self.files.update(cx, |files, cx| files.of(&message.files, &[], id, side, room, window, cx));
             self.writings.hug(bubble::room_for_words(room, &style));
-            let words = (!message.text.trim().is_empty())
-                .then(|| self.writings.draw(id, &message.text, ink, side == Side::Mine, cx))
-                .map(|words| div().px(bubble::BESIDE).py(px(8.)).child(words));
-            let left_out = message.is_left_out.then(|| {
-                div()
-                    .px(px(15.))
-                    .pt(px(9.))
-                    .when(words.is_none(), |this| this.pb(px(9.)))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_body(&style)
-                    .text_color(ink.opacity(bubble::QUIET))
-                    .child(Icon::Photos.size(px(16.)))
-                    .child("Attachment not included in the export")
+            let says = in_message(is_mine, cx, |cx| {
+                let style = cx.style();
+                let files = self.files.update(cx, |files, cx| files.of(&message.files, &[], id, room, window, cx));
+                let words = (!message.text.trim().is_empty())
+                    .then(|| self.writings.draw(id, &message.text, cx))
+                    .map(|words| div().px(bubble::BESIDE).py(px(8.)).child(words));
+                let left_out = message.is_left_out.then(|| {
+                    div()
+                        .px(px(15.))
+                        .pt(px(9.))
+                        .when(words.is_none(), |this| this.pb(px(9.)))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_body(&style)
+                        .text_color(style.colors.text_secondary)
+                        .child(Icon::Photos.size(px(16.)))
+                        .child("Attachment not included in the export")
+                });
+                div().relative().flex().flex_col().children(files).children(left_out).children(words)
             });
-            frame.relative().child(bubble::background(side, bubble::corners(side, opens, closes), 0., cx)).child(
-                div().relative().flex().flex_col().text_color(ink).children(files).children(left_out).children(words),
-            )
+            let ground = bubble::background(side, bubble::corners(side, opens, closes), 0., cx);
+            frame.relative().child(ground).child(says)
         };
         let time = closes.then(|| {
             let time = div().px(px(8.)).pt(px(5.)).text_caption(&style).child(words::time(message.at));
@@ -400,7 +412,7 @@ impl Render for OldTalk {
         if !self.is_inner {
             self.room = window.viewport_size().width;
         }
-        let (viewer, trouble) = self.files.update(cx, |files, cx| (files.viewer(window, cx), files.trouble(cx)));
+        let trouble = self.files.update(cx, |files, cx| files.trouble(cx));
         let trouble = trouble.or_else(|| {
             let again = Button::new("again", "Try again").on_click(cx.listener(|this, _, _, cx| {
                 this.trouble = None;
@@ -433,8 +445,7 @@ impl Render for OldTalk {
             .flex()
             .flex_col()
             .child(div().flex_1().min_h_0().w_full().child(content))
-            .children(trouble.map(|trouble| div().flex_none().px(px(24.)).pb(px(12.)).child(trouble)))
-            .children(viewer);
+            .children(trouble.map(|trouble| div().flex_none().px(px(24.)).pb(px(12.)).child(trouble)));
         screen(toolbar, body, cx).into_any_element()
     }
 }

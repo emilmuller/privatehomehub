@@ -3,13 +3,7 @@
 
 mod panel;
 
-use std::{
-    cell::Cell,
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-    rc::Rc,
-    sync::Arc,
-};
+use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
@@ -18,12 +12,14 @@ use gpui_kit::{
     WeakEntity, Window, div, px,
 };
 use hub_app::{
-    Account, DraggedFiles, InTab, Loaded, Thing, failure, go_to_and, keep_in, online, own_window, show as show_thing,
+    Account, AskHub, DraggedFiles, InTab, Loaded, ModelPicker, Thing, failure, go_to_and, keep_in, own_window,
+    show as show_thing,
 };
 use hub_client::protocol::{
+    Audience,
     ai::{
-        AiEffort, AiEvent, Answer, Begun, Computer, Content, ConversationChange, ConversationState, NewConversation,
-        NewMessage, Notification, computer::RunningCommand,
+        AiEvent, AiUse, Answer, Begun, Computer, Content, Conversation, ConversationChange, ConversationKind,
+        ConversationState, NewConversation, NewMessage, Notification, computer::RunningCommand,
     },
     projects::{Project, ProjectChange},
 };
@@ -32,7 +28,10 @@ use hub_ui::{
     motion::{MOVES, Moves as _, USUAL},
     on_page, page_bounds, page_width, screen, smooth as smooth_box, stays_above, tools_height, wide, with_list,
 };
-use hub_views::conversation::{Doing, Talk, conversation_of};
+use hub_views::{
+    conversation::{Doing, Talk, conversation_of},
+    models::picker::{self, Own},
+};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
@@ -45,12 +44,11 @@ use crate::{
     helpers::Helpers,
     jobs::{self, Jobs},
     list::{self, List},
-    model::{self, ModelInUse},
-    preview::Preview,
     project::{self, Folder},
     setup::{self, Setup},
     start::GREETING,
     tasks::ShowChat,
+    this_computer::Previews,
     timeline::Timeline,
     transcript::{Transcript, message},
 };
@@ -78,7 +76,7 @@ pub struct Page {
     jobs: Option<Entity<Jobs>>,
     /// Open while the owner chooses the AI, or as long as there is none.
     setup: Option<Entity<Setup>>,
-    model: Option<Entity<ModelInUse>>,
+    model: Option<Entity<ModelPicker>>,
     /// Those of the chat that is open.
     pub(crate) helpers: Option<Entity<Helpers>>,
     pub(crate) list: List,
@@ -86,12 +84,9 @@ pub struct Page {
     pub(crate) details: Option<Entity<Details>>,
     /// The command in the background whose output is in view.
     pub(crate) watched: Option<SharedString>,
-    /// The page that the AI makes in the open chat.
-    pub(crate) preview: Option<Entity<Preview>>,
-    /// The chats whose pages the person wants to see, and an address to open there.
-    pub(crate) previewed: HashMap<Uuid, Option<String>>,
-    /// Those where they have closed it, so that it does not come back by itself.
-    pub(crate) unwatched: HashSet<Uuid>,
+    /// The pages that the AI makes on this computer.
+    #[cfg_attr(target_family = "wasm", expect(dead_code, reason = "there are none in a browser"))]
+    pub(crate) previews: Previews,
     /// Something did not work, in words for the person.
     trouble: Option<SharedString>,
     /// The same as `shown`, for the assistant.
@@ -153,12 +148,41 @@ pub(crate) struct Shows {
     title: Option<SharedString>,
     project: Option<Uuid>,
     computer: Option<Computer>,
-    /// What it is answered with, as far as it doesn't go by what the person has chosen.
-    model: (Option<String>, Option<AiEffort>),
+    also_on: Vec<Computer>,
+    /// For what it counts when somebody chooses another model above it.
+    model: Model,
     pub is_working: bool,
     /// It waits for an answer from the person.
     asks: bool,
     pub in_background: Vec<Arc<RunningCommand>>,
+}
+
+/// The place of its model, what the assistant does there, and what the chat has of its own.
+#[derive(Clone, PartialEq)]
+struct Model(picker::Place, AiUse, Own);
+
+impl Default for Model {
+    /// Something new is answered with what the person has chosen for all of them.
+    fn default() -> Self {
+        Self::new(AiUse::Assistant)
+    }
+}
+
+impl Model {
+    fn new(work: AiUse) -> Self {
+        Self(picker::Place::Mine(work), work, Own::default())
+    }
+
+    fn of(chat: &Conversation) -> Self {
+        let own = Own { model: chat.model.clone(), effort: chat.effort };
+        let place = match chat.kind {
+            ConversationKind::Task => chat.task.map(picker::Place::Task),
+            // It has the one of the chat that it works for.
+            ConversationKind::Helper => Some(picker::Place::Conversation(chat.id)),
+            _ => (own != Own::default()).then_some(picker::Place::Conversation(chat.id)),
+        };
+        Self(place.unwrap_or(picker::Place::Mine(chat.work())), chat.work(), own)
+    }
 }
 
 impl Shows {
@@ -169,7 +193,8 @@ impl Shows {
             title: conversation.map(|it| it.title.trim()).filter(|title| !title.is_empty()).map(SharedString::new),
             project: conversation.and_then(|it| it.project),
             computer: conversation.and_then(|it| it.computer.clone()),
-            model: conversation.map(|it| (it.model.clone(), it.effort)).unwrap_or_default(),
+            also_on: conversation.map(|it| it.also_on.clone()).unwrap_or_default(),
+            model: conversation.map(Model::of).unwrap_or_default(),
             is_working: chat.is_working(),
             asks: chat.question().is_some(),
             in_background: chat.talk().ready().map(Talk::in_background).unwrap_or_default(),
@@ -224,9 +249,7 @@ impl Page {
             list: List::new(cx),
             details: None,
             watched: None,
-            preview: None,
-            previewed: HashMap::new(),
-            unwatched: HashSet::new(),
+            previews: Previews::default(),
             trouble: None,
             in_view,
             left: None,
@@ -352,6 +375,14 @@ impl Page {
         match &self.shown {
             Shown::Chat(open) => open.shows.computer.clone(),
             _ => self.project(cx)?.computer,
+        }
+    }
+
+    /// The other computers that it uses there.
+    pub(crate) fn also_on(&self, cx: &App) -> Vec<Computer> {
+        match &self.shown {
+            Shown::Chat(open) => open.shows.also_on.clone(),
+            _ => self.project(cx).map(|project| project.also_on).unwrap_or_default(),
         }
     }
 
@@ -571,28 +602,24 @@ impl Page {
         let ai = Account::session(cx).ai();
         let content = words.content.clone();
         let new = NewConversation { project, ..Default::default() };
-        let answer = online(cx, async move { ai.begin(new, words).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| match answer {
-                Ok(new) => this.began(&begun, new, cx),
-                Err(error) => {
-                    let words = failure(&error, cx);
-                    if this.open() == Some(&begun) {
-                        this.shown = Shown::Start(project);
-                        this.trouble = Some(words);
-                        // The field is still that of the chat, and gets the words with the next picture.
-                        let place = this.writing_place();
-                        if let Some(composer) = &this.composer {
-                            composer.update(cx, |composer, cx| {
-                                composer.stand_at(place, window, cx);
-                                composer.give_back(content, window, cx);
-                            });
-                        }
+        cx.ask_in(window, async move { ai.begin(new, words).await }, move |this, answer, window, cx| match answer {
+            Ok(new) => this.began(&begun, new, cx),
+            Err(error) => {
+                let words = failure(&error, cx);
+                if this.open() == Some(&begun) {
+                    this.shown = Shown::Start(project);
+                    this.trouble = Some(words);
+                    // The field is still that of the chat, and gets the words with the next picture.
+                    let place = this.writing_place();
+                    if let Some(composer) = &this.composer {
+                        composer.update(cx, |composer, cx| {
+                            composer.stand_at(place, window, cx);
+                            composer.give_back(content, window, cx);
+                        });
                     }
-                    cx.notify();
                 }
-            })
+                cx.notify();
+            }
         })
         .detach();
     }
@@ -714,20 +741,55 @@ impl Page {
         .detach();
     }
 
-    /// The same for a chat that works on its own.
-    fn set_workplace(&self, chat: Uuid, ready: Task<hands::Told<Computer>>, cx: &mut Context<Self>) {
+    /// Changes the place where the AI works on one computer, as soon as that computer has it ready. It is one of the
+    /// project, or else of the chat itself. Without a folder it isn't used any more.
+    fn set_place(&self, ready: Task<hands::Told<Computer>>, cx: &mut Context<Self>) {
+        let project = self.project(cx).filter(|project| project.computer.is_some());
+        let (chat, main) = (self.open_id(), project.as_ref().map_or(self.computer(cx), |it| it.computer.clone()));
         let assistant = self.assistant.clone();
         cx.spawn(async move |_, cx| {
             let ready = ready.await;
-            assistant.update(cx, |assistant, cx| match ready {
-                Ok(computer) => {
-                    let change = ConversationChange { computer: Some(computer), ..Default::default() };
-                    assistant.change(chat, change, cx);
+            assistant.update(cx, |assistant, cx| {
+                let place = match ready {
+                    Ok(place) => place,
+                    Err(why) => return assistant.fails(why, cx),
+                };
+                let is_main = main.is_none_or(|main| main.device_id == place.device_id);
+                let (computer, also_on) = if is_main { (Some(place), None) } else { (None, Some(place)) };
+                if let Some(project) = project {
+                    assistant.change_project(project.id, ProjectChange { computer, also_on, ..Default::default() }, cx);
+                } else if let Some(chat) = chat {
+                    assistant.change(chat, ConversationChange { computer, also_on, ..Default::default() }, cx);
                 }
-                Err(why) => assistant.fails(why, cx),
             });
         })
         .detach();
+    }
+
+    /// Lets the AI use a folder on another computer as well.
+    pub(crate) fn also_work_in(&mut self, place: Where, window: &mut Window, cx: &mut Context<Self>) {
+        match place {
+            Where::Other => hands::show_computers(cx),
+            Where::Folder(computer, folder) => {
+                let chosen = hands::choose(computer, folder, cx);
+                self.set_place(chosen, cx);
+            }
+            Where::New(computer) => {
+                let project = self.project(cx).map(|project| project.name);
+                let name = project.or(self.shows().and_then(|chat| chat.title.as_ref().map(ToString::to_string)));
+                let made = hands::new_folder(computer, &name.unwrap_or_else(|| "New chat".into()), cx);
+                self.set_place(made, cx);
+            }
+            Where::Existing(computer) => {
+                let chosen = hands::pick_folder(computer, window, cx);
+                cx.spawn_in(window, async move |this, cx| {
+                    let Some(folder) = chosen.await else { return };
+                    let at = Where::Folder(computer, folder);
+                    let _ = this.update_in(cx, |this, window, cx| this.also_work_in(at, window, cx));
+                })
+                .detach();
+            }
+        }
     }
 
     // Drawing
@@ -755,16 +817,14 @@ impl Page {
                 self.subscriptions.push(cx.subscribe_in(&composer, window, |this, _, said, window, cx| match said {
                     Said::Send(content) => this.say(content.clone(), window, cx),
                     Said::WorkIn(place) => this.work_in(place.clone(), window, cx),
-                    Said::Freely(freedom) => {
-                        let Some(computer) = this.computer(cx) else { return };
-                        let set = hands::set_freedom(&computer, *freedom, cx);
-                        // The folder is that of the project, or else of the chat itself.
-                        let project = this.project(cx).filter(|project| project.computer.is_some());
-                        match (project, this.open_id()) {
-                            (Some(project), _) => this.set_folder(project.id, set, cx),
-                            (None, Some(chat)) => this.set_workplace(chat, set, cx),
-                            (None, None) => {}
-                        }
+                    Said::AlsoWorkIn(place) => this.also_work_in(place.clone(), window, cx),
+                    Said::Leave(computer) => {
+                        let none = Computer { folder: String::new(), ..computer.clone() };
+                        this.set_place(Task::ready(Ok(none)), cx);
+                    }
+                    Said::Freely(computer, freedom) => {
+                        let set = hands::set_freedom(computer, *freedom, cx);
+                        this.set_place(set, cx);
                     }
                     Said::Stop => {
                         if let Some(open) = this.open().cloned() {
@@ -805,6 +865,7 @@ impl Page {
         composer::Now {
             place: self.writing_place(),
             computer: self.computer(cx),
+            also_on: self.also_on(cx),
             is_working: self.shows().is_some_and(|chat| chat.is_working),
             is_answering: self.shows().is_some_and(|chat| chat.asks),
             invites,
@@ -856,8 +917,28 @@ impl Page {
         page_width(window, cx) - px(list)
     }
 
+    /// Which model answers in the chat that is in view, or in a new one.
+    fn model(&mut self, is_small: bool, cx: &mut Context<Self>) -> Entity<ModelPicker> {
+        let works_in = self.computer(cx).is_some_and(|computer| !computer.is_own);
+        let Model(place, work, own) = match self.shows() {
+            Some(chat) if chat.id.is_some() => chat.model.clone(),
+            _ if works_in => Model::new(AiUse::Coding),
+            _ => Model::default(),
+        };
+        let is_panel = self.place == Place::Panel;
+        let make = |cx: &mut Context<ModelPicker>| match ModelPicker::new(place, cx) {
+            picker if is_panel => picker.in_row(),
+            picker => picker,
+        };
+        let picker = self.model.get_or_insert_with(|| cx.new(make)).clone();
+        picker.update(cx, |picker, _| {
+            picker.turn_to(place, work, own);
+            picker.show_small(is_small);
+        });
+        picker
+    }
+
     fn toolbar(&mut self, window: &Window, cx: &mut Context<Self>) -> Toolbar {
-        let model = self.model.get_or_insert_with(|| cx.new(ModelInUse::new)).clone();
         let room = self.room(window, cx);
         let title: SharedString = match &self.shown {
             Shown::Tasks => jobs::NAME.into(),
@@ -866,7 +947,6 @@ impl Page {
         };
         let is_narrow = room < wide(NARROW);
         let is_start = matches!(self.shown, Shown::Start(_));
-        let has_model = !matches!(self.shown, Shown::Tasks) && (is_start || !is_narrow);
         // Where something new begins there is nothing to say yet, and the project has its name in the middle.
         let mut toolbar = match is_start {
             true => Toolbar::new("").places("Chats"),
@@ -900,17 +980,18 @@ impl Page {
                 .child(Icon::ChevronRight.size(px(11.)).text_color(cx.style().colors.text_tertiary));
             toolbar = toolbar.lead(way);
         }
-        toolbar = toolbar.right(match self.shown {
-            Shown::Tasks => access::of_tasks(cx),
-            _ => access::of_chat(self.open_id(), cx),
-        });
-        let own = self.shows().map(|chat| chat.model.clone());
-        let own = own.and_then(|(name, effort)| model::of_its_own(name.as_ref(), effort, cx));
-        toolbar = match own {
-            Some(own) => toolbar.right(own),
-            None if has_model => toolbar.right(model),
-            None => toolbar,
-        };
+        // Of a shared project, only the chats are private, so the sign is above those.
+        let is_shared = is_start && self.project(cx).is_some_and(|project| project.audience != Audience::Private);
+        if !is_shared {
+            toolbar = toolbar.right(match self.shown {
+                Shown::Tasks => access::of_tasks(cx),
+                _ => access::of_chat(self.open_id(), cx),
+            });
+        }
+        // The page with the tasks has one for each kind.
+        if !matches!(self.shown, Shown::Tasks) {
+            toolbar = toolbar.right(self.model(is_narrow && !is_start, cx));
+        }
         let buttons = [self.preview_button(cx), self.folder_button(cx).filter(|_| !is_start)];
         toolbar = buttons.into_iter().flatten().fold(toolbar, Toolbar::right);
         if let Some(id) = self.open_id() {

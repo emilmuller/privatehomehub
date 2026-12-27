@@ -292,6 +292,25 @@ pub fn without_links(text: &str) -> String {
     read + rest
 }
 
+/// The signs that a line begins with, such as those of a list or of a to-do.
+pub fn marker(line: &str) -> &str {
+    let after = |rest: &str| line.len() - rest.len();
+    let words = line.trim_start();
+    let number = words.trim_start_matches(|letter: char| letter.is_ascii_digit());
+    let is_number = number.len() < words.len();
+    let rest = match words.strip_prefix(['-', '*', '+', '>']) {
+        Some(rest) => rest,
+        None => number.strip_prefix(['.', ')']).filter(|_| is_number).unwrap_or(words),
+    };
+    if rest.len() == words.len() || !rest.starts_with(' ') {
+        return &line[..after(words)];
+    }
+    let rest = rest.trim_start();
+    let boxes = ["[ ] ", "[x] ", "[X] "];
+    let rest = boxes.iter().find_map(|a_box| rest.strip_prefix(a_box)).unwrap_or(rest);
+    &line[..after(rest)]
+}
+
 /// A line without any signs, for where it stands alone. A row of a table is its cells beside each other.
 pub fn plain(line: &str) -> String {
     if let Some(block) = LiveBlock::read(line) {
@@ -345,6 +364,22 @@ Size 38 since the autumn. [^1][^2]
 [^2]: An invoice
 [^3]: Anna
 ";
+
+    #[test]
+    fn a_line_begins_with_its_signs() {
+        for (line, signs) in [
+            ("Keep it short", ""),
+            ("- Keep it short", "- "),
+            ("  * [ ] Keep it short", "  * [ ] "),
+            ("12. Keep it short", "12. "),
+            ("12 is enough", ""),
+            ("-5 degrees is cold", ""),
+            ("> Keep it short", "> "),
+            ("*Always* keep it short", ""),
+        ] {
+            assert_eq!(marker(line), signs, "{line}");
+        }
+    }
 
     #[test]
     fn a_page_comes_back_as_it_was() {

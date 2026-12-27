@@ -11,15 +11,22 @@ use std::{
 
 use futures::FutureExt;
 use gpui_kit::{App, SharedString, Task};
-use hub_app::{Account, Deed, Front, Live, LiveAbout, Says, did_not_work, failure, online, show_live};
+use hub_app::{Account, Deed, Front, Live, LiveAbout, Says, did_not_work, end_live, failure, online, show_live};
 use hub_client::{
     Error, Session,
-    protocol::{Audience, Destination, NewFolder},
+    protocol::{
+        Audience, Destination, NewFolder,
+        ai::{AiMaySee, AiSees},
+    },
 };
 use hub_ui::Icon;
 use uuid::Uuid;
 
-use crate::{files, uploads::all_in};
+use crate::{
+    files,
+    organizer::Organizer,
+    uploads::{Goes, all_in, organized_in},
+};
 
 /// Uploads files and folders into the folder that lies there, such as `["Projects", "Garden"]`, and makes it if there is
 /// none. The answer has what lies in it now, without what is in the folders. Folders with nothing in them are left out.
@@ -43,7 +50,7 @@ pub fn upload_into(
                 continue;
             }
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let mut found = Vec::new();
+            let mut found: Vec<(PathBuf, Destination)> = Vec::new();
             all_in(&session, path, target, &mut found).await?;
             if found.is_empty() {
                 continue;
@@ -70,7 +77,7 @@ async fn make(
 
 /// Saves files and folders from this computer in the private files of whoever is signed in, for something that is in no
 /// window. In the pill they see how far that is and where it all is after that. `folder` is made if there is none, and
-/// what is in it is not among the photos.
+/// what is in it is not among the photos. Without one, the assistant finds a place for them.
 pub fn save(paths: Vec<PathBuf>, folder: Option<&'static str>, cx: &mut App) {
     let Some(first) = paths.first().cloned() else { return };
     let id = SharedString::from(format!("save {}", first.display()));
@@ -113,8 +120,19 @@ pub fn save(paths: Vec<PathBuf>, folder: Option<&'static str>, cx: &mut App) {
             futures::select_biased! {
                 answer = (&mut answer).fuse() => {
                     return cx.update(|cx| {
-                        if is_theirs(cx) {
-                            show_live(ended(id, name, paths, folder, answer, cx), cx);
+                        if !is_theirs(cx) {
+                            return;
+                        }
+                        match answer {
+                            Ok(Saved::Unsorted { files, folders }) => {
+                                end_live(&id, cx);
+                                Organizer::of(cx).update(cx, |organizer, cx| {
+                                    organizer.add(files, cx);
+                                    organizer.organize(folders, cx);
+                                });
+                            }
+                            Ok(Saved::At(saved)) => show_live(ended(id, name, paths, folder, Ok(saved), cx), cx),
+                            Err(error) => show_live(ended(id, name, paths, folder, Err(error), cx), cx),
                         }
                     });
                 }
@@ -166,34 +184,58 @@ fn ended(
     }
 }
 
-/// Uploads all of it and answers with what to show: the only file, or where they are.
+/// What became of it.
+enum Saved {
+    /// What to show: the only file, or where they are.
+    At(Option<Uuid>),
+    /// The assistant is to find a place for these.
+    Unsorted { files: Vec<Uuid>, folders: Vec<Uuid> },
+}
+
+/// Whether the AI may read what somebody uploads. There is no window to ask in.
+async fn may_organize(session: &Session) -> bool {
+    let may = |one: &AiMaySee| one.what == AiSees::Uploads && one.model.is_some() && one.allowed;
+    session.ai().may_see().await.is_ok_and(|all| all.iter().any(may))
+}
+
 async fn bring(
     session: &Session,
     paths: Vec<PathBuf>,
     folder: Option<&str>,
     sent: &AtomicU64,
     total: &AtomicU64,
-) -> Result<Option<Uuid>, Error> {
+) -> Result<Saved, Error> {
     let space = Audience::Private;
+    let is_organized = folder.is_none() && may_organize(session).await;
     let within = match folder {
         Some(name) => Some(make(session, name.to_owned(), space, None, true).await?),
         None => None,
     };
-    let mut found = Vec::new();
+    let (mut found, mut folders) = (Vec::new(), Vec::new());
     for path in paths {
-        let target = Destination { space, parent: within };
-        if path.is_dir() { all_in(session, path, target, &mut found).await? } else { found.push((path, target)) }
+        match is_organized {
+            true if path.is_dir() => organized_in(session, path, &mut found, &mut folders).await?,
+            true => found.push((path, Goes::Organized)),
+            false => all_in(session, path, Destination { space, parent: within }, &mut found).await?,
+        }
     }
     for (path, _) in &found {
-        total.fetch_add(tokio::fs::metadata(path).await.map_or(0, |about| about.len()), Ordering::Relaxed);
+        total.fetch_add(hub_disk::size(path).await.unwrap_or_default(), Ordering::Relaxed);
     }
     let (mut before, mut saved) = (0, Vec::new());
-    for (path, target) in found {
+    for (path, goes) in found {
         let progress = |progress: hub_client::Progress| sent.store(before + progress.sent, Ordering::Relaxed);
-        saved.push(session.upload(&path, target.space, target.parent, progress).await?.id);
-        before += tokio::fs::metadata(&path).await.map_or(0, |about| about.len());
+        let file = goes.upload(session, &path, progress).await?.id;
+        // The others are in folders, which are organized as a whole.
+        if !is_organized || goes == Goes::Organized {
+            saved.push(file);
+        }
+        before += hub_disk::size(&path).await.unwrap_or_default();
     }
-    Ok(if saved.len() == 1 { saved.pop() } else { within })
+    if is_organized {
+        return Ok(Saved::Unsorted { files: saved, folders });
+    }
+    Ok(Saved::At(if saved.len() == 1 { saved.pop() } else { within }))
 }
 
 /// Opens a file, a photo or a folder of the hub from anywhere in the app.

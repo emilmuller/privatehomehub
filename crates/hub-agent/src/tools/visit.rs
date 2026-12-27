@@ -4,7 +4,10 @@
 //! to do, and nothing begins before they say so: no website asks them to approve something that they do not expect. The
 //! work waits for as long as it takes, and goes on by itself once they are in, see [`websites`](crate::websites).
 
-use hub_protocol::ai::{Answer, SignIn, WaitsFor, WebsiteRight};
+use hub_protocol::{
+    ai::{Answer, SignIn, WaitsFor, WebsiteRight},
+    wiki::Topic,
+};
 use hub_words::shortened;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -17,6 +20,7 @@ use super::{
 };
 use crate::{
     books::Talk,
+    notes,
     secrecy::Secrecy,
     websites::{Known, complete, right_key},
 };
@@ -68,11 +72,11 @@ impl Job for VisitSite {
     type Input = VisitInput;
     const NAME: &'static str = "visit_site";
     const ABOUT: &'static str = "Goes to a website as the person, to find or do something in their account there: their \
-                                 health service, bank, school, shop or any other. If they are signed out, they get your \
-                                 reason as a question and sign in themselves, mostly by approving it on their phone, and \
-                                 you go on from there, even if that takes hours. Think first of everything that you need \
-                                 there and name all of it, so that they sign in once. Then use the page with \
-                                 browser_use. browser_sites lists where they have signed in before.";
+                                 health service, bank, school, shop or any other, in any country. If they are signed out, \
+                                 they get your reason as a question and sign in themselves, such as with a password, an app \
+                                 or a passkey, and you go on from there, even if that takes hours. Think first of \
+                                 everything that you need there and name all of it, so that they sign in once. Then use \
+                                 the page with browser_use. browser_sites lists where they have signed in before.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
@@ -100,7 +104,9 @@ impl Job for VisitSite {
             always: Some(format!("visits to {}", known.site())),
             ..Request::default()
         };
-        let is_in = browser::as_them(work, &known.address).await?.is_some() || is_in(work, &known).await?;
+        let is_in = browser::as_them(work, &known.address).await?.is_some()
+            || known.goes_alone()
+            || is_still_in(work, &known).await?;
         Ok(is_in.then_some(request))
     }
 
@@ -136,7 +142,7 @@ impl Job for VisitSite {
         let known = known.ok_or_else(|| Failure("The person hasn't signed in there".into()))?;
         // They have said yes to this website, and that counts until this is done.
         allow(work, &known).await?;
-        go_to(work, &known.address, true).await
+        arrive(work, &known).await
     }
 }
 
@@ -148,8 +154,31 @@ async fn allow(work: &Work, known: &Known) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Opens the website and looks whether they are still signed in. Nobody else sees what is there.
+/// Opens the page for the AI. The first time, it hears that it can note how the website works.
+async fn arrive(work: &Work, known: &Known) -> Result<Output, Failure> {
+    let output = go_to(work, &known.address, true).await?;
+    let hint = notes::worth_noting(work, &Topic::site(known.name())).await?;
+    Ok(match hint {
+        Some(hint) => Output { text: format!("{}\n\n{hint}", output.text), ..output },
+        None => output,
+    })
+}
+
+/// Whether the AI can use the website as them now. The hub signs in again where it can do that without them.
 async fn is_in(work: &Work, known: &Known) -> Result<bool, Failure> {
+    if is_still_in(work, known).await? {
+        return Ok(true);
+    }
+    if !known.goes_alone() {
+        return Ok(false);
+    }
+    // Other work may have signed in there in the meantime.
+    let _alone = work.account.signs_in_alone.lock().await;
+    Ok(is_still_in(work, known).await? || work.account.sign_in_alone(known).await? && is_still_in(work, known).await?)
+}
+
+/// Opens the website and looks whether they are still signed in. Nobody else sees what is there.
+async fn is_still_in(work: &Work, known: &Known) -> Result<bool, Failure> {
     let tab = browser::open_as_them(work, known).await?;
     let mut tab = tab.lock().await;
     tab.go_to(&known.address).await?;
@@ -173,7 +202,7 @@ impl VisitSite {
             return Err(still_out());
         }
         allow(work, &known).await?;
-        let output = go_to(work, &known.address, true).await?;
+        let output = arrive(work, &known).await?;
         work.mark(Secrecy::Own).await?;
         Ok(output.text)
     }

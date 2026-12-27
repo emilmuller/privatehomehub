@@ -15,12 +15,21 @@ pub fn listed_in_short(names: &[impl AsRef<str>]) -> String {
 
 /// The same for where nobody is said in another way.
 pub fn and(names: impl IntoIterator<Item: AsRef<str>>) -> Option<String> {
+    joined(names, "and")
+}
+
+/// Such as `camera, microphone or speakers`, for what isn't there.
+pub fn or(names: impl IntoIterator<Item: AsRef<str>>) -> Option<String> {
+    joined(names, "or")
+}
+
+fn joined(names: impl IntoIterator<Item: AsRef<str>>, word: &str) -> Option<String> {
     let names: Vec<_> = names.into_iter().collect();
     let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
     match names[..] {
         [] => None,
         [one] => Some(one.to_owned()),
-        [ref others @ .., last] => Some(format!("{} and {last}", others.join(", "))),
+        [ref others @ .., last] => Some(format!("{} {word} {last}", others.join(", "))),
     }
 }
 
@@ -28,6 +37,13 @@ pub fn and(names: impl IntoIterator<Item: AsRef<str>>) -> Option<String> {
 pub fn capital(text: &str) -> String {
     let mut letters = text.chars();
     letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
+}
+
+/// What a server or the hub said, as a sentence of its own.
+pub fn sentence(words: &str) -> String {
+    let words = words.trim();
+    let end = if words.ends_with(['.', '!', '?', '…']) { "" } else { "." };
+    format!("{}{end}", capital(words))
 }
 
 /// The beginning of a text on one line, such as `The dentist is on…`. It ends with a whole word unless that is a very long
@@ -58,6 +74,7 @@ mod tests {
         assert_eq!(listed(&["Alice".to_owned(), "Bob".to_owned()]), "Alice and Bob");
         assert_eq!(listed(["Alice"].iter()), "Alice");
         assert_eq!(listed([""; 0]), "");
+        assert_eq!(or(["camera", "microphone", "speakers"]).as_deref(), Some("camera, microphone or speakers"));
         let names = ["Alice", "Bob", "Leo", "Emma", "Rose"];
         assert_eq!(listed_in_short(&names[..2]), "Alice and Bob");
         assert_eq!(listed_in_short(&names[..4]), "Alice, Bob, Leo and Emma");
@@ -67,6 +84,12 @@ mod tests {
     #[test]
     fn a_text_begins_with_a_capital() {
         assert_eq!(["", "æble", "Yes", "3 photos"].map(capital).join("|"), "|Æble|Yes|3 photos");
+    }
+
+    #[test]
+    fn what_a_server_said_is_a_sentence() {
+        assert_eq!(sentence("the server can't be reached"), "The server can't be reached.");
+        assert_eq!(sentence("Your sign-in expired."), "Your sign-in expired.");
     }
 
     #[test]

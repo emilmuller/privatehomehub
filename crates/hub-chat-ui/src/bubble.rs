@@ -11,8 +11,6 @@ use hub_ui::{ActiveStyle, Style, high, motion::moves_in_lists};
 
 /// As wide as a chat gets, however wide the window is.
 pub const WIDTH: f32 = 880.;
-/// How much of its color text keeps that matters less, on whatever a message is written on.
-pub const QUIET: f32 = 0.85;
 /// The room beside the words of a message.
 pub const BESIDE: Pixels = px(16.);
 
@@ -51,7 +49,7 @@ pub fn corners(side: Side, opens: bool, closes: bool) -> Corners<Pixels> {
     }
 }
 
-/// The background of a message. Goes into a `relative` element, first. `lit` lights it up for a moment, for a message
+/// The background of a message. Goes into a `relative` element, first, and what the message says is drawn `in_message`. `lit` lights it up for a moment, for a message
 /// somebody was led to.
 pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
@@ -67,7 +65,7 @@ pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> i
             match side {
                 Side::Mine => {
                     let whole = window.viewport_size().height;
-                    let color = |at: Pixels| linear_color_stop(said_at(c.said, at / whole), 0.);
+                    let color = |at: Pixels| linear_color_stop(said_at(c.said, c.on_said, at / whole), 0.);
                     let (top, bottom) =
                         (color(bounds.top()), LinearColorStop { percentage: 1., ..color(bounds.bottom()) });
                     let color = linear_gradient(180., top, bottom);
@@ -87,11 +85,11 @@ pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> i
 }
 
 /// The color of one's own messages at some height of the window, from 0 to 1. They get deeper further down, so that a
-/// message changes its color a little while it's scrolled, as if there were light at the top. It only gets darker, because
-/// the words on it have to be easy to read everywhere.
-fn said_at(said: Hsla, at: f32) -> Hsla {
-    let at = at.clamp(0., 1.);
-    Hsla { l: said.l * (1. - 0.16 * at), ..said }
+/// message changes its color a little while it's scrolled, as if there were light at the top. The words on it have to be
+/// easy to read everywhere, so it gets lighter instead if they are dark.
+fn said_at(said: Hsla, words: Hsla, at: f32) -> Hsla {
+    let toward = if words.l > 0.5 { 0. } else { 1. };
+    Hsla { l: said.l + (toward - said.l) * 0.16 * at.clamp(0., 1.), ..said }
 }
 
 /// Three dots for somebody who is writing. They go up and down one after the other, like something that floats. The

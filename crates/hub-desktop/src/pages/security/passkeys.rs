@@ -9,7 +9,7 @@ use gpui_kit::{
     div, px,
 };
 use hub_app::{
-    Account, Loaded, failure, online,
+    Account, Loaded, failure, online, passkeys,
     words::{ago, explain},
 };
 use hub_client::{
@@ -23,10 +23,7 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::{
-    passkeys,
-    remember::{self, WayIn},
-};
+use crate::remember::{self, WayIn};
 
 pub(super) struct Passkeys {
     passkeys: Loaded<Vec<Passkey>>,

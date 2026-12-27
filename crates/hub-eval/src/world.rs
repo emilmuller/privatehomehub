@@ -3,13 +3,14 @@
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, bail};
 use axum::{Router, extract::State, http::Uri, response::Html};
 use base64::{Engine, prelude::BASE64_STANDARD};
+use hub_agent_files::skill::Skill;
 use hub_ai::{Message, Price, Reply, Request, Usage};
 use hub_client::{
     Hub as FoundHub, Session, SignUp,
@@ -28,6 +29,7 @@ use hub_pretend_mail::{PretendMail, Skills};
 use hub_sealed::Theme;
 use hub_server::{Config, Hub};
 use hub_snapshot::{Shot, Shots, Side};
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
@@ -137,8 +139,11 @@ impl World {
             updates_from: None,
             kept: false,
             weather_service: None,
+            // Nothing in a made-up world is worth asking real websites about.
+            logo_service: Some("http://127.0.0.1:9".into()),
             sign_in_service: None,
             issue_service: None,
+            pretend_web: None,
             mail_service: Some(post.address().into()),
             // No question needs a map, and the real one is large.
             map: Some("http://127.0.0.1:9/no.pmtiles".into()),
@@ -189,15 +194,15 @@ impl World {
             judge: models.judge.clone(),
             judge_price: models.judge_price,
             judged: Usage::default(),
-            skill: models.skill.as_ref().map(|(name, _)| name.clone()),
+            skill: models.skill.as_ref().map(|skill| skill.name.clone()),
         };
-        if let Some((name, text)) = &models.skill {
+        if let Some(Skill { name, about, text, .. }) = &models.skill {
             let page = SaveWikiPage {
                 of: Audience::Home,
                 id: None,
                 folder: "Instructions".into(),
                 name: name.clone(),
-                about: name.clone(),
+                about: about.clone(),
                 always: false,
                 applies_to: Some(AppliesTo::WhenItFits),
                 private: false,
@@ -661,18 +666,18 @@ impl World {
 
     /// Puts up a page and returns its address.
     pub fn page(&self, path: &str, html: &str) -> String {
-        let mut web = self.web.lock().unwrap_or_else(|e| e.into_inner());
+        let mut web = self.web.lock();
         web.pages.insert(path.into(), html.into());
         format!("{}{path}", self.site)
     }
 
     pub fn take_down(&self, path: &str) {
-        self.web.lock().unwrap_or_else(|e| e.into_inner()).pages.remove(path);
+        self.web.lock().pages.remove(path);
     }
 
     /// The paths and queries that were opened.
     pub fn visits(&self) -> Vec<String> {
-        self.web.lock().unwrap_or_else(|e| e.into_inner()).visits.clone()
+        self.web.lock().visits.clone()
     }
 
     // Files
@@ -792,7 +797,7 @@ async fn invite(owner: &Session, username: &str, name: &str, is_child: bool) -> 
 }
 
 async fn serve(State(web): State<Arc<Mutex<Web>>>, uri: Uri) -> Result<Html<String>, axum::http::StatusCode> {
-    let mut web = web.lock().unwrap_or_else(|e| e.into_inner());
+    let mut web = web.lock();
     web.visits.push(uri.to_string());
     web.pages.get(uri.path()).cloned().map(Html).ok_or(axum::http::StatusCode::NOT_FOUND)
 }

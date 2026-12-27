@@ -6,12 +6,12 @@ use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom},
     ops::Range,
-    sync::Mutex,
     thread,
     time::{Duration, Instant},
 };
 
 use hub_player::{Player, Source};
+use parking_lot::Mutex;
 
 struct OnDisk(Mutex<File>, u64);
 
@@ -21,7 +21,7 @@ impl Source for OnDisk {
     }
 
     fn read(&self, range: Range<u64>) -> io::Result<Vec<u8>> {
-        let mut file = self.0.lock().map_err(|_| io::ErrorKind::Other)?;
+        let mut file = self.0.lock();
         file.seek(SeekFrom::Start(range.start))?;
         let mut data = vec![0; (range.end - range.start) as usize];
         file.read_exact(&mut data)?;

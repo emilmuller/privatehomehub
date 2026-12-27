@@ -14,10 +14,10 @@ use std::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
-    time::{Duration, Instant},
 };
 
 use iroh::endpoint::{Connection, Controller, ControllerFactory, ControllerMetrics, RttEstimator};
+use web_time::{Duration, Instant};
 
 /// Calls send evenly, but a whole picture comes at once.
 const AT_ONCE: u64 = 24 * 1024;

@@ -3,20 +3,17 @@ pub(crate) mod scene;
 mod sky;
 mod weather;
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{ops::Range, sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, App, Bounds, BoxShadow, Context, Corners, Entity, Global, Hsla, ObjectFit, Pixels,
-    RenderImage, Size, Subscription, Task, Window, black, canvas, div, ease_in_out, img, linear_color_stop,
-    linear_gradient, px,
+    Animation, AnimationExt, App, Context, Entity, Global, Hsla, ObjectFit, Pixels, RenderImage, Size, Subscription,
+    Task, Window, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
 use hub_protocol::background::Scene;
 use hub_scenes::Stage;
 use uuid::Uuid;
+use web_time::Instant;
 
 pub use scene::expect_scene;
 pub use sky::{Place, Sky};
@@ -28,7 +25,7 @@ use crate::{
     style::Outside,
     watch::mark,
 };
-use cover::{Cover, Lie, TITLE_BAR, shade, shade_title};
+use cover::{Cover, Lie, TITLE_BAR, shade};
 use scene::{Down, show};
 
 /// The scene behind a window that has no photo, wherever there is a [`Backdrop`].
@@ -81,8 +78,11 @@ pub struct Backdrop {
     there: Instant,
     /// How long the photo waits before it fades in.
     wait: Duration,
-    /// Lies over the top of the picture, so that the words in the title bar read well.
+    /// Lies over the top of the picture, so that the words there read well.
     shade: Hsla,
+    /// Where words lie right on the picture, from the top down: those in the title bar, and more if [`Self::has_words`]
+    /// says so.
+    lines: Vec<Range<Pixels>>,
     size: Size<Pixels>,
     shading: Task<()>,
     turning: Task<()>,
@@ -128,7 +128,7 @@ impl Backdrop {
         let subscriptions = [
             cx.observe_window_bounds(window, |this, window, cx| {
                 if this.size != window.viewport_size() {
-                    this.shade_title(STILL_RESIZING, window, cx);
+                    this.shade_words(STILL_RESIZING, window, cx);
                 }
             }),
             // The home may be somewhere else than the app thought.
@@ -157,6 +157,7 @@ impl Backdrop {
             there: Instant::now(),
             wait: Duration::ZERO,
             shade: black().opacity(0.14),
+            lines: vec![px(0.)..TITLE_BAR],
             size: Size::default(),
             shading: Task::ready(()),
             turning,
@@ -195,7 +196,7 @@ impl Backdrop {
             self.show_scene(window, cx);
         }
         if !is_sharper {
-            self.shade_title(Duration::ZERO, window, cx);
+            self.shade_words(Duration::ZERO, window, cx);
         }
         cx.notify();
     }
@@ -290,7 +291,7 @@ impl Backdrop {
         });
         let changes = cx.subscribe_in(&live, window, move |this, _, _: &NewStill, window, cx| {
             if this.scene.as_ref().is_some_and(|shown| shown.turn == turn) {
-                this.shade_title(Duration::ZERO, window, cx);
+                this.shade_words(Duration::ZERO, window, cx);
             }
         });
         self.scene = Some(Shown { scene, live, down, turn, is_there: false, _subscriptions: [begins, changes] });
@@ -337,16 +338,31 @@ impl Backdrop {
         Some((picture, self.lie(people)))
     }
 
-    /// Finds out what the title bar needs on what there is to see.
-    fn shade_title(&mut self, wait: Duration, window: &mut Window, cx: &mut Context<Self>) {
+    /// Below the title bar, these lines of words also lie right on the picture, and all of them have to read well. They get
+    /// one shade together, because that looks like the light in the picture. One behind each word would look like a stain.
+    pub fn has_words(
+        &mut self,
+        below: impl IntoIterator<Item = Range<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let lines: Vec<_> = std::iter::once(px(0.)..TITLE_BAR).chain(below).collect();
+        if self.lines != lines {
+            self.lines = lines;
+            self.shade_words(Duration::ZERO, window, cx);
+        }
+    }
+
+    /// Finds out what the words need on what there is to see.
+    fn shade_words(&mut self, wait: Duration, window: &mut Window, cx: &mut Context<Self>) {
         self.shading = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let asked = this.update_in(cx, |this, window, cx| {
                 this.size = window.viewport_size();
-                this.picture(cx)
+                Some((this.picture(cx)?, this.lines.clone()))
             });
-            let Ok(Some((picture, lie))) = asked else { return };
-            let shade = cx.background_executor().spawn(async move { shade_title(&picture, lie) }).await;
+            let Ok(Some(((picture, lie), lines))) = asked else { return };
+            let shade = cx.background_executor().spawn(async move { shade(&picture, lie, &lines) }).await;
             this.update(cx, |this, cx| {
                 this.shade = shade;
                 cx.notify();
@@ -354,24 +370,6 @@ impl Backdrop {
             .ok();
         });
     }
-}
-
-/// Goes behind a few words that lie right on the picture, and fills what they are in. It is as dark as they need in that
-/// place, so nobody sees it over a forest at night, and over snow it is a soft shade.
-pub fn shade_behind(backdrop: &Entity<Backdrop>) -> impl IntoElement + use<> {
-    /// How far it reaches beyond the words, and how softly it ends there.
-    const BEYOND: Pixels = px(4.);
-    let backdrop = backdrop.clone();
-    let measure = move |words: Bounds<Pixels>, _: &mut Window, cx: &mut App| {
-        let (picture, lie) = backdrop.read(cx).picture(cx)?;
-        Some(shade(&picture, lie, words))
-    };
-    let paint = |words: Bounds<Pixels>, color: Option<Hsla>, window: &mut Window, _: &mut App| {
-        let Some(color) = color else { return };
-        let soft = BoxShadow::new(px(0.), px(0.), color).blur_radius(BEYOND).spread_radius(BEYOND);
-        window.paint_drop_shadows(words, Corners::all(words.size.height / 2. + BEYOND), &[soft]);
-    };
-    canvas(measure, paint).absolute().inset_0()
 }
 
 impl Render for Backdrop {
@@ -420,11 +418,13 @@ impl Render for Backdrop {
             let last = div().absolute().inset_0().overflow_hidden().children(scenes).children(before);
             return last.with_animation(("clear", self.turn), Animation::new(ARRIVE), goes).into_any_element();
         }
-        // So that the words in the title bar read well.
-        const SHADE: f32 = 128.;
-        let shade = div().absolute().top_0().left_0().right_0().h(px(SHADE)).bg(linear_gradient(
+        /// How far the shade goes on below the words, so that nobody sees where it ends.
+        const FADES: Pixels = px(88.);
+        let words = self.lines.last().map_or(TITLE_BAR, |last| last.end);
+        let high = words + FADES;
+        let shade = div().absolute().top_0().left_0().right_0().h(high).bg(linear_gradient(
             180.,
-            linear_color_stop(self.shade, TITLE_BAR / SHADE * 0.6),
+            linear_color_stop(self.shade, words / high),
             linear_color_stop(self.shade.opacity(0.), 1.),
         ));
         div()

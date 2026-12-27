@@ -3,16 +3,17 @@
 
 use std::{
     collections::HashMap,
-    sync::{LazyLock, Mutex, PoisonError},
+    sync::LazyLock,
     time::{Duration, Instant},
 };
 
 use futures::future::join_all;
 use hub_internet::Internet;
 use hub_protocol::skills::Lead;
+use parking_lot::Mutex;
 
 use crate::{
-    fetch,
+    fetch, included,
     link::{self, Place},
     read,
 };
@@ -31,16 +32,16 @@ static KNOWN: LazyLock<Vec<Lead>> =
 pub struct Leads(Mutex<HashMap<String, (Instant, Vec<Lead>)>>);
 
 impl Leads {
-    /// The skills that have all these words in them. For no words, these are the collections.
+    /// The skills that have all these words in them. For no words, these are those of the hub and the collections.
     pub async fn find(&self, internet: &Internet, text: &str) -> Vec<Lead> {
         let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
         if words.is_empty() {
-            return KNOWN.clone();
+            return included::leads().iter().chain(KNOWN.iter()).cloned().collect();
         }
         let all = join_all(KNOWN.iter().map(|collection| self.inside(internet, collection))).await;
         let has = |text: &str| words.iter().all(|word| text.to_lowercase().contains(word));
         let mut found: Vec<(u8, Lead)> = Vec::new();
-        for lead in KNOWN.iter().chain(all.iter().flatten()) {
+        for lead in included::leads().iter().chain(KNOWN.iter()).chain(all.iter().flatten()) {
             let rank = match () {
                 () if lead.name.to_lowercase() == words.join(" ") => 0,
                 () if has(&lead.name) => 1,
@@ -55,7 +56,7 @@ impl Leads {
     }
 
     async fn inside(&self, internet: &Internet, collection: &Lead) -> Vec<Lead> {
-        let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&collection.link).cloned();
+        let kept = self.0.lock().get(&collection.link).cloned();
         if let Some((_, leads)) = kept.filter(|(at, _)| at.elapsed() < FRESH) {
             return leads;
         }
@@ -76,7 +77,7 @@ impl Leads {
             is_collection: false,
         };
         let leads: Vec<Lead> = fetched.contents.skills.into_iter().map(lead).collect();
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = self.0.lock();
         all.insert(collection.link.clone(), (Instant::now(), leads.clone()));
         leads
     }

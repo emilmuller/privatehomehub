@@ -11,6 +11,34 @@ pub const CONTACTS: &str = "contacts";
 /// What it says when somebody said who people are to them.
 pub const KNOWN: &str = "known_people";
 
+/// What it says when a contact has another picture.
+pub const PICTURES: &str = "contact_pictures";
+
+/// The picture of a contact, for everybody who can see the contact.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactPicture {
+    pub contact: Uuid,
+    /// Another one whenever the picture is another one.
+    pub version: String,
+    pub from: PictureFrom,
+}
+
+/// Where the picture of a contact is from, the one that counts most first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PictureFrom {
+    /// Somebody at home chose it, or it came with the contact from a phone.
+    Chosen,
+    /// They chose it themselves in their own home, which is connected with this one.
+    Elsewhere { person: Uuid },
+    /// The hub cut it out of a photo that says that they are in it.
+    Photo { photo: Uuid },
+    /// The assistant found it on this page.
+    Page { address: String },
+    /// The logo of a company, from its own website.
+    Logo { site: String },
+}
+
 /// One way to reach somebody.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Way {

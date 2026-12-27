@@ -3,10 +3,11 @@
 //! Whatever changes, because somebody pressed something, because the data is different or because the pointer is over it,
 //! gets there in a moment instead of at once. Nobody who designs something has to ask for that.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::Hsla;
 use hub_design::{Rgba, Scheme};
+use hub_tasks::Instant;
 use hub_ui::{Style, motion::ease};
 
 /// For what follows the pointer.

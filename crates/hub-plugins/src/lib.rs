@@ -25,11 +25,7 @@ mod store;
 mod tables;
 mod work;
 
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, PoisonError, RwLock},
-    time::Duration,
-};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use hub_home::{Home, HomeError};
 use hub_live::{Live, To};
@@ -42,6 +38,7 @@ use hub_protocol::{
 };
 use hub_safe::Safe;
 use jiff::tz::TimeZone;
+use parking_lot::RwLock;
 use serde_json::{Map, Value};
 use sqlx::{PgPool, types::Json};
 use tokio::sync::Mutex;
@@ -182,7 +179,7 @@ impl Plugins {
         }));
         for row in plugins.0.store.all().await? {
             let added = plugins.prepare(row, Arc::default()).await?;
-            plugins.0.added.write().unwrap_or_else(PoisonError::into_inner).push(added);
+            plugins.0.added.write().push(added);
         }
         Ok(plugins)
     }
@@ -200,7 +197,7 @@ impl Plugins {
     }
 
     fn added(&self) -> Vec<Arc<Added>> {
-        self.0.added.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.0.added.read().clone()
     }
 
     fn one(&self, id: Uuid) -> Result<Arc<Added>> {
@@ -258,7 +255,7 @@ impl Plugins {
             before.stop.cancel();
         }
         {
-            let mut all = self.0.added.write().unwrap_or_else(PoisonError::into_inner);
+            let mut all = self.0.added.write();
             match all.iter_mut().find(|known| known.row.id == added.row.id) {
                 Some(known) => *known = added.clone(),
                 None => all.push(added.clone()),
@@ -352,7 +349,7 @@ impl Plugins {
                 reaches: vec![],
             },
         };
-        let secrets = added.secrets.read().unwrap_or_else(PoisonError::into_inner).names().map(str::to_owned).collect();
+        let secrets = added.secrets.read().names().map(str::to_owned).collect();
         Plugin {
             id: added.row.id,
             about,
@@ -429,7 +426,7 @@ impl Plugins {
         let kept = std::mem::take(&mut row.given.0);
         row.given.0 = kept.into_iter().filter(|(name, value)| fits(&manifest, name, value)).collect();
         let secrets = known.as_ref().map(|known| known.secrets.clone()).unwrap_or_default();
-        let secrets = secrets.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let secrets = secrets.read().clone();
         let has = |name: &str| row.given.contains_key(name) || secrets.names().any(|known| known == name);
         row.ready &= manifest.missing(false, has).is_none();
         let mut to_keep = None;
@@ -462,7 +459,7 @@ impl Plugins {
         }
         if let Some(given) = change.given {
             let manifest = known.manifest.clone().map_err(PluginsError::Program)?;
-            let secrets = known.secrets.read().unwrap_or_else(PoisonError::into_inner).clone();
+            let secrets = known.secrets.read().clone();
             match self.set_up(row, &known.code, &manifest, given, secrets).await? {
                 Ok((done, kept)) => {
                     self.keep_all(id, &kept)?;
@@ -486,7 +483,7 @@ impl Plugins {
             tables::TableError::Home(error) => error.into(),
         })?;
         self.0.store.remove(id).await?;
-        self.0.added.write().unwrap_or_else(PoisonError::into_inner).retain(|added| added.row.id != id);
+        self.0.added.write().retain(|added| added.row.id != id);
         for name in self.0.safe.names(&secret(id, "")) {
             self.0.safe.remove(&name)?;
         }
@@ -547,7 +544,7 @@ impl Plugins {
             }
         }
         row.ready = true;
-        let mut secrets = secrets.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let mut secrets = secrets.read().clone();
         manifest.about.settings.iter().filter(|it| it.once).for_each(|setting| secrets.remove(&setting.name));
         Ok(Ok((row, secrets)))
     }
@@ -616,7 +613,7 @@ impl Plugins {
 
     /// Whether anything is there at all.
     pub fn is_empty(&self) -> bool {
-        self.0.added.read().unwrap_or_else(PoisonError::into_inner).is_empty()
+        self.0.added.read().is_empty()
     }
 
     /// Does one of the actions of a plugin. Whoever calls this has made sure that it may.
@@ -632,7 +629,7 @@ impl Plugins {
 
 impl Added {
     fn state(&self) -> PluginState {
-        self.state.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.state.read().clone()
     }
 }
 

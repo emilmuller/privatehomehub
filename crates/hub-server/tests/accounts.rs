@@ -3,11 +3,7 @@
 
 mod common;
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
@@ -30,6 +26,7 @@ use hub_client::{
 };
 use hub_pretend_mail::{PretendMail, Skills};
 use jiff::civil::date;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -57,13 +54,13 @@ type Google = Arc<Mutex<Books>>;
 async fn page(State(google): State<Google>, Query(asked): Query<HashMap<String, String>>) -> Redirect {
     assert_eq!(asked["client_id"], "our-hub");
     assert_eq!((&*asked["response_type"], &*asked["code_challenge_method"]), ("code", "S256"));
-    google.lock().unwrap().challenge = asked["code_challenge"].clone();
+    google.lock().challenge = asked["code_challenge"].clone();
     Redirect::to(&format!("{}/?state={}&code=yes", asked["redirect_uri"], asked["state"]))
 }
 
 async fn token(State(google): State<Google>, body: String) -> Response {
     let asked: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes()).into_owned().collect();
-    let mut google = google.lock().unwrap();
+    let mut google = google.lock();
     google.grants.push(asked["grant_type"].clone());
     assert_eq!((&*asked["client_id"], &*asked["client_secret"]), ("our-hub", "not-much-of-one"));
     let is_right = match &*asked["grant_type"] {
@@ -95,7 +92,7 @@ async fn token(State(google): State<Google>, body: String) -> Response {
 }
 
 async fn revoke(State(google): State<Google>, body: String) {
-    google.lock().unwrap().given_back.push(body);
+    google.lock().given_back.push(body);
 }
 
 async fn principal(Path(email): Path<String>) -> Redirect {
@@ -106,7 +103,7 @@ async fn principal(Path(email): Path<String>) -> Redirect {
 /// Everything else is the calendar. It takes a password too.
 async fn calendar(State(google): State<Google>, request: Request) -> Response {
     let ((behind, key), access) = {
-        let google = google.lock().unwrap();
+        let google = google.lock();
         (google.behind.clone(), google.access.clone())
     };
     let (parts, body) = request.into_parts();
@@ -177,7 +174,7 @@ async fn google() -> (Google, String, TestHub, Session, Uuid) {
 
 /// A hub that knows this Google.
 async fn hub(google: &Google, address: String) -> TestHub {
-    let mail = google.lock().unwrap().mail.address().to_owned();
+    let mail = google.lock().mail.address().to_owned();
     TestHub::start_with(|config| {
         config.sign_in_service = Some(address);
         config.mail_service = Some(mail);
@@ -289,11 +286,11 @@ async fn signs_in_on_the_page_of_the_service() {
     assert!(matches!(service().await.sign_in, SignIn::Page { .. }));
 
     // Who does not let the hub see the calendar is told so.
-    google.lock().unwrap().allows = "openid";
+    google.lock().allows = "openid";
     assert!(words(sign_in(&anna, &calendars, None).await.unwrap_err()).contains("keep this permission selected"));
     assert!(anna.accounts().await.unwrap().is_empty());
 
-    google.lock().unwrap().allows = CALENDARS;
+    google.lock().allows = CALENDARS;
     let found = sign_in(&anna, &calendars, None).await.unwrap();
     assert_eq!((found.account.username.as_str(), found.account.has_password), (EMAIL, false));
     let account = found.account.id;
@@ -303,21 +300,21 @@ async fn signs_in_on_the_page_of_the_service() {
     assert!(emil.accounts().await.unwrap().is_empty());
 
     // The key ends early, and the hub gets another one without anybody noticing.
-    google.lock().unwrap().access.clear();
-    let before = google.lock().unwrap().grants.len();
+    google.lock().access.clear();
+    let before = google.lock().grants.len();
     anna.add_event(&event(here, "Party", 20)).await.unwrap();
     has(&there, work, "Party").await;
-    assert_eq!(google.lock().unwrap().grants[before..], ["refresh_token"]);
+    assert_eq!(google.lock().grants[before..], ["refresh_token"]);
 
     // Somebody takes the hub's access away there. It says so, and signing in again repairs it.
     {
-        let mut google = google.lock().unwrap();
+        let mut google = google.lock();
         google.has_ended = true;
         google.access.clear();
     }
     anna.add_event(&event(here, "Later", 21)).await.unwrap();
     assert!(locked_out(&anna, Part::Calendars).await.contains("again"));
-    google.lock().unwrap().has_ended = false;
+    google.lock().has_ended = false;
     let again = sign_in(&anna, &calendars, Some(account)).await.unwrap();
     assert_eq!(again.account.id, account);
     has(&there, work, "Later").await;
@@ -325,17 +322,17 @@ async fn signs_in_on_the_page_of_the_service() {
     // For the mail, Google has to say yes first. The page then asks for both.
     let refused = anna.turn_on(account, Part::Mail, Places::default()).await.unwrap();
     assert_eq!((used(&refused), refused.problems[0].helps), (vec![Part::Calendars], Helps::SignIn));
-    google.lock().unwrap().allows = MAIL;
+    google.lock().allows = MAIL;
     let less = words(sign_in(&anna, &[Part::Mail], Some(account)).await.unwrap_err());
     assert!(less.contains("no access to your calendars"), "{less}");
-    google.lock().unwrap().allows = BOTH;
+    google.lock().allows = BOTH;
     let both = sign_in(&anna, &[Part::Mail], Some(account)).await.unwrap();
     assert_eq!((both.account.id, used(&both)), (account, vec![Part::Mail, Part::Calendars]));
     assert!(both.problems.is_empty() && anna.mailboxes().await.unwrap()[0].id == account);
     has(&anna, here, "Planning").await;
 
     anna.remove_account_elsewhere(account).await.unwrap();
-    assert_eq!(google.lock().unwrap().given_back, ["token=for+later"]);
+    assert_eq!(google.lock().given_back, ["token=for+later"]);
     assert!(anna.mailboxes().await.unwrap().is_empty());
     assert!(anna.calendars().await.unwrap().iter().all(|calendar| calendar.id != here));
 }
@@ -381,7 +378,7 @@ async fn one_password_opens_the_mail_and_the_calendars() {
     }
 
     // The mail does not take the password any more. The hub says so where the person looks first.
-    google.lock().unwrap().mail.set_password(EMAIL, "another one");
+    google.lock().mail.set_password(EMAIL, "another one");
     let hub = hub.restart().await;
     locked_out(&emil, Part::Mail).await;
     let notices = emil.notices().await.unwrap();
@@ -403,7 +400,7 @@ async fn a_password_can_be_good_for_one_of_them_only() {
     let (google, address, _behind, _there, _work) = google().await;
     let hub = hub(&google, address.clone()).await;
     let emil = owner(&hub).await;
-    google.lock().unwrap().mail.set_password(EMAIL, "only for mail");
+    google.lock().mail.set_password(EMAIL, "only for mail");
 
     let mail = emil.open_account(&with_password(&address, "only for mail", &[Part::Mail, Part::Calendars])).await;
     let mail = mail.unwrap();

@@ -333,7 +333,7 @@ impl Explorer {
                 .justify_center()
                 .size(mark)
                 .rounded(mark * 0.3)
-                .bg(c.accent)
+                .bg(c.accent_ground)
                 .child(Icon::Named("homes").size(mark * 0.66).text_color(c.on_accent))
                 .into_any_element(),
         };

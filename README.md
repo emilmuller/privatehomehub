@@ -63,9 +63,10 @@ This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose
 
 - `--fresh` starts again with new data.
 - `--friends` adds a second home that is connected to the first. Sign in there as `kari` or `nils`, for example with `HOMEHUB_SIGN_IN=kari:123@127.0.0.1:7446`.
+- `--online` lets devices, browsers and other homes connect from the internet, to try remote access. Everyone knows the passwords of a test home, so only use it for a short time.
 - `--friends --fork` lets this second home run a changed version, with features that the first one doesn't have. Use it to see how the app shows them.
 - `--practice-restore` backs up a new home, restores it as a new hub, and lists what is different there.
-- `--allow-local-web` lets the assistant use a sample shop. Ask it to “order the stroller” to see how it signs in and asks before it orders.
+- The assistant can use a sample shop and a sample clinic. Ask it to “order the stroller” to see how it signs in and asks before it orders.
 - With `HOMEHUB_SIGN_IN=bob:123` the app signs in to the test home automatically and leaves the accounts of the real app unchanged.
 
 To add sample data for a feature, add a module to `crates/hub-test-home`.
@@ -122,31 +123,31 @@ To connect Home Assistant, open **Settings**, then **Plugins**, and enter its ad
 
 To connect anything else, describe it on the same page. The AI writes the plugin, and you see what it can access before you add it.
 
-### Add-ons
-
-You can send a page that your assistant built to a friend's home. Open the page, select **Send a copy** in its menu and choose the home. They get the page without anything that you saved on it.
-
-What other homes send you is under **Settings** > **Customize**. Select **Review** to see what an add-on can access and what data it saves. **Try** opens it with a copy of your data, which is deleted when the trial ends. **Add** adds it for you or for everyone at home. An add-on can't access anything that isn't listed. If you like the idea more than the page, select **Build your own**, and your assistant builds a similar page for your home.
-
 ### Feature requests
 
 When the assistant can't do something because the app doesn't support it yet, it adds a feature request under **Settings** > **Customize**. You can add your own, and ask the assistant to try again later. To suggest one to the developers, select **Create GitHub issue**. You see the exact text first, and nothing is public until you create the issue on GitHub. When an update brings the feature, you get a notification.
 
-A friend may have a page that does it already. To ask them, select **Send to another home**. They see your text in the same place and can send you a copy of their page, or have their assistant build one.
-
 ### Groups
 
-A group shares files, photos, calendars, contacts and a wiki, and has its own chat. If the assistant is in that chat, it can use what's shared with the group. To create a group, open **People** and select **New group**. You also find it in **Messages**, in **Files** and wherever you choose who something is visible to. To share something with a group, select **Share** and then the group, or drop files on the group's page. People who aren't in a group can't see that it exists. You can add friends from other homes to a group's chat, but they don't see its files or calendars. A deleted group can be restored for 30 days.
+A group shares files, photos, calendars, contacts and a wiki, and has its own chat. If the assistant is in that chat, it can use what's shared with the group. To create a group, open **People** and select **New group**. You also find it in **Messages**, in **Files** and wherever you choose who something is visible to. To share something with a group, select **Share** and then the group, or drop files on the group's page. To share with several groups, or with a group and other people, select **People and groups**. You see by name who can see it in the end. People who join one of the groups later can see it too, and people who leave it can't any more. People who aren't in a group can't see that it exists. You can add friends from other homes to a group's chat, but they don't see its files or calendars. A deleted group can be restored for 30 days.
 
 ### Meeting links
 
 Select **New meeting** in **Messages**, or turn on **Video meeting** in a calendar event, and copy the meeting link. Whoever has the link can ask to join in a browser, without an account. Someone in the call has to admit them. In Chrome, Edge and Firefox, guests can keep the call in a mini window while they use or share another tab.
 
-Meeting links open a page at `https://emilmuller.github.io/privatehomehub/meet/`, which `.github/workflows/meet.yml` publishes from `crates/hub-guests/page`. To host the page yourself, copy that folder to a web server with HTTPS and start the hub with `--guest-page https://meet.example.com/`.
+Meeting links open a page at `https://emilmuller.github.io/privatehomehub/meet/`, which `.github/workflows/pages.yml` publishes from `crates/hub-guests/page`. To host the page yourself, copy that folder to a web server with HTTPS and start the hub with `--guest-page https://meet.example.com/`.
 
 ### Remote access
 
 To use the app away from home, open **Settings**, then **Your home**, and turn on **Remote access**. It works without changes to the router and without another account. Devices that are signed in can then connect from anywhere, and people in other places can join with an invitation. Remote access is off by default.
+
+### Browser access
+
+To use the hub on a phone or a computer without the app, turn on **Remote access** in **Settings**, then **Your home**, and **Browser access** below it. Open `https://emilmuller.github.io/privatehomehub/` in a browser and sign in with a passkey. Without a passkey, select **Approve on another device** and enter the code in the app under **Settings**, then **Sign-in and security**, then **Sign in on a browser**.
+
+The browser is signed out automatically after 15 minutes without activity, and nothing is stored on the device. Chats, calls and folders on the computer aren't available in a browser yet.
+
+`.github/workflows/pages.yml` publishes the page from `crates/hub-in-browser`. The page is the same for every home and contains no names.
 
 ### Connected homes
 
@@ -154,7 +155,7 @@ Open **People**, then **Other homes**, and invite another home. You get an invit
 
 Connected homes can message and call each other, share albums, and see the posts you share with them.
 
-Hubs and remote devices connect through a relay, which only sees encrypted data. The default is the public relays of [iroh](https://www.iroh.computer), which are meant for testing. To use your own, run `iroh-relay` on a server and start the hub with `--relay https://relay.example.com`. If remote access is off and no home is connected, the hub only uses a relay for meeting links.
+Hubs and remote devices connect through a relay, which only sees encrypted data. The default is the public relays of [iroh](https://www.iroh.computer), which are free but meant for testing. To run your own, open **Settings**, then **Your home**, and choose **Change** next to **Relay**. The app shows a script that turns a small rented Linux server into your relay. The relay gets its certificate and its updates automatically, needs no domain name, and only works for people who know its address. If remote access is off and no home is connected, the hub only uses a relay for meeting links.
 
 ## Manage the hub
 

@@ -1,12 +1,13 @@
 //! The tables of the databases, which belong to the wiki like its pages. [`AllTables`] lists them. [`table`] shows one of
-//! them and lets people change it, in a [`grid`] or in the form of a [`row`].
+//! them and lets people change it, in a [`grid`] or in the form of a [`row`], which also shows its [`origins`].
 
 mod grid;
+mod origins;
 mod row;
 mod table;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, EventEmitter, Window, div, px};
+use gpui_kit::{AnyElement, Context, EventEmitter, Role, Window, div, px};
 use hub_app::{Loaded, audiences, seen_by, words::many};
 use hub_client::protocol::tables::TableCard;
 use hub_ui::{
@@ -47,6 +48,7 @@ impl AllTables {
         let about = Some(card.about.clone()).filter(|about| !about.is_empty());
         div()
             .id(card.name.clone())
+            .role(Role::Button)
             .aria_label(card.title.clone())
             .flex()
             .items_center()

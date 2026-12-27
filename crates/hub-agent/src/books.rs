@@ -11,7 +11,7 @@ use hub_protocol::{
     activity::Sent,
     ai::{
         AiEffort, AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Effects, Made,
-        Notification, WaitsFor,
+        Notification, RunsOn, WaitsFor,
         computer::{FileChange, Picture, Rules},
         handling::CameFrom,
         record::{Kept, Record},
@@ -103,6 +103,8 @@ pub struct Extras {
     /// Where those files are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_on: Option<Computer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran_on: Option<RunsOn>,
     /// The letter it is about, which people see with what the hub would add because of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paper: Option<Uuid>,
@@ -504,6 +506,8 @@ pub struct Letter {
     pub private: bool,
     pub pressed: Option<String>,
     effects: Option<Json<Effects>>,
+    /// The device of the person.
+    pub written_on: Option<Uuid>,
 }
 
 impl Letter {
@@ -537,6 +541,8 @@ pub struct NewLetter {
     pub pressed: Option<String>,
     /// What a helper did, with its report.
     pub effects: Effects,
+    /// The device of the person, if they wrote it.
+    pub written_on: Option<Uuid>,
 }
 
 impl NewLetter {
@@ -553,6 +559,7 @@ impl NewLetter {
             private,
             pressed: None,
             effects: Effects::default(),
+            written_on: None,
         }
     }
 }
@@ -776,6 +783,19 @@ impl Books {
         let visits = "insert into website_visits (conversation_id, website_id)
              select $1, website_id from website_visits where conversation_id = $2 on conflict do nothing";
         sqlx::query(visits).bind(id).bind(other).execute(&self.pool).await.map(drop)
+    }
+
+    /// No conversation works on this computer any more.
+    pub async fn leave(&self, device: Uuid) -> Result<()> {
+        let query = "update conversations set
+                workspace = case when workspace->>'device_id' = $1 then also_on->0 else workspace end,
+                also_on = case when workspace->>'device_id' = $1 then also_on - 0
+                    else coalesce((select jsonb_agg(place order by at)
+                        from jsonb_array_elements(also_on) with ordinality as places (place, at)
+                        where place->>'device_id' <> $1), '[]') end
+            where workspace->>'device_id' = $1
+                or exists (select from jsonb_array_elements(also_on) as place where place->>'device_id' = $1)";
+        sqlx::query(query).bind(device.to_string()).execute(&self.pool).await.map(drop)
     }
 
     /// Where a conversation works from now on, unless its project decides that.
@@ -1360,8 +1380,8 @@ impl Books {
         let content = without_nul(&letter.content)?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
-                 quiet, pressed, effects)
-             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11) returning id",
+                 quiet, pressed, effects, written_on)
+             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning id",
         )
         .bind(talk)
         .bind(word(letter.origin))
@@ -1374,6 +1394,7 @@ impl Books {
         .bind(letter.quiet)
         .bind(&letter.pressed)
         .bind(Some(&letter.effects).filter(|effects| !effects.is_empty()).map(Json))
+        .bind(letter.written_on)
         .fetch_one(connection)
         .await
     }
@@ -1388,6 +1409,16 @@ impl Books {
              where key = $2 and ($3 and conversation_id is null or conversation_id in (select id from whole)))"
         );
         sqlx::query_scalar(AssertSqlSafe(query)).bind(talk).bind(key).bind(for_good).fetch_one(&self.pool).await
+    }
+
+    /// The keys of everything that is allowed in a conversation, also for good, and begins like this.
+    pub async fn allowed_in(&self, talk: Uuid, start: &str) -> Result<Vec<String>> {
+        let query = format!(
+            "{WHOLE} select distinct key from permissions
+             where starts_with(key, $2) and (conversation_id is null or conversation_id in (select id from whole))
+             order by key"
+        );
+        sqlx::query_scalar(AssertSqlSafe(query)).bind(talk).bind(start).fetch_all(&self.pool).await
     }
 
     /// The conversation that people mean when they say something about this one: for a helper the one that it works for,

@@ -13,7 +13,7 @@ use crate::{
     ActiveStyle, Icon, Picture, StyledText,
     button::OnClick,
     colors::legible,
-    faces::{Face, face},
+    faces::{CIRCLE, Face, Faces, Wanted, whole_face},
     focus::KeyboardFocus,
     motion::{Lights, hovered},
     progress_ring_on,
@@ -26,25 +26,35 @@ use crate::{
 pub struct Avatar {
     name: SharedString,
     person: Option<Uuid>,
+    /// The logo of the company they write for, in case there is no picture of them.
+    logo: Option<Uuid>,
     /// Shown instead of whatever is known.
     face: Option<Face>,
     size: Pixels,
     round: f32,
 }
 
-/// How round everything about a person is, as a share of its width: a circle.
-const CIRCLE: f32 = 0.5;
-/// The same for a group, which tells it apart from a person at a glance.
+/// How wide the face of somebody is at least. A smaller one only shows that there is somebody, but not who. Where there is no
+/// room for it, a row gets higher, or shows fewer faces and how many more there are.
+pub const LEAST_FACE: Pixels = px(28.);
+
+/// How round a group is, as a share of its width, which tells it apart from a person at a glance.
 pub const GROUP: f32 = 0.34;
 
 impl Avatar {
     pub fn new(name: impl Into<SharedString>) -> Self {
-        Self { name: name.into(), person: None, face: None, size: px(32.), round: CIRCLE }
+        Self { name: name.into(), person: None, logo: None, face: None, size: px(32.), round: CIRCLE }
     }
 
     /// Whose picture it is. Without this it shows initials, which is also right for people from other homes.
     pub fn of(mut self, person: impl Into<Option<Uuid>>) -> Self {
         self.person = person.into();
+        self
+    }
+
+    /// The logo of a company, which it shows if nobody has chosen a picture.
+    pub fn logo(mut self, logo: impl Into<Option<Uuid>>) -> Self {
+        self.logo = logo.into();
         self
     }
 
@@ -77,9 +87,15 @@ impl RenderOnce for Avatar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let pixels = self.size.as_f32() * window.scale_factor();
-        let radius = self.size * self.round;
-        let shown = self.face.map(|face| face.at(pixels));
-        if let Some(face) = shown.or_else(|| face(self.person?, pixels, cx)) {
+        let known = |id: Option<Uuid>| id.and_then(|id| whole_face(id, cx));
+        let shown = self.face.or_else(|| known(self.person)).or_else(|| known(self.logo));
+        let round = shown.as_ref().filter(|_| self.round == CIRCLE).map_or(self.round, Face::round);
+        let radius = self.size * round;
+        if shown.is_none() {
+            self.person.into_iter().for_each(|person| Faces::want(Wanted::Face(person), cx));
+            self.logo.into_iter().for_each(|logo| Faces::want(Wanted::Logo(logo), cx));
+        }
+        if let Some(face) = shown.map(|face| face.at(pixels)) {
             // A picture can be as light or as dark as what is behind it.
             let edge =
                 div().absolute().inset_0().rounded(radius).border_1().border_color(style.colors.text.opacity(0.1));
@@ -239,7 +255,7 @@ static PORTRAITS: LazyLock<[(Hsla, Hsla); 12]> = LazyLock::new(|| {
     ];
     HUES.map(|hue| {
         let color = rgb(hue.fill(false)).into();
-        (legible(color, white(), 2.9), legible(color, white(), 4.2))
+        (legible(color, white(), 3.7), legible(color, white(), 5.2))
     })
 });
 
@@ -526,8 +542,9 @@ impl Selectable for Profile {
 
 impl RenderOnce for Profile {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const HIGH: Pixels = px(36.);
         let style = cx.style();
-        let radius = style.metrics.control_radius + px(4.);
+        let radius = HIGH / 2.;
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let none = transparent_black();
         div()
@@ -538,8 +555,8 @@ impl RenderOnce for Profile {
             .flex()
             .items_center()
             .justify_center()
-            .h(px(36.))
-            .map(|this| if self.is_named { this.gap(px(8.)).px(px(6.)) } else { this.w(px(36.)) })
+            .h(HIGH)
+            .map(|this| if self.is_named { this.gap(px(8.)).pl(px(5.)).pr(px(14.)) } else { this.w(HIGH) })
             .rounded(radius)
             .track_focus(&focus.handle)
             .child(Avatar::new(self.name.clone()).of(self.person).size(px(26.)))

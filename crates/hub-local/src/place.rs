@@ -32,17 +32,51 @@ pub fn inside(folder: &Path, path: &str) -> Result<PathBuf, String> {
     if !place.starts_with(&root) {
         return Err(outside());
     }
-    if place.ancestors().any(is_of_a_hub) {
+    // What is above the folder itself was looked at when somebody went into it.
+    if place.ancestors().take_while(|above| above.starts_with(&root)).any(is_of_a_hub) {
         return Err(format!("{path} belongs to the hub itself and can't be accessed this way"));
     }
     place.extend(missing.into_iter().rev());
     Ok(place)
 }
 
+/// Another folder that the person has allowed for something. If it is a link, they were asked about the wrong one.
+pub fn elsewhere(folder: &str, is_new: bool) -> Result<PathBuf, String> {
+    let wrong = |error: io::Error| format!("{folder}: {error}");
+    let given = Path::new(folder);
+    let there = given.ancestors().find(|place| place.exists()).unwrap_or(given);
+    let real = there.canonicalize().map_err(wrong)?;
+    let name = real.to_string_lossy();
+    // Windows writes it like this so that it can be longer.
+    let name = name
+        .strip_prefix(r"\\?\UNC\")
+        .map_or_else(|| name.strip_prefix(r"\\?\").unwrap_or(&name).to_owned(), |share| format!(r"\\{share}"));
+    let is_same = match cfg!(windows) {
+        true => Path::new(&name.to_lowercase()) == Path::new(&there.to_string_lossy().to_lowercase()),
+        false => Path::new(&name) == there,
+    };
+    if !is_same {
+        return Err(format!("{} leads to {name}. Use that path instead", there.display()));
+    }
+    if is_in_a_hub(&real) {
+        return Err(format!("{folder} belongs to the hub itself and can't be accessed this way"));
+    }
+    if is_new {
+        fs::create_dir_all(given).map_err(wrong)?;
+    }
+    // Somebody can also look through a single file.
+    Ok(if real.is_file() { there.parent().unwrap_or(there).to_owned() } else { given.to_owned() })
+}
+
 /// Whether a hub keeps its data in this folder. It holds everybody's data and the keys to it, so the AI never gets in
 /// there, whoever runs the hub and wherever it is.
 pub fn is_of_a_hub(folder: &Path) -> bool {
     folder.join("secrets/identity").exists()
+}
+
+/// Whether a folder is in there, also if a link leads to it.
+pub fn is_in_a_hub(folder: &Path) -> bool {
+    folder.canonicalize().as_deref().unwrap_or(folder).ancestors().any(is_of_a_hub)
 }
 
 /// For changes. What git runs by itself is in its own folder, so writing there would be a way around the permission for

@@ -3,7 +3,6 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -13,6 +12,7 @@ use hub_protocol::{
     chats::{Address, NewPosition, POSITIONS, Sealed, SealedPosition},
 };
 use jiff::Timestamp;
+use parking_lot::{Mutex, MutexGuard};
 use uuid::Uuid;
 
 use crate::{Messages, MessagesError, Result, Sender, hub_key};
@@ -48,7 +48,7 @@ pub struct PositionForAi {
 
 impl Messages {
     fn kept(&self) -> MutexGuard<'_, HashMap<(Uuid, Uuid), Kept>> {
-        self.0.positions.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.positions.lock()
     }
 
     pub(crate) fn forget_old_positions(&self) {

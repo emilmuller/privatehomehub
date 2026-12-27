@@ -1,12 +1,13 @@
 //! The hub, and what there is to do with it from a terminal.
 
-use std::{fs::OpenOptions, io::Write, path::PathBuf, process::ExitCode, sync::Mutex};
+use std::{fs::OpenOptions, io::Write, path::PathBuf, process::ExitCode};
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use hub_protocol::{Folder, PlaceConfig, setup::Said};
 use hub_server::{Config, End, Installed, Maintenance, StartByItself, Wishes};
 use jiff::tz::TimeZone;
+use parking_lot::Mutex;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
@@ -191,7 +192,8 @@ async fn install_for_app(config: &Config, wishes: Wishes, to: Option<PathBuf>) -
     let say = |said: Said| {
         let words = serde_json::to_string(&said).expect("words always fit into JSON");
         // The app may have gone away. The hub is put in place anyway.
-        let _ = to.lock().map(|mut to| writeln!(to, "{words}").and_then(|()| to.flush()));
+        let mut to = to.lock();
+        let _ = writeln!(to, "{words}").and_then(|()| to.flush());
     };
     let installed = hub_server::install(config, wishes, |words| say(Said::Doing(words.into()))).await;
     say(match installed {

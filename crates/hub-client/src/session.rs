@@ -9,11 +9,13 @@ use futures::{
     future::{Either, select},
 };
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
+use hub_passkey::Authenticator;
 use hub_protocol::{
-    AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces,
-    FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName, NewInvite,
-    NewPerson, NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown,
-    ProblemCode, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
+    AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, ChooseRelay, CodeFinish, CodeStart, CodeStarted, Device,
+    FindPlaces, FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName,
+    NewInvite, NewPasswordFinish, NewPasswordStart, NewPasswordStarted, NewPerson, NewRelay, NewRestorePoint, Outside,
+    Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode, Proof, RemoteAccess,
+    RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
     emergency::EMERGENCY_HEADER, weather::Forecast,
 };
 use jiff::Timestamp;
@@ -161,6 +163,13 @@ fn small(mut place: Place) -> Place {
     place
 }
 
+/// How somebody who is signed in shows that it is them, before something about signing in changes.
+pub enum ItIsMe {
+    Password(String),
+    /// Whatever asks them for one of their passkeys.
+    Passkey(Arc<dyn Authenticator>),
+}
+
 impl Session {
     /// `code` is what [`choose_code`](Self::choose_code) has left on this device, perhaps some time ago.
     pub(crate) fn new(
@@ -246,7 +255,7 @@ impl Session {
         road.follow();
         inner.is_silent.send_replace(true);
         // It may be there after all, only not where it was the last time.
-        tokio::spawn(async move { road.look().await.map(drop) });
+        hub_tasks::spawn(async move { road.look().await.map(drop) });
         Some(Self(inner, Some(copies.into()), None))
     }
 
@@ -317,13 +326,26 @@ impl Session {
         })
     }
 
-    /// Whether devices find the hub when they are not at home. Only for administrators.
-    pub async fn is_open_from_anywhere(&self) -> Result<bool, Error> {
-        self.get("/hub/away").await.map(|FromAnywhere { on }| on)
+    /// Who gets to the hub when they are not at home.
+    pub async fn from_anywhere(&self) -> Result<RemoteAccess, Error> {
+        self.get("/hub/away").await
     }
 
-    pub async fn open_from_anywhere(&self, on: bool) -> Result<(), Error> {
-        self.send(Method::PUT, "/hub/away", |request| request.json(&FromAnywhere { on })).await.map(drop)
+    /// Only for administrators.
+    pub async fn set_from_anywhere(&self, who: FromAnywhere) -> Result<(), Error> {
+        self.send(Method::PUT, "/hub/away", |request| request.json(&who)).await.map(drop)
+    }
+
+    /// How to set up a relay of one's own. Only for administrators.
+    pub async fn new_relay(&self) -> Result<NewRelay, Error> {
+        self.get("/hub/relay").await
+    }
+
+    /// Has the hub use the relay at this address, or the public ones without any. It looks first whether that responds.
+    /// Only for administrators.
+    pub async fn choose_relay(&self, address: Option<String>) -> Result<(), Error> {
+        let choice = ChooseRelay { address };
+        self.send(Method::PUT, "/hub/relay", |request| request.json(&choice)).await.map(drop)
     }
 
     pub fn hub(&self) -> &Hub {
@@ -384,6 +406,30 @@ impl Session {
         Ok(())
     }
 
+    /// Chooses another password. Everything else that gets in stays, unless the others are to be signed out: then only
+    /// this device does.
+    pub async fn change_password(&self, by: ItIsMe, new: &str, sign_out_others: bool) -> Result<(), Error> {
+        // First, so that nobody waits for the rest if it is wrong.
+        let proof = match by {
+            ItIsMe::Password(old) => {
+                let line = &self.0.line;
+                Proof::Password(line.hub().prove_password(&self.0.username, &old, line.device_key()).await?)
+            }
+            ItIsMe::Passkey(keeper) => Proof::Passkey(self.show_passkey(keeper).await?),
+        };
+        let (registration, request) = Registration::start(new).map_err(|_| Error::Protocol)?;
+        let request = NewPasswordStart { request: request.into() };
+        let started: NewPasswordStarted = self.post("/auth/password/start", &request).await?;
+        let result = slow(move || registration.finish(&started.response.0)).await?;
+        let finish = NewPasswordFinish {
+            proof,
+            upload: result.upload.into(),
+            wrapped_account_key: self.account_key().wrap(&result.export_key).into(),
+            sign_out_others,
+        };
+        self.send(Method::POST, "/auth/password/finish", |request| request.json(&finish)).await.map(drop)
+    }
+
     pub async fn devices(&self) -> Result<Vec<Device>, Error> {
         self.get("/devices").await
     }
@@ -418,7 +464,7 @@ impl Session {
     pub async fn map_town(&self, square: hub_map::Tile) -> Result<Option<hub_map::Town>, Error> {
         let path = format!("/map/towns/{}/{}", square.x, square.y);
         let packed = self.send(Method::GET, &path, |request| request).await?.bytes().await?;
-        Ok(tokio::task::spawn_blocking(move || hub_map::Town::unpack(&packed)).await.ok().flatten())
+        Ok(hub_tasks::spawn_blocking(move || hub_map::Town::unpack(&packed)).await.ok().flatten())
     }
 
     /// Addresses, businesses and towns, the best first. `latitude` and `longitude` are where somebody looks now.

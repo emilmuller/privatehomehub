@@ -10,8 +10,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EntityId, Hsla, Pixels, SharedString, Subscription, Task, Window, div, px, rgb};
 use hub_app::{
-    Account, Hit, HomeLocation, Loaded, PLACE_TOPICS, can_undo, failure, gone, icon_of, keep_in, on_change, online,
-    says_nothing,
+    Account, AskHub, Hit, HomeLocation, Loaded, PLACE_TOPICS, can_undo, failure, gone, icon_of, keep_in, on_change,
+    online, says_nothing,
 };
 use hub_calendar_ui::Tint;
 use hub_client::{
@@ -254,10 +254,8 @@ impl MapPage {
                 let here = self.here(cx);
                 let asked =
                     FindPlaces { places: vec![words.to_string()], latitude: here.latitude, longitude: here.longitude };
-                let call = online(cx, async move { session.find_places(&asked).await });
-                self.looking = cx.spawn(async move |this, cx| {
-                    let found = call.await;
-                    let _ = this.update(cx, |this, cx| match found.map(|found| found.into_iter().next().flatten()) {
+                self.looking = cx.ask(async move { session.find_places(&asked).await }, move |this, found, cx| {
+                    match found.map(|found| found.into_iter().next().flatten()) {
                         Ok(Some(place)) => this.show(this.as_shown(place, cx), cx),
                         Ok(None) => {
                             this.trouble = Some(format!("Couldn't find “{words}” on the map.").into());
@@ -267,7 +265,7 @@ impl MapPage {
                             this.trouble = Some(failure(&error, cx));
                             cx.notify();
                         }
-                    });
+                    }
                 });
             }
         }
@@ -283,17 +281,13 @@ impl MapPage {
 
     fn fetch_saved(&mut self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let call = online(cx, async move { session.saved_places().await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            let _ = this.update(cx, |this, cx| {
-                match answer {
-                    Ok(saved) => this.saved = Loaded::Ready(saved),
-                    Err(error) if this.saved.ready().is_none() => this.saved = Loaded::Failed(failure(&error, cx)),
-                    Err(_) => {}
-                }
-                this.arrange(cx);
-            });
+        cx.ask(async move { session.saved_places().await }, |this, answer, cx| {
+            match answer {
+                Ok(saved) => this.saved = Loaded::Ready(saved),
+                Err(error) if this.saved.ready().is_none() => this.saved = Loaded::Failed(failure(&error, cx)),
+                Err(_) => {}
+            }
+            this.arrange(cx);
         })
         .detach();
     }
@@ -304,16 +298,12 @@ impl MapPage {
         }
         let (session, home) = (Account::session(cx), home_spot(cx));
         let (today, home) = (ZonedDateTime::now().date(), home.map(|home| (home.latitude, home.longitude)));
-        let call = online(cx, async move { session.events_on_map(today, home).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            let _ = this.update(cx, |this, cx| {
-                match answer {
-                    Ok(events) => this.events = Loaded::Ready(events),
-                    Err(error) => tracing::debug!(%error, "the events are not on the map"),
-                }
-                this.arrange(cx);
-            });
+        cx.ask(async move { session.events_on_map(today, home).await }, |this, answer, cx| {
+            match answer {
+                Ok(events) => this.events = Loaded::Ready(events),
+                Err(error) => tracing::debug!(%error, "the events are not on the map"),
+            }
+            this.arrange(cx);
         })
         .detach();
     }
@@ -329,16 +319,12 @@ impl MapPage {
         let area =
             MapArea { south: low.latitude, west: low.longitude, north: high.latitude, east: high.longitude, apart };
         let session = Account::session(cx);
-        let call = online(cx, async move { session.photos_on_map(&area).await });
-        self.counting = cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            let _ = this.update(cx, |this, cx| match answer {
-                Ok(photos) => {
-                    this.photos = photos;
-                    this.arrange(cx);
-                }
-                Err(error) => tracing::debug!(%error, "the photos are not on the map"),
-            });
+        self.counting = cx.ask(async move { session.photos_on_map(&area).await }, |this, answer, cx| match answer {
+            Ok(photos) => {
+                this.photos = photos;
+                this.arrange(cx);
+            }
+            Err(error) => tracing::debug!(%error, "the photos are not on the map"),
         });
     }
 
@@ -616,16 +602,12 @@ impl MapPage {
 
     fn open_photos(&mut self, group: &PhotosThere, cx: &mut Context<Self>) {
         let (session, area, first) = (Account::session(cx), group.area, group.photo);
-        let call = online(cx, async move { session.photos_from(&area).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            let _ = this.update(cx, |this, cx| match answer {
-                Ok(photos) => show_photos(photos, first, cx),
-                Err(error) => {
-                    this.trouble = Some(failure(&error, cx));
-                    cx.notify();
-                }
-            });
+        cx.ask(async move { session.photos_from(&area).await }, move |this, answer, cx| match answer {
+            Ok(photos) => show_photos(photos, first, cx),
+            Err(error) => {
+                this.trouble = Some(failure(&error, cx));
+                cx.notify();
+            }
         })
         .detach();
     }
@@ -661,25 +643,21 @@ impl MapPage {
     fn look(&mut self, spot: Spot, name: &str, cx: &mut Context<Self>) {
         let (session, name) = (Account::session(cx), name.to_owned());
         let is_known = !name.is_empty();
-        let call = online(cx, async move { session.look_at_map(spot, &name).await });
-        self.looking = cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(shown) = this.shown.as_mut().filter(|shown| shown.spot() == spot) {
-                    shown.is_looking = false;
-                    if let Ok(found) = answer {
-                        let place = &mut shown.place;
-                        if !is_known && !found.name.is_empty() {
-                            place.name = found.name;
-                        }
-                        if place.kind.is_empty() {
-                            place.kind = found.kind;
-                        }
-                        (place.address, place.phone, place.website) = (found.address, found.phone, found.website);
+        self.looking = cx.ask(async move { session.look_at_map(spot, &name).await }, move |this, answer, cx| {
+            if let Some(shown) = this.shown.as_mut().filter(|shown| shown.spot() == spot) {
+                shown.is_looking = false;
+                if let Ok(found) = answer {
+                    let place = &mut shown.place;
+                    if !is_known && !found.name.is_empty() {
+                        place.name = found.name;
                     }
+                    if place.kind.is_empty() {
+                        place.kind = found.kind;
+                    }
+                    (place.address, place.phone, place.website) = (found.address, found.phone, found.website);
                 }
-                this.arrange(cx);
-            });
+            }
+            this.arrange(cx);
         });
     }
 
@@ -826,24 +804,20 @@ impl MapPage {
         let new =
             SavePlace { audience, place: NewPlace { name, address, latitude, longitude, icon: None, country: None } };
         let session = Account::session(cx);
-        let call = online(cx, async move { session.save_place(&new).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            let _ = this.update(cx, |this, cx| {
-                match answer {
-                    Ok(saved) => {
-                        let (id, spot) = (saved.id, (saved.place.latitude, saved.place.longitude));
-                        let is_it = |shown: &&mut Shown| (shown.place.latitude, shown.place.longitude) == spot;
-                        if let Some(shown) = this.shown.as_mut().filter(is_it) {
-                            shown.saved = Some(id);
-                        }
-                        can_undo(move |session: Session| async move { session.remove_place(id).await }, cx);
-                        this.fetch_saved(cx);
+        cx.ask(async move { session.save_place(&new).await }, |this, answer, cx| {
+            match answer {
+                Ok(saved) => {
+                    let (id, spot) = (saved.id, (saved.place.latitude, saved.place.longitude));
+                    let is_it = |shown: &&mut Shown| (shown.place.latitude, shown.place.longitude) == spot;
+                    if let Some(shown) = this.shown.as_mut().filter(is_it) {
+                        shown.saved = Some(id);
                     }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                    can_undo(move |session: Session| async move { session.remove_place(id).await }, cx);
+                    this.fetch_saved(cx);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }

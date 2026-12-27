@@ -9,8 +9,12 @@ pub fn about(level: Autonomy) -> &'static str {
     match level {
         Autonomy::OnlyWhenAsked => "Does nothing until someone asks",
         Autonomy::Suggests => "Suggests one thing a day at most, and changes nothing before you accept",
-        Autonomy::HelpsOut => "Adds things and fills in what's missing a few times a day, and tells you about it",
-        Autonomy::WorksFreely => "Can also edit what's already there, day and night. You can undo every change",
+        Autonomy::HelpsOut => {
+            "Makes obvious changes and tells you about them. Suggests everything else, and never deletes anything"
+        }
+        Autonomy::WorksFreely => {
+            "Can also move, rename and delete what's already there, day and night. You can undo every change"
+        }
     }
 }
 
@@ -18,7 +22,10 @@ pub fn about(level: Autonomy) -> &'static str {
 pub fn about_shared(level: Autonomy) -> String {
     match level {
         Autonomy::OnlyWhenAsked => about(level).into(),
-        _ => format!("{}. Also reads new posts and notes right away", about(level)),
+        _ => {
+            let reads = "Also reads new posts and notes right away, and saves facts in the wiki and tasks in To-do";
+            format!("{}. {reads}", about(level))
+        }
     }
 }
 

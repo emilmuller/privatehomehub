@@ -145,7 +145,7 @@ fn inside(path: &str) -> Result<String, Error> {
 }
 
 /// The file that a link in an archive stands for. `None` if that is not in the archive.
-fn leading(from: &str, to: &str) -> Option<String> {
+pub fn leading(from: &str, to: &str) -> Option<String> {
     if to.starts_with('/') {
         return None;
     }

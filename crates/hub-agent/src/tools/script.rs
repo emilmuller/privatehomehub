@@ -5,13 +5,14 @@
 
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
 
 use futures::{StreamExt, TryStreamExt, stream};
+use parking_lot::Mutex;
 use rquickjs::{
     CatchResultExt, Coerced, Context, Ctx, Exception, Function, Promise, Runtime, Value as JsValue, function::Rest,
 };
@@ -263,7 +264,7 @@ fn run(
         *now = left_in_kept(&ctx).ok().flatten();
         result
     });
-    let mut log = std::mem::take(&mut *log.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut log = std::mem::take(&mut *log.lock());
     if let Some(size) = now.as_ref().map(String::len).filter(|size| *size > MOST_KEPT) {
         *now = None;
         log += &format!("[{size} characters are too many for `kept`, so it stays as it was. {MOST_KEPT} fit.]\n");
@@ -305,7 +306,7 @@ fn start<'js>(
     };
     let write = move |values: Rest<Coerced<String>>| {
         let line = values.0.into_iter().map(|value| value.0).collect::<Vec<_>>().join(" ");
-        let mut log = log.lock().unwrap_or_else(|e| e.into_inner());
+        let mut log = log.lock();
         if log.len() < 100_000 {
             log.push_str(&line);
             log.push('\n');

@@ -11,6 +11,7 @@ use crate::{
     ActiveStyle, AppIcon, Icon, Style, StyledText,
     button::OnClick,
     focus::KeyboardFocus,
+    frame::TitleSign,
     glass::paper,
     motion::{Late, Lights, USUAL_SPRING, moves_in_lists},
     page::CARD_EDGE,
@@ -184,7 +185,8 @@ pub fn head(
         .text_color(style.colors.text_secondary)
         .child(more.into());
     let name = div().flex_none().heading(&style, pt(21.)).child(name.into());
-    let words = div().flex().flex_1().min_w_0().items_end().gap(px(10.)).child(name).child(more);
+    let words = div().flex().min_w_0().items_end().gap(px(10.)).child(name).child(more);
+    let words = div().flex().flex_1().min_w_0().items_center().child(words).child(TitleSign);
     div().flex().items_center().gap(px(12.)).child(words).child(tools)
 }
 

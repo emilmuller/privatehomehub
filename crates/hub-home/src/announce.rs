@@ -7,7 +7,7 @@ use hub_live::{Live, Rows, To};
 use sqlx::{PgConnection, PgPool, postgres::PgListener};
 use uuid::Uuid;
 
-use crate::{Result, changes, guests, restore::Gate, undo};
+use crate::{Result, changes, origins, restore::Gate, undo};
 
 /// Says which tables changed, and the other one which rows.
 const TABLES: &str = "hub";
@@ -70,9 +70,7 @@ const TELL: &str = "
         perform hub.tell_ids(ids);
     end
     $$;
-    create or replace function hub.tell_rows() returns trigger language plpgsql
-    security definer set search_path = pg_catalog, pg_temp as $$
-    -- A guest may change a table and not read what the hub keeps about it, so this has the rights of the owner.
+    create or replace function hub.tell_rows() returns trigger language plpgsql as $$
     declare
         quiet text[];
         touched text[];
@@ -156,7 +154,7 @@ const LISTEN_IN: &str = "
 
 /// Makes every table say when it changes. Call it again after new tables were made.
 pub(crate) async fn give_voice(connection: &mut PgConnection) -> Result<()> {
-    for functions in [TELL, undo::FUNCTIONS, changes::FUNCTIONS, guests::HOUSE_RULES] {
+    for functions in [TELL, undo::FUNCTIONS, changes::FUNCTIONS, origins::FUNCTIONS] {
         // A hub that is newer than its database may have others.
         let bodies: Vec<_> = functions.split("$$").skip(1).step_by(2).collect();
         let same: i64 = sqlx::query_scalar(

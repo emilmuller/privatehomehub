@@ -1,4 +1,5 @@
 //! A PostgreSQL for as long as something is tried out.
+#![allow(dead_code, reason = "not everybody who has a room needs all of it")]
 
 use std::path::PathBuf;
 
@@ -37,7 +38,6 @@ impl Room {
     }
 
     /// The computer goes off without notice, and on again.
-    #[allow(dead_code, reason = "not everybody who has a room tries this out")]
     pub async fn lose_power(&mut self) {
         let (folder, programs) = (self.folder.path().join("postgres"), programs());
         Engine::halt(&folder, programs.as_deref()).await.unwrap();

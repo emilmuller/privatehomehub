@@ -2,14 +2,15 @@
 
 use hub_ai::{Lookup, LookupKind, Part, Stop};
 use hub_protocol::ai::{
-    AiPart, Call, Content, Effects, Entry as Shown, EntryBody, WaitsFor, computer::FileChange, record::Record,
+    AiPart, Call, Content, Conversation, Effects, Entry as Shown, EntryBody, WaitsFor, computer::FileChange,
+    record::Record,
 };
 use hub_words::shortened;
 use jiff::Timestamp;
 
 use crate::{
     books::{Body, Entry, Extras, StoredCall},
-    hidden, tasks, tools,
+    hidden, tasks, tools, work,
 };
 
 const HELPER: &str = "Helper “";
@@ -221,6 +222,7 @@ pub fn result(call: &str, output: &str, failed: bool, extras: &Extras) -> EntryB
         pictures: extras.pictures.clone(),
         changes: changes.map(|change| FileChange { diff: hidden::text(&change.diff), ..change.clone() }).collect(),
         changed_on: extras.changed_on.clone(),
+        ran_on: extras.ran_on.clone(),
         paper: extras.paper,
         record: hidden::record(&extras.record),
         sent: extras.sent.clone(),
@@ -261,7 +263,7 @@ fn part(part: &Part) -> AiPart {
 }
 
 /// A call that is not finished. It runs when it does not wait for a person.
-pub fn call(call: &StoredCall, waits_for: Option<WaitsFor>, record: Record) -> Call {
+pub fn call(talk: &Conversation, call: &StoredCall, waits_for: Option<WaitsFor>, record: Record) -> Call {
     let is_running = matches!(waits_for, None | Some(WaitsFor::Computer { .. }));
     Call {
         id: call.id,
@@ -269,6 +271,7 @@ pub fn call(call: &StoredCall, waits_for: Option<WaitsFor>, record: Record) -> C
         call: call.call.id.clone(),
         name: call.call.name.clone(),
         title: hidden::text(&tools::title(&call.call.name, &call.call.input)),
+        runs_on: work::runs_on(talk, call, waits_for.as_ref()),
         waits_for,
         // The caller may only just have started it.
         began_at: is_running.then(|| call.began_at.unwrap_or_else(Timestamp::now)),

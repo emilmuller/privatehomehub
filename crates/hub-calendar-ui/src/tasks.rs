@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Window, px};
-use hub_app::{Account, can_undo, failure, online};
+use hub_app::{Account, AskHub, can_undo, failure};
 use hub_client::{
     Session,
     protocol::calendar::{Look, Occurrence, TouchProvided, When},
@@ -85,16 +85,12 @@ impl CalendarPage {
         self.not_moved = None;
         // An answer that is on its way does not know about this yet.
         self.asked += 1;
-        let call = online(cx, call);
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(()) => then(cx),
-                    Err(error) => this.not_moved = Some(failure(&error, cx)),
-                }
-                this.load(cx);
-            })
+        cx.ask(call, |this, answer, cx| {
+            match answer {
+                Ok(()) => then(cx),
+                Err(error) => this.not_moved = Some(failure(&error, cx)),
+            }
+            this.load(cx);
         })
         .detach();
         cx.notify();

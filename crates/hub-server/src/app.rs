@@ -7,7 +7,6 @@ use axum::{
     routing::get,
 };
 use hub_accounts::Connections;
-use hub_add_ons::AddOns;
 use hub_agent::Agents;
 use hub_apps::Apps;
 use hub_atlas::Atlas;
@@ -35,7 +34,6 @@ use hub_plugins::Plugins;
 use hub_posts::Posts;
 use hub_protocol::{
     HubInfo, HubKey, HubLink, Me, POSTS, TALK,
-    add_ons::ADD_ONS,
     chats::{CALLS, CHATS},
     homes::{ALBUMS, CALENDARS, FILES, Feature, PEOPLE, SCREENS, Software},
     meet::GUESTS,
@@ -58,7 +56,10 @@ use crate::{
     arrivals::{self, Arrivals},
     auth,
     away::{self, Away},
-    circles, data, emergency, live, manage, passkeys, place,
+    circles, data, emergency,
+    jobs::Crashes,
+    live, manage, passkeys, place,
+    relay::{self, Relay},
     restore::{self, Restore},
     start_by_itself::{self, StartByItself},
 };
@@ -79,7 +80,6 @@ pub struct App {
     pub contacts: Contacts,
     pub facts: Facts,
     pub features: Features,
-    pub add_ons: AddOns,
     pub history: History,
     pub screens: Screens,
     pub agents: Agents,
@@ -98,6 +98,7 @@ pub struct App {
     pub skills: Skills,
     pub homes: Homes,
     pub away: Away,
+    pub relay: Relay,
     pub apps: Apps,
     pub live: Live,
     pub map: place::Map,
@@ -115,6 +116,7 @@ pub struct App {
     pub restore: Arc<Restore>,
     pub passkeys: Arc<passkeys::Passkeys>,
     pub about: Arc<About>,
+    pub crashes: Crashes,
 }
 
 /// Facts about this hub that do not change while it runs.
@@ -189,13 +191,13 @@ pub fn router(app: &App) -> Router {
         .merge(place::router())
         .merge(start_by_itself::router())
         .merge(away::router())
+        .merge(relay::router())
         .merge(live::router())
         .merge(restore::router())
         .with_state(app.clone());
     let small_requests = own
         .merge(hub_contacts::router(gate.clone(), app.contacts.clone()))
         .merge(hub_features::router(gate.clone(), app.features.clone()))
-        .merge(hub_add_ons::router(gate.clone(), app.add_ons.clone()))
         .merge(hub_facts::router(gate.clone(), app.facts.clone()))
         .merge(hub_changes::router(gate.clone(), app.history.clone()))
         .merge(hub_weather::router(
@@ -229,7 +231,7 @@ pub fn router(app: &App) -> Router {
         .merge(hub_screens::router(gate.clone(), app.screens.clone()))
         .merge(hub_plugins::router(gate.clone(), app.plugins.clone()))
         .merge(hub_connectors::router(gate.clone(), app.connectors.clone()))
-        .merge(hub_skills::router(gate.clone(), app.skills.clone()))
+        .merge(hub_skills::router(gate.clone(), app.skills.clone(), app.wikis.clone(), app.home.clone()))
         .merge(hub_messages::router(gate.clone(), app.messages.clone()))
         .merge(hub_posts::router(gate.clone(), app.posts.clone()))
         .merge(hub_chat_ai::router(gate.clone(), app.chat_ai.clone()))
@@ -271,7 +273,6 @@ pub fn between_homes(app: &App) -> (Router, hub_homes::About) {
         (vec![POSTS], hub_posts::between_homes(app.posts.clone(), homes.clone())),
         (vec![CALENDARS], hub_calendar::between_homes(app.calendars.clone(), homes.clone())),
         (vec![SCREENS], hub_screens::between_homes(homes.clone(), app.screens.clone())),
-        (vec![ADD_ONS], hub_add_ons::between_homes(app.add_ons.clone(), homes.clone())),
     ];
     let (mut routes, mut features) = (Router::new(), Vec::new());
     for (names, its) in known {

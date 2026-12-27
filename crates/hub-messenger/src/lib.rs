@@ -25,7 +25,7 @@ mod store;
 mod view;
 mod whereabouts;
 
-pub use content::{AiMark, Attachment, CallEnd, Content, Event, Preview, Text};
+pub use content::{AiMark, AiModels, Attachment, CallEnd, Content, Event, Preview, Text};
 pub use core::Wish;
 pub use identity::{Address, safety_number};
 pub use messenger::Messenger;

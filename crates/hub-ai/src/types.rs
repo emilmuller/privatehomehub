@@ -226,6 +226,12 @@ pub struct Reply {
     pub original: Option<Original>,
 }
 
+impl AsRef<Reply> for Reply {
+    fn as_ref(&self) -> &Reply {
+        self
+    }
+}
+
 impl Reply {
     pub fn text(&self) -> String {
         let texts: Vec<_> = self

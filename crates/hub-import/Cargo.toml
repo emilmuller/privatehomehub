@@ -13,6 +13,7 @@ hub-client.workspace = true
 hub-media.workspace = true
 hub-words.workspace = true
 jiff.workspace = true
+parking_lot.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

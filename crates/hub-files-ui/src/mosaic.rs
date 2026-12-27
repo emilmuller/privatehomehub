@@ -5,12 +5,9 @@ use gpui_kit::{AnyElement, App, Entity, Pixels, Role, Window, black, div, px, wh
 use hub_app::words;
 use hub_client::protocol::WallPhoto;
 use hub_ui::{ActiveStyle, Icon, StyledText, pt};
+use hub_viewer_ui::filling;
 
-use crate::{
-    cover::{filling, photo},
-    pictures::Pictures,
-    shot::Shot,
-};
+use crate::{cover::photo, pictures::Pictures, shot::Shot};
 
 const GAP: f32 = 4.;
 

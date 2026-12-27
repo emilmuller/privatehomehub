@@ -7,7 +7,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
@@ -17,6 +17,7 @@ use hub_protocol::{
 };
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Connection, FromRow, PgConnection, types::Json};
@@ -387,7 +388,7 @@ impl Journal {
     pub fn add(&self, owner: Option<Uuid>, entry: Entry) {
         let key = (owner, entry.key.clone());
         {
-            let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut waiting = self.waiting.lock();
             let earlier = waiting.remove(&key);
             let is_first = earlier.is_none();
             // Something new among what is always the same is still new.
@@ -401,7 +402,7 @@ impl Journal {
         let this = self.clone();
         self.tasks.spawn(async move {
             let _ = timeout(TOGETHER, this.stopping.cancelled()).await;
-            let entry = this.waiting.lock().unwrap_or_else(PoisonError::into_inner).remove(&key);
+            let entry = this.waiting.lock().remove(&key);
             if let Some(entry) = entry {
                 this.write(owner, entry).await;
             }

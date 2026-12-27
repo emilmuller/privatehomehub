@@ -159,6 +159,9 @@ pub enum ConnectorState {
     /// The hub tries again by itself.
     Trouble {
         reason: String,
+        /// What the server or the connection said itself. It can be anything.
+        #[serde(default)]
+        details: Option<String>,
     },
     #[serde(other)]
     Unknown,

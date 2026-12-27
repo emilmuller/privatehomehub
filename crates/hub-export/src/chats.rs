@@ -45,7 +45,7 @@ impl Export<'_> {
                     Body::TakenBack => "This message was deleted".into(),
                     Body::Unreadable => "This message can't be read on this device".into(),
                     Body::Unknown => "This message isn't supported by this version of the app".into(),
-                    Body::Event(_) => continue,
+                    Body::Event(_) | Body::AiModels { .. } => continue,
                 };
                 chat.say(message.at, &message.name, &words);
             }
