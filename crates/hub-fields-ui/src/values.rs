@@ -33,9 +33,9 @@ pub fn to_write(column: &TableColumn, cell: &TableCell) -> SharedString {
 pub fn example(column: &TableColumn) -> &'static str {
     match column.kind {
         _ if column.has_default => "Automatic",
-        ColumnKind::Date => "14 Oct 2026",
-        ColumnKind::Time => "14:30",
-        ColumnKind::Moment => "14 Oct 2026, 14:30",
+        ColumnKind::Date => "Such as 14 Oct 2026",
+        ColumnKind::Time => "Such as 14:30",
+        ColumnKind::Moment => "Such as 14 Oct 2026, 14:30",
         _ => "",
     }
 }

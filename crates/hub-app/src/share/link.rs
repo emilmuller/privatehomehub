@@ -12,7 +12,7 @@ use hub_client::{
         homes::{LinkState, MakeLink, OpenLink},
     },
 };
-use hub_ui::{ActiveStyle, Button, Choice, Icon, Kind, StyledText, close_dialog};
+use hub_ui::{ActiveStyle, Button, Choice, FormGroup, Icon, Link, StyledText, close_dialog, form_block, form_row};
 use hub_views::sharing::{about_link, what_a_link_opens};
 use jiff::{SignedDuration, Timestamp};
 
@@ -44,32 +44,34 @@ impl Share {
         let words = |words: SharedString| {
             div().flex_1().min_w_0().text_caption(&style).text_color(style.colors.text_secondary).child(words)
         };
-        let content = match &sharing.link {
+        let group = FormGroup::new().title("Link");
+        let group = match &sharing.link {
             LinkState::Never => return None,
-            LinkState::On(link) => self.link(link, cx),
+            LinkState::On(link) => self.link(group, link, cx),
             LinkState::Off => {
                 let create = Button::new("create-link", "Create link")
                     .icon(Icon::Link)
                     .busy(self.link.is_busy)
                     .on_click(cx.listener(|this, _, window, cx| this.create_link(window, cx)));
                 let words = words("People without an account can open it in a browser.".into());
-                div().flex().items_center().gap(px(12.)).child(words).child(create).into_any_element()
+                group.child(form_block().flex().items_center().gap(px(12.)).child(words).child(create))
             }
-            LinkState::Not { why, can_set_up: false } => words(format!("{why}.").into()).into_any_element(),
+            LinkState::Not { why, can_set_up: false } => {
+                group.child(form_block().child(words(format!("{why}.").into())))
+            }
             LinkState::Not { why, can_set_up: true } => {
                 let set_up = Button::new("set-up-address", "Set up").on_click(|_, window, cx| {
                     close_dialog(window, cx);
                     go_to("your-home", cx);
                 });
                 let words = words(format!("{why}.").into());
-                div().flex().items_center().gap(px(12.)).child(words).child(set_up).into_any_element()
+                group.child(form_block().flex().items_center().gap(px(12.)).child(words).child(set_up))
             }
         };
-        let title = div().text_strong(&style).child("Link");
-        Some(div().flex().flex_col().gap(px(8.)).child(title).child(content).into_any_element())
+        Some(group.into_any_element())
     }
 
-    fn link(&self, link: &OpenLink, cx: &mut Context<Self>) -> AnyElement {
+    fn link(&self, group: FormGroup, link: &OpenLink, cx: &mut Context<Self>) -> FormGroup {
         let style = cx.style();
         let c = &style.colors;
         let by = link.by.and_then(|by| HomePeople::who_did(by, cx));
@@ -96,7 +98,7 @@ impl Share {
             .min_w_0()
             .child(div().text_body(&style).truncate().child("Anyone with the link can view"))
             .children(about.map(|line| div().text_caption(&style).text_color(c.text_secondary).truncate().child(line)));
-        let line = div().flex().items_center().gap(px(12.)).child(sign).child(name).child(copy);
+        let line = form_block().flex().items_center().gap(px(12.)).child(sign).child(name).child(copy);
 
         // One that ends at some time has that among its choices, because it is what is chosen.
         let ends = link.until.map(|end| format!("On {}", date(end)).into());
@@ -110,23 +112,12 @@ impl Share {
                 let until = (*days > 0).then(|| Timestamp::now() + SignedDuration::from_hours(24 * days));
                 _ = this.update(cx, |this, cx| this.set_link(MakeLink { until }, cx));
             });
-        let turn_off = Button::new("turn-off-link", "Turn off link")
-            .kind(Kind::Subtle)
-            .disabled(self.link.is_busy)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.with_link(cx, async |session, area, item| session.turn_off_link(&area, &item).await.map(|()| None))
-            }));
-        let settings = div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .pl(px(46.))
-            .child(div().text_body(&style).child("Expires"))
-            .child(expires)
-            .child(div().flex_1())
-            .child(turn_off);
-        let words = div().text_caption(&style).text_color(c.text_secondary).child(what_a_link_opens(&self.thing.area));
-        div().flex().flex_col().gap(px(8.)).child(line).child(settings).child(words).into_any_element()
+        let turn_off = cx.listener(|this: &mut Self, _, _, cx| {
+            this.with_link(cx, async |session, area, item| session.turn_off_link(&area, &item).await.map(|()| None));
+        });
+        let turn_off = Link::new("turn-off-link", "Turn off link", turn_off);
+        let words = what_a_link_opens(&self.thing.area);
+        group.aside(turn_off).child(line).child(form_row("Expires", expires, cx)).note(words)
     }
 
     /// The assistant has a look first, because nobody knows who will get the link.
