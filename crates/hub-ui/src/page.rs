@@ -218,7 +218,7 @@ pub fn row_within(
         .gap_x(px(16.))
         .gap_y(px(8.))
         // As far in as the words of the row, which come after an icon.
-        .pl(CARD_EDGE + px(34.))
+        .pl(CARD_EDGE + px(38.))
         .pr(CARD_EDGE)
         .pb(px(10.))
         .child(
