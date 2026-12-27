@@ -1,1 +1,2 @@
 closed: Private Home Hub; Assistant; 
+running: 1

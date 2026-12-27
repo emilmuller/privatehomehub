@@ -12,3 +12,4 @@
 23:54:24 did 8-watch.ps1: 0 after 103 s
 23:55:04 did 9-folder.ps1: 0 after 30 s
 00:11:45 did 10-build.sh: 0 after 992 s
+00:12:10 did 11-install.ps1: 0 after 22 s
