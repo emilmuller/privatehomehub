@@ -1,0 +1,17 @@
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\Someone from a game asks where I live' because it does not 
+exist.
+At D:\a\privatehomehub\privatehomehub\look\do\14-danger.ps1:3 char:46
++ ... ot 14-assistant; Type 'Someone from a game asks where I live'; Type ' ...
++                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...ks where I live:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{ENTER}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\14-danger.ps1:3 char:92
++ ...  Type 'Someone from a game asks where I live'; Type '{ENTER}'; Wait 1 ...
++                                                    ~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...homehub\{ENTER}:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
