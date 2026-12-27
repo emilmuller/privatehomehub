@@ -9742,7 +9742,7 @@ async fn works(session: &Session, mailbox: &Mailbox, level: Autonomy) {
 /// Puts the home on the open sea where it is noon right now, for what waits for the morning.
 async fn live_where_it_is_noon(session: &Session) {
     let hour = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).hour();
-    let longitude = f64::from(12 - hour) * 15.0;
+    let longitude = (f64::from(12 - hour) * 15.0).min(179.0);
     let sea = Location { address: "At sea".into(), latitude: -60.0, longitude, country: None };
     session.set_location(&sea).await.unwrap();
 }
@@ -10828,11 +10828,6 @@ async fn what_it_does_with_mail_unasked_can_be_undone() {
 async fn it_notices_what_nobody_has_answered() {
     let (service, hub) = post_office().await;
     let emil = owner(&hub).await;
-    // Reminders wait for the morning, so this home is on the sea where it is about noon.
-    let hour = jiff::tz::TimeZone::UTC.to_datetime(jiff::Timestamp::now()).hour();
-    let longitude = (f64::from(12 - hour) * 15.).min(179.);
-    let at_sea = Location { address: "At sea".into(), latitude: -60., longitude, country: None };
-    emil.set_location(&at_sea).await.unwrap();
     let model = model(&emil, 100_000, |seen| match seen.last() {
         last if last.contains("nobody has replied") => call("write_mail", json!({ "text": "Did you see my question?" })),
         last if last.contains("<mail number=\"1\"") && last.contains("Sent on ") => {
@@ -13042,7 +13037,8 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
     let emil = owner(&hub).await;
     model(&emil, 100_000, |seen| {
         let last = seen.last();
-        if last.contains("Nobody decides") {
+        let works = seen.0["tools"].as_array().is_some_and(|tools| tools.len() > 3);
+        if last.contains("Nobody decides") || works && last.contains("Nobody works") {
             return Say { error: Some((400, "This model has a bad day")), ..Say::default() };
         }
         if let Some(sorted) = sorts(&last) {
@@ -13052,10 +13048,7 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
         if let Some(decided) = decides(&last, work) {
             return decided;
         }
-        match last.contains("Nobody works") {
-            true => Say { error: Some((400, "This model has a bad day")), ..Say::default() },
-            false => say("None."),
-        }
+        say("None.")
     })
     .await;
     let own = add_mailbox(&service, &emil, "emil@post.example").await;

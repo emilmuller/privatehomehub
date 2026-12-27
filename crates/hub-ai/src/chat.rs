@@ -300,7 +300,7 @@ fn body(model: &Model, request: &Request<'_>, wants: Wants) -> Value {
         "messages": messages,
         "stream": true,
         "stream_options": { "include_usage": true },
-        "max_tokens": limit,
+        (if wants.completion_limit { "max_completion_tokens" } else { "max_tokens" }): limit,
     });
     if !request.tools.is_empty() {
         let tools = request.known_tools().map(|tool| {

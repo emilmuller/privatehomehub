@@ -332,14 +332,22 @@ impl Thread {
         let for_person = letters.iter().any(|letter| letter.origin() == Origin::Person);
         let title =
             letters.iter().find(|letter| !letter.notice).map(|letter| provisional_title(&text_of(&letter.content)));
-        self.append(talk, bodies, async |tx| {
-            sqlx::query("delete from inbox where conversation_id = $1 and (id = any($2) or ($3 and id < $4))")
+        let mut is_taken_back = false;
+        let added = self.append(talk, bodies, async |tx| {
+            let query =
+                "delete from inbox where conversation_id = $1 and (id = any($2) or ($3 and id < $4)) returning id";
+            let opened: Vec<Uuid> = sqlx::query_scalar(query)
                 .bind(id)
                 .bind(&ids)
                 .bind(replacing.is_some())
                 .bind(last)
-                .execute(&mut *tx)
+                .fetch_all(&mut *tx)
                 .await?;
+            // Whoever took one back a moment ago has it in front of them again, so it must not be here as well.
+            is_taken_back = !ids.iter().all(|id| opened.contains(id));
+            if is_taken_back {
+                return Err(sqlx::Error::RowNotFound);
+            }
             sqlx::query(
                 "update runs set retry_at = null, failures = 0, origin = case when $2 then 'person' else origin end
                  where id = $1",
@@ -358,8 +366,13 @@ impl Thread {
             .execute(&mut *tx)
             .await?;
             Ok(())
-        })
-        .await?;
+        });
+        let added = added.await;
+        if is_taken_back {
+            (self.path, self.told) = (None, None);
+            return Ok(Next::Again);
+        }
+        added?;
         account.show_queue(id).await?;
         if let Some(talk) = account.books.talk(id).await? {
             let mut entry = account.work_in(&talk.shown).running();
