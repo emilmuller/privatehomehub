@@ -307,26 +307,20 @@ impl Draw<'_, '_, '_> {
                 // All titles begin at the same place.
                 div().flex().flex_none().when(faces > 0, |this| this.w(width_of(faces))).child(front)
             }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(1.))
-                    .child(fit(title(item, done, &style)))
-                    .when(has_more, |this| {
-                        this.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .min_w_0()
-                                .children(text)
-                                .children(below.into_iter().map(|(_, link)| link)),
-                        )
-                    }),
-            )
+            .child(div().flex().flex_col().flex_1().min_w_0().gap(px(1.)).child(fit(title(item, done, &style))).when(
+                has_more,
+                |this| {
+                    this.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .min_w_0()
+                            .children(text)
+                            .children(below.into_iter().map(|(_, link)| link)),
+                    )
+                },
+            ))
             .children(buttons)
             .children(beside.into_iter().map(|(_, link)| link))
             .children(ends.into_iter().map(|end| div().flex_none().child(end)));
