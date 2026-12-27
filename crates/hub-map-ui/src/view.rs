@@ -43,6 +43,10 @@ impl EventEmitter<MapEvent> for MapView {}
 /// A map. As large as what it is put in.
 pub struct MapView {
     pieces: Entity<Pieces>,
+    /// Something that belongs into it is still on its way.
+    is_incomplete: bool,
+    /// How much had arrived when something for this map came last.
+    arrived: usize,
     cells: Cells,
     look: Option<Look>,
     flight: Option<Flight>,
@@ -137,10 +141,17 @@ const SMALL: f32 = 420.;
 impl MapView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let pieces = Pieces::of(cx);
-        let changes = cx.observe(&pieces, |_, _, cx| cx.notify());
+        // What arrives for another map is no reason to draw this one.
+        let changes = cx.observe(&pieces, |this: &mut Self, _, cx| {
+            if this.is_incomplete {
+                cx.notify();
+            }
+        });
         cx.on_release(|this, cx| this.cells.let_go(cx)).detach();
         Self {
             pieces,
+            is_incomplete: true,
+            arrived: 0,
             cells: Cells::new(cx.style().dark),
             look: None,
             flight: None,
@@ -493,7 +504,6 @@ impl MapView {
         let frame = goal.frame(size, scale);
         let pixels = (512. * (goal.zoom - goal.zoom.floor()).exp2() * f64::from(scale)).round() as u32;
         let tiles = frame.tiles();
-        let map = self.pieces.read(cx).map();
 
         // On the way there, coarser ones are enough. They are drawn before it sets off.
         let mut passed: Vec<Tile> = Vec::new();
@@ -514,12 +524,18 @@ impl MapView {
                 wanted.extend(tiles.iter().map(|tile| tile.above(z)));
             }
         }
-        self.pieces.update(cx, |pieces, cx| {
-            pieces.want(wanted, cx);
-            if goal.zoom >= 15.5 && !self.is_still {
-                pieces.want_towns(tiles.iter().copied(), cx);
-            }
+        let was_incomplete = self.is_incomplete;
+        let has_houses = goal.zoom >= 15.5 && !self.is_still;
+        // All maps share the pieces, so none of them depends on the whole of it.
+        let (map, arrived) = self.pieces.aside(cx, |pieces, cx| {
+            let lacks_streets = pieces.want(wanted, cx);
+            let lacks_houses = has_houses && pieces.want_towns(tiles.iter().copied(), cx);
+            self.is_incomplete = lacks_streets || lacks_houses;
+            (pieces.map(), pieces.arrived())
         });
+        if was_incomplete || self.is_incomplete {
+            self.arrived = arrived;
+        }
 
         let mut is_ready = true;
         for tile in passed {
@@ -598,9 +614,9 @@ impl MapView {
         let circles = self.circles(look, Moving::goal);
         let tags = self.tags(&circles);
         let taken = circles.into_iter().map(map::room_of).chain(tags.iter().map(Tag::room)).collect();
-        let (map, arrived) = (self.pieces.read(cx).map(), self.pieces.read(cx).arrived());
+        let map = self.pieces.aside(cx, |pieces, _| pieces.map());
         let (letters, size) = (letters(cx), self.size.get());
-        let naming = Naming { look, size, scale, map: &map, arrived, letters: &letters, taken };
+        let naming = Naming { look, size, scale, map: &map, arrived: self.arrived, letters: &letters, taken };
         self.cells.name(naming, cx);
     }
 
@@ -841,7 +857,8 @@ impl Render for MapView {
             .size_full()
             .overflow_hidden()
             .rounded(self.radius.unwrap_or_default())
-            .child(takes_steps())
+            // Over a still one, the wheel scrolls the page that it's in, which glides as it does anywhere else.
+            .when(!self.is_still, |map| map.child(takes_steps()))
             .child(self.land(cx).absolute().inset_0());
         let map = match self.look.filter(|_| self.is_shown()) {
             Some(look) => self.fill(map, look, scale, cx),
