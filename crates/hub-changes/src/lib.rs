@@ -450,6 +450,16 @@ pub struct Told {
     pub more: usize,
     /// The days that it has to do with: those on which something is now, and those on which it would be.
     pub days: Vec<Date>,
+    /// What is new or was moved, although its day is over already.
+    pub over: Vec<Over>,
+}
+
+/// Something that would only happen once, and in the past.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Over {
+    pub id: Uuid,
+    pub name: String,
+    pub on: Date,
 }
 
 /// Says what a preview would change in one database. `homes` are all that the one who looks can see, because things have
@@ -469,7 +479,8 @@ pub async fn told(homes: &[(Audience, Home)], draft: &Draft, preview: &Preview, 
     for (_, home) in homes {
         days.extend(preview.shows(days_of_events(home, &mentioned)).await?);
     }
-    Ok(Told { things, more, days: days.into_iter().collect() })
+    let over = words::long_over(&rows[0], &known, zone.to_datetime(Timestamp::now()).date());
+    Ok(Told { things, more, days: days.into_iter().collect(), over })
 }
 
 /// Says what would be in tables that nobody has made yet, and what each of them is for. `homes` as for [`told`].
@@ -480,7 +491,7 @@ pub async fn told_of_new_tables(homes: &[(Audience, Home)], tables: &[NewTable],
         tables.iter().zip(&rows).flat_map(|(table, rows)| words::new_table(table, rows, &names, zone)).collect();
     let all = tables.iter().map(|table| 1 + table.how_many).sum::<usize>();
     things.truncate(THINGS);
-    Ok(Told { more: all - things.len(), things, days: Vec::new() })
+    Ok(Told { more: all - things.len(), things, ..Told::default() })
 }
 
 async fn days_of_events(home: &Home, ids: &[Uuid]) -> Result<Vec<Date>> {

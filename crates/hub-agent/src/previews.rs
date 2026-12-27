@@ -5,10 +5,15 @@
 //! what stands in a preview is what the hub would say afterwards. The rows are kept with the call, and applying them makes
 //! exactly the changes that were shown.
 
+use hub_changes::Over;
 use hub_home::{Applied, Draft, sql::Trouble};
 use hub_notice::Asked;
-use hub_protocol::{Audience, ai::Preview, notices::Notice};
-use jiff::{Timestamp, tz::TimeZone};
+use hub_protocol::{
+    Audience,
+    ai::Preview,
+    notices::{Notice, Weight},
+};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -22,6 +27,10 @@ const TRIES: u32 = 4;
 
 /// Every part of the hub asks the database when somebody wants to see one, so not more than this many at the same time.
 pub const AT_ONCE: usize = 2;
+
+/// So many days ago, and so many things. Whoever writes down a whole year that is over means it.
+const RECENT: i32 = 30;
+const MOST_IN_THE_PAST: usize = 3;
 
 /// The changes that a call would make.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,6 +53,7 @@ impl Planned {
         let _turn = account.hub.previews.acquire().await;
         let shown = hub_home::Preview::new([(&changed, self.draft.clone())]);
         let told = hub_changes::told(&homes, &self.draft, &shown, &zone).await?;
+        let today = zone.to_datetime(Timestamp::now()).date();
         let mut preview =
             Preview { things: told.things, more: told.more, audience: Some(self.place), ..Preview::default() };
         // The hub notices things for one person at a time.
@@ -58,6 +68,7 @@ impl Planned {
             preview.settled = shown(difference.settled);
             preview.is_incomplete = difference.is_incomplete;
         }
+        preview.new.extend(in_the_past(&told.over, today));
         Ok(preview)
     }
 
@@ -79,6 +90,33 @@ impl Planned {
     }
 }
 
+/// Says what would be in the past. Models often get the year wrong, and then tell people the wrong day as well.
+fn in_the_past(over: &[Over], today: Date) -> Vec<Notice> {
+    let notice = |Over { id, name, on }: &Over| {
+        let written = |day: Date| day.strftime("%A %-d %B %Y").to_string();
+        let mut text = format!("It's on {}.", written(*on));
+        let years = (0..=8).filter_map(|more| Date::new(today.year() + more, on.month(), on.day()).ok());
+        // Somebody who writes down what has just happened knows which day that was.
+        let next = years.into_iter().find(|day| *day >= today).filter(|_| *on < today.saturating_sub(RECENT.days()));
+        text.extend(next.map(|day| format!(" Did you mean {}?", written(day))));
+        Notice {
+            id: format!("past:{id}"),
+            kind: "past".into(),
+            icon: "🗓️".into(),
+            title: format!("“{name}” is in the past"),
+            text,
+            weight: Weight::Matters,
+            at: None,
+            people: vec![],
+            private: false,
+            about: None,
+            opens: None,
+            presses: vec![],
+        }
+    };
+    over.iter().take(MOST_IN_THE_PAST).map(notice).collect()
+}
+
 /// What a change leads to, for the AI. Whatever is private is only told if `may_be_private`.
 pub fn consequences(preview: &Preview, may_be_private: bool) -> String {
     let mut text = String::new();
@@ -90,7 +128,8 @@ pub fn consequences(preview: &Preview, may_be_private: bool) -> String {
             text += &format!("{title}\n");
         }
         for notice in told {
-            text += format!("- {} {}", notice.title, notice.text).trim_end();
+            let between = if notice.text.is_empty() || notice.title.ends_with('?') { " " } else { ": " };
+            text += format!("- {}{between}{}", notice.title, notice.text).trim_end();
             text.push('\n');
         }
     }
@@ -105,9 +144,27 @@ pub fn consequences(preview: &Preview, may_be_private: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::notices::Weight;
+    use jiff::civil::date;
 
     use super::*;
+
+    #[test]
+    fn a_wrong_year_is_noticed() {
+        let told = |name: &str, on: Date| {
+            let over = Over { id: Default::default(), name: name.into(), on };
+            let preview = Preview { new: in_the_past(&[over], date(2026, 12, 27)), ..Preview::default() };
+            consequences(&preview, false)
+        };
+        assert_eq!(
+            told("Plumber", date(2026, 1, 11)),
+            "It leads to:\n- “Plumber” is in the past: It's on Sunday 11 January 2026. Did you mean Monday 11 January 2027?\n"
+        );
+        assert_eq!(
+            told("Flu shot", date(2026, 12, 21)),
+            "It leads to:\n- “Flu shot” is in the past: It's on Monday 21 December 2026.\n"
+        );
+        assert!(told("Leap", date(2024, 2, 29)).ends_with("Did you mean Tuesday 29 February 2028?\n"));
+    }
 
     #[test]
     fn what_is_private_is_only_told_where_it_may_be() {

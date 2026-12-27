@@ -1763,6 +1763,49 @@ async fn a_helper_can_begin_with_everything_that_the_chat_knows() {
     hub.running.stop().await.unwrap();
 }
 
+/// Some models don't notice that they are done, and note it in ever new words.
+#[tokio::test]
+async fn work_that_goes_round_in_circles_comes_to_an_end() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let notes = Arc::new(AtomicUsize::new(0));
+    let noted = notes.clone();
+    let model = model(&emil, 100_000, move |seen| {
+        let last = seen.last();
+        let is_stubborn = seen.0["messages"].to_string().contains("electrician");
+        match () {
+            // It can tell work that gets further, or its word would not count.
+            () if last.contains("Translating page 7") || last.contains("invitation to guest 7") => say("onward"),
+            () if last.contains("Which of these is it?\nonward:") => {
+                assert!(last.contains("- Saving a detail about Emil: comes on Saturday, sent "), "{last}");
+                say("circles")
+            }
+            () if last.contains("didn't get the work any further") && !is_stubborn => say("It's noted."),
+            () => {
+                let at = noted.fetch_add(1, Ordering::SeqCst);
+                let field = format!("comes on Saturday, {} {at}", ["set", "sent", "all done"][at % 3]);
+                call("save_field", json!({ "about": "Emil", "field": field, "value": "Yes" }))
+            }
+        }
+    })
+    .await;
+    let ai = emil.ai();
+
+    let id = new_chat(&ai).await;
+    ai.say(id, "Note that the plumber comes on Saturday").await.unwrap();
+    assert_eq!(answers(&until_idle(&ai, id).await), ["It's noted."]);
+    assert_eq!(notes.swap(0, Ordering::SeqCst), 20);
+
+    // Whoever goes on anyway is stopped, and what they did can be undone in one step.
+    let id = new_chat(&ai).await;
+    ai.say(id, "Note that the electrician comes on Saturday").await.unwrap();
+    let failed = until(&ai, id, "that it was stopped", |now| now.conversation.state == ConversationState::Failed).await;
+    assert_eq!(failed.conversation.problem.as_deref(), Some("I got stuck repeating the same step, so I stopped"));
+    assert_eq!(notes.load(Ordering::SeqCst), 28);
+    drop(model);
+    hub.running.stop().await.unwrap();
+}
+
 /// People see how far a long job is, and nobody has to tell the assistant to go on with it.
 #[tokio::test]
 async fn a_long_job_has_a_plan_and_goes_on_to_the_end() {
@@ -10866,11 +10909,21 @@ async fn it_adds_changes_and_deletes_events() {
     assert_eq!(event.created_by, Some(emil.me().await.unwrap().person.id));
 
     // Whoever gets the year wrong hears of it. What repeats goes on.
-    assert!(!text.contains("over already"), "{text}");
+    assert!(!text.contains("in the past"), "{text}");
     for (day, is_over) in [("2026-01-08", true), ("2126-01-08T10:00", false)] {
         let (text, failed) = save(json!({ "calendar": "Personal", "title": "Flu shot", "start": day })).await;
-        assert_eq!((failed, text.contains("\nIt is over already: now it is ")), (false, is_over), "{text}");
+        assert_eq!((failed, text.contains("“Flu shot” is in the past: ")), (false, is_over), "{text}");
     }
+    // SQL is another way to do it.
+    let sql = format!(
+        "with e as (insert into entities (kind, name) values ('event', 'Plumber') returning id)
+         insert into events (id, calendar_id, starts, ends)
+         select id, '{family}', '2026-01-11T09:00', '2026-01-11T10:00' from e"
+    );
+    let add = json!({ "database": "home", "summary": "Add the plumber", "statements": sql });
+    let (text, failed) = uses(&emil, "change_data", add).await;
+    let is_noticed = text.contains("“Plumber” is in the past: It's on Sunday 11 January 2026. Did you mean ");
+    assert!(!failed && is_noticed, "{text}");
 
     // One time is later, and another one does not happen. The rest stays.
     let later = json!({ "id": event.id, "occurrence": "2026-01-13T16:00", "start": "2026-01-13T18:00" });
@@ -13199,9 +13252,9 @@ async fn a_change_shows_what_it_leads_to_before_somebody_applies_it() {
     // The AI looks for a day by itself. Nobody sees anything of it, and nothing happens.
     let (soon, failed) = tells("Try it soon").await;
     assert!(!failed && soon.starts_with("Nothing was changed."), "{soon}");
-    assert!(soon.contains("It leads to:\n- Nobody can take Leo to the dentist "), "{soon}");
+    assert!(soon.contains("It leads to:\n- Nobody can take Leo to the dentist: "), "{soon}");
     let (later, _) = tells("Try it later").await;
-    assert!(later.contains("Nobody can take Leo to swimming "), "{later}");
+    assert!(later.contains("Nobody can take Leo to swimming: "), "{later}");
     assert_eq!(starts().await, day(4).at(13, 0, 0, 0));
     assert!(!matters().await.iter().any(|title| title.contains("Nobody")));
 
