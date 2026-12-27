@@ -9,7 +9,7 @@ use hub_client::protocol::{
     mail::{MAIL, Template, TemplateContent},
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Card, Field, FormGroup, Icon, LongField, Notice, Tone, close_dialog, dialog_buttons,
+    Asked, Button, Card, Field, FormGroup, Icon, LongField, Notice, Tone, close_dialog, dialog_buttons,
     dialog_content, empty_page, open_dialog, row, row_icon, smooth,
 };
 use uuid::Uuid;

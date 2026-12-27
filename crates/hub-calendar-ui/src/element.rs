@@ -10,7 +10,7 @@ use hub_client::{
     protocol::{Person, ProblemCode, calendar::*, colors::GRAY, screens::Part},
 };
 use hub_elements_ui::Live;
-use hub_ui::{ActiveStyle, Icon, Style, StyledText, pt, region};
+use hub_ui::{ActiveStyle, Icon, Style, StyledText, region};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 

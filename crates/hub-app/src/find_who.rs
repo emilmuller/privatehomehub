@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, ScrollHandle, SharedString,
+    Anchor, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, SharedString,
     Subscription, Window,
     component::{
         input::{InputEvent, InputState, MoveDown, MoveUp},

@@ -3,7 +3,7 @@ use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, AskHub, Loaded, ask_to_sign_out, failure, rename_device_button, words::ago};
 use hub_client::protocol::{AWAY, Device, RemoteAccess};
 use hub_ui::{
-    ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, row_icon, section_with, smooth,
+    Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, row_icon, section_with, smooth,
 };
 use uuid::Uuid;
 
@@ -67,7 +67,6 @@ impl Devices {
 
     /// What all these devices are connected to.
     fn hub(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let Account { session, me } = cx.global::<Account>().clone();
         Card::new()
             .flush()

@@ -3,8 +3,8 @@ use std::{mem::take, rc::Rc, time::Duration};
 use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, Task, Window, anchored,
-    div, point, px, relative, transparent_black,
+    Anchor, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Pixels, Role, SharedString, Stateful, Task, Window,
+    anchored, div, point, px, relative, transparent_black,
 };
 
 use crate::{

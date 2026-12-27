@@ -8,7 +8,7 @@ use hub_client::{
     Session,
     protocol::ai::{AiMaySee, AiSees, LetAiSee},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, offer, on_off, row, row_icon, smooth};
+use hub_ui::{Button, Card, Icon, offer, on_off, row, row_icon, smooth};
 use hub_views::{
     ai_sees::{MaySee, about, asked, names, place, question},
     models::picker::Place,

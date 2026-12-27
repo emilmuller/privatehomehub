@@ -185,7 +185,6 @@ impl Privacy {
 }
 
 fn facts<const N: usize>(all: [(Icon, &'static str, &'static str); N], cx: &App) -> Card {
-    let c = cx.style().colors.clone();
     let rows = all
         .into_iter()
         .enumerate()

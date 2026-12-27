@@ -1,7 +1,7 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Window, div,
+    AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div,
     px, relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence};

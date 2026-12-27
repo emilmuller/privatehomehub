@@ -9,7 +9,7 @@ use hub_client::{
     protocol::{Device, InviteCreated, PersonSummary, Role},
 };
 use hub_homes_ui::OTHER_HOMES;
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, Sure, Tone, row, row_icon, smooth};
+use hub_ui::{Button, Card, Icon, Kind, Notice, Sure, Tone, row, row_icon, smooth};
 use uuid::Uuid;
 
 use super::first_name;
@@ -111,7 +111,6 @@ impl Child {
     }
 
     fn rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let style = cx.style();
         let name = &self.name;
         let front = |icon: Icon| row_icon(icon, cx);
         let password = match &self.link {

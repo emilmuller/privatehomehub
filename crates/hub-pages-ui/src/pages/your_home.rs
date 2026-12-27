@@ -106,7 +106,6 @@ impl YourHome {
 
     /// What only administrators can change, and everybody can see.
     fn home(&self, cx: &mut Context<Self>) -> Card {
-        let style = cx.style();
         let me = cx.global::<Account>().me.clone();
         let is_in_charge = me.role.is_in_charge();
         let front = |icon: Icon| row_icon(icon, cx);
@@ -255,7 +254,6 @@ impl YourHome {
 
     /// The hub asks somebody else for it, so it is up to administrators.
     fn weather(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let outside = cx.global::<HomeWeather>().get();
         let words = if outside.allowed && outside.weather.is_none() {
             "Yr isn't available right now. Your hub will keep trying."

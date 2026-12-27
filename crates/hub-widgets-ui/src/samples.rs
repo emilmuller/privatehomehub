@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Pixels, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Pixels, SharedString, Window, div, px};
 use hub_client::protocol::front::Wish;
 use hub_day_ui::Front;
 use hub_screens_ui::Brought;

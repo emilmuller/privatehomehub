@@ -156,7 +156,7 @@ pub(crate) fn place_row(
 ) -> Stateful<Div> {
     let style = cx.style();
     let c = style.colors.clone();
-    let address: SharedString = address.into();
+    let (name, address): (SharedString, SharedString) = (name.into(), address.into());
     div()
         .id(id)
         .flex()
@@ -176,7 +176,7 @@ pub(crate) fn place_row(
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_strong(&style).truncate().child(name.into()))
+                .child(div().text_strong(&style).truncate().child(name))
                 .when(!address.is_empty(), |this| this.child(div().text_caption(&style).truncate().child(address))),
         )
 }

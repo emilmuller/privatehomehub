@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, div, px};
 use hub_app::{Loaded, words::dollars};
 use hub_client::protocol::ai::AiSettings;
-use hub_ui::{ActiveStyle, Card, Icon, heading, row, row_icon, section};
+use hub_ui::{Card, Icon, heading, row, row_icon, section};
 
 use super::Setup;
 

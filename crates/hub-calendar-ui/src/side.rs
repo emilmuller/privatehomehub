@@ -17,7 +17,6 @@ use hub_ui::{
 };
 use hub_views::calendar::page::View;
 use jiff::{ToSpan, civil::Date};
-use uuid::Uuid;
 
 use crate::{
     groups::in_groups, layout, manage::CalendarEditor, page::CalendarPage, settings::CALENDAR_SETTINGS, tint::Tint,

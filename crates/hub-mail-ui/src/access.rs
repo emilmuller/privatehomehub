@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, Window, div, px};
 use hub_chat_ui::levels::{Levels, choice};
 use hub_client::protocol::mail::Mailbox;
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, on_off, row, row_icon, row_within};
+use hub_ui::{AssistantIcon, Button, Icon, on_off, row, row_icon, row_within};
 use hub_views::autonomy::{Level, about_mail};
 use uuid::Uuid;
 

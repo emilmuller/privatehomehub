@@ -90,7 +90,6 @@ impl Bring {
     }
 
     fn services(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
         let guides = GUIDES.iter().filter(|guide| guide.id != ANYTHING).map(|guide: &'static Guide| {
             let open = Button::new(guide.id, "Show instructions")
                 .on_click(move |_, window, cx| guide::show(guide, window, cx));

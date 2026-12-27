@@ -1,7 +1,7 @@
 //! One thing to remember because of a letter: what it is, where it says so, and the buttons to decide.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
 use hub_app::{Leaf, seen_by, task_line};
 use hub_calendar_ui::{Tint, day, when};
 use hub_client::protocol::{
@@ -9,8 +9,8 @@ use hub_client::protocol::{
     papers::{Proposal, ProposalState, Suggested},
     to_dos::Listed,
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, LEAST_FACE, Picture, Style, StyledText, high, pt, wide};
-use jiff::{ZonedDateTime, civil::Date};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, LEAST_FACE, Picture, Style, StyledText, pt};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::suggestions::Suggestions;

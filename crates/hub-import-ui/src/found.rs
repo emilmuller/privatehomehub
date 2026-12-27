@@ -129,7 +129,7 @@ impl Rows<'_> {
             };
             controls.push(switch(("take", index), "", on, self.cx, turn).into_any_element());
         }
-        let front = row_icon(icon, cx);
+        let front = row_icon(icon, self.cx);
         self.all.push(row(front, name, text, controls, index == 0, self.cx).into_any_element());
     }
 }

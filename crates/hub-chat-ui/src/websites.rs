@@ -14,7 +14,7 @@ use hub_client::protocol::{
     ai::{AiEvent, ChangeWebsite, Website, WebsiteRight},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, FormGroup, Icon, Kind, Notice, Picked, Tone, close_dialog, dialog_buttons,
+    Button, Card, Choice, FormGroup, Icon, Kind, Notice, Picked, Tone, close_dialog, dialog_buttons,
     form_row, open_dialog, row, row_icon, section, smooth, switch,
 };
 use hub_views::{models::where_it_runs, search::is_address};
@@ -64,8 +64,6 @@ impl Websites {
     }
 
     fn list(&self, cx: &Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
         self.all.show(cx, |all| {
             let rows = all.iter().enumerate().map(|(index, website)| {
                 let (id, shown) = (website.id, website.clone());

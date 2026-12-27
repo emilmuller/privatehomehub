@@ -5,8 +5,8 @@ use std::{ops::Range, rc::Rc};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, FontWeight, Hsla, PathBuilder, Pixels, Point, Window, canvas, div, point, px,
-    relative,
+    AnyElement, App, Bounds, Div, FontWeight, Hsla, PathBuilder, Pixels, Point, SharedString, Window, canvas, div,
+    point, px, relative,
 };
 use hub_client::protocol::weather::LaterDay;
 use hub_ui::{ActiveStyle, StyledText, high, region};

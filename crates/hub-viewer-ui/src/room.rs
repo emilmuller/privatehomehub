@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, Hsla, Pixels, RenderImage, Role, SharedString, Window, black,
-    div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, Hsla, Pixels, RenderImage, SharedString, Window, black, div,
+    hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_ui::{ActiveStyle, Button, Icon, Reachable, StyledText, TitleBar, Tools, motion::mix, window_menu_button};
 

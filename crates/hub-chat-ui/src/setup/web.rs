@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Subscription, Window, div, px};
 use hub_client::protocol::ai::{AiSettings, SearchEngine, WebSearch};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, FormGroup, Icon, Link, Picked, form_block, motion::Appears, row,
+    Button, Card, Choice, Field, FormGroup, Icon, Link, Picked, form_block, motion::Appears, row,
     row_icon, section, smooth,
 };
 

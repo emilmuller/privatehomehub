@@ -4,9 +4,9 @@
 use std::{fs, path::PathBuf};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Window, div, px};
+use gpui_kit::{App, Context, Window, div};
 use hub_app::{Part, Section, Seen, own_folder};
-use hub_ui::{ActiveStyle, Card, Choice, DetailRows, Details, Icon, page, row, row_icon};
+use hub_ui::{Card, Choice, DetailRows, Details, Icon, page, row, row_icon};
 use hub_views::map::MapApp;
 use serde::{Deserialize, Serialize};
 

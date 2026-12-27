@@ -69,8 +69,8 @@ pub fn service_tiles(
             .hover(|this| this.bg(style.colors.subtle_hover))
             .active(|this| this.opacity(0.8))
             .child(service_tile(&service, px(40.), cx))
-            .child(div().text_caption(&style).child(name))
-            .as_button(name.clone(), cx)
+            .child(div().text_caption(&style).child(name.clone()))
+            .as_button(name, cx)
             .on_click(move |_, window, cx| on_pick(&service, window, cx))
     });
     div().flex().justify_between().children(tiles.collect::<Vec<_>>()).into_any_element()
