@@ -32,8 +32,8 @@ use hub_fields_ui::{
 };
 use hub_instructions_ui::Instructions;
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, Segmented, StyledText, Tone,
-    Toolbar, intro, open_menu, page_column, paper, screen, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, Segmented, StyledText,
+    Tone, Toolbar, intro, open_menu, page_column, paper, screen, smooth,
 };
 
 use uuid::Uuid;
@@ -756,7 +756,7 @@ impl TablePage {
             let new = new.on_click(cx.listener(move |_, _, window, cx| {
                 edit_column(cx.entity(), of.clone(), None, window, cx);
             }));
-            div().flex().ml(px(-10.)).child(new)
+            div().flex().ml(CARD_EDGE - Button::EDGE).child(new)
         });
         let about = "Your assistant reads these descriptions before it uses the table.";
         let lines = div().flex().flex_col().gap(px(10.)).child(Card::new().flush().children(lines)).children(new);

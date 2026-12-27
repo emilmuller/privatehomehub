@@ -28,6 +28,7 @@ use crate::{
     style::Follows,
     style::wide,
     taskbar::share_taskbar_group,
+    turn::Arrival,
     window::{close_button, number_of, set_size},
     window_icon::share_icon,
     window_options,
@@ -311,10 +312,13 @@ fn open<A: Into<Asked>>(
         is_minimizable: false,
         display_id: display.map(|display| display.id()),
         window_decorations: Some(WindowDecorations::Client),
-        // It shows itself once it knows how high it is, so nobody sees it change its size.
+        // It shows itself once it has what it asked the hub for and knows how high that is, so nobody sees it change its
+        // size.
         show: false,
         ..window_options()
     };
+    // An alert asks nothing of the hub.
+    let arrival = (look != Look::Question).then(|| Arrival::new(cx));
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         // The system lists it with the others of the same app, unless it holds one of them up.
         if behind.is_none() {
@@ -329,9 +333,23 @@ fn open<A: Into<Asked>>(
             DialogWindow::new(title, look, view, focus, window, cx)
         })
     });
-    cx.spawn(async move |cx| match opening.await {
-        Ok((handle, _)) => cx.update(|cx| cx.default_global::<Open>().0.push(handle)),
-        Err(error) => tracing::error!(%error, "a dialog could not be opened"),
+    cx.spawn(async move |cx| {
+        let (handle, dialog) = match opening.await {
+            Ok((handle, dialog)) => (handle, dialog.downgrade()),
+            Err(error) => return tracing::error!(%error, "a dialog could not be opened"),
+        };
+        cx.update(|cx| cx.default_global::<Open>().0.push(handle));
+        let Some(arrival) = arrival else { return };
+        arrival.complete(cx).await;
+        // It may be closed again by now.
+        let _ = handle.update(cx, |_, window, cx| {
+            let _ = dialog.update(cx, |dialog, cx| {
+                dialog.has_arrived = true;
+                cx.notify();
+            });
+            // The system asks nothing of a window that nobody sees yet.
+            window.draw(cx).clear(cx);
+        });
     })
     .detach();
 }
@@ -354,6 +372,8 @@ struct DialogWindow {
     look: Look,
     view: AnyView,
     here: FocusHandle,
+    /// Whether it has what it asked the hub for, or has waited long enough.
+    has_arrived: bool,
     /// Whether it was measured and can be seen.
     is_shown: Rc<Cell<bool>>,
     _follows: Follows,
@@ -376,7 +396,16 @@ impl DialogWindow {
         let id = window.window_handle().window_id();
         cx.default_global::<Titles>().0.insert(id, title.clone());
         cx.on_release(move |_, cx| drop(cx.default_global::<Titles>().0.remove(&id))).detach();
-        Self { title, look, view, here, is_shown: Rc::default(), _follows: Style::follow_system(window, cx), _returns }
+        Self {
+            title,
+            look,
+            view,
+            here,
+            has_arrived: look == Look::Question,
+            is_shown: Rc::default(),
+            _follows: Style::follow_system(window, cx),
+            _returns,
+        }
     }
 }
 
@@ -396,12 +425,15 @@ impl Render for DialogWindow {
         // Other windows are none of its business.
         take_to_come();
         let most = most(window, cx);
-        let is_shown = self.is_shown.clone();
+        let (has_arrived, is_shown) = (self.has_arrived, self.is_shown.clone());
         // Tells how high everything is, and makes the window fit.
         let measure = canvas(
             move |bounds: Bounds<Pixels>, window, cx| {
                 // It makes room at once for what glides open, and only gives it back when that is done.
                 let to_come = take_to_come();
+                if !has_arrived {
+                    return;
+                }
                 let wanted = (bounds.size.height + to_come).ceil().min(most);
                 let now = window.viewport_size();
                 // Nobody sees a pixel too many, but one too few already shows a scroll bar.

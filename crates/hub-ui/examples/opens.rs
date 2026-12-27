@@ -13,8 +13,8 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, FocusHandle, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Window, WindowBounds, WindowOptions,
-    div, point,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Task, Window, WindowBounds,
+    WindowOptions, div, point,
     profiler::{
         journal::{ForegroundEvent, ForegroundJournalCollector, ForegroundJournalEntry, IntervalBoundary},
         set_trace_enabled,
@@ -22,8 +22,8 @@ use gpui_kit::{
     px, size,
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, Effects, EffectsChoice, Field, Icon, Picked, StyledText, about_effects, close_dialogs,
-    dialog_buttons, dialog_content, flyout, init_effects, menu, menu_layer, open_dialog, window_options,
+    ActiveStyle, Button, Choice, Coming, Effects, EffectsChoice, Field, Icon, Picked, StyledText, about_effects,
+    close_dialogs, dialog_buttons, dialog_content, flyout, init_effects, menu, menu_layer, open_dialog, window_options,
 };
 
 /// Each button is as wide as this, side by side.
@@ -53,7 +53,7 @@ impl Page {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .child(Field::new(&name, "Birthday").hint("For example 14 March 1986"))
+                .child(Field::new(&name, "Birthday").hint("Such as 14 March 1986"))
                 .child(div().text_note(&style).child("Everyone at home gets a reminder the day before."))
                 .child(div().flex().justify_end().child(Button::new("save", "Save").primary()))
         };
@@ -149,6 +149,69 @@ fn open(window: &mut Window, cx: &mut App) {
         cx.new(|cx| Event { name: cx.new(|cx| InputState::new(window, cx)), focus: cx.focus_handle() })
     };
     open_dialog("New event", px(420.), make, window, cx);
+}
+
+/// As a dialog that asks the hub: it gets most of its rows a moment after it was made.
+struct Asks {
+    rows: usize,
+    _answer: Task<()>,
+}
+
+impl Asks {
+    /// How long the hub takes. It is less than anybody waits for.
+    const TAKES: Duration = Duration::from_millis(120);
+
+    fn new(cx: &mut Context<Self>) -> Self {
+        let coming = Coming::new(cx);
+        let answer = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Self::TAKES).await;
+            let _ = this.update(cx, |this, cx| {
+                this.rows = 8;
+                cx.notify();
+            });
+            drop(coming);
+        });
+        Self { rows: 1, _answer: answer }
+    }
+}
+
+impl Render for Asks {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        div().children((0..self.rows).map(|row| div().h(px(40.)).text_body(&style).child(format!("Row {row}"))))
+    }
+}
+
+/// Says when a dialog shows itself that waits for an answer, and whether it has its size by then.
+async fn wait_for_answer(window: AnyWindowHandle, cx: &mut AsyncApp) {
+    for _ in 0..TIMES {
+        let since = Instant::now();
+        let _ = window.update(cx, |_, window, cx| {
+            open_dialog("A question to the hub", px(420.), |_, cx| cx.new(Asks::new), window, cx);
+        });
+        let mut seen = None;
+        while seen.is_none() && since.elapsed() < REST {
+            cx.background_executor().timer(Duration::from_millis(4)).await;
+            seen = high(window, cx).filter(|(is_active, _)| *is_active).map(|(_, high)| (since.elapsed(), high));
+        }
+        rest(cx).await;
+        let after = high(window, cx).map(|(_, high)| high);
+        match (seen, after) {
+            (Some((after_click, at_first)), Some(in_the_end)) => println!(
+                "a dialog that waits for an answer: seen after {}, {at_first} high at first and {in_the_end} in the end",
+                ms(after_click)
+            ),
+            _ => println!("a dialog that waits for an answer: never seen, {after:?} high"),
+        }
+        cx.update(close_dialogs);
+        rest(cx).await;
+    }
+}
+
+/// Whether the other window is in front, and how high it is.
+fn high(window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<(bool, Pixels)> {
+    let dialog = cx.update(|cx| cx.windows().into_iter().find(|other| other.window_id() != window.window_id()))?;
+    dialog.update(cx, |_, window, _| (window.is_window_active(), window.viewport_size().height)).ok()
 }
 
 /// What came to the screen after a click.
@@ -284,6 +347,7 @@ async fn measure(window: AnyWindowHandle, cx: &mut AsyncApp) {
         say(&format!("{what} opens"), &opens);
         say(&format!("{what} closes"), &closes);
     }
+    wait_for_answer(window, cx).await;
 }
 
 fn main() {

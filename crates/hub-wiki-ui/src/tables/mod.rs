@@ -11,8 +11,8 @@ use gpui_kit::{AnyElement, App, Context, EventEmitter, Role, SharedString, Windo
 use hub_app::{AccessChip, Fact, Loaded, seen_by, seen_by_option, seen_by_whom, words::many};
 use hub_client::protocol::{Audience, tables::TableCard};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Icon, Kind, PAGE_EDGE, Reachable, Scrolls, StyledText, Toolbar, intro,
-    page_column, screen, section, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Choice, Icon, Kind, PAGE_EDGE, Reachable, Scrolls, StyledText, Toolbar,
+    intro, page_column, screen, section, smooth,
 };
 
 pub use table::TablePage;
@@ -111,7 +111,7 @@ impl AllTables {
                 this.has_all = !this.has_all;
                 cx.notify();
             }));
-            div().flex().ml(px(-10.)).child(turn)
+            div().flex().ml(CARD_EDGE - Button::EDGE).child(turn)
         });
         div()
             .flex()
