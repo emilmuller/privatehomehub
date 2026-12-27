@@ -110,6 +110,17 @@ struct Template {
     shape: OnceCell<Arc<HubShape>>,
 }
 
+/// The tables in which each row is something with an id of its own. Elsewhere an `id` can be a text, or say which thing
+/// somebody has noted something about.
+async fn with_ids(hub: &mut PgConnection) -> Result<HashSet<String>> {
+    let with_id =
+        "select c.relname::text from pg_class c join pg_constraint k on k.conrelid = c.oid and k.contype = 'p'
+        join pg_attribute a on a.attrelid = c.oid and a.attname = 'id' and k.conkey = array[a.attnum]
+        where c.relnamespace = 'public'::regnamespace and a.atttypid = 'uuid'::regtype";
+    let with_id: Vec<String> = sqlx::query_scalar(with_id).fetch_all(hub).await?;
+    Ok(with_id.into_iter().collect())
+}
+
 /// How the tables of the hub are made in every room.
 struct HubShape {
     shape: Shape,
@@ -402,6 +413,35 @@ impl Rooms {
     }
 }
 
+impl Home {
+    /// What this audience sees, for a command next to a hub that may be running. It only connects to what the hub has set
+    /// up. Setting it up once more would get in the way of the hub, and end the rooms that somebody is in.
+    pub fn beside(
+        admin: &PgConnectOptions,
+        password: impl Fn(&str) -> sqlx::Result<String>,
+        audience: Uuid,
+    ) -> Result<Self> {
+        let login = login(audience);
+        let secret = password(&login)?;
+        let database = Database { name: HUB, role: &login, password: &secret, max_connections: 20 };
+        Ok(Self {
+            pool: database.pool(admin),
+            needed: Arc::default(),
+            brought: Arc::default(),
+            for_people: Arc::default(),
+            unkept: Arc::default(),
+            place: Place::Seen { by: audience, rooms: None },
+            _tasks: Arc::new(Tasks::none()),
+        })
+    }
+
+    /// Whether a hub has set up its database there.
+    pub async fn is_set_up(administrator: &PgPool) -> Result<bool> {
+        let is_there = "select exists (select from pg_database where datname = $1)";
+        Ok(sqlx::query_scalar(is_there).bind(HUB).fetch_one(administrator).await?)
+    }
+}
+
 impl Template {
     /// How its tables are made. The first one who asks makes it, if it is not there yet.
     async fn shape(&self) -> Result<Arc<HubShape>> {
@@ -513,7 +553,7 @@ const VALUES: &str = "select string_agg(case
       and a.attgenerated = '' and a.attname <> 'seen_by'";
 
 /// The tables where somebody also sees what others have.
-const WITH_OTHERS: [&str; 3] = ["entities", "people", "organizations"];
+pub const WITH_OTHERS: [&str; 3] = ["entities", "people", "organizations"];
 
 /// Every table that some people have, for whoever looks at all of them without knowing any.
 pub struct AllTables {
@@ -663,7 +703,8 @@ impl Room {
             id: Uuid,
         }
         let mut taken = HashMap::new();
-        for table in copy.tables.iter().filter(|table| self.hub_shape.shape.table(&table.name).is_some()) {
+        let with_id = with_ids(&mut *self.owner.connection().await?).await?;
+        for table in copy.tables.iter().filter(|table| with_id.contains(&table.name)) {
             let ids = table.rows.iter().filter_map(|row| serde_json::from_str(row.get()).ok()).map(|row: Row| row.id);
             let ids: Vec<Uuid> = ids.collect();
             if ids.is_empty() {
@@ -947,11 +988,7 @@ async fn hand_over(
     gone: &mut Vec<Change>,
     new: &mut Vec<Change>,
 ) -> Result<bool> {
-    let with_id =
-        "select c.relname::text from pg_class c join pg_constraint k on k.conrelid = c.oid and k.contype = 'p'
-        join pg_attribute a on a.attrelid = c.oid and a.attname = 'id' and k.conkey = array[a.attnum]
-        where c.relnamespace = 'public'::regnamespace";
-    let with_id: HashSet<String> = sqlx::query_scalar(with_id).fetch_all(&mut *tx).await?.into_iter().collect();
+    let with_id = with_ids(tx).await?;
     let mut left: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
     for row in gone.iter().filter(|row| row.became.is_none() && with_id.contains(&row.table)) {
         left.entry(row.table.clone()).or_default().extend(row.id());

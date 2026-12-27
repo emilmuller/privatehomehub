@@ -12,7 +12,10 @@ use std::{
 };
 
 use futures::future::BoxFuture;
-use hub_home::{Home, HomeConnection, PrivateHomes, rooms::AllTables};
+use hub_home::{
+    Home, HomeConnection, PrivateHomes,
+    rooms::{AllTables, WITH_OTHERS},
+};
 use hub_search::{Key, Part, Thing};
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use serde_json::Value;
@@ -20,9 +23,6 @@ use sqlx::{AssertSqlSafe, PgConnection};
 use uuid::Uuid;
 
 use crate::{Across, Audience, Only, Source, version_of};
-
-/// The tables where some people also see what belongs to others: how something is called that they have to do with.
-const KNOWN: [&str; 2] = ["entities", "people"];
 
 /// All that some people see, also in the tables that the AI has made for them.
 pub(crate) struct Seen {
@@ -69,7 +69,7 @@ impl Seen {
         if of_others.is_empty() {
             return Ok(ids);
         }
-        let details = self.tables.iter().filter(|table| table.has_things() && !KNOWN.contains(&&*table.name));
+        let details = self.tables.iter().filter(|table| table.has_things() && !WITH_OTHERS.contains(&&*table.name));
         let details = details.map(|table| format!("select id from {} where id = any($1)", table.from));
         let known: HashSet<Uuid> = self.look(details.collect(), &of_others).await?.into_iter().collect();
         ids.retain(|id| !self.others.contains(id) || known.contains(id));
@@ -81,7 +81,7 @@ impl Seen {
         let ids = self.theirs(ids.to_vec()).await?;
         let mut found: BTreeMap<Uuid, Vec<(&Table, Row)>> = BTreeMap::new();
         for (table, id, mut row) in rows(&mut self.connection, &self.tables, &ids).await? {
-            if self.others.contains(&id) && KNOWN.contains(&&*table.name) {
+            if self.others.contains(&id) && WITH_OTHERS.contains(&&*table.name) {
                 row.retain(|column, _| ["id", "kind", "name"].contains(&column.as_str()));
             }
             found.entry(id).or_default().push((table, row));

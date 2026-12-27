@@ -146,12 +146,38 @@ async fn a_hub_that_was_switched_off_goes_on_deleting() {
     let begun = "update users set deleting_at = now() where id = $1";
     sqlx::query(begun).bind(account).execute(&mut shared_database(&hub, "vault").await).await.unwrap();
 
-    // Nobody can stop it any more, and she gets no other account before it is done.
+    // Nobody can stop it any more.
     assert_eq!(refusal(emil.restore_account(annas).await.unwrap_err()), ProblemCode::NotFound);
-    assert_eq!(refusal(emil.invite(annas, false).await.unwrap_err()), ProblemCode::Refused);
     let hub = hub.restart().await;
     until("the end of the account", async || (left_of(&hub, account).await == ["vault.events.user_id"]).then_some(()))
         .await;
+    hub.running.stop().await.unwrap();
+}
+
+/// Somebody who lost everything that opened their account has another one, and nothing of that may go along.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_account_from_before_goes_without_the_new_one() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let (annas, leos) = (anna.me().await.unwrap().person.id, leo.me().await.unwrap().person.id);
+    let account = account_of(&hub, annas).await;
+    let club = anna.choose_people(Some("Book club".into()), vec![leos]).await.unwrap().id;
+    upload(&anna, Audience::Private, "diary.txt", b"nobody knows").await;
+    emil.remove_account(annas).await.unwrap();
+    let new = sign_up_again(&emil, annas).await;
+    let letter = upload(&new, Audience::Private, "letter.txt", b"a new start").await;
+    wait_thirty_days(&hub, account).await;
+
+    emil.delete_account(annas).await.unwrap();
+    assert_eq!(left_of(&hub, account).await, ["vault.events.user_id"]);
+    let private = new.files(Audience::Private, None, 0).await.unwrap();
+    assert_eq!(private.iter().map(|file| file.id).collect::<Vec<_>>(), [letter.id]);
+    let summary = emil.people().await.unwrap().into_iter().find(|one| one.person.id == annas).unwrap();
+    assert!(summary.account.is_some() && summary.removed.is_none());
+    // Leo can still say that it is her.
+    assert!(new.circles().await.unwrap().is_empty());
+    leo.vouch_for(annas).await.unwrap();
+    assert_eq!(new.circles().await.unwrap().iter().map(|circle| circle.id).collect::<Vec<_>>(), [club]);
     hub.running.stop().await.unwrap();
 }
 

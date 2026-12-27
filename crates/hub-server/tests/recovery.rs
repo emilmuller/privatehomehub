@@ -278,3 +278,70 @@ async fn the_computer_of_the_hub_opens_nobody_elses_account() {
     anna.me().await.unwrap();
     hub.running.stop().await.unwrap();
 }
+
+/// The owner can make a new account for anybody. It must not show what others shared with that person, or it would be a way
+/// into everything.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_account_gets_into_groups_once_somebody_there_confirms_it() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let (emils, annas, leos) = (person(&emil).await, person(&anna).await, person(&leo).await);
+    let club = anna.choose_people(Some("Book club".into()), vec![leos]).await.unwrap().id;
+    let all = anna.choose_people(None, vec![emils, leos]).await.unwrap().id;
+    let old_key = anna.account_key().as_bytes().to_vec();
+
+    // Whoever is locked out for good gets another account with the same username, and the old one stays.
+    emil.remove_account(annas).await.unwrap();
+    let link: HubLink = emil.invite(annas, false).await.unwrap().link.parse().unwrap();
+    let found = found(&hub).await;
+    let taken = found.sign_up(&link, common::form("leo", "", "a new password")).await;
+    assert_eq!(refusal(taken.err().unwrap()), ProblemCode::UsernameTaken);
+    let new = found.sign_up(&link, common::form("anna", "Anna", "a new password")).await.unwrap();
+    assert!(new.me().await.unwrap().person.id == annas && new.account_key().as_bytes()[..] != old_key[..]);
+    let summary = emil.people().await.unwrap().into_iter().find(|one| one.person.id == annas).unwrap();
+    assert!(summary.account.is_some() && summary.removed.is_some());
+
+    // She sees nothing of what was shared with her, and the others hear why.
+    assert!(new.circles().await.unwrap().is_empty());
+    let seen = leo.circles().await.unwrap().into_iter().find(|one| one.id == club).unwrap();
+    assert_eq!((seen.people, seen.waiting), (vec![leos], vec![annas]));
+    assert_eq!(told(&leo).await, ["Anna has a new account"]);
+    assert_eq!(told(&new).await, Vec::<String>::new());
+    assert!(new.notices().await.unwrap().iter().any(|notice| notice.title == "You have a new account"));
+    // What the two of them share from now on is not for her as well.
+    assert_ne!(leo.choose_people(None, vec![emils]).await.unwrap().id, all);
+
+    // The owner can only say it for what he is in himself.
+    assert!(new.vouch_for(annas).await.unwrap_err().is_not_found());
+    emil.vouch_for(annas).await.unwrap();
+    let ids = async |session: &Session| -> Vec<Uuid> {
+        session.circles().await.unwrap().into_iter().map(|circle| circle.id).collect()
+    };
+    assert_eq!(ids(&new).await, [all]);
+    let hub = hub.restart().await;
+    let found = Hub::find(&hub.running.address.to_string()).await.unwrap();
+    let emil = found.sign_in("emil", "correct horse").await.unwrap();
+    let leo = found.sign_in("leo", "paper clips").await.unwrap();
+    let new = found.sign_in("anna", "a new password").await.unwrap();
+    assert_eq!(ids(&new).await, [all]);
+    leo.vouch_for(annas).await.unwrap();
+    assert!(ids(&new).await.contains(&club) && told(&leo).await.is_empty());
+
+    // She finds her old password after all. That is another account again.
+    emil.restore_account(annas).await.unwrap();
+    assert!(new.me().await.unwrap_err().is_signed_out());
+    let old = found.sign_in("anna", "battery staple").await.unwrap();
+    assert!(old.account_key().as_bytes()[..] == old_key[..] && ids(&old).await.is_empty());
+    emil.vouch_for(annas).await.unwrap();
+    assert_eq!(ids(&old).await, [all]);
+    // An account that was only removed for a while is in everything as before.
+    emil.remove_account(annas).await.unwrap();
+    emil.restore_account(annas).await.unwrap();
+    let old = found.sign_in("anna", "battery staple").await.unwrap();
+    assert_eq!(ids(&old).await, [all]);
+    // The other way round, she has what nobody has confirmed for the other account since.
+    emil.restore_account(annas).await.unwrap();
+    let new = found.sign_in("anna", "a new password").await.unwrap();
+    assert_eq!(ids(&new).await, [club]);
+    hub.running.stop().await.unwrap();
+}

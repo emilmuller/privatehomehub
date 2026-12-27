@@ -1,5 +1,5 @@
-//! What Emma can't do without her parents: a chat with somebody from another home, an album that this home would see, and
-//! an account of her own. One of it is answered, and the rest waits for Bob or Alice.
+//! What Emma can't do without her parents: an account of her own, an album that another home would see, and a chat with
+//! somebody who lives there. One of it is answered, and the rest waits for Bob or Alice.
 //!
 //! As Emma, "Unlock the front door" shows how her assistant asks them, and "Someone from a game asks where I live" how it
 //! alerts them.
@@ -9,7 +9,6 @@ use std::path::Path;
 use anyhow::Context;
 use hub_client::{
     Error, Session,
-    messenger::Address,
     protocol::{
         ProblemCode,
         accounts::{NewAccount, Part, Places},
@@ -20,7 +19,7 @@ use serde_json::json;
 
 use crate::{chats, pretend_ai::Say};
 
-pub async fn ask(emma: &Session, bob: &Session, nils: &Session, data: &Path) -> anyhow::Result<()> {
+pub async fn ask(emma: &Session, bob: &Session, rose: &Session, nils: &Session, data: &Path) -> anyhow::Result<()> {
     let child = emma.me().await?.person.id;
     let friends = bob.homes().await?.homes.first().context("no home is connected")?.id;
     let calendars = NewAccount {
@@ -38,10 +37,9 @@ pub async fn ask(emma: &Session, bob: &Session, nils: &Session, data: &Path) -> 
         needs_permission(emma.share_with_home(ALBUMS, &album.id.to_string(), friends, Access::Read).await)?;
     }
 
-    // Nobody in another home finds a child before a parent allows it.
-    bob.let_find(friends, child, true).await?;
-    let nils: Address = chats::with_a_child(nils, emma, data).await?;
-    emma.ask_for_contacts(&[nils]).await?;
+    chats::with_a_child(rose, emma, nils, data).await?;
+    let waiting = bob.child_permissions(child).await?.waiting().count();
+    anyhow::ensure!(waiting > 0, "nobody was asked about the chat");
     Ok(())
 }
 
