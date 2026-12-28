@@ -14,7 +14,7 @@ use gpui_kit::{App, BorrowAppContext, Context, Global, SharedString, Subscriptio
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use learned::{Learned, Second};
+use learned::{Learned, Second, usual};
 
 use crate::system::wants_motion;
 
@@ -77,8 +77,6 @@ enum Card {
 
 /// How often it looks how long the frames took.
 const OFTEN: Duration = Duration::from_secs(1);
-/// With fewer frames in that time nothing moves, and nobody sees whether they were slow.
-const FEWEST: usize = 10;
 
 /// `file` is where it notes what it has found out, so that the next start is smooth from the first moment.
 pub fn init_effects(choice: EffectsChoice, file: Option<PathBuf>, cx: &mut App) {
@@ -90,8 +88,8 @@ pub fn init_effects(choice: EffectsChoice, file: Option<PathBuf>, cx: &mut App) 
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(OFTEN).await;
-            let times = frame_times();
-            if times.len() < FEWEST || !cx.update(|cx| learn(times, &mut learned, cx)) {
+            let Some(took) = usual(frame_times(), OFTEN) else { continue };
+            if !cx.update(|cx| learn(took, &mut learned, cx)) {
                 continue;
             }
             let Some(file) = file.clone() else { continue };
@@ -106,12 +104,11 @@ pub fn init_effects(choice: EffectsChoice, file: Option<PathBuf>, cx: &mut App) 
 }
 
 /// Learns from the frames of the last second. Says whether there is something else to see from now on.
-fn learn(mut times: Vec<Duration>, learned: &mut Learned, cx: &mut App) -> bool {
+fn learn(took: Duration, learned: &mut Learned, cx: &mut App) -> bool {
     let Some(window) = cx.windows().first().copied() else { return false };
     let asked = window.update(cx, |_, window, cx| (card_of(window), window.refresh_interval(cx)));
     let Ok((card, interval)) = asked else { return false };
-    times.sort_unstable();
-    let second = Second::new(times[times.len() / 2], interval);
+    let second = Second::new(took, interval);
     cx.set_global(Lately(second));
     // What somebody has chosen says nothing about what would be too much.
     if effects_choice(cx) != EffectsChoice::Automatic || !learned.hear(&card, second, Timestamp::now()) {

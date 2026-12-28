@@ -161,6 +161,9 @@ const steps = {
       await smooth(`goes along, ${time} time`, () => goes(width * 0.3, width * 0.3 + 500));
       await smooth(`leaves, ${time} time`, async () => (await page.mouse.move(width * 0.7, height / 2), await pause(0.7)));
     }
+    // If that was too much for the graphics card, the app has turned off some of its effects by now.
+    await pause(2);
+    await shot("bar-after", clip);
   },
   async approve() {
     await clicks("device");
