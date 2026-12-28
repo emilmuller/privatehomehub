@@ -30,7 +30,7 @@ use tokio::{sync::Mutex, sync::mpsc, task::JoinSet};
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 
-use crate::{app::App, relay::Relay, site::Site};
+use crate::{app::App, front::Front, relay::Relay, site::Site};
 
 /// The hub learns within a few seconds how it looks from outside, bit by bit. Devices only have to hear the end of it.
 const SETTLING: Duration = Duration::from_secs(2);
@@ -47,12 +47,15 @@ async fn who(
     State(vault): State<Vault>,
     State(site): State<Site>,
     State(relay): State<Relay>,
+    State(front): State<Front>,
     _: SignedIn,
 ) -> Result<Json<RemoteAccess>, ApiError> {
     Ok(Json(RemoteAccess {
         who: vault.from_anywhere().await?,
         has_page: site.is_there(),
         page: apps.public_address(),
+        here: Some(apps.address_here()),
+        at_home: front.addresses(),
         relay: relay.in_use(),
     }))
 }

@@ -28,7 +28,7 @@ impl Transcript {
         let note = call.waits_for.as_ref().and_then(asks::note).map(|note| quietly(note, cx));
         match call.waits_for {
             Some(WaitsFor::Preview { .. }) => self.planned(call, cx).into_any_element(),
-            Some(WaitsFor::Approval { .. }) => self.approval(index, call, cx),
+            Some(WaitsFor::Approval { .. }) => self.approval(index, call, note, cx),
             Some(WaitsFor::Form { form }) => {
                 card(id, cx).child(self.questions(id, form, window, cx)).into_any_element()
             }
@@ -72,11 +72,12 @@ impl Transcript {
     }
 
     /// Something that somebody has to allow, with what would happen then.
-    fn approval(&mut self, index: usize, call: Call, cx: &mut Context<Self>) -> AnyElement {
+    fn approval(&mut self, index: usize, call: Call, note: Option<Div>, cx: &mut Context<Self>) -> AnyElement {
         let id = call.id;
         // Each time that a task does its work is a chat of its own.
         let is_task = self.conversation().is_some_and(|chat| chat.task.is_some());
         let ways = call.waits_for.as_ref().map(|waits_for| asks::ways_to_allow(waits_for, is_task));
+        let refusal = call.waits_for.as_ref().map_or("Cancel", asks::refusal);
         let Some(WaitsFor::Approval { question, details, preview, code, look, .. }) = call.waits_for else {
             return Empty.into_any_element();
         };
@@ -125,6 +126,7 @@ impl Transcript {
             .children(things)
             .children(sample)
             .children(details)
+            .children(note)
             .child(
                 div()
                     .flex()
@@ -134,7 +136,7 @@ impl Transcript {
                     .children(ways)
                     .child(div().flex_1())
                     .children(more)
-                    .child(self.no(id, "Don't allow", cx)),
+                    .child(self.no(id, refusal, cx)),
             )
             .child(smooth("asked").in_gap(px(14.)).children(exactly))
             .into_any_element()

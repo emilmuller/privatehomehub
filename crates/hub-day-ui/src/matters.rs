@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, Hsla, MouseButton, Pixels,
 use hub_app::seen_sign;
 use hub_client::protocol::{
     Audience,
-    notices::{Notice, Thing, Weight},
+    notices::{Notice, Thing},
 };
 use hub_ui::{
     ActiveStyle, Button, Icon, Picked, Picture, StyledText, TILE_PICTURE, TILE_ROW, high, in_danger, menu, open_menu,
@@ -63,6 +63,15 @@ pub fn danger<V>(today: &Entity<Today>, notice: &Notice, radius: Pixels, cx: &mu
         let end = ends(today, notice, 2);
         let row = tile_row(sign_of(notice, cx), notice.title.clone(), text, style.colors.text, Some(end), cx);
         leads_on(row.min_h(high(DANGER)).px(px(16.)).rounded(radius).bg(style.colors.danger), today, notice)
+    };
+    in_danger(cx, draw).into_any_element()
+}
+
+/// The same where it is all that there is to see, such as in a widget.
+pub fn danger_alone<V>(today: &Entity<Today>, notice: &Notice, radius: Pixels, cx: &mut Context<V>) -> AnyElement {
+    let draw = |cx: &mut Context<V>| {
+        let ground = div().size_full().flex().flex_col().p(px(16.)).rounded(radius).bg(cx.style().colors.danger);
+        ground.child(notice_alone(today, notice, cx))
     };
     in_danger(cx, draw).into_any_element()
 }
@@ -333,7 +342,7 @@ fn presses(today: &Entity<Today>, notice: &Notice, most: usize) -> Div {
 /// What else can be done about any of them.
 fn choices(notice: &Notice) -> Vec<Picked> {
     let mut choices = vec![Picked::from("Dismiss").icon(Icon::Close)];
-    if notice.weight < Weight::Danger {
+    if notice.can_be_turned_off() {
         choices.push(Picked::from("Don't notify me about this again").icon(Icon::Named("bell")));
     }
     choices
@@ -364,6 +373,8 @@ fn with_menu(content: Div, today: &Entity<Today>, notice: &Notice) -> gpui_kit::
 
 #[cfg(test)]
 mod tests {
+    use hub_client::protocol::notices::Weight;
+
     use super::*;
 
     fn notices(names: &str) -> Vec<Notice> {

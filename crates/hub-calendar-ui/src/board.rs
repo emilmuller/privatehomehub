@@ -15,12 +15,18 @@ use hub_client::protocol::{
     calendar::{Look, Occurrence},
     weather::Forecast,
 };
-use hub_ui::{ActiveStyle, Avatar, Icon, LEAST_FACE, Picture, StyledText, Tick, daylight::Daylight, high, pt, region};
+use hub_ui::{
+    ActiveStyle, Avatar, Icon, LEAST_FACE, Picture, Reachable, StyledText, Tick, daylight::Daylight, high, pt, region,
+};
 use hub_views::{
     calendar::{ahead::done, plans::Plan},
     hours::{Place, Scale, Side, Words, arrange, hour_on, span},
 };
-use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
+use jiff::{
+    ZonedDateTime,
+    civil::{Date, Time},
+    tz::TimeZone,
+};
 use uuid::Uuid;
 
 use crate::{Everybody, Tint, open_event, when};
@@ -207,6 +213,10 @@ impl<'a> Board<'a> {
                 .w(px(scale.hour()))
                 .rounded(px(7.))
                 .hover(|this| this.bg(style.colors.subtle_hover))
+                .announced(format!(
+                    "New event at {}",
+                    region().time(Time::constant(i8::try_from(hour).unwrap_or(0), 0, 0, 0))
+                ))
                 .on_click(move |_, window, cx| add(person, hour, window, cx))
         });
         hours.collect()
@@ -313,10 +323,14 @@ impl<'a> Board<'a> {
     }
 
     /// Whatever stands for something that is on. A press opens it.
-    fn thing(&self, id: (&'static str, usize), plan: &Plan) -> Stateful<Div> {
+    fn thing(&self, id: (&'static str, usize), plan: &Plan, cx: &App) -> Stateful<Div> {
         let (open, shown) = (self.hands.open.clone(), plan.occurrence.clone());
         let menu = self.hands.menu.clone().map(|menu| (menu, plan.occurrence.clone()));
-        div().id(id).occlude().on_click(move |_, window, cx| open(&shown, window, cx)).when_some(
+        let name = match self.time(plan) {
+            Some(time) => format!("{}, {time}", plan.title),
+            None => plan.title.clone(),
+        };
+        div().id(id).occlude().as_button(name, cx).on_click(move |_, window, cx| open(&shown, window, cx)).when_some(
             menu,
             |this, (menu, shown)| {
                 this.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
@@ -373,7 +387,7 @@ impl<'a> Board<'a> {
             div().flex().flex_none().w(px(place.room)).when(!after, |this| this.justify_end()).child(words(color))
         };
         let left = if place.words == Side::Before { place.left - place.room - 4. } else { place.left };
-        self.thing(("plan", index), plan)
+        self.thing(("plan", index), plan, cx)
             .group("plan")
             .absolute()
             .left(px(left))
@@ -392,7 +406,7 @@ impl<'a> Board<'a> {
         let style = cx.style();
         let c = &style.colors;
         let is_done = done(&plan.occurrence) == Some(true);
-        self.thing(("task", index), plan)
+        self.thing(("task", index), plan, cx)
             .flex()
             .items_center()
             .gap(px(6.))
@@ -451,7 +465,7 @@ impl<'a> Board<'a> {
                 Some(_) if self.time(plan).is_none() => "Tasks".into(),
                 _ => self.time(plan).unwrap_or_else(|| "All day".into()),
             };
-            self.thing(("line", index), plan)
+            self.thing(("line", index), plan, cx)
                 .flex()
                 .items_center()
                 .gap(px(10.))

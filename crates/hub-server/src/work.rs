@@ -47,6 +47,7 @@ pub async fn begin(
             automatic_restore_points(PrivateHome { home, restore_points: points }, private, journal)
         },
     );
+    first_jobs.keep("Storage and backup", app.private_homes.clone(), PrivateHomes::keep_tidy);
     first_jobs.keep("Calendar", app.calendars.clone(), Calendars::keep_up);
     first_jobs.keep("Calendar", app.calendars.clone(), Calendars::keep_in_line);
     first_jobs.keep("Calendar", app.calendars.clone(), Calendars::keep_in_touch);

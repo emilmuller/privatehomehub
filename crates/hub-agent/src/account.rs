@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
 };
 
 use hub_home::{Home, HomeError, PrivateHome, RestorePoints};
@@ -12,7 +12,7 @@ use hub_live::{Listening, To};
 use hub_protocol::{
     self as protocol,
     ai::{
-        AiChoice, AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, MODELS, Queued, SCHEDULES,
+        AiChoice, AiEvent, AiUse, AutonomySettings, Conversation, Draft, MODELS, Queued, SCHEDULES,
         computer::{CommandState, RunningCommand},
         computers::Step,
         handling::CameFrom,
@@ -22,7 +22,7 @@ use hub_protocol::{
 use parking_lot::{Mutex, RwLock};
 use tokio::{
     sync::{Notify, broadcast, watch},
-    task::JoinHandle,
+    task::{JoinHandle, JoinSet},
 };
 use uuid::Uuid;
 
@@ -34,13 +34,14 @@ use crate::{
     computers::Computers,
     documents, filing,
     groups::{Group, Groups},
-    handling, happenings, initiative, judging, minutes,
+    handling, happenings, ideas, initiative, judging, minutes,
     own::Own,
     put_away,
     recorder::Running,
     settings::Wishes,
     standing,
     standins::Candidate,
+    team::Story,
     tidy, timer,
     tools::served,
     work,
@@ -106,15 +107,19 @@ pub struct Account {
     pub looking_around: tokio::sync::Mutex<()>,
     /// What this person has chosen, as it is in the books.
     pub autonomy: RwLock<AutonomySettings>,
+    /// Whether it belongs to a child, as of the last look, see [`crate::children`].
+    pub is_a_childs: AtomicBool,
     events: broadcast::Sender<AiEvent>,
-    /// The conversation that somebody has in front of them, for each device with one.
-    in_view: Mutex<HashMap<Uuid, Uuid>>,
+    /// The conversations that somebody has in front of them, for each device with one.
+    in_view: Mutex<HashMap<Uuid, Vec<Uuid>>>,
     /// The devices with an open app, and how many connections each of them has.
     listening: Mutex<HashMap<Uuid, usize>>,
     /// What conversations wait for, as the apps have heard it.
     pub questions: Mutex<HashMap<Uuid, Option<String>>>,
     workers: Mutex<HashMap<Uuid, Worker>>,
     drafts: Mutex<HashMap<Uuid, Draft>>,
+    /// What was done in the conversations that somebody looks at as a whole.
+    pub stories: Mutex<HashMap<Uuid, Story>>,
     pub computers: Computers,
     /// What the calls that run right now have done so far.
     pub running: Running,
@@ -131,6 +136,8 @@ pub struct Account {
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<RunningCommand>>,
     background: Mutex<Option<Jobs>>,
+    /// Short work that nobody waits for, such as naming a conversation.
+    beside: Mutex<JoinSet<()>>,
 }
 
 /// An app that listens. Without a connection it cannot say that nobody looks at anything there any more.
@@ -148,7 +155,7 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        self.account.looks_at(self.device, None);
+        self.account.looks_at(self.device, Vec::new());
         // One that comes back does so before the hub notices that it was gone.
         let mut listening = self.account.listening.lock();
         let left = listening.get(&self.device).map_or(0, |connections| connections - 1);
@@ -197,12 +204,14 @@ impl Account {
             somebody_spoke: Notify::new(),
             looking_around: tokio::sync::Mutex::default(),
             autonomy: RwLock::default(),
+            is_a_childs: AtomicBool::default(),
             events: broadcast::channel(1024).0,
             in_view: Mutex::default(),
             listening: Mutex::default(),
             questions: Mutex::default(),
             workers: Mutex::default(),
             drafts: Mutex::default(),
+            stories: Mutex::default(),
             computers: Computers::default(),
             running: Running::default(),
             open_calls: Mutex::default(),
@@ -212,6 +221,7 @@ impl Account {
             judged_steps: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
+            beside: Mutex::default(),
         });
         // The page of the app that shows what they do.
         const PAGE: &str = "Assistant";
@@ -335,6 +345,11 @@ impl Account {
         }
     }
 
+    /// Tells when there is something new for a conversation that is at work.
+    pub fn news_in(&self, conversation: Uuid) -> Option<watch::Receiver<()>> {
+        self.workers.lock().get(&conversation).map(|worker| worker.news.subscribe())
+    }
+
     async fn work_on(self: Arc<Self>, conversation: Uuid, mut news: watch::Receiver<()>) {
         loop {
             news.mark_unchanged();
@@ -372,9 +387,20 @@ impl Account {
             });
         }
         futures::future::join_all(tasks).await;
+        // A moment is enough for most of it, and then its cost is written down as well. The rest ends here.
+        let mut beside = std::mem::take(&mut *self.beside.lock());
+        let ended = async { while beside.join_next().await.is_some() {} };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), ended).await;
         if let Some(works) = self.computers.the_hub_works.lock().take() {
             works.abort();
         }
+    }
+
+    /// Does something that nobody waits for. The hub still knows of it when it stops.
+    pub fn beside(&self, work: impl Future<Output = ()> + Send + 'static) {
+        let mut beside = self.beside.lock();
+        while beside.try_join_next().is_some() {}
+        beside.spawn(work);
     }
 
     pub fn emit(&self, event: AiEvent) {
@@ -434,18 +460,18 @@ impl Account {
     }
 
     /// What somebody has in front of them on a device from now on.
-    pub fn looks_at(&self, device: Uuid, conversation: Option<Uuid>) {
+    pub fn looks_at(&self, device: Uuid, conversations: Vec<Uuid>) {
         let mut in_view = self.in_view.lock();
-        match conversation {
-            Some(conversation) => in_view.insert(device, conversation),
-            None => in_view.remove(&device),
+        match conversations.is_empty() {
+            true => in_view.remove(&device),
+            false => in_view.insert(device, conversations),
         };
     }
 
     /// Whether this person has the conversation in front of them, so that nobody has to tell them what happens there. An
     /// app that is only open says nothing about that: it goes on without a window.
     pub fn is_in_view(&self, conversation: Uuid) -> bool {
-        self.in_view.lock().values().any(|seen| *seen == conversation)
+        self.in_view.lock().values().flatten().any(|seen| *seen == conversation)
     }
 
     pub fn show(&self, conversation: Conversation) {
@@ -504,13 +530,10 @@ impl Account {
             WorksFor::Group(_) => return Ok(()),
             WorksFor::Person { .. } | WorksFor::Chat(_) => {}
         }
-        // People never see the conversation of a helper by itself.
+        // People find what a helper did in the chat that it works for. A question or an answer to them stands with the helper.
         let conversation = match conversation {
-            Some(id) => self.books.talk(id).await?.map(|talk| match talk.shown.kind {
-                ConversationKind::Helper => talk.shown.parent.unwrap_or(id),
-                _ => id,
-            }),
-            None => None,
+            Some(id) if !repeats => self.books.talk(id).await?.map(|talk| talk.whole()),
+            conversation => conversation,
         };
         let notification = self.books.notify(conversation, about, title, text, urgent, repeats).await?;
         self.emit(AiEvent::Notification { notification });
@@ -542,7 +565,11 @@ impl Account {
 
     /// Who works on this conversation, the chosen model first.
     pub async fn line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
-        self.line_in(talk, self.work_of(talk)).await
+        let what = match self.work_of(talk) {
+            AiUse::Tasks if ideas::is_simple_to_carry_out(self, talk).await? => AiUse::Suggestions,
+            what => what,
+        };
+        self.line_in(talk, what).await
     }
 
     /// Who does small jobs around this conversation, such as finding a title for it.

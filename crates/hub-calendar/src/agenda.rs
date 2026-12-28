@@ -2,13 +2,14 @@
 
 use std::collections::{HashMap, HashSet};
 
+use futures::future::{try_join, try_join_all};
 use hub_dates::{
     Happening, catalogue, day_start, expand,
     holidays::{self, Holiday},
     rule_days, time_zone,
 };
 use hub_protocol::{
-    Audience,
+    Audience, Reader,
     calendar::{
         Agenda, AgendaRequest, Calendar, CalendarContent, CalendarProblem, EventStatus, Look, Occurrence, Participant,
         Reply, When,
@@ -78,7 +79,13 @@ impl Window {
     }
 }
 
-pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &AgendaRequest) -> Result<Agenda> {
+/// `reader` is how whoever looks writes times and amounts.
+pub(crate) async fn agenda(
+    stores: &Stores,
+    viewer: Option<Viewer>,
+    request: &AgendaRequest,
+    reader: &Reader,
+) -> Result<Agenda> {
     let window = Window { from: request.from, to: request.to, zone: time_zone(&request.time_zone)? };
     let days = (request.to - request.from).get_days();
     if !(1..=MOST_DAYS).contains(&days) {
@@ -87,65 +94,22 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
     let all: HashMap<Uuid, Calendar> = stores.calendars().await?.into_iter().map(|c| (c.id, c)).collect();
     let wanted = if request.calendars.is_empty() { all.keys().copied().collect() } else { request.calendars.clone() };
 
-    let mut agenda = Agenda::default();
+    let home = stores.family.country().await?;
+    let asker = Asker { viewer, reader, home: home.as_deref() };
+    let calendars = real_calendars(&all, wanted);
     let mut events: HashMap<Audience, Vec<Uuid>> = HashMap::new();
-    for calendar in real_calendars(&all, wanted) {
-        let id = calendar.id;
-        match &calendar.details.content {
-            CalendarContent::Combined { .. } => {}
-            CalendarContent::Events
-            | CalendarContent::Followed { .. }
-            | CalendarContent::Connected { .. }
-            | CalendarContent::Shared { .. } => events.entry(calendar.audience).or_default().push(id),
-            CalendarContent::SpecialDays { days } => agenda.occurrences.extend(special_days(id, days, &window)),
-            CalendarContent::Holidays { country, region, kind } => {
-                let home = stores.family.country().await?;
-                let Some(country) = country.as_ref().or(home.as_ref()) else { continue };
-                let is_home = home.as_ref().is_none_or(|home| home == country);
-                let found = holidays::between(country, region.as_deref(), kind.as_deref(), window.from, window.to);
-                let is_mark = kind.as_deref() == Some("flag-days");
-                agenda
-                    .occurrences
-                    .extend(found.into_iter().filter_map(|found| holiday(id, found, is_home, is_mark, &window)));
-            }
-            CalendarContent::Provided { by, options } => {
-                let asked = Asked {
-                    viewer,
-                    by: by.clone(),
-                    options: options.as_object().cloned().unwrap_or_default(),
-                    from: window.from,
-                    to: window.to,
-                    zone: window.zone.clone(),
-                };
-                match stores.providers.days(&asked).await {
-                    Ok(found) => {
-                        agenda.occurrences.extend(found.into_iter().filter_map(|found| provided(id, found, &window)));
-                    }
-                    Err(reason) => agenda.problems.push(CalendarProblem { calendar: id, reason }),
-                }
-            }
-            CalendarContent::Live { view } => {
-                for store in stores.behind(calendar, view, &all, viewer).await? {
-                    let audience = Some(store.audience).filter(|audience| *audience != calendar.audience);
-                    match store.live_days(view).await {
-                        Ok(days) => {
-                            let shown = days.iter().flat_map(|day| live_day(id, day, &window));
-                            agenda.occurrences.extend(shown.map(|shown| Occurrence { audience, ..shown }));
-                        }
-                        // Somebody reshaped what is behind it. The rest of the calendar still works.
-                        Err(error) => {
-                            tracing::warn!("The live calendar {view} cannot be read: {error}");
-                            agenda.problems.push(CalendarProblem { calendar: id, reason: in_words(&error) });
-                        }
-                    }
-                }
-            }
-        }
+    for calendar in calendars.iter().filter(|calendar| has_events(calendar)) {
+        events.entry(calendar.audience).or_default().push(calendar.id);
     }
-    for (audience, calendars) in events {
-        let store = stores.of(audience)?;
-        stored_events(store, &calendars, &window, &mut agenda).await?;
-        agenda.problems.extend(store.out_of_date(&calendars).await?);
+    // They don't depend on each other, so nobody has to wait for one after another.
+    let stored = events.into_iter().map(|(audience, calendars)| stored(stores, audience, calendars, &window));
+    let others = calendars.iter().filter(|calendar| !has_events(calendar));
+    let others = others.map(|calendar| not_stored(stores, calendar, &all, &asker, &window));
+    let (stored, others) = try_join(try_join_all(stored), try_join_all(others)).await?;
+    let mut agenda = Agenda::default();
+    for part in stored.into_iter().chain(others) {
+        agenda.occurrences.extend(part.occurrences);
+        agenda.problems.extend(part.problems);
     }
     let ids: HashSet<Uuid> = agenda.occurrences.iter().filter_map(|occurrence| occurrence.event).collect();
     let guests = stores.guests(&ids.into_iter().collect::<Vec<_>>()).await?;
@@ -159,6 +123,88 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
     agenda.occurrences.sort_by(|a, b| {
         a.starts_at.cmp(&b.starts_at).then(b.ends_at.cmp(&a.ends_at)).then_with(|| name(a).cmp(&name(b)))
     });
+    Ok(agenda)
+}
+
+/// Who asks for an agenda, how they write times and amounts, and the country they are at home in.
+struct Asker<'a> {
+    viewer: Option<Viewer>,
+    reader: &'a Reader,
+    home: Option<&'a str>,
+}
+
+/// Whether the hub keeps every event of a calendar. The others are worked out when somebody looks.
+fn has_events(calendar: &Calendar) -> bool {
+    use CalendarContent::*;
+    matches!(calendar.details.content, Events | Followed { .. } | Connected { .. } | Shared { .. })
+}
+
+/// The events in those calendars, which all belong to the same people.
+async fn stored(stores: &Stores, audience: Audience, calendars: Vec<Uuid>, window: &Window) -> Result<Agenda> {
+    let (store, mut agenda) = (stores.of(audience)?, Agenda::default());
+    stored_events(store, &calendars, window, &mut agenda).await?;
+    agenda.problems.extend(store.out_of_date(&calendars).await?);
+    Ok(agenda)
+}
+
+/// What there is in a calendar that is worked out when somebody looks.
+async fn not_stored(
+    stores: &Stores,
+    calendar: &Calendar,
+    all: &HashMap<Uuid, Calendar>,
+    asker: &Asker<'_>,
+    window: &Window,
+) -> Result<Agenda> {
+    let (id, mut agenda) = (calendar.id, Agenda::default());
+    match &calendar.details.content {
+        CalendarContent::SpecialDays { days } => agenda.occurrences.extend(special_days(id, days, window)),
+        CalendarContent::Holidays { country, region, kind } => {
+            let Some(country) = country.as_deref().or(asker.home) else { return Ok(agenda) };
+            let is_home = asker.home.is_none_or(|home| home == country);
+            let found = holidays::between(country, region.as_deref(), kind.as_deref(), window.from, window.to);
+            let is_mark = kind.as_deref() == Some("flag-days");
+            let shown = found.into_iter().filter_map(|found| holiday(id, found, is_home, is_mark, window));
+            agenda.occurrences.extend(shown);
+        }
+        CalendarContent::Provided { by, options } => {
+            let asked = Asked {
+                viewer: asker.viewer,
+                by: by.clone(),
+                options: options.as_object().cloned().unwrap_or_default(),
+                from: window.from,
+                to: window.to,
+                zone: window.zone.clone(),
+                region: asker.reader.region(asker.home),
+            };
+            match stores.providers.days(&asked).await {
+                Ok(found) => {
+                    agenda.occurrences.extend(found.into_iter().filter_map(|found| provided(id, found, window)));
+                }
+                Err(reason) => agenda.problems.push(CalendarProblem { calendar: id, reason }),
+            }
+        }
+        CalendarContent::Live { view } => {
+            // Everybody knows those who live here, so the same view finds their birthdays for each of them.
+            let mut known = HashSet::new();
+            for store in stores.behind(calendar, view, all, asker.viewer).await? {
+                let audience = Some(store.audience).filter(|audience| *audience != calendar.audience);
+                match store.live_days(view).await {
+                    Ok(mut days) => {
+                        days.retain(|day| !known.contains(&(day.id, day.day, day.title.clone())));
+                        known.extend(days.iter().map(|day| (day.id, day.day, day.title.clone())));
+                        let shown = days.iter().flat_map(|day| live_day(id, day, window));
+                        agenda.occurrences.extend(shown.map(|shown| Occurrence { audience, ..shown }));
+                    }
+                    // Somebody reshaped what is behind it. The rest of the calendar still works.
+                    Err(error) => {
+                        tracing::warn!("The live calendar {view} cannot be read: {error}");
+                        agenda.problems.push(CalendarProblem { calendar: id, reason: in_words(&error) });
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
     Ok(agenda)
 }
 

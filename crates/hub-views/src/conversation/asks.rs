@@ -1,7 +1,7 @@
 //! What the assistant asks before it goes on, what somebody has to know for the answer, and how they can say yes.
 
 use hub_protocol::ai::{Answer, SignIn, TheirPart, WaitsFor};
-use hub_words::sentence;
+use hub_words::{or, sentence};
 
 use super::code::Code;
 
@@ -49,10 +49,14 @@ impl Letter {
     }
 }
 
-/// How somebody can say yes, on the buttons for it. The first is for this one time, and the others count for longer.
+/// How somebody can say yes, on the buttons for it. The first is for this one time, and the others count for longer. None
+/// for a child, if that is up to somebody else.
 /// `is_task` if the conversation is one of a task: each time that it does its work is a conversation of its own.
 pub fn ways_to_allow(waits_for: &WaitsFor, is_task: bool) -> Vec<(String, Answer)> {
     let WaitsFor::Approval { can_repeat, can_always, always, .. } = waits_for else { return Vec::new() };
+    if !waits_for.decided_by().is_empty() {
+        return Vec::new();
+    }
     let mut ways = vec![("Allow".to_owned(), Answer::AllowOnce)];
     if *can_repeat {
         let words = if is_task { "Allow for this task" } else { "Allow in this chat" };
@@ -65,6 +69,11 @@ pub fn ways_to_allow(waits_for: &WaitsFor, is_task: bool) -> Vec<(String, Answer
     ways
 }
 
+/// On the button for a no. Whoever can't say yes only changes their mind.
+pub fn refusal(waits_for: &WaitsFor) -> &'static str {
+    if waits_for.decided_by().is_empty() { "Don't allow" } else { "Cancel request" }
+}
+
 /// What somebody has to know before they go on themselves, in a line below the question.
 pub fn note(waits_for: &WaitsFor) -> Option<String> {
     const THEN: &str = "Your assistant continues once you're signed in.";
@@ -74,7 +83,11 @@ pub fn note(waits_for: &WaitsFor) -> Option<String> {
         }
         WaitsFor::Connect { reason: Some(reason), .. } => Some(format!("{} {THEN}", sentence(reason))),
         WaitsFor::Connect { reason: None, .. } => Some(THEN.into()),
-        _ => None,
+        _ => match waits_for.decided_by() {
+            [] => None,
+            [one] => Some(format!("Only {one} can allow this. {one} gets a notification.")),
+            all => Some(format!("Only {} can allow this. They get a notification.", or(all).unwrap_or_default())),
+        },
     }
 }
 
@@ -156,6 +169,7 @@ mod tests {
             always: always.map(str::to_owned),
             can_repeat,
             look: None,
+            decided_by: vec![],
         }
     }
 
@@ -190,6 +204,17 @@ mod tests {
             ["Allow", "Allow for this task", "Always allow emails to Anna"]
         );
         assert!(words(WaitsFor::TakeOver { what: String::new(), site: String::new() }, false).is_empty());
+    }
+
+    #[test]
+    fn a_child_sees_who_can_say_yes() {
+        let mut waits_for = approval(true, true, None);
+        assert_eq!((note(&waits_for), refusal(&waits_for)), (None, "Don't allow"));
+        let WaitsFor::Approval { decided_by, .. } = &mut waits_for else { unreachable!() };
+        *decided_by = vec!["Anna".into(), "Emil".into()];
+        assert!(ways_to_allow(&waits_for, false).is_empty());
+        assert_eq!(refusal(&waits_for), "Cancel request");
+        assert_eq!(note(&waits_for).unwrap(), "Only Anna or Emil can allow this. They get a notification.");
     }
 
     #[test]

@@ -37,7 +37,7 @@ pub fn passing(
         .text_body(&style)
         .child(div().min_w_0().line_clamp(3).child(words))
         .children(action.map(|action| div().flex_none().child(action)));
-    let line = div().absolute().left_0().right_0().px(px(12.)).flex().justify_center().child(line.alerts(id));
+    let line = div().absolute().left_0().right_0().px(px(12.)).flex().justify_center().child(line.says(id));
     // It makes room for what opens below it.
     let glide = SpringAnimation::new(USUAL_SPRING).to(above);
     let line = line.with_spring(place, glide, |this, above| this.bottom(above));

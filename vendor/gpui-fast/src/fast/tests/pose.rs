@@ -1,8 +1,8 @@
 //! Tests of elements that are shown larger, elsewhere or less clearly than they were laid out. See [`crate::fast::pose`].
 
 use crate::{
-    AppContext as _, Bounds, Context, Glide, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pose, Render, ScaledPixels, Scene, SpringConfig,
+    AppContext as _, Bounds, Context, Glide, InteractiveElement as _, IntoElement, MayLeave,
+    MouseButton, ParentElement as _, Pose, Render, ScaledPixels, Scene, SpringConfig,
     StatefulInteractiveElement as _, Styled as _, TestAppContext, TimedTransformation, Window,
     WindowHandle, anchored, black, deferred, div, point, posed, px, red,
     scene::{PaintOperation, Primitive},
@@ -612,5 +612,233 @@ fn a_texture_knows_how_large_it_is_shown() {
         sprite.set_scale(scale);
         assert!((sprite.scale() - scale).abs() < 0.001);
         assert_eq!(sprite.pad & 0xffff, 7);
+    }
+}
+
+/// Something that is laid out in another place from one frame to the next.
+struct Moved {
+    left: f32,
+    /// How far away it was, in the frame in which that changes.
+    from: Option<f32>,
+    builds: Rc<Cell<usize>>,
+}
+
+impl Render for Moved {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.builds.set(self.builds.get() + 1);
+        let item = posed("item", div().size(px(20.)).bg(red())).at(Pose::REST, EVENLY);
+        let item = match self.from.take() {
+            Some(from) => item.starts(Pose::REST.moved(px(from), px(0.))),
+            None => item,
+        };
+        div()
+            .size_full()
+            .child(div().absolute().left(px(self.left)).child(item))
+    }
+}
+
+#[gpui::test]
+fn it_goes_from_where_it_was_to_where_it_is_laid_out(cx: &mut TestAppContext) {
+    let builds = Rc::new(Cell::new(0));
+    let page = Moved {
+        left: 0.,
+        from: None,
+        builds: builds.clone(),
+    };
+    let window = cx.add_window(move |_, _| page);
+    let place =
+        |window: &Window| Seen::of(true, window).card.unwrap().0.origin.x.0 / window.scale_factor();
+    let frame = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.simulate_next_frame(cx);
+            let is_drawn = window.invalidator.is_dirty();
+            if is_drawn {
+                window.draw(cx).clear(cx);
+            }
+            is_drawn.then(|| place(window))
+        })
+        .unwrap()
+    };
+    while frame(cx).is_some() {}
+    let mut go = |to: f32, from: f32| {
+        builds.set(0);
+        window
+            .update(cx, |page, _, cx| {
+                (page.left, page.from) = (to, Some(from - to));
+                cx.notify();
+            })
+            .unwrap();
+        let mut places = vec![window.update(cx, |_, window, _| place(window)).unwrap()];
+        places.extend(std::iter::from_fn(|| frame(cx)));
+        assert_eq!(builds.get(), 1, "only the graphics card moves it");
+        places
+    };
+    // It was drawn at rest before, and does this as often as it is told to.
+    for (to, from) in [(300., 0.), (100., 300.)] {
+        let places = go(to, from);
+        assert!((places[0] - from).abs() < 60., "{places:?}");
+        assert!(
+            places
+                .windows(2)
+                .all(|two| (two[1] - to).abs() <= (two[0] - to).abs()),
+            "{places:?}"
+        );
+        assert_eq!(places.last(), Some(&to));
+        assert!(places.len() > 8, "{places:?}");
+    }
+}
+
+/// A line at the lower edge of a list that is 100 high. Only its upper half is in view.
+struct Cut {
+    from: Option<Pose>,
+    clicks: Rc<Cell<usize>>,
+}
+
+impl Render for Cut {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let clicks = self.clicks.clone();
+        let line = div()
+            .size_full()
+            .bg(red())
+            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                clicks.set(clicks.get() + 1)
+            });
+        let line = posed("line", line)
+            .at(Pose::REST, EVENLY)
+            .around(point(0., 0.))
+            .comes_into_view();
+        let line = match self.from.take() {
+            Some(from) => line.starts(from),
+            None => line,
+        };
+        let place = div().absolute().top(px(80.)).w(px(100.)).h(px(40.));
+        let list = div().relative().size(px(100.)).overflow_hidden();
+        list.child(place.child(line))
+    }
+}
+
+#[gpui::test]
+fn all_of_it_is_seen_on_its_way_to_the_edge(cx: &mut TestAppContext) {
+    let clicks = Rc::new(Cell::new(0));
+    let page = Cut {
+        from: None,
+        clicks: clicks.clone(),
+    };
+    let window = cx.add_window(move |_, _| page);
+    // From where to where it is seen, and where it would go on.
+    let seen = |window: &Window| {
+        let quads = &window.rendered_frame.scene.quads;
+        let line = quads
+            .iter()
+            .find(|quad| quad.background.solid.s > 0.)
+            .unwrap();
+        let scale = window.scale_factor();
+        let (at, shown) = (
+            line.bounds,
+            line.bounds.intersect(&line.content_mask.bounds),
+        );
+        [shown.top().0, shown.bottom().0, at.bottom().0].map(|y| (y / scale).round())
+    };
+    let frame = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.simulate_next_frame(cx);
+            if window.invalidator.is_dirty() {
+                window.draw(cx).clear(cx);
+            }
+            seen(window)
+        })
+        .unwrap()
+    };
+    assert_eq!(frame(cx), [80., 100., 120.]);
+    let mut go = |from: Pose| {
+        window
+            .update(cx, |page, _, cx| {
+                page.from = Some(from);
+                cx.notify();
+            })
+            .unwrap();
+        let mut all = vec![window.update(cx, |_, window, _| seen(window)).unwrap()];
+        all.extend((0..14).map(|_| frame(cx)));
+        all
+    };
+    // Higher up, it is whole. It is never seen outside of the list, also not once it is there.
+    for all in [
+        go(Pose::REST.moved(px(0.), px(-60.))),
+        go(Pose::REST.scaled(0.4)),
+    ] {
+        assert!(all[0][1] == all[0][2] && all[0][1] < 100., "{all:?}");
+        for [_, bottom, end] in &all {
+            assert_eq!(*bottom, end.min(100.), "{all:?}");
+        }
+        assert_eq!(all.last(), Some(&[80., 100., 120.]));
+    }
+    // What is below the list can't be hit, though it was painted there.
+    let mut press = |y: f32| {
+        let mut cx = crate::VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_mouse_down(point(px(50.), px(y)), MouseButton::Left, Default::default());
+        cx.simulate_mouse_up(point(px(50.), px(y)), MouseButton::Left, Default::default());
+        clicks.take()
+    };
+    assert_eq!([press(90.), press(110.)], [1, 0]);
+}
+
+/// A page with a line that is taken away, and says whether that line may leave in its own way.
+struct Letting {
+    has_line: bool,
+    has_page: bool,
+    allows: Option<bool>,
+    may_leave: MayLeave,
+}
+
+impl Render for Letting {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if let Some(allows) = self.allows {
+            self.may_leave.set(allows, window);
+        }
+        let line = posed("line", div().size(px(10.)).bg(red()));
+        let line = line.goes_if(&self.may_leave, Pose::AWAY, EVENLY);
+        let page = div().children(self.has_line.then_some(line));
+        div().size_full().children(self.has_page.then_some(page))
+    }
+}
+
+#[gpui::test]
+fn a_page_says_what_may_leave(cx: &mut TestAppContext) {
+    // What the page says when its line goes, whether the page goes as well, and whether one sees the line leave.
+    for (allows, page_stays, is_seen) in [
+        (Some(true), true, true),
+        (Some(false), true, false),
+        (None, false, false),
+    ] {
+        let window = cx.add_window(|_, _| Letting {
+            has_line: true,
+            has_page: true,
+            allows: Some(true),
+            may_leave: MayLeave::default(),
+        });
+        let frame = |cx: &mut TestAppContext| {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.update_window(window.into(), |_, window, cx| {
+                window.simulate_next_frame(cx);
+                let is_drawn = window.invalidator.is_dirty();
+                if is_drawn {
+                    window.draw(cx).clear(cx);
+                }
+                Seen::of(is_drawn, window)
+            })
+            .unwrap()
+        };
+        while frame(cx).is_drawn {}
+        window
+            .update(cx, |page, _, cx| {
+                (page.has_line, page.has_page, page.allows) = (false, page_stays, allows);
+                cx.notify();
+            })
+            .unwrap();
+        let seen: Vec<f32> = (0..14).map(|_| frame(cx).opacity()).collect();
+        assert_eq!(seen[1] > 0. && seen[1] < 1., is_seen, "{allows:?} {seen:?}");
+        assert_eq!(seen.last(), Some(&0.), "{seen:?}");
     }
 }

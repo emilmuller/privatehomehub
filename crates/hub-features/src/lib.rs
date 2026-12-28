@@ -119,9 +119,12 @@ struct Inner {
     look: Notify,
 }
 
-/// Puts the tables into a database. Whoever opens one does this before the AI can use it.
+/// Puts the tables into the hub's database.
 pub async fn furnish(home: &Home) -> Result<()> {
-    Ok(TABLES.furnish(home).await?)
+    TABLES.furnish(home).await?;
+    // How the hub keeps track of a request.
+    const KEEPS_TRACK: &[&str] = &["found_by_hub", "version", "went_to_github_at", "issue"];
+    Ok(home.leave_out_of_search(&[("feature_requests", KEEPS_TRACK)]).await?)
 }
 
 /// Something that somebody wanted, for [`note`].
@@ -132,7 +135,7 @@ pub struct Wish {
     pub idea: String,
     /// What they said, or what the assistant was doing.
     pub words: String,
-    pub person: Option<(Uuid, String)>,
+    pub person: Option<Uuid>,
     pub conversation: Option<Uuid>,
 }
 
@@ -186,7 +189,6 @@ pub enum Noted {
 
 /// Everything that is written down there, the latest first, so that nobody writes the same twice.
 pub async fn known(home: &Home) -> Result<Vec<Known>> {
-    furnish(home).await?;
     let all = sqlx::query_as(
         "select f.id, e.name title, f.missing, f.state, f.answer from feature_requests f join entities e on e.id = f.id
          order by e.updated_at desc",
@@ -205,23 +207,22 @@ pub async fn note(home: &Home, wish: Wish, same: Option<Uuid>) -> Result<Noted> 
     })?;
     let is_same = |known: &&Known| Some(known.id) == same || known.title.to_lowercase() == edit.title.to_lowercase();
     let there = known(home).await?.iter().find(is_same).map(|known| known.id);
-    if let Some((id, name)) = &wish.person {
-        // The database has to know who this is.
-        home.ensure_person(*id, name).await?;
-    }
     let mut connection = home.connection().await?;
     let mut tx = connection.begin().await?;
     let id = there.unwrap_or_else(Uuid::now_v7);
     if there.is_none() {
         write(&mut tx, id, &edit).await?;
     }
-    sqlx::query("insert into feature_request_reasons (request, words, person, conversation) values ($1, $2, $3, $4)")
-        .bind(id)
-        .bind(short(&wish.words, EditFeature::LONGEST_TEXT))
-        .bind(wish.person.map(|(id, _)| id))
-        .bind(wish.conversation)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "insert into feature_request_reasons (request, words, person, conversation) 
+             values ($1, $2, (select id from people where id = $3), $4)",
+    )
+    .bind(id)
+    .bind(short(&wish.words, EditFeature::LONGEST_TEXT))
+    .bind(wish.person)
+    .bind(wish.conversation)
+    .execute(&mut *tx)
+    .await?;
     if there.is_some() {
         // So that the latest is on top.
         sqlx::query("update entities set updated_at = now() where id = $1").bind(id).execute(&mut *tx).await?;
@@ -291,11 +292,7 @@ impl Features {
     /// Every database that somebody may see, the family's last.
     async fn homes(&self, me: Asking) -> Result<Vec<(Audience, Home)>> {
         let setup = &self.0.setup;
-        let all = setup.private.everywhere(&setup.home, me.user, me.person).await?;
-        for (_, home) in &all {
-            furnish(home).await?;
-        }
-        Ok(all)
+        Ok(setup.private.everywhere(&setup.home, me.user, me.person).await?)
     }
 
     /// What somebody may see, the latest first.
@@ -374,14 +371,13 @@ impl Features {
     /// Adds one that a person has written.
     pub async fn add(&self, me: Asking, edit: EditFeature) -> Result<FeatureRequest> {
         let edit = clean(edit)?;
-        let person = self.0.setup.home.person(me.person).await?.ok_or(FeaturesError::NotFound)?;
         let homes = self.homes(me).await?;
         let (_, home) = homes.iter().find(|(of, _)| *of == edit.audience).ok_or(FeaturesError::NotFound)?;
         let wish = Wish {
             title: edit.title,
             missing: edit.missing,
             idea: edit.idea,
-            person: Some((person.id, person.name)),
+            person: Some(me.person),
             ..Wish::default()
         };
         let (Noted::Added(id) | Noted::Again { id, .. }) = note(home, wish, None).await?;
@@ -472,7 +468,6 @@ impl Features {
         let accounts = (setup.accounts)().await?;
         let mut all = Vec::new();
         if let Some(first) = accounts.first() {
-            furnish(&setup.home).await?;
             all.push((*first, Audience::Home, setup.home.clone()));
         }
         for one in &accounts {

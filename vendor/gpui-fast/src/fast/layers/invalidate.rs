@@ -22,7 +22,10 @@ use gpui_util::collections::{FxHashMap, FxHashSet};
 use crate::fast::dependencies::{RenderDependencies, StateVersion};
 use crate::fast::layers::COMPILED;
 use crate::fast::layers::record::LayerRecord;
-use crate::{App, EntityId, GlobalElementId, Interactivity, PathHash, PrepaintStateIndex, Window};
+use crate::{
+    App, EntityId, GlobalElementId, Interactivity, PathHash, Pixels, PrepaintStateIndex,
+    ScrollHandle, Window,
+};
 
 /// Where a scroll container's offset lives, which scrolls and reads of it are
 /// noted under.
@@ -70,10 +73,10 @@ pub(crate) struct ScrollLog {
     /// frame was drawn, for having scrolled a container it painted. See also
     /// [`crate::fast::layers::wheel`].
     pub(crate) scroll_notifies: FxHashMap<EntityId, u64>,
-    /// Whether each list about to be laid out this frame, by the address of
-    /// its state's version counter, is scrolled to its end, for the reads of
-    /// only that to be judged by it. See [`note_at_end_read`].
-    list_ends: FxHashMap<usize, Option<bool>>,
+    /// Where each list about to be laid out this frame is scrolled to, by the
+    /// address of its state's version counter, for the reads of only a part of
+    /// that to be judged by it. See [`note_at_end_read`] and [`note_past_read`].
+    lists: FxHashMap<usize, ListStands>,
     /// The animation frames asked for while this frame was being drawn, and
     /// while the last one was. See [`note_animation_frame`].
     animation_frames: RefCell<FxHashSet<AnimationRequest>>,
@@ -182,7 +185,7 @@ impl ScrollLog {
         self.scrolled.clear();
         self.scrolled_sources.clear();
         self.scroll_notifies.clear();
-        self.list_ends.clear();
+        self.lists.clear();
         self.animation_frames_before = std::mem::take(self.animation_frames.get_mut());
         self.anchored.clear();
         self.containers
@@ -355,6 +358,18 @@ pub(crate) struct OffsetRead {
     version: StateVersion,
     read_at: u64,
     read: Read,
+    /// Where it is scrolled to, for what read only which stretch that is in.
+    handle: Option<ScrollHandle>,
+}
+
+impl OffsetRead {
+    /// Whether what was read is still so, if that was only the stretch.
+    fn is_in_stretch(&self) -> Option<bool> {
+        let (Read::Stretch(length, was), Some(handle)) = (self.read, &self.handle) else {
+            return None;
+        };
+        Some(handle.stretch_at(length) == was)
+    }
 }
 
 /// What was read of an offset.
@@ -364,6 +379,29 @@ enum Read {
     Offset,
     /// Only whether a list is scrolled to its end, and what that was.
     AtEnd(Option<bool>),
+    /// Only whether a list is scrolled past one of its items, and whether it was.
+    Past(usize, bool),
+    /// Only which stretch of this length a page is scrolled to, and which one that was.
+    Stretch(Pixels, i32),
+}
+
+/// What of where a list is scrolled to can be read on its own.
+#[derive(Clone, Copy)]
+pub(crate) struct ListStands {
+    pub(crate) at_end: Option<bool>,
+    /// The item at its top.
+    pub(crate) first: usize,
+}
+
+impl ListStands {
+    /// Whether what `read` was told still holds, unless it was told the offset.
+    fn still(&self, read: Read) -> Option<bool> {
+        match read {
+            Read::Offset | Read::Stretch(..) => None,
+            Read::AtEnd(at_end) => Some(self.at_end == at_end),
+            Read::Past(item, was_past) => Some((self.first > item) == was_past),
+        }
+    }
 }
 
 thread_local! {
@@ -478,8 +516,32 @@ pub(crate) fn note_at_end_read(version: &StateVersion, at_end: Option<bool>) {
     note_read(version, Read::AtEnd(at_end));
 }
 
+/// Records, for any recording that is open, that whether the list whose state
+/// `version` counts changes of is scrolled past `item` was read, and whether it
+/// was. A page that only shows something differently near its top isn't built
+/// again for every step of a scroll.
+#[inline]
+pub(crate) fn note_past_read(version: &StateVersion, item: usize, is_past: bool) {
+    note_read(version, Read::Past(item, is_past));
+}
+
+/// Records, for any recording that is open, that only the stretch of this
+/// length was read that `handle` is scrolled to, and which one that was. A
+/// long page that draws what is near isn't built again for every step of a
+/// scroll.
+pub(crate) fn note_stretch_read(handle: &ScrollHandle, length: Pixels, stretch: i32) {
+    let version = handle.0.borrow().version.clone();
+    let read = Read::Stretch(length, stretch);
+    note_read_of(&version, read, Some(handle));
+}
+
 #[inline]
 fn note_read(version: &StateVersion, read: Read) {
+    note_read_of(version, read, None);
+}
+
+#[inline]
+fn note_read_of(version: &StateVersion, read: Read, handle: Option<&ScrollHandle>) {
     if !COMPILED {
         return;
     }
@@ -489,20 +551,21 @@ fn note_read(version: &StateVersion, read: Read) {
                 version: version.clone(),
                 read_at: version.get(),
                 read,
+                handle: handle.cloned(),
             });
         }
     });
 }
 
-/// Notes whether the list whose state `version` counts changes of, about to
-/// be laid out, is scrolled to its end, for what read only that to be told
+/// Notes where the list whose state `version` counts changes of, about to be
+/// laid out, is scrolled to, for what read only a part of that to be told
 /// apart from what read its offset while its layer is decided on.
-pub(crate) fn note_list_at_end(window: &mut Window, version: &StateVersion, at_end: Option<bool>) {
+pub(crate) fn note_list_stands(window: &mut Window, version: &StateVersion, stands: ListStands) {
     window
         .fast_layers
         .scrolls
-        .list_ends
-        .insert(version.id(), at_end);
+        .lists
+        .insert(version.id(), stands);
 }
 
 /// Opens a recording of offset reads, returning where in the log it starts.
@@ -575,7 +638,9 @@ pub(crate) fn replay_offset_reads(reads: &OffsetReads) -> Range<usize> {
 /// version read. Most subtrees read none, which takes no allocation.
 ///
 /// A state read more than one way counts as its offset read, unless every
-/// read only asked whether a list is at its end and got the same answer.
+/// read only asked whether a list is at its end and got the same answer. What
+/// asked whether it is past an item is kept beside that, for each item, and so
+/// is which stretch it is in.
 #[derive(Clone, Default)]
 pub(crate) struct OffsetReads(Option<Rc<[OffsetRead]>>);
 
@@ -587,10 +652,15 @@ impl OffsetReads {
         // Hashed: a subtree's reads include those of every subtree nested in
         // it, and looking back over them is quadratic.
         let mut unique: Vec<OffsetRead> = Vec::with_capacity(reads.len());
-        let mut index: FxHashMap<usize, usize> =
+        let mut index: FxHashMap<(usize, Option<usize>, bool), usize> =
             FxHashMap::with_capacity_and_hasher(reads.len(), Default::default());
         for read in reads {
-            match index.entry(read.version.id()) {
+            let item = match read.read {
+                Read::Past(item, _) => Some(item),
+                Read::Offset | Read::AtEnd(_) | Read::Stretch(..) => None,
+            };
+            let is_stretch = matches!(read.read, Read::Stretch(..));
+            match index.entry((read.version.id(), item, is_stretch)) {
                 Entry::Occupied(at) => {
                     let other = &mut unique[*at.get()];
                     if other.read != read.read {
@@ -629,6 +699,15 @@ pub(crate) fn read_an_offset(dependencies: &RenderDependencies) -> bool {
     dependencies.offset_reads.0.is_some()
 }
 
+/// Whether what `dependencies` are of asked for the stretch it is scrolled
+/// to, which a long page does that draws only what is near.
+pub(crate) fn draws_what_is_near(dependencies: &RenderDependencies) -> bool {
+    dependencies
+        .offset_reads
+        .iter()
+        .any(|read| matches!(read.read, Read::Stretch(..)))
+}
+
 /// Whether `dependencies` include a read of the offset that lives at
 /// `source`.
 pub(crate) fn render_read_offset(dependencies: &RenderDependencies, source: &ScrollSource) -> bool {
@@ -636,7 +715,7 @@ pub(crate) fn render_read_offset(dependencies: &RenderDependencies, source: &Scr
         ScrollSource::Handle(id) => dependencies
             .offset_reads
             .iter()
-            .any(|read| read.version.id() == *id),
+            .any(|read| read.version.id() == *id && read.is_in_stretch().is_none()),
         ScrollSource::Container(_) => false,
     }
 }
@@ -646,9 +725,9 @@ pub(crate) fn render_read_offset(dependencies: &RenderDependencies, source: &Scr
 /// A view that read an offset is built again when it scrolls, as it would
 /// be for any other state it read.
 ///
-/// A read of only whether a list is scrolled to its end changed when the
-/// list, about to be laid out, is no longer as much at its end. Where that
-/// is not known this frame — the list's layer is not being decided on — it
+/// A read of only whether a list is scrolled to its end, or past an item,
+/// changed when that is no longer so for the list, about to be laid out. Where
+/// that is not known this frame — the list's layer is not being decided on — it
 /// is taken for a read of the offset.
 pub(crate) fn offset_read_changed(window: &Window, dependencies: &RenderDependencies) -> bool {
     if !COMPILED {
@@ -657,10 +736,12 @@ pub(crate) fn offset_read_changed(window: &Window, dependencies: &RenderDependen
     let scrolls = &window.fast_layers.scrolls;
     let scrolled = &scrolls.scrolled_sources;
     dependencies.offset_reads.iter().any(|read| {
-        if let Read::AtEnd(at_end) = read.read
-            && let Some(now) = scrolls.list_ends.get(&read.version.id())
-        {
-            return *now != at_end;
+        if let Some(still) = read.is_in_stretch() {
+            return !still;
+        }
+        let stands = scrolls.lists.get(&read.version.id());
+        if let Some(still) = stands.and_then(|stands| stands.still(read.read)) {
+            return !still;
         }
         read.version.get() != read.read_at
             || (!scrolled.is_empty() && scrolled.contains(&ScrollSource::of_state(&read.version)))
@@ -850,6 +931,20 @@ pub(crate) fn animation_frame_requested(window: &Window, id: &GlobalElementId) -
         || crate::fast::layers::lists::any_held_view(window, id, animating)
 }
 
+/// The view and the element in the scroll container `id` that asked for an
+/// animation frame, if one did, as [`animation_frame_requested`] finds it.
+#[cfg(feature = "profiler")]
+pub(crate) fn who_animates(window: &Window, id: &GlobalElementId) -> Option<String> {
+    let scrolls = &window.fast_layers.scrolls;
+    let requested = scrolls.animation_frames.borrow();
+    let mut requests = requested.iter().chain(&scrolls.animation_frames_before);
+    let request = requests.find(|request| {
+        request.inside(id) || any_content_view(window, id, |view| view == request.view)
+    })?;
+    let view = crate::fast::why::type_of(request.view);
+    Some(format!("{view} at {:?}", request.path))
+}
+
 /// Whether the view holding the scroll container `id` asked for an animation
 /// frame from outside the container's content while this frame or the last
 /// was drawn: it is rendered again on every frame its animation runs, for a
@@ -1026,6 +1121,107 @@ pub(crate) fn scroll_only(
         && !nested_container_scrolled(window, id)
         && !content_view_notified(window, id, record)
         && owner_scrolled_only(window, cx, id, source.as_ref())
+}
+
+/// What of [`scroll_only`] isn't so, in words.
+#[cfg(feature = "profiler")]
+pub(crate) fn why_changed(
+    window: &Window,
+    cx: &App,
+    id: &GlobalElementId,
+    record: &LayerRecord,
+) -> String {
+    let inside = window.inside_notified_view();
+    let first = |dependencies: &RenderDependencies| cx.first_changed(dependencies, inside);
+    if let Some(why) = first(&record.dependencies).or_else(|| first(&record.handing)) {
+        return format!("something in it changed: {why}");
+    }
+    if let Some(view) = record
+        .views
+        .iter()
+        .find(|view| view_notified(window, **view))
+    {
+        return format!("{} in it changed", crate::fast::why::type_of(*view));
+    }
+    if !window.hovers_unchanged(&record.hovers) {
+        return "the pointer came to something in it, or left it".into();
+    }
+    if nested_container_scrolled(window, id) {
+        return "something in it scrolled as well".into();
+    }
+    let source = window.fast_layers.scrolls.source(id);
+    match owner_change(window, cx, id, source.as_ref()) {
+        OwnerChange::Scrolled if offset_read_changed(window, &record.dependencies) => {
+            "what is near in it is something else now".into()
+        }
+        OwnerChange::Scrolled => "it's somewhere else, or something in it was notified".into(),
+        OwnerChange::Rerendered if owner_notified_otherwise(window, id) => {
+            "the view around it was notified for something else as well".into()
+        }
+        OwnerChange::Rerendered => {
+            let retained = &window.rendered_frame.retained;
+            let around = owner(window).and_then(|owner| retained.find(owner));
+            let why = around
+                .map(|index| &retained.records[index])
+                .and_then(|owner| {
+                    let read = owner.render_dependencies.as_ref();
+                    first(read.unwrap_or(&owner.own_dependencies))
+                });
+            why.map_or_else(
+                || "something changed that the view around it read".into(),
+                |why| format!("the view around it is built for something: {why}"),
+            )
+        }
+        OwnerChange::Changed => {
+            let has_to_be_built = |view: &&EntityId| {
+                any_content_view(window, id, |other| other == **view)
+                    && !crate::fast::layers::lists::held_row_view(window, id, **view)
+            };
+            match window.dirty_views.iter().find(has_to_be_built) {
+                Some(view) => format!("{} in it has to be built", crate::fast::why::type_of(*view)),
+                None => why_owner_changed(window, source.as_ref()),
+            }
+        }
+    }
+}
+
+/// What of the view holding a scroll container has its content painted again,
+/// where [`owner_change`] finds that it is [`OwnerChange::Changed`] and none of
+/// the views in the content is.
+#[cfg(feature = "profiler")]
+fn why_owner_changed(window: &Window, source: Option<&ScrollSource>) -> String {
+    let index = owner(window).and_then(|owner| window.rendered_frame.retained.find(owner));
+    let Some(index) = index else {
+        return "the view around it wasn't kept".into();
+    };
+    let owner = &window.rendered_frame.retained.records[index];
+    let reads = match (&owner.render_dependencies, &owner.render_offset_reads) {
+        (None, Some(reads)) => reads,
+        (Some(dependencies), _) => &dependencies.offset_reads,
+        (None, None) => &owner.own_dependencies.offset_reads,
+    };
+    let lists = &window.fast_layers.scrolls.lists;
+    let read = reads.iter().find(|read| {
+        if let Some(still) = read.is_in_stretch() {
+            return !still;
+        }
+        let stands = lists.get(&read.version.id());
+        match stands.and_then(|stands| stands.still(read.read)) {
+            Some(still) => !still,
+            None => read.version.get() != read.read_at || source.is_some(),
+        }
+    });
+    match read.map(|read| read.read) {
+        Some(Read::Offset) => "the view around it read how far it is scrolled".into(),
+        Some(Read::AtEnd(_)) => "the view around it asked whether it is at its end".into(),
+        Some(Read::Past(item, _)) => {
+            format!("the view around it asked whether it is past the item {item}")
+        }
+        Some(Read::Stretch(length, _)) => {
+            format!("the view around it asked where it is, to within {length:?}")
+        }
+        None => "the view around it read how far something is scrolled".into(),
+    }
 }
 
 /// The views drawn inside a scroll container's content this frame, which
@@ -1274,6 +1470,7 @@ mod tests {
             version: version.clone(),
             read_at: version.get(),
             read,
+            handle: None,
         }
     }
 

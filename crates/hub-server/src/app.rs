@@ -46,7 +46,7 @@ use hub_sources::Sources;
 use hub_tables::Things;
 use hub_to_dos::ToDos;
 use hub_updates::Updates;
-use hub_vault::{SignedInDevice, Vault};
+use hub_vault::{SignedInDevice, Vault, VaultError};
 use hub_weather::WeatherService;
 use hub_web::{ApiError, Area, Gate, add_nonce, remember_who};
 use hub_wiki::Wikis;
@@ -59,7 +59,9 @@ use crate::{
     arrivals::{self, Arrivals},
     auth,
     away::{self, Away},
-    circles, data, emergency, live, manage, passkeys, place,
+    children, circles, data, emergency,
+    front::Front,
+    live, manage, passkeys, place, recovery,
     relay::{self, Relay},
     restore::{self, Restore},
     sign_ins,
@@ -107,6 +109,8 @@ pub struct App {
     pub apps: Apps,
     pub site: Site,
     pub web_address: AtAddress,
+    /// Where it answers browsers itself.
+    pub front: Front,
     pub live: Live,
     pub map: place::Map,
     pub atlas: Atlas,
@@ -141,7 +145,7 @@ pub struct About {
 
 impl About {
     pub fn link(&self, secret: String) -> HubLink {
-        HubLink { addresses: self.addresses(), hub_key: self.key, secret, place: None }
+        HubLink { addresses: self.addresses(), hub_key: self.key, secret, place: None, recovery_code: None }
     }
 
     /// Where apps can try to reach the hub now, best first. It changes with the network of this computer.
@@ -162,11 +166,7 @@ impl App {
     }
 
     pub async fn me(&self, device: &SignedInDevice) -> Result<Me, ApiError> {
-        let person = match self.home.person(device.person_id).await? {
-            Some(person) => person,
-            // The home database can go back to a time before this person was added. The account still counts.
-            None => self.home.ensure_person(device.person_id, &device.username).await?,
-        };
+        let person = self.home.person(device.person_id).await?.ok_or(VaultError::NotFound)?;
         Ok(Me {
             user_id: device.user_id,
             username: device.username.clone(),
@@ -196,6 +196,8 @@ pub fn router(app: &App) -> Router {
         .merge(access::router())
         .merge(data::router())
         .merge(emergency::router())
+        .merge(children::router())
+        .merge(recovery::router())
         .merge(place::router())
         .merge(start_by_itself::router())
         .merge(away::router())

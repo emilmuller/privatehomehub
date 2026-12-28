@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 use hub_client::protocol::calendar::SpecialDay;
-use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText};
+use hub_ui::{ActiveStyle, Icon, Reachable, Scrolls, StyledText};
 use hub_views::calendar::repeats::special_days;
 
 type OnPick = Rc<dyn Fn(&SpecialDay, &mut Window, &mut App)>;
@@ -50,6 +50,8 @@ pub fn list(
                 .rounded(style.metrics.control_radius)
                 .when(picked, |this| this.bg(c.selected))
                 .hover(|this| this.bg(c.subtle_hover))
+                .as_button(day.name.clone(), cx)
+                .aria_selected(picked)
                 .on_click(move |_, window, cx| on_pick(&clicked, window, cx))
                 .child(
                     div()

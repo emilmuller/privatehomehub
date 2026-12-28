@@ -32,7 +32,7 @@ impl Place {
         match self {
             Self::Mine(AiUse::Assistant) => "Model for all your chats",
             Self::Mine(AiUse::Coding) => "Model for all your coding chats",
-            Self::Mine(AiUse::Tasks) => "Model for all your tasks",
+            Self::Mine(AiUse::Tasks) => "Model for your scheduled tasks",
             Self::Mine(AiUse::Suggestions) => "Model for all your suggestions",
             Self::Mine(AiUse::Reading) => "Model for your email and documents",
             Self::Mine(AiUse::Photos) => "Model for your private photos",
@@ -51,7 +51,7 @@ impl Place {
     fn effort_heading(self) -> Option<&'static str> {
         match self {
             // It is one choice for everything that somebody asks for.
-            Self::Mine(AiUse::Assistant | AiUse::Coding) => Some("Effort for all your chats and tasks"),
+            Self::Mine(AiUse::Assistant | AiUse::Coding) => Some("Effort for all your chats and scheduled tasks"),
             Self::Conversation(_) | Self::Chat(_) => Some("Effort for this chat"),
             Self::Mine(_) | Self::Home(_) | Self::Task(_) => None,
         }
@@ -342,6 +342,7 @@ mod tests {
             models: vec![opus, qwen, mine],
             effort: AiEffort::High,
             instead: BTreeMap::new(),
+            too_small_for: BTreeMap::new(),
         }
     }
 

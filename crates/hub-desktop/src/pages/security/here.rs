@@ -1,9 +1,10 @@
 //! How whoever is signed in gets into the app on this computer, and when it locks.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Focusable, SharedString, Window, div, px};
+use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, failure, passkeys};
-use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Tone, row, smooth};
+use hub_pages_ui::confirm_first;
+use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Tone, row, row_icon, smooth};
 
 use crate::{
     code::ChooseCode,
@@ -42,12 +43,17 @@ impl Here {
         }
         self.choose = None;
         self.trouble = None;
-        let before = std::mem::replace(&mut self.way_in, way_in);
         let session = Account::session(cx);
-        match way_in {
-            WayIn::Code if !session.has_code() => return self.choose_code(window, cx),
-            WayIn::Passkey if !way_in.is_ready(&session) => return self.create_passkey(before, window, cx),
-            _ => {}
+        if way_in == WayIn::Passkey && !way_in.is_ready(&session) {
+            let this = cx.weak_entity();
+            let create = move |window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.create_passkey(window, cx));
+            };
+            return confirm_first("create a passkey", create, window, cx);
+        }
+        self.way_in = way_in;
+        if way_in == WayIn::Code && !session.has_code() {
+            return self.choose_code(window, cx);
         }
         self.use_way_in(cx);
     }
@@ -60,8 +66,12 @@ impl Here {
     }
 
     /// Nothing changes before there is a passkey.
-    fn create_passkey(&mut self, before: WayIn, window: &mut Window, cx: &mut Context<Self>) {
+    fn create_passkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_asked {
+            return;
+        }
         self.is_asked = true;
+        let before = std::mem::replace(&mut self.way_in, WayIn::Passkey);
         let call = passkeys::have_one(&Account::session(cx), window, cx);
         cx.spawn(async move |this, cx| {
             let answer = call.await;
@@ -93,7 +103,7 @@ impl Here {
     /// How the user comes in on this very computer.
     fn way_in(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let color = cx.style().colors.text_secondary;
-        let front = |icon: Icon| icon.size(px(24.)).text_color(color);
+        let front = |icon: Icon| row_icon(icon, cx).text_color(color);
         let pick = cx.listener(|this, way_in: &WayIn, window, cx| this.pick_way_in(*way_in, window, cx));
         let ways = choose_way_in(self.way_in, move |way_in, window, cx| pick(&way_in, window, cx));
         let ways = vec![ways.into_any_element()];

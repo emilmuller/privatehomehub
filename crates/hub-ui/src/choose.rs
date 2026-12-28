@@ -1,16 +1,18 @@
 use std::{any::Any, cmp::Ordering, collections::HashMap, rc::Rc, time::Duration};
 
 use crate::{
-    ActiveStyle, Avatar, Button, Icon, LEAST_FACE, OnGlass, Picture, Scrolls, Sign, Style, StyledText,
+    ActiveStyle, Avatar, Button, Colors, Icon, LEAST_FACE, OnGlass, Picture, Scrolls, Sign, Style, StyledText,
     dialog::waiting_veil,
-    focus::KeyboardFocus,
+    focus::{KeyboardFocus, rings},
     form::{form_row, is_in_group, line_of_form},
     glass::glass,
     in_front::{MARGIN, leaves},
     knob::{Holds as _, held, knob},
     motion::{Appears, TINT},
     on_desktop::is_on_desktop,
-    page_width, region, search_key,
+    page_width,
+    people::GROUP,
+    region, search_key,
     style::{high, wide},
     tools::{Look, text_width},
 };
@@ -20,10 +22,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, BorderStyle, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId, FontWeight,
-    Global, Hitbox, HitboxBehavior, Hsla, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, PlatformInput, Point, Pose, Role, ScrollHandle, SharedString, Toggled, WeakEntity, Window,
-    WindowId, anchored, canvas, div, outline, point, posed, px, relative, size,
+    Anchor, AnyElement, App, BorderStyle, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId, FocusHandle,
+    FontWeight, Global, Hitbox, HitboxBehavior, Hsla, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Pose, Role, ScrollHandle, SharedString, Toggled,
+    WeakEntity, Window, WindowId, anchored, canvas, div, outline, point, posed, px, relative, size,
 };
 use uuid::Uuid;
 use web_time::Instant;
@@ -41,7 +43,12 @@ const FACE_ROW: f32 = 36.;
 
 /// What everything small that floats is drawn on.
 pub fn floats() -> Div {
-    div().rounded(MENU_RADIUS).on_glass(glass(MENU_RADIUS).thick(0.6))
+    points_at(None)
+}
+
+/// The same with an arrow to this place.
+fn points_at(place: Option<Bounds<Pixels>>) -> Div {
+    div().rounded(MENU_RADIUS).on_glass(glass(MENU_RADIUS).thick(0.6).points_at(place))
 }
 
 /// Whether something that hangs by this corner stands above what opened it.
@@ -149,7 +156,7 @@ impl Picked {
         self
     }
 
-    /// With the keys that do the same, such as `Ctrl+N`.
+    /// With the keys that do the same, such as `Ctrl+N`, or with whatever else tells it from others at the end of its line.
     pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
         self.keys = Some(keys.into());
         self
@@ -236,6 +243,7 @@ impl RenderOnce for Choice {
             text: picked.as_ref().map_or(self.placeholder, |picked| picked.text.clone()),
             emoji: picked.as_ref().and_then(|picked| picked.emoji.clone()),
             color: picked.and_then(|picked| picked.color),
+            explained: None,
             is_field: self.is_field || self.label.is_some(),
             open: false,
         };
@@ -304,23 +312,72 @@ pub fn menu(
 }
 
 /// The list of a [`menu`] inside a [`flyout`], for one that stays after something was picked: because several can be, or
-/// because it asks something next.
+/// because it asks something next. The arrow keys work as soon as it is there, unless a field in there has the keyboard.
 pub fn options(options: &[Picked], on_pick: impl Fn(usize, &mut Window, &mut App) + 'static, _: &App) -> Div {
     // The rows have room of their own around their words.
-    div().mx(px(-10.)).child(MenuRows::new(options.to_vec(), on_pick))
+    div().mx(px(-10.)).child(MenuRows { takes_keys: Some(Takes::Inside), ..MenuRows::new(options.to_vec(), on_pick) })
 }
 
 /// Only the rows of a [`menu`], for a list on glass that has something else above it. The one under the pointer lights up
-/// as in every menu.
+/// as in every menu, and so does the one that the arrow keys went to. All of them are one stop for the Tab key.
 #[derive(IntoElement)]
 pub struct MenuRows {
     options: Vec<Picked>,
     on_pick: OnPick,
+    takes_keys: Option<Takes>,
+}
+
+/// When the keys go to the [`MenuRows`] as soon as they are there.
+#[derive(Clone, Copy, PartialEq)]
+enum Takes {
+    /// If they already go to what is around them, such as a dialog.
+    Inside,
+    Always,
+}
+
+/// Which of the [`MenuRows`] lights up, and what gets the keys for them.
+struct Lit {
+    at: Option<usize>,
+    focus: FocusHandle,
+}
+
+impl Lit {
+    fn new(options: &[Picked], takes_keys: Option<Takes>, window: &Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle().tab_stop(true).tab_index(0);
+        if let Some(takes) = takes_keys {
+            // Only once it was drawn is it known what is around it.
+            let (this, begins) = (cx.entity(), !options.iter().any(|option| option.chosen));
+            window.on_next_frame(move |window, cx| {
+                let focus = this.read(cx).focus.clone();
+                let is_inside = |around: FocusHandle| around != focus && around.contains(&focus, window);
+                if takes == Takes::Always || window.focused(cx).is_some_and(is_inside) {
+                    window.focus(&focus, cx);
+                    // As in every menu that was opened with a key. Of several to choose from, one is chosen already.
+                    if begins && window.last_input_was_keyboard() {
+                        this.update(cx, |this, cx| this.go(Some(0), cx));
+                    }
+                }
+            });
+        }
+        Self { at: None, focus }
+    }
+
+    fn go(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
+        if self.at != at {
+            self.at = at;
+            cx.notify();
+        }
+    }
 }
 
 impl MenuRows {
     pub fn new(options: Vec<Picked>, on_pick: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
-        Self { options, on_pick: Rc::new(on_pick) }
+        Self { options, on_pick: Rc::new(on_pick), takes_keys: None }
+    }
+
+    /// The keys go to it at once, as somebody opened it with one.
+    pub fn takes_keys(self) -> Self {
+        Self { takes_keys: Some(Takes::Always), ..self }
     }
 }
 
@@ -329,27 +386,55 @@ impl RenderOnce for MenuRows {
         let style = cx.style();
         // There can be several lists on the same glass, with other things in them.
         let name = self.options.first().map(|option| option.text.clone()).unwrap_or_default();
-        let here = window.use_keyed_state((ElementId::from("menu-rows"), name), cx, |_, _| None::<usize>);
-        let has_checks = self.options.iter().any(|option| option.chosen);
+        let id = (ElementId::from("menu-rows"), name);
+        let lit =
+            window.use_keyed_state(id.clone(), cx, |window, cx| Lit::new(&self.options, self.takes_keys, window, cx));
+        let Lit { at, focus } = lit.read(cx);
+        let (at, focus) = (at.filter(|at| *at < self.options.len()), focus.clone());
+        let fronts = Fronts::of(&self.options, self.options.iter().any(|option| option.chosen));
         let rows = self.options.iter().enumerate().map(|(index, option)| {
-            let (on_pick, is_here, here) = (self.on_pick.clone(), *here.read(cx) == Some(index), here.clone());
+            let (on_pick, lit) = (self.on_pick.clone(), lit.clone());
             let parted = index > 0 && option.divided && option.heading.is_none();
-            let row = menu_row(("option", index), option, is_here, has_checks, option.chosen, parted, &style)
+            let row = menu_row(("option", index), option, at == Some(index), fronts, option.chosen, parted, &style)
                 .on_hover(move |is_over, _, cx| {
-                    here.update(cx, |here, cx| {
-                        match is_over {
-                            true => *here = Some(index),
-                            // The next one may have said it first.
-                            false if *here == Some(index) => *here = None,
-                            false => return,
-                        }
-                        cx.notify();
+                    lit.update(cx, |lit, cx| match is_over {
+                        true => lit.go(Some(index), cx),
+                        // The next one may have said it first.
+                        false if lit.at == Some(index) => lit.go(None, cx),
+                        false => {}
                     })
                 })
                 .on_click(move |_, window, cx| on_pick(index, window, cx));
+            let row = row.when(at == Some(index), |this| this.aria_active_descendant_of(&focus));
             div().flex().flex_col().flex_none().children(heading_above(index, option, &style)).child(row)
         });
-        div().flex().flex_col().children(rows.collect::<Vec<_>>())
+        let rows = rows.collect::<Vec<_>>();
+        let (count, on_pick, rings) = (rows.len(), self.on_pick, rings(&style));
+        div()
+            .id(id)
+            .role(Role::Menu)
+            .track_focus(&focus)
+            .rounded(MENU_RADIUS - INSET)
+            .when(at.is_none(), |this| this.focus_visible(move |this| this.shadow(rings)))
+            .on_key_down(move |event, window, cx| {
+                let next = match (event.keystroke.key.as_str(), at) {
+                    _ if count == 0 || event.keystroke.modifiers.modified() => return,
+                    ("down", at) => at.map_or(0, |at| (at + 1) % count),
+                    ("up", at) => at.filter(|at| *at > 0).unwrap_or(count) - 1,
+                    ("home", _) => 0,
+                    ("end", _) => count - 1,
+                    ("enter" | "space", Some(at)) if !event.is_held => {
+                        cx.stop_propagation();
+                        return on_pick(at, window, cx);
+                    }
+                    _ => return,
+                };
+                cx.stop_propagation();
+                lit.update(cx, |lit, cx| lit.go(Some(next), cx));
+            })
+            .flex()
+            .flex_col()
+            .children(rows)
     }
 }
 
@@ -578,7 +663,12 @@ enum Place {
         at: Point<Pixels>,
         width: Pixels,
     },
+    /// Above something, with an arrow to the middle of it.
+    Above(Bounds<Pixels>),
 }
+
+/// How far a menu with an arrow is from what that points at. Measured on the Dock of macOS 27.
+const ABOVE: Pixels = px(9.5);
 
 /// How far from the left of a list with check marks its words begin.
 const LIST_WORDS: f32 = 31.;
@@ -637,6 +727,7 @@ impl Place {
             Self::Over { at, .. } => {
                 at.x >= MARGIN && at.y >= MARGIN && at.x + width <= window.width && at.y + height <= window.height
             }
+            Self::Above(target) => target.top() - ABOVE >= height && width <= window.width,
             Self::By { target, anchor, .. } => {
                 let has_height = match goes_up(anchor) {
                     true => target.top() >= height,
@@ -740,7 +831,7 @@ fn list_at(
     // The headings and lines are for the whole list.
     let is_whole = search.as_deref().unwrap_or_default().trim().is_empty();
     let nothing = found.is_empty().then(|| div().px(px(11.)).py(px(5.)).text_caption(&style).child("No results"));
-    let has_checks = selected.is_some() || options.iter().any(|option| option.chosen);
+    let fronts = Fronts::of(options, selected.is_some() || options.iter().any(|option| option.chosen));
     // Next to pictures, the others have their icons as well, so that all words begin at the same place.
     let has_icons = selected.is_some() || options.iter().any(|option| option.sign.is_some());
     let rows = found.into_iter().map(|index| {
@@ -756,9 +847,11 @@ fn list_at(
             false => option,
         };
         let is_parted_here = is_parted && !has_heading;
-        let row = menu_row(("option", index), option, is_here, has_checks, is_picked, is_parted_here, &style)
+        let row = menu_row(("option", index), option, is_here, fronts, is_picked, is_parted_here, &style)
             .on_hover(move |is_over, window, cx| point_at(index, *is_over, window, cx))
-            .on_click(move |_, window, cx| on_pick(index, window, cx));
+            .on_click(move |_, window, cx| on_pick(index, window, cx))
+            // All keys go to it, though what had the focus before still has it.
+            .when(is_here && stage == Stage::Open, |this| this.aria_focused());
         let heading = heading_above(index, option, &style).filter(|_| is_whole);
         div().flex().flex_col().flex_none().children(heading).child(row)
     });
@@ -773,7 +866,8 @@ fn list_at(
     // Nobody knows yet how wide the words are.
     let about = if search.is_some() { WIDEST } else { px(210.) };
     let has_room = place.has_room(options, about.max(width), &style, window);
-    let list = floats().id(("menu-at", turn)).role(Role::Menu).map(|this| {
+    let ground = points_at(if let Place::Above(target) = place { Some(*target) } else { None });
+    let list = ground.id(("menu-at", turn)).role(Role::Menu).map(|this| {
         let list = div()
             .id("options")
             .flex()
@@ -803,6 +897,9 @@ fn list_at(
     let list = list.fades_out(("menu", turn));
     let at = match *place {
         Place::At(place) | Place::Over { at: place, .. } => anchored().position(place),
+        Place::Above(target) => {
+            anchored().attach(target, Anchor::TopLeft).anchor(Anchor::BottomLeft).offset(point(px(0.), -ABOVE))
+        }
         Place::By { target, anchor, .. } => {
             let (corner, down) = match anchor {
                 Anchor::TopLeft => (Anchor::BottomLeft, 1.),
@@ -928,6 +1025,29 @@ pub fn open_menu(
     cx: &mut App,
 ) {
     put_up(OpenMenu::new(Place::At(place), options, Rc::new(on_pick)), window, cx);
+}
+
+/// A menu that somebody opened, for whatever has to look different until it's closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opened(usize);
+
+impl Opened {
+    pub fn is_open(self, window: &Window, cx: &App) -> bool {
+        let id = window.window_handle().window_id();
+        cx.try_global::<OpenMenus>().and_then(|menus| menus.open.get(&id)).is_some_and(|menu| menu.turn == self.0)
+    }
+}
+
+/// The same above something in the window, with an arrow to the middle of it, as in the Dock of macOS.
+pub fn open_menu_above(
+    target: Bounds<Pixels>,
+    options: Vec<Picked>,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Opened {
+    put_up(OpenMenu::new(Place::Above(target), options, Rc::new(on_pick)), window, cx);
+    Opened(cx.default_global::<OpenMenus>().turns)
 }
 
 /// A line around the row that an open menu is about, for a child of the row. The menu lies beside it and doesn't say it.
@@ -1112,25 +1232,53 @@ fn keeps_icon(icon: Icon) -> bool {
     matches!(icon, Icon::Named("share" | "print" | "qr-code"))
 }
 
-/// `is_here` is the one under the pointer, or that the arrow keys went to. `has_checks` says that some of them have a
-/// mark in front, for which the others leave room.
+/// What the options of a list have in front of their words. What some of them have, the others leave room for.
+#[derive(Clone, Copy)]
+struct Fronts {
+    checks: bool,
+    /// Those with a line below their name have room for the picture that people know a group by.
+    pictures: bool,
+}
+
+impl Fronts {
+    fn of(options: &[Picked], checks: bool) -> Self {
+        Self { checks, pictures: options.iter().any(|option| option.note.is_some() && option.sign.is_some()) }
+    }
+
+    /// As large as the pictures of people, so that all names begin at the same place.
+    fn picture(option: &Picked, c: &Colors) -> AnyElement {
+        let icon = match &option.sign {
+            Some(Sign::Icon(icon)) => Some(*icon),
+            Some(sign) => return sign.size(LEAST_FACE - px(2.)),
+            None => option.icon,
+        };
+        let icon = icon.map(|icon| icon.size(px(16.)).plain().text_color(c.text));
+        let ground = div().flex().items_center().justify_center().size(LEAST_FACE).rounded(LEAST_FACE * GROUP);
+        ground.bg(c.control).children(icon).into_any_element()
+    }
+}
+
+/// `is_here` is the one under the pointer, or that the arrow keys went to.
 fn menu_row(
     id: impl Into<ElementId>,
     option: &Picked,
     is_here: bool,
-    has_checks: bool,
+    fronts: Fronts,
     is_picked: bool,
     parted: bool,
     style: &Style,
 ) -> gpui_kit::Stateful<Div> {
     let c = if is_here { &style.colors.on_selected() } else { &style.colors };
-    let check = has_checks.then(|| {
+    let check = fronts.checks.then(|| {
         let mark = is_picked.then(|| Icon::Check.size(px(13.)).plain().text_color(c.text));
         div().flex().flex_none().justify_center().w(px(13.)).ml(px(-3.)).mr(px(-4.)).children(mark)
     });
     div()
         .id(id.into())
-        .role(Role::MenuItem)
+        .map(|this| match fronts.checks {
+            true => this.role(Role::MenuItemRadio).aria_toggled(if is_picked { Toggled::True } else { Toggled::False }),
+            false => this.role(Role::MenuItem),
+        })
         .aria_label(option.text.clone())
         // As it lights up at once under the pointer, a press adds nothing.
         .active(|this| this)
@@ -1139,7 +1287,7 @@ fn menu_row(
         .flex_none()
         .items_center()
         .gap(px(9.))
-        .min_h(px(if option.avatar.is_some() { FACE_ROW } else { ROW }))
+        .min_h(px(if option.avatar.is_some() || fronts.pictures { FACE_ROW } else { ROW }))
         .px(px(11.))
         .rounded(MENU_RADIUS - INSET)
         .text_body(style)
@@ -1150,11 +1298,15 @@ fn menu_row(
         .when(parted, |this| this.child(parting(style)))
         .children(check)
         .children(option.color.map(dot))
-        .children(option.icon.map(|icon| icon.size(px(16.)).plain().text_color(c.text)))
         .children(option.emoji.as_ref().map(|emoji| Picture::new(emoji).size(px(16.))))
         .children(option.avatar.clone())
-        // A picture is a little larger than an icon, but the names stay in line.
-        .children(option.sign.as_ref().map(|sign| div().flex_none().mx(px(-1.)).child(sign.small())))
+        .map(|this| match fronts.pictures {
+            true => this.child(div().flex_none().child(Fronts::picture(option, c))),
+            // A picture is a little larger than an icon, but the names stay in line.
+            false => this
+                .children(option.icon.map(|icon| icon.size(px(16.)).plain().text_color(c.text)))
+                .children(option.sign.as_ref().map(|sign| div().flex_none().mx(px(-1.)).child(sign.small()))),
+        })
         .child(
             div()
                 .flex()
@@ -1188,6 +1340,7 @@ pub struct Shown {
     emoji: Option<SharedString>,
     /// Whether it stands in a form, under what it is called. Otherwise it is the last thing in a row that says so already.
     is_field: bool,
+    explained: Option<SharedString>,
     open: bool,
 }
 
@@ -1195,12 +1348,18 @@ impl Shown {
     /// `name` is what it is about, and `text` what is chosen. It stands at the end of a row that says its name.
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
         let (id, name, text) = (id.into(), name.into(), text.into());
-        Self { id, name, text, color: None, emoji: None, is_field: false, open: false }
+        Self { id, name, text, color: None, emoji: None, is_field: false, explained: None, open: false }
     }
 
     /// Beside other fields of a form, and as wide as there is room.
     pub fn in_form(mut self) -> Self {
         self.is_field = true;
+        self
+    }
+
+    /// What there is to know about it, for whoever points at it.
+    pub fn explained(mut self, words: impl Into<SharedString>) -> Self {
+        self.explained = Some(words.into());
         self
     }
 }
@@ -1237,6 +1396,9 @@ impl RenderOnce for Shown {
             .rounded(height / 2.)
             .track_focus(&focus.handle)
             .text_body(&style)
+            .when_some(self.explained, |this, words| {
+                this.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+            })
             .children(self.color.map(dot))
             .children(self.emoji.map(|emoji| Picture::new(&emoji).size(px(16.))));
         let text = div().min_w_0().truncate().child(self.text);
@@ -1674,16 +1836,23 @@ pub struct DateField {
     state: Entity<DatePickerState>,
     label: SharedString,
     without: Option<SharedString>,
+    aside: Option<AnyElement>,
 }
 
 impl DateField {
     pub fn new(state: &Entity<DatePickerState>, label: impl Into<SharedString>) -> Self {
-        Self { state: state.clone(), label: label.into(), without: None }
+        Self { state: state.clone(), label: label.into(), without: None, aside: None }
     }
 
     /// There does not have to be a day. `without` says what that means, such as `Always`.
     pub fn optional(mut self, without: impl Into<SharedString>) -> Self {
         self.without = Some(without.into());
+        self
+    }
+
+    /// In a row of a form, with a small button in front of the field.
+    pub fn aside(mut self, aside: Option<impl IntoElement>) -> Self {
+        self.aside = aside.map(IntoElement::into_any_element);
         self
     }
 }
@@ -1707,7 +1876,8 @@ impl RenderOnce for DateField {
                 .bg(c.control)
                 .hover(|this| this.bg(c.control_hover))
                 .child(picker.w_auto());
-            return form_row(self.label, picker, cx);
+            let value = div().flex().items_center().gap(px(4.)).children(self.aside).child(picker);
+            return form_row(self.label, value, cx);
         }
         div()
             .flex()

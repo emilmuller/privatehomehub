@@ -381,7 +381,8 @@ async fn a_folder_of_one_home_is_open_to_another() {
     let (their_plans, their_photo) = (called(&files, "Plans"), called(&files, "placed.jpg"));
     assert_eq!((their_photo.place, their_photo.parent), (None, Some(theirs.id)));
     assert_eq!(&kari.content(called(&files, "keys.txt").id, 0..100).await.unwrap()[..], b"Under the red stone");
-    assert!(!kari.preview(their_photo.id, PreviewSize::Small).await.unwrap().is_empty());
+    // The other hub makes it while it goes on with something else.
+    until("the small version", || async { kari.preview(their_photo.id, PreviewSize::Small).await.ok() }).await;
     let deeper = holds(kari, Some(their_plans.id), &["map.txt"]).await;
     assert_eq!(&kari.content(deeper[0].id, 0..100).await.unwrap()[..], b"Left at the lake");
 
@@ -663,10 +664,10 @@ async fn a_page_that_shows_more_waits_for_a_new_yes() {
         format!("{plain}, list(sql(['select id::text as name from cal' + 'endars']).map(p => p.name)), text('Hi')");
     build(hub, wish, &hidden).await;
     assert!(waits(&look().await));
-    // What was changed lately says what is in other tables.
+    // What was changed lately says what is in other tables, so no page can read it.
     build(hub, wish, &format!("{plain}, list(sql`select became::text as name from hub.changes`.map(c => c.name))"))
         .await;
-    assert!(waits(&look().await));
+    assert!(kari.screen(id, &Touch::default()).await.is_err());
     let caught =
         "(() => { try { sql(['select 1 / (count(*) - count(*)) from cal' + 'endars']); } catch { return 'No'; } })()";
     build(hub, wish, &format!("{plain}, {caught}")).await;
@@ -722,7 +723,7 @@ async fn details_about_people_never_leave_the_home() {
     // A calendar can be made of anything, too.
     let view = "create view calendar_sizes as
         select id, name || ' ' || shoe_size as title, current_date as day from people_details join entities using (id)";
-    sqlx::raw_sql(view).execute(&mut hub.home().await).await.unwrap();
+    hub.assists(None, view).await;
     let content = CalendarContent::Live { view: "calendar_sizes".into() };
     let live = fill_calendar(emil, "Details", Audience::Home, content).await;
     let content = CalendarContent::Combined { calendars: vec![live.id] };

@@ -28,7 +28,11 @@ pub use page::WebPage;
 pub struct Internet {
     client: Client,
     only_public: bool,
+    for_a_child: bool,
 }
+
+/// What a child, and its assistant, read instead of the page.
+pub const ONLY_FOR_ADULTS: &str = "This website is on a list of websites for adults, so it isn't opened for a child";
 
 /// Why something could not be opened, in words for people. It never contains the address, which can be a secret.
 #[derive(Debug)]
@@ -42,6 +46,8 @@ pub enum Problem {
     /// A password would travel unencrypted.
     NotPrivate,
     ElsewhereWithKey,
+    /// It is for a child, and the website isn't.
+    ForAdults,
     /// There is something, but nothing to read. This is what kind it is.
     NoText(String),
     /// The site does not show the page, or has none there. This is what it says instead.
@@ -65,6 +71,7 @@ impl fmt::Display for Problem {
             Self::ElsewhereWithKey => {
                 f.write_str("This address redirects to another service. Enter the address of that service instead")
             }
+            Self::ForAdults => f.write_str(ONLY_FOR_ADULTS),
             Self::TooLarge => f.write_str("The file at this address is too large"),
             Self::NoText(kind) => write!(f, "This isn't a page with text, but {kind}"),
             Self::Refused { status, says } => {
@@ -95,7 +102,12 @@ impl Internet {
             .redirect(reqwest::redirect::Policy::none())
             .referer(false);
         let client = if only_public { only_public_internet(client) } else { client };
-        Ok(Self { client: client.build()?, only_public })
+        Ok(Self { client: client.build()?, only_public, for_a_child: false })
+    }
+
+    /// The same without websites that are only for adults, also where another page leads there.
+    pub fn for_a_child(&self) -> Self {
+        Self { for_a_child: true, ..self.clone() }
     }
 
     /// Follows redirects. An answer that is not a success is still an answer.
@@ -110,6 +122,9 @@ impl Internet {
         for _ in 0..10 {
             if !matches!(url.scheme(), "http" | "https") {
                 return Err(Problem::NotTheWeb);
+            }
+            if self.for_a_child && hub_adult_sites::is_adult(url.as_str()) {
+                return Err(Problem::ForAdults);
             }
             if self.only_public {
                 check_public(&url).map_err(Problem::NotPublic)?;

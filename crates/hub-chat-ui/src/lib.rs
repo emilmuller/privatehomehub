@@ -13,6 +13,8 @@
 //!   and may do.
 //! - `acts` is all that a step did on the way to its result, `exactly` what went in and came out, and `how` what an answer
 //!   as a whole took.
+//! - `helpers` is who works on something together, beside a chat or as a page of its own, with the chats of the helpers.
+//!   `crew` is what the hub says about them, and `lanes` the line of time that shows it.
 //! - `watch` is the assistant's browser on the hub while it is used.
 //! - `glance` is what Home says about it, and `page/panel.rs` is the small window that opens over whatever
 //!   somebody does.
@@ -37,6 +39,7 @@ mod changes;
 mod code;
 mod composer;
 mod computers;
+mod crew;
 pub mod days;
 mod deleting;
 mod details;
@@ -49,6 +52,7 @@ mod helpers;
 mod how;
 mod jobs;
 mod json;
+mod lanes;
 pub mod levels;
 mod list;
 mod mention;
@@ -61,6 +65,7 @@ mod news;
 mod own_hands;
 mod page;
 mod places;
+mod plan;
 mod planned;
 mod project;
 mod saved;
@@ -82,14 +87,15 @@ mod workplace;
 
 use std::{path::PathBuf, rc::Rc};
 
-use gpui_kit::App;
-use hub_app::{Create, Section, Seen, Taker, kept, offer_standing};
+use gpui_kit::{AnyView, App, Window};
+use hub_app::{Create, Section, Seen, Taker, kept, offer_standing, sections_within};
 use hub_ui::Icon;
 
 pub use assistant::Assistant;
 pub use computers::COMPUTERS;
 pub use glance::AtHand;
 pub use hub_elements_ui::{links, look, written};
+pub use list::{NAME as LIST, WIDTH as LIST_WIDTH};
 pub use mind::MIND;
 pub use model::where_it_goes;
 pub use naming::Naming;
@@ -152,6 +158,13 @@ pub fn ask_about(files: Vec<PathBuf>, cx: &mut App) {
 /// Asks the AI from anywhere in the app, and shows the answer.
 pub fn ask(words: String, cx: &mut App) {
     page::in_the_window(move |page, window, cx| page.ask(words, None, window, cx), cx);
+}
+
+/// Shows the page of a section that is [within](Section::within) the one of the assistant, in the window that has that.
+pub fn show_part(section: &'static str, page: impl Into<AnyView>, window: &mut Window, cx: &mut App) {
+    if let Some(section) = sections_within(ASSISTANT.id, cx).into_iter().find(|part| part.id == section) {
+        Page::of(window, cx).update(cx, |this, cx| this.show_part(section, page.into(), cx));
+    }
 }
 
 /// The same for words that the AI wrote itself, on something that somebody pressed.

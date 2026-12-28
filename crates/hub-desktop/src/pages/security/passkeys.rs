@@ -17,9 +17,10 @@ use hub_client::{
     passkey::Authenticator,
     protocol::{clean_name, passkeys::Passkey},
 };
+use hub_pages_ui::confirm_first;
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Field, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog, dialog_buttons,
-    heading, in_order, open_dialog, row, smooth,
+    heading, in_order, open_dialog, row, row_icon, smooth,
 };
 use uuid::Uuid;
 
@@ -44,8 +45,17 @@ impl Passkeys {
         Self { passkeys: Loaded::Loading, creates: false, removes: None, trouble: None }
     }
 
+    fn ask_to_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.trouble = None;
+        let this = cx.weak_entity();
+        let create = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.create(window, cx));
+        };
+        confirm_first("create a passkey", create, window, cx);
+    }
+
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(keeper) = passkeys::keeper(window) else { return };
+        let Some(keeper) = passkeys::keeper(window).filter(|_| !self.creates) else { return };
         self.creates = true;
         self.trouble = None;
         let session = Account::session(cx);
@@ -131,7 +141,7 @@ impl Passkeys {
                 .on_click(cx.listener(move |this, _, window, cx| this.remove(remove.clone(), window, cx)))
                 .into_any_element(),
         ];
-        let front = Icon::Key.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let front = row_icon(Icon::Key, cx);
         row(front, passkey.name.clone(), words, actions, first, cx)
     }
 }
@@ -160,7 +170,7 @@ impl Render for Passkeys {
             Button::new("create", "Create a passkey")
                 .icon(Icon::Add)
                 .busy(self.creates)
-                .on_click(cx.listener(|this, _, window, cx| this.create(window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.ask_to_create(window, cx)))
         });
         let words = if passkeys::are_possible() {
             "Sign in with Windows Hello, your phone or a security key instead of your password."

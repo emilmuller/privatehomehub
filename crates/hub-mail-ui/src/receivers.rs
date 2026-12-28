@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use hub_app::{Account, online};
 use hub_client::protocol::mail::Party;
-use hub_ui::{ActiveStyle, Icon, LEAST_FACE, OnGlass, StyledText, foremost, glass, high, motion::Appears};
+use hub_ui::{ActiveStyle, Icon, LEAST_FACE, OnGlass, Reachable, StyledText, foremost, glass, high, motion::Appears};
 use hub_views::mail;
 
 use crate::who;
@@ -144,6 +144,7 @@ impl Receivers {
             .rounded_full()
             .hover(|this| this.bg(c.subtle_pressed))
             .child(Icon::Close.size(px(10.)).text_color(c.text_secondary))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.chosen.retain(|one| one.address != address);
                 cx.emit(Changed);
@@ -214,7 +215,7 @@ impl Receivers {
             .rounded(px(12.))
             .on_glass(glass(px(12.)).thick(0.6))
             .children(rows.collect::<Vec<_>>())
-            .appears("offers");
+            .fades_out("offers");
         let place = div().absolute().top(px(34.)).left(px(48.)).child(list);
         Some(foremost(place, 1).into_any_element())
     }

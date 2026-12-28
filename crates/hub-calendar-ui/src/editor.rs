@@ -8,16 +8,18 @@ use hub_client::protocol::{Audience, attachments::ChangeAttachments, calendar::*
 use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, DateField, Field, FormGroup, Icon, IconChoice, Kind, LongField, Notice,
-    StyledText, Tone, close_dialog, date_state, dialog_buttons, dialog_content, expect_height, form_block, form_name,
-    form_words, high, open_beside, region, smooth, switch,
+    Reachable, StyledText, Tone, close_dialog, date_state, dialog_buttons, dialog_content, expect_height, form_block,
+    form_name, form_words, high, open_beside, region, smooth, switch,
 };
 use hub_views::calendar::{
     guests::Shape,
+    here,
     reminders::{DAY_REMINDERS, REMINDERS},
     title::from_title,
+    zones::{ZoneOption, Zones, chosen, show_the_same, to_edit, zone_options},
 };
 use jiff::{
-    ToSpan, ZonedDateTime,
+    Timestamp, ToSpan, ZonedDateTime,
     civil::{Date, DateTime},
 };
 use uuid::Uuid;
@@ -29,10 +31,11 @@ use crate::{
     meetings,
     page::{Known, undoable},
     tint::Tint,
+    words,
 };
 
-/// As high as all of its fields, so that it opens where there is room for them.
-const HEIGHT: Pixels = px(800.);
+/// As high as all of its fields, also those for the time zones, so that it opens where there is room for them.
+const HEIGHT: Pixels = px(880.);
 
 /// The form for an event, new or not.
 pub struct Editor {
@@ -62,6 +65,11 @@ pub struct Editor {
     said_repeat: Option<TaskRepeat>,
     /// Somebody has set the time themselves. The title does not change it any more.
     has_own_time: bool,
+    zones: Zones,
+    /// To choose from, once somebody asks for that or the event is in another time zone.
+    zone_options: Option<Vec<ZoneOption>>,
+    /// Which of them somebody has picked for the start and for the end.
+    picked_zones: [Option<usize>; 2],
     has_meeting: bool,
     inviting: Entity<Inviting>,
     /// Files and whatever else belongs to it. They are uploaded and saved with the rest.
@@ -107,12 +115,13 @@ fn from_to(when: &When) -> (DateTime, DateTime) {
 
 impl Editor {
     pub fn open(
-        details: EventDetails,
+        mut details: EventDetails,
         existing: Option<(Event, Option<DateTime>)>,
         known: Known,
         window: &mut Window,
         cx: &mut App,
     ) {
+        details.when = to_edit(details.when, details.repeat.is_some(), &known.zone);
         let heading = if existing.is_some() { "Edit event" } else { "New event" };
         let make = |window: &mut Window, cx: &mut App| {
             let view = cx.new(|cx| Self::new(details, existing, known, window, cx));
@@ -224,7 +233,12 @@ impl Editor {
             // One that came from a sentence was already chosen there.
             if is_new && details.title.is_empty() { choice.takes_guess() } else { choice }
         });
-        let editor = Self {
+        let zones = Zones::of(&details.when, hub_client::time_zone());
+        let is_elsewhere = !whole_days && zones.are_elsewhere(&known.zone, from, to);
+        let mut editor = Self {
+            zones,
+            zone_options: None,
+            picked_zones: [None; 2],
             known,
             existing,
             follows_title: is_new,
@@ -250,9 +264,19 @@ impl Editor {
             saving: false,
             trouble: None,
         };
+        if is_elsewhere {
+            editor.offer_zones(cx);
+        }
         editor.name_icon(cx);
         editor.follow_guests(cx);
         editor
+    }
+
+    /// Shows the time zones of the event, to choose others.
+    fn offer_zones(&mut self, cx: &mut Context<Self>) {
+        let at = self.known.zone.to_timestamp(self.when(cx).start());
+        self.zone_options = Some(zone_options(&self.zones, &self.known.zone, at.unwrap_or_else(|_| Timestamp::now())));
+        cx.notify();
     }
 
     /// Puts what the title says about the rest into the fields for that, where people see it and can change it. What they
@@ -347,10 +371,12 @@ impl Editor {
             states[1].update(cx, |state, cx| state.set_date_time(end, window, cx));
         } else {
             let start = other(0, cx);
-            if at < start {
-                states[0].update(cx, |state, cx| state.set_date_time(at, window, cx));
+            // On a flight to the west, clocks can show an earlier time in the end.
+            let latest = if kind == 0 { at } else { self.zones.where_it_starts(at) };
+            if latest < start {
+                states[0].update(cx, |state, cx| state.set_date_time(latest, window, cx));
             }
-            let start = start.min(at);
+            let start = start.min(latest);
             self.lasts[kind] = if kind == 0 { at.date() - start.date() } else { at - start };
         }
         self.follow(cx);
@@ -367,7 +393,7 @@ impl Editor {
     /// What can be sent to the guests goes along with who they are, and nobody is invited to something that is over.
     fn follow_guests(&self, cx: &mut Context<Self>) {
         let is_once = self.repeat.read(cx).value().is_none();
-        let end = match self.when(cx) {
+        let end = match here(&self.when(cx), &self.known.zone) {
             When::Days { last, .. } => last.at(23, 59, 59, 0),
             When::Times { end, .. } => end,
         };
@@ -405,13 +431,7 @@ impl Editor {
             let (first, last) = (read(&self.days[0]).date(), read(&self.days[1]).date());
             return When::Days { first, last: last.max(first) };
         }
-        let (start, end) = (read(&self.times[0]), read(&self.times[1]));
-        // An event from another time zone keeps it.
-        let (time_zone, end_time_zone) = match &self.details.when {
-            When::Times { time_zone, end_time_zone, .. } => (time_zone.clone(), end_time_zone.clone()),
-            When::Days { .. } => (hub_client::time_zone(), None),
-        };
-        When::Times { start, end: if end_time_zone.is_some() { end } else { end.max(start) }, time_zone, end_time_zone }
+        self.zones.when(read(&self.times[0]), read(&self.times[1]))
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -572,12 +592,77 @@ impl Editor {
             cx.notify();
         });
         let change = move |on, window: &mut Window, cx: &mut App| change(&on, window, cx);
+        let (start_zone, end_zone, here) = self.zone_fields(cx);
+        let choose_zone = (!self.whole_days && self.zone_options.is_none()).then(|| {
+            Button::icon_only("time-zone", Icon::Globe, "Time zone")
+                .kind(Kind::Subtle)
+                .on_click(cx.listener(|this, _, _, cx| this.offer_zones(cx)))
+        });
         FormGroup::new()
             .child(switch("whole-day", "All day", self.whole_days, cx, change))
-            .child(DateField::new(&states[0], "Starts"))
+            .child(DateField::new(&states[0], "Starts").aside(choose_zone))
+            .children(start_zone)
             .child(DateField::new(&states[1], "Ends"))
+            .children(end_zone.map(|zone| div().w_full().child(zone).children(here)))
             .child(self.repeat.clone())
             .into_any_element()
+    }
+
+    /// The time zones where it starts and where it ends, and what time that is here.
+    fn zone_fields(&self, cx: &mut Context<Self>) -> (Option<Choice>, Option<Choice>, Option<Div>) {
+        let Some(options) = self.zone_options.as_ref().filter(|_| !self.whole_days) else { return (None, None, None) };
+        let when = self.when(cx);
+        let list = |more: &[&'static str]| -> Vec<hub_ui::Picked> {
+            let towns = options.iter().map(|option| {
+                let picked = hub_ui::Picked::from(option.name.clone());
+                if option.is_deep { picked.deep() } else { picked }
+            });
+            more.iter().map(|name| (*name).into()).chain(towns).collect()
+        };
+        let shows_time_here = |zone: &str, at: DateTime| show_the_same(zone, &self.known.zone, at);
+        let [start_picked, end_picked] = self.picked_zones;
+        let start = match start_picked.is_none() && shows_time_here(&self.zones.start, when.start()) {
+            true => Some(0),
+            false => chosen(options, &self.zones.start, start_picked).map(|index| index + 1),
+        };
+        let end = match &self.zones.end {
+            None => Some(0),
+            Some(zone) if end_picked.is_none() && shows_time_here(zone, when.end()) => Some(1),
+            Some(zone) => chosen(options, zone, end_picked).map(|index| index + 2),
+        };
+        let pick_start = cx.listener(|this, index: &usize, _, cx| {
+            this.picked_zones[0] = index.checked_sub(1);
+            let zone = this.zone_at(this.picked_zones[0]);
+            this.zones.set_start(zone);
+            this.has_changed_zones(cx);
+        });
+        let pick_end = cx.listener(|this, index: &usize, _, cx| {
+            this.picked_zones[1] = index.checked_sub(2);
+            let zone = (*index > 0).then(|| this.zone_at(this.picked_zones[1]));
+            this.zones.set_end(zone);
+            this.has_changed_zones(cx);
+        });
+        let start = Choice::new("start-zone", list(&["Your time zone"]), start)
+            .label("Start time zone")
+            .on_pick(move |index, window, cx| pick_start(&index, window, cx));
+        let end = Choice::new("end-zone", list(&["Same as start", "Your time zone"]), end)
+            .label("End time zone")
+            .on_pick(move |index, window, cx| pick_end(&index, window, cx));
+        let is_elsewhere = self.zones.are_elsewhere(&self.known.zone, when.start(), when.end());
+        let here = is_elsewhere.then(|| form_words(format!("Your time: {}", words::when(&when)), cx));
+        (Some(start), Some(end), here)
+    }
+
+    /// The one of the options, or that of this device.
+    fn zone_at(&self, index: Option<usize>) -> String {
+        let option = index.and_then(|index| self.zone_options.as_ref()?.get(index));
+        option.map_or_else(hub_client::time_zone, |option| option.zone.clone())
+    }
+
+    fn has_changed_zones(&mut self, cx: &mut Context<Self>) {
+        self.has_own_time = true;
+        self.follow(cx);
+        cx.notify();
     }
 
     fn people(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -606,6 +691,7 @@ impl Editor {
                 .rounded_full()
                 .p(px(4.))
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(remove)
                 .child(Icon::Close.size(px(12.)).text_color(c.text_secondary));
             guests::chip(guest, cx)

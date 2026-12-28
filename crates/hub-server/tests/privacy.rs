@@ -33,6 +33,7 @@ use hub_client::{
         Audience, Folder, HubLink, NewBackup, PlaceConfig,
         accounts::NewAccount,
         apps::{Access, Allowed},
+        children::{ChildArea, ChildRule},
         tables::MOST_TABLE_ROWS,
     },
 };
@@ -42,6 +43,7 @@ use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use parking_lot::Mutex;
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 /// Whoever lives here.
@@ -649,6 +651,9 @@ async fn household(hub: &TestHub) -> [Somebody; 3] {
     }
     let [anna, leo] = others.try_into().ok().unwrap();
     let both = [emil.me().await.unwrap().person.id, anna.me().await.unwrap().person.id];
+    // Without that, Leo would have no mailbox and no app that anybody could get at.
+    let child = leo.me().await.unwrap().person.id;
+    emil.set_child_rule(child, ChildArea::Connections, ChildRule::Allow).await.unwrap();
     let parents = emil.add_group("Parents".into(), both.to_vec()).await.unwrap().id.to_string();
     let everyone = |more: &[&String]| {
         ["private", "home"].map(str::to_owned).into_iter().chain(more.iter().map(|it| it.to_string())).collect()
@@ -680,6 +685,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/files/{id}/sort", &[], r#""screenshot""#),
     ("PATCH", "/albums/{id}", &[], r#"{"name":"mine"}"#),
     ("POST", "/folders", &["files", "folders"], r#"{"space":"private","parent":"$id","name":"in yours"}"#),
+    ("PUT", "/folders", &["files", "folders"], r#"{"space":"private","parent":"$id","name":"in yours"}"#),
     ("PUT", "/photos/home", &["files"], r#"{"photo":"$id"}"#),
     ("PUT", "/photos/facts", &["files"], r#"[{"id":"$id","place":{"at":[1.0,2.0]}}]"#),
     ("POST", "/papers", &["files"], r#"{"files":["$id"]}"#),
@@ -689,6 +695,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/calendars/{id}", &[], r##"{"version":1,"name":"mine","color":"#000000"}"##),
     ("POST", "/calendars/{id}/share", &[], r#"{"audience":"home"}"#),
     ("POST", "/to-dos", &["to-dos"], r#"{"name":"in yours","list":"$id"}"#),
+    ("POST", "/to-dos/lists", &["calendar/events"], r#"{"audience":"private","name":"mine","event":"$id"}"#),
     ("POST", "/to-dos/{id}/tick", &[], r#"{"is_done":true}"#),
     ("POST", "/to-dos/{id}/judge", &[], r#"{"is_wrong":true}"#),
     ("POST", "/calendars/{id}/import?time_zone=UTC", &[], r#""BEGIN:VCALENDAR""#),
@@ -816,6 +823,8 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         r#"{"conversation":{"project":"$id"},"message":{"content":[{"type":"text","text":"What is it about?"}]}}"#,
     ),
     ("PUT", "/ai/in-view", &["ai/conversations"], r#"{"conversation":"$id"}"#),
+    ("PUT", "/ai/ready", &["ai/conversations"], r#"{"conversation":"$id"}"#),
+    ("PUT", "/ai/ready", &["ai/projects"], r#"{"project":"$id"}"#),
     ("POST", "/ai/notifications/read", &["ai/notifications"], r#"{"ids":["$id"]}"#),
     ("POST", "/ai/calls/{id}/answer", &[], r#"{"type":"allow_once"}"#),
     ("POST", "/ai/ideas/{id}/answer", &[], r#"{"type":"allow_once"}"#),
@@ -903,6 +912,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("GET", "/to-dos?kind=mail&id=$id", &["mail/threads", "mail/mails"], ""),
     // Putting something into a group that they are not in.
     ("POST", "/folders", &["circles"], r#"{"space":"$id","parent":null,"name":"in yours"}"#),
+    ("PUT", "/folders", &["circles"], r#"{"space":"$id","parent":null,"name":"in yours"}"#),
     ("POST", "/albums", &["circles"], r#"{"space":"$id","name":"in yours"}"#),
     (
         "POST",
@@ -1058,11 +1068,15 @@ async fn tries_everything(
     let count: usize = tries.values().map(Vec::len).sum();
     println!("{} tries {count} requests, {} of them different", who.name, tries.len());
     let queries = &queries(who, child)[0];
+    // For some, the hub waits a moment whether it hears of them yet. So the last ones all wait at once.
+    let turns = Semaphore::new(AT_ONCE);
     let ask = async |method: &str, path: &str, body: &Option<String>, (id, second): &(String, String)| {
         let path = path.replace("$id", id).replace("$2", second);
         let path = if method == "GET" && !path.contains('?') { format!("{path}?{queries}") } else { path };
         let body = body.as_ref().map(|body| serde_json::from_str::<Value>(&body.replace("$id", id)).unwrap());
+        let turn = turns.acquire().await.unwrap();
         let answer = who.ask(method, &path, body.as_ref()).await;
+        drop(turn);
         let same = |text: &str| match second.as_str() {
             "" => text.replace(id, "ID"),
             second => text.replace(id, "ID").replace(second, "ID"),
@@ -1084,8 +1098,11 @@ async fn tries_everything(
             if makes_something != making {
                 return found;
             }
-            for id in BTreeSet::from_iter(ids) {
-                let answer = ask(&method, &path, &body, &id).await;
+            // What makes something is only tried one after the other.
+            let answers = futures::stream::iter(BTreeSet::from_iter(ids))
+                .map(async |id| (ask(&method, &path, &body, &id).await, id))
+                .buffered(if making { 1 } else { AT_ONCE });
+            for (answer, id) in answers.collect::<Vec<_>>().await {
                 let is_same = match (&answer, &nothing) {
                     (Ok(answer), Ok(nothing)) => {
                         let new = |answer: &str| {
@@ -1310,7 +1327,8 @@ async fn asks_the_databases(app: &TheirApp<'_>, words: &[&str], ids: &[String], 
         }
         answer
     };
-    for database in ["home", "private", "Emil", "Anna", "Leo", "Parents", "vault", "mail", "chats", "files", "postgres"]
+    for database in
+        ["home", "private", "Emil", "Anna", "Leo", "Parents", "hub", "vault", "mail", "chats", "files", "postgres"]
     {
         let is_theirs = database == "private" || database == app.who.name;
         let but =
@@ -1493,6 +1511,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/passkeys",
     "/passkeys/finish",
     "/ready",
+    "/recovery/code",
     // What one person has chosen for themselves, or whoever runs the hub for everyone.
     "/ai/autonomy",
     "/ai/autonomy/household",
@@ -1567,6 +1586,7 @@ const WITHOUT_IDS: &[&str] = &[
     // Only devices understand what is in a chat, and they choose the ids of their own.
     "/chats",
     "/chats/archive",
+    "/chats/contacts/ask",
     "/chats/identity",
     // Other homes ask for these, see `another_hub_asks`.
     "/card",
@@ -1777,7 +1797,7 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
     let people = household(&hub).await;
     let [emil, anna, leo] = &people;
     // The assistant of the household has ideas because of what it reads.
-    model(&emil.session, |last| match last.contains("Does something follow from it?") {
+    model(&emil.session, |last| match last.contains("Does something follow from it for the calendar") {
         true if last.contains(FROM_LEO) => "Plan the quokkaparty, and find out who can come and what they like to eat.",
         true => "Look into the post quokkaonce, and find out what it needs and who can take care of it.",
         false => "Done.",
@@ -2030,8 +2050,8 @@ async fn another_home_sees_nothing_but_what_is_shared_with_it() {
     }
     tokio::time::sleep(Duration::from_secs(3)).await;
     let mut found: Vec<String> = look().await.into_iter().map(as_text).collect();
-    let copies = plain_in(other.folder(), lent);
-    found.extend(copies.into_iter().map(|file| format!("{file} of the other home still says {lent}")));
+    let copies = common::stands_in(other.folder(), lent).await;
+    found.extend(copies.into_iter().map(|place| format!("{place} of the other home still says {lent}")));
     nothing_was(found);
     hub.running.stop().await.unwrap();
     other.stop().await;

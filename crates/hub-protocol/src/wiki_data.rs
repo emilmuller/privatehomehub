@@ -126,6 +126,17 @@ pub fn closes(line: &str, (sign, count): (char, usize)) -> bool {
 /// The values from the databases that stand between the words of a line, with where they are and what they ask for. The
 /// place is that of the whole code with its signs.
 pub fn live_values(line: &str) -> Vec<(Range<usize>, &str)> {
+    let is_value = |(at, count, code)| Some((at, asks(code).filter(|_| count <= signs_around(code))?));
+    codes(line).into_iter().filter_map(is_value).collect()
+}
+
+/// What this code between words asks the databases for, if it stands between as few signs as it can.
+fn asks(code: &str) -> Option<&str> {
+    code.trim().strip_prefix('=').map(str::trim).filter(|asks| !asks.is_empty())
+}
+
+/// All code between the words of a line: where it is with its signs, how many of them are on each side, and the code.
+fn codes(line: &str) -> Vec<(Range<usize>, usize, &str)> {
     let mut found = Vec::new();
     if fence(line).is_some() {
         return found;
@@ -141,13 +152,7 @@ pub fn live_values(line: &str) -> Vec<(Range<usize>, &str)> {
         }
         let Some(end) = end_of_code(line, inside, count) else { continue };
         at = end + count;
-        let code = &line[inside..end];
-        if count > signs_around(code) {
-            continue;
-        }
-        if let Some(asks) = code.trim().strip_prefix('=').map(str::trim).filter(|asks| !asks.is_empty()) {
-            found.push((start..at, asks));
-        }
+        found.push((start..at, count, &line[inside..end]));
     }
     found
 }
@@ -174,6 +179,20 @@ pub fn only_code(line: &str) -> String {
         let signs = "`".repeat(signs_around(code) + 1);
         text += &format!("{}{signs}{code}{signs}", &line[done..at.start]);
         done = at.end;
+    }
+    text + &line[done..]
+}
+
+/// The same line for a program that knows of no values, where this code needs no more signs than any other.
+pub fn as_plain_code(line: &str) -> String {
+    let mut text = String::with_capacity(line.len());
+    let mut done = 0;
+    for (at, count, code) in codes(line) {
+        if asks(code).is_some() && count > signs_around(code) {
+            let signs = "`".repeat(signs_around(code));
+            text += &format!("{}{signs}{code}{signs}", &line[done..at.start]);
+            done = at.end;
+        }
     }
     text + &line[done..]
 }
@@ -265,6 +284,14 @@ mod tests {
             assert_eq!(only_code(line), written);
             assert!(live_values(written).is_empty() && LiveBlock::read(written).is_none(), "{written}");
             assert_eq!(only_code(written), written);
+        }
+        for (line, plain) in [
+            ("Write ``=SUM(A1:A3)``, and ``a``", "Write `=SUM(A1:A3)`, and ``a``"),
+            ("```= '`'``` too", "``= '`'`` too"),
+            ("```text\n``= 1``\n```", "```text\n``= 1``\n```"),
+        ] {
+            assert_eq!(as_plain_code(line), plain);
+            assert_eq!(only_code(plain), line, "and it comes back the same");
         }
     }
 }

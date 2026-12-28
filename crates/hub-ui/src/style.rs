@@ -260,8 +260,9 @@ impl Letters {
         Self { size: letters, line: (letters * (line / size)).round() }
     }
 
-    /// The same for a font that needs letters so many times larger to look as large, see [`Style::matched`].
-    fn times(self, larger: f32) -> Self {
+    /// The same so many times larger, for a font that needs that to look as large, see [`Style::matched`], and for what is
+    /// painted larger as a whole.
+    pub(crate) fn times(self, larger: f32) -> Self {
         let size = px((self.size.as_f32() * larger * 2.).round() / 2.);
         Self { size, line: (size * (self.line / self.size)).round() }
     }

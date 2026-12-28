@@ -24,10 +24,19 @@ use crate::{BrowserError, Result};
 /// Pages that take longer than this to answer are stuck.
 const LONGEST: Duration = Duration::from_secs(45);
 
-type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<std::result::Result<Value, String>>>>>;
+type Waiting = Arc<Mutex<HashMap<u64, Call>>>;
+
+/// Something that the browser has not answered yet.
+struct Call {
+    session: Option<String>,
+    answer: oneshot::Sender<std::result::Result<Value, String>>,
+}
 
 /// The last [`Event`] of all.
 pub const GONE: &str = "gone";
+
+/// A page or a frame is gone.
+const LEFT: &str = "Target.detachedFromTarget";
 
 /// Something the browser says on its own.
 #[derive(Debug, Clone)]
@@ -77,11 +86,14 @@ impl Connection {
                 }
                 let Ok(mut message) = serde_json::from_slice::<Value>(&text) else { continue };
                 if let Some(id) = message["id"].as_u64() {
-                    if let Some(answer) = answers.lock().remove(&id) {
+                    if let Some(call) = answers.lock().remove(&id) {
                         let problem = message["error"]["message"].as_str().map(str::to_owned);
-                        let _ = answer.send(problem.map_or_else(|| Ok(message["result"].take()), Err));
+                        let _ = call.answer.send(problem.map_or_else(|| Ok(message["result"].take()), Err));
                     }
                 } else if let Some(method) = message["method"].as_str() {
+                    if method == LEFT {
+                        leave(&answers, message["params"]["sessionId"].as_str());
+                    }
                     let _ = news.send(Event {
                         session: message["sessionId"].as_str().map(str::to_owned),
                         method: method.to_owned(),
@@ -118,7 +130,7 @@ impl Connection {
             message["sessionId"] = session.into();
         }
         let (send, answer) = oneshot::channel();
-        self.waiting.lock().insert(id, send);
+        self.waiting.lock().insert(id, Call { session: session.map(str::to_owned), answer: send });
         self.out.send(message.to_string().into_bytes()).map_err(|_| BrowserError::Gone)?;
         let answer = tokio::time::timeout(LONGEST, answer).await;
         self.waiting.lock().remove(&id);
@@ -128,5 +140,42 @@ impl Connection {
             Ok(Err(_)) => Err(BrowserError::Gone),
             Err(_) => Err(BrowserError::Page("The page does not answer".into())),
         }
+    }
+}
+
+/// The browser answers nothing any more that a page was still asked when it went away.
+fn leave(waiting: &Waiting, session: Option<&str>) {
+    let Some(session) = session else { return };
+    for (_, call) in waiting.lock().extract_if(|_, call| call.session.as_deref() == Some(session)) {
+        let _ = call.answer.send(Err("The page is gone".into()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn nobody_waits_for_a_page_that_is_gone() {
+        let (ours, theirs) = tokio::io::duplex(4096);
+        let (from, to) = tokio::io::split(ours);
+        let connection = Connection::open(to, from);
+        let (mut asked, mut says) = tokio::io::split(theirs);
+        let browser = async {
+            // Both questions are there before the page goes.
+            let mut heard = BufReader::new(&mut asked);
+            for _ in 0..2 {
+                heard.read_until(0, &mut Vec::new()).await.unwrap();
+            }
+            let left = json!({ "method": LEFT, "params": { "sessionId": "frame" } });
+            let answer = json!({ "id": 1, "sessionId": "page", "result": 7 });
+            says.write_all(format!("{left}\0{answer}\0").as_bytes()).await.unwrap();
+        };
+        let ask = |session| connection.call(Some(session), "Runtime.evaluate", json!({}));
+        let asks = async { tokio::join!(ask("frame"), ask("page")) };
+        let ((frame, page), ()) =
+            tokio::time::timeout(LONGEST / 9, async { tokio::join!(asks, browser) }).await.unwrap();
+        assert!(matches!(frame, Err(BrowserError::Protocol(_))), "{frame:?}");
+        assert_eq!(page.unwrap(), 7);
     }
 }

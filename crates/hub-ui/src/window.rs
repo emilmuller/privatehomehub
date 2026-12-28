@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::OnceLock,
@@ -7,8 +8,8 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Point, Role,
-    SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
+    AnyElement, App, Bounds, Decorations, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Point,
+    Role, SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
     WindowDecorations, WindowId, WindowKind, WindowOptions, div, point, px, rgb, white,
 };
 
@@ -200,6 +201,56 @@ pub fn keep_on_top(on_top: bool, window: &Window) {
     }
     #[cfg(not(target_os = "windows"))]
     let _ = (on_top, window);
+}
+
+/// Gives a window another size, and leaves it where it is among the others. `Window::resize` brings it to the front on
+/// Windows, and so takes the keyboard from what somebody has just opened.
+pub fn set_size(size: Size<Pixels>, window: &mut Window, cx: &App) {
+    set_size_and_rise(size, px(0.), window, cx);
+}
+
+/// Whether the app can say where a window goes that is there already.
+pub(crate) const CAN_RISE: bool = cfg!(target_os = "windows");
+
+/// The same, and moves it up by so much, where the system lets it. See [`CAN_RISE`].
+pub(crate) fn set_size_and_rise(size: Size<Pixels>, up: Pixels, window: &mut Window, cx: &App) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::{
+            Foundation::RECT,
+            UI::WindowsAndMessaging::{
+                GetClientRect, GetWindowRect, SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+                SWP_NOZORDER, SetWindowPos,
+            },
+        };
+        let Some(handle) = native(window) else { return };
+        let inside = size.to_device_pixels(window.scale_factor());
+        let up = (f32::from(up) * window.scale_factor()).ceil() as i32;
+        // It tells the app about its new size at once, which is busy with this window until then.
+        cx.spawn(async move |_| {
+            let (mut around, mut within) = (RECT::default(), RECT::default());
+            // SAFETY: it reads and changes only the size and the place of a window. If that has closed by now, Windows says so.
+            #[allow(unsafe_code)]
+            let done = unsafe {
+                GetWindowRect(handle, &mut around).and_then(|()| GetClientRect(handle, &mut within)).and_then(|()| {
+                    let width = inside.width.0 + (around.right - around.left) - (within.right - within.left);
+                    let height = inside.height.0 + (around.bottom - around.top) - (within.bottom - within.top);
+                    let stays = if up > 0 { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOMOVE };
+                    let keep = stays | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+                    SetWindowPos(handle, None, around.left, around.top - up, width, height, keep)
+                })
+            };
+            if let Err(error) = done {
+                tracing::debug!(%error, "a window keeps its size");
+            }
+        })
+        .detach();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (up, cx);
+        window.resize(size);
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -421,18 +472,7 @@ impl RenderOnce for TitleBar {
                     .items_center()
                     .gap(px(12.))
                     .pl(left_of_window(cx).max(px(16.)))
-                    .window_control_area(WindowControlArea::Drag)
-                    .offers_window_menu()
-                    // Windows moves the window by itself. The others want to be asked.
-                    .when(!cfg!(target_os = "windows"), |this| {
-                        this.on_background_mouse_down(|event, window, _| {
-                            if event.click_count == 2 {
-                                window.titlebar_double_click();
-                            } else {
-                                window.start_window_move();
-                            }
-                        })
-                    })
+                    .moves_window()
                     .text_caption(&style)
                     .when(!window.is_window_active(), |this| this.text_color(style.colors.text_tertiary))
                     .children(self.children),
@@ -443,9 +483,47 @@ impl RenderOnce for TitleBar {
     }
 }
 
+thread_local! {
+    /// The window that somebody holds where it can be moved, until they move it.
+    static HELD: Cell<Option<WindowId>> = const { Cell::new(None) };
+}
+
 /// For what moves a window. A click there with the right button opens the menu that the system has for every window, with
 /// Move, Size and Close.
 pub trait WindowMenuArea: InteractiveElement + Sized {
+    /// Somebody can move the window by this, except where something on it does something with the press.
+    fn moves_window(self) -> Self {
+        let this = self.window_control_area(WindowControlArea::Drag).offers_window_menu();
+        if cfg!(target_os = "windows") {
+            // It moves the window by itself. The others want to be asked.
+            return this;
+        }
+        this.on_background_mouse_down(|event, window, _| {
+            if event.click_count == 2 {
+                match cfg!(target_os = "macos") {
+                    // What it does there is a setting of the system.
+                    true => window.titlebar_double_click(),
+                    false if window.is_resizable() => window.zoom_window(),
+                    false => {}
+                }
+            } else {
+                HELD.set(Some(window.window_handle().window_id()));
+            }
+        })
+        // Not with the press already: after a quick click the system would never hear that the button was let go, and the
+        // window would hang on the mouse, and the keyboard with it.
+        .on_mouse_move(|event, window, _| {
+            let is_held = HELD.get() == Some(window.window_handle().window_id());
+            if is_held {
+                HELD.set(None);
+                if event.pressed_button == Some(MouseButton::Left) {
+                    window.start_window_move();
+                }
+            }
+        })
+        .on_mouse_up(MouseButton::Left, |_, _, _| HELD.set(None))
+    }
+
     fn offers_window_menu(self) -> Self {
         self.on_mouse_up(MouseButton::Right, |event, window, cx| {
             // Something that lies on it has a menu of its own, or none.
@@ -628,7 +706,9 @@ fn offered<'a>(controls: &'a [Control], window: &Window, cx: &App) -> impl Itera
     let offers = window.window_controls();
     // A tab in a browser has none of these, but the windows in it do. On a phone, those fill the page.
     let is_tab = cfg!(target_family = "wasm") && !offers.maximize && !window.is_maximized();
-    let has_any = cx.style().platform != Platform::MacOs && !is_tab;
+    // Some desktops of Linux put a bar with the same buttons above every window.
+    let has_bar = cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Server);
+    let has_any = cx.style().platform != Platform::MacOs && !is_tab && !has_bar;
     controls.iter().filter(move |control| {
         has_any
             && match control {

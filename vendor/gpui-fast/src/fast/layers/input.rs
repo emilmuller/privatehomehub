@@ -317,7 +317,7 @@ pub(crate) fn painted(window: &mut Window, id: &GlobalElementId, painting: Paint
 /// the viewport may be hit, as without a layer. The mask before clipping is
 /// kept, for the hitbox to be clipped anew once the content has scrolled.
 pub(crate) fn hitbox_mask(window: &mut Window) -> ContentMask<Pixels> {
-    let mask = window.content_mask();
+    let mask = crate::fast::pose::can_be_hit(window.content_mask(), window);
     let Some(painting) = window.fast_layers.painting.as_mut() else {
         return mask;
     };

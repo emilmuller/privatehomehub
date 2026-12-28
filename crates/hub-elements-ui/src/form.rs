@@ -227,7 +227,9 @@ impl FormView {
         let of_kind = |kind: FieldKind| self.form.fields.iter().find(move |field| field.kind == kind);
         let people = of_kind(FieldKind::People).map(|field| doers(&field.options, cx)).unwrap_or_default();
         let lists = self.list().map(|list| self.form.fields[list].options.as_slice()).unwrap_or_default();
-        let fields = Asks { day: of_kind(FieldKind::Date).is_some(), time: of_kind(FieldKind::Time).is_some() };
+        let others = of_kind(FieldKind::People).and_then(|field| field.options.iter().find_map(|option| option.at));
+        let (day, time) = (of_kind(FieldKind::Date).is_some(), of_kind(FieldKind::Time).is_some());
+        let fields = Asks { day, time, others };
         let understood = understand(&input.read(cx).value(), ZonedDateTime::now().datetime(), fields, &people, lists);
         if understood == self.understood {
             return;
@@ -848,6 +850,14 @@ fn turns_in(field: &Field) -> Turns {
 struct Asks {
     day: bool,
     time: bool,
+    /// Where the others who can do it see it, if they don't see everything here.
+    others: Option<Audience>,
+}
+
+/// What an option knows about the list that it stands for.
+fn words_of(list: &screens::Choice, others: Option<Audience>) -> ListWords<'_> {
+    let screens::Choice { label, words, tasks, at, .. } = list;
+    ListWords { name: label, words, tasks, is_private: others.is_some() && *at != others }
 }
 
 /// What a sentence says about who and when, and on which of the `lists` it belongs, as far as there are fields for that.
@@ -860,7 +870,7 @@ fn understand(
 ) -> Option<Understood> {
     let typed =
         ReadText { text: text.to_owned(), now, time_zone: hub_client::time_zone(), clock_24: region().clock_24 };
-    let words: Vec<_> = lists.iter().map(|list| ListWords { name: &list.label, words: &list.words }).collect();
+    let words: Vec<_> = lists.iter().map(|list| words_of(list, fields.others)).collect();
     let known = task::read(&typed, people, &words);
     // Without a field for the day it stays part of what it is called.
     let is_whole = known.title.is_empty() || known.day.is_some() && !fields.day;
@@ -1103,7 +1113,7 @@ mod tests {
     use super::*;
 
     const NOW: DateTime = DateTime::constant(2026, 12, 25, 10, 0, 0, 0);
-    const ALL: Asks = Asks { day: true, time: true };
+    const ALL: Asks = Asks { day: true, time: true, others: Some(Audience::Home) };
 
     #[test]
     fn a_task_can_say_when_it_is() {
@@ -1120,7 +1130,7 @@ mod tests {
         // What has no field stays part of what it is called.
         let known = read(call, Asks { time: false, ..ALL }).map(|(title, ..)| title);
         assert_eq!(known, Some(format!("Call grandma, {}", region().time(Time::constant(9, 0, 0, 0)))));
-        assert_eq!(read(call, Asks { day: false, time: false }), None);
+        assert_eq!(read(call, Asks { day: false, time: false, ..ALL }), None);
         for plain in ["", "Fix the bike", "Buy Easter eggs", "every Saturday", "5 light bulbs"] {
             assert_eq!(read(plain, ALL), None, "{plain}");
         }
@@ -1129,8 +1139,10 @@ mod tests {
     #[test]
     fn it_can_say_who_does_it_and_where_it_goes() {
         let family = [Doer { name: "Bob Berg", is_me: true }, Doer { name: "Alice Berg", is_me: false }];
-        let lists =
-            serde_json::json!(["tasks", { "value": "shopping", "label": "Shopping", "words": ["buy ", "milk"] }]);
+        let lists = serde_json::json!([
+            { "value": "tasks", "label": "Tasks", "tasks": ["water the plants"] },
+            { "value": "shopping", "label": "Shopping", "words": ["buy ", "milk"] },
+        ]);
         let lists: Vec<screens::Choice> = serde_json::from_value(lists).unwrap();
         let read = |text| understand(text, NOW, ALL, &family, &lists);
         let known = read("Clean the bathroom every Sunday, me and Alice take turns").unwrap();
@@ -1141,6 +1153,10 @@ mod tests {
         assert_eq!((&*known.title, &*known.who, known.day), ("Empty the dishwasher", &[1][..], None));
         assert_eq!(read("buy milk").and_then(|known| known.list).as_deref(), Some("shopping"));
         assert!(read("Buy a present for Alice").is_none());
+        // The list that had it before.
+        let list = |text| read(text).and_then(|known| known.list);
+        assert_eq!(list("Water the plants").as_deref(), Some("tasks"));
+        assert_eq!(list("Alice waters the plants"), None);
     }
 
     #[test]

@@ -201,13 +201,7 @@ async fn main() {
     let Keys { id, door, room } = link.keys();
     let card = Card { title: title.into(), host: "Anna".into() }.seal(&room);
     let now = Timestamp::now().as_second();
-    guests.keep(vec![hub_guests::Link {
-        id,
-        chat,
-        key: door,
-        card,
-        works: Works::Until(now + 86_400),
-    }]);
+    guests.keep(vec![hub_guests::Link { id, chat, key: door, card, works: Works::Until(now + 86_400) }]);
 
     let key = [9; 32];
     let mut folder = std::env::args_os().nth(1).map(PathBuf::from);

@@ -6,17 +6,11 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, EventEmitter, SharedString, div, px};
-use hub_app::{AccessChip, Account, AskHub, HubIs, can_undo, failure, online, seen_by};
-use hub_client::{
-    Error, Session,
-    protocol::{
-        Audience, Person,
-        calendar::*,
-        search::Named,
-        to_dos::{NewTask, TaskList},
-    },
+use hub_app::{AccessChip, Account, AskHub, HubIs, add_tasks, can_undo, can_undo_tasks, failure, online, seen_by};
+use hub_client::protocol::{Audience, Person, calendar::*, search::Named, to_dos::TaskList};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Icon, LEAST_FACE, Picture, Reachable, StyledText, fitting_icon, high, region,
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, LEAST_FACE, Picture, StyledText, fitting_icon, high, region};
 use hub_views::{
     calendar::{changes::empty, guests::in_short},
     search::{is_to_add, says_when},
@@ -214,7 +208,7 @@ impl ToAdd {
     /// Whether they more likely want to add this than to find it.
     pub fn is_likely(&self) -> bool {
         let Some(draft) = &self.draft else { return false };
-        let is_to_do = self.to_do.as_ref().is_some_and(|to_do| to_do.is_likely(&self.typed));
+        let is_to_do = self.to_do.as_ref().is_some_and(|to_do| to_do.is_likely(&self.typed, &self.lists));
         is_to_do || is_to_add(&self.typed, draft, ZonedDateTime::now().date())
     }
 
@@ -398,7 +392,7 @@ impl ToAdd {
             Some(Goes::List(list)) => {
                 let Some(tasks) = self.to_do.as_ref().map(|to_do| to_do.tasks(list, &self.people)) else { return };
                 let list = list.id;
-                online(cx, async move { add_all(&session, &tasks).await.map(|ids| Added::Tasks { ids, list }) })
+                online(cx, async move { add_tasks(&session, &tasks).await.map(|ids| Added::Tasks { ids, list }) })
             }
             Some(Goes::Calendar(_)) => {
                 let Some(details) = self.details().filter(|details| !details.title.is_empty()) else {
@@ -430,14 +424,7 @@ impl ToAdd {
                                 can_undo(async move |session| session.delete_event(id, &delete).await, cx);
                             }
                             Added::Tasks { ids, .. } => {
-                                let ids = ids.clone();
-                                let back = async move |session: Session| {
-                                    for id in ids {
-                                        session.take_back_task(id).await?;
-                                    }
-                                    Ok(())
-                                };
-                                can_undo(back, cx);
+                                can_undo_tasks(ids.clone(), cx);
                             }
                             Added::Planned { .. } | Added::Edit(_) => {}
                         }
@@ -488,6 +475,7 @@ impl ToAdd {
                     Fact::Reminder(_) => Icon::Bell,
                     Fact::Repeats(_) => Icon::Repeat,
                     Fact::Who(_) => Icon::Person,
+                    Fact::IsThere(_) => LIST,
                 };
                 part(icon, fact.words().to_owned()).into_any_element()
             }));
@@ -533,6 +521,8 @@ impl ToAdd {
                 .hover(|this| this.bg(c.subtle_hover))
                 .text_caption(&style)
                 .when(picked, |this| this.text_color(c.text))
+                .as_button(goes.name(), cx)
+                .aria_selected(picked)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.picked = Some(id);
                     cx.notify();
@@ -624,23 +614,6 @@ impl ToAdd {
 
 fn me(cx: &App) -> Option<Uuid> {
     cx.try_global::<Account>().map(|account| account.me.person.id)
-}
-
-/// Several things to buy are added one by one. What is on the list already does not keep the others from it.
-async fn add_all(session: &Session, tasks: &[NewTask]) -> Result<Vec<Uuid>, Error> {
-    let mut ids = Vec::new();
-    let mut refused = None;
-    for task in tasks {
-        match session.add_task(task).await {
-            Ok(id) => ids.push(id),
-            Err(error @ Error::Refused(_)) => refused = Some(error),
-            Err(error) => return Err(error),
-        }
-    }
-    match refused.filter(|_| ids.is_empty()) {
-        Some(error) => Err(error),
-        None => Ok(ids),
-    }
 }
 
 /// People as small circles.

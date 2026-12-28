@@ -25,7 +25,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, ClickEvent, Context, Div, DragMoveEvent, Entity, ExternalPaths, FocusHandle, MouseButton, MouseDownEvent,
-    NavigationDirection, Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
+    NavigationDirection, Pixels, Point, Role, SharedString, Subscription, Task, UniformListScrollHandle, Window, div,
+    px,
 };
 use hub_app::{
     Account, AttachmentsOf, Create, DraggedFiles, InTab, Loaded, Part, Print, Section, Seen, Taker, TasksOf, Thing,
@@ -41,13 +42,14 @@ use hub_client::{
 };
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, StyledText, Tone, glass,
-    is_text, list_room, on_page, page_width, side_width, smooth, wide, with_list,
+    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Reachable, StyledText, Tone,
+    glass, is_text, list_room, on_page, page_width, side_width, smooth, wide, with_list,
 };
 use hub_views::{
     files::{
         order::{self, Column},
         places::Where,
+        things,
     },
     photos::called,
 };
@@ -104,12 +106,12 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
         ask_for_files(window, cx);
     })
     .also("add document, save a paper, upload pdf, scan, store a contract, last opp"),
-    Create::of("New note", |window, cx| {
+    Create::of("New text file", |window, cx| {
         // Nobody sees where it goes before it is there, so only they can see it.
         keep_in(window, cx, Explorer::new).update(cx, |page, cx| {
             let place = Where::Top(Audience::Private);
             page.go(place.clone(), window, cx);
-            page.make_note_in(&place, cx);
+            page.make_text_file_in(&place, cx);
         });
     })
     .also("new document, write a document, write a letter, text file, word, nytt dokument, skriv et brev, notat"),
@@ -169,7 +171,7 @@ struct Step {
 /// A file that is getting another name where it stands.
 struct Renaming {
     id: Uuid,
-    /// It is a new note, and whoever has named it wants to write.
+    /// It is a new text file, and whoever has named it wants to write.
     is_new_note: bool,
     input: Entity<InputState>,
     _done: Subscription,
@@ -282,7 +284,7 @@ impl Explorer {
             habits,
             unfolded: HashSet::from([Where::Top(Audience::Home), Where::Top(Audience::Private)]),
             just_folded: JustClosed::default(),
-            tree_keys: ListKeys::new(cx),
+            tree_keys: ListKeys::new("Folders", cx),
             from_pin: None,
             columns: 1,
             with_columns: None,
@@ -332,6 +334,11 @@ impl Explorer {
 
     fn files(&self) -> &[File] {
         self.shown.ready().map_or(&[], |files| files)
+    }
+
+    /// Nothing until it is known: a folder that is still loading isn't empty.
+    fn how_many(&self) -> String {
+        self.shown.ready().map(|files| things(files.len())).unwrap_or_default()
     }
 
     fn ids(&self) -> Vec<Uuid> {
@@ -830,7 +837,7 @@ impl Render for Explorer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.name_what_is_new(window, cx);
         let now = (key_of(&self.here), SharedString::from(self.folders.read(cx).name(&self.here)));
-        if self.told.as_ref() != Some(&now) {
+        if !now.1.is_empty() && self.told.as_ref() != Some(&now) {
             InTab::here(window, cx).shows(now.0.clone(), now.1.clone(), icon(&self.here), window, cx);
             self.told = Some(now);
         }
@@ -888,7 +895,14 @@ impl Render for Explorer {
                     cx.notify();
                 });
                 let notice = Notice::new(Tone::Critical, "Something went wrong").text(words);
-                div().id("trouble").px(px(16.)).pt(px(12.)).cursor_pointer().on_click(close).child(notice)
+                div()
+                    .id("trouble")
+                    .px(px(16.))
+                    .pt(px(12.))
+                    .cursor_pointer()
+                    .as_button("Dismiss", cx)
+                    .on_click(close)
+                    .child(notice)
             })))
             .child(div().flex_1().min_h_0().child(files));
         let top = self.toolbar(window, cx);
@@ -906,6 +920,8 @@ impl Render for Explorer {
         let whole = with_list(tree, on_page(page), AfterClick::Goes, window, cx);
         div()
             .id("explorer")
+            .role(Role::Group)
+            .aria_label("Files")
             .key_context(keys::CONTEXT)
             .on_action(cx.listener(|this, _: &keys::MakeFolder, _, cx| this.make_folder(cx)))
             .on_action(cx.listener(|this, _: &Print, _, cx| {

@@ -24,8 +24,8 @@ mod windows;
 
 pub use app::{has_hub, has_packages, install_app, is_installed, keep_entry, newer_app, take_away};
 pub use hub::{
-    Done, Place, Stage, has_hub_for_here, has_hub_for_others, set_automatic, set_up_hub, sleeps, starts_automatically,
-    wake,
+    Done, Place, Stage, has_hub_for_here, has_hub_for_others, let_in, set_automatic, set_up_hub, sleeps,
+    starts_automatically, wake,
 };
 pub use parts::{Part, keep_parts};
 pub use ssh::{Computer, host, likely_computer};

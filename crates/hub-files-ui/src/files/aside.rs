@@ -6,7 +6,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Role, SharedString, Window, div, px};
 use hub_app::{AccessChip, Account, AttachmentsOf, TasksOf, online, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind, PreviewSize, homes::Access, search::Named};
-use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Scrolls, Side, StyledText, high, region, side, side_width};
+use hub_ui::{
+    ActiveStyle, Button, Edge, FileIcon, Kind, Reachable, Scrolls, Side, StyledText, high, region, side, side_width,
+};
 use hub_views::files::{order, places::Where, things};
 use hub_views::sharing::access_words;
 use jiff::{Timestamp, tz::TimeZone};
@@ -114,6 +116,7 @@ impl Explorer {
                 .rounded(px(6.))
                 .cursor_pointer()
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_version(version_id, cx)))
                 .text_caption(&style)
                 .child(replaced)
@@ -142,7 +145,7 @@ impl Explorer {
             let Some(it) = as_photo(file) else { continue };
             let picture = match file.mime.as_str() {
                 "image/jpeg" | "image/heic" | "image/avif" => photo(&it, false, px(5.), &self.pictures, window, cx),
-                _ => whole(&it, false, px(3.), &self.pictures, window, cx),
+                _ => whole(&it, None, px(3.), &self.pictures, window, cx),
             };
             let place = file.within.as_ref().map(|within| within.place.clone()).unwrap_or_default();
             let (id, all) = (file.id, files.clone());
@@ -154,6 +157,7 @@ impl Explorer {
                     .aria_label(words.clone())
                     .w(px(width))
                     .hover(|this| this.opacity(0.88))
+                    .reachable(cx)
                     .on_click(move |_, _, cx| show_photos(all.iter().filter_map(as_photo).collect(), id, cx))
                     .child(
                         div()
@@ -192,6 +196,7 @@ impl Explorer {
                 .rounded(px(6.))
                 .cursor_pointer()
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.click(&to_open, window, cx)))
                 .child(FileIcon::of(&file.name).size(px(20.)))
                 .child(div().flex_1().min_w_0().truncate().text_caption(&style).child(file.name.clone()))
@@ -214,7 +219,7 @@ impl Explorer {
             .child(div().pb(px(10.)).text_strong(&style).child("Images in this document"))
             .children((!rows.is_empty()).then(|| div().pb(px(10.)).children(rows)))
             .child(div().flex().flex_wrap().gap(px(GAP)).children(cards))
-            .children(more.map(|more| div().flex().ml(px(-10.)).pt(px(6.)).child(more)))
+            .children(more.map(|more| div().flex().ml(-Button::EDGE).pt(px(6.)).child(more)))
             .into_any_element()
     }
 
@@ -226,7 +231,7 @@ impl Explorer {
             files => {
                 let files = if files.is_empty() { self.files() } else { files };
                 let (name, count) = match chosen.len() {
-                    0 => (self.folders.read(cx).name(&self.here), things(files.len())),
+                    0 => (self.folders.read(cx).name(&self.here), self.how_many()),
                     count => (format!("{count} selected").into(), String::new()),
                 };
                 let bytes: u64 = files.iter().map(|file| file.size).sum();

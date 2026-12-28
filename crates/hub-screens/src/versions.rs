@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, hash_map::Entry};
 
-use hub_home::{ForPeople, Home, HomeError, made_by};
+use hub_home::{ForPeople, Home, HomeError, Tables};
 use hub_protocol::{
     Audience,
     customize::{Customization, CustomizationState},
@@ -104,37 +104,33 @@ pub struct Maker {
     pub assistant: bool,
 }
 
-/// Puts the table for screens into a database.
+pub static TABLES: Tables = Tables::new(
+    || sqlx::migrate!(),
+    "_screen_migrations",
+    &[("screens", "brings", "jsonb"), ("customizations", "changes", "jsonb"), ("to_dos", "list", "uuid")],
+)
+.for_people(&[
+    ForPeople { table: "to_dos", title: "Tasks", about: "The tasks on your lists", kind: "task" },
+    ForPeople { table: "to_do_lists", title: "Lists", about: "Your to-do lists and shopping lists", kind: "to_dos" },
+]);
+
+/// Puts the tables for pages, and what is shown on the page To-do, into the hub's database.
 pub async fn furnish(home: &Home) -> Result<(), HomeError> {
-    let sql = [include_str!("screens.sql"), include_str!("arrange.sql"), include_str!("to_do.sql")];
-    home.brings("screens", || made_by(sql));
-    home.shows(&[
-        ForPeople { table: "to_dos", title: "Tasks", about: "The tasks on your lists", kind: "task" },
-        ForPeople {
-            table: "to_do_lists",
-            title: "Lists",
-            about: "Your to-do lists and shopping lists",
-            kind: "to_dos",
-        },
-    ]);
-    // The AI can delete it like any other table. This brings it back, and does nothing when all is well.
-    let mut connection = home.connection().await?;
-    sqlx::raw_sql(sql[0]).execute(&mut *connection).await?;
-    sqlx::raw_sql(sql[1]).execute(&mut *connection).await?;
-    sqlx::raw_sql(include_str!("former_add_ons.sql")).execute(&mut *connection).await?;
-    home.announce_new_tables(&mut connection).await?;
-    drop(connection);
+    TABLES.furnish(home).await?;
     home.leave_out_of_changes(&["judgments"]).await?;
-    // The apps list them all, and what is shown on them has tables of its own.
-    home.leave_out_of_search(&[("screens", &["*"]), ("customizations", &["*"]), ("judgments", &["*"])]).await
+    // The apps list all pages, and what is shown on them has tables of its own.
+    home.leave_out_of_search(&[("screens", &["*"]), ("customizations", &["*"]), ("judgments", &["*"])]).await?;
+    // Only the page To-do can read these.
+    const NOTED_BY_THE_PAGE: [&str; 8] =
+        ["away", "by_hand", "first_due", "moved_from", "repeat_of", "turn_of", "turns", "when_away"];
+    home.leave_out_of_search(&[("to_dos", &NOTED_BY_THE_PAGE)]).await
 }
 
-/// The newest version of each, the ones that were there first in front, so that they keep their places. An old restore point
-/// or export can have pages of other homes, which nothing would hold back here, see `former_add_ons.sql`.
+/// The newest version of each, the ones that were there first in front, so that they keep their places.
 const NEWEST: &str = "select id, screen, name, icon, about, code, broken, brings from (
         select distinct on (screen) *, min(created_at) over (partition by screen) as first from screens
-        where screen is not null order by screen, id desc
-    ) newest where not removed and not coalesce(brings ? 'add_on', false) order by first, screen";
+        order by screen, id desc
+    ) newest where not removed order by first, screen";
 
 /// The screens in one database.
 pub async fn list(home: &Home) -> Result<Vec<Row>, ScreenError> {
@@ -142,31 +138,17 @@ pub async fn list(home: &Home) -> Result<Vec<Row>, ScreenError> {
 }
 
 pub(crate) async fn list_in(connection: &mut PgConnection) -> Result<Vec<Row>, ScreenError> {
-    match sqlx::query_as(NEWEST).fetch_all(connection).await {
-        // The AI can delete the table like any other. Then there are no screens until somebody makes one.
-        Err(sqlx::Error::Database(error)) if matches!(error.code().as_deref(), Some("42P01" | "42703")) => Ok(vec![]),
-        other => Ok(other?),
-    }
+    Ok(sqlx::query_as(NEWEST).fetch_all(connection).await?)
 }
 
 /// Returns the id of the new version.
 pub async fn save(home: &Home, change: &Change<'_>) -> Result<Uuid, ScreenError> {
     let insert = "insert into screens (screen, name, icon, about, code, why, brings, made_by, by_assistant, from_hub)
         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id";
-    let run = async || -> Result<Uuid, ScreenError> {
-        let query = sqlx::query_scalar(insert).bind(change.screen).bind(change.name).bind(change.icon);
-        let query = query.bind(change.about).bind(change.code).bind(change.why).bind(change.brings.map(Json));
-        let query = query.bind(change.by.person).bind(change.by.assistant).bind(change.from_hub);
-        Ok(query.fetch_one(&mut *home.connection().await?).await?)
-    };
-    match run().await {
-        Err(first) => {
-            tracing::debug!("Saving a screen failed, so its table is made again: {first}");
-            furnish(home).await?;
-            run().await
-        }
-        saved => saved,
-    }
+    let query = sqlx::query_scalar(insert).bind(change.screen).bind(change.name).bind(change.icon);
+    let query = query.bind(change.about).bind(change.code).bind(change.why).bind(change.brings.map(Json));
+    let query = query.bind(change.by.person).bind(change.by.assistant).bind(change.from_hub);
+    Ok(query.fetch_one(&mut *home.connection().await?).await?)
 }
 
 /// Returns the id of the version that says so, which can be undone like any other.
@@ -284,7 +266,7 @@ struct Made {
 /// of its own, it shows in the state of the others.
 pub(crate) async fn changes(home: &Home, whose: Audience) -> Result<Vec<Customization>, ScreenError> {
     let query = "select id, screen, name, why, made_by, by_assistant, created_at, broken is not null as broken
-        from screens where screen is not null and copy_of is null and from_hub is not true order by id desc limit 100";
+        from screens where copy_of is null and not from_hub order by id desc limit 100";
     let mut connection = home.connection().await?;
     let made: Vec<Made> = sqlx::query_as(query).fetch_all(&mut *connection).await?;
     let mut counting: HashMap<Uuid, Option<Uuid>> = HashMap::new();

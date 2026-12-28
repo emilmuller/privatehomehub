@@ -242,7 +242,7 @@ impl Calendars {
 
     /// Makes the calendars here the ones that other homes share.
     async fn learn_shared(&self) -> Result<()> {
-        let store = Store::open(self.family.clone(), Audience::Home).await?;
+        let store = Store::new(self.family.clone(), Audience::Home);
         let mut got = self.homes.got(CALENDARS).await?;
         got.retain(|got| !got.hidden);
         let there = store.calendars().await?;
@@ -251,7 +251,7 @@ impl Calendars {
         let here: Vec<&Calendar> = there.iter().filter(is_shared).collect();
         for calendar in here.iter().filter(|calendar| !got.iter().any(|got| got.id == calendar.id)) {
             let _turn = self.worker.turn(calendar.id).await;
-            store.delete_calendar(calendar.id).await?;
+            store.forget_calendar(calendar.id).await?;
         }
         for got in got {
             let content = CalendarContent::Shared { home: got.home, name: got.name.clone(), access: got.access() };

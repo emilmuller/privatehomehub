@@ -42,6 +42,8 @@ pub fn icon_of(kind: StepKind) -> Icon {
         StepKind::Plugins => Icon::Named("puzzle"),
         StepKind::Projects => Icon::Folder,
         StepKind::ToDos => Icon::Named("chores"),
+        StepKind::Plan => Icon::Named("checklist"),
+        StepKind::Undo => Icon::Undo,
         StepKind::Other => Icon::Named("tools"),
     }
 }

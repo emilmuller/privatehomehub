@@ -18,10 +18,10 @@ pub use assistants::{
 pub use deeds::{Deed, LEAVE, MUTE, Quiet, deeds, has_own_title, muted_until};
 pub use found::{Mention, address_of, direct, find_chat, find_said, has_member, newest, title_of_news};
 pub use old::{OldRow, old_rows};
-pub use people::{Writer, cut_off, first_name, names_in, others, silence};
+pub use people::{Writer, cut_off, first_name, locked, names_in, others, silence};
 pub use rows::{
-    QUICK, Row, SAME_BREATH, Said, call_in_words, find, in_short, is_same_day, last_words, rows, same_memos, speaker,
-    writer_of,
+    QUICK, Row, SAME_BREATH, Said, call_in_words, find, in_short, is_same_day, last_words, rows, said_before,
+    same_memos, speaker, writer_of,
 };
 
 #[cfg(test)]
@@ -51,7 +51,6 @@ pub(crate) mod tests {
             reach: Reach::Here,
             is_me: number == 0,
             read: 0,
-            identity: hub_protocol::chats::PublicIdentity { signing: vec![].into(), sealing: vec![].into() },
         };
         ChatView {
             id: Uuid::nil(),
@@ -75,6 +74,7 @@ pub(crate) mod tests {
             has_other_rules: false,
             keeper: address(0).home,
             waits_for: None,
+            locked: None,
             at: Timestamp::UNIX_EPOCH,
         }
     }

@@ -69,7 +69,9 @@ impl Messages {
             return Ok(self.0.homes.post(keeper, &path, &By { by: me, what: () }).await?);
         }
         let page = self.0.web_address.of(hub_guests::PATH);
-        let page = page.ok_or(MessagesError::bad("Meeting links need a web address. An administrator can set one up in Settings > Your home."))?;
+        let page = page.ok_or(MessagesError::bad(
+            "Meeting links need a web address. An administrator can set one up in Settings > Your home.",
+        ))?;
         Ok(GuestDoor { page })
     }
 
@@ -126,6 +128,9 @@ impl Messages {
     /// Does what somebody in a chat wants.
     pub async fn with_guests(&self, me: Sender, chat: Uuid, wish: GuestWish) -> Result<()> {
         self.require_member(me, chat).await?;
+        if matches!(wish, GuestWish::Link(_) | GuestWish::Decide { .. }) {
+            self.may_invite_guests(me, chat).await?;
+        }
         if let Some(keeper) = self.keeper(chat).await? {
             let path = format!("/chats/{chat}/guests");
             return Ok(self.0.homes.post(keeper, &path, &By { by: me, what: wish }).await?);

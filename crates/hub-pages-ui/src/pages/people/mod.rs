@@ -10,7 +10,9 @@ mod file;
 mod group;
 mod groups;
 mod moving;
+mod new_account;
 mod one_line;
+mod permissions;
 pub mod person;
 mod ways;
 mod wiki;
@@ -231,7 +233,7 @@ impl People {
             Wish::Write(id) => write_to(*id, cx),
         })
         .detach();
-        let keys = ListKeys::new(cx);
+        let keys = ListKeys::new("People", cx);
         keys.focus(window, cx);
         Self {
             here: Here::Everybody,
@@ -440,7 +442,6 @@ impl People {
         for field in [&self.name, &self.born] {
             field.update(cx, |field, cx| field.set_value("", window, cx));
         }
-        self.name.update(cx, |name, cx| name.focus(window, cx));
         cx.notify();
     }
 

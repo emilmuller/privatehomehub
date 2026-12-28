@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AsyncWindowContext, ClipboardItem, Context, Div, ElementId, Role, SharedString, Window, div, px,
+    AnyElement, App, AsyncWindowContext, ClipboardItem, Context, Div, ElementId, SharedString, Window, div, px,
 };
 use hub_app::{AccessChip, Account, Fact, Go, Loaded, Reference, online, open_address, seen_by_whom};
 use hub_client::{
@@ -13,7 +13,7 @@ use hub_client::{
     },
 };
 use hub_design::is_safe_link;
-use hub_ui::{ActiveStyle, Button, FormGroup, Icon, Link, StyledText, form_block, form_clickable, smooth};
+use hub_ui::{ActiveStyle, Button, FormGroup, Icon, Link, Reachable, StyledText, form_block, form_clickable, smooth};
 use uuid::Uuid;
 
 use crate::form;
@@ -85,9 +85,8 @@ impl Details {
         let copied = value.clone();
         let copy = Button::icon_only(id("copy"), Icon::Copy, "Copy")
             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string())));
-        let open = leads_to(field, cx).map(|go| {
-            Button::icon_only(id("open"), Icon::Named("open"), "Open").on_click(move |_, window, cx| go(window, cx))
-        });
+        let open = leads_to(field, cx)
+            .map(|go| Button::icon_only(id("open"), Icon::Apart, "Open").on_click(move |_, window, cx| go(window, cx)));
         let row = div()
             .flex()
             .items_center()
@@ -95,8 +94,6 @@ impl Details {
             .child(
                 div()
                     .id(id("field"))
-                    .role(Role::Button)
-                    .aria_label(format!("Edit {title}"))
                     .flex_1()
                     .min_w_0()
                     .px(px(10.))
@@ -104,6 +101,7 @@ impl Details {
                     .rounded(style.metrics.control_radius)
                     .hover(|this| this.bg(c.subtle_hover))
                     .active(|this| this.bg(c.subtle_pressed))
+                    .as_button(format!("Edit {title}"), cx)
                     .on_click(edit)
                     .child(name)
                     .child(div().text_body(&style).child(value)),

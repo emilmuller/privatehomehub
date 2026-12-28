@@ -14,11 +14,13 @@ use hub_atlas::Atlas;
 use hub_attachments::Attachments;
 use hub_backup::Backups;
 use hub_calendar::{Calendars, Linked};
+use hub_certificates::LETS_ENCRYPT;
 use hub_changes::{Deleted, Elsewhere, History, Trash};
 use hub_chat_ai::ChatAi;
 use hub_connectors::Connectors;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
+use hub_entrance::{Entrance, Kept};
 use hub_features::Features;
 use hub_files::{Files, SharedAlbums, SharedFiles};
 use hub_front::Fronts;
@@ -50,7 +52,7 @@ use hub_updates::Updates;
 use hub_vault::Vault;
 use hub_weather::{NightSky, WeatherService};
 use hub_web::Gate;
-use hub_web_address::WebAddress;
+use hub_web_address::{AtHome, WebAddress};
 use hub_wiki::{SharedPages, Wikis};
 use rustls::ServerConfig;
 use uuid::Uuid;
@@ -59,12 +61,14 @@ use crate::{
     across::ThroughContacts,
     app::{self, About, App},
     away::Away,
+    children,
     config::Config,
     databases::Databases,
     diary::{HomeDiary, PhotoJudge},
     emergency,
+    front::Front,
     jobs::CrashNotices,
-    manage, passkeys, place, programs,
+    manage, nearby, passkeys, place, programs, recovery,
     relay::Relay,
     restore::Restore,
     secrets::Secrets,
@@ -103,7 +107,10 @@ impl App {
     pub async fn open(ground: &Ground<'_>, about: Arc<About>) -> anyhow::Result<Self> {
         let Ground { config, data, secrets, identity, databases, live, journal, .. } = *ground;
         let address = WebAddress::default();
-        let door = Door::new(address.clone(), &config.apps_addresses, ground.apps_address)?;
+        let at_home = AtHome::new(nearby::names(about.key));
+        let door = Door::new(address.clone(), &config.apps_addresses, ground.apps_address, at_home.clone())?;
+        let entrance = Entrance::new(Kept::open(secrets.web()), at_home.names().to_vec());
+        let front = Front::new(config.web_listen, entrance, at_home);
         let era = hub_backup::era(data)?;
         let relay = Relay::open(config, databases.vault.clone(), live.clone(), secrets.relay()?).await?;
         let homes = ground.homes(about.listen.port(), &relay, address.clone()).await?;
@@ -241,6 +248,7 @@ impl App {
                     Box::pin(async move { manage::everybody(&home, &vault).await })
                 })
             },
+            carers: Arc::new(children::ByVault(databases.vault.clone())),
             plugins: plugins.clone(),
             connectors: connectors.clone(),
             homes: homes.clone(),
@@ -374,7 +382,12 @@ impl App {
             live.clone(),
         );
         // Before anybody begins to work for them.
-        for (user, _) in databases.vault.owners_of_removed().await? {
+        let there = databases.vault.owners().await?;
+        for (user, person) in databases.vault.owners_of_removed().await? {
+            // In case the hub was switched off between the two.
+            if there.iter().all(|(_, one)| *one != person) {
+                databases.private_homes.circles().account_removed(person, user).await?;
+            }
             accounts.set_resting(user, true);
             connectors.set_resting(user, true);
             sources.set_resting(user, true);
@@ -415,7 +428,7 @@ impl App {
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(secrets.passwords(identity)?),
             passkeys: Arc::new(passkeys::Passkeys::new(&identity.key())?),
-            restore: Arc::new(Restore::new(data.to_owned())),
+            restore: Arc::new(Restore::new(data.to_owned(), config.postgres_programs.clone())),
             crashes,
             logins: Arc::default(),
             arrivals: Arc::default(),
@@ -431,13 +444,18 @@ impl App {
                 folder: data.join("tailscale"),
                 listens_at: ground.apps_address,
                 given: config.apps_addresses.first().map(|address| address.trim_end_matches('/').to_owned()),
+                front: front.clone(),
+                certificates_from: config.certificates_from.clone().unwrap_or_else(|| LETS_ENCRYPT.into()),
+                away: away.clone(),
             })?,
             site: Site::new(
                 config.site.clone().or_else(|| hub_keeper::beside(hub_keeper::SITE)),
                 ground.tls.clone(),
                 databases.vault.clone(),
                 live.clone(),
+                front.clone(),
             ),
+            front,
             live: live.clone(),
             files,
             backups,
@@ -501,7 +519,6 @@ impl App {
         notices.add(self.screens.clone());
         notices.add(self.papers.clone());
         notices.add(self.mail.clone());
-        notices.add(self.contacts.clone());
         notices.add(wikis.clone());
         notices.add(self.plugins.clone());
         notices.add(self.weather.clone());
@@ -511,6 +528,9 @@ impl App {
         notices.add(set_up::SetUp { home: self.home.clone(), vault: vault.clone() });
         notices.add(sign_ins::SignIns { vault: vault.clone(), logins: self.logins.clone(), live: self.live.clone() });
         notices.add(emergency::EmergencyRequests { vault: vault.clone(), home: self.home.clone() });
+        notices.add(self.permissions());
+        let circles = self.private_homes.circles().clone();
+        notices.add(recovery::Recoveries { vault: vault.clone(), home: self.home.clone(), circles });
         notices.add(hub_backup::Watch { backups: self.backups.clone(), vault: vault.clone() });
         notices.add(CrashNotices { crashes: self.crashes.clone(), vault: vault.clone() });
         notices.add(self.features.clone());
@@ -638,6 +658,7 @@ impl Ground<'_> {
         Fronts::new(hub_front::Setup {
             vault: self.databases.vault.clone(),
             private_homes: self.databases.private_homes.clone(),
+            live: self.live.clone(),
             has_ai: has_ai(agents),
             ask: with_ai::home_arranger(agents.clone()),
             left_out: Box::new(move |user, person| {

@@ -11,6 +11,8 @@ use crate::{
     wants::{Wants, begin},
 };
 
+pub const PATH: &str = "/chat/completions";
+
 pub async fn reply(
     http: &Http,
     model: &Model,
@@ -18,7 +20,7 @@ pub async fn reply(
     mut on_piece: impl FnMut(Piece),
 ) -> Result<Reply> {
     let mut answer = Answer::default();
-    let mut events = begin(http, model, "/chat/completions", &|wants| body(model, request, wants)).await?;
+    let mut events = begin(http, model, PATH, &|wants| body(model, request, wants)).await?;
     while let Some(event) = events.next().await {
         answer.hear(&event?, &mut on_piece)?;
     }
@@ -310,16 +312,14 @@ fn body(model: &Model, request: &Request<'_>, wants: Wants) -> Value {
         });
         body["tools"] = tools.collect();
     }
-    match request.max_thinking.filter(|_| model.is_at_home()) {
-        None => {
-            if let Some(effort) = wants.effort(model) {
-                body["reasoning_effort"] = effort.into();
-            }
-        }
+    if request.without_thinking && model.is_at_home() {
         // llama.cpp, Ollama and vLLM all know this one.
-        Some(0) => body["reasoning_effort"] = "none".into(),
-        // The others do without it.
-        Some(most) => body["reasoning_budget_tokens"] = most.into(),
+        body["reasoning_effort"] = "none".into();
+    } else if let Some(effort) = wants.effort(model) {
+        body["reasoning_effort"] = effort.into();
+    }
+    if request.without_chance && !wants.chance && model.is_at_home() {
+        body["temperature"] = 0.into();
     }
     body
 }
@@ -690,8 +690,8 @@ mod tests {
     }
 
     #[test]
-    fn only_models_at_home_are_told_how_long_to_think() {
-        let sent = |address: &str, max_thinking| {
+    fn only_models_at_home_are_told_not_to_think_and_to_leave_nothing_to_chance() {
+        let sent = |address: &str, is_small, wants| {
             let base_url = Some(address.to_owned());
             let model = Model {
                 endpoint: Endpoint {
@@ -708,13 +708,16 @@ mod tests {
                 web_search: false,
                 price: None,
             };
-            let body = body(&model, &Request { max_thinking, ..Request::default() }, Wants::default());
-            [body["reasoning_effort"].clone(), body["reasoning_budget_tokens"].clone()]
+            let request = Request { without_thinking: is_small, without_chance: is_small, ..Request::default() };
+            let body = body(&model, &request, wants);
+            (body["reasoning_effort"].clone(), body.get("temperature").cloned())
         };
         let (home, outside) = ("http://127.0.0.1:8080/v1", "https://models.example/v1");
-        assert_eq!(sent(home, Some(0)), [json!("none"), json!(null)]);
-        assert_eq!(sent(home, Some(3000)), [json!(null), json!(3000)]);
-        assert_eq!(sent(home, None), [json!("low"), json!(null)]);
-        assert_eq!(sent(outside, Some(0)), [json!("low"), json!(null)]);
+        let usual = Wants::default();
+        assert_eq!(sent(home, true, usual), ("none".into(), Some(0.into())));
+        assert_eq!(sent(home, false, usual), ("low".into(), None));
+        assert_eq!(sent(outside, true, usual), ("low".into(), None));
+        // A service at home can pass it on to a provider that refuses it.
+        assert_eq!(sent(home, true, Wants { chance: true, ..usual }), ("none".into(), None));
     }
 }

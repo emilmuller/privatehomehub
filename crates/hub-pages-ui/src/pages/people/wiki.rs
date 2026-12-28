@@ -38,7 +38,8 @@ fn list<'a>(
     cx: &App,
 ) -> Option<AnyElement> {
     let style = cx.style();
-    let pages = pages.map(|card| {
+    // What the assistant goes by is not in the wiki.
+    let pages = pages.filter(|card| !card.tells_the_assistant()).map(|card| {
         let (of, id) = (card.of, card.id);
         let row = div()
             .id(ElementId::Uuid(id))

@@ -7,6 +7,7 @@ use std::{sync::Arc, time::Duration};
 use common::{
     TestHub, family, form,
     model::model,
+    password_link,
     people::{Person, look_of, photo, shares, texts},
 };
 use futures::StreamExt;
@@ -174,8 +175,7 @@ async fn a_chat_is_pinned_and_muted_on_every_device_of_one_person() {
 }
 
 async fn letters(hub: &TestHub) -> Vec<Vec<u8>> {
-    let password = std::fs::read_to_string(hub.folder.path().join("secrets/database-messages")).unwrap();
-    let options = common::ai_role(hub.folder.path()).username("hub_messages").password(&password).database("messages");
+    let options = common::role(hub.folder.path(), "messages", "hub_messages");
     let mut connection = common::connect(&options).await;
     sqlx::query_scalar("select data from letters union all select data from archive union all select door from chats")
         .fetch_all(&mut connection)
@@ -344,19 +344,7 @@ async fn a_forgotten_password_means_new_keys() {
     let number = emil.chats.safety_number(anna.address);
     drop(anna);
 
-    let hub = {
-        // The command for this runs next to a hub that is stopped, because both need the database.
-        let TestHub { mut config, running, folder } = hub;
-        config.listen = running.address;
-        running.stop().await.unwrap();
-        let maintenance = hub_server::Maintenance::open(&config).await.unwrap();
-        let link = maintenance.recover("anna").await.unwrap();
-        maintenance.close().await.unwrap();
-        let running = hub_server::Hub::start(&config).await.unwrap();
-        let link = HubLink { addresses: vec![running.address.to_string()], ..link };
-        (TestHub { config, running, folder }, link)
-    };
-    let (hub, link) = hub;
+    let link = password_link(&hub, "anna").await;
     let anna =
         FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("anna", "Anna", "a new password")).await.unwrap();
     let anna = Person::open(&anna, folder.path()).await;
@@ -645,8 +633,13 @@ async fn what_matters_in_a_chat_is_kept_until_somebody_takes_it_back() {
         () if last.contains("What is worth keeping") => {
             "2: Anna is allergic to nuts\n1: The cat is 99\n1: The cat is a dog"
         }
-        () if last.contains("The cat is a dog") => "No.",
-        () if last.contains("Do the messages say that?") => "Yes.",
+        // The second look sees both sentences about the cat together, and the hub knows that nobody said 99.
+        () if last.contains("What do the messages say?") => match () {
+            () if last.contains("1: The cat is a dog") => "1: The cat is 99",
+            () if last.contains("4: The key is under the flower pot") => "4: The key is under the flower pot",
+            () if last.contains("3: The car is at Hansen's until Friday") => "3: The car is at Hansen's until Friday",
+            () => "2: Anna is allergic to nuts",
+        },
         () => "[quiet]",
     })
     .await;
@@ -749,8 +742,17 @@ async fn what_somebody_has_to_do_because_of_a_chat_is_only_on_their_list() {
     let (emil, anna) = family(&hub).await;
     let seen = model(&emil, |last| match () {
         () if last.contains("Should the AI speak?") => "quiet",
-        () if last.contains("Does Anna have to do that?") && last.contains("Fly to the moon") => "No, that is a joke.",
-        () if last.contains("Does Anna have to do that?") => "Yes.",
+        () if last.contains("Who has to do that?") => {
+            if last.contains("Clean the attic") {
+                "Rose"
+            } else {
+                "Anna"
+            }
+        }
+        () if last.contains("Does Anna say that they will") && last.contains("Fly to the moon") => {
+            "No, that is a joke."
+        }
+        () if last.contains("Does Anna say that they will") => "Yes.",
         // What is on the lists comes first, then what was said before, and then what is new.
         () if last.contains("have to do because of the new messages?") => {
             let (lists, new) = (last.split("<before>").next().unwrap(), last.split("<new>").nth(1).unwrap());
@@ -1238,9 +1240,7 @@ async fn sharing_where_somebody_is() {
 
     // Nothing of it is written down on the hub.
     let kept: i64 = {
-        let password = std::fs::read_to_string(hub.folder.path().join("secrets/database-messages")).unwrap();
-        let options =
-            common::ai_role(hub.folder.path()).username("hub_messages").password(&password).database("messages");
+        let options = common::role(hub.folder.path(), "messages", "hub_messages");
         let tables = "select count(*) from information_schema.columns where column_name like '%position%'
              and table_schema = 'public'";
         sqlx::query_scalar(tables).fetch_one(&mut common::connect(&options).await).await.unwrap()
@@ -1327,8 +1327,7 @@ async fn links_for_guests_follow_the_calendar() {
     }))
     .unwrap();
     let event = emil.session.add_event(&event).await.unwrap();
-    let password = std::fs::read_to_string(hub.folder.path().join("secrets/database-messages")).unwrap();
-    let options = common::ai_role(hub.folder.path()).username("hub_messages").password(&password).database("messages");
+    let options = common::role(hub.folder.path(), "messages", "hub_messages");
     let mut post_office = common::connect(&options).await;
     let mut planned = async |expected: &[&str]| {
         let mut found: Vec<String> = Vec::new();

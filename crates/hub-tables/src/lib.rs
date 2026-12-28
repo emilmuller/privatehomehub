@@ -1,11 +1,11 @@
-//! The tables of the databases as people read and change them, for the wiki.
+//! The tables of the hub's database as people read and change them, for the wiki.
 //!
 //! - [`everywhere`] lists the tables that somebody may see, each of them once, and shows the rows of one.
 //! - [`change`] changes one by hand: a value, a row, or what a column means. Who did it is written down like everything
 //!   else that somebody changes, so it can be undone.
 //! - [`columns`] adds columns to a table, and renames and removes those that somebody has added.
-//! - [`Things`] shows and changes the fields of a thing, such as a person: what its row says in every database that somebody
-//!   may see.
+//! - [`Things`] shows and changes the fields of a thing, such as a person: what its rows say to every audience that
+//!   somebody belongs to.
 //! - [`origins`] says where the values of a row are from.
 //! - [`cells`] says how a value looks to people, also for what a page shows between its words.
 //!
@@ -16,15 +16,15 @@ pub mod cells;
 mod columns;
 pub mod everywhere;
 mod fields;
-mod from_facts;
 mod routes;
 mod shape;
 
 use std::time::Duration;
 
 use hub_home::{
-    Home, Origin,
+    Home, HomeError, Origin,
     columns::making_details_of,
+    rooms::{Kept, until_kept},
     sql::{self, Trouble},
 };
 use hub_protocol::tables::{ColumnKind, NewCell, TableCard, TableCell, TableChange};
@@ -34,7 +34,6 @@ use uuid::Uuid;
 
 pub use columns::type_of;
 pub use fields::{FieldAt, NewField, Planned, Thing, Things, plan, says, thing_in, things_called, write};
-pub use from_facts::take_over_facts;
 pub use routes::router;
 use shape::{Column, Of, Shape, quoted};
 
@@ -62,6 +61,15 @@ pub enum TableError {
 
 type Result<T> = std::result::Result<T, TableError>;
 
+impl From<HomeError> for TableError {
+    fn from(error: HomeError) -> Self {
+        match error {
+            HomeError::Stays(why) => Self::Refused(why),
+            error => Self::Trouble(Trouble::Home(error)),
+        }
+    }
+}
+
 impl From<TableError> for ApiError {
     fn from(error: TableError) -> Self {
         match error {
@@ -77,8 +85,9 @@ fn refused(words: impl Into<String>) -> TableError {
     TableError::Refused(words.into())
 }
 
+/// In a room, because that's where the tables of the assistant are.
 async fn connect(home: &Home, zone: &str) -> Result<hub_home::HomeConnection> {
-    let mut connection = sql::connect(home, LONGEST, zone).await?;
+    let mut connection = sql::connect(&home.room().await?, LONGEST, zone).await?;
     // The day comes first in most of the world, and nobody writes the month first with dots.
     sqlx::query("set datestyle to 'ISO, DMY'").execute(&mut *connection).await?;
     Ok(connection)
@@ -177,7 +186,7 @@ pub async fn origins(home: &Home, name: &str, key: &[String], zone: &str) -> Res
             shape.columns.iter().find(is_it)
         };
         said += says.iter().filter(|(name, value)| !value.is_null() && shown(name).is_some()).count();
-        for mut origin in home.origins(table, &row).await.map_err(Trouble::Home)? {
+        for mut origin in home.origins(table, &row).await? {
             let titles = origin.columns.iter().filter_map(|name| shown(name)).map(|column| column.shown.title.clone());
             origin.columns = titles.collect();
             all.push(origin);
@@ -193,23 +202,38 @@ pub async fn origins(home: &Home, name: &str, key: &[String], zone: &str) -> Res
 
 /// Changes something in the name of whoever is behind the work that runs now.
 pub async fn change(home: &Home, name: &str, change: &TableChange, zone: &str) -> Result<()> {
-    let mut connection = connect(home, zone).await?;
-    let mut shape = shape::of(&mut connection, home, name).await?;
+    let room = home.room().await?;
+    until_kept(|| async {
+        let mut connection = connect(&room, zone).await?;
+        let shape = shape::of(&mut connection, &room, name).await?;
+        let mut tx = connection.begin().await?;
+        let begun = room.begins(&mut tx).await?;
+        change_in(&mut tx, &room, shape, change).await?;
+        let mut hub = match room.into_hub(tx, begun).await? {
+            Ok(hub) => hub,
+            Err(kept) => return Ok((kept, ())),
+        };
+        room.note_origins(&mut hub, &[]).await?;
+        Ok((Kept::by(hub).await?, ()))
+    })
+    .await
+}
+
+async fn change_in(tx: &mut PgConnection, home: &Home, mut shape: Shape, change: &TableChange) -> Result<()> {
     if let TableChange::Explain { column, about } = change {
-        return explain(&mut connection, &shape, column.as_deref(), about).await;
+        return explain(tx, &shape, column.as_deref(), about).await;
     }
-    let mut tx = connection.begin().await?;
     if shape.card.is_from_hub {
-        shape = added(&mut tx, home, &shape, change).await?;
+        shape = added(&mut *tx, home, &shape, change).await?;
     }
     if !shape.is_table {
         return Err(refused("This table can't be edited here"));
     }
     let table = quoted(&shape.card.name);
-    if columns::change(&mut tx, &shape, change).await? {
-        return Ok(tx.commit().await?);
+    if columns::change(&mut *tx, &shape, change).await? {
+        return Ok(());
     }
-    let change = &with_ids(&mut tx, &shape, change).await?;
+    let change = &with_ids(&mut *tx, &shape, change).await?;
     let changed = match change {
         TableChange::Add { cells } => {
             let mut set = Vec::new();
@@ -262,10 +286,7 @@ pub async fn change(home: &Home, name: &str, change: &TableChange, zone: &str) -
     };
     match changed {
         Ok(done) if done.rows_affected() == 0 => Err(TableError::Changed),
-        Ok(_) => {
-            home.note_origins(&mut tx, &[]).await.map_err(Trouble::Home)?;
-            Ok(tx.commit().await?)
-        }
+        Ok(_) => Ok(()),
         Err(error) => Err(in_words(error, &shape, change)),
     }
 }
@@ -300,7 +321,7 @@ async fn added(tx: &mut PgConnection, home: &Home, shape: &Shape, change: &Table
         for statement in making_details_of(&shape.card.name) {
             sqlx::raw_sql(AssertSqlSafe(statement)).execute(&mut *tx).await?;
         }
-        home.announce_new_tables(tx).await.map_err(Trouble::Home)?;
+        home.announce_new_tables(tx).await?;
     }
     if let TableChange::Set { key, .. } = change {
         let mut row =

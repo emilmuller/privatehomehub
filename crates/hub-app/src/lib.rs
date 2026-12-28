@@ -52,6 +52,7 @@ mod audience;
 mod awake;
 mod background;
 mod before_sharing;
+mod below;
 mod changed;
 mod connections;
 mod devices;
@@ -69,6 +70,7 @@ mod handed;
 mod hub_form;
 mod in_use;
 mod kept;
+mod leaf;
 mod live;
 mod loaded;
 mod meant;
@@ -116,6 +118,7 @@ pub use audience::{
 };
 pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
+pub use below::{OfflineHelp, lines_below, live_line};
 pub use changed::{change_details, changed_things, turn_back};
 pub use connections::{AnyConnected, Connected, IsFor, Meant, Suits, ToConnect, icon_on_plate, sign_on_plate};
 pub use devices::{ask_device_name, ask_to_sign_out, rename_device_button};
@@ -133,12 +136,15 @@ pub use groups::{
 pub use half_written::{half_written, keep_half_written};
 pub use handed::{Handed, HandedKind, Handles, Openers, open_address};
 pub use hub_form::{Errand, HubForm};
+/// Where to get the app.
+pub use hub_release::RELEASES;
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, is_somebody_here, keep_screen_on, longest_pause, stay_awake, stay_on};
-pub use kept::{keep, keep_in, kept, kept_in, let_go};
+pub use kept::{all_kept, keep, keep_in, kept, kept_in, let_go};
+pub use leaf::Leaf;
 pub use live::{
-    Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, has_live, on_live, show_live,
-    shows_live, when_live,
+    Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, front_of, has_live, live_in_pill,
+    on_live, show_live, shows_live, when_live,
 };
 pub use loaded::{Loaded, TryAgain, could_not_load};
 pub use meant::{all_names, meant};
@@ -159,15 +165,16 @@ pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use password_meter::password_meter;
 pub use people_and_groups::choose_people_and_groups;
 pub use place_search::{PlacePicked, PlaceSearch};
-pub use print::{Print, print, print_when};
+pub use print::{PRINTS_SECRETS, Print, print, print_when};
 pub use reference::{Go, Opens, Reference, Spot, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation};
 pub use saved_places::{PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, says_nothing};
 pub use search_field::{OpenSearch, SEARCH_ADD_ASK, search_field};
 pub use section::{
-    AI_MODELS, ASSISTANT_MAY, BRING, Badges, CONNECTIONS, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
-    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Seen, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
-    go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
+    AI_MODELS, ASSISTANT_MAY, BRING, Badges, CONNECTIONS, Create, Destination, Find, Goal, Hit, INSTRUCTIONS, INVITE,
+    MODELS_BY_TASK, OWN_MODELS_BY_TASK, PEOPLE, Part, SKILLS, Section, Sections, Seen, Whose, access_rows,
+    app_settings, catch_up, go_to, go_to_and, go_to_part, go_to_screen, go_to_screen_called, go_to_screen_called_and,
+    invite, offer_access, on_badges, sections_within, set_badge, set_badges, when_badges,
 };
 pub use send::{SendFiles, can_send_files, send_files};
 pub use share::{ToShare, hide_shared, share};
@@ -175,7 +182,8 @@ pub use standing::{Standing, StandingKind, StandingState, Standings, ThereFor, o
 pub use takes::Taker;
 pub use taskbar::{OPEN, QUIET, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
 pub use to_dos::{
-    TaskEntered, TaskForm, TasksOf, add_to_do, add_to_do_button, color_of_due, go_to_to_do, task_line, tick_task,
+    TO_DO, TaskEntered, TaskForm, TasksOf, add_tasks, add_to_do, add_to_do_button, can_undo_tasks, color_of_due,
+    go_to_to_do, new_task, task_line, tick_task,
 };
 pub use told::Told;
 pub use undo::{
@@ -185,12 +193,12 @@ pub use visible::{ForOthers, ask_for_whom, for_whom, seen_by_button, seen_by_opt
 pub use who::{names, who};
 pub use windows::{
     Asks, InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, close_window,
-    connection_line, count_window, desktop_frame, follow_start_window, follow_window, forget_window_set, frame,
-    frame_on, gather, had_start_window, is_home, is_looked_at, is_on_top, is_opening, is_test_copy,
-    keep_windows_for_later, known_place, new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set,
-    own_section, own_window, plain_frame, remember_window, reopen_windows, save_window_set, save_windows, show,
-    show_and, show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing, usual_place,
-    when_none_is_left, window_count, window_sets, window_used_last,
+    count_window, desktop_frame, follow_start_window, follow_window, forget_window_set, frame, frame_on, gather,
+    had_start_window, is_home, is_looked_at, is_on_top, is_opening, is_test_copy, keep_windows_for_later, known_place,
+    new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set, own_section, own_window, plain_frame,
+    remember_window, reopen_windows, save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in,
+    stay_on_top, tab_count, tab_to_window, thing, usual_place, when_none_is_left, window_count, window_sets,
+    window_used_last,
 };
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};
@@ -238,9 +246,11 @@ pub fn init(cx: &mut App) {
     cx.set_global(OtherHomes::default());
     cx.set_global(Circles::default());
     cx.set_global(HomeAssistant::default());
+    hub_client::people_write_like(hub_ui::region());
     news::init(cx);
     nudge::init(cx);
     windows::init(cx);
+    below::init(cx);
     live::init(cx);
     taskbar::init(cx);
     in_use::init(cx);

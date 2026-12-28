@@ -83,7 +83,7 @@ impl Gallery {
             cx.observe(&brought, |_, _, cx| cx.notify()).detach();
             let front = Front::of(cx);
             cx.observe(&front, |_, _, cx| cx.notify()).detach();
-            let keys = ListKeys::new(cx);
+            let keys = ListKeys::new("Widgets", cx);
             keys.focus(window, cx);
             Self { widgets, kind: Kind::Events, faces: HashMap::new(), keys }
         })

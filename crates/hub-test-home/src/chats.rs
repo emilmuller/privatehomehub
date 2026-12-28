@@ -88,8 +88,9 @@ impl Phone {
     }
 
     async fn sees(&self, look: impl Fn(&View) -> bool) -> anyhow::Result<()> {
+        // Normally this takes a moment, but on GitHub's Windows computers 30 seconds were not always enough.
         let mut view = self.chats.view();
-        let found = tokio::time::timeout(Duration::from_secs(30), view.wait_for(|view| look(view))).await;
+        let found = tokio::time::timeout(Duration::from_secs(120), view.wait_for(|view| look(view))).await;
         found
             .with_context(|| format!("the chats do not get on: {:#?}", self.chats.view().borrow().chats.first()))??;
         Ok(())
@@ -182,6 +183,21 @@ pub async fn with_friends(
     for phone in [bob, kari, nils] {
         phone.sees(|view| view.chats.iter().all(|chat| chat.messages.iter().all(|m| m.number.is_some()))).await?;
     }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    Ok(())
+}
+
+/// Rose brings Emma together with somebody from the home next door. Emma can't read along before a parent allows it.
+pub async fn with_a_child(rose: &Session, emma: &Session, nils: &Session, data: &Path) -> anyhow::Result<()> {
+    let rose = &Phone::of(rose, data).await?;
+    let emma = &Phone::of(emma, data).await?;
+    let nils = &Phone::of(nils, data).await?;
+    let knows = |view: &View, who: Address| view.contacts.iter().any(|c| c.address == who && c.identity.is_some());
+    rose.sees(|view| knows(view, emma.address()) && knows(view, nils.address())).await?;
+    let chat = rose.start_group("Ida's recital", "🎻", &[emma], &[nils.address()], false).await?;
+    rose.say(chat, "Emma, would you like to come along to Ida's recital on Friday?").await?;
+    nils.say(chat, "There are still two seats next to us 🎶").await?;
+    emma.sees(|view| view.chat(chat).is_some_and(|chat| chat.locked.is_some())).await?;
     tokio::time::sleep(Duration::from_millis(500)).await;
     Ok(())
 }

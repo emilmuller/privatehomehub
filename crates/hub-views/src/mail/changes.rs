@@ -24,7 +24,7 @@ pub fn done(change: Change, count: usize, now: &ZonedDateTime, region: &Region) 
         Change::Mute(false) => Some(what("Unmuted")),
         Change::Vouch(true) => Some(what("Marked as safe")),
         Change::Done(true) => Some(what("Marked as done")),
-        Change::NoToDo(true) => Some(what("To-do removed")),
+        Change::NoToDo(true) => Some(what("Task removed")),
         Change::Read(_)
         | Change::Flag(_)
         | Change::ToAnswer(_)
@@ -37,7 +37,7 @@ pub fn done(change: Change, count: usize, now: &ZonedDateTime, region: &Region) 
 
 /// Adds what happens to so many tasks that these conversations have in To-do.
 pub fn and_tasks(done: String, change: Change, tasks: usize) -> String {
-    let what = if tasks == 1 { "The to-do".to_owned() } else { format!("{tasks} to-dos") };
+    let what = if tasks == 1 { "The task".to_owned() } else { format!("{tasks} tasks") };
     match change {
         _ if tasks == 0 => done,
         Change::Move(FolderRole::Archive) => {
@@ -175,8 +175,8 @@ mod tests {
     fn whoever_moves_an_email_hears_what_becomes_of_the_task() {
         let said = |to, tasks| and_tasks("Archived".into(), Change::Move(to), tasks);
         assert_eq!(said(FolderRole::Archive, 0), "Archived");
-        assert_eq!(said(FolderRole::Archive, 1), "Archived. The to-do stays in To-do");
-        assert_eq!(said(FolderRole::Trash, 2), "Archived. 2 to-dos were removed too");
+        assert_eq!(said(FolderRole::Archive, 1), "Archived. The task stays in To-do");
+        assert_eq!(said(FolderRole::Trash, 2), "Archived. 2 tasks were removed too");
     }
 
     #[test]

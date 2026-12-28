@@ -126,6 +126,7 @@ pub fn sentence(change: &Change, me: Option<Uuid>, assistant: &str) -> String {
 fn several(kind: &str) -> String {
     match kind.strip_suffix('y') {
         _ if kind == "person" => "people".into(),
+        _ if kind == "instructions" => kind.into(),
         Some(rest) if !rest.ends_with(['a', 'e', 'o', 'u']) => format!("{rest}ies"),
         _ if kind.ends_with(['s', 'x']) || kind.ends_with("ch") => format!("{kind}es"),
         _ => format!("{kind}s"),
@@ -199,6 +200,10 @@ mod tests {
         assert_eq!(said(&change(chat.to_vec())), "Anna deleted the chat Cabin and 1 more");
         let pages = [thing("wiki", "Boiler", How::Added), thing("wiki", "Paint", How::Added)];
         assert_eq!(said(&change(pages.to_vec())), "Anna added 2 wiki pages");
+        let instructions =
+            [thing("instructions", "General", How::Changed), thing("instructions", "Mail", How::Changed)];
+        assert_eq!(said(&change(instructions.to_vec())), "Anna changed 2 instructions");
+        assert_eq!(said(&change(vec![thing("skill", "PDF", How::Changed)])), "Anna changed the skill PDF");
         let theirs =
             Change { by: None, home: Some("The Hansens".into()), ..change(vec![thing("event", "Hike", How::Added)]) };
         assert_eq!(said(&theirs), "The Hansens added the event Hike");

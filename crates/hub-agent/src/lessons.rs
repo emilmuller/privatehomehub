@@ -55,7 +55,7 @@ pub async fn detours(account: &Account, talks: &[(Uuid, Uuid)]) -> anyhow::Resul
     let rows: Vec<(Uuid, Json<Body>)> = sqlx::query_as(
         "select e.conversation_id, e.body from entries e
          join unnest($1::uuid[], $2::uuid[]) looked_at (talk, since) on looked_at.talk = e.conversation_id
-         where e.id >= looked_at.since and (e.kind = 'ai' or e.kind = 'result' and (e.body ->> 'failed')::boolean)
+         where e.id >= looked_at.since and not e.replaced and (e.kind = 'ai' or e.kind = 'result' and (e.body ->> 'failed')::boolean)
          order by e.conversation_id, e.id limit 4000",
     )
     .bind(&ids)

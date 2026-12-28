@@ -43,6 +43,9 @@ pub enum TabStopOperation {
     Insert(FocusHandle),
     Group(TabIndex),
     GroupEnd,
+    /// Tab passes over what comes until the end, though it goes on from there.
+    Passed,
+    PassedEnd,
 }
 
 impl TabStopOperation {
@@ -104,6 +107,7 @@ impl TabStopIndex {
     /// again, trapping Shift-Tab on it (gpui-kit#3612).
     fn build(history: &[TabStopOperation]) -> Self {
         let mut path = TabStopPath::default();
+        let mut passed = 0;
         let mut index = Self::default();
         for (node_insertion_index, operation) in history.iter().enumerate() {
             match operation {
@@ -113,7 +117,7 @@ impl TabStopIndex {
                     let node = TabStopNode {
                         path: node_path,
                         node_insertion_index,
-                        tab_stop: focus_handle.tab_stop,
+                        tab_stop: focus_handle.tab_stop && passed == 0,
                     };
                     index.by_id.insert(focus_handle.id, node.clone());
                     index.order.push(node);
@@ -122,6 +126,8 @@ impl TabStopIndex {
                 TabStopOperation::GroupEnd => {
                     path.0.pop();
                 }
+                TabStopOperation::Passed => passed += 1,
+                TabStopOperation::PassedEnd => passed -= 1,
             }
         }
         let by_id = &index.by_id;
@@ -166,6 +172,16 @@ impl TabStopMap {
 
     pub fn end_group(&mut self) {
         self.insertion_history.push(TabStopOperation::GroupEnd);
+        self.index.get_mut().take();
+    }
+
+    pub fn begin_passed(&mut self) {
+        self.insertion_history.push(TabStopOperation::Passed);
+        self.index.get_mut().take();
+    }
+
+    pub fn end_passed(&mut self) {
+        self.insertion_history.push(TabStopOperation::PassedEnd);
         self.index.get_mut().take();
     }
 
@@ -295,6 +311,26 @@ mod tests {
             assert_eq!(map.prev(Some(&a.id)), Some(c.clone()));
             assert_eq!(map.prev(Some(&c.id)), Some(b.clone()));
         }
+    }
+
+    /// Tab doesn't stop at what is passed over, but goes on from there if a click led to it.
+    #[test]
+    fn tab_goes_on_from_what_it_passes_over() {
+        let focus_map = Arc::new(RwLock::new(FocusMap::default()));
+        let [before, passed, after] =
+            std::array::from_fn(|_| FocusHandle::new(&focus_map).tab_stop(true));
+        let mut map = TabStopMap::default();
+        map.insert(&before);
+        map.begin_passed();
+        map.insert(&passed);
+        map.end_passed();
+        map.insert(&after);
+
+        assert_eq!(map.tab_stop_count(), 2);
+        assert_eq!(map.next(Some(&before.id)), Some(after.clone()));
+        assert_eq!(map.prev(Some(&after.id)), Some(before.clone()));
+        assert_eq!(map.next(Some(&passed.id)), Some(after));
+        assert_eq!(map.prev(Some(&passed.id)), Some(before));
     }
 
     /// An outer wrapper and the inner control it describes tracking the

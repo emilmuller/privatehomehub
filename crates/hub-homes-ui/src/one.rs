@@ -7,8 +7,8 @@ use gpui_kit::{Anchor, App, Context, Div, Role as Aria, SharedString, WeakEntity
 use hub_app::{HomePeople, ToShare, hide_shared, words::ago};
 use hub_client::protocol::homes::{Feature, HomeState, Homes, OnlyOne, OtherHome, PEOPLE};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, DetailRows, Details, FORM_PICTURE, FormGroup, Icon, Kind, LineAbove, Picked,
-    StyledText, Sure, Toolbar, form_block, form_item, home_sign, in_order, menu, pt, region, section,
+    ActiveStyle, Avatar, Button, Card, DetailRows, Details, FORM_PICTURE, FormGroup, Icon, Kind, Picked, StyledText,
+    Sure, Toolbar, form_block, form_item, home_sign, menu, pt, region, section,
 };
 use hub_views::{
     homes::{self, SHARED_ANY_WAY, feature, how},
@@ -144,8 +144,6 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Div>
     let style = cx.style();
     let quiet = |words: &'static str| FormGroup::new().child(form_block().text_note(&style).child(words));
     let part = |title, words: SharedString, content: FormGroup| section(title, words, cx).child(content);
-    // They move when one comes or goes, so they draw the lines between them on their own.
-    let below = |at: usize, line: Div| line.when(at > 0, |this| this.line_above(&style));
     let id = home.id;
 
     let people = home.people.iter().map(|person| {
@@ -154,12 +152,12 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Div>
         // Such as a child. Only somebody with an account can read a message.
         let words = if person.account.is_none() { NO_ACCOUNT } else { "" };
         let button = Button::new(("write", index_of(id)), "Message").icon(Icon::Comment).on_click(write);
-        form_item(Avatar::new(name.clone()).of(id).size(FORM_PICTURE), name, words, cx)
-            .children(person.account.map(|_| button))
+        let line = form_item(Avatar::new(name.clone()).of(id).size(FORM_PICTURE), name, words, cx);
+        (id, line.children(person.account.map(|_| button)))
     });
     let who = match home.people.is_empty() {
         true => quiet("No one is visible yet. They choose this in their own app."),
-        false => FormGroup::new().children(people.collect::<Vec<_>>()),
+        false => FormGroup::new().in_order("people", people),
     };
     let who = part("People", "People who chose to be visible to you.".into(), who);
 
@@ -176,7 +174,7 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Div>
     let finds = part("Who they can find", words.into(), finds);
 
     let others = home.shares.iter().filter(|share| share.area != PEOPLE);
-    let lines = others.enumerate().map(|(at, share)| {
+    let lines = others.map(|share| {
         let (icon, kind) = area(&share.area);
         let by = share.by.and_then(|by| HomePeople::who_did(by, cx)).map(|name| format!(", shared by {name}"));
         let is_general = SHARED_ANY_WAY.contains(&share.area.as_str());
@@ -196,16 +194,16 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Div>
                 },
             ))
         });
-        (share_id, below(at, line(icon, share.label.clone(), words, false, cx).children(change)))
+        (share_id, line(icon, share.label.clone(), words, false, cx).children(change))
     });
     let lines: Vec<_> = lines.collect();
     let sees = match lines.is_empty() {
         true => quiet("Nothing shared yet."),
-        false => FormGroup::new().child(in_order("shares", px(0.), lines)),
+        false => FormGroup::new().in_order("shares", lines),
     };
     let sees = part("Shared with them", "Shared by people in your home.".into(), sees);
 
-    let received = home.received.iter().enumerate().map(|(at, got)| {
+    let received = home.received.iter().map(|got| {
         let (icon, kind) = shared_with_us(home, got);
         let by = home.people.iter().find(|person| Some(person.id) == got.by);
         let by = by.map(|by| format!(", shared by {}", by.name)).unwrap_or_default();
@@ -216,12 +214,12 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Div>
             true => this.run(cx, |session| async move { session.hide_received(id, false).await }),
             false => hide_shared(vec![id], format!("“{name}”"), cx),
         }));
-        (id, below(at, line(icon, got.name.clone(), words, hidden, cx).child(show)))
+        (id, line(icon, got.name.clone(), words, hidden, cx).child(show))
     });
     let received: Vec<_> = received.collect();
     let received = match received.is_empty() {
         true => quiet("Nothing shared yet."),
-        false => FormGroup::new().child(in_order("received", px(0.), received)),
+        false => FormGroup::new().in_order("received", received),
     };
     let received = part("Shared with you", "Visible to everyone at home.".into(), received);
 

@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::{Failure, Job, Output, Place, Request, Spot, Work, sharing};
 use crate::{
     account::WorksFor,
-    instructions,
+    instructions, keys,
     knowledge::{FOR_THE_HOME, name_of, who_said},
 };
 
@@ -18,7 +18,6 @@ pub struct RememberInput {
     /// One sentence that says everything by itself, with names instead of I and she.
     text: String,
     /// Their words that say so, copied exactly.
-    #[serde(default)]
     quote: String,
     /// Who may know it. Only the people of this conversation when left out.
     #[serde(default)]
@@ -53,7 +52,8 @@ impl Job for Remember {
     const NAME: &'static str = "remember";
     const ABOUT: &'static str = "Keeps a fact, wish, habit, plan or decision that a person told you and that will matter again, one \
         for each call. Not for appointments, lists and other data, not for a detail of someone or something that \
-        people look up (save_field), and not for what you found out or think yourself.";
+        people look up (save_field), not for passwords, codes and the numbers of cards, and not for what you found \
+        out or think yourself.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
@@ -70,6 +70,7 @@ impl Job for Remember {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
+        keys::keep_none(account, &[&input.text]).await?;
         let is_private = work.is_private();
         let place = match spot(work, &input).await? {
             Some(spot) => Some(spot.made(account).await?),

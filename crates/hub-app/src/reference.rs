@@ -8,6 +8,8 @@ use hub_ui::Icon;
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use crate::Hit;
+
 /// Something in the hub, whichever part of it keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reference {
@@ -36,8 +38,11 @@ pub enum Spot {
 /// Opens it, from the window that is in front.
 pub type Go = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Asks the sections which of them can open it. The app knows all sections and sets this.
-pub struct Ways(pub fn(&Reference, &App) -> Option<Go>);
+/// Asks the sections which of them can open it, and which can say more about it. The app knows all sections and sets this.
+pub struct Ways {
+    pub way: fn(&Reference, &App) -> Option<Go>,
+    pub shown: fn(&Reference, &App) -> Option<Hit>,
+}
 
 impl Global for Ways {}
 
@@ -72,7 +77,12 @@ impl Reference {
 
     /// `None` for what has no place of its own in the app.
     pub fn way(&self, cx: &App) -> Option<Go> {
-        (cx.try_global::<Ways>()?.0)(self, cx)
+        (cx.try_global::<Ways>()?.way)(self, cx)
+    }
+
+    /// See [`Section::shows`](crate::Section::shows).
+    pub fn shown(&self, cx: &App) -> Option<Hit> {
+        (cx.try_global::<Ways>()?.shown)(self, cx)
     }
 
     pub fn icon(&self) -> Icon {
@@ -123,6 +133,7 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "hand" => Icon::Edit,
         "shared" => Icon::Named("share"),
         "skill" => Icon::Idea,
+        "instructions" => Icon::Named("checklist"),
         "place" => Icon::Place,
         "to_dos" => Icon::Named("chores"),
         "task" => Icon::Named("check"),

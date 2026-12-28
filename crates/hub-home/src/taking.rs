@@ -3,25 +3,31 @@
 //! Nothing here knows what the tables are for. So whatever a feature or the AI adds comes along without anybody having to
 //! think of it, and only what a hub works out by itself has to be named, see [`take`].
 //!
-//! A copy comes from outside and says itself how its tables are made. The connection has the role of the one database that
-//! it goes into, and each of its statements can only make something new there, see [`is_harmless`].
+//! A copy comes from outside and says itself how its tables are made. So all of it happens in a [room](crate::rooms), and
+//! each of its statements can only make something new there, see [`is_harmless`].
 
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeSet, HashMap, HashSet},
+};
 
 use futures::TryStreamExt;
 use hub_protocol::{
     Audience,
     data::{BroughtData, ColumnCopy, DATA_FORMAT, DataCopy, TableCopy},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::{
-    Home, Result, announce,
+    Home, Result,
     moving::{
-        FUNCTIONS, TYPES, Tie, VIEWS, columns_of, count_on, create, quoted, rules_of, run, tables_of, ties, triggers_of,
+        FUNCTIONS, TYPES, Tie, VIEWS, WHO, columns_of, count_on, create, quoted, rules_of, run, tables_of, ties,
+        triggers_of,
     },
+    rooms::{Kept, until_kept},
 };
 
 /// Every table of our own, with what it is for. Each feature keeps a list of what it has done, which starts with `_`.
@@ -43,39 +49,101 @@ const MADE_WITH: (&str, &str) =
 
 /// Everything in a database, except for the tables in `leave_out` and the things that only those know something about.
 pub async fn take(home: &Home, person: Uuid, audience: Audience, leave_out: &[&str]) -> Result<DataCopy> {
-    let mut connection = home.connection().await?;
+    let others = async || -> Result<Vec<Uuid>> {
+        let others = sqlx::query_scalar("select id from entities where seen_by <> hub.writes()");
+        Ok(others.fetch_all(&mut *home.connection().await?).await?)
+    };
+    // Somebody may add or delete some meanwhile.
+    let before = others().await?;
+    let mut copy = copy(&mut *home.room().await?.connection().await?, leave_out).await?;
+    let others = [before, others().await?].concat();
+    leave_others(&mut copy.tables, &others);
+    Ok(DataCopy { person, audience, ..copy })
+}
+
+async fn copy(connection: &mut PgConnection, leave_out: &[&str]) -> Result<DataCopy> {
     let mut tx = connection.begin_with("begin isolation level repeatable read read only").await?;
     run(&mut tx, "set local timezone = 'UTC'".into()).await?;
+    let mut shape = shape(&mut tx, leave_out).await?;
     let ties = ties(&mut tx).await?;
+    for table in &mut shape.tables {
+        table.rows = rows(&mut tx, &table.name, &ties, leave_out).await?;
+    }
+    tx.commit().await?;
+    let Shape { parts, tables, on_top } = shape;
+    Ok(DataCopy { format: DATA_FORMAT, person: Uuid::nil(), audience: Audience::Private, parts, tables, on_top })
+}
+
+/// Everything in a database from before the first public version, when each person and each circle had one of their own. This
+/// can go once no such hub is left.
+pub(crate) async fn take_former(former: &PgPool) -> Result<DataCopy> {
+    let mut copy = copy(&mut *former.acquire().await?, &[]).await?;
+    // The hub itself puts these on its tables.
+    copy.on_top.retain(|statement| !statement.contains("hub."));
+    Ok(copy)
+}
+
+/// Somebody also sees the people of the family and what is in their groups. That belongs to others, so only what is
+/// mentioned comes along, for its name.
+fn leave_others(tables: &mut [TableCopy], others: &[Uuid]) {
+    let is_about_them = |table: &TableCopy| WHO.contains(&&*table.name);
+    let others: HashSet<Uuid> = others
+        .iter()
+        .filter(|id| {
+            let id = id.to_string();
+            let mut rest = tables.iter().filter(|table| !is_about_them(table)).flat_map(|table| &table.rows);
+            !rest.any(|row| row.get().contains(&id))
+        })
+        .copied()
+        .collect();
+    #[derive(Deserialize)]
+    struct Row {
+        id: Uuid,
+    }
+    for table in tables.iter_mut().filter(|table| is_about_them(table)) {
+        table.rows.retain(|row| !serde_json::from_str(row.get()).is_ok_and(|row: Row| others.contains(&row.id)));
+    }
+}
+
+/// How the tables of a database are made, see [`DataCopy`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Shape {
+    pub(crate) parts: Vec<String>,
+    /// Without their rows.
+    pub(crate) tables: Vec<TableCopy>,
+    pub(crate) on_top: Vec<String>,
+}
+
+pub(crate) async fn shape(tx: &mut PgConnection, leave_out: &[&str]) -> Result<Shape> {
     let mut known: Vec<(String, String)> = sqlx::query_as(TABLES).fetch_all(&mut *tx).await?;
     known.retain(|(table, _)| !leave_out.contains(&table.as_str()));
     let names: Vec<String> = known.iter().map(|(name, _)| name.clone()).collect();
 
     let mut parts = Vec::new();
     for (names, how) in MADE_OF {
-        parts.extend(made(&mut tx, names, how).await?);
+        parts.extend(made(&mut *tx, names, how).await?);
     }
-    let mut on_top = made(&mut tx, MADE_WITH.0, MADE_WITH.1).await?;
-    on_top.extend(triggers_of(&mut tx, &names).await?);
+    let mut on_top = made(&mut *tx, MADE_WITH.0, MADE_WITH.1).await?;
+    on_top.extend(triggers_of(&mut *tx, &names).await?);
 
-    let mut columns = columns_of(&mut tx, &names).await?;
+    let mut columns = columns_of(&mut *tx, &names).await?;
     let mut rules: HashMap<String, Vec<String>> = HashMap::new();
-    for (table, rule) in rules_of(&mut tx, &names).await? {
+    for (table, rule) in rules_of(&mut *tx, &names).await? {
         rules.entry(table).or_default().push(rule);
     }
-    let mut tables = Vec::new();
-    for (name, about) in known {
-        let made = columns.remove(&name).unwrap_or_default();
-        tables.push(TableCopy {
-            rows: rows(&mut tx, &name, &ties, leave_out).await?,
-            columns: made.into_iter().map(|(name, made)| ColumnCopy { name, made }).collect(),
-            rules: rules.remove(&name).unwrap_or_default(),
-            about,
-            name,
-        });
-    }
-    tx.commit().await?;
-    Ok(DataCopy { format: DATA_FORMAT, person, audience, parts, tables, on_top })
+    let table = |(name, about): (String, String)| TableCopy {
+        rows: vec![],
+        columns: columns
+            .remove(&name)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, made)| ColumnCopy { name, made })
+            .collect(),
+        rules: rules.remove(&name).unwrap_or_default(),
+        about,
+        name,
+    };
+    Ok(Shape { parts, tables: known.into_iter().map(table).collect(), on_top })
 }
 
 async fn made(connection: &mut PgConnection, names: &'static str, how: &'static str) -> Result<Vec<String>> {
@@ -120,9 +188,24 @@ fn marked(id: &str) -> String {
 /// A row that refers to something that did not come along refers to nothing here, or stays behind if it cannot. Either all
 /// of the rest arrives, or nothing changes.
 pub async fn bring(home: &Home, copy: &DataCopy) -> Result<BroughtData> {
+    let room = home.room().await?;
+    let mut copy = Cow::Borrowed(copy);
+    let taken = room.as_room()?.taken(&copy).await?;
+    if !taken.is_empty() {
+        rename(copy.to_mut(), &taken);
+    }
+    until_kept(|| async {
+        let (brought, kept) = bring_once(&room, &copy).await?;
+        Ok((kept, brought))
+    })
+    .await
+}
+
+async fn bring_once(home: &Home, copy: &DataCopy) -> Result<(BroughtData, Kept)> {
     let mut brought = BroughtData::default();
     let mut connection = home.connection().await?;
     let mut tx = connection.begin().await?;
+    let begun = home.begins(&mut tx).await?;
     run(&mut tx, "set local timezone = 'UTC'; set local check_function_bodies = off".into()).await?;
     let known = tables_of(&mut tx).await?;
     let tables: Vec<&TableCopy> = copy.tables.iter().filter(|table| !table.name.starts_with('_')).collect();
@@ -137,12 +220,19 @@ pub async fn bring(home: &Home, copy: &DataCopy) -> Result<BroughtData> {
         }
         let there =
             columns_of(&mut tx, std::slice::from_ref(&table.name)).await?.remove(&table.name).unwrap_or_default();
-        let new = table.columns.iter().filter(|column| !there.iter().any(|(name, _)| *name == column.name));
+        let mut new = table.columns.iter().filter(|column| !there.iter().any(|(name, _)| *name == column.name));
+        if home.is_from_hub(&table.name) {
+            // A newer hub may know more about it than this one.
+            if new.next().is_some() {
+                brought.left_out.push(format!("{}: some columns don't exist in this hub", in_words(&table.name)));
+            }
+            continue;
+        }
         statements
             .extend(new.map(|column| format!("alter table public.{} add column {}", quoted(&table.name), column.made)));
     }
-    let not_made = make(&mut tx, statements).await?;
-    announce::give_voice(&mut tx).await?;
+    let not_made = make(&mut tx, harmless(statements)).await?;
+    home.announce_new_tables(&mut tx).await?;
 
     let known = tables_of(&mut tx).await?;
     let ties = ties(&mut tx).await?;
@@ -169,12 +259,12 @@ pub async fn bring(home: &Home, copy: &DataCopy) -> Result<BroughtData> {
         brought.left_out.push(format!("{}: {words}", in_words(&table.name)));
     }
     // Some of what could not be made before needed the tables.
-    let not_made = make(&mut tx, not_made.into_iter().chain(copy.on_top.iter().cloned()).collect()).await?;
+    let on_top = harmless(copy.on_top.clone());
+    let not_made = make(&mut tx, not_made.into_iter().chain(on_top).collect()).await?;
     for statement in &not_made {
         tracing::warn!("A part of an export was left out: {}", statement.chars().take(200).collect::<String>());
     }
-    tx.commit().await?;
-    Ok(brought)
+    Ok((brought, home.keeps(tx, begun).await?))
 }
 
 /// What people know a table by.
@@ -186,14 +276,7 @@ fn in_words(table: &str) -> String {
 
 /// Makes what is not there yet. Returns what does not work here. One can need another one that comes later, so it goes on
 /// for as long as something new works.
-async fn make(tx: &mut PgConnection, mut waiting: Vec<String>) -> Result<Vec<String>> {
-    waiting.retain(|statement| {
-        let is_harmless = is_harmless(statement);
-        if !is_harmless {
-            tracing::warn!("An export wants something that no export has");
-        }
-        is_harmless
-    });
+pub(crate) async fn make(tx: &mut PgConnection, mut waiting: Vec<String>) -> Result<Vec<String>> {
     loop {
         let before = waiting.len();
         let mut left = Vec::new();
@@ -207,6 +290,18 @@ async fn make(tx: &mut PgConnection, mut waiting: Vec<String>) -> Result<Vec<Str
         }
         waiting = left;
     }
+}
+
+/// Leaves out everything that does more than that.
+fn harmless(mut statements: Vec<String>) -> Vec<String> {
+    statements.retain(|statement| {
+        let is_harmless = is_harmless(statement);
+        if !is_harmless {
+            tracing::warn!("An export wants something that no export has");
+        }
+        is_harmless
+    });
+    statements
 }
 
 /// Whether a statement can only add something of its own. More than one at a time cannot be prepared, so none can hide

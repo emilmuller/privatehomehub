@@ -11,8 +11,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FontWeight, Global, GlobalElementId,
-    InspectorElementId, KeyDownEvent, LayoutId, Pixels, Point, Role, SharedString, Stateful, Window, WindowControlArea,
-    WindowId, div, fill, linear_color_stop, linear_gradient, point, px, size,
+    InspectorElementId, KeyDownEvent, LayoutId, Pixels, Point, Role, SharedString, Stateful, Window, WindowId, div,
+    fill, linear_color_stop, linear_gradient, point, px, size,
 };
 
 use crate::{
@@ -60,9 +60,13 @@ struct Corners(HashMap<WindowId, Sign>);
 
 impl Global for Corners {}
 
-/// Puts a sign on the button in the corner of a window, instead of the one of the app.
+/// Puts a sign on the button in the corner of a window, instead of the one of the app. Each page draws its corner itself and
+/// is drawn again for a change, so a sign that is there already isn't written.
 pub fn set_corner(sign: Sign, window: &Window, cx: &mut App) {
-    cx.default_global::<Corners>().0.insert(window.window_handle().window_id(), sign);
+    let id = window.window_handle().window_id();
+    if cx.try_global::<Corners>().and_then(|corners| corners.0.get(&id)) != Some(&sign) {
+        cx.default_global::<Corners>().0.insert(id, sign);
+    }
 }
 
 impl Global for Windows {}
@@ -204,6 +208,7 @@ pub fn window_menu_button(window: &Window, cx: &App) -> Option<AnyElement> {
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))
         .active(|this| this.bg(c.subtle_pressed))
+        .reachable(cx)
         .on_click(open)
         .child(match corner {
             // A face fills the button.
@@ -463,7 +468,9 @@ impl RenderOnce for Toolbar {
         let (height, tabs) = (cx.style().metrics.title_bar_height, tab_row(window, cx));
         // A list beside the page, or a window that somebody made narrow, leaves it less room than anybody can know before.
         let tools = InRoom::new(|room, window, cx| self.in_room(room, window, cx).into_any_element());
-        let bar = div().id("title-bar").relative().flex_none().w_full().h(height).child(drag_area()).child(tools);
+        let bar = div().id("title-bar").relative().flex_none().w_full().h(height);
+        // The page goes on behind it when somebody scrolls, and a press between the tools is not for what lies there.
+        let bar = bar.block_mouse_except_scroll().child(drag_area()).child(tools);
         div().flex().flex_col().flex_none().w_full().child(bar).children(tabs)
     }
 }
@@ -849,22 +856,7 @@ pub fn list_title(title: impl Into<SharedString>, tools: Tools, cx: &App) -> Div
 /// Moves the window. Lies under what is on the title bar, or under everything in a dialog: whatever does something with a
 /// press gets it, and doesn't move the window.
 pub fn drag_area() -> impl IntoElement {
-    div()
-        .id("title-bar-drag")
-        .absolute()
-        .inset_0()
-        .window_control_area(WindowControlArea::Drag)
-        .offers_window_menu()
-        // Windows moves the window by itself. The others want to be asked.
-        .when(!cfg!(target_os = "windows"), |this| {
-            this.on_background_mouse_down(|event, window, _| {
-                if event.click_count == 2 {
-                    window.titlebar_double_click();
-                } else {
-                    window.start_window_move();
-                }
-            })
-        })
+    div().id("title-bar-drag").absolute().inset_0().moves_window()
 }
 
 /// A page: its tools at the top, and under them what it is about. All of it lies on one calmer place that goes up to the

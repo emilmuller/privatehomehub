@@ -66,7 +66,7 @@ pub fn flyout<E: IntoElement>(
             {
                 button.put_in_toolbar(look);
             }
-            let trigger = Trigger { place: place.clone(), trigger };
+            let trigger = Trigger { place: place.clone(), trigger, is_open: false };
             Popover::new(id).trigger(trigger).anchor(anchor).offset(APART).appearance(false).content(
                 move |_, window, cx| {
                     let button = place.get();
@@ -123,6 +123,7 @@ impl RenderOnce for Flyout {
 struct Trigger<T: Selectable + IntoElement + 'static> {
     place: Place,
     trigger: T,
+    is_open: bool,
 }
 
 impl<T: Selectable + IntoElement + 'static> Selectable for Trigger<T> {
@@ -133,15 +134,24 @@ impl<T: Selectable + IntoElement + 'static> Selectable for Trigger<T> {
     fn is_selected(&self) -> bool {
         self.trigger.is_selected()
     }
+
+    fn open(self, is_open: bool) -> Self {
+        Self { trigger: self.trigger.open(is_open), is_open, ..self }
+    }
+
+    fn is_open(&self) -> bool {
+        self.trigger.is_open()
+    }
 }
 
 impl<T: Selectable + IntoElement + 'static> RenderOnce for Trigger<T> {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let place = self.place;
+        let (place, is_open) = (self.place, self.is_open);
         let measure = canvas(
             move |bounds, window, _| {
-                if place.replace(Some(bounds)).is_some_and(|before| before != bounds) {
-                    // What points at it has to follow.
+                let is_elsewhere = place.replace(Some(bounds)).is_some_and(|before| before != bounds);
+                // What points at it has to follow. While nothing does, a page that scrolls isn't built again for it.
+                if is_elsewhere && is_open {
                     window.request_animation_frame();
                 }
             },

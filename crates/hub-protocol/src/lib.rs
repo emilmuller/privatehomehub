@@ -16,6 +16,7 @@ mod bytes;
 pub mod calendar;
 pub mod changes;
 pub mod chats;
+pub mod children;
 pub mod colors;
 pub mod connectors;
 pub mod contacts;
@@ -47,10 +48,13 @@ pub mod notices;
 pub mod papers;
 pub mod passkeys;
 mod place;
+pub mod plan;
 pub mod plugins;
 mod posts;
 mod problem;
 pub mod projects;
+mod reader;
+pub mod recovery;
 pub mod screens;
 pub mod search;
 pub mod setup;
@@ -90,6 +94,7 @@ pub use place::{
 };
 pub use posts::*;
 pub use problem::{Problem, ProblemCode};
+pub use reader::{AskedBy, Reader};
 pub use storage::*;
 pub use talk::*;
 
@@ -108,6 +113,11 @@ pub const NEARBY_KEY: &str = "key";
 
 /// Port for apps that somebody else made, unless the hub is told otherwise.
 pub const APPS_PORT: u16 = 7480;
+
+/// Where the hub answers browsers itself, with encryption, unless it is told otherwise.
+pub const WEB_PORT: u16 = 7447;
+/// Where the hub for trying things out does that.
+pub const TEST_HOME_WEB_PORT: u16 = 7449;
 
 /// Shortest password a hub accepts. The hub never sees the password, so apps enforce this.
 pub const MIN_PASSWORD_CHARS: usize = 10;

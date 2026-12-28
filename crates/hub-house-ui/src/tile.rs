@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::house::{ChangeDevice, Command, Device, DeviceKind};
 use hub_ui::{
-    ActiveStyle, AskName, Button, Icon, Kind, Picked, StyledText, legible,
+    ActiveStyle, AskName, Button, Icon, Kind, Picked, Reachable, StyledText, legible,
     motion::{self, Appears},
     open_menu, paper, region,
 };
@@ -109,7 +109,7 @@ fn slides(device: &Device) -> bool {
 }
 
 impl RenderOnce for DeviceTile {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let c = style.colors.clone();
         let device = Rc::new(self.device);
@@ -121,6 +121,14 @@ impl RenderOnce for DeviceTile {
         let said: SharedString = trouble.clone().unwrap_or_else(|| house::how(&device, region()).into());
         // Only what has a level fills up. Music that is paused is as loud as before, which says nothing.
         let level = device.level.filter(|_| is_on && device.can("level")).unwrap_or(0.) as f32 / 100.;
+        // A lamp shines on what is around it.
+        let reach = if style.dark { 0.2 } else { 0.28 };
+        let shines = match is_on && device.kind == DeviceKind::Light {
+            true if device.level.is_some() => reach * level.max(0.3),
+            true => reach * 0.8,
+            false => 0.,
+        };
+        let shines = motion::follow(SharedString::from(format!("{key} shines")), shines, motion::USUAL, window, cx);
         // A heater that has nothing to do is on, but no reason to look there.
         let rests = is_on && device.kind == DeviceKind::Climate && !house::is_busy(&device);
 
@@ -192,19 +200,11 @@ impl RenderOnce for DeviceTile {
             .h(px(HIGH))
             .min_w_0()
             .rounded(radius)
-            .when(is_on && device.kind == DeviceKind::Light, |this| {
-                // It shines on what is around it.
-                let reach = if style.dark { 0.2 } else { 0.28 };
-                this.shadow(vec![
-                    BoxShadow::new(
-                        px(0.),
-                        px(3.),
-                        tint.opacity(reach * if device.level.is_some() { level.max(0.3) } else { 0.8 }),
-                    )
-                    .blur_radius(px(16.)),
-                ])
+            .when(shines > 0., |this| {
+                this.shadow(vec![BoxShadow::new(px(0.), px(3.), tint.opacity(shines)).blur_radius(px(16.))])
             })
             .when(!device.reachable, |this| this.opacity(0.55))
+            .reachable(cx)
             .on_click(move |_: &ClickEvent, window, cx| match house::by_click(&clicked) {
                 Some(command) if clicked.reachable => act(&clicked, command, window, cx),
                 _ => controls::open(&clicked, window, cx),
@@ -332,7 +332,7 @@ pub fn rename(device: &Device, window: &mut Window, cx: &mut App) {
         change(id, ChangeDevice { name: Some(name), ..Default::default() }, cx);
         Task::ready(Ok(()))
     };
-    AskName::new("Rename", "Name", "Rename").now(name).ask(rename, |(), _, _| {}, window, cx);
+    AskName::new("Rename device", "Name", "Rename").now(name).ask(rename, |(), _, _| {}, window, cx);
 }
 
 /// One of the rooms that there are, or a new one.
@@ -341,7 +341,7 @@ pub fn ask_room(device: &Device, place: Point<Pixels>, window: &mut Window, cx: 
     let rooms = House::of(cx).read(cx).rooms();
     let mut options: Vec<Picked> =
         rooms.iter().map(|room| Picked::from(room.clone()).chosen(device.room.as_ref() == Some(room))).collect();
-    options.push(Picked::from("Another room").icon(Icon::Add).divided());
+    options.push(Picked::from("New room").icon(Icon::Add).divided());
     if device.room.is_some() {
         options.push(Picked::from("No room"));
     }
@@ -356,7 +356,7 @@ pub fn ask_room(device: &Device, place: Point<Pixels>, window: &mut Window, cx: 
                 change(id, to(room), cx);
                 Task::ready(Ok(()))
             };
-            AskName::new("Another room", "Room name", "Move").ask(go, |(), _, _| {}, window, cx);
+            AskName::new("New room", "Name", "Create").ask(go, |(), _, _| {}, window, cx);
         }
     };
     open_menu(place, options, pick, window, cx);

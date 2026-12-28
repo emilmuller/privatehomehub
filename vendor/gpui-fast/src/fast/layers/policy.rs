@@ -131,6 +131,11 @@ pub(crate) struct LayerPolicy {
 }
 
 impl LayerPolicy {
+    /// Has the content painted afresh, because the layer no longer holds it.
+    pub(crate) fn forget_painted(&mut self) {
+        self.painted_in = None;
+    }
+
     /// How often `owner` was notified since the container was last looked
     /// at, if it held the container then.
     pub(crate) fn owner_notifies_since(&self, owner: EntityId) -> Option<u64> {
@@ -172,8 +177,9 @@ impl LayerContext {
 }
 
 /// Decides what the scroll container `id`, prepainted at `bounds` with
-/// children spanning `content_size` and scrolled by `scroll_offset`, does
-/// with its children this frame, and keeps its standing up to date.
+/// children spanning `content_size` from `content_origin`, which lies inside
+/// its padding, and scrolled by `scroll_offset`, does with its children this
+/// frame, and keeps its standing up to date.
 ///
 /// Called where the container prepaints its children, before it does.
 ///
@@ -185,6 +191,7 @@ pub(crate) fn decide(
     cx: &mut App,
     id: &GlobalElementId,
     bounds: Bounds<Pixels>,
+    content_origin: Point<Pixels>,
     content_size: Size<Pixels>,
     scroll_offset: Point<Pixels>,
 ) -> Decision {
@@ -248,8 +255,9 @@ pub(crate) fn decide(
     // no more than drawing the list without it, so it is not demoted for its
     // estimated work, and has no tiles to keep within budget. It is demoted
     // for content that changes on nearly every frame (see
-    // [`LIST_DEMOTE_AFTER_CHANGED_FRAMES`]).
-    let replayed = layer.rows.list;
+    // [`LIST_DEMOTE_AFTER_CHANGED_FRAMES`]). The same goes for other content
+    // that is replayed (see [`LayerRecord::replayed`]).
+    let replayed = super::paint::replays(layer);
     let mut demoted_until = policy.demoted_until;
     let changed_while_demoted =
         demoted_until.is_some() && invalidate::changed_without_layer(window, cx, id);
@@ -302,7 +310,7 @@ pub(crate) fn decide(
             // Only scrolled; painted again if the scroll exposes what was
             // not painted, which is not a change of the content. A list's
             // layer is extended by the rows it exposes instead.
-            if layer.rows.list || covers(record, bounds, content_size, scroll_offset) {
+            if layer.rows.list || covers(record, content_origin, content_size, scroll_offset) {
                 Decision::Composite
             } else {
                 Decision::Repaint
@@ -363,6 +371,35 @@ pub(crate) fn decide(
         demote |= history.count_ones() >= changed_frames;
     }
     let decision = if demote { Decision::Bypass } else { decision };
+    #[cfg(feature = "profiler")]
+    if scrolled && decision == Decision::Composite {
+        crate::fast::why::note_moved(invalidate::owner_view(window));
+    } else if scrolled {
+        crate::fast::why::note_scroll(invalidate::owner_view(window), || {
+            if owner_animating {
+                return Some("something beside it moves".into());
+            }
+            let layer = &window.fast_layers.layers[id];
+            let Some(record) = &layer.record else {
+                return match () {
+                    () if layer.policy.surfaces_without_layer => {
+                        Some("something in it is placed by the system".into())
+                    }
+                    // It was tried before, and that reason stays.
+                    () if demoted_until.is_some() || retry_at.is_some_and(|at| frame < at) => None,
+                    () if leapt => Some("it moves by more than what is seen of it".into()),
+                    () => Some("it only just began to scroll".into()),
+                };
+            };
+            if ineligible {
+                Some(why_ineligible(window, id, record))
+            } else if changed {
+                Some(invalidate::why_changed(window, cx, id, record))
+            } else {
+                demote.then(|| "drawing it once takes too much".into())
+            }
+        });
+    }
 
     let starting_cache = decision == Decision::Repaint && layer.record.is_none();
     let owner = invalidate::owner_view(window);
@@ -528,17 +565,15 @@ pub(crate) fn note_work(window: &mut Window, id: &GlobalElementId, work: f32) {
 }
 
 /// Whether the content `record` holds can ever be composited from a layer:
-/// its overlay can be drawn over its tiles (see [`LayerRecord::has_paths`]),
-/// and the tiles covering its viewport fit the budget.
-/// A layer whose content does not is demoted.
+/// the tiles covering its viewport fit the budget. A layer whose content does
+/// not is demoted. Content that is replayed has no tiles.
 fn fits(window: &Window, record: &LayerRecord) -> bool {
     let scale_factor = window.scale_factor();
     // A viewport straddles one more tile than it spans on each axis.
     let tiles = |extent: Pixels| (extent.0 * scale_factor / TILE_SIZE as f32).ceil() as u64 + 1;
     let viewport = record.viewport.size;
     let tile_bytes = TILE_SIZE * TILE_SIZE * 4;
-    !record.has_paths
-        && tiles(viewport.width) * tiles(viewport.height) * tile_bytes <= TILE_BUDGET_BYTES
+    tiles(viewport.width) * tiles(viewport.height) * tile_bytes <= TILE_BUDGET_BYTES
 }
 
 /// Whether the content `record` holds of the scroll container `id` can be
@@ -558,6 +593,21 @@ fn eligible(
         && paint.start.input_handlers_index == paint.end.input_handlers_index
         && !policy.content_anchored
         && !invalidate::animation_frame_requested(window, id)
+}
+
+/// What of [`eligible`] the content isn't, in words.
+#[cfg(feature = "profiler")]
+fn why_ineligible(window: &Window, id: &GlobalElementId, record: &LayerRecord) -> String {
+    let (prepaint, paint) = (&record.prepaint_range, &record.paint_range);
+    if prepaint.start.deferred_draws_index != prepaint.end.deferred_draws_index {
+        "something in it is drawn on top of the window".into()
+    } else if paint.start.input_handlers_index != paint.end.input_handlers_index {
+        "somebody types in it".into()
+    } else if let Some(who) = invalidate::who_animates(window, id) {
+        format!("something in it asks for the next frame: {who}")
+    } else {
+        "something in it is anchored, or tells others where it is".into()
+    }
 }
 
 /// Drops every layer when the window's size or scale factor changed since
@@ -617,14 +667,14 @@ pub(crate) fn keep(layer: &Layer, frame: u64) -> bool {
             .is_some_and(|until| frame < until.saturating_add(DROP_AFTER_FRAMES))
 }
 
-/// Whether the part of the content `record` painted still covers the
-/// viewport at `bounds`, scrolled by `scroll_offset`, with a margin of a
+/// Whether the part of the content `record` painted, which begins at
+/// `content_origin`, still covers the viewport, scrolled by `scroll_offset`, with a margin of a
 /// quarter of the overscan — a quarter of the viewport's extent — around
 /// it, as far as the content reaches (spec §5.4). The margin is kept only on
 /// the axes overscan was painted on, those the container scrolls on.
 fn covers(
     record: &LayerRecord,
-    bounds: Bounds<Pixels>,
+    content_origin: Point<Pixels>,
     content_size: Size<Pixels>,
     scroll_offset: Point<Pixels>,
 ) -> bool {
@@ -650,7 +700,7 @@ fn covers(
     let viewport = record.viewport;
     let wanted = Bounds::from_corners(viewport.origin - margin, viewport.bottom_right() + margin);
     let content = Bounds {
-        origin: bounds.origin + scroll_offset,
+        origin: content_origin + scroll_offset,
         size: content_size,
     };
     let wanted = wanted.intersect(&content);
@@ -661,20 +711,6 @@ fn covers(
         && wanted.origin.y >= painted.origin.y
         && wanted.right() <= painted.right()
         && wanted.bottom() <= painted.bottom()
-}
-
-/// Keeps the container `id`, whose background could not be baked into its
-/// tiles, on today's path for a while: a background that cannot be baked
-/// (a translucent window, a gradient) seldom becomes one that can, and
-/// painting a layer every scrolled frame that cannot be composited costs a
-/// repaint for nothing.
-pub(crate) fn defer_unbaked(window: &mut Window, id: &GlobalElementId) {
-    let frame = window.fast_layers.frame;
-    if let Some(layer) = window.fast_layers.layers.get_mut(id) {
-        layer.record = None;
-        layer.policy.painted_in = None;
-        layer.policy.retry_at = Some(frame + REPROMOTE_AFTER_STABLE_FRAMES);
-    }
 }
 
 impl Layer {

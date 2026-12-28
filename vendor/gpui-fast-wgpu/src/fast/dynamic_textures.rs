@@ -1045,6 +1045,47 @@ impl WgpuContext {
     /// TEXTURE_BINDING`. There is no initial pixel upload. Render new contents
     /// with `WgpuDynamicTexture::render`, then paint with its `paint` method.
     pub fn create_dynamic_texture(&self, size: Size<DevicePixels>) -> Result<WgpuDynamicTexture> {
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT;
+        Ok(self.new_dynamic_texture(size, usage)?.1)
+    }
+
+    /// The same with a picture on it that the browser has read. Nothing of it goes through the memory of the app, and
+    /// nobody needs the picture anymore afterwards.
+    #[cfg(target_family = "wasm")]
+    pub fn dynamic_texture_of(&self, picture: &web_sys::ImageBitmap) -> Result<WgpuDynamicTexture> {
+        let (width, height) = (picture.width(), picture.height());
+        let size = Size { width: DevicePixels(width as i32), height: DevicePixels(height as i32) };
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_DST;
+        let (target, texture) = self.new_dynamic_texture(size, usage)?;
+        self.queue.copy_external_image_to_texture(
+            &wgpu::CopyExternalImageSourceInfo {
+                source: wgpu::ExternalImageSource::ImageBitmap(picture.clone()),
+                origin: wgpu::Origin2d::ZERO,
+                flip_y: false,
+            },
+            wgpu::CopyExternalImageDestInfo {
+                texture: &target,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+                color_space: wgpu::PredefinedColorSpace::Srgb,
+                premultiplied_alpha: false,
+            },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+        // WebGL would only take it with the next frame.
+        self.queue.submit([]);
+        picture.close();
+        Ok(texture)
+    }
+
+    fn new_dynamic_texture(
+        &self,
+        size: Size<DevicePixels>,
+        usage: wgpu::TextureUsages,
+    ) -> Result<(wgpu::Texture, WgpuDynamicTexture)> {
         anyhow::ensure!(!self.device_lost(), "dynamic texture device is lost");
         let limit = self.device.limits().max_texture_dimension_2d;
         anyhow::ensure!(
@@ -1066,16 +1107,14 @@ impl WgpuContext {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: self.color_texture_format(),
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage,
             view_formats: &[],
         });
         let texture = DynamicTexture::new_gpu(size)?;
         self.fast_dynamic_textures
             .insert_view(texture.id(), target.create_view(&Default::default()));
-        Ok(WgpuDynamicTexture {
-            context: self.clone(),
-            texture,
-        })
+        let context = self.clone();
+        Ok((target, WgpuDynamicTexture { context, texture }))
     }
 }
 
@@ -1107,6 +1146,11 @@ impl WgpuDynamicTexture {
         let result = render(&view)?;
         window.refresh_dynamic_texture(self.texture)?;
         Ok(result)
+    }
+
+    /// The texture for everything that takes one of GPUI's own.
+    pub fn texture(&self) -> DynamicTexture {
+        self.texture
     }
 
     /// Paints with the window's current clipping, opacity and painter order.

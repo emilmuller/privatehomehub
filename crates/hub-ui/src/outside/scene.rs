@@ -83,6 +83,11 @@ pub(crate) fn show(
     let is_missing = !is_here(scene);
     cx.new(|cx| {
         let live = Live::new(set_up, direct, window, cx).or_show(move || hub_scenes::still(scene));
+        #[cfg(target_family = "wasm")]
+        let live = live.then_sharper(move |fill| {
+            let picture = crate::picture::in_browser::fetch(&hub_scenes::in_page(scene, fill), fill);
+            async move { picture.await.ok().flatten() }.boxed_local()
+        });
         with(live.which_takes_long(is_missing))
     })
 }

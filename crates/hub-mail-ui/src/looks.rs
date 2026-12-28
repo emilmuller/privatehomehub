@@ -7,8 +7,8 @@ use std::{
 
 use gpui_kit::{App, Context, Entity, RenderImage};
 use hub_app::{Account, AskHub, keep};
-use hub_client::{Error, open_picture, protocol::mail::FileLook};
-use hub_ui::for_screen;
+use hub_client::{Error, protocol::mail::FileLook};
+use hub_ui::read_picture;
 use uuid::Uuid;
 
 /// In bytes, for all pictures together. The oldest go first.
@@ -76,8 +76,7 @@ impl Looks {
             cx.ask(
                 async move {
                     let bytes = session.mail_file_page(mail, file, page, is_large).await?;
-                    let open = move || open_picture(&bytes).map(|picture| for_screen(picture.into_rgba8()));
-                    Ok::<_, Error>(hub_tasks::spawn_blocking(open).await.unwrap_or(None))
+                    Ok::<_, Error>(read_picture(bytes).await.ok())
                 },
                 move |this, answer, cx| {
                     this.loading.remove(&sheet);

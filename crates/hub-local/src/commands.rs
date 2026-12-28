@@ -48,6 +48,13 @@ const PATIENCE: Duration = Duration::from_secs(60);
 const LOOKS_AGAIN: Duration = Duration::from_secs(2);
 /// What has printed nothing for this long isn't building anything. Others don't wait for it any more.
 const SILENCE: Duration = Duration::from_secs(10 * 60);
+/// How long to wait for the rest when a line comes that the AI listens for, and how long before it hears about it again.
+/// Each time costs an answer.
+const REST: Duration = Duration::from_secs(1);
+const PAUSE: Duration = Duration::from_secs(20);
+/// So often it hears about a command, and about so many lines at once.
+const MOST_HEARD: usize = 30;
+const MOST_LINES: usize = 20;
 /// What people see of a running command, in characters.
 const SHOWN: usize = 4000;
 
@@ -110,6 +117,8 @@ struct Job {
     /// Why it could not begin.
     trouble: Mutex<Option<String>>,
     in_background: watch::Sender<bool>,
+    /// What the AI wants to hear about by itself.
+    listens: Mutex<Option<Listens>>,
     /// How much of the output the AI has got.
     seen: AtomicUsize,
     /// Whether the AI knows that it is over.
@@ -118,6 +127,22 @@ struct Job {
     stop: Notify,
     /// Wakes whoever tells the hub how it is getting on, because the hub doesn't know that.
     again: Arc<Notify>,
+}
+
+struct Listens {
+    /// Which of the wishes this is. Whoever hears for an earlier one ends.
+    turn: Uuid,
+    fits: Regex,
+    /// How much of the output it has gone through.
+    until: usize,
+}
+
+impl Listens {
+    /// `None` if the AI does not want to hear about anything.
+    fn read(wish: Option<&str>) -> Result<Option<Regex>, String> {
+        let wish = wish.filter(|wish| !wish.is_empty());
+        wish.map(Regex::new).transpose().map_err(|error| format!("`listen_for` can't be read: {error}"))
+    }
 }
 
 impl Commands {
@@ -181,6 +206,7 @@ impl Commands {
     where
         F: Future<Output = Result<Process, String>> + Send + 'static,
     {
+        let listens = Listens::read(input.listen_for.as_deref())?;
         let job = self.add(step, input, heavy);
         tokio::spawn(show(job.clone(), self.tell.clone()));
         let book = self.book.as_ref().map(Arc::downgrade);
@@ -229,10 +255,14 @@ impl Commands {
         let out = job.new_output();
         let text = |note: String| if out.trim().is_empty() { note } else { format!("{}\n{note}", out.trim_end()) };
         match state {
-            CommandState::Running => Ok(text(format!(
-                "[Still running in the background as command {}. You will be told when it ends]",
-                job.number
-            ))),
+            CommandState::Running => {
+                let also = if listens.is_some() { ", and about new lines that fit `listen_for`" } else { "" };
+                self.listen(&job, listens);
+                let number = job.number;
+                Ok(text(format!(
+                    "[Still running in the background as command {number}. You will be told when it ends{also}]"
+                )))
+            }
             CommandState::Ended { code: Some(0) } if out.trim().is_empty() => Ok("Done, no output".into()),
             CommandState::Ended { code: Some(0) } => Ok(out),
             CommandState::Ended { code: Some(code) } => Err(text(format!("[Exit code {code}]"))),
@@ -264,6 +294,7 @@ impl Commands {
             has_begun: watch::Sender::new(false),
             trouble: Mutex::default(),
             in_background: watch::Sender::new(input.background),
+            listens: Mutex::default(),
             seen: AtomicUsize::new(0),
             end_is_known: AtomicBool::new(false),
             stdin: tokio::sync::Mutex::default(),
@@ -290,8 +321,19 @@ impl Commands {
         })
     }
 
+    /// Tells the AI about new lines that fit from now on. What it has got already is not new.
+    fn listen(&self, job: &Arc<Job>, fits: Option<Regex>) {
+        let (turn, until) = (Uuid::now_v7(), job.seen.load(Relaxed));
+        let does_listen = fits.is_some();
+        *job.listens.lock() = fits.map(|fits| Listens { turn, fits, until });
+        if does_listen {
+            tokio::spawn(hear(job.clone(), turn, self.tell.clone()));
+        }
+    }
+
     pub async fn look(&self, conversation: Uuid, input: &LookAtCommand) -> Result<String, String> {
         let job = self.find(conversation, input.number)?;
+        let listens = Listens::read(input.listen_for.as_deref())?;
         let most = Duration::from_secs(input.seconds.unwrap_or(0).min(LONGEST));
         if let Some(text) = &input.type_in {
             let mut stdin = job.stdin.lock().await;
@@ -317,7 +359,15 @@ impl Commands {
         if state != CommandState::Running {
             job.end_is_known.store(true, Relaxed);
         }
-        let _ = write!(text, "\n[{}]", in_words(state, &job));
+        let mut now = in_words(state, &job);
+        if state == CommandState::Running && input.listen_for.is_some() {
+            now += match listens {
+                Some(_) => ". You will be told about new lines that fit",
+                None => ". You won't be told about new lines",
+            };
+            self.listen(&job, listens);
+        }
+        let _ = write!(text, "\n[{now}]");
         Ok(text)
     }
 
@@ -615,6 +665,51 @@ async fn keep(
     // about it the next time.
     write_down(book.and_then(|book| book.upgrade()), move |book| book.is_over(&step)).await;
     let _ = tell.send(Happened::Over);
+}
+
+/// Tells the AI about the lines that it listens for, until the command ends or it doesn't want to hear about it any more.
+/// The end comes with everything that is new until then.
+async fn hear(job: Arc<Job>, own: Uuid, tell: UnboundedSender<Happened>) {
+    let mut more = job.more.subscribe();
+    let mut told = 0;
+    while job.is_running() {
+        let lines = {
+            let printed = job.printed.lock();
+            let mut listens = job.listens.lock();
+            let Some(Listens { fits, until, .. }) = listens.as_mut().filter(|it| it.turn == own) else { return };
+            // What the AI has seen when it looked by itself is not new either.
+            let (lines, now) = printed.0.new_lines((*until).max(job.seen.load(Relaxed)), fits);
+            *until = now;
+            lines
+        };
+        if lines.is_empty() {
+            tokio::select! {
+                _ = more.changed() => sleep(REST).await,
+                () = job.end() => return,
+            }
+            continue;
+        }
+        told += 1;
+        let Job { number, command, .. } = &*job;
+        let mut text = format!("New output of command {number} (`{command}`):");
+        for line in lines.iter().take(MOST_LINES) {
+            let _ = write!(text, "\n{line}");
+        }
+        if lines.len() > MOST_LINES {
+            let _ =
+                write!(text, "\n[{} more lines fit. look_at_command shows them with find]", lines.len() - MOST_LINES);
+        }
+        if told == MOST_HEARD {
+            text += "\n[It was the last time, because there is so much of it. You can listen for something else]";
+        }
+        if tell.send(Happened::News(job.step.conversation, ComputerNews { text, now: true })).is_err() {
+            return;
+        }
+        if told == MOST_HEARD {
+            return;
+        }
+        let _ = timeout(PAUSE, job.end()).await;
+    }
 }
 
 async fn watch_over(job: &Arc<Job>, mut process: Process) -> CommandState {

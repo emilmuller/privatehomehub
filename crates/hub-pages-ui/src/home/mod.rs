@@ -12,8 +12,10 @@
 mod bar;
 mod by_hand;
 mod dock;
+mod jump;
 mod things;
 mod tiles;
+mod wave;
 
 pub use by_hand::background_menu;
 
@@ -58,8 +60,8 @@ const GAP: Pixels = px(16.);
 /// How high the top of the window is, and the greeting with some of the picture above it.
 const BAR: f32 = 48.;
 const HEADLINE: f32 = 200.;
-/// What the bar has below and above it.
-const UNDER: Pixels = px(12.);
+/// What the bar has below and above it. The first is what the Dock of a Mac has.
+const UNDER: Pixels = px(5.);
 const OVER: Pixels = px(16.);
 /// How wide the notifications are.
 const NOTICES: Pixels = px(420.);
@@ -233,7 +235,7 @@ impl Home {
         }
         const INSIDE: Pixels = px(16.);
         let width = NOTICES.min(room.width);
-        self.whole.update(cx, |all, _| all.set_width(width - INSIDE * 2.));
+        self.whole.aside(cx, |all, cx| all.set_width(width - INSIDE * 2., cx));
         // A click beside them closes them, and does nothing else.
         let close = cx.listener(|this, _, window, cx| this.show_notices(false, window, cx));
         let beside = div().id("beside").absolute().inset_0().occlude().on_click(close);
@@ -302,9 +304,8 @@ impl Render for Home {
         let edge = if width < NARROW { CLOSE } else { EDGE };
         let edge = edge.max(((width - hub_ui::wide(WIDEST.as_f32())) / 2.).floor());
         let is_on_picture = self.is_on_picture(cx);
-        let is_over_page = self.scroll.max_offset().y + self.scroll.offset().y > px(2.);
-        let stands = Stands { room: width - edge * 2., is_on_picture, is_over_page };
-        let dock = self.dock.update(cx, |dock, cx| dock.stand(stands, cx)) + UNDER + OVER;
+        let stands = Stands { room: width - UNDER * 2., is_on_picture };
+        let dock = self.dock.aside(cx, |dock, cx| dock.stand(stands, cx)) + UNDER + OVER;
         keep_clear(dock, window, cx);
         let page = match is_on_picture {
             // It is dark behind all of it, whether the app is light or dark.

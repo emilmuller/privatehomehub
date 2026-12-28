@@ -11,13 +11,14 @@ use std::{cell::Cell, marker::PhantomData, rc::Rc, sync::Arc, time::Duration};
 use futures::{
     FutureExt, StreamExt,
     channel::{mpsc, oneshot},
-    future::BoxFuture,
+    future::{BoxFuture, LocalBoxFuture},
     select_biased,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, AsyncWindowContext, Bounds, ContentMask, Context, Corners, EventEmitter, MouseMoveEvent, Pixels, Point,
-    RenderImage, Size, Subscription, Task, WeakEntity, Window, canvas, div, point, px,
+    Animation, AnimationExt, App, AsyncWindowContext, Bounds, ContentMask, Context, Corners, EventEmitter,
+    MouseMoveEvent, Pixels, Point, RenderImage, Size, Subscription, Task, WeakEntity, Window, canvas, div, ease_in_out,
+    point, px,
 };
 use hub_gpu::Picture;
 use image::{Frame, RgbaImage};
@@ -27,6 +28,7 @@ use crate::{
     MovingPicture,
     covered::is_covered,
     effects::{Effects, effects, observe_effects},
+    moving::ReadPicture,
     number_of,
     system::wants_motion,
     watch::{is_watched, mark},
@@ -59,6 +61,8 @@ pub struct Beat {
     pub shown_for: f32,
     /// Whether this computer shows movement. Otherwise everything has to be where it goes in the end.
     pub moves: bool,
+    /// Whether there is a graphics card. Without one, a picture can take half a second and all of the processor.
+    pub has_card: bool,
 }
 
 /// How long a picture is good for.
@@ -104,6 +108,9 @@ pub struct Live<S: Scene> {
     still_at: Option<Instant>,
     wants_stills: bool,
     instead: Option<Instead>,
+    sharper: Option<Sharper>,
+    /// What that brought, which lies over the picture at rest.
+    sharp: Option<Sharp<Rc<MovingPicture>>>,
     /// Whether to show that until the scene is ready, because it takes longer than usual.
     waits: bool,
     began: Option<Instant>,
@@ -143,6 +150,17 @@ struct Place {
 /// Makes a picture for when the graphics card cannot.
 type Instead = Arc<dyn Fn() -> Option<Picture> + Send + Sync>;
 
+/// Brings a sharper one, for so many pixels of the screen.
+type Sharper = Rc<dyn Fn((u32, u32)) -> LocalBoxFuture<'static, Option<Sharp<ReadPicture>>>>;
+
+/// The part of a picture that can be seen in the window, with a pixel for each one of the screen if it has that many.
+#[derive(Clone)]
+pub(crate) struct Sharp<P> {
+    pub picture: P,
+    /// Where it is in the whole: from the left, from the top, and how much of its width and its height that is.
+    pub part: [f32; 4],
+}
+
 /// There is a picture of the scene now.
 pub struct Began;
 
@@ -180,6 +198,11 @@ const CALMLY: f32 = 0.25;
 const LARGEST: f32 = 8_300_000.;
 const LARGEST_TO_BRING: f32 = 3_700_000.;
 
+/// How long the picture at rest takes to become sharp.
+const SHARPENS: Duration = Duration::from_millis(400);
+/// Somebody who changes the size of the window is not done yet.
+const STILL_RESIZING: Duration = Duration::from_millis(150);
+
 /// Whether scenes move here. A page does not get at the graphics card in a way that a scene could use yet, so it has
 /// their pictures.
 pub const MOVES: bool = !cfg!(target_family = "wasm");
@@ -199,6 +222,12 @@ impl<S: Scene> Live<S> {
             // Whoever showed it is gone.
             let _: Option<()> = drawing.go_on(set_up, direct, cx).await;
         });
+        cx.on_release(|this, cx| {
+            if let Some(picture) = this.at_rest.take() {
+                cx.drop_image(picture, None);
+            }
+        })
+        .detach();
         let now = Instant::now();
         Self {
             picture: None,
@@ -208,6 +237,8 @@ impl<S: Scene> Live<S> {
             still_at: None,
             wants_stills: false,
             instead: None,
+            sharper: None,
+            sharp: None,
             waits: false,
             began: None,
             clock: Clock::new(),
@@ -252,6 +283,16 @@ impl<S: Scene> Live<S> {
         self
     }
 
+    /// Where scenes don't move, a picture follows that is as sharp as the screen.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn then_sharper(
+        mut self,
+        sharper: impl Fn((u32, u32)) -> LocalBoxFuture<'static, Option<Sharp<ReadPicture>>> + 'static,
+    ) -> Self {
+        self.sharper = Some(Rc::new(sharper));
+        self
+    }
+
     /// Shows that also until the scene is ready, for one that has to be downloaded first.
     pub fn which_takes_long(mut self, takes_long: bool) -> Self {
         self.waits = takes_long;
@@ -283,6 +324,11 @@ impl<S: Scene> Live<S> {
     /// Whether there is a picture that moves.
     pub fn is_moving(&self) -> bool {
         self.picture.is_some() && self.can_move()
+    }
+
+    /// Whether a graphics card draws the scene, as far as anybody knows.
+    pub fn has_card(&self) -> bool {
+        !self.effort.is_processor
     }
 
     /// How smooth it was since somebody asked the last time.
@@ -335,7 +381,8 @@ impl<S: Scene> Live<S> {
         let scale = if self.pace > 0.02 { most * detail } else { most };
         let size = ((width * scale).round().max(1.) as u32, (height * scale).round().max(1.) as u32);
         let shown_for = self.began.map_or(0., |then| then.elapsed().as_secs_f32());
-        (Beat { view, size, scale, passed, life: self.life, lean: self.lean, shown_for, moves }, is_shown)
+        let has_card = self.has_card();
+        (Beat { view, size, scale, passed, life: self.life, lean: self.lean, shown_for, moves, has_card }, is_shown)
     }
 
     /// Whether the last pictures were in the window, or something else is in their place.
@@ -366,7 +413,7 @@ impl<S: Scene> Live<S> {
             Good::Moving(_) if follows => at_ease,
             Good::Moving(tempo) if self.pace > 0.02 => tempo.at(self.pace).max(at_ease),
             Good::Moving(_) => STILL,
-            Good::For(time) => time,
+            Good::For(time) => time.max(at_ease),
         }
     }
 
@@ -529,7 +576,7 @@ impl<S: Scene> Drawing<S> {
         cx: &mut AsyncWindowContext,
     ) -> Option<()> {
         if !MOVES {
-            return self.show_instead(cx).await;
+            return self.stand_still(cx).await;
         }
         let mut frame = Instant::now();
         loop {
@@ -543,7 +590,12 @@ impl<S: Scene> Drawing<S> {
                         self.show_instead(cx).await?;
                     }
                     match set_up.await {
-                        Ok(scene) => Desk::new(scene),
+                        Ok(scene) => {
+                            let desk = Desk::new(scene);
+                            let is_processor = !desk.gpu().is_real;
+                            self.this.update(cx, |this, _| this.effort.is_processor = is_processor).ok()?;
+                            desk
+                        }
                         Err(error) => {
                             self.fail(card, error, cx).await?;
                             continue;
@@ -714,6 +766,37 @@ impl<S: Scene> Drawing<S> {
         Some(())
     }
 
+    /// Shows pictures only: the one that is there at once, and then as sharp a one as the window needs.
+    async fn stand_still(&mut self, cx: &mut AsyncWindowContext) -> Option<()> {
+        self.show_instead(cx).await?;
+        let sharper = self.this.read_with(cx, |this, _| this.sharper.clone()).ok()??;
+        let mut has = (0, 0);
+        loop {
+            let size = |this: &mut Live<S>, window: &mut Window, _: &mut Context<Live<S>>| {
+                let pixels = |side: Pixels| (side.as_f32() * window.scale_factor()).round() as u32;
+                let Size { width, height } = this.place.get().bounds.size;
+                (pixels(width), pixels(height))
+            };
+            let wants = self.this.update_in(cx, size).ok()?;
+            if wants != has
+                && wants.0.min(wants.1) > 0
+                && let Some(Sharp { picture, part }) = sharper(wants).await
+            {
+                has = wants;
+                let show = |this: &mut Live<S>, window: &mut Window, cx: &mut Context<Live<S>>| {
+                    match MovingPicture::read(&picture, window) {
+                        Ok(picture) => this.sharp = Some(Sharp { picture: Rc::new(picture), part }),
+                        Err(error) => tracing::warn!(%error, "the window has no room for a sharp picture"),
+                    }
+                    cx.notify();
+                };
+                self.this.update_in(cx, show).ok()?;
+            }
+            self.woken.next().await?;
+            while self.is_woken(STILL_RESIZING, cx).await {}
+        }
+    }
+
     /// Returns whether something happened before that much time had passed.
     async fn is_woken(&mut self, after: Duration, cx: &AsyncWindowContext) -> bool {
         let mut timer = cx.background_executor().timer(after).fuse();
@@ -755,12 +838,9 @@ impl<S: Scene> Render for Live<S> {
                 });
                 let live = entity.read(cx);
                 let (picture, at_rest) = (live.picture.as_ref(), live.at_rest.clone());
-                let still =
-                    at_rest.as_ref().map(|still| still.size(0)).map(|size| (size.width.0 as u32, size.height.0 as u32));
-                let Some((wide, high)) = picture.map(|picture| picture.size()).or(still) else { return };
-                let (wide, high) = (wide as f32, high as f32);
-                let zoom = (bounds.size.width.as_f32() / wide).max(bounds.size.height.as_f32() / high);
-                let whole = Bounds::centered_at(bounds.center(), Size::new(px(wide * zoom), px(high * zoom)));
+                let still = at_rest.as_ref().map(size_of);
+                let Some(size) = picture.map(|picture| picture.size()).or(still) else { return };
+                let whole = filling(bounds, size);
                 window.with_content_mask(Some(ContentMask { bounds }), |window| match (picture, at_rest) {
                     (Some(picture), _) => picture.paint(whole, window),
                     (None, Some(still)) => _ = window.paint_image(whole, whole, Corners::default(), still, 0, false),
@@ -768,8 +848,36 @@ impl<S: Scene> Render for Live<S> {
                 });
             },
         );
-        div().absolute().inset_0().child(view.absolute().inset_0())
+        // It lies right over the same part of the other one, which can be seen beside it while the window grows.
+        let sharp =
+            self.sharp.clone().zip(self.at_rest.as_ref().map(size_of)).map(|(Sharp { picture, part }, size)| {
+                let paint = move |bounds: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
+                    let whole = filling(bounds, size);
+                    let [left, top, width, height] = part;
+                    let place = Bounds {
+                        origin: whole.origin + point(whole.size.width * left, whole.size.height * top),
+                        size: Size::new(whole.size.width * width, whole.size.height * height),
+                    };
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| picture.paint(place, window));
+                };
+                let comes = Animation::new(SHARPENS).with_easing(ease_in_out);
+                let layer = div().absolute().inset_0().child(canvas(|_, _, _| {}, paint).size_full());
+                layer.with_animation("sharp", comes, |layer, share| layer.opacity(share))
+            });
+        div().absolute().inset_0().child(view.absolute().inset_0()).children(sharp)
     }
+}
+
+fn size_of(picture: &Arc<RenderImage>) -> (u32, u32) {
+    let size = picture.size(0);
+    (size.width.0 as u32, size.height.0 as u32)
+}
+
+/// Where a picture of this size goes so that it covers everything.
+fn filling(bounds: Bounds<Pixels>, (wide, high): (u32, u32)) -> Bounds<Pixels> {
+    let (wide, high) = (wide as f32, high as f32);
+    let zoom = (bounds.size.width.as_f32() / wide).max(bounds.size.height.as_f32() / high);
+    Bounds::centered_at(bounds.center(), Size::new(px(wide * zoom), px(high * zoom)))
 }
 
 pub(crate) fn picture_of(Picture { size: (width, height), bytes, stride }: Picture) -> Option<Arc<RenderImage>> {

@@ -117,7 +117,7 @@ pub fn draw(
                     .gap(px(3.))
                     .h(px(wind()))
                     .children(hour.wind_from.map(|from| arrow(from, 11., c.text_secondary)))
-                    .child(div().text_caption(&style).child(format!("{:.0}", hour.wind.round()))),
+                    .child(div().text_caption(&style).child(region().wind_alone(hour.wind))),
             )
     });
 
@@ -150,7 +150,7 @@ pub fn draw(
     let bars = steps.iter().filter(|step| step.hour.precipitation >= 0.05).map(|step| {
         let each = step.hour.precipitation / f64::from(step.hour.hours);
         let high = (each / FULL).min(1.).sqrt() as f32 * (BARS - 15.);
-        let amount = weather::millimetres(step.hour.precipitation).replace(" mm", "");
+        let amount = region().rain_alone(step.hour.precipitation);
         div()
             .absolute()
             .top(px(top() + CURVE + 6.))

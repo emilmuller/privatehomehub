@@ -149,16 +149,19 @@ To use the app away from home, open **Settings**, then **Your home**, and turn o
 
 ### Web address
 
-A web address lets people reach your hub with a browser, without the app. It's needed for browser access, meeting links, links to albums and files, and connected apps on other devices. To set one up, open **Settings**, then **Your home**, and select **Set up** next to **Web address**. There are two ways:
+A web address lets anyone you choose reach your hub with a browser, without the app. It's needed for links to albums and files, meeting links, browser access away from home, and connected apps on other devices. To set one up, open **Settings**, then **Your home**, and select **Set up** next to **Web address**. You don't need an account with another service, and there are three ways:
 
+- **Port forwarding**: your hub is connected directly to the internet. It sets up your router and gets a certificate automatically. Use your own domain, or go without one and use the IP address of your home. If your router doesn't allow automatic setup, the app shows what to enter there.
 - **Tailscale** gives your home a free address such as `https://home.tail1234.ts.net`. You need a Tailscale account. Nothing has to be installed, and your router stays as it is.
-- **Your own**: use a domain that you own with a reverse proxy or a tunnel, such as Cloudflare Tunnel. Send visitors to port 7480 on the computer with your hub.
+- **Tunnel or reverse proxy**: use any that you like, such as Cloudflare Tunnel, Caddy or nginx. Send visitors to `http://localhost:7480` if it runs on the computer with your hub, or to `https://` followed by the IP address of that computer and `:7447` if it runs on another device.
+
+If your internet provider shares one IP address between several homes, port forwarding doesn't work, but the other two do.
 
 Web addresses are listed publicly, so choose a name that doesn't say who you are or where you live.
 
 ### Browser access
 
-To use the hub on a phone or a computer without the app, turn on **Browser access** in **Settings**, then **Your home**. Open the web address of your home in a browser and sign in with your username and password. A password that is easy to guess only works in the app. You can change yours under **Settings**, then **Sign-in and security**.
+To use the hub on a phone or a computer without the app, turn on **Browser access** in **Settings**, then **Your home**. Open the web address of your home in a browser and sign in with your username and password. On your home network or over a VPN, you don't need a web address: open the address that the app shows below **Browser access**, such as `https://192.168.1.20:7447`. Your browser warns you about the certificate the first time, because your hub made it itself. A password that is easy to guess only works in the app. You can change yours under **Settings**, then **Sign-in and security**.
 
 If you don't want to enter your password on someone else's computer, select **Approve on another device** and enter the code in the app under **Sign-in and security**, then **Sign in on a browser**.
 
@@ -176,7 +179,7 @@ Hubs and remote devices connect through a relay, which only sees encrypted data.
 
 | Task | Command |
 |---|---|
-| Reset a password | `cargo server recover <username>` |
+| Create a recovery code for the owner, or a link to reset a child's password | `cargo server recover <username>` |
 | List restore points of the shared data | `cargo server restore-points` |
 | Create a restore point | `cargo server restore-points create "Before the big change"` |
 | Restore one | `cargo server restore-points restore <id>` |

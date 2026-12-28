@@ -3,7 +3,7 @@
 use std::{rc::Rc, sync::LazyLock};
 
 use gpui_kit::{App, Context, SharedString, px, size};
-use hub_app::{Create, Go, Reference, Section, Thing, arrangement, on_arrangement};
+use hub_app::{Create, Go, Hit, Reference, Section, Thing, arrangement, on_arrangement};
 use hub_client::protocol::customize::{self, Arrangement, BuiltIn};
 use hub_screens_ui::Screens;
 use hub_ui::Icon;
@@ -26,6 +26,8 @@ static PLACES: &[Section] = &[
     hub_atlas_ui::MAP,
     hub_weather_ui::WEATHER,
     hub_house_ui::HOUSE,
+    hub_wiki_ui::INSTRUCTIONS,
+    hub_wiki_ui::SKILLS,
     hub_wiki_ui::WIKI,
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,
@@ -212,8 +214,14 @@ pub fn way(thing: &Reference, cx: &App) -> Option<Go> {
     // What the assistant made a table for may have no page at all, and people can still see what there is. The pages for
     // talks know all that this person can read, so there is nothing to see of any other.
     let is_talk = matches!(thing.source.as_str(), "messages" | "conversations");
-    way.or_else(|| hub_find_ui::show_on_page(thing))
+    way.or_else(|| Some(shown(thing, cx)?.open))
+        .or_else(|| hub_find_ui::show_on_page(thing))
         .or_else(|| (!is_talk).then(|| hub_find_ui::show_entry(thing.clone())))
+}
+
+/// What a section knows about it that the search of the hub does not.
+pub fn shown(thing: &Reference, cx: &App) -> Option<Hit> {
+    sections().filter(|section| section.is_for_me(cx)).find_map(|section| (section.shown?)(thing, cx))
 }
 
 pub fn settings(section: Option<&'static Section>) -> Thing {

@@ -9,8 +9,8 @@ use hub_views::wiki::{subjects::Subject, tree::in_words};
 use uuid::Uuid;
 
 use crate::{
-    LIST,
-    deeds::deeds,
+    deeds::{deeds, download},
+    guide::{LIST_NAME, Told},
     pages::Pages,
     reading::{Leads, Reading, ShowHistory},
 };
@@ -19,6 +19,8 @@ const HISTORY_WIDTH: f32 = 300.;
 
 pub struct Whole {
     pages: Entity<Pages>,
+    /// The name and the usual width of the list beside it.
+    list: (&'static str, f32),
     parts: Vec<Part>,
     scroll: ScrollHandle,
     /// The part that somebody came for, until it is in view.
@@ -34,9 +36,16 @@ struct Part {
 impl EventEmitter<Leads> for Whole {}
 
 impl Whole {
-    pub fn new(of: Audience, id: Uuid, pages: &Entity<Pages>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        of: Audience,
+        id: Uuid,
+        pages: &Entity<Pages>,
+        list: (&'static str, f32),
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(pages, |this, _, cx| this.put_together(cx)).detach();
-        let mut this = Self { pages: pages.clone(), parts: Vec::new(), scroll: ScrollHandle::new(), sought: Some(id) };
+        let (pages, scroll) = (pages.clone(), ScrollHandle::new());
+        let mut this = Self { pages, list, parts: Vec::new(), scroll, sought: Some(id) };
         let first = this.part(of, id, true, cx);
         this.parts.push(first);
         this.put_together(cx);
@@ -128,9 +137,18 @@ impl Whole {
 
     /// What it has is about the first part, which gives the page its name. Every other part has its own above it.
     fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
-        let toolbar = Toolbar::new("").inner().places("Wiki");
-        let Some(main) = self.parts.first().map(|part| part.reading.clone()) else { return toolbar };
-        let Some(page) = main.read(cx).page().cloned() else { return toolbar };
+        let empty = Toolbar::new("").inner();
+        let Some(main) = self.parts.first().map(|part| part.reading.clone()) else { return empty };
+        let Some(page) = main.read(cx).page().cloned() else { return empty };
+        let kind = Told::of(&page.card);
+        let toolbar = match kind {
+            // The way back to all of them, as nothing beside it lists them.
+            Some(kind) => Toolbar::new(page.card.name.clone())
+                .inner()
+                .places(LIST_NAME)
+                .inside(kind.all(), cx.listener(|_, _, _, cx| cx.emit(Leads::Away))),
+            None => empty.places("Wiki"),
+        };
         let subject = self.subject(cx).unwrap_or_else(|| Subject::alone(page.card.clone()));
         let (options, run) = deeds(&subject);
         let trigger = Button::icon_only("more", Icon::More, "More");
@@ -144,13 +162,25 @@ impl Whole {
             .kind(Kind::Subtle)
             .folds()
             .on_click(move |_, window, cx| main.update(cx, |main, cx| main.share(window, cx)));
-        let folder = page.card.folder.clone();
+        // The other two have only one place.
+        let folder = if kind.is_none() { page.card.folder.clone() } else { String::new() };
+        let of_download = page.card.clone();
+        let download = (kind == Some(Told::Skill)).then(|| {
+            Button::new("download-skill", "Download")
+                .icon(Icon::Download)
+                .kind(Kind::Subtle)
+                .folds()
+                .on_click(move |_, _, cx| download(&of_download, cx))
+        });
         let edit = Button::new("edit-page", "Edit")
             .icon(Icon::Edit)
             .folds()
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::Edit(page.clone()))));
         let toolbar = if folder.is_empty() { toolbar } else { toolbar.detail(in_words(&folder)) };
-        let toolbar = if is_current { toolbar.right(share).right(edit) } else { toolbar };
+        let toolbar = match is_current {
+            true => download.into_iter().fold(toolbar, Toolbar::right).right(share).right(edit),
+            false => toolbar,
+        };
         toolbar.right(history).right(more)
     }
 }
@@ -161,7 +191,7 @@ impl Render for Whole {
         self.come_into_view(window, cx);
         let with_history =
             self.parts.iter().map(|part| &part.reading).find(|part| part.read(cx).has_history()).cloned();
-        let room = hub_ui::page_width(window, cx) - px(hub_ui::list_room(LIST.0, LIST.1, window, cx));
+        let room = hub_ui::page_width(window, cx) - px(hub_ui::list_room(self.list.0, self.list.1, window, cx));
         let beside = Beside::new("wiki-history", with_history.is_some(), HISTORY_WIDTH, LEAST, room, window, cx);
         let versions = with_history.filter(|_| beside.is_there());
         let versions = versions.map(|part| part.update(cx, |part, cx| part.versions(cx)));

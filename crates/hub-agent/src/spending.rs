@@ -176,7 +176,13 @@ pub fn what_for(job: &str) -> AiUse {
         "chat" | "whether to speak" | "whether it is a yes" => AiUse::Messages,
         "task" | "whether it waits for this" | "whether it has to happen by itself" => AiUse::Tasks,
         "idea" | "search for an idea" | "whether there is something to do" => AiUse::Suggestions,
-        "tidying" | "folders of pages" | "what is worth keeping" | "whether it was said" => AiUse::Wiki,
+        "tidying"
+        | "folders of pages"
+        | "what is worth keeping"
+        | "whether it was said"
+        | "whether it is worth keeping"
+        | "whether two things contradict"
+        | "whether it is a password" => AiUse::Wiki,
         "whether a document is worth reading"
         | "what a document says"
         | "part of the hub"

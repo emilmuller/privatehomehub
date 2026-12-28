@@ -4,6 +4,7 @@
 //! harness asks it whether somebody has to allow it. That decision is code, so nothing the AI reads or thinks can talk
 //! it out of it.
 
+mod alert;
 mod ask;
 mod attach;
 mod browser;
@@ -22,6 +23,7 @@ mod event;
 mod feature;
 mod field;
 mod find;
+mod fit;
 mod given;
 mod house;
 mod hub;
@@ -37,13 +39,14 @@ mod mail_invitation;
 mod map;
 mod memory;
 mod message;
-mod needs_yes;
+pub mod needs_yes;
 mod open;
 pub mod other_folder;
 mod page;
 mod past;
 mod piece;
 mod place;
+mod plan;
 mod plugin;
 mod project;
 mod reading;
@@ -54,20 +57,23 @@ pub mod served;
 mod source;
 mod stranger;
 mod suggest;
+mod tell;
 mod toolbox;
 mod visit;
 mod web;
 mod whereabouts;
 mod words;
 
+pub use alert::Danger;
 pub use ask::{AnswerFor, AskWhoSees};
 pub use browser::BrowserTakeOver;
-pub use calendar::coming_up;
+pub use calendar::{ComingUp, coming_up};
 pub use commands::heavy;
 pub use computer::{got as got_place, place_of, runs_by_itself, wanted as wanted_computer};
 pub use copy::places_of;
 pub use data::{look, shape, tables};
 pub use element::{known as known_elements, tag_of as element_tag};
+pub use fit::fit;
 pub use given::{INSIDE, in_words};
 pub use house::{USE_DEVICES, known as known_devices};
 pub use hub::{answer as answer_of_deed, described as described_deed};
@@ -75,13 +81,16 @@ pub use message::is_person;
 pub use needs_yes::Counts;
 pub use open::{addresses as opened_addresses, places};
 pub use page::known_things;
-pub use piece::{SHOW, is_end, picked, title as shown_title, touch, words as shown_words};
+pub use piece::{SHOW, has_ended, is_end, picked, title as shown_title, touch, words as shown_words};
 pub use place::{NOTHING_YET, Place, Spot};
+pub use plan::plan_of;
 pub use plugin::known as known_plugins;
 pub use stranger::came_in;
 pub use suggest::{ReportInput, SuggestInput};
+pub use tell::has_told;
 pub use toolbox::{
-    BROWSER, DATA, DESIGN, FEATURES, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by,
+    BROWSER, DATA, DESIGN, FEATURES, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, once_wanted,
+    opened_by,
 };
 pub use visit::VisitSite;
 pub use words::Words;
@@ -95,7 +104,7 @@ use std::{
     collections::{HashMap, HashSet},
     marker::PhantomData,
     ops::Deref,
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, atomic::Ordering},
 };
 
 use futures::future::BoxFuture;
@@ -107,17 +116,19 @@ use hub_protocol::{
     access::Saved,
     activity::Sent,
     ai::{Area, ConversationKind, WaitsFor},
+    children::ChildArea,
     connectors::Form,
     screens::Look,
 };
 use hub_words::{capital, listed, shortened};
 use schemars::JsonSchema;
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
     account::{Account, WorksFor},
+    begun,
     books::{Extras, Origin, Talk},
     context, deeds, hidden, presses,
     previews::Planned,
@@ -346,6 +357,8 @@ pub struct Request {
     pub can_always: bool,
     /// What that would allow, when it is not obvious.
     pub always: Option<String>,
+    /// Set if somebody it is for is a child, and whoever manages the child decides about this.
+    pub for_carers: Option<ChildArea>,
 }
 
 /// What somebody can read before they allow something.
@@ -355,6 +368,9 @@ pub struct Exactly {
     pub details: String,
     /// Exactly what would run, for those who want to know.
     pub code: String,
+    /// What of it is there already for everyone who will see it, and what would be different. Only the check whether somebody
+    /// wants it reads this.
+    pub already_there: String,
 }
 
 impl From<String> for Exactly {
@@ -399,6 +415,14 @@ trait Job: Send + Sync + 'static {
 
     fn permission(_work: &Work, _input: &Self::Input) -> impl Future<Output = Result<Option<Request>, Failure>> + Send {
         async { Ok(None) }
+    }
+
+    /// Where a child does not decide by itself, but whoever manages it, see [`crate::children`].
+    const CARE: Option<ChildArea> = None;
+
+    /// What they have to allow. Only asked for a child, and only if there is an area.
+    fn care(work: &Work, input: &Self::Input) -> impl Future<Output = Result<Option<Request>, Failure>> + Send {
+        Self::permission(work, input)
     }
 
     /// What it would look like, for whoever has to allow it. If it does not work, nobody is asked.
@@ -453,9 +477,20 @@ pub trait Tool: Send + Sync {
     fn longest(&self) -> usize;
     fn is_offered(&self, talk: &Talk) -> bool;
     fn definition(&self) -> ToolDefinition;
+    /// What the model wrote that this tool would not notice. A connector says that itself.
+    fn not_known(&self, _input: &Value) -> Option<String> {
+        None
+    }
     /// Empty when the input makes no sense.
     fn title(&self, input: &Value) -> String;
     fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>>;
+    /// See [`Job::CARE`].
+    fn care_area(&self) -> Option<ChildArea> {
+        None
+    }
+    fn care<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>> {
+        self.permission(work, input)
+    }
     fn look<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Look>, Failure>>;
     fn unasked(&self) -> Option<Area>;
     fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure>;
@@ -581,14 +616,47 @@ fn near<'a>(text: &'a str, error: &serde_json::Error) -> &'a str {
     &text[text.floor_char_boundary(at.saturating_sub(40))..text.ceil_char_boundary((at + 20).min(text.len()))]
 }
 
-fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Failure> {
-    if let Some(text) = input.as_str()
-        && let Err(error) = serde_json::from_str::<Value>(text)
-    {
-        let place = near(text, &error);
-        return Err(Failure(format!("The input isn't valid JSON, so nothing was done. Near “{place}”: {error}")));
+/// What a model wrote stays a text if nobody can read it.
+pub fn not_json(input: &Value) -> Result<(), Failure> {
+    let Some(text) = input.as_str() else { return Ok(()) };
+    let Err(error) = serde_json::from_str::<Value>(text) else { return Ok(()) };
+    let place = near(text, &error);
+    Err(Failure(format!("The input isn't valid JSON, so nothing was done. Near “{place}”: {error}")))
+}
+
+fn schema<J: Job>() -> Value {
+    // Models get along best with schemas that do not refer to other parts of themselves.
+    let settings = schemars::generate::SchemaSettings::draft2020_12().with(|s| s.inline_subschemas = true);
+    in_short(settings.into_generator().into_root_schema_for::<J::Input>().to_value())
+}
+
+fn read<J: Job>(input: &Value) -> Result<J::Input, Failure> {
+    not_json(input)?;
+    let error = match J::Input::deserialize(input) {
+        Ok(input) => return Ok(input),
+        Err(error) => error,
+    };
+    // A model has read what belongs there. A press or an older conversation comes here as it is.
+    let schema = schema::<J>();
+    let mut fitted = without_null(input.clone());
+    fit(&mut fitted, &schema);
+    J::Input::deserialize(&fitted).map_err(|_| {
+        let problem = fit::wrong(&fitted, &schema).unwrap_or_else(|| error.to_string());
+        Failure(format!("The input is invalid, so nothing was done. {problem}"))
+    })
+}
+
+/// Many write null for everything that they leave out.
+fn without_null(mut value: Value) -> Value {
+    match &mut value {
+        Value::Object(all) => {
+            all.retain(|_, one| !one.is_null());
+            all.values_mut().for_each(|one| *one = without_null(one.take()));
+        }
+        Value::Array(all) => all.iter_mut().for_each(|one| *one = without_null(one.take())),
+        _ => {}
     }
-    T::deserialize(input).map_err(|error| Failure(format!("The input is invalid: {error}")))
+    value
 }
 
 impl<J: Job> Tool for Hidden<J> {
@@ -617,23 +685,33 @@ impl<J: Job> Tool for Hidden<J> {
     }
 
     fn definition(&self) -> ToolDefinition {
-        // Models get along best with schemas that do not refer to other parts of themselves.
-        let settings = schemars::generate::SchemaSettings::draft2020_12().with(|s| s.inline_subschemas = true);
-        let schema = settings.into_generator().into_root_schema_for::<J::Input>();
-        let input = in_short(schema.to_value());
-        ToolDefinition { name: J::NAME.into(), description: J::about(), input, on_request: false }
+        ToolDefinition { name: J::NAME.into(), description: J::about(), input: schema::<J>(), on_request: false }
+    }
+
+    fn not_known(&self, input: &Value) -> Option<String> {
+        let mut input = input.clone();
+        input.as_object_mut().and_then(|all| all.remove(begun::UNFINISHED));
+        fit::not_known(&input, &schema::<J>(), "")
     }
 
     fn title(&self, input: &Value) -> String {
-        read(input).map(|input| J::title(&input)).unwrap_or_default()
+        read::<J>(input).map(|input| J::title(&input)).unwrap_or_default()
     }
 
     fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>> {
-        Box::pin(async move { J::permission(work, &read(input)?).await })
+        Box::pin(async move { J::permission(work, &read::<J>(input)?).await })
+    }
+
+    fn care_area(&self) -> Option<ChildArea> {
+        J::CARE
+    }
+
+    fn care<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>> {
+        Box::pin(async move { J::care(work, &read::<J>(input)?).await })
     }
 
     fn look<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Look>, Failure>> {
-        Box::pin(async move { J::look(work, &read(input)?).await })
+        Box::pin(async move { J::look(work, &read::<J>(input)?).await })
     }
 
     fn unasked(&self) -> Option<Area> {
@@ -641,27 +719,27 @@ impl<J: Job> Tool for Hidden<J> {
     }
 
     fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure> {
-        Ok(J::cannot_undo(work, &read(input)?))
+        Ok(J::cannot_undo(work, &read::<J>(input)?))
     }
 
     fn is_lasting(&self, input: &Value) -> bool {
-        read(input).is_ok_and(|input| J::is_lasting(&input))
+        read::<J>(input).is_ok_and(|input| J::is_lasting(&input))
     }
 
     fn waits_for<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<WaitsFor>, Failure>> {
-        Box::pin(async move { J::waits_for(work, &read(input)?).await })
+        Box::pin(async move { J::waits_for(work, &read::<J>(input)?).await })
     }
 
     fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>> {
-        Box::pin(async move { J::preview(work, &read(input)?).await })
+        Box::pin(async move { J::preview(work, &read::<J>(input)?).await })
     }
 
     fn sent<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Vec<Sent>, Failure>> {
-        Box::pin(async move { J::sent(work, &read(input)?).await })
+        Box::pin(async move { J::sent(work, &read::<J>(input)?).await })
     }
 
     fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>> {
-        Box::pin(async move { J::run(work, read(input)?).await })
+        Box::pin(async move { J::run(work, read::<J>(input)?).await })
     }
 }
 
@@ -740,6 +818,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<mail_care::SetAutomaticReply>(),
         hidden::<message::SendMessage>(),
         hidden::<ask::Notify>(),
+        hidden::<alert::AlertParents>(),
         hidden::<ask::AskPerson>(),
         hidden::<ask::AskWhoSees>(),
         hidden::<ask::AnswerFor>(),
@@ -748,6 +827,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<delegate::Delegate>(),
         hidden::<delegate::AskHome>(),
         hidden::<delegate::HandOver>(),
+        hidden::<tell::Tell>(),
+        hidden::<plan::Plan>(),
         hidden::<script::RunScript>(),
         hidden::<computer::ListFiles>(),
         hidden::<computer::ReadFile>(),
@@ -797,6 +878,7 @@ const ONLY_OF_SOMEBODY: &[&str] = &[
     <delegate::Delegate as Job>::NAME,
     <delegate::AskHome as Job>::NAME,
     <delegate::HandOver as Job>::NAME,
+    <tell::Tell as Job>::NAME,
     <plugin::LookAtPlugins as Job>::NAME,
     <plugin::SavePlugin as Job>::NAME,
     <piece::Show as Job>::NAME,
@@ -817,10 +899,13 @@ const IN_A_FOLDER: &[&str] = &[
     <page::WritePage as Job>::NAME,
     <project::SaveProject as Job>::NAME,
     <feature::RequestFeature as Job>::NAME,
+    <alert::AlertParents as Job>::NAME,
     <ask::Notify as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
     <delegate::AskHome as Job>::NAME,
+    <tell::Tell as Job>::NAME,
+    <plan::Plan as Job>::NAME,
 ];
 
 /// What the AI may always do for an idea of its own besides reading. Nobody has asked for it, so everything else is up to
@@ -838,6 +923,8 @@ const NO_DEEDS: &[&str] = &[
     <ask::Notify as Job>::NAME,
     <delegate::HandOver as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
+    <tell::Tell as Job>::NAME,
+    <plan::Plan as Job>::NAME,
     <schedule::ChangeSchedule as Job>::NAME,
 ];
 
@@ -888,6 +975,7 @@ pub const SEARCH_WEB: &str = <web::SearchWeb as Job>::NAME;
 
 pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
 pub const REPORT: &str = <suggest::Report as Job>::NAME;
+pub const ALERT_PARENTS: &str = <alert::AlertParents as Job>::NAME;
 pub const NOTIFY: &str = <ask::Notify as Job>::NAME;
 pub const REQUEST_FEATURE: &str = <feature::RequestFeature as Job>::NAME;
 
@@ -952,6 +1040,8 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
             .contains(&tool.name());
     // Only administrators can change plugins, and a chat has none.
     let is_plugin = [<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME].contains(&tool.name());
+    let is_alert = tool.name() == <alert::AlertParents as Job>::NAME;
+    let is_a_childs = || is_for_a_person && account.is_a_childs.load(Ordering::Relaxed);
     let is_question = [ASK_PERSON, ASK_WHO_SEES].contains(&tool.name());
     let is_project = tool.name() == <project::SaveProject as Job>::NAME;
     let is_mail = OF_THE_MAIL.contains(&tool.name()) || OF_THE_MAILBOX.contains(&tool.name());
@@ -960,6 +1050,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     tool.is_offered(talk)
         && (!is_report || account.autonomy().acts())
         && (!is_mail || has_mail(account))
+        && (!is_alert || is_a_childs())
         && (!is_tidying
             || FOR_TIDYING.contains(&tool.name())
             || FOR_TIDYING_DATA.contains(&tool.name()) && tidy::has_data(account, !talk.secrecy.is_open()))
@@ -997,6 +1088,17 @@ pub fn title(name: &str, input: &Value) -> String {
         None => input["what"].as_str().unwrap_or_default().to_owned(),
     };
     if title.is_empty() { name.replace('_', " ") } else { title }
+}
+
+/// Why this can't be used here.
+pub fn missing(name: &str, talk: &Talk) -> String {
+    // One that knows everything from the beginning also sees the tools of the one that it helps.
+    match is_helper(talk) && own(name).is_some_and(|tool| !tool.is_offered(talk)) {
+        true => {
+            format!("Helpers can't use {name}. Say in your answer what is needed, and the one that you help does it")
+        }
+        false => format!("There is no tool called {name}"),
+    }
 }
 
 /// Helpers do their one job and report back. They do not plan ahead or hand on work.
@@ -1073,6 +1175,13 @@ pub async fn permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<O
 
 /// The permission still needed for this call, if any.
 pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
+    if let Some(area) = tool.care_area()
+        && !work.account.decide_themselves(area).await?
+        && let Some(request) = tool.care(work, input).await?
+    {
+        // Each time, whatever the child has allowed before.
+        return Ok(Some(Request { keys: vec![], can_always: false, always: None, for_carers: Some(area), ..request }));
+    }
     let Some(request) = permission(tool, work, input).await? else { return Ok(None) };
     if work.talk.asks_first && TO_PEOPLE.contains(&tool.name()) {
         // They want to see each one, so nothing that was allowed before counts, and nothing can be allowed for later.
@@ -1181,7 +1290,7 @@ fn reaching_homes(
         ([], homes) => format!("Change something that {} can see?", listed(homes)),
         (homes, _) => format!("Send this to {}?", listed(homes)),
     };
-    let Exactly { details, code } = exactly.into();
+    let Exactly { details, code, .. } = exactly.into();
     Some(Request { question, details, code, ..Request::default() })
 }
 
@@ -1193,7 +1302,7 @@ async fn sharing(
     question: impl FnOnce(&str) -> String,
     exactly: impl Into<Exactly>,
 ) -> Result<Option<Request>, Failure> {
-    let Exactly { details, code } = exactly.into();
+    let Exactly { details, code, already_there } = exactly.into();
     let account = &work.account;
     let (knows_more, others) = news(work, to);
     // Whoever may tell everyone at home here may also tell some of them.
@@ -1206,8 +1315,8 @@ async fn sharing(
     }
     let who = listed(&who);
     let question = question(&who);
-    let plan =
-        consent::Plan { who: &who, what: &format!("{question}\n{details}\n{code}"), is_question: false, knows_more };
+    let what = format!("{question}\n{details}\n{code}");
+    let plan = consent::Plan { who: &who, what: &what, already_there: &already_there, is_question: false, knows_more };
     if consent::is_wanted(work, to, &plan).await? {
         return Ok(None);
     }
@@ -1254,9 +1363,9 @@ pub fn cut(text: &str, longest: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
+    use serde_json::json;
 
-    use super::{TOOLS, read};
+    use super::{TOOLS, not_json, own, read, toolbox};
 
     /// What a conversation knows can leave it with these, so each of them asks before it does once that is private.
     const REACH_OTHERS: &[&str] = &[
@@ -1310,12 +1419,14 @@ mod tests {
         "use_page",
     ];
 
-    /// These only look, stay with the person, or start work that is as private as the conversation.
+    /// These only look, stay with the person, or start work that is as private as the conversation. What parents read in
+    /// an alert are words of the hub.
     const REACH_NOBODY: &[&str] = &[
         "agenda",
         "answer_for",
         "ask_home",
         "ask_person",
+        "alert_parents",
         "ask_who_sees",
         "bring_files",
         "browser_look",
@@ -1340,6 +1451,7 @@ mod tests {
         "notify",
         "open_screen",
         "open_tools",
+        "plan",
         "preview_design",
         "query",
         "read_file",
@@ -1354,6 +1466,7 @@ mod tests {
         "search_files",
         "stop_command",
         "suggest",
+        "tell",
         "unsubscribe",
         "use_computer",
         "whereabouts",
@@ -1370,7 +1483,7 @@ mod tests {
         }
         let event = TOOLS.iter().find(|tool| tool.name() == "save_event").unwrap().definition().input;
         let mode = &event["properties"]["mode"];
-        assert_eq!(mode["enum"], serde_json::json!(["now", "try", "preview"]));
+        assert_eq!(mode["enum"], json!(["now", "try", "preview"]));
         assert!(mode["description"].as_str().unwrap().contains("- try: Changes nothing"), "{mode}");
     }
 
@@ -1385,8 +1498,28 @@ mod tests {
     #[test]
     fn broken_inputs_say_where() {
         let broken = "{\"path\": \"æøå.md\", \"statements\": [\"insert into notes values ('He said \"hi\"')\"]}";
-        let failure = read::<Value>(&broken.into()).unwrap_err().0;
+        let failure = not_json(&broken.into()).unwrap_err().0;
         assert!(failure.contains("values ('He said \"hi\"')") && failure.contains("Near “"), "{failure}");
-        assert!(read::<Value>(&"{\"path\": \"æ".into()).unwrap_err().0.contains("“{\"path\": \"æ”"));
+        assert!(not_json(&"{\"path\": \"æ".into()).unwrap_err().0.contains("“{\"path\": \"æ”"));
+    }
+
+    #[test]
+    fn inputs_can_be_a_little_wrong() {
+        let tool = own("open_tools").unwrap();
+        let clean = tool.title(&json!({ "groups": ["events"] }));
+        assert!(!clean.is_empty());
+        assert_eq!(tool.title(&json!({ "groups": "events" })), clean);
+        assert_eq!(tool.title(&json!({ "groups": ["events"], "why": null })), clean);
+        let wrong = read::<toolbox::OpenTools>(&json!({ "group": ["events"] })).err().unwrap().0;
+        assert!(wrong.contains("“groups” is missing"), "{wrong}");
+        let tool = own("agenda").unwrap();
+        let lost = tool.not_known(&json!({ "database": "home", "from": "2026-12-24", "to": "2026-12-26" }));
+        assert!(lost.unwrap().contains("There is no field “to”. The fields are: "));
+        // Those without any field have nothing to say about it.
+        let open = TOOLS.iter().filter(|tool| tool.not_known(&json!({ "no_such_field": 1 })).is_none());
+        let has_fields =
+            |schema: &serde_json::Value| schema["properties"].as_object().is_some_and(|all| !all.is_empty());
+        let open: Vec<_> = open.filter(|tool| has_fields(&tool.definition().input)).map(|tool| tool.name()).collect();
+        assert_eq!(open, Vec::<&str>::new());
     }
 }

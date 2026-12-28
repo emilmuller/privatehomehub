@@ -21,9 +21,9 @@ use hub_protocol::{
     access::{AboutToShare, AfterDoubt, Checked},
     activity::ModelRequest,
     ai::{
-        AiEvent, AiMaySee, AiOffer, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiSpending, AiStatus,
-        AiTrouble, AiUse, AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChooseEffort,
-        ChooseForUse, ChooseLevel, ChooseModel, Computer, Content, Conversation, ConversationChange,
+        AboutToWrite, AiEvent, AiMaySee, AiOffer, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiSpending,
+        AiStatus, AiTrouble, AiUse, AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite,
+        ChooseEffort, ChooseForUse, ChooseLevel, ChooseModel, Computer, Content, Conversation, ConversationChange,
         ConversationDetails, ConversationKind, Effects, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee,
         LookedAround, MODELS, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview,
         Queued, Schedule, ScheduleChange, Undone, Viewers, WaitsFor, Website,
@@ -33,6 +33,7 @@ use hub_protocol::{
             Ask, ComputerCall, ComputerReady, ComputerResult, KeepFile, KnownComputer, OpenComputer, THE_HUB, Told,
         },
         handling::{Handled, Handling},
+        team::Team,
     },
     changes::DeletedBy,
     data::{ChatCopy, DATA_FORMAT},
@@ -62,9 +63,10 @@ use crate::{
     own::Own,
     programs,
     projects::ProjectError,
+    ready,
     secrecy::Secrecy,
     settings::{self, Wishes},
-    show, tasks, tidy, timer, tools, watching,
+    show, tasks, team, tidy, timer, tools, watching,
     websites::{self as pages, WebsiteError},
 };
 
@@ -113,6 +115,8 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/programs/picture", post(picture_of_program).layer(DefaultBodyLimit::max(LARGEST_PROGRAM)))
         .route("/conversations/{id}/browser", get(browser).post(use_page))
         .route("/conversations/{id}/helpers", get(all_helpers))
+        .route("/conversations/{id}/team", get(whole_team))
+        .route("/at-work", get(at_work))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/documents/{file}", post(read_for_the_wiki))
@@ -154,6 +158,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/notifications", get(notifications))
         .route("/notifications/read", post(read_notifications))
         .route("/in-view", put(looks_at))
+        .route("/ready", put(get_ready))
         .route("/tidy", post(tidy_now))
         .route("/permissions", get(permissions))
         .route("/permissions/remove", post(take_permission))
@@ -300,6 +305,7 @@ async fn uses(mine: Mine) -> Reply<AiUses> {
         home,
         hundred: settings::cost_of_a_hundred(&models),
         effort: first.map(|one| settings::effort_of(&one.model)).unwrap_or_default(),
+        too_small_for: mine.account.hub.too_small_for(&models),
         models: models.into_iter().map(|one| one.choice).collect(),
         instead: mine.account.instead(),
     }))
@@ -626,6 +632,20 @@ async fn begin(mine: &Mine, new: NewConversation) -> Result<Conversation, ApiErr
     Ok(talk.shown)
 }
 
+/// Does not wait for the model, and neither does whoever writes.
+async fn get_ready(mine: Mine, about: Sent<AboutToWrite>) -> Reply<()> {
+    let AboutToWrite { conversation, project } = about?.0;
+    if let Some(project) = project {
+        mine.account.project(project).await?;
+    }
+    let talk = match conversation {
+        Some(id) => mine.account.books.talk(id).await?.ok_or_else(ApiError::not_found)?,
+        None => mine.account.books.next_talk(project).await?,
+    };
+    ready::begin(&mine.account, talk);
+    Ok(Json(()))
+}
+
 async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDetails> {
     let account = &mine.account;
     let look = account.books.look_at(id).await?.ok_or_else(ApiError::not_found)?;
@@ -633,8 +653,11 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
     let result = |call: &StoredCall| show::result(&call.call.id, &call.output, call.failed, &call.extras);
     // Whatever was answered goes on in a moment, and cannot be answered twice.
     let waits_for = |call: &StoredCall| call.waits_for.clone().filter(|_| call.answer.is_none());
+    // What a helper knows from the one that it helps stands there, and not in what it did itself.
+    let known = look.talk.knows_until.and_then(|last| look.path.iter().position(|entry| entry.id == last));
+    let own = &look.path[known.map_or(0, |last| last + 1)..];
     Ok(Json(ConversationDetails {
-        entries: look.path.iter().filter_map(show::entry).collect(),
+        entries: own.iter().filter_map(show::entry).collect(),
         calls: open
             .iter()
             .map(|call| show::call(&look.talk.shown, call, waits_for(call), account.running.record(call.id)))
@@ -650,6 +673,17 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
 async fn all_helpers(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<Helper>> {
     mine.talk(id).await?;
     Ok(Json(helpers::all(&mine.account, id).await?))
+}
+
+/// Who works on this together, and when each of them did what.
+async fn whole_team(mine: Mine, Path(id): Path<Uuid>) -> Reply<Team> {
+    let talk = mine.talk(id).await?;
+    Ok(Json(team::of(&mine.account, &talk).await?.ok_or_else(ApiError::not_found)?))
+}
+
+/// The same for everything that goes on right now, or did a moment ago.
+async fn at_work(mine: Mine) -> Reply<Vec<Team>> {
+    Ok(Json(team::at_work(&mine.account).await?))
 }
 
 /// Something that is too large for the conversation itself, see [`Kept`](hub_protocol::ai::record::Kept).
@@ -771,6 +805,9 @@ async fn begin_with(mine: Mine, first: Sent<FirstWords>) -> Reply<Begun> {
 }
 
 fn require_words(message: &NewMessage) -> Result<(), ApiError> {
+    if message.replaces.is_some() && message.content.is_empty() {
+        return Ok(());
+    }
     let has_image = message.content.iter().any(|content| matches!(content, Content::Image { .. }));
     if text_of(&message.content).trim().is_empty() && !has_image {
         return Err(ApiError::bad_request("The message is empty"));
@@ -778,7 +815,7 @@ fn require_words(message: &NewMessage) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, ApiError> {
+async fn put_in(mine: &Mine, id: Uuid, mut message: NewMessage) -> Result<Queued, ApiError> {
     let talk = mine.talk(id).await?;
     require_words(&message)?;
     if talk.shown.kind == ConversationKind::Idea {
@@ -791,10 +828,10 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
     }
     if let Some(replaced) = message.replaces {
         let path = books.path(talk.head).await?;
-        let is_message =
-            |entry: &crate::books::Entry| entry.id == replaced && matches!(entry.body, Body::Person { .. });
-        if !path.iter().any(is_message) {
-            return Err(ApiError::not_found());
+        let earlier = path.into_iter().find(|entry| entry.id == replaced).map(|entry| entry.body);
+        let Some(Body::Person { content, pressed, .. }) = earlier else { return Err(ApiError::not_found()) };
+        if message.content.is_empty() {
+            (message.content, message.pressed) = (content, pressed);
         }
         books.ask_to_stop(id).await?;
     }
@@ -805,11 +842,13 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
         later: message.later,
         quiet: false,
         replaces: message.replaces,
+        undo: message.undo,
         schedule: None,
         private: false,
         pressed: message.pressed,
         effects: Effects::default(),
         written_on: Some(mine.who.device_id),
+        written_by: None,
     };
     let letter_id = Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
     mine.account.show_queue(id).await?;
@@ -887,6 +926,12 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         mine.who.may_allow(tool.is_some_and(|tool| tool.is_lasting(&call.call.input)))?;
     }
     match (&call.waits_for, &answer) {
+        (Some(waits_for), Answer::AllowOnce | Answer::AllowInConversation | Answer::AllowAlways)
+            if !waits_for.decided_by().is_empty() =>
+        {
+            let who = hub_words::listed(waits_for.decided_by());
+            return Err(ApiError::new(ProblemCode::NeedsPermission, format!("Only {who} can allow this")));
+        }
         (Some(WaitsFor::Approval { can_always: false, .. }), Answer::AllowAlways) => {
             return Err(ApiError::bad_request("This needs approval each time"));
         }
@@ -1380,7 +1425,8 @@ async fn read_notifications(mine: Mine, read: Sent<Read>) -> Reply<()> {
 }
 
 async fn looks_at(mine: Mine, now: Sent<InView>) -> Reply<()> {
-    mine.account.looks_at(mine.who.device_id, now?.conversation);
+    let Json(InView { conversation, also }) = now?;
+    mine.account.looks_at(mine.who.device_id, conversation.into_iter().chain(also).collect());
     Ok(Json(()))
 }
 
@@ -1417,7 +1463,7 @@ async fn take_permission(mine: Mine, permission: Sent<PermissionKey>) -> Reply<(
     Ok(Json(mine.account.disallow(&permission?.key).await?))
 }
 
-// Going back in the private database
+// Going back in what only they see
 
 async fn restore_points(mine: Mine) -> Reply<Vec<RestorePoint>> {
     Ok(Json(mine.account.private.restore_points.list().await?))

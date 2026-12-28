@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use hub_homes::{FromHome, Parcel};
 use hub_live::To;
 use hub_protocol::{Era, HubKey, chats::*, homes::PEOPLE, known::More};
+use hub_vault::VaultError;
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{PgConnection, types::Json as Written};
@@ -91,8 +92,15 @@ impl Messages {
         Ok(is_member.bind(chat).bind(&who.home.0[..]).bind(who.account).fetch_one(&self.0.pool).await?)
     }
 
+    /// Also refuses a child for whom the chat is [locked](Self::locked).
     pub(crate) async fn require_member(&self, me: Sender, chat: Uuid) -> Result<()> {
-        if self.is_member(chat, me.address).await? { Ok(()) } else { Err(MessagesError::NotFound) }
+        if !self.is_member(chat, me.address).await? {
+            return Err(MessagesError::NotFound);
+        }
+        match self.locked(me.address, Some(chat)).await?.is_empty() {
+            true => Ok(()),
+            false => Err(VaultError::NeedsPermission.into()),
+        }
     }
 
     pub async fn chats(&self, me: Sender) -> Result<Vec<Chat>> {
@@ -124,6 +132,7 @@ impl Messages {
                 .await?;
         let options: HashMap<Uuid, ChatOptions> = options.into_iter().map(|(chat, Written(its))| (chat, its)).collect();
         tx.commit().await?;
+        let locked = self.locked(me.address, None).await?;
         let mut chats: HashMap<Uuid, Chat> = chats
             .into_iter()
             .map(|(id, epoch, last, keeper, seed, era)| {
@@ -132,7 +141,8 @@ impl Messages {
                 let era = if keeper == self.0.key { Some(self.0.era.clone()) } else { era.map(|Written(era)| era) };
                 let seed = Some(seed.into());
                 let options = options.get(&id).copied().unwrap_or_default();
-                (id, Chat { id, epoch: epoch as u64, last, keeper, era, seed, away, members: Vec::new(), options })
+                let (epoch, is_locked) = (epoch as u64, locked.contains(&id));
+                (id, Chat { id, epoch, last, keeper, era, seed, away, is_locked, members: Vec::new(), options })
             })
             .collect();
         for (chat, home, account, read, mut devices) in members {
@@ -163,6 +173,7 @@ impl Messages {
     }
 
     pub async fn door(&self, me: Sender, chat: Uuid) -> Result<ChatDoor> {
+        self.require_member(me, chat).await?;
         let row: Option<(i64, i64, Vec<u8>, Vec<u8>)> = sqlx::query_as(
             "select c.epoch, c.last, c.door, m.door_key from chats c join members m on m.chat = c.id
              where c.id = $1 and m.home = $2 and m.account = $3 and m.door_key is not null",
@@ -182,6 +193,9 @@ impl Messages {
         }
         if new.two().is_some_and(|two| !two.contains(&me.address)) {
             return Err(MessagesError::bad("This is a chat between two other people"));
+        }
+        if self.lives_here(me.address) {
+            self.may_bring_together(me, new.id, &new.change).await?;
         }
         if let Some(keeper) = self.home_with(new.keeper)? {
             return self.start_there(keeper, me, new).await;
@@ -212,6 +226,7 @@ impl Messages {
         }
         self.change(&mut tx, me, new.id, &new.change).await?;
         tx.commit().await?;
+        self.ask_for_children(new.id).await?;
         self.tell_chat(new.id).await
     }
 
@@ -369,6 +384,9 @@ impl Messages {
     async fn take_letter(&self, me: Sender, chat: Uuid, letter: &NewLetter) -> Result<Posted> {
         if self.lives_here(me.address) {
             self.require_member(me, chat).await?;
+            if let Some(change) = &letter.change {
+                self.may_bring_together(me, chat, change).await?;
+            }
             if let Some(keeper) = self.keeper(chat).await? {
                 return self.post_there(keeper, me, chat, letter).await;
             }
@@ -493,6 +511,9 @@ impl Messages {
             touch(&mut tx, chat).await?;
         }
         tx.commit().await?;
+        if letter.change.is_some() {
+            self.ask_for_children(chat).await?;
+        }
         // Those who were taken out a moment ago have to hear of it too.
         let after = self.members(chat).await?;
         self.tell_members(before.into_iter().map(|(who, _)| who).chain(after), chat, true);

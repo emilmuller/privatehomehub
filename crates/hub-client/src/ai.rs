@@ -3,13 +3,15 @@ use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEffort, AiEvent, AiInChat, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble,
-        AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseEffort,
-        ChooseForUse, ChooseLevel, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails,
-        FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation,
-        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Undone, Website,
+        AboutToWrite, AiEffort, AiEvent, AiInChat, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus,
+        AiTrouble, AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep,
+        ChooseEffort, ChooseForUse, ChooseLevel, ChooseModel, Content, Conversation, ConversationChange,
+        ConversationDetails, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround,
+        MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
+        ScheduleChange, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
         handling::{Handled, Handling},
+        team::Team,
     },
     changes::DeletedBy,
     data::ChatCopy,
@@ -276,6 +278,11 @@ impl Ai {
         self.send(conversation, &NewMessage { content, time_zone, ..Default::default() }).await
     }
 
+    /// Lets a model that runs at home read what it needs for the next answer while someone is still writing.
+    pub async fn get_ready(&self, about: AboutToWrite) -> Result<(), Error> {
+        self.with(Method::PUT, "/ready", &about).await
+    }
+
     /// Begins a new conversation with a message.
     pub async fn begin(&self, conversation: NewConversation, message: NewMessage) -> Result<Begun, Error> {
         self.post("/messages", &FirstWords { conversation, message }).await
@@ -332,6 +339,17 @@ impl Ai {
     /// The helpers of a conversation, the first one first.
     pub async fn helpers(&self, conversation: Uuid) -> Result<Vec<Helper>, Error> {
         self.get(&format!("/conversations/{conversation}/helpers")).await
+    }
+
+    /// Everybody who works on something together with this conversation, or with the one that it helps, and when each of
+    /// them did what.
+    pub async fn team(&self, conversation: Uuid) -> Result<Team, Error> {
+        self.get(&format!("/conversations/{conversation}/team")).await
+    }
+
+    /// The same for everything that goes on right now, or did within the last hour. What goes on comes first.
+    pub async fn at_work(&self) -> Result<Vec<Team>, Error> {
+        self.get("/at-work").await
     }
 
     /// Lets the AI go on after a problem or after it was stopped.
@@ -431,10 +449,11 @@ impl Ai {
         self.post("/notifications/read", &json!({ "ids": ids })).await
     }
 
-    /// Says which conversation somebody has in front of them here, or that it is none. The hub forgets it when the
-    /// connection of [`events`](Self::events) ends.
-    pub async fn looks_at(&self, conversation: Option<Uuid>) -> Result<(), Error> {
-        self.with(Method::PUT, "/in-view", &InView { conversation }).await
+    /// Says which conversations somebody has in front of them here. The hub forgets it when the connection of
+    /// [`events`](Self::events) ends.
+    pub async fn looks_at(&self, conversations: &[Uuid]) -> Result<(), Error> {
+        let (first, also) = conversations.split_at(conversations.len().min(1));
+        self.with(Method::PUT, "/in-view", &InView { conversation: first.first().copied(), also: also.to_vec() }).await
     }
 
     /// Lets the AI put the wikis in order now, the one of this person and the one of the family, instead of waiting until it

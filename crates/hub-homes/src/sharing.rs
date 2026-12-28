@@ -523,7 +523,7 @@ impl Homes {
             };
             // Somebody else could have been allowed more than is possible now.
             let access = thing.ways.iter().rev().find(|way| **way <= share.access.0).unwrap_or(&thing.ways[0]);
-            if self.0.store.update_share(share.id, &thing.name, thing.audience, Granted(*access)).await? {
+            if self.0.store.update_share(&share, &thing.name, thing.audience, Granted(*access)).await? {
                 self.changed();
                 self.tell(share.home, SHARED);
             }

@@ -9,7 +9,7 @@ use hub_protocol::{
 use hub_words::Region;
 use jiff::{
     Timestamp, ZonedDateTime,
-    civil::{Date, Time},
+    civil::{Date, DateTime, Time},
 };
 use uuid::Uuid;
 
@@ -46,7 +46,7 @@ const MESSAGES: Filter = Filter { page: Some("messages"), ..Filter::of("Messages
 const EMAIL: Filter = Filter::of("Email", &["mail"]);
 const EVENTS: Filter = Filter::of("Events", &["event"]);
 const PEOPLE: Filter = Filter::of("People", &["person", "organization"]);
-const WIKI: Filter = Filter::of("Wiki", &["wiki", "skill", "memo"]);
+const WIKI: Filter = Filter::of("Wiki", &["wiki", "memo"]);
 
 /// For a search of everything.
 pub const FILTERS: [Filter; 10] = [
@@ -59,7 +59,7 @@ pub const FILTERS: [Filter; 10] = [
     PEOPLE,
     WIKI,
     Filter::of("Posts", &["post", "note"]),
-    Filter::of("Assistant", &["conversation", "scheduled_task"]),
+    Filter::of("Assistant", &["conversation", "scheduled_task", "skill", "instructions"]),
 ];
 
 /// What a page of the wiki can be based on.
@@ -125,16 +125,17 @@ impl Line {
             kind if places.is_empty() => kind_in_words(kind),
             _ => places.join(", "),
         });
-        note.extend(found.at.map(|at| match found.kind.as_str() {
-            "event" => on(at, now, region),
-            _ => region.ago(at, now),
-        }));
+        note.extend(when(found, now, region));
         let picture = matches!(found.kind.as_str(), "photo" | "video" | "picture").then_some(found.id);
         let mut line = Self { title: title.clone(), note: note.join(" · "), picture, ..Self::default() };
         // The words are often only the title once more.
         let is_worth_it = !found.text.is_empty() && (found.source != "home" || says_more(found));
         if *title != found.text && is_worth_it {
-            (line.text, line.marks) = plain(&found.text, &found.marks);
+            let (text, marks) = match found.source.as_str() {
+                "home" => noted(&found.text, &found.marks, region),
+                _ => (found.text.clone(), found.marks.clone()),
+            };
+            (line.text, line.marks) = plain(&text, &marks);
         }
         line
     }
@@ -151,6 +152,62 @@ fn says_more(found: &Found) -> bool {
     let shown = format!("{} {}", found.title, found.within).to_lowercase();
     let word = |(from, to): &(u32, u32)| found.text.get(*from as usize..*to as usize);
     found.marks.iter().filter_map(word).any(|word| !shown.contains(&word.to_lowercase()))
+}
+
+/// What the database says about something, for people: only what has a word that somebody looks for, and `Location: Oslo`
+/// for `location: Oslo`. What says itself what it is does without the name of its column.
+fn noted(text: &str, marks: &[(u32, u32)], region: &Region) -> (String, Vec<(u32, u32)>) {
+    const BETWEEN: &str = " · ";
+    const CLEAR: [&str; 4] = ["kind", "what", "type", "state"];
+    let (mut shown, mut moved) = (String::new(), Vec::new());
+    let mut start = 0;
+    for part in text.split(BETWEEN) {
+        let inside = |(from, to): &&(u32, u32)| *from as usize >= start && *to as usize <= start + part.len();
+        let marked: Vec<_> = marks.iter().filter(inside).collect();
+        if !marked.is_empty() {
+            let is_name = |name: &str| {
+                name.starts_with(char::is_lowercase)
+                    && name.chars().all(|letter| letter.is_alphabetic() || letter == ' ')
+            };
+            let name = part.split_once(": ").map(|(name, _)| name).filter(|name| is_name(name)).unwrap_or_default();
+            // Where the value begins, before and now.
+            let old = if name.is_empty() { 0 } else { name.len() + 2 };
+            if !shown.is_empty() {
+                shown.push_str(BETWEEN);
+            }
+            if !name.is_empty() && !CLEAR.contains(&name) {
+                shown.extend([&*kind_in_words(name), ": "]);
+            }
+            let to = shown.len();
+            let value = &part[old..];
+            let said = in_words(value, region);
+            let values = marked.iter().filter(|(from, _)| *from as usize >= start + old);
+            moved.extend(values.filter_map(|(from, end)| {
+                let place = *from as usize - start - old..*end as usize - start - old;
+                // In other words, such as the year of a day, it is somewhere else.
+                let from = if said == value { place.start } else { said.find(value.get(place.clone())?)? };
+                Some(((to + from) as u32, (to + from + place.len()) as u32))
+            }));
+            shown.push_str(&said);
+        }
+        start += part.len() + BETWEEN.len();
+    }
+    (shown, moved)
+}
+
+/// A value of the database as its reader is used to it. The hub writes days and times the way computers read them, because it
+/// doesn't know who will read them.
+pub fn in_words(value: &str, region: &Region) -> String {
+    if let Ok(day) = Date::strptime("%Y-%m-%d", value) {
+        return day.strftime("%-d %B %Y").to_string();
+    }
+    match DateTime::strptime("%Y-%m-%d %H:%M", value) {
+        // Whole days begin at midnight.
+        Ok(time) if time.time() == Time::midnight() => in_words(&time.date().to_string(), region),
+        Ok(time) => region.exactly(time),
+        Err(_) if matches!(value, "yes" | "no") => kind_in_words(value),
+        Err(_) => value.to_owned(),
+    }
 }
 
 /// The text without the signs of Markdown, and where the marks are in it then.
@@ -176,6 +233,13 @@ pub fn plain(text: &str, marks: &[(u32, u32)]) -> (String, Vec<Range<usize>>) {
     };
     let marks = marks.iter().filter_map(moved).collect();
     (plain, marks)
+}
+
+/// When it is, or when somebody wrote or changed it last.
+pub fn when(found: &Found, now: &ZonedDateTime, region: &Region) -> Option<String> {
+    // What the database keeps can be a day that is still to come, such as the one that a task is due.
+    let is_planned = found.kind == "event" || found.source == "home";
+    found.at.map(|at| if is_planned { on(at, now, region) } else { region.ago(at, now) })
 }
 
 /// Such as `Fri 14 Feb 2027, 18:00`. The year is only there if it is another one, and the time if there is one.
@@ -274,6 +338,61 @@ mod tests {
         };
         assert!(says_more("Sports"));
         assert!(!says_more("Leo") && !says_more("Kids"));
+    }
+
+    #[test]
+    fn what_the_database_says_is_written_for_people() {
+        let text =
+            "kind: sensor · what: humidity · their name: Bath 2 · room: Bathroom · attends Leo Berg · 18:30: judo";
+        let noted = |word: &str| {
+            let from = text.find(word).unwrap() as u32;
+            let (shown, marks) = super::noted(text, &[(from, from + word.len() as u32)], &Region::from_locale("nb-NO"));
+            let marked: Vec<_> = marks.iter().map(|(from, to)| &shown[*from as usize..*to as usize]).collect();
+            assert!(marked == [word] || marked.is_empty(), "{marked:?}");
+            shown
+        };
+        assert_eq!(noted("humidity"), "humidity");
+        assert_eq!(noted("Bath 2"), "Their name: Bath 2");
+        assert_eq!(noted("Leo"), "attends Leo Berg");
+        assert_eq!(noted("judo"), "18:30: judo");
+        // Somebody typed the name of the column.
+        assert_eq!(noted("room"), "Room: Bathroom");
+    }
+
+    #[test]
+    fn days_and_times_of_the_database_are_written_for_whoever_reads_them() {
+        let text = "due: 2027-01-03 · starts: 2027-01-06 14:15 · ends: 2027-01-18 00:00 · paid: yes";
+        let noted = |word: &str, locale: &str| {
+            let all = text.match_indices(word).map(|(at, _)| (at as u32, (at + word.len()) as u32));
+            let (shown, marks) = super::noted(text, &all.collect::<Vec<_>>(), &Region::from_locale(locale));
+            let marked =
+                marks.iter().map(|(from, to)| shown[*from as usize..*to as usize].to_owned()).collect::<Vec<_>>();
+            (shown, marked.join(" "))
+        };
+        let (shown, marked) = noted("2027", "nb-NO");
+        assert_eq!(shown, "Due: 3 January 2027 · Starts: 6 January 2027, 14:15 · Ends: 18 January 2027");
+        assert_eq!(marked, "2027 2027 2027");
+        assert!(noted("2027", "en-US").0.contains("6 January 2027, 2:15"), "{}", noted("2027", "en-US").0);
+        assert_eq!(noted("yes", "nb-NO"), ("Paid: Yes".into(), String::new()));
+        for (value, words) in [("12", "12"), ("2026-12-25 and later", "2026-12-25 and later")] {
+            assert_eq!(in_words(value, &Region::from_locale("nb-NO")), words);
+        }
+    }
+
+    #[test]
+    fn a_day_that_something_is_due_is_only_a_day() {
+        let now: ZonedDateTime = "2026-12-27T10:00[Europe/Oslo]".parse().unwrap();
+        let when = |source: &str, at: &str| {
+            let at = at.parse::<ZonedDateTime>().unwrap().timestamp();
+            let found = json!({
+                "source": source, "id": Uuid::nil(), "kind": "to_dos", "title": "Paint", "at": at, "score": 1.0,
+            });
+            super::when(&serde_json::from_value(found).unwrap(), &now, &Region::from_locale("nb-NO")).unwrap()
+        };
+        assert_eq!(when("home", "2026-12-26T00:00[Europe/Oslo]"), "Sat 26 Dec");
+        assert_eq!(when("home", "2027-01-12T00:00[Europe/Oslo]"), "Tue 12 Jan 2027");
+        assert_eq!(when("home", "2026-12-28T09:00[Europe/Oslo]"), "Mon 28 Dec, 09:00");
+        assert_eq!(when("files", "2026-12-26T09:00[Europe/Oslo]"), "yesterday at 09:00");
     }
 
     #[test]

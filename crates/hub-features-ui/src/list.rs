@@ -4,7 +4,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{Loaded, open_address, seen_by, words::ago};
 use hub_client::protocol::features::{FEATURES, FeatureRequest, FeatureState, Features, OnGitHub};
-use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, StyledText, heading, menu, motion::Appears, smooth};
+use hub_ui::{
+    ActiveStyle, Button, Card, Icon, Picked, Reachable, StyledText, heading, in_order, menu, motion::Appears,
+};
 
 use crate::{ask_assistant, delete, form, issue, name, open, settle, share, state_icon, state_words, times};
 
@@ -119,6 +121,7 @@ impl Requests {
             .when(at > 0, |this| this.border_t_1().border_color(c.divider))
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
+            .reachable(cx)
             .on_click(move |_, window, cx| open(&opened, home.clone(), window, cx))
             .child(state_icon(request).size(px(20.)).text_color(color))
             .child(
@@ -144,8 +147,8 @@ impl Requests {
         let repository = features.repository.as_deref();
         let few = if self.shows_all { open.len() } else { FEW };
         let shown = open.iter().take(few).chain(settled.iter().filter(|_| self.shows_settled));
-        let lines: Vec<AnyElement> =
-            shown.enumerate().map(|(at, request)| Self::line(at, request, repository, cx)).collect();
+        let lines = shown.enumerate().map(|(at, request)| (request.id, Self::line(at, request, repository, cx)));
+        let lines: Vec<_> = lines.collect();
         let none = lines.is_empty().then(|| {
             let words = "When your assistant can't do something yet, it adds it here so that it can be built. You can add \
                          requests, too.";
@@ -174,7 +177,7 @@ impl Requests {
             let below = div().flex().justify_center().gap(px(8.)).py(px(8.));
             below.border_t_1().border_color(c.divider).children(more).children(old)
         });
-        Card::new().flush().child(smooth("features").children(lines)).children(none).children(below).into_any_element()
+        Card::new().flush().child(in_order("features", px(0.), lines)).children(none).children(below).into_any_element()
     }
 }
 

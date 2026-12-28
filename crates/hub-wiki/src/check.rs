@@ -143,8 +143,9 @@ pub fn proven(line: &str, grounds: &[Ground]) -> Result<(), String> {
             return Err("There is an id in the text. Ids only belong into sources".into());
         }
         return Err(format!(
-            "The number {number} is in none of the sources. Write numbers and days as they were said. A day that you \
-             worked out from them goes in brackets behind the words, such as “next Friday (6 March 2026)”"
+            "The number {number} is in none of the sources that you named. If you read it somewhere else, name that too. \
+             Write numbers and days as they were said. A day that you worked out from them goes in brackets behind the \
+             words, such as “next Friday (6 March 2026)”"
         ));
     }
     Ok(())
@@ -221,10 +222,10 @@ pub fn unknown_number(text: &str, grounds: &[Ground]) -> Option<String> {
     numbers_in(&folded).find(|number| !numbers.contains(number))
 }
 
-/// Whether every number of a text is among these words as well.
-pub fn has_its_numbers(text: &str, words: &str) -> bool {
+/// The numbers of a text that are not among these words, without the zeros in front, and with months as numbers.
+pub fn numbers_not_in(words: &str, text: &str) -> Vec<String> {
     let there: HashSet<String> = numbers_in(&Folded::new(words).text).collect();
-    numbers_in(&Folded::new(text).text).all(|number| there.contains(&number))
+    numbers_in(&Folded::new(text).text).filter(|number| !there.contains(number)).collect()
 }
 
 /// A word that makes the source less sure than the line, and what is said there.

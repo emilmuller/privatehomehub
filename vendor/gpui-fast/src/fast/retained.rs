@@ -36,6 +36,8 @@ use std::{any::TypeId, cell::RefCell, mem, ops::Range, rc::Rc};
 /// dirty for what they read. See [`Window::mark_changed_retained_views_dirty`].
 #[inline(always)]
 pub(crate) fn begin_frame(window: &mut Window, cx: &App) {
+    let last = &window.rendered_frame.poses;
+    window.next_frame.poses.follow(last);
     window.fast_layout.phase_times.begin();
     crate::fast::a11y::new_frame(window);
     let font_generation = window.text_system.layout_index().font_generation;
@@ -370,6 +372,7 @@ pub(crate) struct RetainedState {
     /// motion.
     pub(crate) glides_at: Option<gpui_scheduler::Instant>,
     pub(crate) glide_clock: crate::fast::glide_clock::GlideClock,
+    pub(crate) growth: crate::fast::list_follow::Growth,
     /// What views asked about the focus.
     pub(crate) focus_reads: crate::fast::focus_reads::FocusReads,
     /// When a tooltip was last there.
@@ -407,6 +410,7 @@ impl RetainedState {
             next_look: None,
             glides_at: None,
             glide_clock: Default::default(),
+            growth: Default::default(),
             focus_reads: Default::default(),
             tooltip_seen_at: None,
             looks_glide: false,
@@ -1146,6 +1150,9 @@ impl Window {
                 (id, layout, layout_dependencies)
                 && crate::fast::layers::paint::inside_layer(self)
             {
+                // The view was built while what is around it was laid out, before the
+                // layer began to note what its content reads.
+                cx.replay_dependencies(&layout_dependencies.all);
                 crate::fast::layers::reuse::keep_view_layout(
                     self,
                     id,

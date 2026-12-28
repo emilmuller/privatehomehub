@@ -23,6 +23,7 @@ mod pictures;
 mod player;
 mod portrait;
 mod print;
+mod recovery_key;
 mod restore_points;
 mod roll;
 mod shelf;
@@ -35,6 +36,7 @@ mod together;
 mod uploads;
 mod viewer;
 mod when_where;
+mod zoom;
 
 pub use backups::BACKUPS;
 pub use bring::{open_by_id, save, upload_into, upload_one_into};

@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, App, Entity, HighlightStyle, Hsla, Pixels, Role, StyleRefinement, UnderlineStyle, base::SelectableText,
     div, px,
 };
-use hub_ui::{ActiveStyle, Icon, Style, StyledText, high, on_glass, pt};
+use hub_ui::{ActiveStyle, Icon, Reachable, StyledText, high, on_glass, pt};
 pub use hub_written::in_words;
 use hub_written::{links, markdown};
 
@@ -70,7 +70,7 @@ impl Writings {
         let letters = if self.is_small { style.for_reading(style.metrics.body) } else { style.metrics.reading };
         let links = links(text);
         let pages: Vec<AnyElement> =
-            links.iter().take(3).enumerate().map(|(at, link)| page(at, &text[link.clone()], &style)).collect();
+            links.iter().take(3).enumerate().map(|(at, link)| page(at, &text[link.clone()], cx)).collect();
         let words = match self.laid.get(&id).and_then(|laid| laid.shown.as_ref()) {
             Some(Shown { state, is_sheet, width }) => {
                 let signs = |ink: Hsla| StyleRefinement::default().text_color(ink.opacity(0.75));
@@ -129,7 +129,8 @@ fn width(markdown: &str) -> Option<f32> {
     Some((longest as f32 * LETTER + 40.).min(WIDE))
 }
 
-fn page(index: usize, url: &str, style: &Style) -> AnyElement {
+fn page(index: usize, url: &str, cx: &App) -> AnyElement {
+    let style = cx.style();
     let url = url.to_owned();
     let name = url.split("://").nth(1).unwrap_or(&url).split('/').next().unwrap_or_default().to_owned();
     div()
@@ -146,6 +147,7 @@ fn page(index: usize, url: &str, style: &Style) -> AnyElement {
         .hover(|this| this.bg(style.colors.control_hover))
         .cursor_pointer()
         .letters(style.metrics.caption)
+        .reachable(cx)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             cx.open_url(&url);

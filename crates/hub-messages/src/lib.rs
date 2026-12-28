@@ -9,6 +9,7 @@ mod ai_rooms;
 mod between;
 mod calls;
 mod chats;
+mod children;
 mod error;
 mod files;
 mod forget;
@@ -261,7 +262,7 @@ impl Messages {
                 address,
                 home: home.clone(),
                 person: Some(person),
-                // The home database may have been taken back to before this person was added.
+                // What the family sees may have been taken back to before this person was added.
                 name: names.get(&person).or(accounts.get(&person)).cloned().unwrap_or_default(),
                 identity: identities.remove(&address),
             })
@@ -318,16 +319,20 @@ impl Messages {
     /// What the other devices of this person, or somebody who wrote to them, put into the archive after `running`.
     pub async fn archive(&self, me: Sender, running: i64) -> Result<ArchivePage> {
         type Row = (i64, Uuid, Uuid, i64, SqlTimestamp, Vec<u8>, Option<Vec<u8>>);
+        let locked: Vec<Uuid> = self.locked(me.address, None).await?.into_iter().collect();
+        let mut tx = self.0.pool.begin().await?;
+        children::withhold(&mut tx, me.address.account, &locked).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "select running, chat, letter, number, at, data, key from archive
-             where account = $1 and running > $2 and device <> $3 order by running limit $4",
+             where account = $1 and running > $2 and device <> $3 and not withheld order by running limit $4",
         )
         .bind(me.address.account)
         .bind(running)
         .bind(me.device)
         .bind(PAGE)
-        .fetch_all(&self.0.pool)
+        .fetch_all(&mut *tx)
         .await?;
+        tx.commit().await?;
         let next = rows.last().map_or(running, |row| row.0);
         let more = rows.len() as i64 == PAGE;
         let items = rows.into_iter().map(|(_, chat, letter, number, at, data, key)| Archived {

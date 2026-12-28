@@ -8,16 +8,19 @@ use std::{
 
 use futures::{StreamExt, stream};
 use hub_live::{Live, To};
-use hub_search::Key;
+use hub_search::{Key, Thing};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use crate::{Audience, Change, HomeSource, Index, News, PATIENCE, Place};
+use crate::{
+    Audience, Change, HomeSource, Index, News, PATIENCE, Place,
+    source::{is_only_reworded, worded},
+};
 
 /// How many things are read in one go.
 const AT_ONCE: usize = 100;
 
-/// After something went wrong. Databases are closed for a moment while a restore point is made, for instance.
+/// After something went wrong, such as when PostgreSQL has too much to do.
 const AGAIN: Duration = Duration::from_secs(5);
 
 /// Everything is compared this often even if nobody said that anything has changed.
@@ -248,14 +251,17 @@ impl Index {
             things.iter_mut().for_each(|thing| self.label(audience, thing));
             let versions = place.shelf.versions(name, &ids).await?;
             let there: HashSet<Uuid> = things.iter().map(|thing| thing.key.id).collect();
+            let wording = source.wording();
             let (mut changes, mut different, mut gone) = (Vec::new(), Vec::new(), Vec::new());
             for thing in things {
-                let version = versions.get(&thing.key.id);
-                if version != Some(&thing.version) {
-                    if is_news {
-                        changes.push(Change::of(&thing, &place.shelf, version.is_some()).await?);
+                let noted = versions.get(&thing.key.id);
+                let version = worded(thing.version, wording);
+                if noted != Some(&version) {
+                    let has_happened = !noted.is_some_and(|noted| is_only_reworded(*noted, thing.version, wording));
+                    if is_news && has_happened {
+                        changes.push(Change::of(&thing, &place.shelf, noted.is_some()).await?);
                     }
-                    different.push(thing);
+                    different.push(Thing { version, ..thing });
                 }
             }
             for id in ids.into_iter().filter(|id| !there.contains(id) && versions.contains_key(id)) {
@@ -286,7 +292,7 @@ impl Index {
         let Some(source) = self.source(name) else { return Ok(()) };
         let there = source.list(audience).await?;
         let mut known = place.shelf.known(name).await?;
-        let is_different = |(id, version): &(Uuid, u64)| known.remove(id) != Some(*version);
+        let is_different = |(id, version): &(Uuid, u64)| known.remove(id) != Some(worded(*version, source.wording()));
         let different: Vec<_> = there.into_iter().filter(is_different).map(|(id, _)| (name, id)).collect();
         // Those that nobody told about are gone.
         let gone: Vec<Key> = known.into_keys().map(|id| Key::new(name, id)).collect();

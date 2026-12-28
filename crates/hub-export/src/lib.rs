@@ -5,7 +5,8 @@
 //! - `data` are the tables: lists, projects, details about people, and whatever the assistant made.
 //! - `posts` are the posts, with what others said about them.
 //! - `attachments` say which of all these belong together.
-//! - `wiki` are the pages of the wiki, in a format that other programs and AI agents read.
+//! - `wiki` are the pages of the wiki, in a format that other programs and AI agents read. The skills and instructions of the
+//!   assistant are with it, each skill as a folder with a `SKILL.md`.
 //! - `mail` is what somebody has set up for their email: labels, rules and templates.
 //! - `chats` are the messages. Only the app can read those, so all of this runs there and not on the hub.
 //!
@@ -94,10 +95,9 @@ pub async fn export(
     tokio::fs::create_dir_all(&wanted.folder).await.map_err(disk)?;
     export.calendars(&wanted.folder.join(tops.folder("Calendars"))).await?;
     export.contacts(&wanted.folder.join(tops.folder("Contacts"))).await?;
-    let wiki = wanted.folder.join(tops.folder("Wiki"));
+    let (wiki, assistant) = (tops.folder("Wiki"), tops.folder(ASSISTANT));
     let notes = export.memos(&wiki).await?;
-    let pages = export.wiki(&wiki, &notes).await?;
-    let assistant = tops.folder(ASSISTANT);
+    let pages = export.wiki(&wiki, &assistant, &notes).await?;
     let messages = tops.folder("Messages");
     let (data, posts) = (tops.folder("Data"), tops.folder("Posts"));
     let exact = wanted.folder.join(tops.folder(FOR_ANOTHER_HUB));
@@ -136,7 +136,7 @@ pub async fn export_in_an_emergency(
     tokio::fs::create_dir_all(&wanted.folder).await.map_err(disk)?;
     export.calendars(&wanted.folder.join(tops.folder("Calendars"))).await?;
     export.contacts(&wanted.folder.join(tops.folder("Contacts"))).await?;
-    export.wiki(&wanted.folder.join(tops.folder("Wiki")), &[]).await?;
+    export.wiki(&tops.folder("Wiki"), &tops.folder(ASSISTANT), &[]).await?;
     let layout = export.layout().await?;
     export.files(&wanted.folder, &layout).await?;
     Ok(export.outcome)

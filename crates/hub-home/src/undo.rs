@@ -1,8 +1,8 @@
 //! Undoing changes to the rows of a database, whoever made them and whatever tables they are in.
 //!
 //! While a transaction [records](record), a trigger on every table writes down each row before and after a change.
-//! [`undo`] goes through them backwards. A restore point would do the same for the whole database, but it also takes
-//! away what everybody else has done since, and it disconnects everybody for a moment.
+//! [`undo`] goes through them backwards. Going back to a restore point does the same with everything that these people have
+//! changed since.
 
 use std::collections::{HashMap, HashSet};
 
@@ -63,11 +63,7 @@ impl Recorded {
 
     /// The ids of the things that it is about.
     pub fn things(&self) -> impl Iterator<Item = Uuid> {
-        let id = |row: &Change| -> Option<Uuid> {
-            let row: Value = serde_json::from_str(row.became.as_ref().or(row.was.as_ref())?).ok()?;
-            row["id"].as_str()?.parse().ok()
-        };
-        self.rows.iter().filter_map(id)
+        self.rows.iter().filter_map(Change::id)
     }
 }
 
@@ -97,6 +93,8 @@ pub struct Change {
 ///
 /// A row that somebody else has changed since stays as it is, apart from the columns in which nothing has happened. It
 /// answers with null if another row has to be back first, or gone.
+///
+/// Who sees a row is nowhere in it. It is always whoever this is done for.
 pub(crate) const FUNCTIONS: &str = "
     create or replace function hub.record_row() returns trigger language plpgsql set timezone = 'UTC' as $$
     begin
@@ -104,14 +102,15 @@ pub(crate) const FUNCTIONS: &str = "
             return null;
         end if;
         insert into pg_temp.hub_recorded (tab, was, became) values (tg_table_name,
-            case when tg_op <> 'INSERT' then to_jsonb(old) end, case when tg_op <> 'DELETE' then to_jsonb(new) end);
+            case when tg_op <> 'INSERT' then to_jsonb(old) - 'seen_by' end,
+            case when tg_op <> 'DELETE' then to_jsonb(new) - 'seen_by' end);
         return null;
     end
     $$;
     create or replace function hub.record_table(tab text) returns void language plpgsql set timezone = 'UTC' as $$
     begin
         delete from pg_temp.hub_recorded r where r.tab = record_table.tab;
-        execute format('insert into pg_temp.hub_recorded (tab, became) select %1$L, to_jsonb(t) from public.%1$I t', tab);
+        execute format('insert into pg_temp.hub_recorded (tab, became) select %1$L, to_jsonb(t) - ''seen_by'' from public.%1$I t', tab);
     end
     $$;
     create or replace function hub.put_back(tab text, was jsonb, became jsonb) returns boolean language plpgsql
@@ -149,7 +148,7 @@ pub(crate) const FUNCTIONS: &str = "
             -- It went together with what it belonged to, or somebody has deleted it.
             select string_agg(format('to_jsonb(t) -> %1$L = $1 -> %1$L', a.attname), ' and ') into key
             from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey)
-            where i.indrelid = target and i.indisprimary;
+            where i.indrelid = target and i.indisprimary and a.attname <> 'seen_by';
             if done = 0 and key is not null then
                 execute format('select exists (select from %1$s t where %2$s)', target, key) into is_there using became;
                 return not is_there;
@@ -259,6 +258,8 @@ pub async fn record(tx: &mut PgConnection) -> sqlx::Result<Recording> {
     sqlx::raw_sql(
         "create temp table hub_recorded
             (id bigint generated always as identity, tab text not null, was jsonb, became jsonb) on commit drop;
+         -- What is deleted together with something else is deleted by whoever owns the tables.
+         grant insert on pg_temp.hub_recorded to public;
          set local hub.records = 'on'",
     )
     .execute(tx)
@@ -279,15 +280,19 @@ impl Recorded {
 }
 
 impl Recording {
-    /// What was changed. Call it before the end of the transaction. None if that is too much to keep.
-    pub async fn end(self, tx: &mut PgConnection) -> sqlx::Result<Option<Recorded>> {
-        sqlx::raw_sql("set local hub.records = 'off'").execute(&mut *tx).await?;
+    /// Also writes down what is in the tables that were made meanwhile. They had no trigger while they were filled.
+    pub(crate) async fn new_tables(&self, tx: &mut PgConnection) -> sqlx::Result<Vec<String>> {
         let mut tables = tables(tx).await?;
         tables.retain(|table| !self.tables.contains(table));
         for table in &tables {
-            // It had no trigger while it was filled.
             sqlx::query("select hub.record_table($1)").bind(table).execute(&mut *tx).await?;
         }
+        Ok(tables)
+    }
+
+    /// What was changed until now. None if that is too much to keep.
+    pub async fn so_far(&self, tx: &mut PgConnection) -> sqlx::Result<Option<Recorded>> {
+        let tables = self.new_tables(tx).await?;
         let mut columns: Vec<NewColumn> = sqlx::query_as(COLUMNS).fetch_all(&mut *tx).await?;
         columns.retain(|column| !self.columns.contains(column) && !tables.contains(&column.table));
         let (count, letters): (i64, i64) = sqlx::query_as(
@@ -407,7 +412,7 @@ pub async fn keys(tx: &mut PgConnection) -> sqlx::Result<HashMap<String, Vec<Str
         "select c.relname::text, array_agg(a.attname::text) from pg_index i
              join pg_class c on c.oid = i.indrelid and c.relnamespace = 'public'::regnamespace
              join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey)
-         where i.indisprimary group by c.oid, c.relname",
+         where i.indisprimary and a.attname <> 'seen_by' group by c.oid, c.relname",
     )
     .fetch_all(tx)
     .await?;
@@ -415,6 +420,12 @@ pub async fn keys(tx: &mut PgConnection) -> sqlx::Result<HashMap<String, Vec<Str
 }
 
 impl Change {
+    /// The id of the thing that it is about.
+    pub(crate) fn id(&self) -> Option<Uuid> {
+        let row: Value = serde_json::from_str(self.became.as_ref().or(self.was.as_ref())?).ok()?;
+        row["id"].as_str()?.parse().ok()
+    }
+
     /// What stood in this row and does not any more.
     fn replaced(&self) -> Option<String> {
         let row = |text: &Option<String>| serde_json::from_str::<Value>(text.as_deref()?).ok();

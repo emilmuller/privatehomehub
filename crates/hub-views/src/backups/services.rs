@@ -7,6 +7,8 @@ pub struct Question {
     pub label: &'static str,
     pub example: &'static str,
     pub secret: bool,
+    /// What was entered for a place that is there already.
+    answer: fn(&PlaceConfig) -> Option<String>,
 }
 
 pub struct Service {
@@ -24,16 +26,33 @@ pub struct Service {
     place: fn(&[String]) -> Result<PlaceConfig, &'static str>,
 }
 
-const fn ask(label: &'static str, example: &'static str) -> Question {
-    Question { label, example, secret: false }
+type Answer = fn(&PlaceConfig) -> Option<String>;
+
+const fn ask(label: &'static str, example: &'static str, answer: Answer) -> Question {
+    Question { label, example, secret: false, answer }
 }
 
-const fn secret(label: &'static str) -> Question {
-    Question { label, example: "", secret: true }
+const fn secret(label: &'static str, answer: Answer) -> Question {
+    Question { label, example: "", secret: true, answer }
 }
 
-const AMAZON: &[Question] =
-    &[ask("Bucket name", "our-home-backup"), ask("Access key ID", "AKIA…"), secret("Secret access key")];
+const fn bucket_name() -> Question {
+    ask("Bucket name", "our-home-backup", |place| of_s3(place, |s3| Some(s3.bucket.clone())))
+}
+
+const KEY_ID: Answer = |place| of_s3(place, |s3| Some(s3.access_key_id.clone()));
+const KEY: Answer = |place| of_s3(place, |s3| Some(s3.secret_access_key.expose().into()));
+const HOST: Answer = |place| of_s3(place, |s3| s3.endpoint.as_deref().map(|address| host(address).into()));
+
+fn of_s3(place: &PlaceConfig, answer: fn(&S3) -> Option<String>) -> Option<String> {
+    if let PlaceConfig::S3(s3) = place { answer(s3) } else { None }
+}
+
+fn of_web_dav(place: &PlaceConfig, answer: fn(&WebDav) -> &str) -> Option<String> {
+    if let PlaceConfig::WebDav(dav) = place { Some(answer(dav).into()) } else { None }
+}
+
+const AMAZON: &[Question] = &[bucket_name(), ask("Access key ID", "AKIA…", KEY_ID), secret("Secret access key", KEY)];
 const ARCHIVE: &str = "Cheapest. Best as a last resort, because restoring takes up to two days.";
 const AMAZON_STEPS: &str =
     "Create a bucket in this region, and a user with an access key that only has access to this bucket.";
@@ -74,10 +93,10 @@ pub const SERVICES: &[Service] = &[
         steps: "Create a private bucket, then an application key that only has access to this bucket.",
         site: "https://secure.backblaze.com/b2_buckets.htm",
         questions: &[
-            ask("Bucket name", "our-home-backup"),
-            ask("Bucket endpoint", "s3.eu-central-003.backblazeb2.com"),
-            ask("Key ID", ""),
-            secret("Application key"),
+            bucket_name(),
+            ask("Bucket endpoint", "s3.eu-central-003.backblazeb2.com", HOST),
+            ask("Key ID", "", KEY_ID),
+            secret("Application key", KEY),
         ],
         place: |answers| {
             let host = host(&answers[1]);
@@ -92,7 +111,10 @@ pub const SERVICES: &[Service] = &[
         about: "Fixed monthly price. Stored in Germany or Finland.",
         steps: "Order a Storage Box, then enable WebDAV and external access in its settings.",
         site: "https://console.hetzner.com",
-        questions: &[ask("Username", "u123456"), secret("Password")],
+        questions: &[
+            ask("Username", "u123456", |place| of_web_dav(place, |dav| &dav.username)),
+            secret("Password", |place| of_web_dav(place, |dav| dav.password.expose())),
+        ],
         place: |answers| {
             let username = answers[0].clone();
             if !username.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || username.is_empty() {
@@ -114,10 +136,10 @@ pub const SERVICES: &[Service] = &[
         steps: "Create a bucket, then an API token with read and write access to only this bucket.",
         site: "https://dash.cloudflare.com/?to=/:account/r2",
         questions: &[
-            ask("Bucket name", "our-home-backup"),
-            ask("Account ID", ""),
-            ask("Access key ID", ""),
-            secret("Secret access key"),
+            bucket_name(),
+            ask("Account ID", "", |place| HOST(place)?.split('.').next().map(Into::into)),
+            ask("Access key ID", "", KEY_ID),
+            secret("Secret access key", KEY),
         ],
         place: |answers| {
             let account = host(&answers[1]);
@@ -153,6 +175,47 @@ impl Service {
             return Err("Fill in all fields");
         }
         (self.place)(&answers)
+    }
+
+    /// The answers that lead to this very place. `None` if it is with another service.
+    fn answers(&self, place: &PlaceConfig) -> Option<Vec<String>> {
+        let answers: Vec<String> =
+            self.questions.iter().map(|question| (question.answer)(place)).collect::<Option<_>>()?;
+        let same = |found: PlaceConfig| serde_json::to_value(found).ok() == serde_json::to_value(place).ok();
+        self.place(&answers).is_ok_and(same).then_some(answers)
+    }
+}
+
+/// What to enter to get to a place again, with the name of the service. Nothing for a disk, which only has to be connected.
+pub fn sign_in(place: &PlaceConfig) -> Option<(String, Vec<(&'static str, String)>)> {
+    let answers = |service: &'static Service| Some((service, service.answers(place)?));
+    if let Some((service, answers)) = SERVICES.iter().find_map(answers) {
+        let labels = service.questions.iter().map(|question| question.label);
+        return Some((service.name.into(), labels.zip(answers).collect()));
+    }
+    // Whoever wrote this into the settings by hand knows what it means.
+    match place {
+        PlaceConfig::Folder(_) => None,
+        PlaceConfig::S3(s3) => {
+            let mut rows = vec![
+                ("Bucket name", s3.bucket.clone()),
+                ("Region", s3.region.clone()),
+                ("Folder", s3.prefix.clone()),
+                ("Access key ID", s3.access_key_id.clone()),
+                ("Secret access key", s3.secret_access_key.expose().into()),
+            ];
+            rows.extend(s3.storage_class.clone().map(|class| ("Storage class", class)));
+            Some((s3.endpoint.as_deref().map_or("Amazon S3", host).into(), rows))
+        }
+        PlaceConfig::WebDav(dav) => {
+            let rows = vec![
+                ("Address", dav.url.clone()),
+                ("Folder", dav.prefix.clone()),
+                ("Username", dav.username.clone()),
+                ("Password", dav.password.expose().into()),
+            ];
+            Some(("WebDAV".into(), rows))
+        }
     }
 }
 
@@ -206,5 +269,29 @@ mod tests {
         assert!(place("aws-deep-archive-stockholm", &["photos", "id", "key"]).unwrap().is_frozen());
         assert!(place("aws-deep-archive-stockholm", &["photos", "id", ""]).is_err());
         assert!(place("hetzner-storage-box", &["evil.example.com/", "secret"]).is_err());
+    }
+
+    #[test]
+    fn places_become_answers_again() {
+        let given: &[(&str, &[&str])] = &[
+            ("aws-deep-archive-frankfurt", &["photos", "AKIA1", "key"]),
+            ("aws-standard-stockholm", &["photos", "AKIA1", "key"]),
+            ("backblaze-b2", &["photos", "s3.eu-central-003.backblazeb2.com", "id", "key"]),
+            ("hetzner-storage-box", &["u123456-sub1", "secret"]),
+            ("cloudflare-r2", &["photos", "abc123", "id", "key"]),
+            ("wasabi", &["photos", "id", "key"]),
+        ];
+        for (id, answers) in given {
+            let name = SERVICES.iter().find(|service| service.id == *id).unwrap().name;
+            let (found, rows) = sign_in(&place(id, answers).unwrap()).unwrap();
+            assert_eq!(found, name);
+            assert_eq!(rows.iter().map(|(_, answer)| answer.as_str()).collect::<Vec<_>>(), *answers, "{id}");
+        }
+        // Not one of ours, so everything about it is there.
+        let PlaceConfig::S3(own) = place("wasabi", &["photos", "id", "key"]).unwrap() else { panic!() };
+        let own = S3 { endpoint: Some("https://nas.example:9000".into()), ..own };
+        let (name, rows) = sign_in(&PlaceConfig::S3(own)).unwrap();
+        assert_eq!((name.as_str(), rows.len()), ("nas.example:9000", 5));
+        assert!(sign_in(&PlaceConfig::Folder(hub_protocol::Folder { path: "/media/blue".into() })).is_none());
     }
 }

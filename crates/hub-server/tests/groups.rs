@@ -5,7 +5,7 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    TestHub, connect, database, family_with_leo, form,
+    TestHub, connect, family_with_leo, form,
     friends::{until, upload},
     refusal, role,
 };
@@ -15,6 +15,7 @@ use hub_client::{
     protocol::{
         Audience, ChangeFile, Changed, Chosen, Circle, Destination, HubLink, NewAlbum, NewFolder, NewPlace,
         ProblemCode, SavePlace,
+        activity::Filter,
         calendar::*,
         changes::Change,
         contacts::Contact,
@@ -99,8 +100,18 @@ async fn nobody_else_notices_a_surprise() {
     let of = Audience::Circle(circle.id);
     assert_eq!(anna.circles().await.unwrap(), [circle.clone()]);
     assert_eq!(leo.circles().await.unwrap(), []);
-    // Its database is ready before Leo listens.
+    // Its database is ready before Leo listens, and so is what Leo begins with.
     assert!(emil.calendars().await.unwrap().iter().all(|calendar| calendar.audience != of));
+    leo.calendars().await.unwrap();
+    // The hub makes the first one right after it starts, which can take a while on a busy computer.
+    let titles = async || -> Vec<String> {
+        let activity = leo.activity(None, Filter::Everything).await.unwrap();
+        activity.items.into_iter().map(|item| item.title).collect()
+    };
+    until("the first restore point", || async {
+        titles().await.contains(&"Created a restore point".to_owned()).then_some(())
+    })
+    .await;
     let (mut to_anna, mut to_leo) = (Box::pin(anna.changes()), Box::pin(leo.changes()));
     tokio::join!(quiet(&mut to_anna), quiet(&mut to_leo));
 
@@ -164,7 +175,7 @@ async fn nobody_else_notices_a_surprise() {
 
     // Leo hears nothing at all, not even that there is something they may not see.
     let heard = hears_something(&mut to_leo, Duration::from_secs(4)).await;
-    assert!(heard.is_none(), "{heard:?}");
+    assert!(heard.is_none(), "{heard:?}, and in Activity: {:?}", titles().await);
     assert!(
         leo.calendars()
             .await
@@ -262,7 +273,8 @@ async fn whoever_leaves_a_group_sees_nothing_of_it_at_once() {
     // Emil leaves. Nothing of it is left for them, and the hub's owner has no other way in.
     let mut to_emil = Box::pin(emil.changes());
     quiet(&mut to_emil).await;
-    anna.change_circle(id, "Football club".into(), vec![anna_id, leo_id]).await.unwrap();
+    let left = emil.change_circle(id, "Football club".into(), vec![anna_id, leo_id]).await.unwrap();
+    assert_eq!(left.people.len(), 2);
     assert_eq!(hears_something(&mut to_emil, Duration::from_secs(5)).await, Some(Changed::EVERYTHING));
     assert!(!sees_calendar(&emil, matches.id).await);
     assert_eq!(emil.circles().await.unwrap(), []);
@@ -529,10 +541,9 @@ async fn a_page_moves_with_everything_in_it() {
         let save = "insert into screens (screen, name, icon, about, code, made_by) values ($1, $2, 'gift', '', $3, $4)";
         sqlx::query(save).bind(page).bind(name).bind(code).bind(me.person.id).execute(own).await.unwrap();
     };
-    // Their own database is made when they first need it.
     let to_do = emil.screens().await.unwrap().into_iter().find(|screen| screen.name == "To-do").unwrap().id;
-    let mut own = database(&hub, "private", me.user_id).await;
-    sqlx::raw_sql(PRESENTS).execute(&mut own).await.unwrap();
+    let mut own = hub.private(me.user_id).await;
+    hub.assists(Some(me.user_id), PRESENTS).await;
     build(&mut own, page, "Presents", PAGE).await;
     act(&emil, page, "add", json!({ "name": "Kite for Leo" })).await;
     let item = page.to_string();
@@ -550,12 +561,9 @@ async fn a_page_moves_with_everything_in_it() {
     assert_eq!(titles(&emil.screen(page, &Touch::default()).await.unwrap()), ["Kite for Leo", "Drum"]);
     assert_eq!(refusal(leo.screen(page, &Touch::default()).await.unwrap_err()), ProblemCode::NotFound);
     assert!(leo.screens().await.unwrap().iter().all(|screen| screen.name != "Presents"));
-    let left: bool = sqlx::query_scalar("select to_regclass('presents') is null and to_regclass('shops') is null
-        and not exists (select from screens where name = 'Presents') and not exists (select from entities where kind = 'present')")
-        .fetch_one(&mut own)
-        .await
-        .unwrap();
-    assert!(left, "nothing stays behind");
+    let left = "select to_regclass('presents') is null and to_regclass('shops') is null
+        and not exists (select from screens where name = 'Presents') and not exists (select from entities where kind = 'present')";
+    assert!(hub.finds::<bool>(Some(me.user_id), left).await, "nothing stays behind");
     assert_eq!(refusal(anna.show_to(SCREENS, &item, Audience::Private).await.unwrap_err()), ProblemCode::Refused);
 
     // Everyone sees it after the birthday, and only whoever made it can hide it again.

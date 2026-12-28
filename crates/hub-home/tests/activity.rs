@@ -2,12 +2,12 @@
 
 mod common;
 
-use std::{path::PathBuf, time::Instant};
+use std::time::Instant;
 
-use common::open;
-use hub_home::{Circles, Entry, Journal, PrivateHomes};
+use common::{Hub, hub};
+use hub_home::{Circles, Entry, Journal, PrivateHomes, shared::EVERYBODY};
 use hub_live::Live;
-use hub_postgres::{AccountDatabases, Database, Engine};
+use hub_postgres::Database;
 use hub_protocol::activity::Filter;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -17,17 +17,15 @@ const EMIL: Uuid = Uuid::from_u128(1);
 #[tokio::test]
 async fn nothing_is_lost_when_the_hub_stops() {
     let folder = tempfile::tempdir().unwrap();
-    let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
-    let engine = Engine::start(&folder.path().join("postgres"), programs.as_deref(), "admin").await.unwrap();
-    let family = open(engine.admin(), "home").await;
+    let Hub { engine, rooms, .. } = hub(&folder.path().join("postgres"), "").await;
+    let family = rooms.seen_by(EVERYBODY).await.unwrap();
     let circles = Database { name: "circles", role: "circles", password: "circles", max_connections: 5 };
     let administrator = PgPool::connect_with(engine.admin().clone()).await.unwrap();
     circles.ensure(&administrator).await.unwrap();
     administrator.close().await;
     let live = Live::default();
     let circles = Circles::open(circles.pool(engine.admin()), live.clone()).await.unwrap();
-    let accounts = AccountDatabases::new(engine.admin().clone(), |_| Ok("private".into()));
-    let private = PrivateHomes::new(&accounts, vec![], live, circles);
+    let private = PrivateHomes::new(&rooms, vec![], live, circles);
     let journal = Journal::new(family.clone(), private.clone());
 
     // These wait for more of the same.

@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, Entity, Role, SharedString, Window, div, px};
-use hub_ui::{ActiveStyle, Button, Icon, Scrolls, StyledText, flyout};
+use hub_ui::{ActiveStyle, Button, Icon, Reachable, Scrolls, StyledText, flyout};
 use uuid::Uuid;
 
 use crate::{
@@ -58,6 +58,7 @@ impl ShareWhere {
                 .py(px(5.))
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.pick(id, cx)))
                 .child(face(&chat, px(28.), cx))
                 .child(

@@ -55,6 +55,13 @@ pub struct RemoteAccess {
     /// Where the hub serves the app for browsers. None if nothing leads there from the internet yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
+    /// Where it is on the hub's own computer, which needs nothing else: `http://localhost:7480`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub here: Option<String>,
+    /// Where other devices have it on the network at home and over a VPN, best guess first. Browsers warn there the first
+    /// time, because the hub has made the certificate itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub at_home: Vec<String>,
     #[serde(default)]
     pub relay: RelayInUse,
 }
@@ -98,11 +105,30 @@ pub struct NewRelay {
 }
 
 impl RemoteAccess {
-    /// Where people sign in with a browser now, the way they type it.
-    pub fn page_to_type(&self) -> Option<&str> {
-        let page = self.page.as_deref().filter(|_| self.who.browsers)?;
-        Some(page.trim_start_matches("https://").trim_end_matches('/'))
+    /// Whether people sign in with a browser at all.
+    pub fn lets_browsers_in(&self) -> bool {
+        self.who.browsers && self.has_page
     }
+
+    /// Where they do that from anywhere, the way they type it.
+    pub fn page_to_type(&self) -> Option<&str> {
+        self.page.as_deref().filter(|_| self.lets_browsers_in()).map(to_type)
+    }
+
+    /// Where another device at home has it, the way somebody types it. They have to type the `https://` as well.
+    pub fn at_home_to_type(&self) -> Option<&str> {
+        self.at_home.first().map(String::as_str).filter(|_| self.lets_browsers_in())
+    }
+
+    /// Where the hub's own computer has it, the way somebody types it there.
+    pub fn here_to_type(&self) -> Option<&str> {
+        self.here.as_deref().map(|here| here.trim_start_matches("http://"))
+    }
+}
+
+/// An address without what browsers add by themselves.
+fn to_type(address: &str) -> &str {
+    address.trim_start_matches("https://").trim_end_matches('/')
 }
 
 mod bytes32 {

@@ -2,12 +2,17 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Window, div, px};
-use hub_app::{ASSISTANT_MAY, Account, AskHub, Loaded, Part, Section, Seen, failure, go_to_part, keep_in, words::ago};
+use hub_app::{
+    ASSISTANT_MAY, Account, AskHub, INSTRUCTIONS, Loaded, Part, SKILLS, Section, Seen, failure, go_to, go_to_part,
+    keep_in, words::ago,
+};
 use hub_client::{
     Error,
     protocol::ai::{AiEvent, Permission},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, page, row, section};
+use hub_ui::{
+    ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, in_order, leads_to, page, row, row_icon, section,
+};
 
 use crate::{assistant::Assistant, autonomy::HowMuch, naming::Naming};
 
@@ -85,17 +90,22 @@ impl Mind {
         Some(Notice::new(Tone::Caution, "Something went wrong").text(words).into_any_element())
     }
 
-    /// What it goes by. All of it is in the wiki.
+    /// What it goes by, and where each of these is.
     fn knows(&self, cx: &Context<Self>) -> AnyElement {
-        let about = "They're in the wiki, where you can edit or delete them.";
-        let open = |id, name, part| Button::new(id, name).on_click(move |_, _, cx| go_to_part("wiki", part, cx));
-        let buttons = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(8.))
-            .child(open("open-instructions", "Open instructions", "Instructions"))
-            .child(open("open-memories", "Open memories", "Memories"));
-        section("Instructions and memories", about, cx).child(buttons).into_any_element()
+        let lead = |id: &'static str, icon, name: &'static str, about: &'static str, go: fn(&mut App)| {
+            let line = row(row_icon(icon, cx), name, about, Vec::new(), id == INSTRUCTIONS, cx);
+            leads_to(line, id, name, move |_, _, cx| go(cx), cx)
+        };
+        let all = Card::new()
+            .flush()
+            .child(lead(INSTRUCTIONS, Icon::Named("checklist"), "Instructions", "What you want it to do", |cx| {
+                go_to(INSTRUCTIONS, cx)
+            }))
+            .child(lead(SKILLS, Icon::Idea, "Skills", "How to do certain kinds of work", |cx| go_to(SKILLS, cx)))
+            .child(lead("memories", Icon::Notes, "Memories", "What it remembers from your chats, in the wiki", |cx| {
+                go_to_part("wiki", "Memories", cx)
+            }));
+        section("Personalization", "Your assistant uses these in its work.", cx).child(all).into_any_element()
     }
 
     /// Everything it may do.
@@ -123,16 +133,11 @@ impl Mind {
                 let key = permission.key.clone();
                 let take = Button::new(("take", index), "Remove")
                     .on_click(cx.listener(move |this, _, _, cx| this.take(key.clone(), cx)));
-                row(
-                    Icon::Shield.size(px(20.)).text_color(style.colors.accent_text),
-                    permission.about.clone(),
-                    format!("Allowed {}", ago(permission.created_at)),
-                    vec![take.into_any_element()],
-                    index == 0,
-                    cx,
-                )
+                let (about, allowed) = (permission.about.clone(), format!("Allowed {}", ago(permission.created_at)));
+                let take = vec![take.into_any_element()];
+                (permission.key.clone(), row(row_icon(Icon::Shield, cx), about, allowed, take, index == 0, cx))
             });
-            Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
+            Card::new().flush().child(in_order("allowed", px(0.), rows)).into_any_element()
         })
     }
 }

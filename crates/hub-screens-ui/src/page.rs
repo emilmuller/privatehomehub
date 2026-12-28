@@ -164,7 +164,7 @@ impl ScreenPage {
         }
         let remove = match self.screen.replaces {
             Some(_) => Picked::from("Restore original page").icon(Icon::Undo),
-            None => Picked::from("Delete screen").icon(Icon::Delete).note("The data isn't deleted"),
+            None => Picked::from("Delete page").icon(Icon::Delete).note("The data isn't deleted"),
         };
         let mut all = match self.screen.home {
             // Whatever else there is to do with it is up to the home it belongs to.
@@ -207,7 +207,7 @@ impl ScreenPage {
                 }
             });
         };
-        let more = Button::icon_only("more", Icon::More, "Screen options");
+        let more = Button::icon_only("more", Icon::More, "Page options");
         let sign = icon(&self.screen.icon).size(px(16.)).text_color(style.colors.accent_text);
         let toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
         let toolbar = match &self.screen.home {

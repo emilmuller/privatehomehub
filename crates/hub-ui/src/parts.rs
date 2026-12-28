@@ -2,9 +2,10 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Bounds, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels,
-    Point, Role, SharedString, Size, SpringAnimation, TextLayout, TimedTransformation, Transformation, Window, black,
-    canvas, div, fill, linear_color_stop, linear_gradient, percentage, point, px, svg, transparent_black, white,
+    AnimationExt, AnyElement, App, Bounds, BoxShadow, ClickEvent, Div, ElementId, FontWeight, Glide, Hsla, MouseButton,
+    Pixels, Point, Pose, Role, SharedString, Size, SpringAnimation, TextLayout, TimedTransformation, Transformation,
+    Window, black, canvas, div, fill, linear_color_stop, linear_gradient, percentage, point, posed, px, svg,
+    transparent_black, white,
 };
 
 use crate::{
@@ -395,17 +396,25 @@ impl RenderOnce for Door {
     }
 }
 
-type OnMenu = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+type OnMenu = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// How a [`Launcher`] is drawn right now. Whoever draws it can let it hop.
+/// Where a [`Launcher`] stands on its bar, and how it is drawn right now.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Pose {
-    /// All of what somebody can click.
+pub struct Stand {
+    /// All of what somebody can click, from the lower edge of the bar.
     pub size: Size<Pixels>,
-    /// How large the plate with the icon is, which stands in the middle of that.
+    /// How large the plate with the icon is while nothing has grown, and how far it is above that edge.
     pub plate: Pixels,
-    /// How far above its place it is.
-    pub lift: Pixels,
+    pub under: Pixels,
+    /// How many times as large it is now, how many times it gets at most, and how far it is beside and above its place.
+    pub scale: f32,
+    pub most: f32,
+    pub moved: Point<Pixels>,
+}
+
+impl Stand {
+    /// The tile on which a plate stands is a little larger, and that is what grows.
+    const FOOT: f32 = 1.115;
 }
 
 /// Something to open: its icon, and how many new things wait there.
@@ -414,9 +423,10 @@ pub struct Launcher {
     id: ElementId,
     icon: Icon,
     name: SharedString,
-    pose: Pose,
+    stand: Stand,
     waiting: usize,
-    is_open: bool,
+    dot: f32,
+    is_dark: bool,
     on_click: OnClick,
     on_menu: Option<OnMenu>,
 }
@@ -426,16 +436,17 @@ impl Launcher {
         id: impl Into<ElementId>,
         icon: Icon,
         name: impl Into<SharedString>,
-        pose: Pose,
+        stand: Stand,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             id: id.into(),
             icon,
             name: name.into(),
-            pose,
+            stand,
             waiting: 0,
-            is_open: false,
+            dot: 0.,
+            is_dark: false,
             on_click: Rc::new(on_click),
             on_menu: None,
         }
@@ -446,14 +457,20 @@ impl Launcher {
         self
     }
 
-    /// With a dot under it.
-    pub fn open(mut self, is_open: bool) -> Self {
-        self.is_open = is_open;
+    /// With a dot under it, which says that it's open. This is how much of it can be seen, from 0 to 1.
+    pub fn dot(mut self, dot: f32) -> Self {
+        self.dot = dot;
         self
     }
 
-    /// Called with where somebody clicked with the right button.
-    pub fn on_menu(mut self, on_menu: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+    /// As dark as while somebody presses it, for as long as its menu is open.
+    pub fn dark(mut self, is_dark: bool) -> Self {
+        self.is_dark = is_dark;
+        self
+    }
+
+    /// Called when somebody clicks it with the right button.
+    pub fn on_menu(mut self, on_menu: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_menu = Some(Rc::new(on_menu));
         self
     }
@@ -470,26 +487,49 @@ impl RenderOnce for Launcher {
             0 => self.name.clone(),
             count => format!("{}, {count} new", self.name).into(),
         };
-        let Pose { size, plate, lift } = self.pose;
-        let (aside, under) = ((size.width - plate) / 2., (size.height - plate) / 2.);
+        let Stand { size, plate, under, scale, most, mut moved } = self.stand;
+        let has_grown = (scale - 1.).abs() > 0.001;
+        if !has_grown {
+            // An icon between two pixels isn't sharp. One that grows is always between some.
+            let unit = window.scale_factor();
+            moved = moved.map(|length| px((length.as_f32() * unit).round() / unit));
+        }
+        let aside = (size.width - plate) / 2.;
         let round = plate * AppIcon::ROUND;
-        let badge = (self.waiting > 0)
-            .then(|| div().absolute().top(px(-6.)).left(plate - px(13.)).child(icon_badge(self.waiting, &style)));
+        // The number has as many pixels as it gets when its icon is largest. It would be blurry with fewer.
+        let larger = if has_grown { most } else { 1. };
+        let badge = (self.waiting > 0).then(|| {
+            let badge = div().relative().size(plate).child(badge_of(self.waiting, plate, larger, &style));
+            let badge = posed("badge", badge).around(point(1., 0.)).at(Pose::REST.scaled(1. / larger), Glide::AtOnce);
+            div().absolute().inset_0().child(badge)
+        });
         // It gives way at once.
+        let dark = black().opacity(0.4);
         let pressed = div()
             .id("pressed")
             .absolute()
             .inset_0()
             .rounded(round)
-            .group_active(self.name.clone(), |this| this.bg(black().opacity(0.4)));
+            .when(self.is_dark, |this| this.bg(dark))
+            .group_active(self.name.clone(), |this| this.bg(dark));
+        let icon = AppIcon::new(self.icon, plate);
         let plate = div()
             .absolute()
             .left(aside)
-            .bottom(under + lift)
-            .child(AppIcon::new(self.icon, plate))
+            .bottom(under)
+            // One that has grown would be blurry with only the pixels of a small one.
+            .child(if has_grown { icon.sharp_up_to(plate * most) } else { icon })
             .child(pressed)
             .children(focus.ring(round, &style))
             .children(badge);
+        let now = Pose::REST.scaled(scale).moved(moved.x, moved.y);
+        let plate = posed("plate", plate).around(point(0.5, Stand::FOOT)).at(now, Glide::AtOnce);
+        // It stays on the ground, whatever its icon does.
+        let dot = (self.dot > 0.).then(|| {
+            let dot = div().absolute().left((size.width - DOT) / 2.).bottom(DOT).size(DOT).rounded_full();
+            let beside = Pose::REST.moved(moved.x, px(0.));
+            posed("dot", dot.bg(c.text.opacity(0.85 * self.dot))).at(beside, Glide::AtOnce)
+        });
         div()
             .id(self.id)
             .group(self.name)
@@ -502,16 +542,12 @@ impl RenderOnce for Launcher {
             .h(size.height)
             .on_click(move |event, window, cx| on_click(event, window, cx))
             .when_some(self.on_menu, |this, on_menu| {
-                this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                this.on_mouse_down(MouseButton::Right, move |_, window, cx| {
                     cx.stop_propagation();
-                    on_menu(event.position, window, cx);
+                    on_menu(window, cx);
                 })
             })
-            .when(self.is_open, |this| {
-                let dot = div().size(DOT).rounded_full().bg(c.text.opacity(0.75));
-                let below = ((under - DOT) / 2.).floor();
-                this.child(div().absolute().left_0().right_0().bottom(below).flex().justify_center().child(dot))
-            })
+            .children(dot)
             .child(plate)
     }
 }
@@ -521,9 +557,22 @@ pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
     number(count, style.colors.accent_ground, style.colors.on_accent, style)
 }
 
-/// The same on the icon of an app, where it is red as everywhere else.
-pub fn icon_badge(count: usize, style: &Style) -> impl IntoElement + use<> {
-    number(count, style.colors.alert, gpui_kit::white(), style)
+/// The same on the icon of an app, over its upper right corner. It is red there, as everywhere else. Two digits fit into
+/// the circle, and more of them reach further into the icon, never to what is beside that. It goes into the `relative` box
+/// of an icon this large. The sizes are those of macOS.
+pub fn icon_badge(count: usize, icon: Pixels, style: &Style) -> impl IntoElement + use<> {
+    badge_of(count, icon, 1., style)
+}
+
+/// The same with everything on it this many times as large.
+fn badge_of(count: usize, icon: Pixels, larger: f32, style: &Style) -> Div {
+    let high = (icon * 0.42 + px(2.7)).round().max(px(18.)) * larger;
+    // It can be told from an icon of the same color.
+    let shadow = BoxShadow::new(px(0.), px(larger), black().opacity(0.25)).blur_radius(px(3. * larger));
+    let badge = number(count, style.colors.alert, white(), style);
+    let badge =
+        badge.letters(style.metrics.fine.times(larger)).h(high).min_w(high).px(high * 0.175).shadow(vec![shadow]);
+    div().absolute().top(icon * larger * -0.13).right(icon * larger * -0.11).child(badge)
 }
 
 /// The same for what nobody wants to be reminded of, such as a muted chat.
@@ -531,7 +580,7 @@ pub fn quiet_badge(count: usize, style: &Style) -> impl IntoElement + use<> {
     number(count, style.colors.selected, style.colors.text_secondary, style)
 }
 
-fn number(count: usize, behind: Hsla, ink: Hsla, style: &Style) -> impl IntoElement + use<> {
+fn number(count: usize, behind: Hsla, ink: Hsla, style: &Style) -> Div {
     let count = if count > 99 { "99+".into() } else { count.to_string() };
     div()
         .flex()

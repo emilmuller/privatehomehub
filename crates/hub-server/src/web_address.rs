@@ -1,7 +1,9 @@
 //! Sets up the address that leads to the hub from the internet, and looks whether it does. See [`hub_web_address`].
 
+mod direct;
+
 use std::{
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -11,7 +13,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::get,
+    routing::{get, post},
 };
 use hub_live::{Live, To};
 use hub_notice::{Answer, Asked, Lookout};
@@ -26,9 +28,14 @@ use hub_web_address::{Funnel, FunnelState, WebAddress, name_for};
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use reqwest::{Client, Url, redirect::Policy};
-use tokio::{task::JoinHandle, time::sleep};
+use tokio::{
+    sync::{Notify, watch},
+    task::JoinHandle,
+    time::{sleep, timeout},
+};
+use url::Host;
 
-use crate::app::App;
+use crate::{app::App, away::Away, front::Front};
 
 /// How often to look whether the address leads to the hub, and how often while it does not. A name is new to the internet
 /// for some minutes.
@@ -45,7 +52,7 @@ const SOON: SignedDuration = SignedDuration::from_hours(24 * 7);
 const NEWS: SignedDuration = SignedDuration::from_hours(24 * 14);
 
 pub fn router() -> Router<App> {
-    Router::new().route("/hub/web-address", get(show).put(choose))
+    Router::new().route("/hub/web-address", get(show).put(choose)).route("/hub/web-address/look", post(look))
 }
 
 async fn show(State(address): State<AtAddress>, _: Administrator) -> Result<Json<WebAddressSetup>, ApiError> {
@@ -58,7 +65,18 @@ async fn show(State(address): State<AtAddress>, _: Administrator) -> Result<Json
         expires: now.expires,
         has_tailscale: address.0.program.is_some(),
         listens_at: address.0.listens_at.clone(),
+        listens_at_home: address.0.front.will_be_at(),
+        public: address.0.public.lock().map(|public| public.to_string()),
     }))
+}
+
+/// Somebody has changed something, such as in the router, and doesn't want to wait until the hub looks again.
+async fn look(State(address): State<AtAddress>, _: Administrator) -> StatusCode {
+    let mut looked = address.0.looked.subscribe();
+    address.0.look_again.notify_one();
+    // Whatever takes longer than this comes later, like all news.
+    _ = timeout(PATIENCE, looked.changed()).await;
+    StatusCode::NO_CONTENT
 }
 
 async fn choose(
@@ -86,6 +104,11 @@ pub struct Setup {
     pub listens_at: SocketAddr,
     /// The address that the hub was started with.
     pub given: Option<String>,
+    /// Where the hub answers browsers itself.
+    pub front: Front,
+    /// Who makes the certificates for that.
+    pub certificates_from: String,
+    pub away: Away,
 }
 
 struct Inner {
@@ -96,6 +119,14 @@ struct Inner {
     folder: PathBuf,
     listens_at: String,
     given: Option<String>,
+    front: Front,
+    certificates_from: String,
+    away: Away,
+    /// Which address the home has on the internet.
+    public: Mutex<Option<IpAddr>>,
+    look_again: Notify,
+    /// Says so each time the hub has looked.
+    looked: watch::Sender<()>,
     web: Client,
     /// Only this hub knows it, so it finds out with it whether an address leads here.
     mark: String,
@@ -119,7 +150,7 @@ struct Now {
 
 impl AtAddress {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
-        let Setup { address, vault, live, program, folder, listens_at, given } = setup;
+        let Setup { address, vault, live, program, folder, listens_at, given, front, certificates_from, away } = setup;
         let web = Client::builder().redirect(Policy::none()).timeout(PATIENCE).pool_max_idle_per_host(0).build()?;
         let mut mark = [0; 16];
         hub_primitives::random(&mut mark);
@@ -132,6 +163,12 @@ impl AtAddress {
             folder,
             listens_at: format!("http://127.0.0.1:{}", listens_at.port()),
             given,
+            front,
+            certificates_from,
+            away,
+            public: Mutex::default(),
+            look_again: Notify::new(),
+            looked: watch::Sender::default(),
             web,
             mark: data_encoding::HEXLOWER.encode(&mark),
             work: Default::default(),
@@ -169,14 +206,21 @@ impl AtAddress {
                 Ok(AddressFrom::Tailscale { name })
             }
             AddressFrom::Own { address } => {
-                let typed = address.trim().trim_end_matches('/');
-                let whole = if typed.contains("://") { typed.into() } else { format!("https://{typed}") };
-                let url = Url::parse(&whole).ok().filter(|url| {
-                    let is_plain = url.path() == "/" && url.query().is_none() && url.username().is_empty();
-                    url.scheme() == "https" && url.domain().is_some_and(|name| name.contains('.')) && is_plain
-                });
+                let url = web_address(&address).filter(has_name);
                 let url = url.ok_or_else(|| ApiError::refused("Enter an address like https://home.example.com"))?;
                 Ok(AddressFrom::Own { address: url.origin().ascii_serialization() })
+            }
+            AddressFrom::Direct { host: None } => Ok(AddressFrom::Direct { host: None }),
+            AddressFrom::Direct { host: Some(typed) } => {
+                let is_public = |url: &Url| match url.host() {
+                    Some(Host::Ipv4(ip)) => hub_entrance::is_public(ip.into()),
+                    _ => has_name(url),
+                };
+                // Browsers go to port 443, and so does whoever makes the certificate.
+                let url = web_address(&typed).filter(|url| is_public(url) && url.port().is_none());
+                let host = url.as_ref().and_then(Url::host_str);
+                let host = host.ok_or_else(|| ApiError::refused("Enter a domain like home.example.com"))?;
+                Ok(AddressFrom::Direct { host: Some(host.to_owned()) })
             }
         }
     }
@@ -188,6 +232,7 @@ impl AtAddress {
         }
         self.0.vault.set_web_address(from.as_ref()).await?;
         let stays_at_tailscale = matches!(from, Some(AddressFrom::Tailscale { .. }));
+        let is_direct = |from: &Option<AddressFrom>| matches!(from, Some(AddressFrom::Direct { .. }));
         let work = std::mem::take(&mut *self.0.work.lock().await);
         if let Some(follows) = work.follows {
             follows.abort();
@@ -197,6 +242,14 @@ impl AtAddress {
         {
             // The device would stay in the list of their Tailscale network for ever.
             funnel.forget().await;
+        }
+        self.0.front.entrance().close();
+        if is_direct(&before) && !is_direct(&from) {
+            // It takes some seconds until the router has answered.
+            tokio::spawn(hub_entrance::close(self.0.front.port()));
+        }
+        if from.is_none() {
+            self.0.front.for_address(false).await?;
         }
         self.0.address.set(None);
         self.begin(from).await;
@@ -211,8 +264,13 @@ impl AtAddress {
                 None => self.say(AddressState::Off, None),
             },
             Some(AddressFrom::Own { address }) => {
+                // What leads it here may be on another device at home.
+                if let Err(error) = self.0.front.for_address(true).await {
+                    tracing::warn!("Other devices at home can't lead the address to the hub: {error:#}");
+                }
                 work.follows = Some(tokio::spawn(self.clone().look_after(address)));
             }
+            Some(AddressFrom::Direct { host }) => work.follows = Some(tokio::spawn(self.clone().go_direct(host))),
             Some(AddressFrom::Tailscale { name }) => {
                 let Some(program) = self.0.program.clone() else {
                     let error = "This version of the hub can't use Tailscale".into();
@@ -227,7 +285,7 @@ impl AtAddress {
     }
 
     /// Does what Tailscale says.
-    async fn follow(self, mut funnel: tokio::sync::watch::Receiver<FunnelState>) {
+    async fn follow(self, mut funnel: watch::Receiver<FunnelState>) {
         loop {
             let now = funnel.borrow_and_update().clone();
             let state = match now {
@@ -275,14 +333,16 @@ impl AtAddress {
                 self.say(AddressState::Fails { leads_elsewhere: leads_here == Some(false) }, expires);
             }
             let is_new = !has_worked && began.elapsed() < NEW;
-            sleep(if leads_here == Some(true) {
-                LOOKS
-            } else if is_new {
-                LOOKS_AT_FIRST
-            } else {
-                LOOKS_AGAIN
-            })
-            .await;
+            let pause = match leads_here {
+                Some(true) => LOOKS,
+                _ if is_new => LOOKS_AT_FIRST,
+                _ => LOOKS_AGAIN,
+            };
+            self.0.looked.send_replace(());
+            tokio::select! {
+                () = sleep(pause) => {}
+                () = self.0.look_again.notified() => {}
+            }
         }
     }
 
@@ -333,12 +393,24 @@ fn notices(known: &KnownAddress, now: &Now, asked: &Asked) -> Vec<Notice> {
             format!("Sign in to Tailscale again to use {address}."),
             Weight::Urgent,
         )),
-        AddressState::Fails { .. } | AddressState::Broken { .. } if lasts => all.push(notice(
-            format!("fails@{}", now.since.as_second()),
-            "Your home's web address isn't working".into(),
-            format!("Your hub can't be reached at {address}, so links you share and signing in on the web don't work."),
-            Weight::Matters,
-        )),
+        AddressState::Fails { .. }
+        | AddressState::Broken { .. }
+        | AddressState::Forward { .. }
+        | AddressState::Firewall
+        | AddressState::Point { .. }
+        | AddressState::NoPublicAddress
+        | AddressState::SharedAddress
+            if lasts =>
+        {
+            all.push(notice(
+                format!("fails@{}", now.since.as_second()),
+                "Your home's web address isn't working".into(),
+                format!(
+                    "Your hub can't be reached at {address}, so links you share and signing in on the web don't work."
+                ),
+                Weight::Matters,
+            ));
+        }
         _ => {}
     }
     if let Some(expires) = now.expires.filter(|expires| asked.now.duration_until(*expires) < SOON)
@@ -367,6 +439,19 @@ fn notices(known: &KnownAddress, now: &Now, asked: &Asked) -> Vec<Notice> {
         ));
     }
     all
+}
+
+/// What somebody typed, if it is a whole website and not a page of one.
+fn web_address(typed: &str) -> Option<Url> {
+    let typed = typed.trim().trim_end_matches('/');
+    let whole = if typed.contains("://") { typed.into() } else { format!("https://{typed}") };
+    Url::parse(&whole).ok().filter(|url| {
+        url.scheme() == "https" && url.path() == "/" && url.query().is_none() && url.username().is_empty()
+    })
+}
+
+fn has_name(url: &Url) -> bool {
+    url.domain().is_some_and(|name| name.contains('.'))
 }
 
 fn plain(address: &str) -> &str {

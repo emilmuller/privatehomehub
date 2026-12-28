@@ -11,15 +11,15 @@ use hub_ui::{ActiveStyle, Asked, Button, Field, StyledText, close_dialog, dialog
 const LETTERS: usize = 8;
 
 struct SignInOnBrowser {
-    /// Where the browser shows it.
-    page: SharedString,
+    /// Where the browser shows it, if that is the same everywhere.
+    page: Option<SharedString>,
     code: Entity<InputState>,
     errand: Errand,
     /// The browser that shows the code.
     found: Option<Browser>,
 }
 
-pub(super) fn sign_in_on_browser(page: SharedString, window: &mut Window, cx: &mut App) {
+pub(super) fn sign_in_on_browser(page: Option<SharedString>, window: &mut Window, cx: &mut App) {
     let make = move |window: &mut Window, cx: &mut App| {
         let view = cx.new(|cx| SignInOnBrowser::new(page, window, cx));
         let focus = view.read(cx).code.read(cx).focus_handle(cx);
@@ -42,7 +42,7 @@ impl HubForm for SignInOnBrowser {
 }
 
 impl SignInOnBrowser {
-    fn new(page: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(page: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self { page, code: Self::field("abcd-2345", window, cx), errand: Errand::default(), found: None }
     }
 
@@ -71,10 +71,12 @@ impl SignInOnBrowser {
             .disabled(self.typed(cx).is_none())
             .on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
-        let words = format!(
-            "In the browser, open {} and select “Approve on another device”. Then enter the code it shows.",
-            self.page
-        );
+        let words = match &self.page {
+            Some(page) => format!(
+                "In the browser, open {page} and select “Approve on another device”. Then enter the code it shows."
+            ),
+            None => "In the browser, select “Approve on another device”. Then enter the code it shows.".into(),
+        };
         div()
             .flex()
             .flex_col()

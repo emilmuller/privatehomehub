@@ -8,6 +8,7 @@ use std::{collections::HashMap, sync::Arc};
 use hub_protocol::{
     Audience,
     ai::ConversationKind,
+    plan::PLAN,
     screens::{Keep, Look, Touch},
 };
 use hub_screens::{Acting, Ran, Reach, Task, Viewer, outline};
@@ -33,19 +34,19 @@ const COMPLETE: &str = "It is in the conversation now. This was the end of your 
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ShowInput {
-    /// Your answer in words, in Markdown, which stands above the piece: "It is under warranty until 14 March 2028." People
-    /// read it as you write it. What you say before a call instead can get lost.
+    /// What the piece does not say, in a sentence or two of Markdown that stand above it: "Yes, it is under warranty until
+    /// 14 March 2028." People read it as you write it. What you say before a call instead can get lost.
     #[serde(default)]
     #[expect(dead_code, reason = "The conversation takes it from the call while it is still being written")]
     answer: Option<String>,
-    /// What it shows, in a few words for people, such as "What is left to pack".
+    /// What it shows, in a few words for people.
     title: String,
     /// The database that sql works with. Leave it out if it needs none. Every other one can also read home with family_sql.
     #[serde(default)]
     place: Option<Place>,
+    /// JavaScript that calls the functions above. Data alone shows nothing.
     code: String,
-    /// True if your answer ends here, which it usually does. You are not asked again then, so everything you
-    /// have to say is in `answer`.
+    /// True if your answer ends here, which it usually does. Then everything that you have to say is in `answer`.
     last: bool,
 }
 
@@ -90,7 +91,8 @@ impl Job for Show {
             return Ok(None);
         }
         let question = |who: &str| format!("Let “{}” change data that {who} can see?", input.title);
-        sharing(work, &there, question, Exactly { code: input.code.clone(), ..Exactly::default() }).await
+        let details = "It only changes data when someone uses it.".into();
+        sharing(work, &there, question, Exactly { details, code: input.code.clone(), ..Exactly::default() }).await
     }
 
     /// What it would be, so that somebody sees more than its program before they say yes.
@@ -286,6 +288,8 @@ pub fn is_end(path: &[Entry]) -> bool {
             Body::Result { name, output, failed: false, .. } if AnswerFor::is_passed_on(name, output) => ended = true,
             // What comes after them is a letter.
             Body::Result { name, failed: false, .. } if [SUGGEST, REPORT].contains(&&**name) => ended = true,
+            // With the last step, everything is said as well.
+            Body::Result { name, failed: false, .. } if name == PLAN => {}
             // Something else was looked up or went wrong at the same time.
             Body::Result { .. } | Body::Person { .. } | Body::Notice { .. } => return false,
             Body::Ai { .. } => return ended,
@@ -293,6 +297,19 @@ pub fn is_end(path: &[Entry]) -> bool {
         }
     }
     false
+}
+
+/// Whether the AI has said in its last step that its answer ends with a piece. If something else ran at the same time, it
+/// still gets to see what came of that, but it may have nothing to add.
+pub fn has_ended(path: &[Entry]) -> bool {
+    let since = path.iter().rev().take_while(|entry| match &entry.body {
+        Body::Person { .. } | Body::Notice { .. } => false,
+        Body::Ai { reply, .. } => reply.is_empty(),
+        _ => true,
+    });
+    since
+        .into_iter()
+        .any(|entry| matches!(&entry.body, Body::Result { output, failed: false, .. } if output == COMPLETE))
 }
 
 /// What a call shows, in words, for search and for whoever cannot see it.

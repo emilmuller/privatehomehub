@@ -7,7 +7,7 @@ use axum::{
 };
 use hub_dates::{holidays, time_zone};
 use hub_home::Doer;
-use hub_protocol::{ProblemCode, calendar::*, changes::DeletedBy};
+use hub_protocol::{AskedBy, ProblemCode, calendar::*, changes::DeletedBy};
 use hub_web::{ApiError, Area, Body, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
@@ -235,9 +235,9 @@ async fn bring(
 async fn agenda(
     State(calendars): State<Calendars>,
     me: SignedIn,
-    Body(request): Body<AgendaRequest>,
+    Body(AskedBy { asked, reader }): Body<AskedBy<AgendaRequest>>,
 ) -> Result<Json<Agenda>> {
-    Ok(Json(calendars.agenda(viewer(&me), &request).await?))
+    Ok(Json(calendars.agenda_for(viewer(&me), &asked, &reader).await?))
 }
 
 #[derive(Deserialize)]

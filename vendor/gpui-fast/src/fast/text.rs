@@ -240,7 +240,8 @@ fn measure_inputs(
     }
 }
 
-/// [`TextLayout`]'s prepaint: notes the bounds the text is painted in.
+/// [`TextLayout`]'s prepaint: notes the bounds the text is painted in, and tells
+/// assistive technology about it (see [`crate::fast::said`]).
 ///
 /// Text should be measured by the time it is prepainted: carried over from
 /// last frame as its layout is requested, or by Taffy as it lays the text's
@@ -253,7 +254,7 @@ fn measure_inputs(
 pub(crate) fn prepaint_text(
     layout: &TextLayout,
     bounds: Bounds<Pixels>,
-    text: &str,
+    text: &SharedString,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -262,12 +263,7 @@ pub(crate) fn prepaint_text(
             "text reached prepaint unmeasured; measured there as plain text",
             text,
         );
-        let inputs = measure_inputs(
-            layout,
-            SharedString::from(text.to_owned()),
-            Vec::new(),
-            window,
-        );
+        let inputs = measure_inputs(layout, text.clone(), Vec::new(), window);
         // A node no layout reached has no size: lay the text out unwrapped
         // rather than a glyph to a line.
         let (known, available) = if bounds.size.width > Pixels::ZERO {
@@ -286,6 +282,7 @@ pub(crate) fn prepaint_text(
     if let Some(inner) = layout.0.borrow_mut().as_mut() {
         inner.bounds = Some(bounds);
     }
+    crate::fast::said::say(window, text, bounds);
 }
 
 /// Whether [`TextLayout`]'s paint can paint the text: it was measured and
@@ -433,6 +430,7 @@ fn measure_text(
         && truncate_width.is_none()
         && text_layout.truncate_width.is_none()
     {
+        crate::fast::baseline::note(&text_layout.lines, line_height);
         return size;
     }
 
@@ -531,6 +529,7 @@ fn measure_text(
         size.height += line_size.height;
         size.width = size.width.max(line_size.width).ceil();
     }
+    crate::fast::baseline::note(&lines, line_height);
     layout.0.borrow_mut().replace(TextLayoutInner {
         lines,
         len,

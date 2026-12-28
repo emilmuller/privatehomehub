@@ -162,6 +162,7 @@ fn random() -> String {
     BASE64URL_NOPAD.encode(&bytes)
 }
 
+/// What to say when a service doesn't take a key any more. There is no password that somebody could have mistyped.
 pub fn again() -> Error {
     Error::SignIn("The hub needs to sign in to this account again".into())
 }

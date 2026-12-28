@@ -30,8 +30,13 @@ pub const USUAL: Glide = Glide::Spring(USUAL_SPRING);
 /// The same for `with_spring`.
 pub const USUAL_SPRING: SpringConfig = SpringConfig::answers(0.5, 1.);
 
+/// What waits for something that comes in the usual way.
+const AFTER_IT: Glide = Glide::curve(600, [0.85, 0., 1., 1.]);
+
 /// A line in a list comes or goes, and the others make room.
 pub const ROOM: Glide = Glide::curve(200, EASE_OUT);
+/// It goes where it was, before the next one gets there. Nobody can read two lines in the same place.
+pub const MAKES_WAY: Glide = Glide::curve(100, EASE_OUT);
 /// Something goes to another place in its list.
 pub const MOVES: Glide = Glide::curve(400, EASE_OUT);
 /// A sidebar comes or goes.
@@ -47,6 +52,9 @@ const POPOVER_GOES: Glide = Glide::spring(0.35, 0.85);
 const ALERT_COMES: Glide = Glide::curve(250, EASE);
 /// It goes.
 pub const ALERT_GOES: Glide = Glide::curve(200, EASE);
+/// A line of words about what somebody just did comes, often where the buttons for it still fade. It begins slowly, so that
+/// they are gone by then.
+const SAYS: Glide = Glide::curve(350, [0.6, 0., 0.2, 1.]);
 /// A window gets darker while a dialog above it waits for an answer, and lighter again after it.
 pub(crate) const DIMS: Glide = Glide::curve(250, EVENLY);
 
@@ -60,6 +68,12 @@ pub(crate) const PRESS: Glide = Glide::curve(125, EASE_OUT);
 /// Glass that somebody presses gets this much wider.
 const SWELLS: Pixels = px(2.5);
 const PRESSED: Glide = Glide::spring(0.24, 0.65);
+
+/// A small sign that somebody puts on something, such as an emoji on a message, comes.
+const POPS: Glide = Glide::spring(0.32, 0.65);
+
+/// How long the light behind something stays that somebody was led to.
+pub const SHINES: Duration = Duration::from_millis(1600);
 
 /// The words that say what something is come at once, when the pointer has rested on it for a while. They stay a little
 /// longer than the pointer does, and whoever goes on to something else reads the next ones right away.
@@ -79,6 +93,9 @@ pub const PROGRESS: Glide = Glide::curve(500, EASE_IN_OUT);
 pub const PHOTO_OPENS: Glide = Glide::curve(250, EASE_OUT);
 /// It goes back into it.
 pub const PHOTO_CLOSES: Glide = Glide::curve(230, EASE_IN_OUT);
+
+/// The photos on the wall get another size.
+pub const ZOOMS: Glide = Glide::curve(300, EASE_OUT);
 
 /// The usual curve for something that has a time of its own, from 0 to 1.
 pub fn ease(t: f32) -> f32 {
@@ -113,14 +130,18 @@ impl Moves for Glide {
     }
 
     fn transition(self) -> Transition {
-        let takes = self.takes();
-        Transition::new(takes).ease(move |t| self.share(takes.mul_f32(t)))
+        Transition::new(self.takes()).ease(move |t| part(self, t))
     }
 
     fn animation(self) -> Animation {
-        let takes = self.takes();
-        Animation::new(takes).with_easing(move |t| self.share(takes.mul_f32(t)))
+        Animation::new(self.takes()).with_easing(move |t| part(self, t))
     }
+}
+
+/// Where something is after this part of the time that it takes. A spring is only nearly there then, and whoever stops
+/// drawing it at that point would leave the rest of it in view.
+fn part(glide: Glide, t: f32) -> f32 {
+    if t < 1. { glide.share(glide.takes().mul_f32(t)) } else { 1. }
 }
 
 /// How close to its end something counts as there, as a share of its way.
@@ -253,10 +274,20 @@ pub trait Appears: IntoElement + 'static {
         self.comes_from(Pose::AWAY, USUAL, id)
     }
 
+    /// The same for words that belong to something which is still on its way there, so that it doesn't cross them.
+    fn appears_after(self, id: impl Into<ElementId>) -> Posed {
+        self.comes_from(Pose::AWAY, AFTER_IT, id)
+    }
+
     /// For something that says what just happened, above everything else: grows a little as it appears, as an alert does,
     /// and fades when it's taken away.
     fn alerts(self, id: impl Into<ElementId>) -> Posed {
         posed(id, self).comes(Pose::AWAY.scaled(0.9), ALERT_COMES).goes(Pose::AWAY, ALERT_GOES)
+    }
+
+    /// The same for a line of words that takes the place of the buttons somebody just used.
+    fn says(self, id: impl Into<ElementId>) -> Posed {
+        posed(id, self).comes(Pose::AWAY.scaled(0.9), SAYS).goes(Pose::AWAY, ALERT_GOES)
     }
 
     /// Grows out of what opened it, and shrinks back into it when it's taken away.
@@ -274,9 +305,22 @@ pub trait Appears: IntoElement + 'static {
         posed(id, self).goes(Pose::AWAY, MENU_GOES)
     }
 
+    /// For a small sign that somebody just put on something: grows from nothing, and a little further than it has to.
+    fn pops(self, id: impl Into<ElementId>) -> Posed {
+        posed(id, self).comes(Pose::AWAY.scaled(0.), POPS)
+    }
+
     /// Gets a little larger while somebody presses it, as everything does that floats on glass of its own.
     fn swells(self, id: impl Into<ElementId>) -> Posed {
         posed(id, self).swells_when_pressed(SWELLS, PRESSED)
+    }
+
+    /// Is there at once and goes slowly by itself, such as the light behind something that somebody was led to. Leave it
+    /// out after [`SHINES`]. Until then it stays as it is for people who want no animations.
+    fn shines(self, id: impl Into<ElementId>, cx: &App) -> Posed {
+        let glide = Glide::Curve(SHINES, EVENLY);
+        let goes = if cx.reduce_motion() { Pose::REST } else { Pose::AWAY };
+        posed(id, self).comes(Pose::REST, glide).at(goes, glide)
     }
 
     /// Is there or not, and goes softly from one to the other. It keeps its place either way.
@@ -306,6 +350,15 @@ pub(crate) trait Late: IntoElement + 'static {
 }
 
 impl<E: IntoElement + 'static> Late for E {}
+
+/// Draws a view once more after this long, for what it leaves out by then.
+pub fn again_after<V: 'static>(long: Duration, cx: &mut Context<V>) {
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(long).await;
+        let _ = this.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+}
 
 /// Goes beside an SVG with a [`TimedTransformation`](gpui_kit::TimedTransformation), which the graphics card moves without
 /// anything being drawn again. A list that somebody scrolls keeps a picture of its rows, and nothing moves in a picture. It
@@ -351,7 +404,15 @@ pub fn mix(from: f32, to: f32, share: f32) -> f32 {
     from + (to - from) * share
 }
 
-/// How large something is that pops up, at any time from 0 to 1: from nearly nothing to larger than it is, and back.
-pub fn pop(t: f32) -> f32 {
-    1. - (-5. * t).exp() * (7. * t).cos() * 0.8 * (1. - t)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_fades_is_gone_in_the_end() {
+        for glide in [USUAL, MOVES, ZOOMS] {
+            assert_eq!(part(glide, 0.), 0.);
+            assert_eq!(part(glide, 1.), 1.);
+        }
+    }
 }

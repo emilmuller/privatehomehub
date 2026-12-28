@@ -10,6 +10,7 @@
 //! - [`conversations`] knows which chats with the assistant there are and what is new in them.
 //! - [`conversation`] is one with the assistant, with what it did for each answer. [`tasks`] says when it works by itself,
 //!   [`autonomy`] how much it does without being asked, and [`models`] which models are worth choosing and what they cost.
+//! - [`team`] puts the assistant and its helpers side by side on one line of time, with what they said to each other.
 //! - [`calendar`] puts events into the days of a week or a month, and [`hours`] into one line for a day.
 //! - [`calls`] says whom a call is with, and who wants to come in.
 //! - [`photos`] says what a list of photos is called and which come back on this day, and it crops one. [`wall`] says
@@ -33,6 +34,7 @@
 //! - [`activity`] says what people and the hub did. [`search`] makes lines of what the hub has found.
 //! - [`to_add`] says what a sentence is as a task, and on which list it goes.
 //! - [`people`] finds somebody by name or email address.
+//! - [`children`] says what a child has asked for, and what whoever manages it has said.
 //! - [`updates`] says how it stands with new versions of the hub.
 //! - [`kinds`] calls the kind of a thing by its name.
 //! - [`pending`] holds what somebody did until the hub says it too, so that nothing flickers.
@@ -47,6 +49,7 @@ pub mod calendar;
 pub mod called;
 pub mod calls;
 pub mod chat;
+pub mod children;
 pub mod choosing;
 pub mod collage;
 pub mod conversation;
@@ -75,6 +78,7 @@ pub mod search;
 pub mod sharing;
 pub mod sources;
 pub mod tasks;
+pub mod team;
 pub mod to_add;
 pub mod today;
 pub mod updates;

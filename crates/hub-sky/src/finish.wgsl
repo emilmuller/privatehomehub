@@ -4,15 +4,26 @@
 @group(0) @binding(3) var edge: sampler;
 @group(0) @binding(4) var block: texture_3d<f32>;
 @group(0) @binding(5) var around: sampler;
+@group(0) @binding(6) var frost: texture_2d<f32>;
+
+struct Seen {
+    @builtin(position) position: vec4f,
+    // From 0 to 1, rightwards and down.
+    @location(0) at: vec2f,
+    // What the light is like all around, for drops, flakes and fog. It is the same for the whole picture.
+    @location(1) @interpolate(flat) all: vec3f,
+}
 
 fn scene(at: vec2f) -> vec3f {
     let cloud = textureSampleLevel(clouds, edge, at, 0.0);
     return textureSampleLevel(behind, edge, at, 0.0).rgb * cloud.a + cloud.rgb;
 }
 
-// What the light is like all around, for drops, flakes and fog.
-fn everywhere() -> vec3f {
-    return (scene(vec2f(0.2, 0.35)) + scene(vec2f(0.5, 0.2)) + scene(vec2f(0.8, 0.35)) + scene(vec2f(0.5, 0.55))) * 0.25;
+@vertex
+fn seen(@builtin(vertex_index) index: u32) -> Seen {
+    let here = covers(index);
+    let all = (scene(vec2f(0.2, 0.35)) + scene(vec2f(0.5, 0.2)) + scene(vec2f(0.8, 0.35)) + scene(vec2f(0.5, 0.55))) * 0.25;
+    return Seen(here.position, here.at, all);
 }
 
 fn fogged(at: vec2f, light: vec3f, all: vec3f) -> vec3f {
@@ -91,19 +102,18 @@ fn snow(at: vec2f, all: vec3f, light: vec3f) -> vec3f {
     return seen;
 }
 
-// Looking through frosted glass, every place gets a little of what is around it.
-fn frosted(in: Corner, wide: f32, all: vec3f) -> vec3f {
-    // A star is too small to be found by chance, and would be a ring of dots.
-    let most = min(all * 3.0 + 0.02, vec3f(2.0));
+// What frosted glass is made of: the scene with an eighth of the dots in a line.
+@fragment
+fn small(in: Seen) -> @location(0) vec4f {
+    // A star is too small to be found by chance, and would flicker.
+    let most = min(in.all * 3.0 + 0.02, vec3f(2.0));
+    let wide = 2.0 / view.size;
     var light = vec3f(0.0);
-    let turn = hash(in.position.xy).x * 6.2832;
-    for (var i = 0; i < 14; i++) {
-        let r = sqrt((f32(i) + 0.5) / 14.0) * wide;
-        let a = f32(i) * 2.39996 + turn * 0.12;
-        let at = in.at + vec2f(cos(a) / aspect(), sin(a)) * r;
-        light += min(scene(clamp(at, vec2f(0.002), vec2f(0.998))), most);
+    for (var i = 0; i < 16; i++) {
+        let aside = vec2f(f32(i & 3), f32(i >> 2)) - 1.5;
+        light += min(scene(in.at + aside * wide), most);
     }
-    return light / 14.0;
+    return vec4f(light / 16.0, 1.0);
 }
 
 fn eye(light: vec3f) -> vec3f {
@@ -124,13 +134,13 @@ fn to_glass(pixel: vec2f) -> f32 {
 }
 
 @fragment
-fn finish(in: Corner) -> @location(0) vec4f {
-    let all = everywhere() * (1.0 + view.flash.y * 0.5);
+fn finish(in: Seen) -> @location(0) vec4f {
+    let all = in.all * (1.0 + view.flash.y * 0.5);
     var away = 1.0;
     if view.glass.z > view.glass.x { away = to_glass(in.position.xy); }
     var light: vec3f;
     if away < 0.0 {
-        light = fogged(in.at, frosted(in, 0.075, all), all);
+        light = fogged(in.at, textureSampleLevel(frost, edge, in.at, 0.0).rgb, all);
     } else {
         light = snow(in.at, all, rain(in.at, all, fogged(in.at, scene(in.at), all)));
     }

@@ -879,6 +879,9 @@ pub struct Choice {
     /// before. In lower case. One that ends with a space, such as `buy `, can stand before any of the others.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<String>,
+    /// The same for whole tasks, such as `water the plants`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -896,6 +899,8 @@ enum AnyChoice {
         at: Option<Audience>,
         #[serde(default)]
         words: Vec<String>,
+        #[serde(default)]
+        tasks: Vec<String>,
     },
 }
 
@@ -903,10 +908,11 @@ impl From<AnyChoice> for Choice {
     fn from(any: AnyChoice) -> Self {
         match any {
             AnyChoice::Same(Label(value)) => {
-                Self { label: value.clone(), value, person: None, progress: None, at: None, words: vec![] }
+                let (words, tasks) = (vec![], vec![]);
+                Self { label: value.clone(), value, person: None, progress: None, at: None, words, tasks }
             }
-            AnyChoice::Both { value, label, person, progress, at, words } => {
-                Self { value: value.0, label: label.0, person, progress, at, words }
+            AnyChoice::Both { value, label, person, progress, at, words, tasks } => {
+                Self { value: value.0, label: label.0, person, progress, at, words, tasks }
             }
         }
     }

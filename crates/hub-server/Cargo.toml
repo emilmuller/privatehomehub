@@ -25,6 +25,7 @@ hub-attachments.workspace = true
 hub-backup.workspace = true
 hub-blobs.workspace = true
 hub-emoji.workspace = true
+hub-entrance.workspace = true
 hub-calendar.workspace = true
 hub-accounts.workspace = true
 hub-agent.workspace = true
@@ -37,6 +38,7 @@ hub-crypto.workspace = true
 hub-day.workspace = true
 hub-files.workspace = true
 hub-front.workspace = true
+hub-certificates.workspace = true
 hub-changes.workspace = true
 hub-client.workspace = true
 hub-connectors.workspace = true
@@ -106,6 +108,7 @@ tower-http.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
+url.workspace = true
 uuid.workspace = true
 webauthn-rs.workspace = true
 
@@ -115,9 +118,9 @@ rustix.workspace = true
 [build-dependencies]
 hub-source-code.workspace = true
 hub-stamp.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
-url.workspace = true
 blake3.workspace = true
 aws-lc-rs.workspace = true
 hub-browser.workspace = true
@@ -135,6 +138,7 @@ hub-pretend-storage.workspace = true
 hub-setup.workspace = true
 hub-sync = { workspace = true, features = ["pretend"] }
 image.workspace = true
+regex.workspace = true
 reqwest = { workspace = true, features = ["form"] }
 zip.workspace = true
 

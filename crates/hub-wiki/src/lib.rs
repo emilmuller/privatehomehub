@@ -71,13 +71,13 @@ use uuid::Uuid;
 
 pub use activity::Edited;
 pub use care::Alike;
-pub use check::{has_id, has_its_numbers, says};
+pub use check::{has_id, numbers_not_in, says};
 pub use data::{Data, OnPage, Viewing, Visit, Wrong};
 pub use files::{Brought, Known, PageFile};
 pub use filing::{Changes, Folders, Unfiled, repeats};
 pub use finds::{MEMOS, PAGES, add_to};
 pub use instructions::{Ended, FOLDER as INSTRUCTIONS, Order, Orders, Told, Topics};
-pub use keeper::{Cite, Due, Evidence, Place, Step, Voucher, Write, Written};
+pub use keeper::{Cite, Due, Evidence, Other, Place, Step, Voucher, Write, Written};
 pub use mind::{InMind, Open};
 pub use overtaken::{Changed, Overtaken};
 pub use page::Sight;

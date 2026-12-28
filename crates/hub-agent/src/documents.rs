@@ -18,7 +18,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{
-    Agents,
+    Agents, Asks,
     account::{Account, WorksFor},
     chat,
     minutes::is_yes,
@@ -49,6 +49,8 @@ const OUTLINE: usize = 2_500;
 
 /// Lines that say one thing.
 const MOST_LINES: usize = 8;
+/// A model that counts lines is not further off than this.
+const BESIDE: usize = 4;
 /// Of the words that say so.
 const LONGEST_QUOTE: usize = 600;
 /// So many in one part.
@@ -238,7 +240,8 @@ impl Document {
         let is_wanted = match self.is_wanted {
             Some(is_wanted) => is_wanted,
             None => {
-                is_yes(&self.ask(account, "whether a document is worth reading", IS_IT_WORTH_IT, text.glance()).await?)
+                let asks = Asks::yes_or_no(text.glance());
+                is_yes(&self.ask(account, "whether a document is worth reading", IS_IT_WORTH_IT, asks).await?)
             }
         };
         sqlx::query("update documents set is_wanted = $2 where file = $1")
@@ -266,7 +269,7 @@ impl Document {
         account: &Account,
         job: &'static str,
         instructions: &str,
-        question: String,
+        question: impl Into<Asks>,
     ) -> anyhow::Result<String> {
         let at_home = match &account.works_for {
             WorksFor::Group(group) => tidy::at_home_for(account, &group.people()).await?,
@@ -289,11 +292,10 @@ impl Document {
             sqlx::query("delete from document_notes where file = $1").bind(self.file).execute(&mut *tx).await?;
         }
         for Fact { lines, about, text: fact } in facts(answer).into_iter().take(MOST_FACTS) {
-            let Some((page, quote)) = text.quote(part, &lines) else { continue };
-            if !hub_wiki::has_its_numbers(&fact, &quote) {
+            let Some((page, quote)) = text.grounds(part, lines, &fact) else {
                 tracing::info!("Something about a document isn't noted, because the lines don't say that number");
                 continue;
-            }
+            };
             sqlx::query(
                 "insert into document_notes (file, page, about, text, quote) select $1, $2, $3, $4, $5
                  where not exists (select from document_notes where file = $1 and lower(text) = lower($4))",
@@ -430,6 +432,28 @@ impl Text {
             text += &format!("- Page {page}: {title}\n");
         }
         text + "</document>\n\nShould somebody read the whole document for the wiki?"
+    }
+
+    /// The words that a fact is from, and their page. None if they do not say its numbers, not even right beside the lines
+    /// that a model has named, because it easily miscounts.
+    fn grounds(&self, part: &Part, mut lines: BTreeSet<usize>, fact: &str) -> Option<(u32, String)> {
+        // People see the title of the document along with the quote.
+        let missing = |quote: &str| hub_wiki::numbers_not_in(&format!("{quote}\n{}", self.title), fact);
+        let (_, quote) = self.quote(part, &lines)?;
+        let named = lines.clone();
+        for number in missing(&quote) {
+            let says_it = |line: &usize| {
+                let line = self.lines[part.from..part.to].get(*line);
+                line.is_some_and(|(_, line)| hub_wiki::numbers_not_in(line, &number).is_empty())
+            };
+            let away = |line: usize| named.iter().map(|named| named.abs_diff(line)).min().unwrap_or(usize::MAX);
+            let nearest = (0..part.to - part.from).filter(|line| away(*line) <= BESIDE).filter(says_it);
+            let nearest = nearest.min_by_key(|line| away(*line))?;
+            // Everything in between belongs to it.
+            let (first, last) = (*lines.first()?.min(&nearest), *lines.last()?.max(&nearest));
+            lines.extend(first..=last);
+        }
+        self.quote(part, &lines).filter(|(_, quote)| missing(quote).is_empty())
     }
 
     /// The words of these lines, and their page. If a model names lines that are far from each other, the first ones count.
@@ -600,6 +624,13 @@ mod tests {
         assert_eq!(quote(&[0, 1]), Some((1, "The house\nis from 1962.".into())));
         assert_eq!(quote(&[3]), Some((2, "The roof was renewed in 2014.".into())));
         assert_eq!(quote(&[9]), None);
+
+        let grounds = |lines: &[usize], fact: &str| text.grounds(part, lines.iter().copied().collect(), fact);
+        let whole = "It has a cellar.\nThe roof was renewed in 2014.";
+        assert_eq!(grounds(&[3], "The roof is from 2014"), Some((2, "The roof was renewed in 2014.".into())));
+        assert_eq!(grounds(&[2], "The roof is from 2014"), Some((1, whole.into())));
+        assert_eq!(grounds(&[0], "The house was built in 1962"), Some((1, "The house\nis from 1962.".into())));
+        assert_eq!(grounds(&[3], "The roof is from 2015"), None);
     }
 
     #[test]

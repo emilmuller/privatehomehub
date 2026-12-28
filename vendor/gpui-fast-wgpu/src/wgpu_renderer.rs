@@ -528,8 +528,13 @@ impl WgpuRenderer {
 
         let surface_config = wgpu::SurfaceConfiguration {
             // Glass (`fast::glass`) looks at what is on the window.
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | surface_caps.usages & wgpu::TextureUsages::COPY_SRC,
+            usage: match crate::fast::canvas::can_look_at(
+                surface_caps.usages,
+                adapter.get_info().backend,
+            ) {
+                true => wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                false => wgpu::TextureUsages::RENDER_ATTACHMENT,
+            },
             format: formats.texture,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: clamped_width.max(1),
@@ -1229,15 +1234,22 @@ impl WgpuRenderer {
             width: DevicePixels(frame.texture.width() as i32),
             height: DevicePixels(frame.texture.height() as i32),
         };
+        let format = SurfaceFormats::of(&self.surface_config).view;
         let frame_view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(SurfaceFormats::of(&self.surface_config).view),
+            format: Some(format),
             ..Default::default()
         });
-        if let Err(error) =
-            core.render_frame(scene, &frame_view, size, wgpu::Color::TRANSPARENT, None)
-        {
+        let can_look = frame.texture.usage().contains(wgpu::TextureUsages::COPY_SRC);
+        let canvas = (!can_look)
+            .then(|| core.fast_frame.canvas.of(&core.resources.device, size, format));
+        let onto = canvas.as_ref().unwrap_or(&frame_view);
+        if let Err(error) = core.render_frame(scene, onto, size, wgpu::Color::TRANSPARENT, None) {
             log::error!("{error:#}");
             return false;
+        }
+        if canvas.is_some() {
+            let WgpuResources { device, queue, .. } = &core.resources;
+            core.fast_frame.canvas.show(device, queue, &frame_view);
         }
 
         core.resources.queue.present(frame);

@@ -24,7 +24,7 @@ use hub_client::{
 use jiff::civil::{Date, date};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 const HOME: &str = "Europe/Copenhagen";
@@ -248,7 +248,6 @@ async fn private_stays_private() {
     assert_eq!(noted().await, 0);
     assert_eq!(agenda(&anna, from, to, &[family]).await, []);
     assert_eq!(list(&agenda(&emil, from, to, &[private.id]).await), expected);
-    home.close().await.unwrap();
     hub.running.stop().await.unwrap();
 }
 
@@ -268,11 +267,10 @@ async fn calendars_that_fill_themselves() {
     assert_eq!(shown[0].event, Some(me));
 
     // Anything else with a date can do the same, once the AI has made a view of it.
-    let mut home = hub.home().await;
     let plants = "CREATE TABLE plants (id uuid PRIMARY KEY DEFAULT uuidv7(), name text, water_on date);
         INSERT INTO plants (name, water_on) VALUES ('Fern', '2027-02-03');
         CREATE VIEW calendar_plants AS SELECT id, 'Water the ' || name AS title, water_on AS day FROM plants";
-    sqlx::raw_sql(plants).execute(&mut home).await.unwrap();
+    hub.assists(None, plants).await;
     let content = CalendarContent::Live { view: "calendar_plants".into() };
     let plants = emil.add_calendar(&calendar("Plants", Audience::Home, content)).await.unwrap().id;
     let shown = agenda(&anna, date(2027, 2, 1), date(2027, 3, 1), &[plants]).await;
@@ -321,7 +319,7 @@ async fn calendars_that_fill_themselves() {
     }
 
     // A view that is gone is reported, and the rest still works.
-    sqlx::raw_sql("DROP VIEW calendar_plants").execute(&mut home).await.unwrap();
+    hub.assists(None, "DROP VIEW calendar_plants").await;
     let request =
         AgendaRequest { from: date(2027, 2, 1), to: date(2027, 3, 1), time_zone: HOME.into(), calendars: vec![] };
     let agenda = anna.agenda(&request).await.unwrap();
@@ -337,7 +335,6 @@ async fn calendars_that_fill_themselves() {
     emil.add_event(&bake).await.unwrap();
     let shown = list(&self::agenda(&emil, date(2027, 1, 1), date(2029, 1, 1), &[family]).await);
     assert_eq!(shown, ["Bake 03-26T00", "Bake 04-14T00"]);
-    home.close().await.unwrap();
     hub.running.stop().await.unwrap();
 }
 

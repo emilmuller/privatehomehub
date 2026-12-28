@@ -20,7 +20,9 @@ const hears = async () => JSON.parse((await heard.next()).value);
 const tells = (line) => device.stdin.write(`${line}\n`);
 const asks = (line) => (tells(line), hears());
 
+// It draws with WebGPU, as most browsers do, also where there is no graphics card. With GL=1, it draws with WebGL instead.
 const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+  "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
   // Such as MAP localhost:7484 localhost:7485, to go through something that is as slow as a way through the internet.
   `--host-resolver-rules=${process.env.WAY ?? ""}`] });
 // The page draws on a canvas, so whoever runs this reads from the pictures what a step has to know.
@@ -45,14 +47,29 @@ if (process.env.NET) {
   });
   page.on("requestfailed", (asked) => console.log(`request fails ${asked.url()} ${asked.failure().errorText}`));
 }
+// Without a graphics card, the app leaves out glass and other effects. With CARD=1, the page believes that there is one.
+if (process.env.CARD) {
+  await page.addInitScript(() => {
+    if (globalThis.GPUAdapterInfo) Object.defineProperty(GPUAdapterInfo.prototype, "isFallbackAdapter", { value: false });
+    const { getParameter } = WebGL2RenderingContext.prototype;
+    WebGL2RenderingContext.prototype.getParameter = function (what) {
+      const said = getParameter.call(this, what);
+      return typeof said === "string" ? said.replaceAll(/swiftshader/gi, "Card") : said;
+    };
+  });
+}
 if (process.env.GL) await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
 
 /// Where things are in the pictures.
 const AT = { username: [width / 2, 354], device: [width / 2, 523], account: [width - 28, 26], signOut: [width - 40, 102],
-  photos: [224, 710], close: [width - 32, 34],
+  photos: [224, 710], close: [width - 32, 34], bar: [width / 2, height - 47],
   ...JSON.parse(process.env.AT ?? "{}") };
-const clicks = (what) => page.mouse.click(...AT[what]);
-const shot = (name) => page.screenshot({ path: path.join(out, `${name}.png`) });
+const clicks = (what, how) => page.mouse.click(...AT[what], how);
+const shot = async (name, clip) => {
+  const taken = await page.screenshot({ path: path.join(out, `${name}.png`), clip });
+  // For whoever only sees the log.
+  if (process.env.TELL) console.log(`  picture ${name}: ${taken.toString("base64")}`);
+};
 const pause = (seconds) => page.waitForTimeout(seconds * 1000);
 const open = async () => {
   await page.goto("about:blank");
@@ -67,6 +84,28 @@ const signIn = async (name, password) => {
   await page.keyboard.press("Tab");
   await page.keyboard.type(password);
   await page.keyboard.press("Enter");
+};
+
+/// Says how long the page works on each picture while something moves, and how much time is from one to the next. Without a
+/// graphics card, all the rest takes much longer than on a computer that people have, so look at the work.
+const smooth = async (name, moves) => {
+  await page.evaluate(() => {
+    const [ask, took] = [window.requestAnimationFrame, (globalThis.took = [])];
+    globalThis.untimed = ask;
+    window.requestAnimationFrame = (draw) => ask.call(window, (at) => {
+      const began = performance.now();
+      draw(at);
+      took.push([began, performance.now() - began]);
+    });
+  });
+  await moves();
+  const took = await page.evaluate(() => ((window.requestAnimationFrame = globalThis.untimed), globalThis.took));
+  const [work, apart] = [took.map(([, work]) => work), took.slice(1).map(([at], index) => at - took[index][0])];
+  const say = (all) => {
+    const sorted = all.toSorted((one, other) => one - other);
+    return [0.5, 0.95, 1].map((share) => (sorted[Math.ceil(sorted.length * share) - 1] ?? 0).toFixed(1)).join(" / ");
+  };
+  console.log(`${name}: ${took.length} pictures, ms of work ${say(work)}, ms apart ${say(apart)} (half / 95 % / all)`);
 };
 
 const steps = {
@@ -100,6 +139,28 @@ const steps = {
     for (const at of [2, 5, 10, 20]) await pause(at === 2 ? 2 : at / 2), await shot(`photos-${at}`);
     await clicks("close");
     await pause(1);
+  },
+  async bar() {
+    // The pointer comes to the bar at the bottom of Home, goes along it and leaves, and a menu opens there.
+    const [y, clip] = [height - 47, { x: 0, y: height - 330, width, height: 330 }];
+    const goes = async (from, to) => {
+      for (let x = from; x !== to; x += Math.sign(to - from) * 5) await page.mouse.move(x, y), await page.waitForTimeout(8);
+    };
+    await pause(8);
+    await shot("bar", clip);
+    await smooth("comes for the first time", async () => (await page.mouse.move(width / 2, y), await pause(1)));
+    await shot("bar-large", clip);
+    await clicks("bar", { button: "right" });
+    await pause(1);
+    await shot("bar-menu", clip);
+    await page.keyboard.press("Escape");
+    for (const time of ["first", "second"]) {
+      await page.mouse.move(width / 2, height / 2);
+      await pause(1);
+      await smooth(`comes, ${time} time`, async () => (await page.mouse.move(width * 0.3, y), await pause(0.5)));
+      await smooth(`goes along, ${time} time`, () => goes(width * 0.3, width * 0.3 + 500));
+      await smooth(`leaves, ${time} time`, async () => (await page.mouse.move(width * 0.7, height / 2), await pause(0.7)));
+    }
   },
   async approve() {
     await clicks("device");

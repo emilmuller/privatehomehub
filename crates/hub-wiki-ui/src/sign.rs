@@ -10,6 +10,8 @@ use hub_client::protocol::{tables::TableCard, wiki::WikiCard};
 use hub_ui::{ActiveStyle, AppIcon, Avatar, Icon, LEAST_FACE, Picture, fitting_icon};
 use uuid::Uuid;
 
+use crate::guide::Told;
+
 #[derive(Clone)]
 enum Sign {
     Face(Uuid, String),
@@ -54,7 +56,12 @@ impl Sign {
 
 /// The sign of a page, for a list, for a card, and for the top of the page itself.
 pub fn sign(card: &WikiCard, size: Pixels, cx: &App) -> impl IntoElement + use<> {
-    Sign::of(&card.name, &card.about, Icon::Book, cx).draw(size, cx)
+    let (about, other) = match Told::of(card) {
+        None => (card.about.as_str(), Icon::Book),
+        // The description of a skill says when to use it, and that has all kinds of things in it.
+        Some(told) => ("", told.icon()),
+    };
+    Sign::of(&card.name, about, other, cx).draw(size, cx)
 }
 
 /// The same for a table. What the hub brings has the icon that it has everywhere else.

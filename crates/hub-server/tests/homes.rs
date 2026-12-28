@@ -11,6 +11,7 @@ use std::{
 };
 
 use common::{TestHub, family, form, owner, refusal};
+use futures::future::BoxFuture;
 use hub_client::{
     Error, Hub as FoundHub, Session,
     protocol::{
@@ -18,7 +19,8 @@ use hub_client::{
         homes::{Access, HOMES, HomeState, Homes, OtherHome, PEOPLE},
     },
 };
-use hub_homes::{HomeNews, Share};
+use hub_homes::{HomeNews, Outsider, Share, Shareable, Sharer, Thing};
+use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
 
 async fn sees<T>(session: &Session, what: &str, look: impl Fn(&Homes) -> Option<T>) -> T {
@@ -119,8 +121,9 @@ async fn homes_connect_and_see_what_people_share() {
     };
     assert!(labels(&anna).await && !labels(&emil).await);
 
-    // The hub hears that they came, exactly what other parts of the hub build on.
-    assert_eq!(news.recv().await.unwrap(), HomeNews::Came(here));
+    // The hub hears that they came, which other parts of the hub build on. News from there can be faster.
+    let came = async { while news.recv().await.unwrap() != HomeNews::Came(here) {} };
+    tokio::time::timeout(Duration::from_secs(20), came).await.expect("they came");
 
     // Ending it ends everything, on both sides.
     emil.end_home(here).await.unwrap();
@@ -135,6 +138,70 @@ async fn homes_connect_and_see_what_people_share() {
     kari.end_home(there).await.unwrap();
     assert!(kari.homes().await.unwrap().homes.is_empty());
     tokio::join!(async { hub.running.stop().await.unwrap() }, async { other.running.stop().await.unwrap() });
+}
+
+/// Things that take a while to look at.
+struct Slow {
+    looks: mpsc::UnboundedSender<()>,
+    go_on: Arc<Semaphore>,
+}
+
+impl Shareable for Slow {
+    fn area(&self) -> &'static str {
+        "slow"
+    }
+
+    fn thing<'a>(&'a self, _: Sharer, _: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Thing>>> {
+        Box::pin(async {
+            _ = self.looks.send(());
+            self.go_on.acquire().await?.forget();
+            Ok(Some(Thing {
+                name: "Holiday".into(),
+                icon: None,
+                ways: vec![Access::Busy, Access::Read, Access::Edit],
+                audience: Audience::Home,
+                can_move: false,
+                state: String::new(),
+                shows: vec![],
+            }))
+        })
+    }
+}
+
+#[tokio::test]
+async fn what_somebody_takes_back_stays_taken_back() {
+    let (hub, other) = two().await;
+    let (emil, kari) = tokio::join!(owner(&hub), neighbour(&other));
+    let invitation = emil.invite_home(vec![]).await.unwrap();
+    kari.connect_home(invitation.link, vec![]).await.unwrap();
+    let here = is_here(&emil).await;
+    let by = emil.me().await.unwrap().user_id;
+    // It would ask what it may see, and the hub looks at the things for that too.
+    other.running.stop().await.unwrap();
+
+    let homes = hub.running.homes();
+    let (looks, mut looked) = mpsc::unbounded_channel();
+    let go_on = Arc::new(Semaphore::new(0));
+    homes.offers(vec![Arc::new(Slow { looks, go_on: go_on.clone() })]);
+    let share = async |access| {
+        let shows = &[];
+        let audience = Audience::Home;
+        homes
+            .share(here, Share { area: "slow", item: "1", label: "Holiday", by, audience, shows, access })
+            .await
+            .unwrap();
+    };
+    share(Access::Edit).await;
+    // The hub is about to follow what became of the thing, and only then the other home may do less with it.
+    looked.recv().await.unwrap();
+    share(Access::Busy).await;
+    go_on.add_permits(1);
+    // When it looks again, it is done with the first time.
+    looked.recv().await.unwrap();
+    let given = homes.given(Outsider::Home(here), "slow", "1").await.unwrap().unwrap();
+    assert_eq!(given.access, Access::Busy);
+    go_on.add_permits(1000);
+    hub.running.stop().await.unwrap();
 }
 
 #[tokio::test]

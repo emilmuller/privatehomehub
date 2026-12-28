@@ -4,12 +4,11 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{TestHub, family, form, owner};
+use common::{TestHub, family, form, owner, password_link};
 use hub_client::{
     Error, Hub, ItIsMe, Session,
     passkey::{self, Answer, Ask, Authenticator, Created, Kept, New, pretend::Pretend},
 };
-use hub_server::{Config, Maintenance};
 use uuid::Uuid;
 
 async fn found(hub: &TestHub) -> Hub {
@@ -266,9 +265,7 @@ async fn a_recovery_ends_passkeys() {
     let session = owner(&hub).await;
     let keeper = Arc::new(Pretend::default());
     session.add_passkey(keeper.clone()).await.unwrap();
-    let maintenance = Maintenance::open(&Config { listen: hub.running.address, ..hub.config.clone() }).await.unwrap();
-    let link = maintenance.recover("emil").await.unwrap();
-    maintenance.close().await.unwrap();
+    let link = password_link(&hub, "emil").await;
 
     // They would open an account key that is no more, and whoever lost control may have lost one of them as well.
     let recovered = found(&hub).await.sign_up(&link, form("", "", "a new password")).await.unwrap();

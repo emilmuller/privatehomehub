@@ -22,9 +22,9 @@ use hub_client::{
 };
 use hub_files_ui::{AttachFrom, Shelf, Shot, attach_menu, choose_photos};
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, Card, EmojiPicker, Icon, Kind, Picked, PickedEmoji, Segmented, StyledText,
-    close_dialog, dialog_buttons, flyout, go_on_with, motion::Appears, open_dialog, page_width, region, smooth, well,
-    wide,
+    ActiveStyle, Asked, Avatar, Button, Card, EmojiPicker, Icon, Kind, Picked, PickedEmoji, Reachable, Segmented,
+    StyledText, close_dialog, dialog_buttons, flyout, go_on_with, motion::Appears, open_dialog, page_width, region,
+    smooth, well, wide,
 };
 use hub_views::{
     notes::{Ends, about_private_photos},
@@ -514,6 +514,7 @@ impl Composer {
                     .rounded_full()
                     .bg(black().opacity(0.55))
                     .hover(|this| this.bg(black().opacity(0.8)))
+                    .reachable(cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.shots.retain(|shot| shot.id() != id);

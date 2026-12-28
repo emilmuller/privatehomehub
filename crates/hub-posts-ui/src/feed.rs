@@ -17,8 +17,8 @@ use hub_app::{DraggedFiles, Loaded, every_minute, go_to_and, keep_in};
 use hub_client::{Source, protocol::Post};
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Icon, Notice, PAGE_EDGE, StyledText, Tone, Toolbar, empty_page, high, motion::Appears, progress_ring,
-    screen, smooth, with_bar,
+    ActiveStyle, Icon, Notice, PAGE_EDGE, Reachable, StyledText, Tone, Toolbar, empty_page, high, motion::Appears,
+    progress_ring, screen, smooth, with_bar,
 };
 use uuid::Uuid;
 
@@ -237,7 +237,7 @@ impl Feed {
         if rows == self.rows {
             return;
         }
-        let is_near = self.list.logical_scroll_top().item_ix <= 1;
+        let is_near = !self.list.is_past(1);
         let first = self.rows.iter().find_map(|row| match row {
             Row::Post(id) => rows.iter().position(|row| *row == Row::Post(*id)),
             _ => None,
@@ -292,7 +292,7 @@ impl Feed {
 
     /// Tells the hub that somebody has seen what is new.
     fn tell(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let is_near = self.list.logical_scroll_top().item_ix <= 2;
+        let is_near = !self.list.is_past(2);
         let Some(posts) = self.newest.read(cx).posts().ready() else { return };
         if is_near && posts.unseen > 0 && window.is_window_active() {
             self.new.extend(posts.posts.iter().filter(|post| post.is_new).map(|post| post.id));
@@ -379,6 +379,7 @@ impl Feed {
             .active(|this| this.bg(c.accent_pressed))
             .text_strong(&style)
             .text_color(c.on_accent)
+            .reachable(cx)
             .on_click(cx.listener(|this, _, _, cx| this.go_up(cx)))
             .child(Icon::Up.size(px(14.)).plain().text_color(c.on_accent))
             .child(words);
@@ -391,7 +392,7 @@ impl Render for Feed {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.rise(window, cx);
         self.tell(window, cx);
-        if self.list.logical_scroll_top().item_ix == 0 {
+        if !self.list.is_past(0) {
             self.above.clear();
         }
         let rows = cx.processor(|this, index, window, cx| this.row(index, window, cx));

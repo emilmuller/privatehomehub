@@ -9,7 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Pixels, RenderImage, ScrollHandle, Size, Window, div, point, px};
 use hub_app::{Account, AskHub};
 use hub_client::protocol::{File, WallPhoto};
-use hub_ui::{ActiveStyle, Scrolls, for_screen};
+use hub_ui::{ActiveStyle, Scrolls, read_picture};
 use hub_viewer_ui::filling;
 
 use super::picture_of;
@@ -116,10 +116,7 @@ impl Pages {
         cx.ask(
             async move {
                 let jpeg = session.file_page(id, page).await?;
-                let decoded = hub_tasks::spawn_blocking(move || {
-                    image::load_from_memory(&jpeg).map(|picture| for_screen(picture.into_rgba8()))
-                });
-                Ok::<_, hub_client::Error>(decoded.await.expect("decoding does not panic"))
+                Ok::<_, hub_client::Error>(read_picture(jpeg).await)
             },
             move |this, answer, cx| {
                 // Somebody may have gone on far from it in the meantime.

@@ -11,13 +11,15 @@ use std::{
 use hub_home::{
     Draft, Home,
     columns::{details_of, gets_columns},
-    reads::tables_in,
+    reads::{names_in, tables_in},
+    rooms::Kept,
     sql::{self, Done, Trouble, check, is_disconnect, is_hard_to_undo, readable, starts_with},
     undo::{self, NewTable, Recorded},
 };
 use hub_protocol::{
     Audience,
     ai::{Area, Preview, WaitsFor},
+    changes::How,
     wiki_data::{LiveBlock, live_values},
 };
 use hub_screens::{Asked, Broken, OnPage, Reach, ScreenError, Viewer, Watch};
@@ -29,19 +31,19 @@ use serde_json::{Map, Value};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
 use super::{
-    Exactly, Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work,
+    Exactly, Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work, consent,
     elsewhere::{Elsewhere, Reached},
-    news,
+    event, is_offered, news, own,
     page::{self, SourceInput},
-    reaching_homes, screen, sharing,
+    reaching_homes, screen, sharing, toolbox,
 };
 use crate::{
     account::Space,
     backs::Back,
-    clock, context,
+    clock, context, deeds,
     notes::{self, Used},
     presses::Presses,
-    previews::{Planned, consequences},
+    previews::{self, Planned, WRONG_YEAR, consequences},
     secrecy::Secrecy,
 };
 
@@ -53,8 +55,8 @@ const MOST_ROWS: usize = 200;
 /// How long the shape of a whole database can get, when the AI asks for it.
 const MOST_OF_A_SHAPE: usize = 9_000;
 
-/// Making a restore point disconnects everybody for a moment. What was not finished then has not happened, so it is
-/// done again.
+/// Somebody else can change the same in the meantime, or the room can be closed. Nothing has happened then, so it is done
+/// again.
 const TRIES: u32 = 4;
 
 /// Instead of one database, all groups of the person.
@@ -190,7 +192,7 @@ pub async fn look(space: &Space, sql: &str, zone: &str) -> Result<String, Failur
     let rows = loop {
         tries += 1;
         match rows(space, &statement, zone).await {
-            Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
+            Err(trouble) if trouble.can_go_again() && tries < TRIES => {}
             other => break other?,
         }
     };
@@ -306,7 +308,8 @@ impl Job for ChangeData {
         if is_made && let Some(from) = &input.from_page {
             is_a_block(&from.instead)?;
         }
-        let mut output = change.run(work).await?;
+        let made = change.run(work).await;
+        let mut output = made.map_err(|Failure(why)| Failure(why + &easier_ways(work, &sql)))?;
         let Spot::There(database) = spot else { return Ok(output) };
         if is_made && let Some(from) = input.from_page {
             let written =
@@ -329,6 +332,21 @@ impl Job for ChangeData {
             None => output,
         })
     }
+}
+
+/// Tools that do the same as SQL for these tables, and check more of it.
+const WITHOUT_SQL: [(&str, &str, &str); 2] = [
+    ("events", <event::SaveEvent as Job>::NAME, toolbox::EVENTS),
+    ("to_dos", deeds::PARTS[deeds::TO_DOS].tool, toolbox::TO_DOS),
+];
+
+/// What the AI should try instead of more SQL when it did not work.
+fn easier_ways(work: &Work, sql: &str) -> String {
+    let is_there = |tool: &str| own(tool).is_some_and(|tool| is_offered(tool, &work.account, &work.talk));
+    let ways = WITHOUT_SQL
+        .iter()
+        .filter(|(table, tool, _)| !names_in(sql, [(*table).to_owned()].iter()).is_empty() && is_there(tool));
+    ways.map(|(table, tool, group)| format!("\nFor {table}, {tool} in the group {group} is easier than SQL.")).collect()
 }
 
 async fn change_of(work: &Work, input: &ChangeInput) -> Result<Change, Failure> {
@@ -372,29 +390,51 @@ impl Change {
         if self.mode != Mode::Now {
             return Ok(None);
         }
-        let request = match self.for_other_homes(work).await? {
-            Some(request) => Some(request),
-            None => {
-                let question = |who: &str| format!("Share this with {who}? {}", self.summary);
-                sharing(work, std::slice::from_ref(&self.spot), question, self.exactly()).await?
-            }
-        };
-        let Some(request) = request else { return Ok(None) };
-        if work.is_tidying() {
-            return Err(Failure("Only the person can decide that, and nobody is there now. Do without".into()));
+        self.before_a_wrong_year(work).await?;
+        let spots = std::slice::from_ref(&self.spot);
+        let for_other_homes = self.for_other_homes(work).await?;
+        if for_other_homes.is_none() && news(work, spots).1.is_empty() {
+            return Ok(None);
         }
         // They see each thing that would be there or different, and not only what the AI says about it.
         let preview = match self.spot {
             Spot::There(place) => foresee(work, place, &self.statements).await,
             Spot::New(_) => None,
         };
+        let request = match for_other_homes {
+            Some(request) => Some(request),
+            None => {
+                let is_there = |preview: &Preview| {
+                    let things = &preview.things;
+                    preview.more == 0 && !things.is_empty() && things.iter().all(|thing| thing.how != How::Added)
+                };
+                let verb = if preview.as_ref().is_some_and(is_there) { "Change this for" } else { "Share this with" };
+                let question = |who: &str| format!("{verb} {who}? {}", self.summary);
+                let already_there = preview.as_ref().map(consent::already_there).unwrap_or_default();
+                sharing(work, spots, question, Exactly { already_there, ..self.exactly() }).await?
+            }
+        };
+        let Some(request) = request else { return Ok(None) };
+        if work.is_tidying() {
+            return Err(Failure("Only the person can decide that, and nobody is there now. Do without".into()));
+        }
         Ok(Some(Request { preview: preview.filter(|preview| !preview.things.is_empty()).map(Box::new), ..request }))
+    }
+
+    async fn before_a_wrong_year(&self, work: &Work) -> Result<(), Failure> {
+        let Spot::There(place) = self.spot else { return Ok(()) };
+        if !hub_changes::DATED.iter().any(|table| self.statements.iter().any(|statement| statement.contains(table))) {
+            return Ok(());
+        }
+        // Whatever else is wrong comes out when it is made.
+        let Ok((tried, _)) = try_all_out(work, place, &self.statements).await else { return Ok(()) };
+        previews::before_a_wrong_year(work, &tried.planned).await
     }
 
     fn exactly(&self) -> Exactly {
         let shows = self.from_page.iter().map(|from| from.instead.clone());
         let code: Vec<String> = self.statements.iter().cloned().chain(shows).collect();
-        Exactly { details: self.details.clone(), code: code.join(";\n\n") }
+        Exactly { details: self.details.clone(), code: code.join(";\n\n"), ..Exactly::default() }
     }
 
     async fn for_other_homes(&self, work: &Work) -> Result<Option<Request>, Failure> {
@@ -412,12 +452,13 @@ impl Change {
         }
         let database = self.there()?;
         let tried = try_out(work, database, &self.statements).await?;
+        previews::before_a_wrong_year(work, &tried.planned).await?;
         let preview = tried.planned.preview(&work.account).await?;
         if preview.things.is_empty() {
             return Err(Failure("There is nothing to show, because this changes nothing that people would see".into()));
         }
         let reaches = whom_it_reaches(work, database, tried.reached).await?;
-        let Exactly { details, code } = self.exactly();
+        let Exactly { details, code, .. } = self.exactly();
         let (summary, details) = (self.summary.clone(), if details.is_empty() { code } else { details });
         Ok(Some(Shown { card: WaitsFor::Preview { summary, preview, details, reaches }, planned: tried.planned }))
     }
@@ -461,7 +502,13 @@ impl Change {
         let database = self.spot.made(&work.account).await?;
         let space = work.account.space(database).await?;
         let grounds = grounds(work, database, self.sources, self.from_page.as_ref()).await?;
-        let foreseen = foresee(work, database, &self.statements).await;
+        let mut foreseen = foresee(work, database, &self.statements).await;
+        if let Some(preview) = &mut foreseen
+            && !work.is_elsewhere()
+        {
+            // The AI has heard of that before, and this is what it wants.
+            preview.new.retain(|notice| notice.kind != WRONG_YEAR);
+        }
         // Where nobody watches, every row is written down so that the change can be undone. Otherwise a restore point has
         // to do, which disconnects everyone for a moment.
         let is_alone = work.is_unasked() || work.is_tidying();
@@ -487,7 +534,7 @@ impl Change {
                         space.restore_points.create_before_ai_change(&label).await?;
                     }
                 }
-                Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
+                Err(trouble) if trouble.can_go_again() && tries < TRIES => {}
                 Err(trouble) => return Err(trouble.into()),
             }
         };
@@ -541,7 +588,7 @@ async fn rehearsed(
     loop {
         tries += 1;
         match rehearse(home, statements, elsewhere, zone).await {
-            Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
+            Err(trouble) if trouble.can_go_again() && tries < TRIES => {}
             other => return other,
         }
     }
@@ -557,7 +604,7 @@ async fn rehearse(home: &Home, statements: &[String], elsewhere: &Elsewhere, zon
     let mut tx = connection.begin().await?;
     let recording = undo::record(&mut tx).await?;
     let results = execute(&mut tx, statements).await?;
-    let recorded = recording.end(&mut tx).await?;
+    let recorded = recording.so_far(&mut tx).await?;
     let reached = match &recorded {
         _ if elsewhere.is_empty() => Reached::default(),
         Some(recorded) => elsewhere.reached(&mut tx, recorded, &reshaped).await?,
@@ -685,12 +732,12 @@ async fn change(
         )));
     }
     let zone = work.account.time_zone().await?;
-    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, &zone).await?;
+    let room = space.home.room().await?;
+    let mut connection = sql::connect(&room, LONGEST_STATEMENT, &zone).await?;
     let mut tx = connection.begin().await?;
     let uses = Presses::trial_for(work, "This page", place);
     let screens = Screens::begin(work, &uses, (place, space), statements, &mut tx).await?;
-    let recording = if is_recorded { Some(undo::record(&mut tx).await?) } else { None };
-    let known = undo::tables(&mut tx).await?;
+    let begun = room.begins(&mut tx).await?;
     let mut results = execute(&mut tx, statements).await?;
     let missing = space.home.missing_parts_seen_by(&mut tx).await?;
     if !missing.is_empty() {
@@ -699,17 +746,12 @@ async fn change(
             missing.join(", ")
         )));
     }
-    space.home.note_origins(&mut tx, &grounds.rests_on).await.map_err(Trouble::Home)?;
-    let mut new = undo::tables(&mut tx).await?;
-    new.retain(|table| !known.contains(table));
-    space.home.note_origins_in_new(&mut tx, &new, &grounds.rests_on).await.map_err(Trouble::Home)?;
-    space.home.sift_origins(&mut tx, |row| grounds.of_row(row)).await.map_err(Trouble::Home)?;
-    space.home.announce_new_tables(&mut tx).await?;
     if let Some(screens) = screens {
         screens.check(&mut tx).await?;
     }
-    if let Some(recording) = recording {
-        let Some(recorded) = recording.end(&mut tx).await? else { return Ok(None) };
+    let mut can_go_back = None;
+    if is_recorded {
+        let Some(recorded) = begun.so_far(&mut tx).await? else { return Ok(None) };
         if work.is_tidying() {
             prove(grounds, &recorded, &undo::keys(&mut tx).await?)?;
         }
@@ -730,12 +772,25 @@ async fn change(
                  this. You can add and change things. Do without, or make it a part of what you suggest."
             )));
         }
-        if recorded != Recorded::default() {
-            work.can_go_back(Back::Rows { place, recorded }, vec![]).await?;
-        }
+        can_go_back = (recorded != Recorded::default()).then_some(Back::Rows { place, recorded });
     }
-    tx.commit().await.map_err(|error| Trouble::Other(format!("It is not clear whether this took effect: {error}")))?;
+    let kept = match room.into_hub(tx, begun).await? {
+        Ok(mut hub) => {
+            room.note_origins(&mut hub, &grounds.rests_on).await?;
+            room.sift_origins(&mut hub, |row| grounds.of_row(row)).await?;
+            if let Some(back) = can_go_back {
+                work.can_go_back(back, vec![]).await?;
+            }
+            Kept::by(hub).await?
+        }
+        Err(kept) => kept,
+    };
     let _ = connection.close().await;
+    match kept {
+        Kept::Yes => {}
+        Kept::No => return Err(Trouble::Overtaken),
+        Kept::Refused(why) => return Err(Trouble::Other(format!("Nothing was changed. {why}"))),
+    }
     if statements.iter().any(|s| starts_with(s, &["create table"]))
         && !statements.iter().any(|s| starts_with(s, &["comment on"]))
     {

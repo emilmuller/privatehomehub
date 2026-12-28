@@ -154,6 +154,10 @@ fn short(number: f64) -> String {
 /// Several values, or one that has parts of its own.
 fn in_a_row(kind: &str, value: &Value, room: Room) -> String {
     let inside = kind.strip_suffix("[]").unwrap_or("TEXT");
+    // The row knows the first day, and this only sees one value.
+    if let Some(repeats) = hub_dates::repeats_in(value, None).filter(|repeats| !repeats.words.is_empty()) {
+        return repeats.words;
+    }
     match value {
         Value::Null => String::new(),
         Value::String(text) => written(inside, text, room),
@@ -218,6 +222,7 @@ mod tests {
             ("TEXT[]", "{Emma,\"Leo Berg\",NULL}", "Emma, Leo Berg"),
             ("DATE[]", "{2026-12-04}", "4 December 2026"),
             ("JSONB", "[\"red\", 3]", "red, 3"),
+            ("JSONB", "{\"type\": \"rule\", \"rule\": \"FREQ=WEEKLY;BYDAY=SU\"}", "Every Sunday"),
             ("TEXT", " as it is ", "as it is"),
         ] {
             assert_eq!(written(kind, text, Room::Enough), words, "{kind} {text}");

@@ -18,6 +18,7 @@
 pub(crate) mod a11y;
 pub(crate) mod animated_image;
 pub(crate) mod app_borrow;
+pub(crate) mod baseline;
 pub(crate) mod beyond_window;
 pub(crate) mod bidi_wrap;
 pub(crate) mod composition;
@@ -41,6 +42,7 @@ pub(crate) mod layout_bounds;
 pub(crate) mod layout_key;
 #[cfg(test)]
 mod line_break;
+pub(crate) mod list_follow;
 pub(crate) mod list_height_hint;
 pub(crate) mod list_measure;
 pub(crate) mod misc;
@@ -55,6 +57,7 @@ pub(crate) mod press_look;
 pub(crate) mod retained;
 pub(crate) mod rounded_clip;
 pub(crate) mod rounded_clip_scene;
+pub(crate) mod said;
 pub(crate) mod scene;
 pub(crate) mod splice;
 pub(crate) mod stats;

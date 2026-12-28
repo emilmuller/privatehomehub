@@ -1,11 +1,11 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Window, div,
-    px, relative,
+    AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div, px,
+    relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
-use hub_ui::{ActiveStyle, Settling, StyledText, high, pt, region, wide};
+use hub_ui::{ActiveStyle, Reachable, Settling, StyledText, high, pt, region, wide};
 use hub_views::calendar::{ahead::done, fit};
 use hub_views::collage::Fill;
 use jiff::civil::Date;
@@ -213,6 +213,7 @@ fn week(
                         .rounded(px(4.))
                         .text_caption(&style)
                         .hover(|this| this.bg(c.subtle_hover))
+                        .announced(format!("Show {} more", hidden.len()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.open_day(day, cx);
@@ -279,6 +280,7 @@ fn day_cell(
         .when(weekend || outside, |this| this.bg(c.subtle_hover.opacity(0.4)))
         .hover(|this| this.bg(c.subtle_hover))
         .when(day == page.day && !is_today, |this| this.bg(c.selected))
+        .announced(words::day(day, page.today))
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
             2 => this.new_event(day.at(9, 0, 0, 0), true, window, cx),
             _ => this.go(day, cx),
@@ -344,11 +346,13 @@ fn day_cell(
                         this.justify_end().pr(px(NUMBER_EDGE - AROUND_CIRCLE)).hover(|this| this.bg(c.subtle_hover))
                     }
                 })
+                .announced(format!("Open {}", words::day(day, page.today)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.open_day(day, cx);
                 }))
-                .child(words),
+                // Its name has the number already.
+                .child(div().aria_hidden().child(words)),
         )
 }
 
@@ -440,8 +444,8 @@ pub fn event(
     let icon = occurrence.icon.clone().or_else(|| page.calendar(occurrence.calendar)?.details.icon.clone());
     div()
         .id(id)
-        .role(Role::Button)
-        .aria_label(title.clone())
+        .announced(title.clone())
+        .aria_description(words::when(&occurrence.when))
         .when(occurrence.status == EventStatus::Cancelled, |this| this.line_through())
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();

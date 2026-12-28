@@ -29,7 +29,9 @@ use hub_protocol::{
     search::{Find, Found},
     wiki::{SaidIn, SaveWikiPage, WikiCite, WikiLink, WikiPage},
 };
-use hub_wiki::{Cite, Evidence, For, NewMemo, Origin, Person, Place, Sight, Step, Wiki, WikiError, Wikis, Write};
+use hub_wiki::{
+    Cite, Evidence, For, NewMemo, Origin, Other, Person, Place, Sight, Step, Wiki, WikiError, Wikis, Write,
+};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -499,6 +501,33 @@ async fn one_answer_names_everything_that_is_wrong() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn two_new_lines_can_contradict_each_other() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    let october = kit.remember(&[Audience::Home], "Rune came in October", "it was in October", false).await;
+    let september = kit.remember(&[Audience::Home], "Rune came in September", "no, in September", false).await;
+    let two = |against: Other| {
+        let heading = add("## Service", Vec::new());
+        let first = add("Last serviced in October", from(Evidence::Source(october), "it was in October"));
+        let second = Step::Add {
+            at: Place::End,
+            text: "Last serviced in September".into(),
+            gap: false,
+            cites: from(Evidence::Source(september), "no, in September"),
+            against: Some(against),
+            check_on: None,
+        };
+        new_page("The boiler", vec![heading, first, second])
+    };
+    refused(wiki.write(two(Other::Number(1))).await, "Line 1 is only the heading");
+    refused(wiki.write(two(Other::Words("Last serviced in May".into()))).await, "No line says “Last serviced in May”");
+    wiki.write(two(Other::Words("last serviced in October.".into()))).await.unwrap();
+    let boiler = page(&wiki, "The boiler").await;
+    assert_eq!((boiler.lines[2].against, boiler.card.open), (Some(2), 1));
+    kit.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn somebody_who_changes_their_mind_is_one_source() {
     let kit = Kit::new().await;
     let wiki = kit.wikis.home();
@@ -722,16 +751,16 @@ async fn nothing_rests_on_what_is_gone() {
     };
     let both = [HOME, For { whose: Audience::Own(EMIL), private: true }];
     let there = async || kit.wikis.kept_from(CHAT).await.unwrap();
-    for (message, now) in [(question, "When does the party start?"), (answer, "At 9")] {
+    for (message, other, now) in [(question, answer, "When does the party start?"), (answer, question, "At 9")] {
         let id = kit.wikis.remember(trip.clone(), &both, &TimeZone::UTC).await.unwrap().id;
         assert_eq!(heard.recv().await.unwrap(), CHAT);
         let kept = there().await;
         assert_eq!((kept.len(), kept[0].memo), (1, id));
         assert!([None, Some(EMIL)].iter().all(|whose| kept[0].whose.contains(whose)), "{kept:?}");
         assert!([question, answer].iter().all(|message| kept[0].messages.contains(message)), "{kept:?}");
-        kit.wikis.message_says(question, "When does the trip start? I forgot").await.unwrap();
+        assert!(kit.wikis.message_says(question, "When does the trip start? I forgot").await.unwrap().is_empty());
         assert_eq!(there().await, kept);
-        kit.wikis.message_says(message, now).await.unwrap();
+        assert_eq!(kit.wikis.message_says(message, now).await.unwrap(), [other], "it may still say something");
         assert!(there().await.is_empty() && wiki.memo(id).await.unwrap().is_none());
         assert_eq!(heard.recv().await.unwrap(), CHAT);
         while heard.try_recv().is_ok() {}
@@ -810,7 +839,7 @@ async fn what_is_private_stays_there() {
     let found = kit.find(Reader::chat(CHAT, false), "boat").await;
     assert!(found.is_empty(), "{found:?}");
     kit.wikis.remove(CHAT).await.unwrap();
-    assert!(kit.wikis.chat(CHAT, true).await.unwrap().cards(Sight::All).await.unwrap().is_empty());
+    assert!(kit.wikis.chat(CHAT, true).await.is_err(), "somebody who is still busy with it brings nothing back");
 
     // Kept for both, and both lose it when somebody takes it back.
     let both = [own, Audience::Own(ANNA)];

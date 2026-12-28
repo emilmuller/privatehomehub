@@ -31,20 +31,24 @@ async fn everybody_hears_what_changes() {
     assert!(hears(&mut annas, "people").await);
 
     // The AI makes a table of its own, and from then on that speaks for itself.
-    let mut home = hub.home().await;
-    let told = "create trigger hub_rows_added after insert on wishes referencing new table as new_rows
-                for each statement execute function hub.tell_rows()";
-    home.execute("create table wishes (wish text)").await.unwrap();
-    home.execute(told).await.unwrap();
-    home.execute("insert into wishes values ('a kite'), ('a dog')").await.unwrap();
+    hub.assists(None, "create table wishes (wish text)").await;
+    hub.assists(None, "insert into wishes values ('a kite'), ('a dog')").await;
     assert!(hears(&mut annas, "wishes").await);
-    // A statement that changes nothing is no news. The next thing that she hears of is the one after it.
-    home.execute("insert into wishes select 'a pony' where false").await.unwrap();
-    home.execute("update entities set name = name").await.unwrap();
+    // A statement that changes nothing is no news. She hears of what comes after it, and meanwhile at most of what the hub does
+    // by itself.
+    hub.assists(None, "insert into wishes select 'a pony' where false").await;
+    hub.home().await.execute("update entities set name = name").await.unwrap();
     emil.add_person("Kari").await.unwrap();
-    let next = annas.next().await.unwrap();
-    assert!(next.concerns(&["people"]) && !next.concerns(&["wishes"]), "{next:?}");
-    drop(home);
+    let kari_comes = async {
+        loop {
+            let next = annas.next().await.unwrap();
+            assert!(!next.concerns(&["wishes"]), "{next:?}");
+            if next.concerns(&["people"]) {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), kari_comes).await.unwrap();
 
     // Everything may be different after going back.
     let before = emil.create_restore_point("Before").await.unwrap();
@@ -154,7 +158,8 @@ async fn what_somebody_looked_at_can_be_read_while_the_hub_is_off() {
                     assert!(app.is_silent());
                     assert_eq!(app.contacts().await.unwrap().contacts, contacts.contacts);
                     // Any part of the coming year is there, also what he has never looked at.
-                    assert_eq!(app.agenda(&month).await.unwrap(), agenda);
+                    // The weather may say only later that it doesn't know where the home is.
+                    assert_eq!(app.agenda(&month).await.unwrap().occurrences, agenda.occurrences);
                     let day = AgendaRequest { from: birthday, to: birthday.tomorrow().unwrap(), ..month.clone() };
                     let day = app.agenda(&day).await.unwrap().occurrences;
                     assert!(day.iter().any(|one| one.title.contains("Kari")), "{day:?}");

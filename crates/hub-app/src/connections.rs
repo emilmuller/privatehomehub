@@ -41,9 +41,9 @@ pub fn sign_on_plate(sign: impl Fn(Pixels, &App) -> AnyElement + 'static) -> Dra
     })
 }
 
-/// The same for an icon in the color of the app.
+/// The same for an icon, which is as dark as the name beside it.
 pub fn icon_on_plate(icon: Icon) -> DrawSign {
-    sign_on_plate(move |size, cx| icon.size(size).text_color(cx.style().colors.accent_text).into_any_element())
+    sign_on_plate(move |size, cx| icon.size(size).text_color(cx.style().colors.text).into_any_element())
 }
 
 /// Who has something from a connection.

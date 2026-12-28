@@ -156,8 +156,8 @@ impl Job for OpenScreen {
 
     fn title(input: &Self::Input) -> String {
         match &input.name {
-            Some(name) => format!("Checking the screen “{name}”"),
-            None => "Reading the guide for screens".into(),
+            Some(name) => format!("Checking the page “{name}”"),
+            None => "Reading the guide for pages".into(),
         }
     }
 
@@ -286,14 +286,15 @@ impl Job for SaveScreen {
     }
 
     fn title(input: &Self::Input) -> String {
-        format!("Building the screen “{}”", input.rename_to.as_ref().unwrap_or(&input.name))
+        format!("Building the page “{}”", input.rename_to.as_ref().unwrap_or(&input.name))
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let details = [input.about.as_deref(), Some(&input.why)].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
-        let exactly = Exactly { details, code: input.code.clone().unwrap_or_else(|| new_parts(&input.edits)) };
+        let code = input.code.clone().unwrap_or_else(|| new_parts(&input.edits));
+        let exactly = Exactly { details, code, ..Exactly::default() };
         let spot = input.place.find(&work.account).await?;
-        sharing(work, &[spot], |who| format!("Add the screen “{}” for {who}?", input.name), exactly).await
+        sharing(work, &[spot], |who| format!("Add the page “{}” for {who}?", input.name), exactly).await
     }
 
     async fn look(work: &Work, input: &Self::Input) -> Result<Option<Look>, Failure> {

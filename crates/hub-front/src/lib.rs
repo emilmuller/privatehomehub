@@ -29,7 +29,8 @@ use std::{
 
 use futures::future::join_all;
 use hub_home::{Home, HomeError, PrivateHomes};
-use hub_notice::{Answer, Asked};
+use hub_live::Live;
+use hub_notice::{Answer, Asked, Memory};
 use hub_protocol::front::{ChosenBy, HomePage, HomePlaced, HomeThing, HomeWish, Wish};
 use hub_vault::Vault;
 use jiff::{SignedDuration, Timestamp, civil::Weekday, tz::TimeZone};
@@ -54,8 +55,6 @@ use store::Store;
 
 /// Longer than this, nobody waits for one of the parts.
 const PATIENCE: Duration = Duration::from_secs(5);
-/// What a part said last stands in for it so long, when it cannot answer.
-const RECOVERS: SignedDuration = SignedDuration::from_mins(5);
 /// So many choices of the assistant for one person and day.
 const MOST_CHOICES: i64 = 16;
 /// Things often change together, and one choice is enough for them.
@@ -85,6 +84,7 @@ pub type Result<T, E = FrontError> = std::result::Result<T, E>;
 pub struct Setup {
     pub vault: Vault,
     pub private_homes: PrivateHomes,
+    pub live: Live,
     pub has_ai: Box<dyn Fn() -> bool + Send + Sync>,
     pub ask: Box<Ask>,
     pub left_out: Box<LeftOut>,
@@ -101,20 +101,25 @@ struct Inner {
     setup: Setup,
     parts: RwLock<Vec<Arc<dyn Offers>>>,
     /// What each part offered last to an account.
-    said: Mutex<HashMap<(Uuid, &'static str), (Timestamp, Vec<Offer>)>>,
+    memory: Memory<Offer>,
     /// Questions that a model has now, or could not answer a while ago.
     asked: Mutex<HashMap<(Uuid, String), Instant>>,
 }
 
-/// Puts the tables of this feature into a private database. Whoever opens one does this before the AI can use it.
-pub async fn furnish(home: Home) -> Result<()> {
-    Store::open(home.clone()).await?;
-    Ok(home.leave_out_of_changes(&["home_pages", "home_wishes", "home_looks", "home_opened"]).await?)
+/// Puts the tables of this feature into the hub's database.
+pub async fn furnish(home: &Home) -> Result<()> {
+    store::TABLES.furnish(home).await?;
+    let tables = ["home_pages", "home_wishes", "home_looks", "home_opened"];
+    home.leave_out_of_search(&tables.map(|table| (table, ["*"].as_slice()))).await?;
+    home.leave_out_of_changes(&tables).await?;
+    // What somebody wishes for can be brought back. The rest only says what was shown.
+    Ok(home.follows_elsewhere(&["home_pages", "home_looks", "home_opened"], &[]).await?)
 }
 
 impl Fronts {
     pub fn new(setup: Setup) -> Self {
-        Self(Arc::new(Inner { setup, parts: RwLock::default(), said: Mutex::default(), asked: Mutex::default() }))
+        let memory = Memory::new(setup.live.clone());
+        Self(Arc::new(Inner { setup, parts: RwLock::default(), memory, asked: Mutex::default() }))
     }
 
     pub fn add(&self, part: impl Offers) {
@@ -136,7 +141,7 @@ impl Fronts {
     }
 
     async fn store(&self, user: Uuid) -> Result<Store> {
-        Store::open(self.0.setup.private_homes.open(user).await?.home).await
+        Ok(Store::new(self.0.setup.private_homes.open(user).await?.home))
     }
 
     async fn table(&self, store: &Store, asked: &Asked) -> Result<Table> {
@@ -149,27 +154,25 @@ impl Fronts {
 
     /// Everything that the parts of the hub have for Home right now.
     async fn offers(&self, asked: &Asked) -> Vec<Offer> {
-        let parts = self.0.parts.read().clone();
+        let (parts, memory) = (self.0.parts.read().clone(), &self.0.memory);
+        let moment = memory.moment(asked);
         let answers = join_all(parts.iter().map(|part| tokio::time::timeout(PATIENCE, part.offers(asked))));
         let (answers, left_out) = futures::join!(answers, (self.0.setup.left_out)(asked.user, asked.person));
         let left_out = left_out.unwrap_or_else(|error| {
             tracing::warn!("Nobody knows which pages are hidden: {error}");
             HashSet::new()
         });
-        let mut said = self.0.said.lock();
         let mut offers = Vec::new();
         for (part, answer) in parts.iter().zip(answers) {
-            let about = (asked.user, part.name());
             match answer.unwrap_or_else(|_| Err("it took too long".into())) {
                 Ok(new) => {
-                    offers.extend(new.iter().cloned());
-                    said.insert(about, (asked.now, new));
+                    memory.keep(asked, part.name(), moment, &new);
+                    offers.extend(new);
                 }
                 // What is on Home must not vanish and come back because one part has trouble for a moment.
                 Err(error) => {
                     tracing::warn!("{} has nothing for Home: {error}", part.name());
-                    let last = said.get(&about).filter(|(at, _)| asked.now.duration_since(*at) < RECOVERS);
-                    offers.extend(last.iter().flat_map(|(_, last)| last.iter().cloned()));
+                    offers.extend(memory.last(asked, part.name()).unwrap_or_default());
                 }
             }
         }
@@ -308,7 +311,7 @@ impl Fronts {
     }
 
     /// Makes the choice for each part of the day shortly before it begins, for everybody who has looked lately. Never
-    /// ends. Takes the account and the person of everybody with a private database.
+    /// ends. Takes the account and the person of everybody with something private.
     pub async fn work(self) {
         let mut rounds = tokio::time::interval(ROUND);
         rounds.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

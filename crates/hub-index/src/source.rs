@@ -77,14 +77,14 @@ impl Only {
 /// It says what there is and reads it out. Whenever something is new, different or gone, it calls [`Index::changed`].
 /// Everything else is the job of the index: words, meanings, order, and showing nothing that is not there any more.
 ///
-/// What the family keeps in `home`, and people in their private database, needs no source. It is found by itself.
+/// What the family and each person keep in the hub's database needs no source. It is found by itself.
 ///
 /// [`Index::changed`]: crate::Index::changed
 pub trait Source: Send + Sync {
     /// Part of what a thing is called, so it never changes. Lowercase letters.
     fn name(&self) -> &'static str;
 
-    /// Kinds of entities in the home databases that this source tells about, so that they are not found twice.
+    /// Kinds of entities in the hub's database that this source tells about, so that they are not found twice.
     fn kinds(&self) -> &'static [&'static str] {
         &[]
     }
@@ -93,6 +93,12 @@ pub trait Source: Send + Sync {
     /// would prove itself right.
     fn is_evidence(&self) -> bool {
         true
+    }
+
+    /// Counts up whenever the source words the same things in another way. Everything it has is read again then, and nobody
+    /// hears of it, because nothing has happened.
+    fn wording(&self) -> u64 {
+        0
     }
 
     /// Everything that these people may see, the most important or newest first, each with a number that is another one
@@ -164,7 +170,7 @@ pub trait Source: Send + Sync {
 }
 
 /// Knows what things on one shelf have to do with things on another, such as an event that everybody sees with a contact
-/// that only one person knows. Neither of their databases can say that, because whoever sees only one of the two must not
+/// that only one person knows. What each of them sees can't say that, because whoever sees only one of the two must not
 /// hear of it.
 pub trait Across: Send + Sync {
     /// What those of these that are on this shelf belong to. That can be on any shelf.
@@ -172,6 +178,16 @@ pub trait Across: Send + Sync {
 
     /// What those belong to whom a text names, out of everybody on these shelves.
     fn named<'a>(&'a self, shelves: &'a [Audience], text: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>>;
+}
+
+/// What a shelf notes down for a version of a thing in a certain [`Source::wording`]. The first one leaves it as it is.
+pub(crate) fn worded(version: u64, wording: u64) -> u64 {
+    if wording == 0 { version } else { version_from([version, wording].map(u64::to_le_bytes)) }
+}
+
+/// Whether what a shelf has noted down is this version in the words of an older hub.
+pub(crate) fn is_only_reworded(noted: u64, version: u64, wording: u64) -> bool {
+    (0..wording).any(|older| worded(version, older) == noted)
 }
 
 /// A number for the version of a thing whose source has none. It is the same for as long as nothing about it changes.
@@ -196,4 +212,20 @@ pub fn version_from<T: AsRef<[u8]>>(texts: impl IntoIterator<Item = T>) -> u64 {
         hash.update(text.as_ref());
     }
     hash.finalize().as_bytes().first_chunk().map_or(0, |first| u64::from_le_bytes(*first))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn other_words_are_read_again_and_are_no_news() {
+        const VERSION: u64 = 7;
+        assert_eq!(worded(VERSION, 0), VERSION, "what the first hubs have noted down");
+        assert_ne!(worded(VERSION, 2), worded(VERSION, 1));
+        for older in [0, 1] {
+            assert!(is_only_reworded(worded(VERSION, older), VERSION, 2));
+            assert!(!is_only_reworded(worded(VERSION - 1, older), VERSION, 2), "something has changed as well");
+        }
+    }
 }

@@ -8,7 +8,7 @@ use std::{
 use hub_protocol::{
     Circle, Extra, HubKey,
     ai::ChatAnswer,
-    chats::{ChatOptions, Contact, PublicIdentity},
+    chats::{ChatOptions, Contact},
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -101,6 +101,8 @@ pub struct ChatView {
     pub keeper: HubKey,
     /// The home that keeps the chat does not answer, so what is written waits on this device. Its name.
     pub waits_for: Option<String>,
+    /// This person is a child and needs permission to chat with these. Until then, nothing goes out or comes in.
+    pub locked: Option<Vec<Address>>,
     /// When something last happened.
     pub at: Timestamp,
 }
@@ -196,7 +198,6 @@ pub struct MemberView {
     pub is_me: bool,
     /// The number of the newest letter this person has seen.
     pub read: i64,
-    pub identity: PublicIdentity,
 }
 
 /// Whether something that is sent gets to somebody.
@@ -459,7 +460,6 @@ pub(crate) fn chat<'a>(
             role: member.role,
             is_me: member.address == me,
             read: hub_member(member.address).map_or(0, |member| member.read),
-            identity: member.identity.clone(),
         })
         .collect();
     members.sort_by_key(|member| (member.is_me, member.role == MemberRole::Ai, member.name.to_lowercase()));
@@ -520,6 +520,7 @@ pub(crate) fn chat<'a>(
             (Some(hub), _) => hub.keeper,
             (None, start) => start.as_ref().map_or(me.home, |start| start.keeper),
         },
+        locked: row.locked_for(me),
         waits_for: (row.hub.as_ref().filter(|hub| hub.is_out_of_reach()))
             .and_then(|hub| names.home_with(hub.keeper))
             .filter(|_| !row.gone),

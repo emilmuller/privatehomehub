@@ -58,6 +58,11 @@ impl Apps {
         self.0.door.public()
     }
 
+    /// The address for programs on the hub's own computer.
+    pub fn address_here(&self) -> String {
+        self.0.door.here().to_owned()
+    }
+
     /// Every permission there is for what is at this path, as OAuth calls them. Only some parts have a path of their own.
     fn scopes(&self, path: &str) -> Vec<String> {
         let is_there = |area: &&Area| area.path.is_some_and(|there| there.trim_matches('/') == path.trim_matches('/'));

@@ -106,14 +106,17 @@ pub async fn find(work: &Work, id: FileId, zone: &TimeZone) -> Result<Option<Fou
         WorksFor::Home | WorksFor::Group(_) => return Ok(None),
     };
     Ok(match id {
-        FileId::Id(id) => work.account.hub.post.chats().and_then(|chats| chats.sent(listener, id)).map(|sent| Found {
-            name: sent.name.clone(),
-            mime: sent.mime.clone(),
-            size: sent.size,
-            secrecy,
-            from: format!("sent by {} in a chat, {}", sent.by, clock::written(sent.at, zone)),
-            origin: Origin::Chat(sent),
-        }),
+        FileId::Id(id) => {
+            let Some(chats) = work.account.hub.post.chats() else { return Ok(None) };
+            chats.sent(listener, id).await.map(|sent| Found {
+                name: sent.name.clone(),
+                mime: sent.mime.clone(),
+                size: sent.size,
+                secrecy,
+                from: format!("sent by {} in a chat, {}", sent.by, clock::written(sent.at, zone)),
+                origin: Origin::Chat(sent),
+            })
+        }
         FileId::Mail { mail, file } => {
             let files: Vec<MailFile> = mail::get(work, format!("/mail/mails/{mail}/files")).await?;
             files.into_iter().find(|known| known.index == file).map(|known| Found {

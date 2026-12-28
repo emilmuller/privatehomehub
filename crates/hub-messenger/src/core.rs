@@ -61,6 +61,9 @@ pub struct ChatRow {
     leaving: Vec<Address>,
     /// Not on the hub yet.
     pub start: Option<NewChat>,
+    /// The hub does not take [`start`](Self::start) before there is permission for it.
+    #[serde(default)]
+    needs_permission: bool,
     /// With this letter the device came in, and it may not have arrived yet.
     pub joining: Option<NewLetter>,
     /// This change is waiting for the hub to accept it.
@@ -165,6 +168,19 @@ pub struct Core {
     pub replaced: Vec<(Uuid, Uuid)>,
 }
 
+impl ChatRow {
+    /// Those outside the home, if this person needs permission to be in a chat with them. The hub may know of somebody
+    /// who has come in since.
+    pub fn locked_for(&self, me: Address) -> Option<Vec<Address>> {
+        let all: Vec<Address> = match &self.hub {
+            Some(hub) if hub.is_locked => hub.members.iter().map(|member| member.address).collect(),
+            None if self.needs_permission => self.state.addresses(),
+            _ => return None,
+        };
+        Some(all.into_iter().filter(|who| who.home != me.home).collect())
+    }
+}
+
 impl Core {
     pub fn open(file: &Path, me: Address, device: Uuid, account_key: &AccountKey) -> Result<Self, Error> {
         let mut store = Store::open(file, &account_key.derive("chat memory"))?;
@@ -264,6 +280,8 @@ impl Core {
         for chat in std::mem::take(&mut self.stale) {
             self.follow_shares(chat);
             let Some(row) = self.rows.get(&chat) else { continue };
+            let outline = self.outline(row).map(|state| ChatRow { state, ..row.clone() });
+            let row = outline.as_ref().unwrap_or(row);
             let (me, group) = (self.device.identity.address, self.group_of(row));
             let coming = self.jobs.values().filter(|job| job.chat == chat && !job.failed);
             let coming = coming.filter_map(|job| match &job.task {
@@ -531,7 +549,8 @@ impl Core {
         }
         let groups = self.groups.clone();
         self.save(&[], |changes| changes.set_single("groups", &groups))?;
-        self.stale.extend(self.rows.values().filter(|row| row.state.group.is_some()).map(|row| row.id));
+        let is_about_them = |row: &&ChatRow| row.state.group.is_some() || row.state.members.is_empty();
+        self.stale.extend(self.rows.values().filter(is_about_them).map(|row| row.id));
         Ok(())
     }
 
@@ -565,6 +584,7 @@ impl Core {
                 gone: false,
                 leaving: Vec::new(),
                 start: None,
+                needs_permission: false,
                 joining: None,
                 changing: None,
                 refused: None,
@@ -641,6 +661,43 @@ impl Core {
     }
 
     /// The group at this home whose chat it is, as the hub knows it.
+    /// Who is in a chat before this device is in it, and which group at home it is for, as far as the hub knows. That can
+    /// take long, such as for a child who needs permission first. It is only for people to see: what the chat is really
+    /// like is in the chat.
+    fn outline(&self, row: &ChatRow) -> Option<ChatState> {
+        let hub = row.hub.as_ref().filter(|_| row.state.members.is_empty())?;
+        let me = self.me();
+        let member = |address: Address| {
+            let contact = self.contacts.iter().find(|contact| contact.address == address);
+            Member {
+                address,
+                name: contact.map_or("Someone", |contact| &contact.name).into(),
+                home: contact.map(|contact| contact.home.clone()).unwrap_or_default(),
+                identity: contact.and_then(|contact| contact.identity.clone()).unwrap_or_else(|| {
+                    // The hub does not say it of somebody whose home isn't connected with this one.
+                    PublicIdentity { signing: Bytes(Vec::new()), sealing: Bytes(Vec::new()) }
+                }),
+                role: if contact.is_some_and(Contact::is_ai) { MemberRole::Ai } else { MemberRole::Member },
+                newer: More::new(),
+            }
+        };
+        let group = self.groups.iter().flatten().find(|group| Circle::chat(group.id, me.home) == row.id);
+        let is_of_two = hub.members.iter().any(|other| NewChat::id_of_two(me, other.address) == row.id);
+        Some(ChatState {
+            kind: if is_of_two { ChatKind::Direct } else { ChatKind::Group },
+            title: group.and_then(|group| group.name.clone()).unwrap_or_default(),
+            members: hub.members.iter().map(|one| member(one.address)).collect(),
+            group: group.map(|group| HomeGroup {
+                home: me.home,
+                id: group.id,
+                changed: group.changed,
+                waiting: Vec::new(),
+                newer: More::new(),
+            }),
+            ..row.state.clone()
+        })
+    }
+
     fn group_of(&self, row: &ChatRow) -> Option<&Circle> {
         let group = row.state.group.as_ref().filter(|group| group.home == self.me().home)?;
         self.groups.iter().flatten().find(|circle| circle.id == group.id)
@@ -824,7 +881,17 @@ impl Core {
     }
 
     pub fn started(&mut self, chat: Uuid) -> Result<(), Error> {
-        self.row_mut(chat)?.start = None;
+        let row = self.row_mut(chat)?;
+        (row.start, row.needs_permission) = (None, false);
+        self.save(&[chat], |_| Ok(()))
+    }
+
+    /// The hub did not take a new chat, and maybe because this person needs permission for it.
+    pub fn not_started(&mut self, chat: Uuid, needs_permission: bool) -> Result<(), Error> {
+        let row = self.row_mut(chat)?;
+        if std::mem::replace(&mut row.needs_permission, needs_permission) == needs_permission {
+            return Ok(());
+        }
         self.save(&[chat], |_| Ok(()))
     }
 
@@ -1272,6 +1339,7 @@ impl Core {
             gone: false,
             leaving: Vec::new(),
             start: Some(NewChat { id, keeper, seed: seed.into(), change }),
+            needs_permission: false,
             joining: None,
             changing: None,
             refused: None,

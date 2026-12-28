@@ -14,26 +14,29 @@ use hub_client::{
         Audience,
         ai::AiStatus,
         search::Named,
-        wiki::{SaveWikiPage, WikiPage, WikiSource},
+        wiki::{AppliesTo, SaveWikiPage, WikiPage, WikiSource},
     },
 };
 use hub_ui::{
-    ActiveStyle, AskName, Button, CARD_EDGE, Choice, Field, FormGroup, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls,
-    StyledText, Tone, Toolbar, form_row, form_words, page_column, screen, smooth, switch,
+    ActiveStyle, AskName, Button, CARD_EDGE, Choice, Field, FormGroup, Icon, Kind, LongField, Notice, PAGE_EDGE,
+    Picked, Reachable, Scrolls, StyledText, Sure, Tone, Toolbar, form_row, form_words, page_column, screen, smooth,
+    switch,
 };
 use hub_views::{
     wiki::{
         tree::in_words,
-        writing::{cited, without_definitions},
+        writing::{cited, whole},
     },
     wiki_sources::{again, title},
 };
 use uuid::Uuid;
 
-use crate::{deeds::can_undo_change, source};
+use crate::{deeds::can_undo_change, guide::Told, reading::SKILL_FILE, source};
 
 /// What a page is called that has no name yet.
 pub const NEW_PAGE: &str = "New page";
+
+const ABOUT_THE_DESCRIPTION: &str = "Your assistant reads only the description until it needs the skill.";
 
 pub enum EditorEvent {
     /// It is saved, and stands there now.
@@ -51,7 +54,7 @@ pub struct Editor {
     /// Those of the family, and those of this person.
     folders: HashMap<Audience, Vec<String>>,
     name: Entity<InputState>,
-    about: Entity<InputState>,
+    about: Entity<TextareaState>,
     text: Entity<TextareaState>,
     is_private: bool,
     sources: Vec<WikiSource>,
@@ -62,6 +65,46 @@ pub struct Editor {
     _typing: [Subscription; 3],
 }
 
+/// What is to be written for these people, before there is anything.
+fn nothing(of: Audience) -> SaveWikiPage {
+    SaveWikiPage {
+        of,
+        id: None,
+        folder: String::new(),
+        name: String::new(),
+        about: String::new(),
+        always: false,
+        applies_to: None,
+        private: false,
+        text: String::new(),
+        version: 0,
+        shown: Vec::new(),
+        sources: Vec::new(),
+    }
+}
+
+fn kind_of(page: &SaveWikiPage) -> Option<Told> {
+    page.applies_to.as_ref().and_then(Told::by)
+}
+
+/// Goes on with something else, unless somebody still has to decide what happens to what they wrote in `editor`.
+pub fn leave<V: 'static>(
+    this: &mut V,
+    editor: Option<Entity<Editor>>,
+    then: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) {
+    if !editor.is_some_and(|editor| editor.read(cx).is_changed(cx)) {
+        return then(this, window, cx);
+    }
+    let (this, there) = (cx.weak_entity(), window.window_handle());
+    let leave = move |cx: &mut App| {
+        let _ = there.update(cx, |_, window, cx| this.update(cx, |this, cx| then(this, window, cx)));
+    };
+    Sure::lose("Discard changes?", "Your changes haven't been saved.", "Discard", leave, window, cx);
+}
+
 impl Editor {
     pub fn of(
         page: &WikiPage,
@@ -69,8 +112,14 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sources = page.sources.clone();
-        Self::new(page.unchanged(), sources, folders, window, cx)
+        let (page, sources) = whole(page);
+        Self::new(page, sources, folders, window, cx)
+    }
+
+    /// A new skill, which the assistant uses by itself as soon as it's there.
+    pub fn skill(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let page = SaveWikiPage { applies_to: Some(AppliesTo::WhenItFits), ..nothing(Audience::OF_NEW) };
+        Self::new(page, Vec::new(), HashMap::new(), window, cx)
     }
 
     /// A new page.
@@ -82,41 +131,35 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let page = SaveWikiPage {
-            of,
-            id: None,
-            folder,
-            name: name.into(),
-            about: String::new(),
-            always: false,
-            applies_to: None,
-            private: false,
-            text: String::new(),
-            version: 0,
-            shown: Vec::new(),
-            sources: Vec::new(),
-        };
+        let page = SaveWikiPage { folder, name: name.into(), ..nothing(of) };
         Self::new(page, Vec::new(), folders, window, cx)
     }
 
     fn new(
-        mut page: SaveWikiPage,
+        page: SaveWikiPage,
         sources: Vec<WikiSource>,
         folders: HashMap<Audience, Vec<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // What the sources are stands beside the text, and the hub writes it anew every time.
-        page.text = without_definitions(&page.text);
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Add name").default_value(page.name.clone()));
+        let kind = kind_of(&page);
         let about = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("One sentence about this page").default_value(page.about.clone())
+            let words = match kind {
+                Some(Told::Skill) => "What it does and when to use it",
+                _ => "One sentence about this page",
+            };
+            // It is one paragraph, so Enter does nothing in it.
+            let about = TextareaState::new(window, cx).auto_grow(1, 12).submit_on_enter(true);
+            about.placeholder(words).default_value(page.about.clone())
         });
         let text = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(14, 2000)
-                .placeholder("Write one fact per line")
-                .default_value(page.text.clone())
+            let words = match kind {
+                Some(Told::Skill) => "Write how to do it, step by step",
+                Some(Told::Instructions) => "Write one instruction per line",
+                None => "Write one fact per line",
+            };
+            TextareaState::new(window, cx).auto_grow(14, 2000).placeholder(words).default_value(page.text.clone())
         });
         if page.name.is_empty() {
             name.update(cx, |name, cx| name.focus(window, cx));
@@ -154,12 +197,17 @@ impl Editor {
             of: self.of,
             folder: self.folder.clone(),
             name: self.name.read(cx).value().trim().to_owned(),
-            about: self.about.read(cx).value().trim().to_owned(),
+            about: self.about.read(cx).value().split_whitespace().collect::<Vec<_>>().join(" "),
             text: self.text.read(cx).value().to_string(),
             sources: self.sources.iter().map(|source| source.id).collect(),
             private: self.is_private && self.of == Audience::Private,
             ..self.before.clone()
         }
+    }
+
+    /// What it says to the assistant. Nothing for a page of the wiki.
+    fn kind(&self) -> Option<Told> {
+        kind_of(&self.before)
     }
 
     /// Whether it is a page that is not there yet.
@@ -323,7 +371,11 @@ impl Editor {
             let _ = this.update(cx, |this, cx| this.show_to(of, cx));
         };
         let choice = visible_to("whose-page", self.of, cx, pick);
-        div().w_full().child(choice).child(form_words(seen_by_means(self.of, cx), cx)).into_any_element()
+        let mut means = seen_by_means(self.of, cx);
+        if self.kind().is_some() && self.of != Audience::Private {
+            means = format!("{means} Their assistants use it too.").into();
+        }
+        div().w_full().child(choice).child(form_words(means, cx)).into_any_element()
     }
 
     fn sources(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -345,6 +397,7 @@ impl Editor {
                     .rounded(px(9.))
                     .hover(|this| this.bg(c.subtle_hover))
                     .cursor_pointer()
+                    .as_button(format!("Insert {}", title(source)), cx)
                     .on_click(cx.listener(move |this, _, window, cx| this.insert(at, window, cx)))
                     .child(div().flex_none().w(px(38.)).text_code(&style).text_color(c.accent_text).child(mark))
                     .child(source::icon(source).size(px(15.)).flex_none().text_color(c.text_secondary))
@@ -376,8 +429,13 @@ impl Render for Editor {
         let style = cx.style();
         let c = &style.colors;
         let is_new = self.is_new();
-        let is_there = !self.name.read(cx).value().trim().is_empty() && !self.text.read(cx).value().trim().is_empty();
+        let kind = self.kind();
+        let is_skill = kind == Some(Told::Skill);
+        let has = |field: &Entity<TextareaState>| !field.read(cx).value().trim().is_empty();
+        let is_there = !self.name.read(cx).value().trim().is_empty() && has(&self.text);
         let can_save = is_there && (is_new || self.is_changed(cx));
+        // The assistant decides by it whether it reads the rest.
+        let missing = (is_skill && can_save && !has(&self.about)).then(|| "Add a description".to_owned());
         let cancel = Button::cancel("cancel-page")
             .kind(Kind::Subtle)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Cancel)));
@@ -385,29 +443,44 @@ impl Render for Editor {
             .primary()
             .busy(self.is_busy)
             .disabled(!can_save)
+            .needs(missing)
             .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
-        let toolbar = Toolbar::new(if is_new { NEW_PAGE } else { "Edit page" }).inner().right(cancel).right(save);
+        let title = match kind {
+            Some(Told::Skill) if is_new => "New skill",
+            Some(Told::Skill) => "Edit skill",
+            Some(Told::Instructions) => "Edit instructions",
+            None if is_new => NEW_PAGE,
+            None => "Edit page",
+        };
+        let toolbar = Toolbar::new(title).inner().right(cancel).right(save);
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Couldn't save").text(words));
         let is_writing = self.text.focus_handle(cx).is_focused(window);
-        let text =
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(5.))
-                .child(div().px(CARD_EDGE).text_label(&style).child("Text"))
-                .child(
-                    div()
-                        .rounded(style.metrics.control_radius)
-                        .border_1()
-                        .border_color(if is_writing { c.accent } else { c.field_edge })
-                        .bg(if is_writing { c.field_focused } else { c.field })
-                        .child(Textarea::new(&self.text).appearance(false).text_reading(&style).aria_label("Text")),
-                )
-                .child(div().px(CARD_EDGE).text_caption(&style).child(
-                    "Markdown works: ## for a heading, - for a list, [[Page name]] for a link to another page.",
-                ));
-        let (whose, place, sources) = (self.whose(cx), self.place(cx), self.sources(cx));
-        let private = (self.of == Audience::Private).then(|| {
+        let label = if is_skill { SKILL_FILE } else { "Text" };
+        let text = div()
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .child(div().px(CARD_EDGE).text_label(&style).child(label))
+            .child(
+                div()
+                    .rounded(style.metrics.control_radius)
+                    .border_1()
+                    .border_color(if is_writing { c.accent } else { c.field_edge })
+                    .bg(if is_writing { c.field_focused } else { c.field })
+                    .child(Textarea::new(&self.text).appearance(false).text_reading(&style).aria_label(label)),
+            )
+            .child(div().px(CARD_EDGE).text_caption(&style).child(if is_skill {
+                "Markdown works: ## for a heading, - for a list, 1. for steps."
+            } else {
+                "Markdown works: ## for a heading, - for a list, [[Page name]] for a link to another page."
+            }));
+        let about = LongField::new(&self.about, if is_skill { "Description" } else { "Summary" }).grows();
+        let about = div().w_full().child(about).children(is_skill.then(|| form_words(ABOUT_THE_DESCRIPTION, cx)));
+        let whose = self.whose(cx);
+        // Those are for what is known. What the assistant is told is a wish and not a fact, and it has a place already.
+        let place = kind.is_none().then(|| self.place(cx));
+        let sources = (kind.is_none() || !self.sources.is_empty()).then(|| self.sources(cx));
+        let private = (kind.is_none() && self.of == Audience::Private).then(|| {
             let this = cx.weak_entity();
             switch("tell", "Use new facts in shared chats", !self.is_private, cx, move |on, _, cx| {
                 let _ = this.update(cx, |this, cx| {
@@ -423,13 +496,13 @@ impl Render for Editor {
                 .child(
                     FormGroup::new()
                         .child(Field::new(&self.name, "Name").bare().large())
-                        .child(Field::new(&self.about, "Summary"))
-                        .child(place)
+                        .child(about)
+                        .children(place)
                         .child(whose)
                         .children(private),
                 )
                 .child(text)
-                .child(sources),
+                .children(sources),
         );
         screen(toolbar, content, cx)
     }

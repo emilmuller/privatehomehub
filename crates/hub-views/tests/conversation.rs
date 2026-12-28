@@ -8,6 +8,7 @@ use hub_protocol::{
         record::{Act, Did, Record, WebPage},
     },
     changes::How,
+    plan::PLAN,
 };
 use hub_views::conversation::{Doing, Effect, Row, StepState, Talk, computers_of, is_result, listening};
 use jiff::Timestamp;
@@ -67,6 +68,23 @@ fn call(id: &str) -> AiPart {
     AiPart::Call { id: id.into(), name: "change_data".into(), title: "Add milk".into(), input: json!({ "a": 1 }) }
 }
 
+fn result(call: &str, output: &str, deed: Option<Uuid>) -> EntryBody {
+    EntryBody::Result {
+        call: call.into(),
+        output: output.into(),
+        failed: false,
+        pictures: vec![],
+        changes: vec![],
+        changed_on: None,
+        ran_on: None,
+        paper: None,
+        record: Record::default(),
+        sent: vec![],
+        deed,
+        saved: vec![],
+    }
+}
+
 fn answers(talk: &Talk) -> Vec<(usize, String, bool)> {
     let answer = |row| match row {
         Row::Answer { number, text, is_writing } => Some((number, text.to_string(), is_writing)),
@@ -98,6 +116,19 @@ fn an_answer_stays_the_same_one_from_the_first_word_to_the_last() {
 }
 
 #[test]
+fn a_screen_reader_says_an_answer_once_it_is_there() {
+    let aloud = |talk: &Talk| talk.rows().iter().filter_map(Row::read_aloud).collect::<Vec<_>>();
+    let mut talk = talk(None);
+    talk.apply(entry(EntryBody::Person { content: words("Is there milk?") }));
+    assert_eq!(aloud(&talk), ["Thinking"]);
+    talk.apply(writes(0, "There is **one** bottle."));
+    assert!(aloud(&talk).is_empty());
+    let done = AiPart::Text { text: "There is **one** bottle.".into() };
+    talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false, made: None }));
+    assert_eq!(aloud(&talk), ["There is one bottle."]);
+}
+
+#[test]
 fn its_icon_thinks_speaks_and_rests_without_changing_its_mind_in_between() {
     let mut talk = talk(None);
     talk.apply(entry(EntryBody::Person { content: words("Is there milk?") }));
@@ -126,16 +157,26 @@ fn it_works_from_the_moment_somebody_sends_something() {
     talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false, made: None }));
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
     assert!(!talk.is_working());
+    let before = talk.rows();
+    assert!(matches!(&before[..], [Row::Answer { .. }, Row::Foot { .. }]));
     let question = words("Is there milk?");
     talk.sending(&question);
+    let all = talk.rows();
+    // What was there stays as it is, and each row keeps its place from the first moment.
+    assert!(all.starts_with(&before) && matches!(&all[2..], [Row::Person(_), Row::Beginning]));
+    let places = |talk: &Talk| talk.rows().iter().map(Row::is_like).collect::<Vec<_>>();
+    let all = places(&talk);
     assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
     // The hub has it, and says a moment later that it is at work.
     talk.sent(Some(Queued { id: Uuid::now_v7(), content: question.clone() }));
     assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    assert_eq!(places(&talk), all);
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Working) });
+    assert_eq!(places(&talk), all);
     talk.apply(entry(EntryBody::Person { content: question }));
     talk.apply(AiEvent::Queued { conversation: ID, queued: vec![] });
     assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    assert_eq!(places(&talk), all);
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
     assert!(!talk.is_working());
 }
@@ -570,4 +611,76 @@ fn what_a_helper_saved_is_shown_below_the_answer_to_its_report() {
 fn code_is_not_a_result() {
     assert!(is_result("site/Index.HTML") && is_result("invite.pdf"));
     assert!(!is_result("src/main.rs") && !is_result("html"));
+}
+
+/// Somebody writes a message again. What came after it is gone at once, and nothing of it comes back while the hub stops.
+#[test]
+fn a_message_that_is_written_again_takes_the_rest_with_it() {
+    let mut talk = talk(None);
+    let text = |text: &str| AiPart::Text { text: text.into() };
+    let answer = |parts| entry(EntryBody::Ai { parts, interrupted: false, made: None });
+    let result = |call: &str, deed: Option<Uuid>| result(call, "Added", deed);
+    talk.apply(entry(EntryBody::Person { content: words("Is there milk?") }));
+    talk.apply(answer(vec![text("There is.")]));
+    talk.apply(entry(EntryBody::Person { content: words("Add bread") }));
+    let deed = Uuid::now_v7();
+    talk.apply(answer(vec![call("a")]));
+    talk.apply(entry(result("a", Some(deed))));
+    talk.apply(answer(vec![text("Added.")]));
+
+    let second = talk.last_question().unwrap();
+    assert_eq!(talk.since(second).deeds, [deed]);
+    let said = |talk: &Talk| -> Vec<String> {
+        let rows = talk.rows().into_iter().filter_map(|row| match row {
+            Row::Person(said) => Some(said.text.to_string()),
+            Row::Answer { text, .. } => Some(text.to_string()),
+            _ => None,
+        });
+        rows.collect()
+    };
+    assert_eq!(said(&talk), ["Is there milk?", "There is.", "Add bread", "Added."]);
+
+    talk.replacing(second, &words("Add butter"));
+    assert_eq!(said(&talk), ["Is there milk?", "There is.", "Add butter"]);
+    // The hub is still at the end of what is replaced.
+    talk.apply(writes(0, "Added bre"));
+    talk.apply(answer(vec![text("Added bread.")]));
+    assert_eq!(said(&talk), ["Is there milk?", "There is.", "Add butter"]);
+    let queued = Queued { id: Uuid::now_v7(), content: words("Add butter") };
+    talk.sent(Some(queued));
+    talk.apply(AiEvent::Replaced { conversation: ID, entry: second });
+    talk.apply(entry(EntryBody::Person { content: words("Add butter") }));
+    talk.apply(AiEvent::Queued { conversation: ID, queued: vec![] });
+    talk.apply(answer(vec![text("Added butter.")]));
+    assert_eq!(said(&talk), ["Is there milk?", "There is.", "Add butter", "Added butter."]);
+
+    // Another app sees it without having done anything. The same message gets another answer.
+    let third = talk.last_question().unwrap();
+    assert!(third != second && talk.since(third).deeds.is_empty());
+    talk.replacing(third, &[]);
+    assert_eq!(said(&talk), ["Is there milk?", "There is.", "Add butter"]);
+    assert!(talk.is_replacing());
+}
+
+/// A plan stands there until something else begins, also while the assistant waits for its helpers.
+#[test]
+fn a_plan_is_there_for_as_long_as_its_job() {
+    let mut talk = talk(None);
+    let says = |talk: &mut Talk, id: &str, plan: &str| {
+        let part = AiPart::Call { id: id.into(), name: PLAN.into(), title: "Plan".into(), input: json!({}) };
+        talk.apply(entry(EntryBody::Ai { parts: vec![part], interrupted: false, made: None }));
+        talk.apply(entry(result(id, plan, None)));
+    };
+    let asks = |talk: &mut Talk, text: &str| talk.apply(entry(EntryBody::Person { content: words(text) }));
+    let done = |talk: &Talk| talk.plan().map(|plan| plan.done());
+    asks(&mut talk, "Train or ferry?");
+    says(&mut talk, "a", "1. [x] Find both\n2. [ ] Compare them");
+    asks(&mut talk, "By the way, we are four");
+    assert_eq!(done(&talk), Some(1));
+    says(&mut talk, "b", "1. [x] Find both\n2. [x] Compare them");
+    assert_eq!(done(&talk), Some(2));
+    talk.sending(&words("Thank you. Is there milk?"));
+    assert_eq!(done(&talk), None);
+    asks(&mut talk, "Thank you. Is there milk?");
+    assert_eq!(done(&talk), None);
 }

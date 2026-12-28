@@ -15,7 +15,7 @@ use gpui_kit::{
 use web_time::Instant;
 
 use crate::{
-    motion::{Glide, MOVES, Moves as _, ROOM},
+    motion::{Glide, MAKES_WAY, MOVES, Moves as _, ROOM},
     smooth::{Smooth, smooth},
     turn::came_with_page,
 };
@@ -207,7 +207,7 @@ impl Element for InOrder {
             let whole = div().flex().flex_col().flex_none().w_full().child(inside);
             let whole = if is_there { whole } else { whole.opacity(shown) };
             // One that is taken out fades where it was, while the others close up.
-            *line = posed((key.clone(), "line"), whole).goes_from_within(Pose::AWAY, ROOM).into_any_element();
+            *line = posed((key.clone(), "line"), whole).goes_from_within(Pose::AWAY, MAKES_WAY).into_any_element();
             line.request_layout(window, cx)
         });
         let places: Vec<_> = places.collect();

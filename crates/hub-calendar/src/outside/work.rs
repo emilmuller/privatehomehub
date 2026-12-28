@@ -241,7 +241,7 @@ impl Calendars {
         for got in
             self.homes.got(CALENDARS).await?.into_iter().filter(|got| !got.hidden && self.homes.is_here(got.home))
         {
-            let store = Store::open(self.family.clone(), Audience::Home).await?;
+            let store = Store::new(self.family.clone(), Audience::Home);
             let state = store.state_of(got.id).await?;
             let Some(look) = self.worker.is_due(got.id, state, true) else { continue };
             let calendars = self.clone();

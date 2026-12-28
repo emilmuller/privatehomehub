@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationElement, AnimationExt as _, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, Hsla, Pixels,
-    PlatformInput, ScrollDelta, ScrollEvent, Stateful, Window, canvas, div, point, px,
+    PlatformInput, Point, Role, ScrollDelta, ScrollEvent, SharedString, Stateful, Window, canvas, div, point, px,
 };
 
 use crate::{
@@ -70,16 +70,18 @@ fn come_into_view() -> impl IntoElement {
         } else {
             return;
         };
-        let event = ScrollEvent {
-            position: seen.center(),
-            delta: ScrollDelta::Pixels(point(px(0.), distance)),
-            ..Default::default()
-        };
-        window.defer(cx, move |window, cx| {
-            window.dispatch_event(PlatformInput::Scroll(event), cx);
-        });
+        scroll_by(distance, seen.center(), window, cx);
     };
     canvas(look, |_, (), _, _| {}).absolute().inset_0()
+}
+
+/// Moves what is at `position` down by `distance`, or up, as the wheel of a mouse does.
+pub(crate) fn scroll_by(distance: Pixels, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let delta = ScrollDelta::Pixels(point(px(0.), distance));
+    let event = ScrollEvent { position, delta, ..Default::default() };
+    window.defer(cx, move |window, cx| {
+        window.dispatch_event(PlatformInput::Scroll(event), cx);
+    });
 }
 
 /// The ring around something with corners of `radius`. Once, when it's new, it closes in from further away, so that people
@@ -105,6 +107,14 @@ pub trait Reachable {
     ///
     /// A list that people go through with the arrow keys is a single stop instead, so its rows do without this.
     fn reachable(self, cx: &App) -> Self;
+
+    /// Announces it to screen readers as a button that is called `name`, and lets people get here with Tab. Whatever has
+    /// an `on_click` needs this, unless it is a control or the row of a list, which have it already.
+    fn as_button(self, name: impl Into<SharedString>, cx: &App) -> Self;
+
+    /// The same without Tab, for one of very many, such as the days of a month, and for what a button beside it does as
+    /// well.
+    fn announced(self, name: impl Into<SharedString>) -> Self;
 }
 
 impl Reachable for Stateful<Div> {
@@ -121,6 +131,14 @@ impl Reachable for Stateful<Div> {
                 }
             })
             .child(canvas(move |bounds, _, _| spot.set(bounds), |_, (), _, _| {}).absolute().inset_0())
+    }
+
+    fn as_button(self, name: impl Into<SharedString>, cx: &App) -> Self {
+        self.announced(name).reachable(cx)
+    }
+
+    fn announced(self, name: impl Into<SharedString>) -> Self {
+        self.role(Role::Button).aria_label(name)
     }
 }
 

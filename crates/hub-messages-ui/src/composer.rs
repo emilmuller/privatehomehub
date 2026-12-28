@@ -7,6 +7,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+use gpui_kit::base::input::MoveUp;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -22,8 +23,8 @@ use hub_client::{
 };
 use hub_files_ui::{Attach, AttachFrom, attach_menu_with, choose_to_attach};
 use hub_ui::{
-    ActiveStyle, Button, EmojiPicker, Icon, Picked, PickedEmoji, SendButton, Sends, StyledText, flyout, for_screen,
-    go_on_with, writing_bar, writing_field, writing_height, writing_line, writing_tool,
+    ActiveStyle, Button, EmojiPicker, Icon, Picked, PickedEmoji, Reachable, SendButton, Sends, StyledText, ToMessages,
+    flyout, for_screen, go_on_with, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
 use speaking::{Speaking, Voice};
 use uuid::Uuid;
@@ -138,6 +139,14 @@ impl Composer {
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| text.focus(window, cx));
+    }
+
+    /// Whoever types a letter somewhere else goes on in the field.
+    pub fn type_in(&self, typed: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.text.update(cx, |text, cx| {
+            text.focus(window, cx);
+            text.insert(typed, window, cx);
+        });
     }
 
     /// Puts words there to go on with. What somebody has written already stays.
@@ -530,6 +539,7 @@ impl Composer {
                     .rounded_full()
                     .bg(gpui_kit::black().opacity(0.55))
                     .hover(|this| this.bg(gpui_kit::black().opacity(0.8)))
+                    .reachable(cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.drop_file(id, cx);
@@ -621,17 +631,22 @@ impl Render for Composer {
             .id("composer")
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                if this.text.read(cx).value().is_empty() {
+                    window.dispatch_action(Box::new(ToMessages), cx);
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && this.about.is_some() {
                     this.forget_about(window, cx);
                     cx.stop_propagation();
                 }
             }))
-            .children(self.about(cx))
-            .when(!files.is_empty(), |this| {
-                this.child(div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).px(px(8.)).children(files))
-            })
+            .child(smooth("about").children(self.about(cx)))
+            .child(smooth("files").children(
+                (!files.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).px(px(8.)).children(files)),
+            ))
             .child(line);
-        writing_bar(before, field, self.send_button(cx))
+        writing_bar(before, (&self.text, field), self.send_button(cx))
     }
 }

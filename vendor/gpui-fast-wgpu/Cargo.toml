@@ -175,7 +175,7 @@ version = "0.3"
 
 [target.'cfg(target_family = "wasm")'.dependencies.web-sys]
 version = "0.3"
-features = ["HtmlCanvasElement"]
+features = ["HtmlCanvasElement", "ImageBitmap"]
 
 [target.'cfg(target_family = "wasm")'.dependencies.wgpu]
 version = "31.0.1"

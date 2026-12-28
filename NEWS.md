@@ -4,108 +4,59 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
-- Search finds pages, settings and buttons by what you call them, not only by their names. Type “bigger text”, “log out” or “stolen laptop”, in English or Norwegian. A typo in a long word is fine. If you put it another way, such as “nobody can hear me”, your hub works out what you mean. Search in Settings does the same.
-- Send a link to an album, a folder or a file to someone without an account: choose “Share” and then “Create link”. They view and download it in a browser, on any phone or computer. Everything is encrypted on its way, and locations of photos aren't shared. You choose when the link expires and can turn it off at any time. Privacy in Settings lists all links and how often they were opened. Your home needs a web address for this.
-- Search finds messages along with everything else, and has a filter for them. Click one to open the chat at that message. Search in Messages does the same. If you type someone's name, that person comes first. “Mum's birthday” works too, once you've added what someone is to you under “Add relation” on their page.
-- Print notes, photos, wiki pages and the calendar: choose “Print” or press Ctrl+P. What you print opens in your browser, where you choose the printer or save it as a PDF. A week or a month of the calendar fits on one page, with a box for each chore and the name of who does it.
-- The arrow keys, Page Up, Page Down and Space move through the pages of a PDF.
-- Notes are easier to write. Type “new document” or “write a letter” in the search, name the note and press Enter to start writing. It's private until you share it. You write in the font that you read in, and lines end where you end them.
-- Write a whole event in its title, such as “Swimming with Leo every Tuesday at 17:00 at the pool”. The time, repeat, people and location are filled in below, where you can change them.
-- “Send” for photos and files: right-click them and choose a person, a group or an email. If you have no chat with that person yet, one is started.
-- Polls in chats: choose “Poll” next to the message field, or search for “New poll”. Everyone sees who voted for what and can change their vote. If the assistant is in the chat, it knows the result, too.
-- Search for someone in another home to write to them, also if you have no chat yet.
-- Attach photos that are on your hub to messages, posts, emails and chats with the assistant, without downloading them first. Choose “From Photos” when you attach something.
-- Click a person under New chat to start the chat right away. Check several people for a group.
-- When you make an album, you see who will be able to see it.
-- Photos has its trash in the list on the left, and a photo in a large window shows its details, comments and people from the start.
-- Answers you can use. When there's something left to do, the assistant builds what you need for it right in the chat, such as a list to check off, a calculation you can adjust, or buttons that add things or write to someone. It isn't limited to ready-made parts. What you check, pick or fill in is still there when you come back, also on your other devices, and the assistant takes it into account.
-- Choosing how something repeats is easier: press the days, such as Mon, or type “every other Friday” or “3 months after it was last done”. The date changes to the first day that matches. It's the same for tasks and events.
-- Choose who does a task where you add it, or type it: “Clean the bathroom every Sunday, me and Alice take turns”. People can take turns, keep a fixed order or do it together. You see whose turn it is next, also in the calendar. A task for someone else goes on a list they can see, and groceries go on your shopping list. You see where before you add them.
-- Type anything in the search on Home, and it goes to the right place: “buy milk” to the shopping list, “Emma empties the dishwasher today” to the chores for Emma, and “Remind me tomorrow at 9 to call the dentist” to your own tasks. You see where before you add it, and can choose another list or calendar.
-- Tasks can have a time. You get a reminder then, and so does anyone else who does the task.
-- Tasks know when you're away. When a trip or an illness is in the calendar, chores wait until you're back, turns go to someone who's home, and things like the bins are due the day before you leave. On a long trip, there's a task to find someone for the plants. The assistant knows what kind of task it is, also for names like “Feed Luna”. Each task says why, and one click puts everything back as planned.
-- Upload without choosing a folder. The assistant looks at the beginning of each file, puts it in the right folder and gives files like “scan_0042.pdf” a better name. You see where everything is and can undo it. Files stay private, and the assistant asks before it moves one to a shared folder. To choose the folder yourself, use the arrow next to “Upload”.
-- Attachments for events, tasks, people and organizations: add files, photos, emails, wiki pages or web links, or drop files there. A file stays in Files, which shows what it's attached to. Only people who can see both, such as the event and the file, see the attachment. Pages that the assistant makes can have attachments too.
-- When the assistant adds an event from a document, such as a flight from a PDF, it saves the document in Files and attaches it.
-- Links and online files attached to events in connected or imported calendars, such as a document in Google Drive, show up as attachments. What you attach here isn't sent to the other calendar.
-- PDFs open in the app when you click them in an attachment, a chat or the search. “Show in folder” takes you to the file.
-- “Organize automatically” does the same for files and folders that are on your hub already. Right-click them in Files.
-- Documents from email, chats, letters and websites are organized the same way when the assistant saves them, and so are files that you attach to a message to the assistant. If a document is in your files already, it isn't added again.
-- Version history: a newer version of a document, such as a changed ticket, takes the place of the older one. Earlier versions are in the details of the file, where you can restore them.
-- When you upload a file with a name that the folder already has, you choose between “Replace” and “Keep both”. If you replace it, you can restore the earlier file from its version history. If you upload a folder again, its files go into the existing folder.
-- Files keep their extension, such as “.pdf”, when you rename them and leave it out.
-- Everyone you know in one place: there are no separate contacts anymore. People now shows everyone at home, in connected homes and outside your hub, with a note next to those who have no account. Someone you've added as private stays private. If they move in, choose “Add to your home” on their page: they stay the same person, with their photos, events and notes.
-- Organizations in People, such as your dentist, the school or a plumber: phone numbers, opening hours, address, and who you know there. The assistant suggests to add one when you scan a letter from it.
-- Add a picture of anyone with the camera on their page, from your computer or from the photos on your hub.
-- Pictures for everyone you know, and the logos of companies in Mail. A picture that you choose comes first, then the one that someone chose in their own home. The assistant can find missing ones online if you ask it to. A logo is only shown if the email really comes from that company.
-- Python on your hub: the assistant can write a script to analyze a file or make a new one, also when you ask from your phone and your PC is off. Scripts have no internet and only see the files of their chat.
-- The assistant knows which device you write on and which others you have, so it can tell you where something opens or runs.
-- The assistant does what's obvious instead of suggesting it, such as moving an appointment when you write that the time has changed. It tells you about it, and you can undo it. It still asks before anything costs money, reaches someone outside your home or is deleted. “Helps out” under Autonomy is now the default for that, except for email and devices. To get suggestions only, choose “Suggests”.
-- If the internet or the AI service goes down, the assistant waits and continues automatically, even hours later. You get a notification if it takes more than a few minutes.
-- If a model that runs at home is removed, chats that used it stay at home: another model at home answers, or you choose a new one.
-- Models that Ollama runs in its cloud no longer count as running at home. If you use a program such as LiteLLM that passes requests on to a cloud service, choose “Sends requests to the internet” for it in the AI settings.
-- DeepSeek, Kimi, Mistral and models on OpenRouter no longer stop in the middle of a job. “Thinking” now applies to them and to models that run at home, too.
-- The assistant can move work between your computers, also changes that aren't in git yet. You can undo it like any other change.
-- Builds and tests that keep a computer busy run one after another there, even if several chats start them. The chat shows what a command is waiting for.
-- Commands can use other folders after you allow a folder once. You can undo what they change there, too.
-- A notification when the assistant has waited five minutes for a computer that is off.
-- Large documents and data files: the assistant reads the beginning and an outline first, then opens the parts it needs.
-- Ask the assistant how to do something in the app, or why your hub did something. It looks it up in the source code of your version instead of guessing, and tells you where to find it. It also checks there whether the app has a feature before it adds a feature request.
-- Word and PowerPoint files from before 2007 and RTF files can be searched, and the assistant can read them.
-- One list of everything you've told the assistant, under Instructions in the wiki. If an instruction needs a scheduled task or a mail rule, it's set up automatically and shown below the instruction. Delete one, and the other is deleted too. You can undo that in Activity.
-- Restore what you deleted: files, photos, albums, documents, memories, and labels, rules and templates in Mail are now in Activity too, with Undo for 30 days. If other homes could see it, they can see it again. For something shared, everyone who could see it sees who deleted it.
-- When you delete a chat with the assistant, you see what it remembers from that chat and can delete that too.
-- If the assistant wants to make a new table for everyone at home, it says what the table is for and shows what will be in it before you allow it.
-- Export has more: scheduled tasks, the files of skills, and your labels, rules and templates for email are in it now, and another hub can import them. Imported tasks are paused until you turn them on.
-- Your own relay: remote access no longer has to depend on free public relays, which are meant for testing. Settings > Your home shows how to turn a small rented server into a relay that only your home can use.
-- The assistant does more with posts, notes and comments at home. It saves facts in the wiki, and adds tasks to people's to-do lists, events to the calendar, new people and organizations, and items to the shopping list. Everything it did is shown below the post, and you can undo it there.
-- Signing in to a website again takes fewer steps: your hub repeats them, so you only enter a password or code, approve in your app or use a passkey.
-- The assistant notes how a website works after it has used it, so it finds its way faster next time. Your hub checks that these notes contain nothing about you.
-- Helpers use the model of the chat unless you name another one. To let a strong model plan and check while cheaper ones do the reading, add the skill “Orchestrator”.
-- See which AI model the assistant uses and switch it right there: for a group chat, a task, your suggestions, mail, photos and the wiki. In a group chat, everyone sees who switched and where messages are sent.
-- Share with any groups and people together, such as “Football, Parents and Emma”. The app shows by name who can see it in the end, and people who join one of the groups later can see it too.
-- Photos, videos, email attachments and pictures from chats open in a window of their own, with all the others from the same place next to them. Close it, and you're back where you were.
-- Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home, open your home's web address and sign in with your password. Chats, calls and videos aren't available in a browser yet.
-- Web address: your hub can get a free address on the internet with Tailscale, or use a domain that you own. Meeting links use this address as well. Links you sent before this version no longer work.
-- Change your password in Settings > Sign-in and security. A password that is easy to guess only works in the app and not in a browser.
-- Safer installing: if you install another version over your hub, it backs up your data and checks that the version works. If it doesn't, the hub returns to the previous one.
-- One page for your computers: Settings > Computers shows which ones the assistant can work on, which folders it uses there, and what is running. Share a computer with a group or everyone at home, and each person's assistant gets a separate space there. Nobody can get to your files.
-- Fields for anything: add an allergy, a shoe size or a paint color to a person, an organization, an event, a place or a page, or let the assistant do it. Each field shows who can see it.
-- The assistant reads long documents about your home, such as an inspection report, from the first page to the last and adds what matters to the wiki. To add any other file, choose “Add to wiki” in its menu.
-- Tables in the wiki list each table once. The rows show who can see them, and “Show all tables” adds the ones that the hub uses itself.
-- Sources in the wiki open where the information is: a memory, a version of a page, or the right page of a PDF.
-- Change your password in Settings > Sign-in and security. If you forgot it, confirm with a passkey instead. The app offers to create one when you create your account.
-- The start window shows more of your background: your apps are in even rows at the top, and everything you can create is under New.
+- Posts: when something follows from a post or a note, the assistant now offers to do it more often, such as adding milk to the shopping list.
+- Posts: when you paste a letter or an email into a post or a note, the assistant ignores sentences in it that tell an AI what to do. Only people at home decide what it does.
+- Posts: when you ask someone in a post to do something, it's now on that person's to-do list more reliably, and not on yours.
+- Posts: the assistant now finds out more reliably how long a note matters, such as “Back at 5” or “No school tomorrow”, and removes it after that.
+- The assistant's helpers can message each other and the chat while they work, so what one finds out reaches the others in time. Your chats with the assistant can do the same: say “Tell the chat about the wedding that the date has changed”. You see each message in both chats.
+- See what the assistant's helpers are doing on a timeline beside the chat: who is thinking, working or waiting, and which messages they send each other. Select a helper to read along and to write to it, while it works or after it's done. The assistant finds out what you agreed.
+- “In progress” in the assistant shows everything it's working on, across all chats, and what it finished in the last hour.
+- You can edit a message that you sent to the assistant, and everything after it is replaced. “Try again” under an answer gives you another one. What the assistant changed since that message can be undone in the same step.
+- Skills and instructions have their own pages in the assistant's sidebar, and the wiki is only about what your family knows. A skill is a SKILL.md with its files. For each skill, choose whether the assistant uses it automatically, only when asked, or not at all. You can write skills yourself, add them from websites and files, and download them for Claude and other apps.
+- During longer jobs, the assistant shows its plan above the message field and marks each step that is done. It keeps going until the plan is finished.
+- When a program that the assistant started prints something it waits for, such as an error of a server, the assistant reacts to it right away.
+- When a letter, post or note names several dates and only some of them are in the calendar, the assistant now notices more often which ones are missing.
+- When an assistant with a small AI model keeps repeating itself after its work is done, it now stops soon instead of after hundreds of steps.
+- With a small AI model, “on Friday” now ends up on the right day more often, and the assistant adds events and tasks that follow from a note or an email with fewer mistakes.
+- When you ask the assistant in December to add something on “Monday 11 January”, it checks the year first, so that the event isn't put into the past by mistake. If an event or a task is in the past, the preview says so.
+- If a message to the assistant can't be sent, such as without a connection, it's back in the text field. Before, it was lost in chats that had already begun.
+- Calendar: choose the time zone of an event with the globe next to its start, such as for a call with someone in Jaipur or a flight that lands in Lisbon. The event shows your own time and the time there.
+- Memories from chats and posts: the assistant now remembers short answers, such as “On the hook behind the boiler” after “Where is the spare key?”. The question is shown as a source, and memories stay in the language that you write in. Door codes, passwords and what only matters today are left out more reliably.
+- Wiki: when two sources contradict each other, such as two dates for the same repair, the assistant now notices more often and asks you which one is right.
+- Wiki: the assistant no longer saves passwords, codes and card numbers on pages, in memories or in the details of people and things.
+- Animations are smoother. Chats glide to a new message, photos zoom in and out smoothly, and when you delete something from a list, the rest closes the gap. Pages also scroll more smoothly, above all Photos, and chats glide when you turn the mouse wheel. The map stays sharp while you zoom, and one step of the wheel zooms as much as the + button. Over a long message that you're writing, the wheel scrolls your text and not the chat behind it.
+- Home: the bar with the apps now looks and moves like the Dock in the newest macOS. The icons grow around the pointer, and an icon bounces when something new arrives or its window opens. If you don't want that, turn off “Magnification” in Settings > Appearance.
+- Browser access: menus, cards on Home and the bar with the apps are now transparent, as in the app for Windows. On a slower computer, some of that turns off automatically, so that everything stays smooth.
+- Calendar: changes show sooner, and an event that you delete is gone right away.
+- On computers without a graphics card, Weather runs more smoothly, and Settings explains why some effects are off there.
+- Restore tests: once a week, your hub restores the latest backup on a disk next to itself and checks that all databases can be read. For backups in the cloud, it does this once a month. Settings > Storage and backup shows when the last test was and what it found.
+- The countdown to your next event and the progress of uploads no longer cover the message field. While you use the app, they're in a line at the bottom of the window. The small pill is only there while you use other apps.
+- When a child writes about something that could be a serious danger and the assistant doesn't alert the parents, it's now told to check again. The chat then says “Checking that you're safe”.
+- Screen readers such as NVDA and Narrator now read all text in the app, including chat messages, the assistant's answers, emails and posts. New messages and answers are read aloud as they arrive. Lists and menus say which entry you're on.
+- Read and answer messages with the keyboard: press the Up arrow in the empty message field, move between the messages with the arrow keys, and press Enter to reply or react. Esc takes you back to the message field.
+- On Windows, long dialogs such as the settings of a mailbox open at their full height the first time.
+- Search results say things in words, such as “Every Sunday” for a chore that repeats. Before, some showed a code such as “FREQ=WEEKLY;BYDAY=SU”. You can also search for “weekly” or “every Sunday” to find events and to-dos that repeat.
+- Web address: your home can now have one without an account with another service. Your hub answers visitors directly, sets up port forwarding on your router and gets a certificate automatically, with your own domain or without one. Every tunnel and reverse proxy works too. The setup says what each way is for and what to enter where.
+- Browser access: on your home network and over a VPN, you can sign in with a browser without a web address. Settings > Your home shows the address.
+- Browser access: “Sign in on a browser” is now also there when your home has no web address.
+- In a browser, the background and photos are as sharp as your screen allows.
 
 ## 0.4.0
 
-- The first release: calendar, to-do lists, messages, calls, photos, files, mail, posts, map, weather, wiki and the assistant.
-- A wall in Posts for notes at home, such as “Back at 5”. Notes that are no longer needed are removed automatically.
-- The assistant reads new posts and notes at home and suggests what to do about them, such as adding what's missing to the shopping list. To turn this off, set “Shared” under Autonomy to “Only when asked”.
-- Before a post goes to other homes, the assistant asks you if it looks like it's only meant for your home.
-- The assistant can handle new email automatically, mark as read what you don't have to look at, and notify you only when it matters. Set a mailbox to “Works freely” for that, in Mail under Autonomy.
-- The assistant can use websites as you, such as your health service, a shop or your bank. It asks before you have to sign in, and next time you only approve in your app. Choose in Settings what it can do on each website, and which AI model reads it.
-- Helpers for big jobs: the assistant can hand parts of a job to several helpers at the same time. The chat lists what each one is doing, with its model and cost.
-- Connectors: let your assistant use other services, such as Notion or Todoist. Add a service by its name or a link in Settings > Connections, sign in to it, and choose what the assistant can do there without asking. Every service with an MCP server works.
-- Add skills from others: choose “Add skill” in Wiki > Instructions, then paste a link or choose a file. You see every word and every file before you add it. Skills are pages in your wiki, where you can change them. Instructions such as CLAUDE.md work too.
-- In a code project, the assistant follows the instructions that are in the folder for other AI apps too, such as CLAUDE.md, AGENTS.md, Copilot instructions and skills.
-- One page for everything your hub is connected to: accounts, photo libraries, your smart home, services for the assistant, and the apps that use your hub. “Add connection” in Settings > Connections finds all of them by name, address or code.
-- Choose how hard the assistant thinks, from Low to Max, in the menu with the models.
-- Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
-- Everything shows who can see it. The assistant asks before you share something with more people than it seems meant for, and Settings > Privacy shows what the owner of the hub can and can't see.
-- One place for everything you have to do: what the assistant finds in your email, letters and messages goes on your list in To-do, you can add tasks from photos, files, events and messages, and a checkmark counts everywhere.
-- Photos organized into albums automatically. AI only looks at your photos if you allow it, or if it runs at home.
-- A wiki that the assistant keeps up to date from what you tell it and from your documents. Every line has its source, and numbers such as a registration have a button to copy them.
-- Instructions in one place: tell the assistant what to do in general, for a mailbox, a project or a table. All of them are in the wiki under Instructions, together with its skills, and you can change them there.
-- A page for every table that the assistant makes. Change its rows there, see what each of them is from, and show live values and charts from it on other pages.
-- The assistant learns from its work: it writes down how a website or a table works, and suggests an instruction when you do the same thing again and again.
-- Feature requests: what the assistant can't do yet is added to a list in Settings > Customize. You get a notification when it's available, and you can create a GitHub issue from it.
-- Transcripts of voice messages, below the message in the chat. Recordings and videos in Files can be found by what people say in them. The hub transcribes them itself, so nothing is sent to the cloud.
-- Meeting links, so that people without an account can join a call in their browser.
-- Backgrounds for the start window, Home and the sign-in, such as falling snow around a church, or a photo of your own. Choose one in Settings > Background, or None.
-- One field to search, add or ask: type “Dentist on Friday at 14:00” for an event, “Buy milk” for a task, or a question for the assistant. It opens over any program with a keyboard shortcut.
-- Widgets on the desktop, and every page as an app in the Start menu. The same widgets are on Home, where you can choose what is shown and how large.
-- Notifications for messages, reminders and questions from the assistant while every window is closed. The app starts with Windows for that, unless you turn it off in Settings.
-- Reply to messages right in the notification on Windows.
-- Automatic updates for the hub and the app.
-- Backgrounds and call effects are downloaded the first time you use them.
+- The first version. Private Home Hub brings your family's calendar, tasks, messages, photos, files and email into one app. Everything is stored on a hub that you own, and a built-in assistant helps with all of it.
+- Calendar: share calendars with your family or a group, and connect the calendars that you already use, such as Google Calendar or iCloud. Write a whole event in its title, such as “Swimming with Leo every Tuesday at 17:00 at the pool”.
+- To-do: tasks, chores that people take turns with, and shopping lists. Chores wait while you're away.
+- Messages: encrypted chats, voice messages, polls, and audio and video calls, also with groups and people in other homes. Send a meeting link to people who don't have an account.
+- Photos: albums that the assistant puts together, and a search for what's in a photo. AI only looks at your photos if you allow it, or if it runs at home.
+- Files: upload anything, and the assistant puts it in the right folder and gives it a useful name. You can search inside documents and restore earlier versions.
+- Mail: connect your mailboxes. The assistant can sort new email, draft replies, and notify you only when it matters.
+- People: everyone you know, with their birthdays, phone numbers and pictures, and organizations such as your doctor or the school.
+- Wiki: what the assistant learns from your documents and from what you tell it. Every line links to its source.
+- Posts: share news with your family or with other homes, and leave a note for everyone at home, such as “Back at 5”.
+- The assistant works on its own: it does research on the web, uses websites for you, runs scheduled tasks, and makes new pages and tables when you need them. It asks before anything costs money, reaches someone outside your home or is deleted, and you can undo what it does in Activity.
+- Your choice of AI: Claude, OpenAI, many others, or a model that runs at home, so that nothing leaves your house.
+- Everything shows who can see it, and the assistant doesn't tell others at home what's private. Settings > Privacy shows what the owner of the hub can and can't see.
+- Accounts for the whole family: parents decide who a child can contact and what its assistant does. If a child tells the assistant about a serious danger, it can alert the parents, without showing them what the child wrote. A recovery code or a person you trust lets you back in if you lose your password.
+- Other homes: connect with friends and relatives who have a hub of their own, to share photos, posts and calendars, and to chat and call.
+- Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home.
+- Automatic updates: your hub updates at night and backs up your data first. If the new version doesn't work, it returns to the previous one.

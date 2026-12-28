@@ -521,7 +521,9 @@ impl Render for Form {
             (about.as_ref().map(|about| self.who(about, cx)), about.as_ref().map(|about| self.more(about, cx)));
         self.about = about;
         let lines = std::mem::take(&mut self.lines);
-        let shown: Vec<_> = lines.iter().enumerate().map(|(index, line)| self.line(index, line, cx)).collect();
+        let shown = lines.iter().enumerate();
+        let shown = shown.map(|(index, line)| (("way", line.value.entity_id()), self.line(index, line, cx)));
+        let shown: Vec<_> = shown.collect();
         self.lines = lines;
         let this = cx.entity();
         let kinds = Kind::ALL.map(|kind| Picked::from(kind.name()).icon(kind.icon()));
@@ -546,7 +548,7 @@ impl Render for Form {
             .flex_col()
             .gap(px(16.))
             .children(who)
-            .child(FormGroup::new().children(shown).child(form_block().flex().py(px(6.)).pl(px(4.)).child(add)))
+            .child(FormGroup::new().in_order("ways", shown).child(form_block().flex().py(px(6.)).pl(px(4.)).child(add)))
             .children(more);
         div()
             .flex()

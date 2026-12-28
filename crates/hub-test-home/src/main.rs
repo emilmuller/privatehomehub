@@ -9,6 +9,7 @@ mod apps;
 mod attachments;
 mod calendar;
 mod chats;
+mod children;
 mod clinic;
 mod coding;
 mod companies;
@@ -42,8 +43,10 @@ mod pretend_web;
 mod pretend_yr;
 mod projects;
 mod real_ai;
+mod recovery;
 mod story;
 mod tasks;
+mod team_work;
 mod to_do;
 mod wiki;
 
@@ -57,7 +60,7 @@ use std::{
 use anyhow::Context;
 use clap::Parser;
 use family::Family;
-use hub_client::protocol::{APPS_PORT, DEFAULT_PORT, Location, TEST_HOME_PORT};
+use hub_client::protocol::{APPS_PORT, DEFAULT_PORT, Location, TEST_HOME_PORT, TEST_HOME_WEB_PORT, WEB_PORT};
 use hub_pretend_mail::PretendMail;
 use hub_server::{Config, Hub};
 use tracing_subscriber::EnvFilter;
@@ -74,6 +77,9 @@ struct Arguments {
     /// Make the weather up instead of asking Yr.
     #[arg(long)]
     pretend_weather: bool,
+    /// Add an event that starts ten minutes after everything is ready, for whatever counts down to it.
+    #[arg(long)]
+    starts_soon: bool,
     /// Start a second home as well, with friends who are connected with this one: kari and nils, with the same password.
     #[arg(long)]
     friends: bool,
@@ -143,6 +149,9 @@ async fn start() -> anyhow::Result<()> {
     if config.apps_listen.port() == APPS_PORT {
         config.apps_listen.set_port(APPS_PORT + 1);
     }
+    if config.web_listen.port() == WEB_PORT {
+        config.web_listen = SocketAddr::from(([127, 0, 0, 1], TEST_HOME_WEB_PORT));
+    }
     // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it. Whoever
     // starts a relay for this home wants to be somewhere else with it, such as in a browser.
     config.homes_only_here = config.relays.is_empty() && !arguments.online;
@@ -198,6 +207,9 @@ async fn start() -> anyhow::Result<()> {
             "In a browser, until the home has a web address: http://localhost:{}",
             config.apps_listen.port()
         );
+    }
+    if arguments.starts_soon {
+        calendar::start_soon(hub.address).await?;
     }
     pretend_ai::be_watched();
     tracing::info!(
@@ -263,6 +275,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     }
     pretend_ai::connect(&family.bob, hub).await?;
     chats::fill(family, data).await?;
+    recovery::save(family).await?;
     groups::plan_a_party(family, data).await?;
     posts::write_all(family).await?;
     files::add(family, &data.join("papers")).await?;

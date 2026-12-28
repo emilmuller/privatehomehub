@@ -6,6 +6,7 @@ use futures::{StreamExt, stream};
 use hub_protocol::{
     ai::Area,
     changes::{ChangedThing, How, Said},
+    children::ChildArea,
     house::{Command, Device},
 };
 use schemars::JsonSchema;
@@ -158,6 +159,7 @@ impl Job for UseDevices {
         create_schedule.";
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Devices);
+    const CARE: Option<ChildArea> = Some(ChildArea::Devices);
 
     fn title(input: &Self::Input) -> String {
         input.what.clone()

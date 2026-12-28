@@ -9,7 +9,7 @@ use hub_client::protocol::{
 };
 use hub_fields_ui::values::name_of;
 use hub_ui::{
-    Asked, Button, Choice, Field, Kind, Notice, Picked, Tone, close_dialog, dialog_buttons, dialog_content,
+    Asked, Button, Choice, Field, FormGroup, Kind, Notice, Picked, Tone, close_dialog, dialog_buttons, dialog_content,
     open_dialog, smooth,
 };
 
@@ -67,9 +67,9 @@ impl ColumnForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut line = |text: Option<&String>| {
+        let mut line = |text: Option<&String>, hint: &'static str| {
             let text = text.cloned().unwrap_or_default();
-            let line = cx.new(|cx| InputState::new(window, cx).default_value(text));
+            let line = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(text));
             cx.subscribe_in(&line, window, |this: &mut Self, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => this.save(window, cx),
                 InputEvent::Change => cx.notify(),
@@ -78,8 +78,8 @@ impl ColumnForm {
             .detach();
             line
         };
-        let title = line(before.as_ref().map(|column| &column.title));
-        let about = line(before.as_ref().map(|column| &column.about));
+        let title = line(before.as_ref().map(|column| &column.title), "Required");
+        let about = line(before.as_ref().map(|column| &column.about), "Optional");
         Self { page, of, chosen: 0, before, title, about, kind: 0, saving: None, trouble: None }
     }
 
@@ -182,22 +182,16 @@ impl Render for ColumnForm {
                 .into_any_element()
         });
         let about = Field::new(&self.about, "Description").hint("Your assistant reads it before it uses the table.");
-        let fields = div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .pb(px(6.))
-            .children(name)
-            .children(kind)
-            .children(seen_by)
-            .child(about);
+        let fields = FormGroup::new().children(name).children(kind).child(about);
+        let seen_by = seen_by.map(|seen_by| FormGroup::new().child(seen_by));
+        let fields = div().flex().flex_col().gap(px(16.)).child(fields).children(seen_by);
         let trouble = self.trouble.clone().map(|why| Notice::new(Tone::Critical, "Couldn't save").text(why));
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(16.))
             .child(dialog_content(fields, window, cx))
-            .child(smooth("trouble").children(trouble))
+            .child(smooth("trouble").in_gap(px(16.)).children(trouble))
             .child(dialog_buttons(save, cancel, delete, cx))
     }
 }

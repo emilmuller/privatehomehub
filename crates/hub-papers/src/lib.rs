@@ -61,11 +61,12 @@ const AT_ONCE: usize = 2;
 /// How often reading a letter begins that never comes to an end, because the hub stops.
 const MOST_STARTS: i16 = 3;
 
-/// Prepares a private database for papers, so that the AI of its owner knows from the beginning that they exist.
-pub async fn furnish(home: Home) -> Result<()> {
-    Store::open(home.clone()).await?;
+/// Puts the tables of papers into the hub's database, so that the AI knows from the beginning that they exist.
+pub async fn furnish(home: &Home) -> Result<()> {
+    store::TABLES.furnish(home).await?;
     // What it proposes is said on the paper as well.
-    home.leave_out_of_search(&[("papers", &["state", "problem"]), ("paper_proposals", &["*"])]).await?;
+    const NOTED_BY_THE_READER: &[&str] = &["state", "problem", "place", "starts"];
+    home.leave_out_of_search(&[("papers", NOTED_BY_THE_READER), ("paper_proposals", &["*"])]).await?;
     // What comes of a letter is a change of its own, such as the event it is about.
     Ok(home.leave_out_of_changes(&["papers", "paper_proposals"]).await?)
 }
@@ -163,7 +164,7 @@ impl Papers {
     }
 
     async fn store(&self, reader: Reader) -> Result<Store> {
-        Store::open(self.0.private.open(reader.user).await?.home).await
+        Ok(Store::new(self.0.private.open(reader.user).await?.home))
     }
 
     /// The home knows where it is, and the hub is usually there.

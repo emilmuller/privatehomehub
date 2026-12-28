@@ -123,6 +123,10 @@ pub struct ChatCopy {
     /// For a helper, the calls that gave it something to do.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<String>,
+    /// For a helper that began with everything that its chat knew, the last entry of that. It is in the chat, or in what
+    /// stayed behind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knows_until: Option<Uuid>,
     /// The oldest first.
     pub entries: Vec<EntryCopy>,
     /// What was too large for the entries.

@@ -3,19 +3,19 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Entity, Pixels, SharedString, WeakEntity, Window, div, linear_color_stop,
+    AnyElement, ClickEvent, Context, Entity, Pixels, SharedString, WeakEntity, Window, div, linear_color_stop,
     linear_gradient, px,
 };
 use gpui_kit::{App, Focusable};
-use hub_app::{Account, AskHub, Loaded, Part, Section, Seen, failure, on_change, online};
+use hub_app::{Account, AskHub, Loaded, Part, Section, Seen, failure, on_change, online, words};
 use hub_client::{
     Error, Session,
     protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig, Role},
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, Field, FormGroup, FormOption, Icon, Kind, LineAbove,
-    Notice, Segmented, StyledText, Sure, Tone, close_dialog, dialog_buttons, dialog_content, form_block, heading,
-    in_order, motion::Appears, open_dialog, page, page_width, paper, progress_ring, pt, region, row, smooth,
+    ActiveStyle, Button, Card, DetailRows, Details, Field, FormGroup, FormOption, Icon, Kind, Notice, Segmented,
+    StyledText, Sure, Tone, close_dialog, close_dialog_then, dialog_buttons, dialog_content, form_block, heading,
+    in_order, motion::Appears, open_dialog, page, page_width, paper, progress_ring, region, row, row_icon, smooth,
 };
 use hub_views::backups::{
     self, Sign, Station, Verdict,
@@ -23,7 +23,7 @@ use hub_views::backups::{
 };
 use jiff::ZonedDateTime;
 
-use crate::restore_points::RestorePoints;
+use crate::{recovery_key, restore_points::RestorePoints};
 
 pub const BACKUPS: Section = Section::new("backups", "Storage and backup", Icon::Server, |window, cx| {
     cx.new(|cx| BackupsPage::new(window, cx)).into()
@@ -44,9 +44,6 @@ const THREE_BESIDE_EACH_OTHER: Pixels = px(620.);
 struct BackupsPage {
     overview: Loaded<BackupOverview>,
     offers: Loaded<Vec<Offer>>,
-    /// Shown only after it was asked for.
-    key: Option<SharedString>,
-    copied: bool,
     trouble: Option<SharedString>,
     restore_points: Entity<RestorePoints>,
 }
@@ -75,8 +72,6 @@ impl BackupsPage {
         Self {
             overview: Loaded::Loading,
             offers: Loaded::Loading,
-            key: None,
-            copied: false,
             trouble: None,
             restore_points: cx.new(|cx| RestorePoints::new(window, cx)),
         }
@@ -263,12 +258,14 @@ impl BackupsPage {
         let style = cx.style();
         let c = &style.colors;
         let id = backup.id;
-        let state = &backup.state;
         let text = backups::state(backup, &ZonedDateTime::now(), region());
-        let front = match (&state.problem, running) {
-            (Some(_), _) => Icon::Warning.size(px(20.)).text_color(c.critical).into_any_element(),
-            (_, true) => progress_ring(("copying", id.as_u128() as usize), px(20.), cx).into_any_element(),
-            _ => Icon::Success.size(px(20.)).text_color(c.text_secondary).into_any_element(),
+        let front = match (backups::needs_attention(backup), running) {
+            (true, _) => row_icon(Icon::Warning, cx).text_color(c.critical).into_any_element(),
+            (_, true) => {
+                let ring = progress_ring(("copying", id.as_u128() as usize), px(20.), cx);
+                div().flex_none().w(px(24.)).flex().justify_center().child(ring).into_any_element()
+            }
+            _ => row_icon(Icon::Success, cx).into_any_element(),
         };
         let title = format!("Stop backing up to {}?", backup.name);
         let more = Button::icon_only(("remove", id.as_u128() as usize), Icon::Delete, "Remove backup")
@@ -313,8 +310,8 @@ impl BackupsPage {
         let rows = overview.backups.iter().enumerate();
         let rows: Vec<_> = rows.map(|(n, it)| (it.id, self.backup(it, n == 0, running, cx))).collect();
         let rows = in_order("backups", px(0.), rows);
-        let about = backups::about_backups(overview).into_iter();
-        let details = about.fold(DetailRows::new(), |rows, (name, words)| rows.lines(name, [words]));
+        let about = backups::about_backups(overview, &ZonedDateTime::now(), region()).into_iter();
+        let details = about.fold(DetailRows::new(), |rows, (name, words)| rows.lines(name, words));
         let card = Card::new().flush().child(rows).child(Details::new("details", details));
         Some(div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(head).child(card).into_any_element())
     }
@@ -326,87 +323,29 @@ impl BackupsPage {
         Card::new().flush().child(Details::new("storage", details).alone("File storage"))
     }
 
-    fn recovery_key(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
-        let mut words = if is_owner {
-            "You need this key to restore a backup if the hub is lost. Write it down and keep it somewhere safe. \
-             Without it, nobody can open your backups."
-        } else {
-            "This key is needed to restore a backup if the hub is lost. It opens everyone's private data too, so only \
-             the hub's owner can see it."
-        }
-        .to_owned();
-        let elsewhere = self.overview.ready().and_then(|all| all.backups.iter().find(|backup| !backup.on_a_disk));
-        if let Some(backup) = elsewhere.filter(|_| is_owner) {
-            words += &format!(" Write down your sign-in details for {}, too.", backup.name);
-        }
-        let button = match &self.key {
-            None if !is_owner => None,
-            None => {
-                Some(Button::new("show-key", "Show key").icon(Icon::Eye).on_click(cx.listener(|this, _, _, cx| {
-                    this.call(
-                        cx,
-                        async move |session: Session| session.recovery_key().await,
-                        |this, key| this.key = Some(key.key.expose().to_owned().into()),
-                    );
-                })))
-            }
-            Some(_) => {
-                Some(Button::new("hide-key", "Hide key").icon(Icon::Lock).on_click(cx.listener(|this, _, _, cx| {
-                    this.key = None;
-                    this.copied = false;
-                    cx.notify();
-                })))
-            }
-        };
-        let icon = Icon::Key.size(px(20.)).text_color(c.text_secondary);
-        let actions = button.into_iter().map(|button| button.into_any_element()).collect();
-        let head = row(icon, "Recovery key", words, actions, true, cx);
-        let key = self.key.clone().map(|key| {
-            let groups: Vec<SharedString> = key.split('-').map(|group| group.to_owned().into()).collect();
-            let group = |group: SharedString| {
-                div()
-                    .w(px(68.))
-                    .py(px(7.))
-                    .flex()
-                    .justify_center()
-                    .rounded(px(9.))
-                    .bg(c.control)
-                    .border_1()
-                    .border_color(c.control_border)
-                    .font_family(style.mono_font.clone())
-                    .text_as_large_as(pt(16.))
-                    .child(group)
+    fn recovery_key(&self, overview: &BackupOverview, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let is_owner = is_owner(cx);
+        let copy = overview.key_copy.as_ref();
+        // Without a backup, there is nothing it could open.
+        let is_needed = !overview.backups.is_empty() && copy.is_some_and(|copy| !copy.is_complete());
+        let saved = copy.and_then(|copy| copy.saved_at).map(words::date);
+        let words = backups::recovery::about(overview, is_owner, saved.as_deref());
+        let button = is_owner.then(|| {
+            let show = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                recovery_key::show(is_needed, window, cx);
             };
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(14.))
-                .px(CARD_EDGE)
-                .py(px(14.))
-                .line_above(&style)
-                .child(div().flex().flex_wrap().max_w(px(530.)).gap(px(8.)).children(groups.into_iter().map(group)))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(
-                            Button::new("copy-key", if self.copied { "Copied" } else { "Copy" })
-                                .icon(if self.copied { Icon::Check } else { Icon::Copy })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(key.to_string()));
-                                    this.copied = true;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(div().text_caption(&style).child("Keep it on paper, not in an email or in the cloud.")),
-                )
+            match is_needed {
+                true => Button::new("save-key", "Save key").primary().on_click(show),
+                false => Button::new("show-key", "Show key").icon(Icon::Eye).on_click(show),
+            }
         });
-        Card::new().flush().child(head).children(key).into_any_element()
+        let actions = button.into_iter().map(|button| button.into_any_element()).collect();
+        Card::new().flush().child(row(row_icon(Icon::Key, cx), "Recovery key", words, actions, true, cx))
     }
+}
+
+fn is_owner(cx: &App) -> bool {
+    cx.global::<Account>().me.role == Role::Owner
 }
 
 impl Render for BackupsPage {
@@ -416,12 +355,13 @@ impl Render for BackupsPage {
         let Some(overview) = self.overview.ready().cloned() else {
             return page("backups", BACKUPS.name, purpose, self.overview.show(cx, |_| div().into_any_element()), cx);
         };
-        let Verdict { sign, is_good, title, text } = Verdict::of(&overview);
+        let Verdict { sign, is_good, title, text } = Verdict::of(&overview, is_owner(cx));
         let icon = match sign {
             Sign::Trouble => Icon::Warning,
             Sign::Restoring => Icon::Download,
             Sign::Copying => Icon::Upload,
             Sign::Shield => Icon::Shield,
+            Sign::Key => Icon::Key,
         };
         let color = if is_good { style.colors.text_secondary } else { style.colors.waiting_text };
         let verdict = div()
@@ -469,7 +409,7 @@ impl Render for BackupsPage {
                 .children(frozen)
                 .child(self.stations(&overview, page_width(window, cx), cx))
                 .children(self.places(&overview, cx))
-                .child(self.recovery_key(cx))
+                .child(self.recovery_key(&overview, cx))
                 .child(self.restore_points.clone())
                 .child(Self::storage(&overview)),
             cx,
@@ -498,16 +438,27 @@ impl Purpose {
         let session = Account::session(cx);
         let done = online(cx, async move {
             match self {
-                Self::Copy => session.add_backup(&NewBackup { name, place }).await.map(drop),
-                Self::Home => session.move_files(&MoveFiles { name, place: Some(place) }).await,
+                Self::Copy => {
+                    session.add_backup(&NewBackup { name, place }).await?;
+                    let copy = session.backups().await.ok().and_then(|overview| overview.key_copy);
+                    Ok(if copy.is_none_or(|copy| copy.is_complete()) { Next::Close } else { Next::SaveKey })
+                }
+                Self::Home => session.move_files(&MoveFiles { name, place: Some(place) }).await.map(|()| Next::Close),
             }
         });
         finish(done, window, cx, failed);
     }
 }
 
+/// What follows once a place works.
+enum Next {
+    Close,
+    /// The owner has no copy of the key that opens this backup.
+    SaveKey,
+}
+
 fn finish<V: 'static>(
-    done: impl Future<Output = Result<(), Error>> + 'static,
+    done: impl Future<Output = Result<Next, Error>> + 'static,
     window: &mut Window,
     cx: &mut Context<V>,
     failed: impl FnOnce(&mut V, SharedString) + 'static,
@@ -515,7 +466,10 @@ fn finish<V: 'static>(
     cx.spawn_in(window, async move |this: WeakEntity<V>, cx| {
         let done = done.await;
         this.update_in(cx, |this, window, cx| match done {
-            Ok(()) => close_dialog(window, cx),
+            Ok(Next::SaveKey) if is_owner(cx) => {
+                close_dialog_then(window, cx, |window, cx| recovery_key::show(true, window, cx));
+            }
+            Ok(_) => close_dialog(window, cx),
             Err(error) => {
                 let words = failure(&error, cx);
                 failed(this, words);
@@ -544,7 +498,9 @@ impl HomeForm {
         self.busy = true;
         self.trouble = None;
         let session = Account::session(cx);
-        let done = online(cx, async move { session.move_files(&MoveFiles { name: String::new(), place: None }).await });
+        let done = online(cx, async move {
+            session.move_files(&MoveFiles { name: String::new(), place: None }).await.map(|()| Next::Close)
+        });
         finish(done, window, cx, |this: &mut Self, words| {
             this.busy = false;
             this.trouble = Some(words);
@@ -563,26 +519,20 @@ impl Render for HomeForm {
         let now = self.now;
         let disk = choice(1, Icon::Disk, "Another disk", "A larger disk or a network drive").on_click(cx.listener(
             |_, _, window, cx| {
-                open_dialog(
-                    "Move files to another disk",
-                    px(540.),
-                    move |window, cx| cx.new(|cx| DiskForm::new(Purpose::Home, window, cx)),
-                    window,
-                    cx,
-                );
-                close_dialog(window, cx);
+                close_dialog_then(window, cx, |window, cx| {
+                    let make =
+                        |window: &mut Window, cx: &mut App| cx.new(|cx| DiskForm::new(Purpose::Home, window, cx));
+                    open_dialog("Move files to another disk", px(540.), make, window, cx);
+                });
             },
         ));
         let service = choice(2, Icon::Cloud, "Cloud service", "Unlimited space for a monthly fee").on_click(
             cx.listener(move |_, _, window, cx| {
-                open_dialog(
-                    "Move files to a cloud service",
-                    px(600.),
-                    move |_, cx| cx.new(|cx| ServiceForm::new(Purpose::Home, now, cx)),
-                    window,
-                    cx,
-                );
-                close_dialog(window, cx);
+                close_dialog_then(window, cx, move |window, cx| {
+                    let make =
+                        move |_: &mut Window, cx: &mut App| cx.new(|cx| ServiceForm::new(Purpose::Home, now, cx));
+                    open_dialog("Move files to a cloud service", px(600.), make, window, cx);
+                });
             }),
         );
         let home = (!self.own).then(|| {

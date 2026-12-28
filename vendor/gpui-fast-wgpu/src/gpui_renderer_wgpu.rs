@@ -7,6 +7,7 @@ mod wgpu_renderer;
 
 pub use cosmic_text_system::*;
 pub use fast::dynamic_textures::WgpuDynamicTexture;
+pub use fast::gpu_time;
 #[cfg(not(target_family = "wasm"))]
 pub use fast::wgpu_context::{release_gpu_context, wgpu_context};
 pub use wgpu;

@@ -17,18 +17,24 @@ mod clock;
 mod computers;
 mod consents;
 mod context;
+mod contradictions;
+mod copied;
 mod copies;
+mod danger;
+pub mod decisions;
 mod deeds;
 mod deleted;
 mod devices;
 mod documents;
 mod doubts;
 mod engines;
+mod few_words;
 mod filing;
 mod finds;
 mod folder;
 mod groups;
 mod guides;
+mod halfway;
 mod handling;
 mod happenings;
 mod helpers;
@@ -39,13 +45,16 @@ mod initiative;
 mod instructions;
 mod journal;
 mod judging;
+mod keys;
 mod knowledge;
+mod language;
 mod lending;
 mod lessons;
 mod lookback;
 mod mcp;
 mod minutes;
 mod moving;
+mod named_days;
 mod notes;
 mod on_the_hub;
 mod own;
@@ -59,17 +68,22 @@ mod programs;
 mod projects;
 mod put_away;
 mod questions;
+mod ready;
 mod recorder;
+mod replaced;
 mod routes;
 mod saved;
 mod secrecy;
+mod sentences;
 mod settings;
 mod show;
 mod spending;
 mod standing;
 mod standins;
+mod stuck;
 mod taken_back;
 mod tasks;
+mod team;
 mod tidy;
 mod timer;
 mod to_dos;
@@ -84,6 +98,7 @@ mod writing;
 mod written;
 
 pub use chat::{Kind, Member, OtherAi, Room, RoomWish, Said, Spoken, TouchError, calls};
+pub use children::{Alerted, Carers, CarersSay, ForAChild};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
 pub use handling::Arrival;
 pub use happenings::Happening;
@@ -93,6 +108,7 @@ pub use minutes::{Amends, Minute, Shown};
 pub use on_the_hub::{HubLine, Workroom};
 pub use post::{Chats, Line, Listener, Neighbour, SentFile, SharedChat};
 pub use routes::{outside_router, router};
+pub use tools::Danger;
 pub use whereabouts::Located;
 pub use written::{Heard, Wrote};
 
@@ -108,7 +124,7 @@ use std::{
 
 use futures::future::BoxFuture;
 use hub_accounts::Accounts;
-use hub_ai::{Effort, Message, Model, Piece, Price, Reply, Request, Stop, ToolDefinition};
+use hub_ai::{Effort, Message, Model, Piece, Price, Reply, Request, ToolDefinition};
 use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach, ThisComputer};
 use hub_connectors::Connectors;
@@ -140,6 +156,7 @@ use account::{Account, Space, WorksFor};
 use books::Books;
 use consents::{Consents, Whose};
 use engines::Engines;
+use few_words::{Asks, Trial};
 use groups::{Group, Groups};
 use lending::Lending;
 use post::Post;
@@ -190,6 +207,8 @@ pub struct Setup {
     pub owners: Owners,
     /// Everybody whom the home knows, and who looks after whom.
     pub people: People,
+    /// Those who manage children, and decide some things for them.
+    pub carers: Arc<dyn Carers>,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
     /// Servers outside of the home that people let their assistant use.
@@ -258,6 +277,8 @@ pub struct Shared {
     /// The models that people brought for themselves.
     own: own::Shelf,
     standins: Standins,
+    ready: ready::Ready,
+    trials: few_words::Trials,
     internet: Internet,
     engines: Engines,
     browsers: Browsers,
@@ -275,6 +296,7 @@ pub struct Shared {
     /// Who may use computers of others.
     lending: Lending,
     people: People,
+    carers: Arc<dyn Carers>,
     atlas: Atlas,
     plugins: Plugins,
     connectors: Connectors,
@@ -307,6 +329,10 @@ impl Shared {
         request: &Request<'_>,
         mut on_piece: impl FnMut(Piece) + Send,
     ) -> hub_ai::Result<Reply> {
+        let _needed = match who.model.is_at_home() {
+            true => Some(self.ready.needs(who, request).await),
+            false => None,
+        };
         // People can see what a step asks a model for, and what that model does.
         let mut recorded = recorder::Request::begin(&who.choice);
         let began = Instant::now();
@@ -435,40 +461,6 @@ impl Shared {
         Ok((reply, id))
     }
 
-    /// One short answer. A model that thinks for so long that nothing comes of it has to answer without thinking. If it still
-    /// finds no end, it has not answered, and that must never pass for “no” or for “nothing”.
-    async fn few_words(
-        &self,
-        line: &[Candidate],
-        job: &'static str,
-        occasion: &Occasion,
-        system: &str,
-        question: Message,
-    ) -> Result<String, AskError> {
-        const MOST: u32 = 6000;
-        const MOST_THINKING: u32 = 3000;
-        let messages = [question];
-        let request = |max_thinking| Request {
-            system,
-            messages: &messages,
-            job,
-            max_output: Some(MOST),
-            max_thinking: Some(max_thinking),
-            ..Request::default()
-        };
-        let (who, mut reply, _) = self.reply_in_turn(line, occasion, &request(MOST_THINKING)).await?;
-        // The others stop by themselves, and asking them again would only cost the same once more.
-        if reply.stop == Stop::Length && who.model.is_at_home() {
-            tracing::info!(model = who.model.name, job, "The model thought for too long, so it answers without");
-            (reply, _) = self.reply_and_note(&who, occasion, &request(0)).await?;
-        }
-        if reply.stop == Stop::Length {
-            tracing::warn!(model = who.model.name, job, "The answer was cut off, because the model wrote too much");
-            return Err(AskError::CutOff);
-        }
-        Ok(reply.text().trim().to_owned())
-    }
-
     /// None until the hub has started.
     fn hands(&self) -> Option<Arc<dyn Hands>> {
         self.hands.read().clone()
@@ -529,6 +521,8 @@ impl Agents {
             own: own::Shelf::new(folder, setup.safe.clone(), setup.accounts, !setup.only_public_web)?,
             settings: Settings::open(setup.settings_file.clone(), setup.safe, settings::OF_THE_HOME)?,
             standins: Standins::default(),
+            ready: ready::Ready::default(),
+            trials: few_words::Trials::default(),
             internet: Internet::new(setup.only_public_web)?,
             engines: Engines::new()?,
             programs: programs::Programs::new(browsers.clone(), setup.libraries),
@@ -548,6 +542,7 @@ impl Agents {
                 setup.private_homes.circles().clone(),
             ),
             people: setup.people,
+            carers: setup.carers,
             plugins: setup.plugins,
             connectors: setup.connectors,
             homes: setup.homes,
@@ -806,7 +801,7 @@ impl Agents {
         // Searching the web would tell others what is in the request.
         let alone = |one: Candidate| Candidate { model: Model { web_search: false, ..one.model }, ..one };
         let line: Vec<_> = line.into_iter().map(alone).collect();
-        let answer = self.0.shared.few_words(&line, "few words", occasion, system, Message::user(facts)).await;
+        let answer = self.0.shared.few_words(&line, "few words", occasion, system, Asks::without_chance(facts)).await;
         answer.ok().filter(|text| !text.is_empty())
     }
 
@@ -864,6 +859,7 @@ impl Agents {
         let own = person.map(|person| self.0.shared.own.open(id, person)).transpose()?;
         let account = Account::new((id, person), works_for, self.0.shared.clone(), books, private, groups, own);
         account.load_autonomy().await?;
+        account.is_a_childs.store(account.is_for_a_child().await?, Ordering::Relaxed);
         account.note_the_hub().await?;
         account.resume().await?;
         Ok(account)

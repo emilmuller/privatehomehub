@@ -5,7 +5,7 @@ use std::{fs::OpenOptions, io::Write, path::PathBuf, process::ExitCode};
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use hub_protocol::{Folder, PlaceConfig, setup::Said};
-use hub_server::{Config, End, Installed, Maintenance, StartByItself, Wishes};
+use hub_server::{Config, End, Installed, Maintenance, StartByItself, WayBack, Wishes};
 use jiff::tz::TimeZone;
 use parking_lot::Mutex;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
@@ -53,7 +53,11 @@ enum Command {
         #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set, value_name = "on|off")]
         on: bool,
     },
-    /// Create a link to reset someone's password.
+    /// Allow the hub in Windows Firewall, as installing it does. Hubs that were installed with an older version need this
+    /// for port forwarding.
+    #[cfg(windows)]
+    Firewall,
+    /// Help a child, or the owner of the hub, choose a new password. Everyone else gets back in with the app.
     Recover { username: String },
     /// Restore your home from a backup onto a hub that isn't set up yet. Asks for the recovery key.
     Restore {
@@ -64,7 +68,7 @@ enum Command {
         #[arg(long)]
         place: Option<PathBuf>,
     },
-    /// List, create or restore the restore points of the home database.
+    /// List, create or restore the restore points of what everyone at home sees.
     RestorePoints {
         #[command(subcommand)]
         action: Option<RestorePointAction>,
@@ -123,6 +127,11 @@ async fn start() -> anyhow::Result<ExitCode> {
         Some(Command::Uninstall) => uninstall().await,
         Some(Command::Stop) => stop(&config).await,
         Some(Command::StartByItself { on }) => start_by_itself(&config, on),
+        #[cfg(windows)]
+        Some(Command::Firewall) => {
+            hub_server::ensure_administrator()?;
+            hub_service::let_in()
+        }
         Some(Command::Licenses) => Ok(hub_licenses::print()?),
         // Not next to an existing hub like the other commands: there is none yet.
         Some(Command::Restore { folder, place }) => restore(&config, folder, place).await,
@@ -280,12 +289,28 @@ async fn maintain(maintenance: &Maintenance, command: Command) -> anyhow::Result
         | Command::Restore { .. } => {
             unreachable!("handled above")
         }
-        Command::Recover { username } => {
-            println!(
-                "Open this link in Private Home Hub within 24 hours to choose a new password:\n\n{}",
-                maintenance.recover(&username).await?
-            );
-        }
+        #[cfg(windows)]
+        Command::Firewall => unreachable!("handled above"),
+        Command::Recover { username } => match maintenance.recover(&username).await? {
+            WayBack::Link(link) => {
+                println!("Open this link in Private Home Hub within 24 hours to choose a new password:\n\n{link}");
+            }
+            WayBack::Code { code, hours } => println!(
+                "Recovery code for the owner:\n\n    {code}\n\n\
+                 It works after {days} days in which the hub is on. Then open the app, choose “Forgot your password?” and \
+                 enter it.\n\n\
+                 The owner sees this on all of their devices and can deny it. The code can't open their old messages. Their \
+                 own recovery code can, and it works right away.",
+                days = hours / 24,
+            ),
+            WayBack::OnlyTheirs => anyhow::bail!(
+                "only {username} can choose a new password, so that nobody else gets access to their private data. \
+                 They can use one of these, under “Forgot your password?” in the app:\n\
+                 - their recovery code\n\
+                 - a recovery code from a contact they chose\n\
+                 - a passkey, or a device where they're still signed in"
+            ),
+        },
         Command::RestorePoints { action } => match action.unwrap_or(RestorePointAction::List) {
             RestorePointAction::List => {
                 for point in maintenance.restore_points().await? {

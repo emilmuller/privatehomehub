@@ -160,9 +160,20 @@ impl Wikis {
         self.forget_where("select distinct memo, whose from kept where memo = $1", memo).await
     }
 
-    /// The same for everything that was kept from a message, because that is gone.
-    pub async fn forget_message(&self, message: Uuid) -> Result<()> {
-        self.forget_where("select distinct memo, whose from kept where message = $1", message).await
+    /// The same for everything that was kept from a message, because that is gone. Returns the other messages that it rested
+    /// on, because they may still say something.
+    pub async fn forget_message(&self, message: Uuid) -> Result<Vec<Uuid>> {
+        let query = "select distinct memo from kept where message = $1";
+        let memos: Vec<Uuid> = sqlx::query_scalar(query).bind(message).fetch_all(&self.0.home).await?;
+        let others = self.beside(message, &memos).await?;
+        self.forget_where("select distinct memo, whose from kept where message = $1", message).await?;
+        Ok(others)
+    }
+
+    /// The messages besides this one that some memos rest on. Nobody has deleted these memos.
+    async fn beside(&self, message: Uuid, memos: &[Uuid]) -> Result<Vec<Uuid>> {
+        let query = "select distinct message from kept where memo = any($1) and message <> $2 and deleted_at is null";
+        Ok(sqlx::query_scalar(query).bind(memos).bind(message).fetch_all(&self.0.home).await?)
     }
 
     /// And from a whole chat or conversation.
@@ -170,8 +181,10 @@ impl Wikis {
         self.forget_where("select distinct memo, whose from kept where talk = $1", talk).await
     }
 
-    /// Somebody has changed what they wrote. What it does not say any more is forgotten.
-    pub async fn message_says(&self, message: Uuid, text: &str) -> Result<()> {
+    /// Somebody has changed what they wrote. What it does not say any more is forgotten. Returns the other messages that this
+    /// rested on, such as the answer to a question, because they may still say something.
+    pub async fn message_says(&self, message: Uuid, text: &str) -> Result<Vec<Uuid>> {
+        let mut forgotten = Vec::new();
         let query = "select distinct memo, whose from kept where message = $1";
         let kept: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(query).bind(message).fetch_all(&self.0.home).await?;
         for (memo, whose) in kept {
@@ -180,10 +193,14 @@ impl Wikis {
             // With several messages, every line is one of them, after the name of whoever wrote it.
             let mut lines = quote.lines().filter_map(|line| line.split_once(": "));
             if !says(text, &quote) && !lines.any(|(_, words)| says(text, words)) {
-                wiki.forget(memo).await?;
+                forgotten.push((wiki, memo));
             }
         }
-        Ok(())
+        let others = self.beside(message, &forgotten.iter().map(|(_, memo)| *memo).collect::<Vec<_>>()).await?;
+        for (wiki, memo) in forgotten {
+            wiki.forget(memo).await?;
+        }
+        Ok(others)
     }
 
     /// Everything that is kept from a chat or a conversation, wherever it is kept.

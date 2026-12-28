@@ -167,7 +167,7 @@ async fn answer(
             return Err(ApiError::new(ProblemCode::NotAllowed, "Only you can sign in on a browser"));
         }
         Some(account_key) => {
-            let token = app.vault.sign_in(me.user_id, page.as_new()).await?;
+            let token = app.vault.sign_in(me.user_id, page.as_new(), false).await?;
             let Json(signed_in) = signed_in(&app, token).await?;
             Answer::Allowed { signed_in, account_key }
         }

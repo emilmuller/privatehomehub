@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
-use hub_home::{Doer, Home, RestorePoints};
-use hub_live::{Live, To};
+use hub_home::{Doer, Home};
+use hub_live::Live;
 use hub_postgres::{Database, Engine};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -34,9 +34,7 @@ async fn whatever_somebody_did_can_be_undone_and_done_again() {
     let administrator = PgPool::connect_with(admin.clone()).await.unwrap();
     database.ensure(&administrator).await.unwrap();
     administrator.close().await;
-    let restore_points = RestorePoints::new(admin.clone(), &database, &Live::default(), To::Everyone);
-    let open =
-        async |pool: &PgPool| Home::open(pool.clone(), &restore_points, &Live::default(), To::Everyone).await.unwrap();
+    let open = async |pool: &PgPool| Home::open(pool.clone(), &Live::default()).await.unwrap();
     let pool = database.pool(&admin);
     let home = open(&pool).await;
     let nobody = async |sql: &'static str| {

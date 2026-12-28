@@ -739,6 +739,14 @@ fn stale_rows(
     };
     rows.iter()
         .filter(|(_, row)| row.hovers.iter().any(|(id, was)| hovered(*id) != *was))
+        .inspect(|(_, row)| {
+            #[cfg(feature = "profiler")]
+            crate::fast::why::note_row(&row.views, || {
+                "the pointer came to something in it, or left it".into()
+            });
+            #[cfg(not(feature = "profiler"))]
+            let _ = row;
+        })
         .map(|(ix, _)| *ix)
         .collect()
 }
@@ -911,7 +919,15 @@ pub(crate) fn begin_uniform_list(
     }
     let viewport = window.content_mask().bounds;
     let content_size = size(padded_bounds.size.width, item_height * item_count);
-    let decision = policy::decide(window, cx, id, padded_bounds, content_size, scroll_offset);
+    let decision = policy::decide(
+        window,
+        cx,
+        id,
+        padded_bounds,
+        padded_bounds.origin,
+        content_size,
+        scroll_offset,
+    );
     let decision = input::decide(window, id, decision);
     if decision == Decision::Bypass {
         let frame = window.fast_layers.frame;
@@ -1155,6 +1171,15 @@ fn changed_rows(window: &Window, cx: &App, id: &GlobalElementId) -> BTreeSet<usi
         .rows
         .iter()
         .filter(|(_, row)| row_changed(window, cx, row, source.as_ref(), owner_writes.as_ref()))
+        .inspect(|(_, row)| {
+            #[cfg(feature = "profiler")]
+            crate::fast::why::note_row(&row.views, || {
+                let changed = cx.first_changed(&row.dependencies, window.inside_notified_view());
+                changed.unwrap_or_else(|| "something in it was notified, or scrolled".into())
+            });
+            #[cfg(not(feature = "profiler"))]
+            let _ = row;
+        })
         .map(|(ix, _)| *ix)
         .collect()
 }
@@ -1945,7 +1970,7 @@ fn list_id_tail(version: &StateVersion) -> ElementId {
 
 /// The id a `list` whose state `version` counts changes of has: the id of
 /// the elements around it, and its state.
-fn list_id(window: &Window, version: &StateVersion) -> GlobalElementId {
+pub(crate) fn list_id(window: &Window, version: &StateVersion) -> GlobalElementId {
     let mut path: Vec<ElementId> = window.element_id_stack.to_vec();
     path.push(list_id_tail(version));
     GlobalElementId::new(&path)
@@ -2033,7 +2058,11 @@ pub(crate) fn begin_list(
     let viewport = window.content_mask().bounds.intersect(&bounds);
     let scroll_top = state.scroll_top(&state.logical_scroll_top());
     let scroll_offset = paint::snap_scroll_offset(window, point(px(0.), -scroll_top));
-    invalidate::note_list_at_end(window, &version, scrolled_to_end(state));
+    let stands = invalidate::ListStands {
+        at_end: scrolled_to_end(state),
+        first: state.logical_scroll_top().item_ix,
+    };
+    invalidate::note_list_stands(window, &version, stands);
     // A view rendering again and splicing its list moves its rows to other
     // indices: they are not only rendered again, but painted afresh.
     let item_count = state.items.summary().count;
@@ -2043,7 +2072,15 @@ pub(crate) fn begin_list(
     // A list lays out its rows itself, and is not taken for changed when a
     // row is measured for the first time: its rows are checked where they
     // are placed.
-    let decision = policy::decide(window, cx, &id, bounds, bounds.size, scroll_offset);
+    let decision = policy::decide(
+        window,
+        cx,
+        &id,
+        bounds,
+        bounds.origin,
+        bounds.size,
+        scroll_offset,
+    );
     let decision = input::decide(window, &id, decision);
     // Remembered as painted, for its scrolls to be told apart.
     invalidate::painted_list(window, &id, &version);
@@ -3353,7 +3390,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         dependencies,
         views,
         handing,
-        has_paths: false,
+        replayed: false,
         overlay: Rc::from([]),
         view_layouts: Rc::default(),
         a11y: None,

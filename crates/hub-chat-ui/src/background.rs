@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Role, SharedString, div, px};
 use hub_client::protocol::ai::{computer::RunningCommand, computers::Ask};
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Kind, StyledText, high, smooth};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Kind, Reachable, StyledText, high, smooth};
 use hub_views::conversation::places::page_in;
 use uuid::Uuid;
 
@@ -84,6 +84,7 @@ impl Page {
             .pr(px(4.))
             .rounded(px(12.))
             .hover(|this| this.bg(c.subtle_hover))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.watched = if is_watched { None } else { Some(call.clone()) };
                 cx.notify();

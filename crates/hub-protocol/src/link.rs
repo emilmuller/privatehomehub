@@ -24,6 +24,10 @@ pub struct HubLink {
     /// Where the hub is found from elsewhere, if its owner wants that.
     #[serde(rename = "p", default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
+    /// The recovery code, if it is a link for somebody who gets back into their account with one. The hub never hears it,
+    /// and `secret` only shows that they have it.
+    #[serde(rename = "r", default, skip_serializing_if = "Option::is_none")]
+    pub recovery_code: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -76,6 +80,7 @@ mod tests {
             hub_key: HubKey([7; 32]),
             secret: "s3cret".into(),
             place: None,
+            recovery_code: None,
         };
         let text = link.to_string();
         let wrapped = format!("  {}\n  {}  ", &text[..40], &text[40..]);

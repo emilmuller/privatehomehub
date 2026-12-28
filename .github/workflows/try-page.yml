@@ -2,11 +2,19 @@ name: Try the page
 
 # Builds the web app the way a release has it, and signs in on it at a test home, the way someone would do it: with a
 # password, and with a code that another device allows. The pictures of it are kept for a few days.
+#
+# With some steps of try.mjs, such as open,password,bar, it does only those, and the pictures are also in the log.
 on:
   workflow_dispatch:
+    inputs:
+      steps:
+        description: Only these steps of try.mjs, such as "open,password,bar"
+      run:
+        description: The number of a run of "Web app" that has built the page already
 
 permissions:
   contents: read
+  actions: read
 
 env:
   CARGO_TERM_COLOR: never
@@ -15,11 +23,13 @@ env:
 
 jobs:
   page:
+    if: ${{ !inputs.run }}
     uses: ./.github/workflows/web.yml
 
   # As far as it goes without an account.
   tailscale:
     needs: page
+    if: ${{ !inputs.steps }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 5
     strategy:
@@ -45,6 +55,7 @@ jobs:
 
   try:
     needs: page
+    if: ${{ !cancelled() && (inputs.run || needs.page.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
@@ -63,13 +74,26 @@ jobs:
         with:
           name: web
           path: web
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       - run: cargo build --locked -p hub-test-home -p hub-client --bin homehub-test-home --example browser
       - name: Sign in
         env:
           BUILT: 1
           PLAYWRIGHT: ${{ github.workspace }}/../node/node_modules/
+          ONLY: ${{ inputs.steps }}
         run: |
           out="$RUNNER_TEMP/pictures"
+          if [ -n "$ONLY" ]; then
+            for way in WebGPU WebGL; do
+              echo "== $way"
+              GL="$([ $way = WebGPU ] || echo 1)" CARD=1 TELL=1 SIZE=1240x760 STEPS="$ONLY" \
+                timeout 600 crates/hub-in-browser/try/try.sh web/homehub-site.tar "$out/$way" < /dev/null || failed=1
+              rm -rf "$out/$way/home"
+            done
+            [ -z "$failed" ]
+            exit
+          fi
           try() { STEPS="$2" timeout 400 crates/hub-in-browser/try/try.sh web/homehub-site.tar "$out/$1" < /dev/null 2>&1 \
             | cut -c1-400 | tee "$out-$1.log"; }
           set -o pipefail

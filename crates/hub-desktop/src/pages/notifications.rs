@@ -5,7 +5,7 @@ use hub_app::{
     shows_live, tell_about, tells_about,
 };
 use hub_colors::Hue;
-use hub_ui::{ActiveStyle, Card, Icon, Link, Pictured, StyledText, high, logo, on_off, page, row};
+use hub_ui::{ActiveStyle, Card, Icon, Link, Pictured, StyledText, high, logo, on_off, page, row, row_icon};
 
 pub const NOTIFICATIONS: Section =
     Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(|_| Notifications).into())
@@ -69,9 +69,9 @@ const LIVE: [(LiveAbout, Icon, &str, &str); 4] = [
 ];
 
 const LIVE_IS: &str = if cfg!(target_os = "windows") {
-    "Shown in a small pill above the taskbar while you use other apps. It's hidden in full screen and in screenshots."
+    "Shown at the bottom of this app's windows, and in a small pill above the taskbar while you use other apps. The pill is hidden in full screen and in screenshots."
 } else {
-    "Shown in a small pill at the bottom of the screen while you use other apps."
+    "Shown at the bottom of this app's windows, and in a small pill at the bottom of the screen while you use other apps."
 };
 
 /// How much of it there is to read, as Signal calls it.
@@ -88,7 +88,7 @@ impl Notifications {
     fn quiet(cx: &App) -> impl IntoElement + use<> {
         let (words, place) = QUIET;
         let open = place.map(|(name, url)| Link::new("quiet", name, move |_, _, cx: &mut App| cx.open_url(url)));
-        let icon = Icon::Moon.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let icon = row_icon(Icon::Moon, cx);
         let open = open.into_iter().map(IntoElement::into_any_element).collect();
         Card::new().flush().child(row(icon, DO_NOT_DISTURB, words, open, true, cx))
     }
@@ -104,7 +104,7 @@ impl Notifications {
             cx.notify();
         });
         let title = "Show in notifications";
-        let icon = Icon::Eye.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let icon = row_icon(Icon::Eye, cx);
         let choice = Pictured::new("reveals", title, options.into(), selected, move |index, window, cx| {
             pick(&index, window, cx);
         });
@@ -162,7 +162,7 @@ fn choice<T: Copy + 'static>(
         this.update(cx, |_, cx| cx.notify());
     };
     let pick = on_off(name, name, is_on(about, cx), cx, turned);
-    row(icon.size(px(24.)), name, words, vec![pick.into_any_element()], index == 0, cx).into_any_element()
+    row(row_icon(icon, cx), name, words, vec![pick.into_any_element()], index == 0, cx).into_any_element()
 }
 
 impl Render for Notifications {
@@ -191,7 +191,7 @@ impl Render for Notifications {
                 Card::new()
                     .flush()
                     .child(row(
-                        Icon::Named("live-activities").size(px(24.)),
+                        row_icon(Icon::Named("live-activities"), cx),
                         "Live activities",
                         LIVE_IS,
                         vec![],

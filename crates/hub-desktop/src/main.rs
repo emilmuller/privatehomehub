@@ -16,6 +16,7 @@ mod installing;
 mod leaves;
 mod lock;
 mod menus;
+mod offline_help;
 mod pages;
 mod pill;
 mod remember;
@@ -111,6 +112,7 @@ fn main() {
         desk::init(cx);
         commands::init(cx);
         menus::init(cx);
+        offline_help::init(cx);
         as_apps::init(cx);
         search::init(cx);
         pill::init(cx);

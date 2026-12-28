@@ -65,7 +65,7 @@ pub struct Deed {
     pub name: &'static str,
     pub method: &'static str,
     /// Names in braces, and those after a question mark, are taken from what the AI gives. The ones in braces are ids, or
-    /// a plain word if they say so, as in `{area:word}`. `time_zone` is known.
+    /// a plain word if they say so, as in `{area:word}`. `time_zone` is known, and `packing=true` is always the same.
     pub path: &'static str,
     /// What it does and how to take it back, for the AI.
     pub about: &'static str,
@@ -326,7 +326,8 @@ pub const PARTS: [Part; 15] = [
     },
     Part {
         tool: "use_to_dos",
-        about: "to-dos that lead back to an email, a letter, an event, a file, a message or anything else in the app",
+        about: "to-dos and lists of people, such as for packing or shopping. A to-do can lead back to an email, a letter, \
+                an event, a file, a message or anything else in the app",
         names: &["to_dos"],
     },
     Part { tool: "use_groups", about: "groups of people at home", names: &["groups"] },
@@ -741,6 +742,23 @@ pub static DEEDS: &[Deed] = &[
          that cost in dollars.",
     ),
     deed(
+        "conversations.team",
+        "GET",
+        "/ai/conversations/{id}/team",
+        Looks,
+        "{ id }",
+        "A conversation with its helpers and the other conversations that it exchanged messages with: when each of them \
+         thought, used which tools, waited for the person or wrote to another one.",
+    ),
+    deed(
+        "conversations.at_work",
+        "GET",
+        "/ai/at-work",
+        Looks,
+        "",
+        "The same for all conversations with work that goes on now or ended within the last hour, also for scheduled tasks.",
+    ),
+    deed(
         "conversations.stop",
         "POST",
         "/ai/conversations/{id}/stop",
@@ -1047,8 +1065,27 @@ pub static DEEDS: &[Deed] = &[
         "Whether the person wants to hear of a sort of notice at all. Only when they say so.",
     ),
     // To-dos. The tables behind the page To-do are also there for change_data.
-    deed("to_dos.lists", "GET", "/to-dos/lists", Looks, "", "The lists that the person can add to, and who can see each.")
-        .says_who(),
+    deed(
+        "to_dos.lists",
+        "GET",
+        "/to-dos/lists?packing=true",
+        Looks,
+        "",
+        "The lists that the person can add to, what is open on each, and who can see it.",
+    )
+    .says_who()
+    .shortened(lists),
+    deed(
+        "to_dos.make_list",
+        "POST",
+        "/to-dos/lists",
+        Shared,
+        "{ audience: \"home\" | \"private\" | names of the others, name: string, kind?: \"tasks\" | \"shopping\" | \"packing\", \
+         tasks?: (string | { name: string, due?, notes?, who? } as to_dos.add takes them)[], event?: id of the trip in the \
+         calendar, for a packing list, starts?: \"2027-01-14\", ends?: the days of a trip that is not in the calendar }",
+        "Makes a list with everything that is on it, for whatever they tick off. Undo it with changes.undo.",
+    )
+    .adds(),
     deed(
         "to_dos.list",
         "GET",
@@ -2052,6 +2089,10 @@ impl Deed {
         }
         let mut query = Vec::new();
         for name in asked.split('&').filter(|name| !name.is_empty()) {
+            if name.contains('=') {
+                query.push(name.to_owned());
+                continue;
+            }
             let given = if name == "time_zone" { Some(json!(time_zone)) } else { input.remove(name) };
             let given = given.and_then(|given| match given {
                 Value::Null => None,
@@ -2086,6 +2127,14 @@ fn mailboxes(mut all: Value) -> Value {
             mailbox["folders"].as_array().into_iter().flatten().map(|folder| folder["name"].clone()).collect();
         mailbox["folders"] = Value::Array(folders);
         mailbox["service"] = mailbox["service"]["name"].clone();
+    }
+    all
+}
+
+/// Without the words by which the app recognizes what belongs on a list.
+fn lists(mut all: Value) -> Value {
+    for list in all.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        list.retain(|name, _| !["words", "tasks", "page"].contains(&name.as_str()));
     }
     all
 }

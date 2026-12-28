@@ -22,8 +22,8 @@ use hub_client::{
 };
 use hub_files_ui::{AttachFrom, attach_menu, choose_to_attach};
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Menu, Notice, Picked, StyledText, Tone, high,
-    menu, progress_ring, shortcut, smooth,
+    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Menu, Notice, Picked, Reachable, StyledText,
+    Tone, high, menu, progress_ring, shortcut, smooth,
 };
 use hub_views::mail;
 use jiff::Timestamp;
@@ -796,6 +796,7 @@ impl Composer {
                 .p(px(4.))
                 .hover(|this| this.bg(c.subtle_pressed))
                 .child(Icon::Close.size(px(10.)))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.remove_file(index, cx)));
             chip()
                 .child(FileIcon::of(&file.name).size(px(18.)))

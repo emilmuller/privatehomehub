@@ -5,20 +5,18 @@
 
 use std::collections::{HashMap, HashSet};
 
+use hub_dates::{repeats_in, written_time};
 use hub_home::undo::NewTable;
-use hub_protocol::{
-    calendar::TaskRepeat,
-    changes::{ChangedThing, Field, How, Said},
-};
-use hub_words::{capital, cut};
+use hub_protocol::changes::{ChangedThing, Field, How, Said};
+use hub_words::{capital, cut, plain};
 use jiff::{
-    Timestamp,
-    civil::{Date, DateTime, Time},
+    civil::{Date, Time},
     tz::TimeZone,
 };
-use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
+
+use crate::Over;
 
 /// What the database knows about the things in some rows.
 #[derive(Default)]
@@ -117,6 +115,9 @@ const FIELDS: &[(&str, &str)] = &[
     ("why", "Reason"),
 ];
 
+/// Tables with what is on a day, see [`Told::over`].
+pub const DATED: [&str; 2] = ["events", "to_dos"];
+
 /// Tables whose rows have no kind in `entities`.
 const KINDS: &[(&str, &str)] = &[("to_dos", "task"), ("screens", "page"), ("customizations", "app menu")];
 
@@ -152,8 +153,33 @@ impl Row {
         let columns = [&self.was, &self.became].into_iter().flatten().flatten();
         columns.filter(|(column, _)| !HIDDEN.contains(&column.as_str())).filter_map(|(_, value)| {
             let text = value.as_str()?;
-            text.parse().ok().filter(|_| text.len() == 10).or_else(|| Some(moment(text, zone)?.date()))
+            text.parse().ok().filter(|_| text.len() == 10).or_else(|| Some(written_time(text, zone)?.date()))
         })
+    }
+
+    /// What would only happen once, on a day that is over already, with this day.
+    fn long_over(&self, today: Date) -> Option<(Uuid, Option<String>, Date)> {
+        let columns = self.became.as_ref()?;
+        let (begins, ends) = match self.table.as_str() {
+            "events" => ("starts", "ends"),
+            "to_dos" => ("due", "due"),
+            _ => return None,
+        };
+        let is_done = columns.get("done_at").is_some_and(|value| !is_empty(value));
+        let goes_on = columns.get("repeat").is_some_and(|value| !is_empty(value));
+        // Whoever changes one time of something that repeats has found it on that day.
+        let is_one_of_many = columns.get("series_id").is_some_and(|value| !is_empty(value));
+        if is_done || goes_on || is_one_of_many {
+            return None;
+        }
+        let day = |of: &Columns, column: &str| of.get(column)?.as_str()?.get(..10)?.parse::<Date>().ok();
+        let is_over = |of: &Columns| day(of, ends).or_else(|| day(of, begins)).is_some_and(|day| day < today);
+        // What was over before is only corrected.
+        if !is_over(columns) || self.was.as_ref().is_some_and(is_over) {
+            return None;
+        }
+        let name = columns.get("name").and_then(Value::as_str).map(str::to_owned);
+        Some((id(columns.get("id")?)?, name, day(columns, begins)?))
     }
 
     fn about(&self, names: &Names) -> About {
@@ -343,9 +369,12 @@ fn fields(about: Option<Uuid>, rows: &[&Row], how: How, names: &Names, zone: &Ti
         // What says most comes first.
         columns.sort_by_key(|column| TELLING.iter().position(|one| one == column).unwrap_or(TELLING.len()));
         for column in columns {
-            let say = |columns: &Columns| match columns.get(column)? {
-                value @ Value::Object(_) if column == "repeat" => how_often(value, columns).map(Said::Text),
-                value => said(column, value, names, zone),
+            let say = |columns: &Columns| {
+                let value = columns.get(column)?;
+                match repeats_in(value, first_day(columns)) {
+                    Some(repeats) => (!repeats.words.is_empty()).then_some(Said::Text(repeats.words)),
+                    None => said(column, value, names, zone),
+                }
             };
             let field = Field { name: label(column), was: say(was), became: say(became) };
             // Two versions of the same thing are one change.
@@ -359,11 +388,20 @@ fn fields(about: Option<Uuid>, rows: &[&Row], how: How, names: &Names, zone: &Ti
     all
 }
 
-/// Such as `Every Saturday`, for something that begins on one of the days in this row.
-fn how_often(repeat: &Value, row: &Columns) -> Option<String> {
-    let day = |column: &str| row.get(column)?.as_str()?.get(..10)?.parse::<Date>().ok();
-    let first = day("starts").or_else(|| day("due"))?;
-    Some(hub_dates::describe_task(&TaskRepeat::deserialize(repeat).ok()?, first))
+/// What is new or was moved, although its day is over already.
+pub fn long_over(rows: &[Row], names: &Names, today: Date) -> Vec<Over> {
+    let over = rows.iter().filter_map(|row| row.long_over(today));
+    over.map(|(id, name, on)| {
+        // An event has its name in another row.
+        let name = name.or_else(|| Some(names.of.get(&id)?.1.clone())).unwrap_or_default();
+        Over { id, name, on }
+    })
+    .collect()
+}
+
+/// The day from which the repeats of a row are counted.
+fn first_day(row: &Columns) -> Option<Date> {
+    ["first_due", "starts", "due"].iter().find_map(|column| row.get(*column)?.as_str()?.get(..10)?.parse().ok())
 }
 
 /// A text that was never filled in and one that is empty are the same to people.
@@ -382,13 +420,16 @@ fn said(column: &str, value: &Value, names: &Names, zone: &TimeZone) -> Option<S
         Value::Null | Value::Object(_) => return (column == "done_at").then(|| Said::Text("No".into())),
         _ if column == "done_at" => "Yes".into(),
         Value::Bool(is_so) => if *is_so { "Yes" } else { "No" }.into(),
-        Value::Number(number) => number.to_string(),
+        Value::Number(number) => match number.as_f64() {
+            Some(digits) if number.is_f64() => plain(digits),
+            _ => number.to_string(),
+        },
         Value::Array(all) => {
             // Such as phone numbers with what they are.
             let one = |value: &Value| match value {
                 value if id(value).is_some() => Some(names.of.get(&id(value)?)?.1.clone()),
                 Value::String(text) => {
-                    Some(moment(text, zone).map_or_else(|| text.clone(), |time| time.date().to_string()))
+                    Some(written_time(text, zone).map_or_else(|| text.clone(), |time| time.date().to_string()))
                 }
                 value => value.get("value")?.as_str().map(str::to_owned),
             };
@@ -402,25 +443,20 @@ fn said(column: &str, value: &Value, names: &Names, zone: &TimeZone) -> Option<S
                 {
                     return Some(Said::Day(day));
                 }
-                match moment(text, zone) {
+                match written_time(text, zone) {
                     // Whole days begin at midnight.
                     Some(time) if time.time() == Time::midnight() => return Some(Said::Day(time.date())),
                     Some(time) => return Some(Said::Time(time)),
+                    // The database writes the seconds as well.
+                    None if column == "time" => {
+                        text.parse::<Time>().map_or_else(|_| text.clone(), |time| time.strftime("%H:%M").to_string())
+                    }
                     None => text.trim().to_owned(),
                 }
             }
         },
     };
     (!text.is_empty()).then(|| Said::Text(cut(&text, LONGEST)))
-}
-
-/// The way the database writes a time, with or without a time zone.
-fn moment(text: &str, zone: &TimeZone) -> Option<DateTime> {
-    if text.len() < 19 || text.as_bytes().get(10) != Some(&b'T') {
-        return None;
-    }
-    let exact = text.parse::<Timestamp>().map(|at| zone.to_datetime(at));
-    exact.or_else(|_| text.parse::<DateTime>()).ok()
 }
 
 /// Such as `Time zone` for `time_zone`.
@@ -495,6 +531,36 @@ mod tests {
             told(&[row("to_dos", task(json!({})), changed)], &names),
             ["changed task Bins, Assignees: >Leo, Emma, Repeats: >1 week after completion"]
         );
+    }
+
+    #[test]
+    fn what_is_put_on_a_day_that_is_over_stands_out() {
+        let names = names(&[(1, "event", "Plumber")]);
+        let event = |starts: &str, repeat: Value| json!({ "id": id(1), "starts": starts, "ends": starts, "repeat": repeat, "notes": "" });
+        let task = |due: &str, done: Value| json!({ "id": id(5), "name": "Bins", "due": due, "done_at": done });
+        let over = |table: &str, was: Value, became: Value| {
+            let all = long_over(&[row(table, was, became)], &names, "2026-12-27".parse().unwrap());
+            all.into_iter().map(|one| format!("{} {}", one.name, one.on)).collect::<Vec<_>>()
+        };
+        let past = event("2026-01-11T09:00:00", Value::Null);
+        assert_eq!(over("events", Value::Null, past.clone()), ["Plumber 2026-01-11"]);
+        assert_eq!(over("events", event("2027-01-11T09:00:00", Value::Null), past.clone()), ["Plumber 2026-01-11"]);
+        assert_eq!(over("to_dos", Value::Null, task("2026-01-11", Value::Null)), ["Bins 2026-01-11"]);
+        let mut noted = past.clone();
+        noted["notes"] = "Ask for the bill".into();
+        let mut one_of_many = past.clone();
+        one_of_many["series_id"] = id(7).to_string().into();
+        for (table, was, became) in [
+            ("events", Value::Null, one_of_many),
+            ("events", Value::Null, event("2026-12-27T09:00:00", Value::Null)),
+            ("events", Value::Null, event("2026-01-05T09:00:00", json!({ "type": "rule", "rule": "FREQ=WEEKLY" }))),
+            ("events", past.clone(), noted),
+            ("events", past.clone(), event("2026-01-12T10:00:00", Value::Null)),
+            ("events", past, Value::Null),
+            ("to_dos", Value::Null, task("2026-01-11", "2026-01-12T08:00:00+00:00".into())),
+        ] {
+            assert!(over(table, was.clone(), became.clone()).is_empty(), "{was} {became}");
+        }
     }
 
     #[test]

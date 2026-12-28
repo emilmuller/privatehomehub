@@ -28,8 +28,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, Icon, Kind, LineAbove, StyledText, edges, go_on_with,
-    progress_ring, row, section, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, Icon, Kind, LineAbove, Reachable, StyledText, edges,
+    go_on_with, progress_ring, row, section, smooth,
 };
 use hub_views::{conversation::made::name_of, tasks::changes};
 use uuid::Uuid;
@@ -377,6 +377,8 @@ impl Arrivals {
             .py(px(9.))
             .map(|this| edges(this, is_first, is_last && !is_open, &style))
             .hover(|this| this.bg(c.subtle_hover))
+            .as_button(format!("{}, {}", one.from, one.title), cx)
+            .aria_expanded(is_open)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.opened = (this.opened != Some(id)).then_some(id);
                 cx.notify();

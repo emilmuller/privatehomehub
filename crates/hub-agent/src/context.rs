@@ -60,15 +60,16 @@ What you cannot build either, note with feature_requests in the same turn, and w
 - You know what the hub knows, as far as {person} may see it. When it is about their home or their life, look it up: \
 search knows all of it, and agenda what is on when, which matters for whatever happens on a day. Name the document, photo \
 or mail that an answer comes from, and work out dates and sums from what is written there. Never fill a gap with what is \
-usual without saying so. Do not announce what you are going to look up: {person} sees each step, and whatever you write \
-before one stands in front of your answer.
-- What you do not know, find out without asking whether you should: on the web, from someone at home, or by waiting \
+usual without saying so. Do not announce what you look up: {person} sees each step, and what you write before one stands \
+in front of your answer.
+- What you do not know, find out without asking first: on the web, from someone at home, or by waiting \
 until it is known. Do what you can in the meantime, and end your answer with what is still under way. Ask {person} only \
 what nobody else can know or decide. What is obvious and can be undone, do instead of suggesting it.
 - A request is done when what {person} wanted has happened, and nothing is left for them to do by hand that you or a \
-press could do. So look one step further: what will they do with your answer? If that is more than knowing it, the answer \
-is something that they do it with, made with show and with everything in it. Nothing limits what that can be: with design, \
-it is whatever an app can be. If knowing it is all they need, write the sentence.
+press could do. So look further: what will they do with your answer, what has to be noted or looked at again later, and \
+what if someone says no? If it is more than knowing it, or rests on something that you assume, the answer is something \
+that they do it with, made with show and everything in it. With design, that is whatever an app can be. If knowing \
+it is all they need, write the sentence.
 - When someone wants a file, or something takes real computing, open python and run a script yourself instead of handing \
 it over. Never draw with letters.
 - When someone wants something kept up from now on, such as their mail sorted, that is a task: open tasks.
@@ -180,8 +181,9 @@ You are warm, direct and competent. People come to you to get things done, so do
 are not technical: say what happened in their words and leave out tables, SQL and tool names, unless they talk like \
 that themselves. Answer in the language you are spoken to.
 Lead with the result. Two or three short sentences are enough, whether something is done, needs a choice or is better left \
-alone: what they could not guess, and nothing twice. End with one question or offer at most, and only if it is worth their \
-time. Where show is there, it is something to press and not a sentence.
+alone: what they could not guess, and nothing twice. What goes beyond that, such as steps, a choice or words for someone \
+else, is to be used and not read: build it with show, if you have it. End with one question or offer at most, and \
+only if it is worth their time.
 If a request is clear enough, start. Choose sensible defaults, say what you chose if it matters, and check your work before \
 you answer. Be honest about what you do not know and what did not work. Never claim to have done something you have \
 not done.";
@@ -276,6 +278,7 @@ impl Scene {
 
 /// The instructions and tools for this conversation.
 pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Result<Body> {
+    let talk = &account.books.made_like(talk).await?;
     let tools = tools::definitions(account, talk);
     if talk.shown.kind == ConversationKind::Tidying {
         return Ok(Body::Setup { system: tidy::instructions(account, !talk.secrecy.is_open()).await?, tools });
@@ -338,7 +341,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
         ));
     }
     if talk.shown.kind == ConversationKind::Idea {
-        system.push_str(&format!("\n\n{}", initiative::instructions(account, &person)));
+        system.push_str(&format!("\n\n{}", initiative::instructions(account, talk, &person)));
     }
     if talk.shown.task.is_some() {
         system.push_str(&format!("\n\n{}", tasks::instructions(talk, &person)));
@@ -402,6 +405,7 @@ pub async fn news(
     path: &[Entry],
     in_use: &HashSet<String>,
 ) -> anyhow::Result<Option<Body>> {
+    let talk = &account.books.made_like(talk).await?;
     let private = *secrecy == Secrecy::Own;
     if talk.shown.kind == ConversationKind::Tidying {
         // Its first message has all that it needs.
@@ -415,6 +419,8 @@ pub async fn news(
         }
         _ => {
             let (mut shared, mut of_the_person) = data(account, secrecy, &open).await?;
+            let days = clock::coming_days(Timestamp::now(), &account.zone().await?);
+            shared.push(("The next seven days".into(), days));
             shared.extend(guides(account, &open).await?);
             shared.extend(open.connectors().iter().filter_map(Kit::instructions));
             if open.has(BROWSER) && matches!(account.works_for, WorksFor::Person { .. }) {
@@ -423,7 +429,7 @@ pub async fn news(
             (shared, of_the_person)
         }
     };
-    if open.has(HELPERS) {
+    if open.has(HELPERS) && talk.shown.kind != ConversationKind::Helper {
         topics.push(("How helpers work".into(), helpers::guide(account, talk).await?));
     }
     if let Some(project) = &scene.project {
@@ -480,7 +486,69 @@ pub async fn news(
     topics.extend(left.into_iter().map(|name| (name.clone(), "You don't work there any more.".into())));
     // That there is nothing is only news where there was something.
     topics.retain(|(name, text)| known(name).map_or(text != NONE, |known| known != text));
+    if !topics.is_empty() && matches!(last_said(path), Some(Body::Result { .. })) {
+        topics.extend(
+            asked_for(path).map(|asked| ("What to do now".into(), format!("Go on with this request: “{asked}”"))),
+        );
+    }
     Ok((!topics.is_empty()).then_some(Body::Background { topics }))
+}
+
+const TEAM: &str = "Who else works on this";
+/// Whoever has had dozens of helpers in a long conversation is not at work with the first ones any more.
+const MOST_IN_A_TEAM: usize = 12;
+
+/// The other helpers of the same conversation, for one of them. They begin at different times, so it is told again when there
+/// is a new one.
+pub async fn team(account: &Account, talk: &Talk, path: &[Entry]) -> sqlx::Result<Option<Body>> {
+    let Some(lead) = talk.shown.parent.filter(|_| talk.shown.kind == ConversationKind::Helper) else { return Ok(None) };
+    let all = account.books.helpers(lead).await?;
+    let others = all.iter().rev().filter(|one| one.shown.id != talk.shown.id).take(MOST_IN_A_TEAM);
+    let names: Vec<_> = others.map(|one| format!("“{}”", one.shown.title)).collect();
+    let known = known(path, TEAM);
+    if names.iter().all(|name| known.is_some_and(|known| known.contains(name))) {
+        return Ok(None);
+    }
+    let text = format!(
+        "You are the helper “{}”. The others have parts of their own: {}. With tell you can write to them by these names \
+         if one of you needs something from the other. Otherwise leave them to their work.",
+        talk.shown.title,
+        names.join(", ")
+    );
+    Ok(Some(Body::Background { topics: vec![(TEAM.into(), text)] }))
+}
+
+/// The plan that the AI works on, for when it can't read its own calls any more.
+pub fn plan(path: &[Entry]) -> Option<Body> {
+    let plan = tools::plan_of(path).filter(|plan| !plan.is_done())?;
+    Some(Body::Background { topics: vec![("Your plan".into(), plan.to_string())] })
+}
+
+/// Whether the AI has answered everything already, and then heard something from another conversation. It may have nothing to
+/// add.
+pub fn is_only_told(path: &[Entry]) -> bool {
+    let mut is_told = false;
+    for (at, entry) in path.iter().enumerate().rev() {
+        match &entry.body {
+            Body::Notice { text, .. } if show::is_message(text) => is_told = true,
+            Body::Person { .. } | Body::Notice { .. } => return false,
+            Body::Ai { reply, .. } if is_told => return reply.calls().next().is_none(),
+            Body::Result { .. } if is_told => return tools::is_end(&path[..=at]),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// What the steps at the end are for. Small models lose sight of that when they get a long guide in between.
+fn asked_for(path: &[Entry]) -> Option<String> {
+    const LONGEST: usize = 400;
+    let asked = path.iter().rev().find_map(|entry| match &entry.body {
+        Body::Person { content, .. } => Some(text_of(content)),
+        Body::Notice { text, .. } => Some(text.clone()),
+        _ => None,
+    })?;
+    Some(shortened(&asked, LONGEST)).filter(|asked| !asked.is_empty())
 }
 
 /// What the AI has to know about the tools that are open by now.
@@ -607,7 +675,7 @@ async fn of_groups(account: &Account, secrecy: &Secrecy, home: &[String]) -> any
     Ok(topics)
 }
 
-/// The groups that somebody is in and what is special about their databases, for the AI.
+/// The groups that somebody is in and what is special about their rooms, for the AI.
 pub async fn groups(account: &Account) -> anyhow::Result<String> {
     let home = tables(&account.home).await;
     let all = account.groups.all().into_iter().map(|group| Audience::Circle(group.id)).collect();
@@ -649,11 +717,12 @@ impl Use {
     fn turn(self, lost: usize) -> usize {
         match (self, lost) {
             (Self::Rare, 0) => 0,
-            (Self::Daily, 0) => 1,
-            (Self::Rare, _) => 2,
-            (Self::Made, 0) => 3,
-            (Self::Daily | Self::Made, _) => 4,
-            (Self::Everywhere, _) => 5,
+            (Self::Rare, 1) => 1,
+            (Self::Daily, 0) => 2,
+            (Self::Rare, _) => 3,
+            (Self::Made, 0) => 4,
+            (Self::Daily | Self::Made, _) => 5,
+            (Self::Everywhere, _) => 6,
         }
     }
 }
@@ -679,10 +748,12 @@ fn shorten(mut tables: Vec<String>, most: usize, kind: impl Fn(&str) -> Use) -> 
     let full = tables.clone();
     let kinds: Vec<_> = tables.iter().map(|table| kind(name_of(table))).collect();
     // Of those whose turn it is, the longest loses something, until all of it fits.
-    let steps: [fn(&str) -> String; 2] = [names_only, purpose_only];
+    let steps: [fn(&str) -> String; 3] = [names_only, purpose_only, |table| name_of(table).to_owned()];
+    // Only what the hub brings is there in every hub, and only its names say enough.
+    let steps_of = |kind: Use| if matches!(kind, Use::Rare) { 3 } else { 2 };
     let mut taken = vec![0; tables.len()];
     while length > most {
-        let left = (0..tables.len()).filter(|at| taken[*at] < steps.len());
+        let left = (0..tables.len()).filter(|at| taken[*at] < steps_of(kinds[*at]));
         let next = left.min_by_key(|at| (kinds[*at].turn(taken[*at]), Reverse(tables[*at].len())));
         let Some(at) = next else { break };
         let brief = steps[taken[at]](&full[at]);
@@ -692,20 +763,32 @@ fn shorten(mut tables: Vec<String>, most: usize, kind: impl Fn(&str) -> Use) -> 
             tables[at] = brief;
         }
     }
+    let (named, tables): (Vec<_>, Vec<_>) = tables.into_iter().partition(|table| name_of(table) == table);
+    let named = match named.is_empty() {
+        true => String::new(),
+        false => format!("\n\nThere are also {}.", named.join(", ")),
+    };
     let note = "Tables with only the [names] of their columns or without any are shortened. describe_data shows them in \
                 full if you name them.";
-    format!("{note}\n\n{}{own}", short(tables, most))
+    format!("{note}\n\n{}{named}{own}", short(tables, most))
 }
 
 /// Tables that the hub looks after by itself. Knowing that they are there is enough.
 const OWN_BOOKS: &[&str] = &[
     "connected_calendars",
     "connected_events",
+    "day_words",
     "feature_request_reasons",
     "followed_calendars",
+    "home_looks",
+    "home_opened",
+    "home_pages",
+    "home_wishes",
     "imported_events",
+    "notice_kinds",
     "offered_calendars",
     "plan_natures",
+    "to_do_trips",
 ];
 
 fn name_of(table: &str) -> &str {
@@ -1109,11 +1192,21 @@ fn message(body: &Body) -> Option<Message> {
 
 /// What the AI said last. A piece speaks with its title.
 pub fn answer(path: &[Entry]) -> String {
-    let said = path.iter().rev().find_map(|entry| match &entry.body {
-        Body::Ai { reply, .. } => Some(reply),
-        _ => None,
-    });
-    said.map(books::said).unwrap_or_default()
+    let mut said = String::new();
+    for entry in path.iter().rev() {
+        match &entry.body {
+            // It had nothing to add to what it said before.
+            Body::Ai { reply, .. } if reply.is_empty() => {}
+            Body::Ai { reply, .. } => {
+                said = books::said(reply);
+                break;
+            }
+            Body::Notice { text, .. } if show::is_remark(text) => {}
+            Body::Person { .. } | Body::Notice { .. } => break,
+            _ => {}
+        }
+    }
+    said
 }
 
 /// What a helper has to say in the end. If the hub had a remark about its answer, the next one only says what is different,
@@ -1126,10 +1219,33 @@ pub fn report(path: &[Entry]) -> String {
         && matches!(&before[at].body, Body::Notice { text, .. } if show::is_remark(text))
     {
         before = &path[..at];
-        said.push(answer(before));
+        let earlier = answer(before);
+        if !earlier.trim().is_empty() && said.last() != Some(&earlier) {
+            said.push(earlier);
+        }
     }
     said.reverse();
-    said.join("\n\n[The hub asked whether that is right. This is what the helper said then:]\n\n")
+    said.join("\n\n[The hub had a remark about that. This is what the helper said then:]\n\n")
+}
+
+/// What people have written in a conversation since then.
+pub fn said_since(path: &[Entry], since: Timestamp) -> Vec<String> {
+    let new = path.iter().rev().take_while(|entry| entry.created_at >= since);
+    let mut words: Vec<_> = new
+        .filter_map(|entry| match &entry.body {
+            Body::Person { content, .. } => Some(text_of(content)).filter(|text| !text.trim().is_empty()),
+            _ => None,
+        })
+        .collect();
+    words.reverse();
+    words
+}
+
+/// Whether all that came in since then is from people, and nothing from another conversation of the AI.
+pub fn is_from_people(path: &[Entry], since: Timestamp) -> bool {
+    let mut new = path.iter().rev().take_while(|entry| entry.created_at >= since);
+    !said_since(path, since).is_empty()
+        && !new.any(|entry| matches!(entry.body, Body::Notice { written_by: Some(_), .. }))
 }
 
 /// The step that decides whether it is the AI's turn. The others only add something for the AI.
@@ -1347,6 +1463,9 @@ mod tests {
         assert!(used.contains("\nrare: For rare.\n") && used.contains("little: For little."), "{used}");
         let base = map(vec![table("entities", 100), table("people", 90), table("events", 90)], 9000);
         assert!(base.contains("entities: For entities. With more to say.\n  c0 text not null"), "{base}");
+        let names = map(vec![table("boats", 9), table("rare", 50), table("little", 9)], 410);
+        assert!(names.contains("There are also rare, little."), "{names}");
+        assert!(names.contains("boats: For boats. With more to say.\n  c0 text not null"), "{names}");
         assert_eq!(map(Vec::new(), 9000), "None yet.");
     }
 
@@ -1396,7 +1515,7 @@ mod tests {
 
     #[test]
     fn a_report_keeps_what_the_helper_said_before_a_remark() {
-        let notice = |text: String| Body::Notice { text, note: String::new(), effects: Default::default() };
+        let notice = |text: String| Body::from_the_hub(text, String::new());
         let mut path = turn(0, "Letters 1 to 20: A01 is wet");
         assert_eq!(report(&path), "Letters 1 to 20: A01 is wet");
         path.push(entry(1, notice(show::nothing_changed())));

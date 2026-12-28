@@ -8,6 +8,7 @@ pub mod computers;
 pub mod handling;
 pub mod page;
 pub mod record;
+pub mod team;
 
 use std::{
     borrow::Cow,
@@ -383,6 +384,10 @@ pub struct AiUses {
     /// Who goes on for a model that ran at home and is gone, by its name. None if nothing else runs at home.
     #[serde(default)]
     pub instead: BTreeMap<String, Option<AiChoice>>,
+    /// What models at home got wrong when the hub tried them out, such as “what is private”, by the name of the model.
+    /// The hub asks people about that instead.
+    #[serde(default)]
+    pub too_small_for: BTreeMap<String, Vec<String>>,
 }
 
 /// Which models the AI of this home uses in a chat between people. Whoever lives here and is in the chat can choose. The
@@ -986,6 +991,15 @@ pub struct NewConversation {
     pub project: Option<Uuid>,
 }
 
+/// Someone begins to write, in this conversation or in a new one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AboutToWrite {
+    pub conversation: Option<Uuid>,
+    /// Where a new one belongs.
+    pub project: Option<Uuid>,
+}
+
 /// Fields that are missing stay as they are.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -1046,6 +1060,13 @@ pub struct Helper {
     /// Someone stopped it before it was done.
     #[serde(default)]
     pub was_stopped: bool,
+}
+
+impl Helper {
+    /// Whether it is at work, or waits for a person.
+    pub fn is_busy(&self) -> bool {
+        matches!(self.conversation.state, ConversationState::Working | ConversationState::Waiting)
+    }
 }
 
 /// A conversation with everything there is to show.
@@ -1112,9 +1133,13 @@ pub struct NewMessage {
     /// Waits until the AI is done instead of interrupting it.
     #[serde(default)]
     pub later: bool,
-    /// Replaces this earlier message of the person and everything after it.
+    /// Replaces this earlier message of the person and everything after it. Without any content, the earlier message stays as
+    /// it is and gets another answer.
     #[serde(default)]
     pub replaces: Option<Uuid>,
+    /// Also undoes what the AI has changed since that earlier message, as far as that is possible.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undo: bool,
     /// Where the person is, such as `Europe/Oslo`. The AI needs it for times.
     #[serde(default)]
     pub time_zone: Option<String>,
@@ -1380,6 +1405,10 @@ pub enum WaitsFor {
         /// How it looks, if it is something to look at, such as a screen.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         look: Option<Box<Look>>,
+        /// The names of those who decide about it instead of a child whom the AI works for. The hub has asked them, so
+        /// the child has nothing to answer and can only cancel it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        decided_by: Vec<String>,
     },
     /// The AI has a question. Any text is an answer, the choices are only suggestions.
     Question {
@@ -1504,6 +1533,14 @@ pub enum TheirPart {
 }
 
 impl WaitsFor {
+    /// Those who have to answer instead of the child whom the AI works for.
+    pub fn decided_by(&self) -> &[String] {
+        match self {
+            Self::Approval { decided_by, .. } => decided_by,
+            _ => &[],
+        }
+    }
+
     /// What somebody has to do, in a line for people. `None` if nobody has to do anything.
     pub fn asks(&self) -> Option<Cow<'_, str>> {
         Some(match self {
@@ -1863,6 +1900,9 @@ pub struct Notification {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InView {
     pub conversation: Option<Uuid>,
+    /// Those that are open next to it, such as the one of a helper.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<Uuid>,
 }
 
 /// Something the person allowed for good.
@@ -1894,6 +1934,11 @@ pub enum AiEvent {
     Entry {
         conversation: Uuid,
         entry: Entry,
+    },
+    /// This entry and everything after it are no longer a part of the conversation. What replaces them comes next.
+    Replaced {
+        conversation: Uuid,
+        entry: Uuid,
     },
     /// More of what the AI is thinking and writing. The finished entry replaces it. `at` is how many bytes of the
     /// [`Draft`] come before it, so that an app that has just loaded the draft neither repeats nor misses anything.

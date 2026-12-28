@@ -10,7 +10,7 @@ use hub_contacts::{Tie, known_in};
 use hub_home::Home;
 use hub_live::To;
 use hub_protocol::{
-    Audience, Person,
+    Audience,
     calendar::{Event, Guest, Reply},
     contacts::Contact,
 };
@@ -38,8 +38,8 @@ impl Coming {
     }
 }
 
-/// Somebody belongs to this home now, so the events in this database say themselves that they come.
-pub async fn moved_in(home: &Home, person: &Person, comes_to: &[Tie]) -> Result<()> {
+/// Somebody belongs to this home now, so the events that these people have say themselves that they come.
+pub async fn moved_in(home: &Home, person: Uuid, comes_to: &[Tie]) -> Result<()> {
     if comes_to.is_empty() {
         return Ok(());
     }
@@ -51,13 +51,12 @@ pub async fn moved_in(home: &Home, person: &Person, comes_to: &[Tie]) -> Result<
     if here.is_empty() {
         return Ok(());
     }
-    home.ensure_person(person.id, &person.name).await?;
     for tie in comes_to.iter().filter(|tie| here.contains(&tie.thing)) {
         sqlx::query(
             "insert into links (from_id, relation, to_id, attributes) values ($1, 'attends', $2, $3)
-             on conflict (from_id, relation, to_id) do nothing",
+             on conflict do nothing",
         )
-        .bind(person.id)
+        .bind(person)
         .bind(tie.thing)
         .bind(Json(json!({ "reply": tie.reply.unwrap_or(Reply::Waiting) })))
         .execute(&mut *home.connection().await?)

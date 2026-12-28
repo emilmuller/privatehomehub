@@ -61,6 +61,11 @@ impl Secrets {
         self.folder.join("search.json")
     }
 
+    /// The certificates for browsers, with their keys.
+    pub fn web(&self) -> PathBuf {
+        self.folder.join("web.json")
+    }
+
     /// Opens the keys that all stored files are sealed with. Without it, they are lost.
     pub fn files_key(&self) -> anyhow::Result<Key> {
         self.key("files")
