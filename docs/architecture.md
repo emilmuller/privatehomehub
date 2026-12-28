@@ -249,6 +249,8 @@ flowchart LR
 | `hub-in-browser` | The app as a page, for a computer without the app |
 | `hub-web-way` | The way from a page in a browser to its hub: one WebSocket, with the same TLS inside as everywhere else |
 | `hub-web-address` | The address that leads to the hub from the internet, and the program in Go that makes one with Tailscale |
+| `hub-entrance` | Where the hub answers browsers itself, without anything in front of it: whom it shows which certificate, and asking the router to let visitors through |
+| `hub-certificates` | Certificates that every browser trusts, for the hub and for one's own relay |
 | `hub-web-pages` | The files of the pages that the hub has for browsers, in one file, and handing them out |
 | `hub-homes` | Homes that are connected with this one: invitations, who can be found, and what each may see |
 | `hub-postgres` | Installs, starts and stops PostgreSQL, starts it again when it ends by itself, creates databases |
@@ -2112,14 +2114,23 @@ To try it, `hub-in-browser/try/try.sh` starts a test home that serves the page, 
 
 ### The web address
 
-Everything that isn't one of our own apps needs an address that leads to the hub from the internet: a browser on a borrowed computer, somebody who opens a link to an album or joins a meeting with one, another AI app. There is one for all of them (`hub-web-address`, `web_address.rs` in `hub-server`), and an administrator sets it up under **Your home**. The hub then answers there on the port for other apps (`hub-apps`), and everything that is behind it asks for a sign-in of its own.
+Everything that isn't one of our own apps needs an address that leads to the hub from the internet: a browser on a borrowed computer, somebody who opens a link to an album or joins a meeting with one, another AI app. There is one for all of them (`hub-web-address`, `web_address.rs` in `hub-server`), and an administrator sets it up under **Your home**. Everything that is behind it asks for a sign-in of its own.
 
-- *With Tailscale*, for whoever has no domain. The hub becomes a device in somebody's Tailscale network, and Funnel leads the internet to that device and to nothing else. There is nothing to install and nothing to change on the router. Tailscale is written in Go, so this part is as well: `homehub-funnel` is a small program beside the hub, built on `tsnet` (`helper/`). The hub starts it, it says in lines of JSON how far it is, and it ends with the hub. The first sign-in and the permission for Funnel happen on pages of Tailscale, which the app opens one after the other. The free plan is enough. Logs to Tailscale are left out when it is built.
-- *With an address of one's own*, such as a tunnel of Cloudflare or a reverse proxy. The hub says where to lead it.
+No service is necessary for this, and any will do. There are three ways, and the hub treats a visitor the same on each:
 
-**The name is public.** For encryption, every address gets a certificate, and all certificates are in public logs that anybody can search. So the app suggests `home` and says why a family name is a bad idea, before anything is made public. The rest of an address of Tailscale is made up by them, such as `tail1234`.
+- *Port forwarding.* The hub answers browsers itself, at port 7447 (`hub-entrance`, `web_address/direct.rs`). It asks the router to send visitors there (UPnP), and gets a certificate from Let's Encrypt, for a domain or for the IP address that the home has anyway. So this works without a domain. For the certificate, Let's Encrypt connects to port 443 of the address, and the answer comes from the hub (TLS-ALPN-01). That also shows whether the way from the internet works. If the router doesn't do what the hub asks, the app says what to enter there. If it does and Windows Firewall is in the way, which happens with hubs that were installed long ago, the app offers to add the rule (`homehub-server firewall`). Some providers give several homes one address, and in some homes there is a router behind the router. The hub notices that, and the app says what to do then. These certificates are good for six days, and the hub gets a new one after three.
+- *With Tailscale*, for whoever has no domain and can't change the router. The hub becomes a device in somebody's Tailscale network, and Funnel leads the internet to that device and to nothing else. There is nothing to install and nothing to change on the router. Tailscale is written in Go, so this part is as well: `homehub-funnel` is a small program beside the hub, built on `tsnet` (`helper/`). The hub starts it, it says in lines of JSON how far it is, and it ends with the hub. The first sign-in and the permission for Funnel happen on pages of Tailscale, which the app opens one after the other. The free plan is enough. Logs to Tailscale are left out when it is built.
+- *With a tunnel or a reverse proxy* of any kind. On the hub's own computer it leads to port 7480, the [door](#other-apps), and from another computer to port 7447. It doesn't matter whether it passes on the name that the visitor asked for (`Host`).
 
-**It stays the same** until somebody changes it or removes the device at Tailscale. The hub looks whether the address leads to itself, by asking it for something that only it knows (`/.well-known/private-home-hub/`). Administrators get a notice when it has not worked for half an hour, when Tailscale wants a new sign-in soon, and when the address is another one: which one, and that links, connected apps and bookmarks need it.
+**At home and over a VPN** none of this is necessary. While browser access is on, the hub answers at `https://` and its own IP address, port 7447. Nobody makes certificates for such addresses, so the hub makes its own (`own.rs` in `hub-entrance`), and the browser warns about it the first time. What makes it is only good for private addresses and the names of this hub, so whoever trusts it doesn't trust it with anything else.
+
+**Whoever has no business there gets no answer.** At port 7447, the hub shows its certificate from Let's Encrypt to those who ask for the right address, its own to devices at home, and ends all other connections before it says anything. So a program that goes through all addresses of the internet doesn't learn that there is a hub, unless the IP address itself is the web address. The port is only open while browser access is on or the address leads there.
+
+**The name is public.** For encryption, every address gets a certificate, and all certificates are in public logs that anybody can search. So the app suggests `home` for Tailscale and says why a family name is a bad idea, before anything is made public. The rest of an address of Tailscale is made up by them, such as `tail1234`. Somebody without a domain has their IP address in there, and the app says so.
+
+**It stays the same** until somebody changes it, removes the device at Tailscale, or the provider gives the home another IP address. The hub looks whether the address leads to itself, by asking it for something that only it knows (`/.well-known/private-home-hub/`). Not every router lets a device at home go to the home's own address. Then Let's Encrypt looks for the hub from outside, a few times a day. Administrators get a notice when it has not worked for half an hour, when Tailscale wants a new sign-in soon, and when the address is another one: which one, and that links, connected apps and bookmarks need it.
+
+To try port forwarding on a computer that has no router, `hub-entrance/try/router.py` pretends to be one, and `--certificates-from` leads the hub to another authority than Let's Encrypt, such as [Pebble](https://github.com/letsencrypt/pebble).
 
 **What an address is not for.** Our own apps find the hub without it, and it carries no sound and no video of calls. Tailscale limits how fast Funnel is and does not say how much.
 
@@ -2392,7 +2403,6 @@ What this does not protect against yet: somebody with full access to the hub's c
 
 ## Later
 
-- **A certificate of the hub's own** for the door, so that other apps on phones and laptops work without Tailscale or a tunnel.
 - **Friends as relays.** A hub that can be reached could be the relay for the homes it is connected with.
 - **Asking other homes.** A friend's AI may ask ours about one event, a whole calendar or everything of a kind. People answer with a share, and take it back like any other.
 - **Passkeys in a browser.** A browser only offers those that belong to the address of the page, so each home needs its own, and new ones when its address changes.

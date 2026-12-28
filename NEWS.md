@@ -34,6 +34,10 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Read and answer messages with the keyboard: press the Up arrow in the empty message field, move between the messages with the arrow keys, and press Enter to reply or react. Esc takes you back to the message field.
 - On Windows, long dialogs such as the settings of a mailbox open at their full height the first time.
 - Search results say things in words, such as “Every Sunday” for a chore that repeats. Before, some showed a code such as “FREQ=WEEKLY;BYDAY=SU”. You can also search for “weekly” or “every Sunday” to find events and to-dos that repeat.
+- Web address: your home can now have one without an account with another service. Your hub answers visitors directly, sets up port forwarding on your router and gets a certificate automatically, with your own domain or without one. Every tunnel and reverse proxy works too. The setup says what each way is for and what to enter where.
+- Browser access: on your home network and over a VPN, you can sign in with a browser without a web address. Settings > Your home shows the address.
+- Browser access: “Sign in on a browser” is now also there when your home has no web address.
+- In a browser, the background and photos are as sharp as your screen allows.
 
 ## 0.4.0
 

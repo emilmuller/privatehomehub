@@ -14,7 +14,7 @@ use hub_ui::{
 
 use super::{
     relay::relay,
-    web_address::{set_up, web_address},
+    web_address::{plain, web_address},
 };
 use crate::device::device;
 
@@ -187,30 +187,31 @@ impl YourHome {
             this.change(async move { session.set_from_anywhere(who).await }, cx);
         });
         // Both take as much room, so that nothing moves when it is switched.
-        let at = access.page_to_type().unwrap_or("your web address");
-        let words = if access.has_page {
-            format!(
-                "People in your home can use the app in a browser at {at}. They sign in with their password, or approve \
-                 the sign-in on another device."
-            )
-        } else {
-            "This hub was built without the web app.".into()
+        let words = match (&access.page, access.at_home_to_type(), access.here_to_type()) {
+            _ if !access.has_page => "This hub was built without the web app.".into(),
+            (Some(page), ..) => format!(
+                "Use the app in a browser at {}. Sign in with your password, or approve the sign-in on another device.",
+                plain(page)
+            ),
+            (None, Some(at_home), _) => format!(
+                "Use the app in a browser at {at_home} on your home network. The browser warns about the certificate the \
+                 first time, because your hub made it. To use the app from anywhere, set up a web address."
+            ),
+            (None, None, Some(here)) => format!(
+                "Use the app in a browser at {here} on the computer with your hub. To use it on other devices, set up a \
+                 web address."
+            ),
+            (None, None, None) => "Use the app in a browser. You need a web address for it.".into(),
         };
-        let copy = access.page.clone().filter(|_| access.has_page && who.browsers).map(|page| {
+        let page = access.page.as_deref().or(access.at_home_to_type()).map(str::to_owned);
+        let copy = page.filter(|_| access.has_page && who.browsers).map(|page| {
             let copy = Button::new("copy-page", "Copy link").on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(page.clone()));
             });
             copy.into_any_element()
         });
-        let has_address = access.page.is_some();
         let pick = access.has_page.then(|| {
-            on_off("in-browsers", "Browser access", who.browsers, cx, move |on, window, cx| {
-                turn(&on, window, cx);
-                // Nobody gets to the page without one.
-                if on && !has_address {
-                    set_up(window, cx);
-                }
-            })
+            on_off("in-browsers", "Browser access", who.browsers, cx, move |on, window, cx| turn(&on, window, cx))
         });
         row(
             row_icon(Icon::Window, cx),

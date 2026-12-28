@@ -7,8 +7,7 @@ use std::{
 
 use anyhow::{Context, ensure};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use instant_acme::AccountCredentials;
-use jiff::Timestamp;
+use hub_certificates::{AccountCredentials, Certificate};
 use serde::{Deserialize, Serialize};
 
 const FILE: &str = "relay.json";
@@ -30,15 +29,6 @@ struct What {
     /// Who the relay is to Let's Encrypt.
     account: Option<AccountCredentials>,
     certificate: Option<Certificate>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Certificate {
-    pub host: String,
-    pub made: Timestamp,
-    /// Both as PEM.
-    pub chain: String,
-    pub key: String,
 }
 
 impl What {
@@ -106,8 +96,10 @@ impl Kept {
         &self.what.secret
     }
 
-    pub fn account(&self) -> Option<&AccountCredentials> {
-        self.what.account.as_ref()
+    pub fn account(&self) -> anyhow::Result<Option<AccountCredentials>> {
+        // There can't be two of them otherwise.
+        let copy = self.what.account.as_ref().map(serde_json::to_value).transpose()?;
+        Ok(copy.map(serde_json::from_value).transpose()?)
     }
 
     pub fn set_account(&mut self, account: AccountCredentials) -> anyhow::Result<()> {

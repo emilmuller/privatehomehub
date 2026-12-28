@@ -9,14 +9,19 @@ use std::{
 use axum::http::HeaderMap;
 use parking_lot::Mutex;
 
-/// Where somebody is, as far as it tells who tries again and again. What leads here from the internet runs on this
-/// computer and adds whom it speaks for at the end. What comes before that is what they say themselves.
+/// Where somebody is, as far as it tells who tries again and again. Something that leads here from the internet runs on
+/// this computer or on another device at home, and adds whom it speaks for at the end. What comes before that is what they
+/// say themselves. Whoever is in front of this takes the header away from everybody else at home.
 pub fn place(from: SocketAddr, headers: &HeaderMap) -> IpAddr {
     let forwarded = || {
         let last = headers.get_all("x-forwarded-for").iter().next_back()?.to_str().ok()?;
         last.rsplit(',').next()?.trim().parse().ok()
     };
-    let place = if from.ip().is_loopback() { forwarded().unwrap_or(from.ip()) } else { from.ip() };
+    let is_near = match from.ip().to_canonical() {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
+    };
+    let place = if is_near { forwarded().unwrap_or(from.ip()) } else { from.ip() };
     match place.to_canonical() {
         // Everybody has at least so many of these addresses.
         IpAddr::V6(ip) => Ipv6Addr::from_bits(ip.to_bits() & !u128::from(u64::MAX)).into(),
@@ -87,6 +92,8 @@ mod tests {
         assert_eq!(of("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2::");
         assert_eq!(of("nonsense"), "127.0.0.1");
         assert_eq!(place("203.0.113.9:99".parse().unwrap(), &HeaderMap::new()).to_string(), "203.0.113.9");
+        let said = HeaderMap::from_iter([(HeaderName::from_static("x-forwarded-for"), "10.9.9.9".parse().unwrap())]);
+        assert_eq!(place("203.0.113.9:99".parse().unwrap(), &said).to_string(), "203.0.113.9");
     }
 
     #[test]

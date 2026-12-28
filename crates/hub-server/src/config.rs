@@ -7,13 +7,15 @@ use anyhow::Context;
 use axum::Router;
 use hub_homes::{About, Chosen, HowFar};
 use hub_messages::{ForGuests, SERVERS};
-use hub_protocol::{APPS_PORT, DEFAULT_PORT};
+use hub_protocol::{APPS_PORT, DEFAULT_PORT, WEB_PORT};
 use hub_release::{RELEASES, Source};
 use hub_web_address::WebAddress;
 use sqlx::postgres::PgConnectOptions;
 
 const LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), DEFAULT_PORT);
 const APPS_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), APPS_PORT);
+
+const WEB_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), WEB_PORT);
 
 /// Settings that apply to every command.
 #[derive(Debug, Clone, clap::Args)]
@@ -54,6 +56,16 @@ pub struct Config {
     /// on this computer and let something with a certificate, such as Tailscale Serve, lead there from elsewhere.
     #[arg(long, env = "HOMEHUB_APPS_LISTEN", global = true, default_value_t = APPS_LISTEN)]
     pub apps_listen: SocketAddr,
+
+    /// Address and port where the hub answers browsers itself, with encryption, while somebody wants it to: from the
+    /// network at home, and from the internet if the home's web address leads straight to the hub.
+    #[arg(long, env = "HOMEHUB_WEB_LISTEN", global = true, default_value_t = WEB_LISTEN)]
+    pub web_listen: SocketAddr,
+
+    /// Who makes the certificate for an address that leads straight to the hub, instead of Let's Encrypt. It has to speak
+    /// the same language (ACME).
+    #[arg(long, env = "HOMEHUB_CERTIFICATES_FROM", global = true, hide = true, value_name = "URL")]
+    pub certificates_from: Option<String>,
 
     /// The address that leads there from elsewhere, such as https://hub.example.com. Can be given several times.
     #[arg(
@@ -197,9 +209,9 @@ impl Config {
 
     /// Whether somebody wants something else than what a hub does anyway, apart from where its data is.
     pub(crate) fn has_wishes(&self) -> anyhow::Result<bool> {
-        let usual = LISTEN == self.listen && APPS_LISTEN == self.apps_listen;
+        let usual = LISTEN == self.listen && APPS_LISTEN == self.apps_listen && WEB_LISTEN == self.web_listen;
         let arguments = Self { data: None, ..self.clone() }.arguments()?;
-        Ok(!usual || arguments.is_none_or(|all| all.len() > 2))
+        Ok(!usual || arguments.is_none_or(|all| all.len() > 3))
     }
 
     /// What to start a hub with so that it gets the same settings. `None` with a database of its own, because the
@@ -214,6 +226,8 @@ impl Config {
             guests_only_here,
             unlisted,
             apps_listen,
+            web_listen,
+            certificates_from,
             apps_addresses,
             funnel,
             site,
@@ -240,7 +254,11 @@ impl Config {
         if database_url.is_some() {
             return Ok(None);
         }
-        let mut arguments = vec![format!("--listen={listen}"), format!("--apps-listen={apps_listen}")];
+        let mut arguments = vec![
+            format!("--listen={listen}"),
+            format!("--apps-listen={apps_listen}"),
+            format!("--web-listen={web_listen}"),
+        ];
         for (name, folder) in [
             ("data", data),
             ("postgres-programs", postgres_programs),
@@ -255,6 +273,7 @@ impl Config {
         arguments.extend(addresses.iter().map(|address| format!("--address={address}")));
         arguments.extend(relays.iter().map(|address| format!("--relay={address}")));
         arguments.extend(apps_addresses.iter().map(|address| format!("--apps-address={address}")));
+        arguments.extend(certificates_from.iter().map(|address| format!("--certificates-from={address}")));
         if let Some(place) = updates_from {
             arguments.push(match place.parse()? {
                 Source::Folder(folder) => format!("--updates-from={}", folder.display()),

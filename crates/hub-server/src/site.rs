@@ -50,6 +50,7 @@ use crate::{
     app::App,
     approvals,
     auth::{self, InBrowser},
+    front::Front,
     sign_ins::devices_changed,
 };
 
@@ -85,6 +86,8 @@ struct Inner {
     vault: Vault,
     live: Live,
     is_on: AtomicBool,
+    /// Browsers on other devices at home come through there.
+    front: Front,
     /// Everything that is open now ends with this.
     open: Mutex<CancellationToken>,
     strangers: Visitors,
@@ -99,10 +102,10 @@ struct Behind {
 }
 
 impl Site {
-    pub fn new(page: Option<PathBuf>, tls: Arc<ServerConfig>, vault: Vault, live: Live) -> Self {
+    pub fn new(page: Option<PathBuf>, tls: Arc<ServerConfig>, vault: Vault, live: Live, front: Front) -> Self {
         let (pages, is_on, open) = Default::default();
         let strangers = Visitors::new(STRANGERS, STRANGERS_FROM_ONE_PLACE);
-        Self(Arc::new(Inner { page, pages, tls: tls.into(), vault, live, is_on, open, strangers }))
+        Self(Arc::new(Inner { page, pages, tls: tls.into(), vault, live, is_on, front, open, strangers }))
     }
 
     /// Whether the hub has the page at all.
@@ -139,6 +142,7 @@ impl Site {
             },
             None => None,
         };
+        self.0.front.for_browsers(pages.is_some()).await;
         *self.0.pages.write() = pages;
         self.0.is_on.store(is_on, Relaxed);
     }

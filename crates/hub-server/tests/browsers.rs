@@ -15,6 +15,7 @@ use hub_client::{
         ai::{Answer, NewConversation, WaitsFor},
         in_browser::{Approval, AskForApproval},
         notices::{Does, PressNotice},
+        web_address::AddressFrom,
     },
 };
 use hub_crypto::{
@@ -144,6 +145,11 @@ async fn somebody_gets_in_with_their_password_and_learns_nothing_before() {
     assert!(Page::open(&hub).await.is_err(), "nobody has turned this on");
     emil.set_from_anywhere(BROWSERS).await.unwrap();
     assert!(front().await.contains("without the web app"), "there is no page in the tests");
+    // On the hub's own computer it needs no web address.
+    let access = emil.from_anywhere().await.unwrap();
+    assert_eq!(access.page, None);
+    let here = reqwest::get(access.here.unwrap()).await.unwrap().text().await.unwrap();
+    assert!(here.contains("without the web app"));
     let page = Page::open(&hub).await.unwrap();
 
     // Nothing else is there, and nothing says whose hub this is.
@@ -177,6 +183,41 @@ async fn somebody_gets_in_with_their_password_and_learns_nothing_before() {
     assert!(browsers(&anna).await.is_empty());
     assert!(inside.http.get("https://hub/v1/hub").send().await.is_err());
     assert!(anna.me().await.is_ok(), "everything else stays as it was");
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_on_the_network_at_home_needs_no_web_address() {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let web = free.local_addr().unwrap();
+    drop(free);
+    let site = tempfile::tempdir().unwrap();
+    std::fs::write(site.path().join("index.html"), "the web app").unwrap();
+    let hub = TestHub::start_with(|config| {
+        (config.unlisted, config.web_listen) = (true, web);
+        config.site = Some(site.path().to_owned());
+    });
+    let hub = hub.await;
+    let (emil, _) = family(&hub).await;
+    // People see a warning about the certificate, because the hub has made it itself.
+    let browser = reqwest::Client::builder().danger_accept_invalid_certs(true).build().unwrap();
+    let at_home = web.to_string();
+    let ask = |name: &str| browser.get(format!("https://{web}/")).header("host", name).send();
+    assert!(ask(&at_home).await.is_err(), "nobody has turned this on");
+
+    emil.set_from_anywhere(BROWSERS).await.unwrap();
+    assert!(reqwest::get(format!("https://{web}/")).await.is_err(), "nobody else vouches for the certificate");
+    assert_eq!(ask(&at_home).await.unwrap().text().await.unwrap(), "the web app");
+    // No website can get in by giving its own name the address of the hub.
+    assert!(ask("evil.example").await.unwrap().status().is_client_error());
+    // A reverse proxy may pass on the name that the visitor asked for.
+    let own = AddressFrom::Own { address: "https://home.example.com".into() };
+    emil.choose_web_address(Some(own)).await.unwrap();
+    assert!(ask("home.example.com").await.unwrap().status().is_success());
+
+    emil.choose_web_address(None).await.unwrap();
+    emil.set_from_anywhere(NOBODY).await.unwrap();
+    until("the port closed", async || ask(&at_home).await.err()).await;
     hub.running.stop().await.unwrap();
 }
 

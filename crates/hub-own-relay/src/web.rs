@@ -5,6 +5,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::{HeaderValue, Method, Request, Response, StatusCode, Uri, header::ACCESS_CONTROL_ALLOW_ORIGIN};
 use http_body_util::{BodyExt, Empty, Full, combinators::UnsyncBoxBody};
+use hub_certificates::Answer;
 use hyper::{body::Incoming, server::conn::http1, service::Service, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use iroh_relay::{
@@ -15,8 +16,6 @@ use tokio::{
     net::{TcpListener, TcpStream},
     time::timeout,
 };
-
-use crate::certificate::Challenge;
 
 /// Whoever has something to say does so within this time.
 pub const PATIENCE: Duration = Duration::from_secs(10);
@@ -45,12 +44,12 @@ pub async fn next(listener: &TcpListener) -> Option<TcpStream> {
 }
 
 /// Answers on port 80, where nothing is encrypted and nothing is a secret.
-pub async fn answer_plain(listener: TcpListener, challenge: Challenge) -> anyhow::Result<()> {
+pub async fn answer_plain(listener: TcpListener, proof: Answer) -> anyhow::Result<()> {
     loop {
         let Some(stream) = next(&listener).await else { continue };
-        let challenge = challenge.clone();
+        let proof = proof.clone();
         tokio::spawn(async move {
-            let service = service_fn(async |request: Request<Incoming>| plain(&request, &challenge));
+            let service = service_fn(async |request: Request<Incoming>| plain(&request, &proof));
             let mut http = http1::Builder::new();
             http.timer(TokioTimer::new()).header_read_timeout(PATIENCE);
             _ = timeout(PATIENCE * 3, http.serve_connection(TokioIo::new(stream), service)).await;
@@ -58,9 +57,9 @@ pub async fn answer_plain(listener: TcpListener, challenge: Challenge) -> anyhow
     }
 }
 
-fn plain(request: &Request<Incoming>, challenge: &Challenge) -> http::Result<Response<Full<Bytes>>> {
+fn plain(request: &Request<Incoming>, proof: &Answer) -> http::Result<Response<Full<Bytes>>> {
     let path = request.uri().path();
-    if let Some(answer) = path.strip_prefix(CHALLENGE).and_then(|token| challenge.answer(token)) {
+    if let Some(answer) = path.strip_prefix(CHALLENGE).and_then(|token| proof.to(token)) {
         return Response::builder().body(Full::from(answer));
     }
     if path != LETS_THROUGH {

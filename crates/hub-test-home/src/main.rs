@@ -60,7 +60,7 @@ use std::{
 use anyhow::Context;
 use clap::Parser;
 use family::Family;
-use hub_client::protocol::{APPS_PORT, DEFAULT_PORT, Location, TEST_HOME_PORT};
+use hub_client::protocol::{APPS_PORT, DEFAULT_PORT, Location, TEST_HOME_PORT, TEST_HOME_WEB_PORT, WEB_PORT};
 use hub_pretend_mail::PretendMail;
 use hub_server::{Config, Hub};
 use tracing_subscriber::EnvFilter;
@@ -148,6 +148,9 @@ async fn start() -> anyhow::Result<()> {
     }
     if config.apps_listen.port() == APPS_PORT {
         config.apps_listen.set_port(APPS_PORT + 1);
+    }
+    if config.web_listen.port() == WEB_PORT {
+        config.web_listen = SocketAddr::from(([127, 0, 0, 1], TEST_HOME_WEB_PORT));
     }
     // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it. Whoever
     // starts a relay for this home wants to be somewhere else with it, such as in a browser.

@@ -366,6 +366,11 @@ impl Session {
         self.send(Method::PUT, "/hub/web-address", |request| request.json(&choice)).await.map(drop)
     }
 
+    /// Has the hub look right now whether the address leads there. Only for administrators.
+    pub async fn look_at_web_address(&self) -> Result<(), Error> {
+        self.send(Method::POST, "/hub/web-address/look", |request| request).await.map(drop)
+    }
+
     pub fn hub(&self) -> &Hub {
         self.0.line.hub()
     }
