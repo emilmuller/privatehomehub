@@ -56,6 +56,7 @@ pub(crate) struct FrameState {
     scene_globals: Vec<GlobalParams>,
     masks: Masks,
     glass: hub_glass::Painter,
+    pub(crate) canvas: crate::fast::canvas::Canvas,
     spark: hub_glass::spark::Painter,
 }
 

@@ -20,7 +20,9 @@ const hears = async () => JSON.parse((await heard.next()).value);
 const tells = (line) => device.stdin.write(`${line}\n`);
 const asks = (line) => (tells(line), hears());
 
+// It draws with WebGPU, as most browsers do, also where there is no graphics card. With GL=1, it draws with WebGL instead.
 const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+  "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
   // Such as MAP localhost:7484 localhost:7485, to go through something that is as slow as a way through the internet.
   `--host-resolver-rules=${process.env.WAY ?? ""}`] });
 // The page draws on a canvas, so whoever runs this reads from the pictures what a step has to know.
