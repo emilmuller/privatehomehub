@@ -127,6 +127,8 @@ impl World {
             unlisted: true,
             apps_listen: "127.0.0.1:0".parse()?,
             apps_addresses: vec![],
+            web_listen: "127.0.0.1:0".parse()?,
+            certificates_from: None,
             funnel: None,
             any_password_in_browsers: false,
             site: None,
