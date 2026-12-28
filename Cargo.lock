@@ -10453,6 +10453,7 @@ dependencies = [
  "file_icon_provider",
  "futures",
  "gpui-fast-d3d11",
+ "gpui-fast-wgpu",
  "gpui-kit",
  "hub-colors",
  "hub-earth",

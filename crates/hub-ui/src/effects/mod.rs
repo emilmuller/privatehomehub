@@ -214,11 +214,13 @@ fn card_of(window: &Window) -> Card {
     }
 }
 
-/// How long the graphics card has worked on each frame since the last call. Only Windows tells so far: gpui draws with
-/// wgpu on the other systems, and keeps its time stamps for itself.
+/// How long the graphics card has worked on each frame since the last call. A Mac doesn't tell so far, and neither does a
+/// browser without WebGPU.
 fn frame_times() -> Vec<Duration> {
     #[cfg(windows)]
     return gpui_renderer_d3d11::fast::gpu_time::take();
-    #[cfg(not(windows))]
-    Vec::new()
+    #[cfg(target_os = "macos")]
+    return Vec::new();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    gpui_renderer_wgpu::gpu_time::take()
 }

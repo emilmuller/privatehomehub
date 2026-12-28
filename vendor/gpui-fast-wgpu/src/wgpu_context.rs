@@ -443,6 +443,7 @@ impl WgpuContext {
             required_features |= adapter.features()
                 & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::PIPELINE_STATISTICS_QUERY);
         }
+        required_features |= adapter.features() & crate::fast::gpu_time::NEEDS;
         if dual_source_blending {
             required_features |= wgpu::Features::DUAL_SOURCE_BLENDING;
         } else {

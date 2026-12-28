@@ -47,6 +47,17 @@ if (process.env.NET) {
   });
   page.on("requestfailed", (asked) => console.log(`request fails ${asked.url()} ${asked.failure().errorText}`));
 }
+// Without a graphics card, the app leaves out glass and other effects. With CARD=1, the page believes that there is one.
+if (process.env.CARD) {
+  await page.addInitScript(() => {
+    if (globalThis.GPUAdapterInfo) Object.defineProperty(GPUAdapterInfo.prototype, "isFallbackAdapter", { value: false });
+    const { getParameter } = WebGL2RenderingContext.prototype;
+    WebGL2RenderingContext.prototype.getParameter = function (what) {
+      const said = getParameter.call(this, what);
+      return typeof said === "string" ? said.replaceAll(/swiftshader/gi, "Card") : said;
+    };
+  });
+}
 if (process.env.GL) await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
 
 /// Where things are in the pictures.

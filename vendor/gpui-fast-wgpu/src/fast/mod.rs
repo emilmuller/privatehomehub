@@ -19,6 +19,7 @@ pub(crate) mod emoji;
 pub(crate) mod frame;
 pub(crate) mod glass;
 pub(crate) mod globals;
+pub mod gpu_time;
 pub(crate) mod layers;
 pub(crate) mod limits;
 pub(crate) mod pass_state;

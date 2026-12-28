@@ -87,7 +87,7 @@ jobs:
           if [ -n "$ONLY" ]; then
             for way in WebGPU WebGL; do
               echo "== $way"
-              GL="$([ $way = WebGPU ] || echo 1)" TELL=1 SIZE=1240x760 STEPS="$ONLY" \
+              GL="$([ $way = WebGPU ] || echo 1)" CARD=1 TELL=1 SIZE=1240x760 STEPS="$ONLY" \
                 timeout 600 crates/hub-in-browser/try/try.sh web/homehub-site.tar "$out/$way" < /dev/null || failed=1
               rm -rf "$out/$way/home"
             done
