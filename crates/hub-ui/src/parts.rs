@@ -570,9 +570,8 @@ fn badge_of(count: usize, icon: Pixels, larger: f32, style: &Style) -> Div {
     // It can be told from an icon of the same color.
     let shadow = BoxShadow::new(px(0.), px(larger), black().opacity(0.25)).blur_radius(px(3. * larger));
     let badge = number(count, style.colors.alert, white(), style);
-    let words = style.metrics.fine;
-    let badge = badge.text_size(words.size * larger).line_height(words.line * larger);
-    let badge = badge.h(high).min_w(high).px(high * 0.175).shadow(vec![shadow]);
+    let badge =
+        badge.letters(style.metrics.fine.times(larger)).h(high).min_w(high).px(high * 0.175).shadow(vec![shadow]);
     div().absolute().top(icon * larger * -0.13).right(icon * larger * -0.11).child(badge)
 }
 

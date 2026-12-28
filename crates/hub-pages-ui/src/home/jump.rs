@@ -73,19 +73,38 @@ impl Jump {
 mod tests {
     use super::*;
 
-    /// What a Mac has shown with a way of 68 from one icon to the next, by the milliseconds since the first picture in
-    /// which the icon was in the air.
+    /// A recording of the Dock, in which it is 68 from one icon to the next. When each new picture was there, in
+    /// milliseconds since the jump began, and how high the icon was in it.
+    const NEWS: [&[u16]; 2] = [
+        &[
+            18, 35, 51, 68, 85, 101, 118, 135, 151, 168, 185, 201, 218, 235, 285, 301, 318, 335, 351, 368, 385, 401,
+            418, 435, 451, 468, 485, 501, 518, 535, 551, 568, 585, 601, 618, 635, 651, 701, 718, 735, 751, 768, 785,
+            801, 818, 851, 868, 885, 901, 918, 968, 985, 1001, 1018,
+        ],
+        &[
+            12, 17, 25, 29, 36, 43, 49, 54, 56, 60, 64, 65, 67, 68, 67, 65, 64, 61, 57, 55, 47, 44, 41, 33, 25, 16, 12,
+            1, 8, 11, 17, 23, 25, 29, 31, 32, 34, 33, 30, 29, 25, 20, 17, 11, 4, 7, 11, 13, 15, 17, 16, 14, 11, 6,
+        ],
+    ];
+    const OPENS: [&[u16]; 2] = [
+        &[
+            39, 56, 72, 89, 106, 122, 139, 156, 189, 206, 222, 272, 306, 389, 439, 472, 522, 539, 556, 572, 589, 606,
+            622, 639, 656, 672,
+        ],
+        &[3, 5, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 17, 16, 15, 14, 13, 12, 11, 9, 8, 7, 5, 4, 2],
+    ];
+
+    /// The recording has whole points, and a picture can be shown a little later than it was meant for.
     #[test]
     fn it_jumps_as_in_the_dock_of_a_mac() {
-        let at = |why: Why, millis| why.height(Duration::from_millis(millis)).unwrap_or_default() * 68.;
-        for (millis, measured) in [(118, 49.), (251, 68.), (385, 44.), (501, 1.), (650, 32.), (718, 33.), (935, 17.)] {
-            let height = at(Why::News, millis);
-            assert!((height - measured).abs() < 4., "{height} after {millis}");
+        for (why, measured, exact) in [(Why::News, NEWS, 3.), (Why::Opens, OPENS, 1.)] {
+            let [times, heights] = measured;
+            for (&millis, &high) in times.iter().zip(heights) {
+                let height = why.height(Duration::from_millis(millis.into())).unwrap_or_default() * 68.;
+                let off = height - f32::from(high);
+                assert!(off.abs() < exact, "{why:?}: {height} instead of {high} after {millis} ms");
+            }
         }
-        for (millis, measured) in [(88, 8.), (188, 14.), (338, 18.), (538, 13.), (655, 4.)] {
-            let height = at(Why::Opens, millis);
-            assert!((height - measured).abs() < 1.5, "{height} after {millis}");
-        }
-        assert_eq!(at(Why::News, 1047), 0.);
+        assert_eq!(Why::News.height(Duration::from_millis(1047)), None);
     }
 }
