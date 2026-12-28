@@ -25,5 +25,7 @@ mkdir -p "$into"
 "$bindgen" --target web --no-typescript --out-dir "$into" \
   "$CARGO_TARGET_DIR/wasm32-unknown-unknown/$profile/hub_in_browser.wasm"
 cp crates/hub-in-browser/page/* "$into"
+# The backgrounds, which the page only gets once somebody has signed in.
+cp -r crates/hub-scenes/pictures/scenes "$into"
 # So that the page can say how much of it has arrived.
 sed -i "s/<html lang=\"en\">/<html lang=\"en\" data-size=\"$(stat -c %s "$into/hub_in_browser_bg.wasm")\">/" "$into/index.html"

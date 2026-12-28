@@ -14,10 +14,10 @@ use gpui_kit::{App, Context, Entity, EntityId, EventEmitter, Global, RenderImage
 use hub_app::{Account, AskHub, open, words};
 use hub_client::{
     Error,
-    protocol::{File, PreviewSize},
+    protocol::{File, PreviewSize, WallPhoto},
 };
 use hub_tasks::Instant;
-use hub_ui::{for_screen, is_text};
+use hub_ui::{for_screen, is_text, read_picture};
 use image::{RgbaImage, imageops::FilterType};
 use uuid::Uuid;
 
@@ -25,8 +25,9 @@ use crate::{moving::Movement, text::show_text};
 
 /// At the same time. More would only make the ones in view wait for each other.
 const LOADING: usize = 8;
-/// In bytes, for everything not in view. A small preview takes about a megabyte, a large one eight.
-const ROOM: usize = 400 << 20;
+/// In bytes, for everything not in view. A small preview takes about a megabyte, a large one eight. A page never gives back
+/// what it had once, and a phone has little of it.
+const ROOM: usize = if cfg!(target_family = "wasm") { 120 << 20 } else { 400 << 20 };
 /// How many of the blurs that stand in for a picture. Together they are about as large as seventy small previews.
 const GLIMPSES: usize = 2000;
 /// Before asking again for a preview the hub could not give, such as while it gets its files back from a backup.
@@ -72,6 +73,8 @@ pub struct Pictures {
     bytes: usize,
     clock: u64,
     pub(crate) movement: Option<Movement>,
+    /// The photo that somebody looks at closely, and what waits until they have done so for a moment.
+    close: Option<(Uuid, Task<()>)>,
 }
 
 struct Shared(Entity<Pictures>);
@@ -120,6 +123,7 @@ impl Pictures {
             bytes: 0,
             clock: 0,
             movement: None,
+            close: None,
         });
         cx.set_global(Shared(pictures.clone()));
         pictures
@@ -141,6 +145,37 @@ impl Pictures {
                 self.wanted.drain(..100);
             }
             self.load_more(cx);
+        }
+        None
+    }
+
+    /// As sharp as there is, for a photo that is this many pixels of the screen long. The hub makes that one when it is
+    /// asked for, so it only follows when the large one is there and somebody stays with the photo.
+    pub fn sharp(&mut self, photo: &WallPhoto, long: f32, cx: &mut Context<Self>) -> Option<Picture> {
+        /// Of a large preview.
+        const LONG: f32 = 1600.;
+        const STAYS: Duration = Duration::from_millis(300);
+        let key = (photo.id, PreviewSize::Screen);
+        let has_more = photo.width.max(photo.height).is_some_and(|long| long as f32 > LONG);
+        if photo.video || !has_more || long <= LONG {
+            return None;
+        }
+        if self.kept.contains_key(&key) {
+            return self.get(photo.id, key.1, cx);
+        }
+        let can_follow = self.kept.contains_key(&(photo.id, PreviewSize::Large))
+            && !self.loading.contains(&key)
+            && !self.failed.contains(&key);
+        if can_follow && self.close.as_ref().is_none_or(|(close, _)| *close != photo.id) {
+            let waits = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(STAYS).await;
+                this.update(cx, |this, cx| {
+                    this.get(key.0, key.1, cx);
+                    this.close = None;
+                })
+                .ok();
+            });
+            self.close = Some((photo.id, waits));
         }
         None
     }
@@ -180,10 +215,7 @@ impl Pictures {
             cx.ask(
                 async move {
                     let jpeg = session.preview(key.0, key.1).await?;
-                    let decoded = hub_tasks::spawn_blocking(move || {
-                        image::load_from_memory(&jpeg).map(|picture| for_screen(picture.into_rgba8()))
-                    });
-                    Ok::<_, hub_client::Error>(decoded.await.expect("decoding does not panic"))
+                    Ok::<_, hub_client::Error>(read_picture(jpeg).await)
                 },
                 move |this, answer, cx| {
                     this.loading.remove(&key);

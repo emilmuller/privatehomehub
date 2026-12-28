@@ -257,6 +257,7 @@ impl WebWindow {
             raf_function: RefCell::new(None),
         });
 
+        crate::fast::pictures::remember(&inner.canvas, context);
         inner.put_frame();
         stack.add(handle, &params.kind, &inner);
         if inner.frame.is_none() || params.show && params.focus {
@@ -619,6 +620,7 @@ impl WebWindowInner {
 
 impl Drop for WebWindow {
     fn drop(&mut self) {
+        crate::fast::pictures::forget(&self.inner.canvas);
         // Cancel the pending requestAnimationFrame callback before
         // `_raf_closure` is freed, and disconnect the resize observer before
         // `_resize_observer_closure` is freed; a late invocation of either

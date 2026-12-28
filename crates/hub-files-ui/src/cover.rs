@@ -22,24 +22,43 @@ pub fn photo(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let (focus, corners) = (photo.focus, corners.into());
-    layers(photo, large, pictures, window, cx, |image| match focus {
-        Some(focus) => framed(image, corners, move |frame, size| around(focus, frame, size)),
-        None => filling(image, corners, 1.),
-    })
+    layers(photo, large, 0., pictures, window, cx, covering(photo, corners))
 }
 
-/// The same, but all of it can be seen, which matters for a chart or a drawing.
+/// The same for a photo that somebody looks at closely, as sharp as the screen can show it. In the window it is this long.
+pub fn sharp(
+    photo: &WallPhoto,
+    long: Pixels,
+    corners: impl Into<Corners<Pixels>>,
+    pictures: &Entity<Pictures>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let pixels = long.as_f32() * window.scale_factor();
+    layers(photo, true, pixels, pictures, window, cx, covering(photo, corners))
+}
+
+fn covering(photo: &WallPhoto, corners: impl Into<Corners<Pixels>>) -> impl Fn(Arc<RenderImage>) -> gpui_kit::Div {
+    let (focus, corners) = (photo.focus, corners.into());
+    move |image| match focus {
+        Some(focus) => framed(image, corners, move |frame, size| around(focus, frame, size)),
+        None => filling(image, corners, 1.),
+    }
+}
+
+/// The same, but all of it can be seen, which matters for a chart or a drawing. With `long`, it is as sharp as the screen
+/// can show it when it is this long in the window.
 pub fn whole(
     photo: &WallPhoto,
-    large: bool,
+    long: Option<Pixels>,
     corners: impl Into<Corners<Pixels>>,
     pictures: &Entity<Pictures>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let corners = corners.into();
-    layers(photo, large, pictures, window, cx, |image| {
+    let pixels = long.map_or(0., |long| long.as_f32() * window.scale_factor());
+    layers(photo, long.is_some(), pixels, pictures, window, cx, |image| {
         framed(image, corners, |frame, size| ObjectFit::Contain.get_bounds(frame, size))
     })
 }
@@ -54,14 +73,16 @@ pub fn portrait(
     cx: &mut App,
 ) -> AnyElement {
     // In the small preview, a small face would be a handful of pixels.
-    layers(photo, face.width.max(face.height) < 0.4, pictures, window, cx, |image| {
+    layers(photo, face.width.max(face.height) < 0.4, 0., pictures, window, cx, |image| {
         framed(image, radius, move |frame, size| close_to(face, frame, size))
     })
 }
 
+/// `long` is how many pixels of the screen the photo has, if it should be as sharp as that.
 fn layers(
     photo: &WallPhoto,
     large: bool,
+    long: f32,
     pictures: &Entity<Pictures>,
     window: &mut Window,
     cx: &mut App,
@@ -88,8 +109,12 @@ fn layers(
         {
             layers.push((picture.image, 1.0));
         }
-        for size in sizes {
-            if let Some(picture) = pictures.get(id, *size, cx) {
+        for size in std::iter::once(None).chain(sizes.iter().map(Some)) {
+            let picture = match size {
+                None => pictures.sharp(photo, long, cx),
+                Some(size) => pictures.get(id, *size, cx),
+            };
+            if let Some(picture) = picture {
                 let share = picture.since.elapsed().as_secs_f32() / FADE;
                 let share = if cx.reduce_motion() { 1.0 } else { share.min(1.0) };
                 layers.push((picture.image, share));
