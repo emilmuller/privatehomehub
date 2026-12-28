@@ -185,6 +185,8 @@ pub fn config(data: &Path, listen: &str) -> Config {
         guests_only_here: true,
         unlisted: false,
         apps_listen: "127.0.0.1:0".parse().unwrap(),
+        web_listen: "127.0.0.1:0".parse().unwrap(),
+        certificates_from: None,
         apps_addresses: vec![],
         funnel: None,
         any_password_in_browsers: false,

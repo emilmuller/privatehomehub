@@ -18,7 +18,7 @@ use hub_viewer_ui::{STRIP, Screen, arrows, between, foot, room as dark_room, top
 
 use super::{ALIKE, SHEET, Viewer};
 use crate::{
-    cover::photo,
+    cover::sharp,
     film::{self, Film},
     slides,
 };
@@ -173,7 +173,8 @@ impl Viewer {
             div().absolute().left(place.origin.x).top(place.origin.y).w(place.size.width).h(place.size.height)
         };
         let mut frame = |one: &WallPhoto, place: Bounds<Pixels>, opacity: f32| {
-            let picture = photo(one, true, places.radius, &self.pictures, window, cx);
+            let long = place.size.width.max(place.size.height);
+            let picture = sharp(one, long, places.radius, &self.pictures, window, cx);
             at(place).opacity(opacity).child(picture).into_any_element()
         };
         let mut frames = Vec::new();

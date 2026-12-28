@@ -53,6 +53,10 @@ enum Command {
         #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set, value_name = "on|off")]
         on: bool,
     },
+    /// Allow the hub in Windows Firewall, as installing it does. Hubs that were installed with an older version need this
+    /// for port forwarding.
+    #[cfg(windows)]
+    Firewall,
     /// Help a child, or the owner of the hub, choose a new password. Everyone else gets back in with the app.
     Recover { username: String },
     /// Restore your home from a backup onto a hub that isn't set up yet. Asks for the recovery key.
@@ -123,6 +127,11 @@ async fn start() -> anyhow::Result<ExitCode> {
         Some(Command::Uninstall) => uninstall().await,
         Some(Command::Stop) => stop(&config).await,
         Some(Command::StartByItself { on }) => start_by_itself(&config, on),
+        #[cfg(windows)]
+        Some(Command::Firewall) => {
+            hub_server::ensure_administrator()?;
+            hub_service::let_in()
+        }
         Some(Command::Licenses) => Ok(hub_licenses::print()?),
         // Not next to an existing hub like the other commands: there is none yet.
         Some(Command::Restore { folder, place }) => restore(&config, folder, place).await,
@@ -280,6 +289,8 @@ async fn maintain(maintenance: &Maintenance, command: Command) -> anyhow::Result
         | Command::Restore { .. } => {
             unreachable!("handled above")
         }
+        #[cfg(windows)]
+        Command::Firewall => unreachable!("handled above"),
         Command::Recover { username } => match maintenance.recover(&username).await? {
             WayBack::Link(link) => {
                 println!("Open this link in Private Home Hub within 24 hours to choose a new password:\n\n{link}");

@@ -12,6 +12,13 @@ use gpui_renderer_d3d11::fast::{shared_textures::SharedTexture, written_textures
 #[cfg(not(windows))]
 pub(crate) enum NewSheets {}
 
+/// One that the browser has read. It has not gone through the memory of the app.
+#[cfg(target_family = "wasm")]
+pub(crate) type ReadPicture = web_sys::ImageBitmap;
+/// There are none outside of a page.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) enum ReadPicture {}
+
 /// One of them, on the graphics card. Its size stays the same.
 pub struct MovingPicture {
     size: (u32, u32),
@@ -26,6 +33,9 @@ enum Way {
     /// The graphics card draws it, and nothing of it goes through the memory of the computer.
     #[cfg(windows)]
     Shared(SharedTexture),
+    /// The browser has read it, and it never changes.
+    #[cfg(target_family = "wasm")]
+    Read(gpui_platform_web::WgpuDynamicTexture),
 }
 
 impl MovingPicture {
@@ -53,6 +63,18 @@ impl MovingPicture {
         match sheets {}
     }
 
+    /// One that never changes. Only this window can show it.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn read(picture: &ReadPicture, window: &Window) -> Result<Self> {
+        let size = (picture.width(), picture.height());
+        Ok(Self { size, way: Way::Read(gpui_platform_web::texture_of(picture, window)?) })
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn read(picture: &ReadPicture, _: &Window) -> Result<Self> {
+        match *picture {}
+    }
+
     /// Shows the next picture, from the next frame on. If this fails, take a new one.
     pub fn write(&mut self, bytes: &[u8], row: u32, window: &mut Window) -> Result<()> {
         match &mut self.way {
@@ -64,6 +86,8 @@ impl MovingPicture {
             Way::Written(texture) => texture.write(bytes, row, window),
             #[cfg(windows)]
             Way::Shared(_) => Err(anyhow::anyhow!("the graphics card draws this one")),
+            #[cfg(target_family = "wasm")]
+            Way::Read(_) => Err(anyhow::anyhow!("this one doesn't change")),
         }
     }
 
@@ -96,6 +120,8 @@ impl MovingPicture {
             Way::Written(texture) => texture.texture(),
             #[cfg(windows)]
             Way::Shared(texture) => texture.texture(),
+            #[cfg(target_family = "wasm")]
+            Way::Read(texture) => texture.texture(),
         }
     }
 
@@ -107,6 +133,8 @@ impl MovingPicture {
             Way::Written(texture) => Some(texture.drawn()),
             #[cfg(windows)]
             Way::Shared(texture) => Some(texture.drawn()),
+            #[cfg(target_family = "wasm")]
+            Way::Read(_) => None,
         }
     }
 }
@@ -118,6 +146,8 @@ impl Drop for MovingPicture {
             // They do so themselves.
             #[cfg(windows)]
             Way::Written(_) | Way::Shared(_) => {}
+            #[cfg(target_family = "wasm")]
+            Way::Read(_) => {}
         }
     }
 }

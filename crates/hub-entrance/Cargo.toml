@@ -1,0 +1,33 @@
+[package]
+name = "hub-entrance"
+description = "Lets browsers in that come straight to the hub, without a tunnel or another company on the way"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum-server.workspace = true
+hub-certificates.workspace = true
+hub-primitives.workspace = true
+if-addrs.workspace = true
+igd-next.workspace = true
+jiff = { workspace = true, features = ["serde"] }
+netdev.workspace = true
+parking_lot.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "time"] }
+tokio-rustls.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

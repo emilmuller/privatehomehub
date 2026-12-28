@@ -14,11 +14,13 @@ use hub_atlas::Atlas;
 use hub_attachments::Attachments;
 use hub_backup::Backups;
 use hub_calendar::{Calendars, Linked};
+use hub_certificates::LETS_ENCRYPT;
 use hub_changes::{Deleted, Elsewhere, History, Trash};
 use hub_chat_ai::ChatAi;
 use hub_connectors::Connectors;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
+use hub_entrance::{Entrance, Kept};
 use hub_features::Features;
 use hub_files::{Files, SharedAlbums, SharedFiles};
 use hub_front::Fronts;
@@ -50,7 +52,7 @@ use hub_updates::Updates;
 use hub_vault::Vault;
 use hub_weather::{NightSky, WeatherService};
 use hub_web::Gate;
-use hub_web_address::WebAddress;
+use hub_web_address::{AtHome, WebAddress};
 use hub_wiki::{SharedPages, Wikis};
 use rustls::ServerConfig;
 use uuid::Uuid;
@@ -64,8 +66,9 @@ use crate::{
     databases::Databases,
     diary::{HomeDiary, PhotoJudge},
     emergency,
+    front::Front,
     jobs::CrashNotices,
-    manage, passkeys, place, programs, recovery,
+    manage, nearby, passkeys, place, programs, recovery,
     relay::Relay,
     restore::Restore,
     secrets::Secrets,
@@ -104,7 +107,10 @@ impl App {
     pub async fn open(ground: &Ground<'_>, about: Arc<About>) -> anyhow::Result<Self> {
         let Ground { config, data, secrets, identity, databases, live, journal, .. } = *ground;
         let address = WebAddress::default();
-        let door = Door::new(address.clone(), &config.apps_addresses, ground.apps_address)?;
+        let at_home = AtHome::new(nearby::names(about.key));
+        let door = Door::new(address.clone(), &config.apps_addresses, ground.apps_address, at_home.clone())?;
+        let entrance = Entrance::new(Kept::open(secrets.web()), at_home.names().to_vec());
+        let front = Front::new(config.web_listen, entrance, at_home);
         let era = hub_backup::era(data)?;
         let relay = Relay::open(config, databases.vault.clone(), live.clone(), secrets.relay()?).await?;
         let homes = ground.homes(about.listen.port(), &relay, address.clone()).await?;
@@ -438,13 +444,18 @@ impl App {
                 folder: data.join("tailscale"),
                 listens_at: ground.apps_address,
                 given: config.apps_addresses.first().map(|address| address.trim_end_matches('/').to_owned()),
+                front: front.clone(),
+                certificates_from: config.certificates_from.clone().unwrap_or_else(|| LETS_ENCRYPT.into()),
+                away: away.clone(),
             })?,
             site: Site::new(
                 config.site.clone().or_else(|| hub_keeper::beside(hub_keeper::SITE)),
                 ground.tls.clone(),
                 databases.vault.clone(),
                 live.clone(),
+                front.clone(),
             ),
+            front,
             live: live.clone(),
             files,
             backups,

@@ -9,6 +9,7 @@ This is [gpui-fast-wgpu](https://crates.io/crates/gpui-fast-wgpu) 0.1.24, which 
 - `src/fast/frame.rs` has `StepKind::Glass` and `StepKind::Spark`, and `StepKind::Opaque` holds which rectangles it draws. A pass ends before glass and goes on after it.
 - `src/fast/layers/raster.rs`, `src/fast/mod.rs` and `src/wgpu_renderer.rs` hand the painters through.
 - `src/fast/emoji.rs` is new. What the font of a text doesn't have is looked for in the emoji font first, because other fonts have some emoji only in black. `src/cosmic_text_system.rs` begins with it, and lets the emoji font be the font of a text.
+- `src/fast/dynamic_textures.rs` has `WgpuContext::dynamic_texture_of`, for a picture that the browser has read.
 - `Cargo.toml` depends on `hub-glass` and `unicode-script`.
 
 For a new version, copy it over this folder and add these again. `vendor/gpui-fast-d3d11` has the same for Windows.

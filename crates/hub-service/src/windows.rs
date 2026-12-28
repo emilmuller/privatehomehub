@@ -12,6 +12,7 @@ use hub_keeper::{KEEPER, SERVER, file_name};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, ERROR_CANCELLED, ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, HLOCAL, LocalFree},
+        NetworkManagement::WindowsFirewall::{INetFwPolicy2, NET_FW_PROFILE2_PUBLIC, NetFwPolicy2},
         Security::{
             ACL,
             Authorization::{
@@ -24,7 +25,7 @@ use windows::{
             TokenOwner, TokenUser,
         },
         System::{
-            Com::CoTaskMemFree,
+            Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree},
             Services::{
                 ChangeServiceConfigW, ENUM_SERVICE_TYPE, SC_HANDLE, SERVICE_AUTO_START, SERVICE_DEMAND_START,
                 SERVICE_ERROR, SERVICE_NO_CHANGE, SetServiceObjectSecurity,
@@ -39,7 +40,7 @@ use windows::{
             WindowsAndMessaging::SW_HIDE,
         },
     },
-    core::{GUID, HSTRING, Owned, PCWSTR, PWSTR, w},
+    core::{BSTR, GUID, HSTRING, Owned, PCWSTR, PWSTR, w},
 };
 use windows_registry::LOCAL_MACHINE;
 use windows_service::{
@@ -59,12 +60,16 @@ pub const IS_POSSIBLE: bool = true;
 const NAME: &str = "PrivateHomeHub";
 /// Where Windows lists what is installed, for everybody.
 const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PrivateHomeHubServer";
-/// Of the firewall. Both are for the hub alone.
-const RULES: [(&str, &[&str]); 2] = [
+const FOR_VISITORS: &str = "Private Home Hub (web address)";
+/// Of the firewall. All are for the hub alone.
+const RULES: [(&str, &[&str]); 3] = [
     ("Private Home Hub", &["profile=private,domain"]),
     // Windows takes many networks at home for public ones until somebody says otherwise.
     ("Private Home Hub (local network)", &["profile=public", "remoteip=localsubnet"]),
+    // Visitors that the router sends here come from anywhere. The hub only listens there while somebody has a use for it.
+    (FOR_VISITORS, &["profile=public", "protocol=TCP", "localport=7447"]),
 ];
+const _: () = assert!(hub_protocol::WEB_PORT == 7447);
 
 /// The numbers of these accounts are the same on every Windows, unlike their names.
 const ADMINISTRATORS: &str = "S-1-5-32-544";
@@ -216,8 +221,34 @@ fn account() -> String {
     format!(r"NT SERVICE\{NAME}")
 }
 
+/// Whether the firewall ends connections from the internet, although the router at home sends them here. Windows does that
+/// on a network that it takes for a public one, and a hub that was installed long ago misses the rule against it.
+pub fn keeps_visitors_out() -> bool {
+    // On a thread of its own, because Windows wants to know from each what it is used for.
+    let looked = thread::spawn(|| -> windows::core::Result<bool> {
+        // SAFETY: nothing here outlives this thread.
+        #[allow(unsafe_code)]
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+            let firewall: INetFwPolicy2 = CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER)?;
+            let is_public = firewall.CurrentProfileTypes()? & NET_FW_PROFILE2_PUBLIC.0 != 0;
+            let is_on = firewall.get_FirewallEnabled(NET_FW_PROFILE2_PUBLIC)?.as_bool();
+            let rules = firewall.Rules()?;
+            Ok(is_public && is_on && rules.Item(&BSTR::from(FOR_VISITORS)).is_err())
+        }
+    });
+    match looked.join() {
+        Ok(Ok(keeps_out)) => keeps_out,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "Windows doesn't say what its firewall does");
+            false
+        }
+        Err(_) => false,
+    }
+}
+
 /// A service can't ask whether other devices may connect to it, the way programs do that somebody starts.
-fn let_in() -> anyhow::Result<()> {
+pub fn let_in() -> anyhow::Result<()> {
     let program = programs_folder()?.join(file_name(SERVER));
     for (name, limits) in RULES {
         let name = format!("name={name}");

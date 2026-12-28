@@ -40,6 +40,7 @@ pub async fn start(first: &Config, address: SocketAddr, data: &Path, is_fork: bo
     config.data = Some(hub_data.clone());
     config.listen = self::address(address);
     config.apps_listen.set_port(first.apps_listen.port() + 1);
+    config.web_listen.set_port(first.web_listen.port() + 1);
     config.database_url = None;
     config.postgres_programs = config.postgres_programs.or_else(|| programs(&data.join("postgres/programs")));
     config.models.get_or_insert_with(|| data.join("models"));

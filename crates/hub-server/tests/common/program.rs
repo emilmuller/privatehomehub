@@ -47,7 +47,8 @@ impl Program {
             "--no-search-model",
             "--allow-local-web",
         ]);
-        command.args(["--apps-listen", "127.0.0.1:0", "--listen", &listen.to_string()]);
+        command.args(["--apps-listen", "127.0.0.1:0", "--web-listen", "127.0.0.1:0"]);
+        command.args(["--listen", &listen.to_string()]);
         command.args(["--map", "http://127.0.0.1:9/no.pmtiles"]);
         command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         let mut running = command.spawn().unwrap();

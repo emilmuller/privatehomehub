@@ -1,9 +1,23 @@
 //! Pictures on their way to the screen.
 
+#[cfg(target_family = "wasm")]
+pub(crate) mod in_browser;
+
 use std::sync::Arc;
 
 use gpui_kit::RenderImage;
-use image::{Frame, RgbaImage};
+use image::{Frame, ImageResult, RgbaImage};
+
+/// Reads the file of a picture that the hub has made, such as a preview. This happens beside everything else, also in a
+/// page.
+pub async fn read_picture(file: impl AsRef<[u8]> + Send + 'static) -> ImageResult<Arc<RenderImage>> {
+    #[cfg(target_family = "wasm")]
+    if let Ok(Some(read)) = in_browser::read_file(file.as_ref()).await {
+        return Ok(read);
+    }
+    let read = move || image::load_from_memory(file.as_ref()).map(|picture| for_screen(picture.into_rgba8()));
+    hub_tasks::spawn_blocking(read).await.expect("reading a picture does not panic")
+}
 
 /// Makes a picture for the screen from the pixels of a photo or a drawing. Call it in the background: the picture is
 /// brought to the graphics card right away, so that no window has to wait for that when it shows it.

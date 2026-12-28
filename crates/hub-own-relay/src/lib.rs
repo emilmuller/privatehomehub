@@ -18,6 +18,8 @@ mod web;
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
 use anyhow::Context;
+use hub_certificates::Answer;
+pub use hub_certificates::LETS_ENCRYPT;
 use hyper::{server::conn::http1, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use iroh_relay::{
@@ -37,15 +39,8 @@ use tokio::{
 };
 use tokio_rustls::TlsAcceptor;
 
-pub use crate::{
-    certificate::LETS_ENCRYPT,
-    kept::{known_address, new_secret},
-};
-use crate::{
-    certificate::{Certificates, Challenge},
-    kept::Kept,
-    web::PATIENCE,
-};
+pub use crate::kept::{known_address, new_secret};
+use crate::{certificate::Certificates, kept::Kept, web::PATIENCE};
 
 /// Everybody who has connected but not said yet what they want.
 const ARRIVING: usize = 1024;
@@ -99,11 +94,11 @@ impl Relay {
     /// Gets a certificate if there is none yet, and lets others in.
     pub async fn start(setup: Setup) -> anyhow::Result<Self> {
         let kept = Kept::open(&setup.data, &setup.host, setup.secret)?;
-        let challenge = Challenge::default();
+        let answer = Answer::default();
         let plain = listen(setup.listen.plain).await?;
         let mut work = JoinSet::new();
-        work.spawn(web::answer_plain(plain, challenge.clone()));
-        let certificates = Certificates::open(kept, &setup.certificates_from, challenge).await?;
+        work.spawn(web::answer_plain(plain, answer.clone()));
+        let certificates = Certificates::open(kept, &setup.certificates_from, answer).await?;
         work.spawn(certificates.clone().renew());
         Self::with(&setup.listen, certificates, work).await
     }

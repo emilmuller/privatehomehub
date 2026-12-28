@@ -19,7 +19,7 @@ use photo::{Hung, Photo};
 
 pub use hub_earth::Spot;
 pub use hub_gpu::Picture;
-pub use small::{small, still};
+pub use small::{in_page, small, still};
 
 /// One picture of a scene. Every scene arrives when a window opens, moves a little with the pointer, and comes closer
 /// when somebody signs in.

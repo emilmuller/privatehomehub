@@ -164,6 +164,15 @@ fn set_mode(folder: &Path, mode: u32) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The firewall is up to whoever installed the system.
+pub fn keeps_visitors_out() -> bool {
+    false
+}
+
+pub fn let_in() -> anyhow::Result<()> {
+    bail!("the hub can't change the firewall of this system")
+}
+
 pub fn set_automatic(on: bool) -> anyhow::Result<()> {
     systemctl(&[if on { "enable" } else { "disable" }, "--quiet", UNIT])
 }

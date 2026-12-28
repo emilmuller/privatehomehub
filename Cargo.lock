@@ -7561,6 +7561,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-certificates"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hub-primitives",
+ "instant-acme",
+ "jiff 1.1.1",
+ "parking_lot 0.13.0",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "hub-changes"
 version = "0.1.0"
 dependencies = [
@@ -8057,6 +8074,30 @@ dependencies = [
  "emojis",
  "parking_lot 0.13.0",
  "zstd",
+]
+
+[[package]]
+name = "hub-entrance"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum-server",
+ "hub-certificates",
+ "hub-primitives",
+ "if-addrs 0.16.0",
+ "igd-next",
+ "jiff 1.1.1",
+ "netdev",
+ "parking_lot 0.13.0",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]
@@ -9214,12 +9255,12 @@ dependencies = [
  "clap",
  "http",
  "http-body-util",
+ "hub-certificates",
  "hub-licenses",
  "hub-primitives",
  "hub-release",
  "hyper",
  "hyper-util",
- "instant-acme",
  "iroh",
  "iroh-relay",
  "jiff 1.1.1",
@@ -9960,6 +10001,7 @@ dependencies = [
  "hub-calendar",
  "hub-call-in",
  "hub-calls",
+ "hub-certificates",
  "hub-changes",
  "hub-chat-ai",
  "hub-client",
@@ -9969,6 +10011,7 @@ dependencies = [
  "hub-crypto",
  "hub-day",
  "hub-emoji",
+ "hub-entrance",
  "hub-export",
  "hub-features",
  "hub-files",
@@ -10063,6 +10106,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "hub-keeper",
+ "hub-protocol",
  "rustix",
  "self-replace",
  "serde_json",
@@ -10453,6 +10497,7 @@ dependencies = [
  "file_icon_provider",
  "futures",
  "gpui-fast-d3d11",
+ "gpui-fast-web",
  "gpui-fast-wgpu",
  "gpui-kit",
  "hub-colors",
@@ -10465,9 +10510,11 @@ dependencies = [
  "hub-protocol",
  "hub-scenes",
  "hub-sky",
+ "hub-tasks",
  "hub-words",
  "image",
  "jiff 1.1.1",
+ "js-sys",
  "mime_guess",
  "parking_lot 0.13.0",
  "raw-window-handle",
@@ -10477,6 +10524,8 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "wasm-bindgen",
+ "web-sys",
  "web-time",
  "windows 0.62.2",
  "windows-registry 0.101.0",

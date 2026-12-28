@@ -1,6 +1,6 @@
 # What is different here
 
-This is [gpui-fast-web](https://crates.io/crates/gpui-fast-web) 0.1.24, which puts the app into a page, with one change: an app can have more than one window. The first one fills the page. Every further one, such as a dialog, is a box above it with a canvas of its own, which somebody can move and resize. A window waits for its dialog here as well.
+This is [gpui-fast-web](https://crates.io/crates/gpui-fast-web) 0.1.24, which puts the app into a page, with two changes. A picture that the browser has read goes straight to the graphics card (`src/fast/pictures.rs`, with `WgpuContext::dynamic_texture_of` in `vendor/gpui-fast-wgpu`). And an app can have more than one window. The first one fills the page. Every further one, such as a dialog, is a box above it with a canvas of its own, which somebody can move and resize. A window waits for its dialog here as well.
 
 - `src/in_page.rs` is new. It has the boxes, their order, and which window gets the keys. It explains what a page can style.
 - `src/platform.rs` opens every kind of window except for anchored popups, and makes canvases ahead of time where windows cannot share a graphics device (WebGL).

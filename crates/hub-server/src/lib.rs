@@ -17,6 +17,7 @@ mod databases;
 mod diary;
 mod emergency;
 mod erase;
+mod front;
 mod hands;
 mod install;
 mod jobs;
@@ -178,7 +179,7 @@ impl Hub {
         let app = App::open(&ground, about).await?;
         let audiences = work::audiences(&databases, &app.chat_ai).await?;
         let router = app::router(&app);
-        let outside = app::outside(&app, router.clone()).into_make_service_with_connect_info::<SocketAddr>();
+        let outside = app::outside(&app, router.clone());
         let inside = Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() });
 
         // Up to here nobody has used this hub, and none of its own work has begun. So this is the last moment at which
@@ -188,11 +189,14 @@ impl Hub {
         app.agents.give_hands(inside.clone());
         app.away.start(router.clone()).await?;
         app.site.start().await?;
+        app.front.start(outside.clone()).await;
         app.web_address.start().await?;
 
         let handle = Handle::new();
         let tls = RustlsConfig::from_config(tls);
-        let outside = axum_server::from_tcp(apps_listener)?.handle(handle.clone()).serve(outside);
+        let outside = axum_server::from_tcp(apps_listener)?
+            .handle(handle.clone())
+            .serve(outside.into_make_service_with_connect_info::<SocketAddr>());
         let mut server = axum_server::from_tcp_rustls(listener, tls)?.handle(handle.clone());
         // An app has one connection for everything, so something large that has to wait must not hold up the rest.
         server.http_builder().http2().initial_connection_window_size(8 << 20);
@@ -275,6 +279,7 @@ impl Hub {
         self.app.away.stop().await;
         self.app.site.stop();
         self.app.web_address.stop().await;
+        self.app.front.stop().await;
         let served = self.server.await?.and(self.outside.await?);
         self.app.wikis.close().await;
         self.journal.finish().await;

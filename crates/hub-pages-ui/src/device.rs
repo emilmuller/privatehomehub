@@ -33,12 +33,15 @@ pub struct Device {
     pub hub_here: Option<HubHere>,
 }
 
-/// A hub that this computer runs as a service. Only the computer can change how that starts.
+/// A hub that this computer runs as a service. Only the computer can change how that starts, and
+/// who gets through its firewall.
 pub struct HubHere {
     /// Whether it starts with the computer. None if this is not the computer of that hub.
     pub starts: fn(HubKey) -> Option<bool>,
     /// Changes that. False if it did not work. Somebody who has just refused it does not need to hear that.
     pub start: fn(bool) -> bool,
+    /// Lets visitors from the internet through the firewall of the computer, in the same way.
+    pub let_in: fn() -> bool,
 }
 
 static DEVICE: OnceLock<Device> = OnceLock::new();
