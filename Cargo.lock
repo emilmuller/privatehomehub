@@ -8815,6 +8815,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-house"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hub-matter",
+ "hub-thread",
+ "serde_json",
+ "tar",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
 name = "hub-house-ui"
 version = "0.1.0"
 dependencies = [

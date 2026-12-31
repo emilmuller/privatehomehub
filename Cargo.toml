@@ -44,6 +44,7 @@ hub-tls = { path = "crates/hub-tls" }
 hub-tables = { path = "crates/hub-tables" }
 hub-talk = { path = "crates/hub-talk" }
 hub-tasks = { path = "crates/hub-tasks" }
+hub-house = { path = "crates/hub-house" }
 hub-http = { path = "crates/hub-http" }
 hub-to-dos = { path = "crates/hub-to-dos" }
 hub-talk-ui = { path = "crates/hub-talk-ui" }

@@ -59,10 +59,29 @@ impl Pace {
         pace
     }
 
+    /// Reads it from the record in which a device registers, where each entry has its length in front.
+    pub fn of_record(mut record: &[u8]) -> Self {
+        let mut entries = Vec::new();
+        while let Some((length, rest)) = record.split_first() {
+            let Some((entry, rest)) = rest.split_at_checked((*length).into()) else { break };
+            entries.extend(str::from_utf8(entry));
+            record = rest;
+        }
+        Self::read(entries)
+    }
+
     /// It has a battery, or saves power for another reason.
     pub fn sleeps(&self) -> bool {
         self.idle.is_some_and(|idle| idle > 1500)
     }
+}
+
+/// The number of a device, from the name under which it registers in this [home](crate::Keys::home). None if it belongs
+/// to another one: a device can be in several homes at once and registers for each.
+pub fn node_of(name: &str, home: u64) -> Option<u64> {
+    let (of, node) = name.split_once('-')?;
+    let number = |text: &str| u64::from_str_radix(text, 16).ok();
+    number(node).filter(|_| number(of) == Some(home))
 }
 
 impl From<Pace> for PeerMrpParams {

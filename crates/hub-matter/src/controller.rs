@@ -198,8 +198,8 @@ struct Command {
     is_timed: bool,
 }
 
-/// The controller of a home. Dropping it ends the connections.
-#[derive(Debug)]
+/// The controller of a home. The connections end when the last copy of it is dropped.
+#[derive(Debug, Clone)]
 pub struct Controller {
     jobs: mpsc::UnboundedSender<Job>,
 }
@@ -636,7 +636,9 @@ impl<C: Crypto> Home<'_, C> {
         let subscribe = async {
             let mut report = Report::default();
             let request = exchange.subscribe_with(|request| {
-                let request = request.keep_subs(true)?.min_int_floor(0)?.max_int_ceil(every)?;
+                // One subscription has everything, so the device can forget those from before a restart. It has room for
+                // few of them.
+                let request = request.keep_subs(false)?.min_int_floor(0)?.max_int_ceil(every)?;
                 let request = request.attr_requests_from(&everything)?.event_requests_from(&all_events)?;
                 request.event_filters_from(after.as_slice())?.fabric_filtered(false)?.end()
             });
