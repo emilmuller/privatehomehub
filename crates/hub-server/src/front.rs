@@ -78,6 +78,11 @@ impl Front {
         self.0.at_home.port().unwrap_or(self.0.listen.port())
     }
 
+    /// Whether nobody but the hub's own computer gets there, whatever a router does.
+    pub fn is_only_here(&self) -> bool {
+        self.0.listen.ip().is_loopback()
+    }
+
     /// Where browsers on the network at home find the hub, best guess first. Nothing while it isn't open.
     pub fn addresses(&self) -> Vec<String> {
         if self.0.at_home.port().is_some() { self.will_be_at() } else { vec![] }
