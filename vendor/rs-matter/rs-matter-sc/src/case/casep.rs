@@ -639,6 +639,9 @@ impl<'a, C: Crypto + 'a> CaseP<'a, C> {
     /// # Arguments
     /// - `crypto` - The crypto provider
     /// - `fabric` - The local fabric
+    /// - `sigma3_key` - The key from [`Self::compute_sigma3_key`], computed before
+    ///   Sigma3 itself became part of the transcript: Sigma3 is built again for
+    ///   each retransmission, and all copies have to be the same
     /// - `signature` - The Sigma3 signature
     /// - `out` - The output buffer to write the encrypted data to
     ///
@@ -646,15 +649,13 @@ impl<'a, C: Crypto + 'a> CaseP<'a, C> {
     /// - `Ok(usize)` - The length of the encrypted data written to `out`
     /// - `Err(Error)` - If an error occurred during the process
     pub fn sigma3_encrypt(
-        &mut self,
+        &self,
         crypto: &C,
         fabric: &Fabric,
+        sigma3_key: CanonAeadKeyRef<'_>,
         signature: CanonPkcSignatureRef<'_>,
         out: &mut [u8],
     ) -> Result<usize, Error> {
-        let mut sigma3_key = AEAD_KEY_ZEROED;
-        self.compute_sigma3_key(crypto, fabric.ipk().op_key(), &mut sigma3_key)?;
-
         let mut tw = WriteBuf::new(out);
 
         tw.start_struct(&TLVTag::Anonymous)?;
@@ -671,7 +672,7 @@ impl<'a, C: Crypto + 'a> CaseP<'a, C> {
         let mut cypher = crypto.aead()?;
 
         cypher.encrypt_in_place(
-            sigma3_key.reference(),
+            sigma3_key,
             SIGMA3_NONCE,
             &[],
             cipher_text,
@@ -717,7 +718,7 @@ impl<'a, C: Crypto + 'a> CaseP<'a, C> {
     /// # Returns
     /// - `Ok(())` - If the Sigma3 key was successfully derived
     /// - `Err(Error)` - If an error occurred during the process
-    fn compute_sigma3_key(
+    pub fn compute_sigma3_key(
         &mut self,
         crypto: &C,
         ipk: CanonAeadKeyRef<'_>,

@@ -54,6 +54,13 @@ const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
 const SIGN_OF_LIFE: u16 = 60;
 const SIGN_OF_LIFE_ASLEEP: u16 = 600;
 
+/// So many connections begin at the same time. More only get in each other’s way: a radio network is slow, and the
+/// devices that pass messages on have little room for them.
+const BEGIN_TOGETHER: usize = 3;
+
+/// The next one doesn’t wait longer than this for a device that takes its time.
+const BEGIN_ANYWAY: Duration = Duration::from_secs(8);
+
 /// Why something didn't work.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -223,7 +230,8 @@ impl Controller {
                 Err(error) => return drop(began.send(Err(error))),
             };
             let _ = began.send(Ok(()));
-            let home = Home { matter: &matter, crypto: crate::crypto(), index, heard, devices: RefCell::default() };
+            let (devices, begins) = (RefCell::default(), Semaphore::new(BEGIN_TOGETHER));
+            let home = Home { matter: &matter, crypto: crate::crypto(), index, heard, devices, begins };
             runtime.block_on(home.run(wire, asked));
         };
         // Matter keeps all its connections in one piece, which is big while it is made.
@@ -332,6 +340,7 @@ struct Home<'a, C> {
     index: NonZeroU8,
     heard: mpsc::UnboundedSender<Heard>,
     devices: RefCell<HashMap<u64, Rc<Device>>>,
+    begins: Semaphore,
 }
 
 impl<C: Crypto> Home<'_, C> {
@@ -577,7 +586,7 @@ impl<C: Crypto> Home<'_, C> {
                 }
             });
             device.is_subscribing.set(true);
-            let subscribed = self.subscribe(&device).await;
+            let subscribed = self.begin_in_turn(self.subscribe(&device)).await;
             device.is_subscribing.set(false);
             match subscribed {
                 Ok(every) => {
@@ -605,6 +614,19 @@ impl<C: Crypto> Home<'_, C> {
                         () = async { sleep(FIRST_WAIT).await; device.news.notified().await } => {}
                     }
                 }
+            }
+        }
+    }
+
+    /// Begins a connection when there are few others.
+    async fn begin_in_turn<T>(&self, connect: impl Future<Output = T>) -> T {
+        let turn = self.begins.acquire().await;
+        let mut connect = pin!(connect);
+        tokio::select! {
+            connected = &mut connect => connected,
+            () = sleep(BEGIN_ANYWAY) => {
+                drop(turn);
+                connect.await
             }
         }
     }

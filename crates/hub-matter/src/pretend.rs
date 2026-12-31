@@ -6,7 +6,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     net::{Ipv4Addr, SocketAddr},
     pin::pin,
     sync::{Arc, Mutex},
@@ -55,11 +55,36 @@ pub enum Fault {
     Slow(Duration),
     /// So many of a hundred messages don’t arrive.
     Loses(u8),
+    /// Each long message arrives only when it is sent again.
+    LosesEachOnce,
 }
 
 struct Line {
     to: mpsc::UnboundedSender<Datagram>,
-    fault: Arc<Mutex<Fault>>,
+    way: Arc<Mutex<Way>>,
+}
+
+/// How well messages get to a device and back.
+#[derive(Default)]
+struct Way {
+    fault: Fault,
+    /// The beginnings of long messages that were sent already, which are the same when they are sent again.
+    sent: HashSet<(bool, Vec<u8>)>,
+}
+
+impl Way {
+    /// How long a message takes, if it arrives.
+    fn takes(&mut self, message: &[u8], is_to_device: bool) -> Option<Duration> {
+        match self.fault {
+            Fault::Silent => None,
+            Fault::Loses(share) if Random.next_u32() % 100 < share.into() => None,
+            Fault::LosesEachOnce if message.len() > 100 && self.sent.insert((is_to_device, message[..8].into())) => {
+                None
+            }
+            Fault::Slow(time) => Some(time),
+            Fault::None | Fault::Loses(_) | Fault::LosesEachOnce => Some(Duration::ZERO),
+        }
+    }
 }
 
 /// Carries messages between a controller and pretend devices.
@@ -74,13 +99,10 @@ fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Brings a message to its goal, if the device is well enough.
-async fn carry(fault: Fault, to: mpsc::UnboundedSender<Datagram>, message: Datagram) {
-    match fault {
-        Fault::Silent => return,
-        Fault::Loses(share) if Random.next_u32() % 100 < share.into() => return,
-        Fault::Slow(time) => sleep(time).await,
-        Fault::None | Fault::Loses(_) => {}
+/// Brings a message to its goal.
+async fn carry(time: Duration, to: mpsc::UnboundedSender<Datagram>, message: Datagram) {
+    if !time.is_zero() {
+        sleep(time).await;
     }
     let _ = to.send(message);
 }
@@ -94,9 +116,10 @@ impl Network {
         let lines = network.lines.clone();
         tokio::spawn(async move {
             while let Some(message) = sent.recv().await {
-                let line = locked(&lines).get(&message.address).map(|line| (*locked(&line.fault), line.to.clone()));
-                if let Some((fault, to)) = line {
-                    tokio::spawn(carry(fault, to, Datagram { address: CONTROLLER, ..message }));
+                let line = locked(&lines).get(&message.address).map(|line| (line.way.clone(), line.to.clone()));
+                let Some((way, to)) = line else { continue };
+                if let Some(time) = locked(&way).takes(&message.bytes, true) {
+                    tokio::spawn(carry(time, to, Datagram { address: CONTROLLER, ..message }));
                 }
             }
         });
@@ -226,7 +249,7 @@ enum Change {
 pub struct Pretend {
     pub node: u64,
     pub place: Place,
-    fault: Arc<Mutex<Fault>>,
+    way: Arc<Mutex<Way>>,
     changes: mpsc::UnboundedSender<Change>,
 }
 
@@ -237,11 +260,11 @@ impl Pretend {
         let number = u32::try_from(node).unwrap_or(node as u32);
         let address = SocketAddr::from((Ipv4Addr::from((10 << 24) + 1000 + number), 5540));
         let place = Place { address, pace: model.pace };
-        let fault = Arc::new(Mutex::new(Fault::None));
+        let way = Arc::new(Mutex::new(Way::default()));
         let (to, from) = mpsc::unbounded_channel();
-        locked(&network.lines).insert(address, Line { to, fault: fault.clone() });
+        locked(&network.lines).insert(address, Line { to, way: way.clone() });
         let (changes, changed) = mpsc::unbounded_channel();
-        let (keys, to_controller, faults) = (keys.clone(), network.to_controller.clone(), fault.clone());
+        let (keys, to_controller, back) = (keys.clone(), network.to_controller.clone(), way.clone());
         std::thread::Builder::new()
             .name(format!("pretend {node}"))
             .stack_size(16 * 1024 * 1024)
@@ -252,8 +275,10 @@ impl Pretend {
                 let local = tokio::task::LocalSet::new();
                 local.spawn_local(async move {
                     while let Some(message) = sent.recv().await {
-                        let fault = *locked(&faults);
-                        tokio::task::spawn_local(carry(fault, to_controller.clone(), Datagram { address, ..message }));
+                        if let Some(time) = locked(&back).takes(&message.bytes, false) {
+                            let message = Datagram { address, ..message };
+                            tokio::task::spawn_local(carry(time, to_controller.clone(), message));
+                        }
                     }
                 });
                 if let Err(error) =
@@ -263,12 +288,12 @@ impl Pretend {
                 }
             })
             .map_err(|error| KeysError::Refused(error.to_string()))?;
-        Ok(Self { node, place, fault, changes })
+        Ok(Self { node, place, way, changes })
     }
 
     /// Breaks the device, or repairs it.
     pub fn fault(&self, fault: Fault) {
-        *locked(&self.fault) = fault;
+        locked(&self.way).fault = fault;
     }
 
     /// Changes a value, as if somebody had pressed a button on the device.

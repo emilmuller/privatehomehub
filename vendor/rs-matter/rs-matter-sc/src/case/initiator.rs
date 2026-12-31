@@ -25,10 +25,8 @@ use core::num::NonZeroU8;
 
 use crate::alloc;
 use crate::cert::CertRef;
-#[cfg(feature = "case-resumption")]
-use crate::crypto::CanonAeadKey;
 use crate::crypto::{
-    CanonPkcPublicKeyRef, CanonPkcSignature, CanonPkcSignatureRef, Crypto, Hash,
+    CanonAeadKey, CanonPkcPublicKeyRef, CanonPkcSignature, CanonPkcSignatureRef, Crypto, Hash,
     AEAD_CANON_KEY_LEN, AEAD_TAG_LEN,
 };
 use crate::error::{Error, ErrorCode};
@@ -463,7 +461,11 @@ impl<'a, C: Crypto + 'a> CaseInitiator<'a, C> {
             session.apply_peer_session_params(exchange.id(), params)?;
         }
 
-        // Step 6: Compute Sigma3 signature (needs fabric borrow, must drop before await)
+        // Step 6: Compute Sigma3 key and signature (needs fabric borrow, must drop before await)
+        //
+        // Both only once: Sigma3 is built again for each retransmission, when
+        // the transcript that the key comes from has Sigma3 in it already.
+        let mut sigma3_key = CanonAeadKey::new();
         let mut signature = MaybeUninit::<CanonPkcSignature>::uninit();
         let signature = signature.init_with(CanonPkcSignature::init());
 
@@ -472,6 +474,9 @@ impl<'a, C: Crypto + 'a> CaseInitiator<'a, C> {
 
             // Use a temporary buffer for the TBS data
             let mut tmp_buf = alloc!([0u8; CASE_LARGE_BUF_SIZE]);
+            initiator
+                .casep
+                .compute_sigma3_key(crypto, fabric.ipk().op_key(), &mut sigma3_key)?;
             initiator
                 .casep
                 .compute_sigma3_signature(crypto, fabric, &mut tmp_buf[..], signature)
@@ -486,9 +491,13 @@ impl<'a, C: Crypto + 'a> CaseInitiator<'a, C> {
 
                     tw.start_struct(&TLVTag::Anonymous)?;
                     tw.str_cb(&TLVTag::Context(1), |buf| {
-                        initiator
-                            .casep
-                            .sigma3_encrypt(crypto, fabric, signature.reference(), buf)
+                        initiator.casep.sigma3_encrypt(
+                            crypto,
+                            fabric,
+                            sigma3_key.reference(),
+                            signature.reference(),
+                            buf,
+                        )
                     })?;
                     tw.end_container()?;
 
@@ -792,6 +801,8 @@ fn status_error(status: &StatusReport<'_>) -> Error {
         && status.proto_code == SCStatusCodes::NoSharedTrustRoots as u16
     {
         ErrorCode::NoSharedTrustRoots.into()
+    } else if status.general_code == GeneralCode::Busy {
+        ErrorCode::Busy.into()
     } else {
         ErrorCode::Invalid.into()
     }

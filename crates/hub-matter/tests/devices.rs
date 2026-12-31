@@ -194,6 +194,20 @@ async fn a_bad_connection_still_works() {
     house.until_on(5, true).await;
 }
 
+/// Everything has to be the same when it is sent again, also what is secret in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn everything_can_be_sent_twice() {
+    let mut house = house();
+    let far = house.add(5, Model::switched("Far away", PLUG));
+    far.fault(Fault::LosesEachOnce);
+    let failed = house.until(|heard| match heard {
+        Heard::Contact { contact, .. } if contact.failed > 0 => Some(contact.problem.clone()),
+        Heard::Contact { contact, .. } if contact.state == State::Connected => Some(None),
+        _ => None,
+    });
+    assert_eq!(failed.await, None);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_knows_where_it_is() {
     let house = house();
