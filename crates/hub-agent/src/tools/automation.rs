@@ -9,11 +9,14 @@ use hub_protocol::{
     children::ChildArea,
     house::{
         AskPreview, Automation, AutomationInside, AutomationState, CheckAutomation, CheckedAutomation, Mistake,
-        Preview, Reason, RuleKind, RuleNow, SaveAutomation,
+        OldAutomation, Preview, Reason, RuleKind, RuleNow, SaveAutomation, WaitingAutomation,
     },
 };
 use hub_rules::{Saved, Who};
-use hub_views::house::preview::{Stretch, days, sum};
+use hub_views::house::{
+    importing::waiting_kind,
+    preview::{Stretch, days, sum},
+};
 use hub_words::Region;
 use jiff::{Timestamp, tz::TimeZone};
 use schemars::JsonSchema;
@@ -271,10 +274,41 @@ fn previewed(preview: &Preview, zone: &TimeZone) -> String {
     lines.join("\n")
 }
 
+/// What was imported from Home Assistant and waits until somebody sets it up here. Nothing if there is none.
+fn waiting(all: &[WaitingAutomation]) -> String {
+    if all.is_empty() {
+        return String::new();
+    }
+    let list = all.iter().map(|one| format!("- “{}” ({}, id {})", one.name, waiting_kind(one), one.id)).collect::<Vec<_>>();
+    format!(
+        "\n\n# Waiting since the import from Home Assistant\nThese don't run here. Set them up when somebody asks for it: \
+         open one by its name to see what it did there.\n{}",
+        list.join("\n")
+    )
+}
+
+/// One of them, with how to go about it.
+fn old(one: &OldAutomation) -> String {
+    let means = one.means.iter().map(|meaning| format!("- `{}`: {}", meaning.name, meaning.what));
+    let means = means.collect::<Vec<_>>().join("\n");
+    let means = if means.is_empty() { means } else { format!("\n\nWhat the names in it are:\n{means}") };
+    let on = if one.is_on { "" } else { " It was turned off there, so turn it off here as well after you've saved it." };
+    format!(
+        "# “{}” from Home Assistant\nIt doesn't run here.{on}\n\n```yaml\n{}\n```{means}\n\n## Setting it up here\nWrite \
+         what it does for people, not how it did it: often one `keep` is enough where it needed several triggers. Its devices \
+         usually have the same names here. If one is missing, such as one that needs a plugin that nobody has added yet, \
+         don't take another one instead: say which one is missing and leave this waiting. Name it in `replaces` of \
+         save_automation, together with others that the same automation does. Tell people what is different from before.",
+        one.name,
+        one.code.trim()
+    )
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct OpenInput {
     /// The name or id of one that exists, to see its code, what its rules are doing now, what it did last and its earlier
-    /// versions. Leave it out to learn how to write them and to see all that there are.
+    /// versions. The same goes for one from Home Assistant that waits. Leave it out to learn how to write them and to see
+    /// all that there are.
     #[serde(default)]
     name: Option<String>,
 }
@@ -309,9 +343,16 @@ impl Job for OpenAutomations {
             });
             let list = list.collect::<Vec<_>>().join("\n");
             let list = if list.is_empty() { "There are none yet." } else { &list };
-            let text = format!("{}\n\n# The automations of this home\n{list}", automations.guide().await?);
-            return Ok(text.into());
+            let waiting = waiting(&automations.waiting(&who).await?);
+            let guide = automations.guide().await?;
+            return Ok(format!("{guide}\n\n# The automations of this home\n{list}{waiting}").into());
         };
+        let known = find(&all, &name)?;
+        if known.is_none()
+            && let Some((_, one)) = automations.waiting_one(&who, name.trim()).await?
+        {
+            return Ok(Output::new(old(&one), Audience::Home));
+        }
         let one = there(&all, &name)?;
         let inside = automations.look(&who, one.id).await?;
         let zone = clock::zone(&account.time_zone().await?);
@@ -370,6 +411,10 @@ pub struct SaveInput {
     /// leave out code and edits.
     #[serde(default)]
     only_try: bool,
+    /// What was imported from Home Assistant and waits, by its name, if this automation does it from now on. It doesn't
+    /// wait any more then.
+    #[serde(default)]
+    replaces: Vec<String>,
     /// What is new, in one sentence for people.
     why: String,
 }
@@ -494,6 +539,12 @@ impl Job for SaveAutomationJob {
                 ));
             }
         }
+        let mut replaces = Vec::new();
+        for name in &input.replaces {
+            let old = automations.waiting_one(&who, name.trim()).await?;
+            let (old, _) = old.ok_or_else(|| Failure(format!("Nothing called “{name}” waits from Home Assistant")))?;
+            replaces.push(old);
+        }
         let code = code(work, &input, before.as_ref()).await?;
         let name = input.rename_to.clone().or_else(|| known.is_none().then(|| input.name.clone()));
         let zone = clock::zone(&account.time_zone().await?);
@@ -544,6 +595,9 @@ impl Job for SaveAutomationJob {
             )));
         };
         keep_draft(work, &draft_name(&input.name), None);
+        for old in replaces {
+            automations.is_done(&who, old, Some(automation.id)).await?;
+        }
         let Some(version) = version else { return Ok("Nothing is different, so nothing was saved.".into()) };
         let how = if known.is_some() { How::Changed } else { How::Added };
         let thing = ChangedThing::new(how, "automation", automation.id, &*automation.name);

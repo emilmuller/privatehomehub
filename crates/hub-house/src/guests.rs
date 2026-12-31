@@ -247,8 +247,8 @@ impl Guests {
 }
 
 impl SmartHome {
-    /// The hub says how these are. If they are `all`, the others are gone. Answers with what is known here about them.
-    pub fn hear_guests(&self, guests: Vec<Guest>, all: bool) -> Result<Vec<GuestNow>, SmartHomeError> {
+    /// The hub says how these are. If they are `all`, the others are gone. Tells it what is known here about them.
+    pub fn hear_guests(&self, guests: Vec<Guest>, all: bool) -> Result<(), SmartHomeError> {
         let at = Timestamp::now();
         let named: BTreeSet<Uuid> = guests.iter().map(|guest| guest.id).collect();
         let (mut now, mut news) = (Vec::new(), Vec::new());
@@ -270,6 +270,8 @@ impl SmartHome {
             }
             now.push(visitor.now());
         }
+        // While nobody can change it, so that the newest is said last.
+        self.tell(News::Guests { guests: now });
         if all {
             let gone: Vec<Uuid> = known.keys().filter(|id| !named.contains(id)).copied().collect();
             self.0.store.forget_guests(&gone)?;
@@ -282,7 +284,7 @@ impl SmartHome {
         drop(known);
         self.0.rules.hear(news);
         self.name_in_code(&self.0.devices.lock());
-        Ok(now)
+        Ok(())
     }
 
     fn is_now(&self, visitor: &mut Visitor, guest: Guest, at: Timestamp) {

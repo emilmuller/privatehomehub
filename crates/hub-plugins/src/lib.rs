@@ -32,7 +32,7 @@ mod work;
 
 use std::{
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -674,6 +674,11 @@ impl Plugins {
 
     pub fn is_smart_home_there(&self) -> bool {
         self.0.own.is_connected()
+    }
+
+    /// Where the smart home has its files. Only the hub can read them.
+    pub fn smart_home_folder(&self) -> &Path {
+        self.0.own.folder()
     }
 
     /// What the smart home says about automations from now on.

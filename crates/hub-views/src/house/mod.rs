@@ -4,6 +4,7 @@ mod adding;
 pub mod automations;
 mod firmware;
 mod graph;
+pub mod importing;
 mod notes;
 mod plugins;
 pub mod preview;

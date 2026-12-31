@@ -78,12 +78,17 @@ pub enum Ask {
     /// Where the home is and what time it is there, for the rules. The answer is empty.
     Place { place: Place },
     /// How devices are that the hub reaches in another way, such as through a plugin. If they are `all`, the others are
-    /// gone. The answer is a list of [`GuestNow`], one for each.
+    /// gone. What only the smart home knows about them comes as [`News::Guests`]. The answer is empty.
     Guests { guests: Vec<Guest>, all: bool },
     /// How it went with a [`News::Wish`]: why it didn't work, in words for people. The answer is empty.
     Did { wish: u64, problem: Option<String> },
     /// Somebody has set a guest in the hub, and not an automation. The answer is empty.
     ByHand { device: Uuid, command: Command },
+    /// What there is in this backup of Home Assistant. The answer is an [`InBackup`](hub_protocol::house::InBackup).
+    LookInto { backup: PathBuf },
+    /// Takes over the devices, the network and the history out of it. The file isn't needed any longer after the answer,
+    /// which is empty and comes before all of the history is there.
+    Import { backup: PathBuf },
     /// For a backup: a copy of the files that the smart home has open, which nobody else can read then, in this empty
     /// folder. They have the same names there. The answer is empty.
     Copy { to: PathBuf },

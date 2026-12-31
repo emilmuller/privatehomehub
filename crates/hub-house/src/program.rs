@@ -144,16 +144,9 @@ async fn appears(path: &Path) {
 fn import(folder: &Path, backup: &Path) -> anyhow::Result<()> {
     let backup = Backup::open(backup, folder)?;
     let home = SmartHome::open(folder)?;
-    let keys = backup.keys.as_ref().context("The backup has no Matter devices")?;
-    let network = backup.network.as_ref().context("The backup has no Thread network")?;
-    home.secrets().keep_thread(network)?;
-    home.secrets().keep_matter(keys)?;
-    let count = home.take_over(&backup.names)?;
-    println!("Imported {count} devices");
-    if let Some(recorded) = backup.recorded() {
-        let count = home.take_over_recorded(&recorded, &backup.entities)?;
-        println!("Imported {count} values that Home Assistant has recorded");
-    }
+    home.take_backup(&backup)?;
+    println!("Imported {} devices", backup.names.len());
+    println!("Imported {} values that Home Assistant has recorded", home.take_history(&backup));
     home.keep();
     Ok(())
 }
@@ -171,8 +164,27 @@ async fn live(folder: &Path, antenna: Option<&str>, door: Door, end: impl Future
     done
 }
 
+/// Lives with the devices, and begins anew when somebody imports others with other keys.
+pub(crate) async fn keep_in_touch(home: &SmartHome, antenna: Option<&str>, end: impl Future<Output = ()>) -> anyhow::Result<()> {
+    let mut end = std::pin::pin!(end);
+    loop {
+        let mut is_over = false;
+        let until = async {
+            tokio::select! {
+                () = &mut end => is_over = true,
+                () = home.begins_anew() => {}
+            }
+        };
+        with_keys(home, antenna, until).await?;
+        if is_over {
+            return Ok(());
+        }
+        home.change_keys().await;
+    }
+}
+
 /// Lives with the devices, with and without an antenna.
-async fn keep_in_touch(home: &SmartHome, antenna: Option<&str>, end: impl Future<Output = ()>) -> anyhow::Result<()> {
+async fn with_keys(home: &SmartHome, antenna: Option<&str>, end: impl Future<Output = ()>) -> anyhow::Result<()> {
     let keys = match home.secrets().matter()? {
         Some(keys) => keys,
         None => {
@@ -346,6 +358,8 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
             let graph = tokio::task::spawn_blocking(move || home.graph(device, &graph)).await;
             written(serde_json::to_value(graph.map_err(io::Error::from)??))
         }
+        Ask::LookInto { backup } => written(serde_json::to_value(home.look_into(backup).await?)),
+        Ask::Import { backup } => home.import(backup).await.map(|()| Value::Null),
         Ask::Copy { to } => {
             let home = home.clone();
             let copied = tokio::task::spawn_blocking(move || home.copy_to(&to)).await;
@@ -377,7 +391,7 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
         Ask::RulesNow => written(serde_json::to_value(home.rules_now().await?)),
         Ask::InCode => written(serde_json::to_value(home.in_code().await?)),
         Ask::Place { place } => home.set_place(&place).map(|()| Value::Null),
-        Ask::Guests { guests, all } => written(serde_json::to_value(home.hear_guests(guests, all)?)),
+        Ask::Guests { guests, all } => home.hear_guests(guests, all).map(|()| Value::Null),
         Ask::Did { wish, problem } => {
             home.guest_did(wish, problem);
             Ok(Value::Null)

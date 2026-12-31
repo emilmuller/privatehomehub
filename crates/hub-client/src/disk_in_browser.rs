@@ -58,6 +58,19 @@ impl Session {
         Ok(file)
     }
 
+    /// Uploads a backup of Home Assistant and says which one it is on the hub, see
+    /// [`look_into_backup`](Self::look_into_backup). `progress` learns that at once.
+    pub async fn upload_backup(&self, path: &Path, mut progress: impl FnMut(Uuid, Progress)) -> Result<Uuid, Error> {
+        let content = bytes::Bytes::from(hub_disk::read(path).await?);
+        let mut sending = self.begin_backup(content.len() as u64).await?;
+        while let Some((offset, length)) = sending.next() {
+            progress(sending.id, sending.progress());
+            self.send_piece(&mut sending, content.slice(offset as usize..(offset + length) as usize)).await?;
+        }
+        progress(sending.id, sending.progress());
+        Ok(sending.id)
+    }
+
     /// Brings a file here, or to the downloads.
     pub async fn download(&self, id: Uuid, to: &Path) -> Result<(), Error> {
         let response = self.send_large(Method::GET, &format!("/files/{id}/content"), |request| request).await?;

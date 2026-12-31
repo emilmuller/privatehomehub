@@ -25,7 +25,7 @@ use hub_ui::{
 use hub_views::house::automations as told;
 use uuid::Uuid;
 
-use crate::{preview, state::House, tile::Tiles};
+use crate::{import::Waiting, preview, state::House, tile::Tiles};
 
 pub const AUTOMATION: &str = "automation";
 
@@ -159,8 +159,12 @@ pub fn list(open: impl Fn(Uuid, &mut Window, &mut App) + Clone + 'static, cx: &m
             return div().flex().justify_center().p(px(28.)).child(ring).into_any_element();
         }
     };
+    let waiting = Waiting::list(cx);
     if all.is_empty() {
-        return nothing(cx);
+        return match waiting {
+            Some(waiting) => column().child(waiting).appears("automations").into_any_element(),
+            None => nothing(cx),
+        };
     }
     let (trouble, differ) = (state.read(cx).trouble.clone(), state.read(cx).differ());
     let rows: Vec<_> = all
@@ -170,13 +174,15 @@ pub fn list(open: impl Fn(Uuid, &mut Window, &mut App) + Clone + 'static, cx: &m
             row(one, differ, trouble, open.clone(), cx)
         })
         .collect();
-    div()
-        .w_full()
-        .max_w(px(760.))
-        .mx_auto()
+    column()
         .child(Card::new().flush().children([div().p(px(4.)).flex().flex_col().gap(px(2.)).children(rows)]))
+        .children(waiting)
         .appears("automations")
         .into_any_element()
+}
+
+fn column() -> Div {
+    div().w_full().max_w(px(760.)).mx_auto().flex().flex_col().gap(px(12.))
 }
 
 fn row(

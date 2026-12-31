@@ -3,9 +3,9 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Window, div, px};
 use hub_import::Guide;
-use hub_ui::{ActiveStyle, Button, StyledText, close_dialog, dialog_buttons, dialog_content, open_dialog};
+use hub_ui::{ActiveStyle, Button, StyledText, close_dialog, dialog_buttons, dialog_content, open_dialog, steps};
 
-use crate::{importer::ask, steps::steps};
+use crate::importer::ask;
 
 pub fn show(guide: &'static Guide, window: &mut Window, cx: &mut App) {
     open_dialog(guide.name, px(560.), move |_, cx| cx.new(|_| Steps(guide)), window, cx);

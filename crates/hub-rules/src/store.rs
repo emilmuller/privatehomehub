@@ -14,7 +14,7 @@ static TABLES: Tables =
 pub async fn furnish(home: &Home) -> Result<(), HomeError> {
     TABLES.furnish(home).await?;
     // The app lists them, and nobody looks for a piece of a program.
-    home.leave_out_of_search(&[("house_automations", &["*"])]).await
+    home.leave_out_of_search(&[("house_automations", &["*"]), ("house_old_automations", &["*"])]).await
 }
 
 /// A version of an automation.

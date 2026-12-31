@@ -1,8 +1,9 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, SharedString, div, px};
-use hub_ui::{ActiveStyle, StyledText};
 
-/// Numbered, one under the other.
+use crate::{ActiveStyle, StyledText};
+
+/// What people do one after the other, numbered.
 pub fn steps(steps: &[&'static str], cx: &App) -> impl IntoElement {
     let style = cx.style();
     let c = &style.colors;

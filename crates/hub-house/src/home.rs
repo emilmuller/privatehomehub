@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -31,6 +31,7 @@ use crate::{
     firmware::{ForOne, Shelf},
     guests::Guests,
     house::{Around, Node, OWN_NUMBERS},
+    importing::Import,
     matter::{self, Order, Values},
     recorded::take_over,
     store::{Known, Last, Store, StoreError},
@@ -92,6 +93,8 @@ pub(crate) struct Inner {
     pub guests: Guests,
     /// Somebody adds a device that may need the Thread network.
     pub wants_thread: Notify,
+    pub import: Import,
+    pub folder: PathBuf,
 }
 
 /// What the home reaches its devices with.
@@ -249,6 +252,8 @@ impl SmartHome {
             rules: Rules::default(),
             guests,
             wants_thread: Notify::new(),
+            import: Import::default(),
+            folder: folder.to_owned(),
         })))
     }
 
@@ -275,9 +280,13 @@ impl SmartHome {
             match devices.values_mut().find(|device| device.known.node == *node) {
                 // Whoever has chosen a name here means that one.
                 Some(device) if device.known.is_named => {}
-                Some(device) => (device.known.name, device.known.is_named) = (name.clone(), true),
+                Some(device) => {
+                    (device.known.name, device.known.is_named) = (name.clone(), true);
+                    self.show(device);
+                }
                 None => {
                     let device = Device::new(Self::meet(*node, name, true), Last::default());
+                    self.tell(News::Changed { rows: device.rows.clone() });
                     devices.insert(device.known.id, device);
                 }
             }
@@ -289,8 +298,9 @@ impl SmartHome {
 
     /// Adds what Home Assistant has recorded about these devices to their history. Says how many values that were.
     pub fn take_over_recorded(&self, file: &Path, entities: &[Entity]) -> Result<usize, RecordedError> {
-        let devices = self.0.devices.lock();
-        let devices = devices.values().map(|device| (device.known.node, device.known.id.to_string())).collect();
+        let known = |device: &Device| (device.known.node, device.known.id.to_string());
+        // This takes long, and nobody waits for it.
+        let devices = self.0.devices.lock().values().map(known).collect();
         take_over(file, entities, &devices, &self.0.history)
     }
 

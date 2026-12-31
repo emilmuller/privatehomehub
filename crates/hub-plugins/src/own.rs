@@ -5,7 +5,7 @@
 
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -103,6 +103,10 @@ impl Own {
     pub async fn ask<T: DeserializeOwned>(&self, ask: &Ask) -> Result<T> {
         let line = self.line.read().clone().ok_or(LineError::Gone)?;
         Ok(line.ask(ask).await?)
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     pub fn adding(&self) -> Option<Adding> {

@@ -13,8 +13,8 @@ use hub_client::{
         homes::AUTOMATIONS,
         house::{
             AUTOMATIC, AskGraph, AskPreview, AutomationState, ByHand, ChangeDevice, Command, Contact, ContactState,
-            Device, DeviceDetails, DeviceKind, Graph, GraphColumn, HOUSE, Inside, PreviewStep, SaveAutomation,
-            UseDevice, inside_topic,
+            Device, DeviceDetails, DeviceKind, Graph, GraphColumn, HOUSE, InBackup, Inside, OldAutomation, OldKind,
+            OtherSystem, PreviewStep, SaveAutomation, UseDevice, inside_topic,
         },
         plugins::{BuildPlugin, Step},
     },
@@ -121,9 +121,14 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                     reply.send(Err("No types here".into()));
                     continue;
                 }
+                Ask::LookInto { backup } => {
+                    let content = tokio::fs::read(&backup).await.unwrap();
+                    json!(in_backup(&content))
+                }
                 Ask::Guests { guests, .. } => {
                     let known = |guest: Guest| guest_now(guest.id, by_hand.get(&guest.id).cloned());
-                    json!(guests.into_iter().map(known).collect::<Vec<_>>())
+                    news(News::Guests { guests: guests.into_iter().map(known).collect() });
+                    Value::Null
                 }
                 // An automation wanted something else.
                 Ask::ByHand { device, .. } => {
@@ -140,6 +145,32 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
     tokio::select! {
         () = answer => {}
         () = more => {}
+    }
+}
+
+/// A backup is large, so that it comes in several pieces.
+fn backup() -> Vec<u8> {
+    (0..20_000_000_u32).map(|at| (at % 251) as u8).collect()
+}
+
+fn in_backup(content: &[u8]) -> InBackup {
+    assert!(content == backup(), "something was lost on the way");
+    let old = |key: &str, name: &str, kind| OldAutomation {
+        key: key.into(),
+        name: name.into(),
+        kind,
+        is_on: true,
+        code: "triggers: []".into(),
+        means: vec![],
+    };
+    InBackup {
+        devices: vec!["Lamp".into()],
+        automations: vec![
+            old("automation.1", "Hall light", OldKind::Automation),
+            old("climate.bed", "Bedroom", OldKind::Thermostat),
+        ],
+        others: vec![OtherSystem { key: "melcloud".into(), name: "MELCloud".into(), devices: 1, plugin: None }],
+        ..InBackup::default()
     }
 }
 
@@ -318,7 +349,11 @@ async fn automations_get_the_devices_of_plugins() {
     assert!(!asked.lock().iter().any(|ask| matches!(ask, Ask::ByHand { .. })), "nobody did it by hand");
 
     // Somebody sets it by hand, and changes their mind.
+    asked.lock().retain(|ask| !matches!(ask, Ask::Guests { .. }));
     anna.use_device(lamp.id, &Command::new("off"), false).await.unwrap();
+    let is_off = |guest: &Guest| guest.id == lamp.id && guest.row.is_on == Some(false);
+    let is_it = |ask: &Ask| matches!(ask, Ask::Guests { guests, all: false } if guests.iter().any(is_off));
+    until_asked("the lamp that is off", &is_it).await;
     assert!(asked.lock().contains(&Ask::ByHand { device: lamp.id, command: Command::new("off") }));
     let is_so = |one: &Device| one.details.by_hand == Some(set_by_hand()) && one.is_on == Some(false);
     let by = when(&anna, "The lamp being set by hand", is_so).await;
@@ -335,6 +370,55 @@ async fn automations_get_the_devices_of_plugins() {
 fn runs(asked: &Mutex<Vec<Ask>>) -> Vec<RuleFile> {
     let asked = asked.lock();
     asked.iter().rev().find_map(|ask| if let Ask::Rules { files } = ask { Some(files.clone()) } else { None }).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_moves_here_from_home_assistant() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (_say, says) = mpsc::unbounded_channel();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
+    when(&emil, "The heater being there", |device| device.name == "Heater").await;
+
+    let (elsewhere, uploads) = (tempfile::tempdir().unwrap(), folder.join("import"));
+    let file = elsewhere.path().join("backup.tar");
+    std::fs::write(&file, backup()).unwrap();
+    let refused = anna.upload_backup(&file, |_, _| {}).await.unwrap_err();
+    assert!(matches!(refusal(refused), ProblemCode::NotAllowed), "it has every password of the home in it");
+
+    // Whoever changes their mind leaves nothing behind.
+    let first = emil.upload_backup(&file, |_, _| {}).await.unwrap();
+    assert_eq!(std::fs::read_dir(&uploads).unwrap().count(), 1);
+    emil.cancel_import(first).await.unwrap();
+    assert!(!uploads.exists());
+    assert!(matches!(refusal(emil.finish_import(first).await.unwrap_err()), ProblemCode::NotFound));
+
+    let mut steps = Vec::new();
+    let id = emil.upload_backup(&file, |id, now| steps.push((id, now.sent))).await.unwrap();
+    assert!(steps.len() > 2 && steps.iter().all(|(of, _)| *of == id), "{steps:?}");
+    assert!(matches!(refusal(anna.look_into_backup(id).await.unwrap_err()), ProblemCode::NotAllowed));
+    let found = emil.look_into_backup(id).await.unwrap();
+    assert_eq!((found.devices.len(), found.others[0].plugin.as_deref()), (1, Some("melcloud")));
+    assert!(!asked.lock().iter().any(|ask| matches!(ask, Ask::Import { .. })), "nobody has said yes yet");
+    assert!(emil.waiting_automations().await.unwrap().is_empty());
+    emil.finish_import(id).await.unwrap();
+    assert!(asked.lock().iter().any(|ask| matches!(ask, Ask::Import { .. })));
+    assert!(!uploads.exists(), "the passwords in it don't stay");
+
+    // What it did there waits for somebody to set it up, and what nobody wants doesn't come back.
+    let waiting = anna.waiting_automations().await.unwrap();
+    let names: Vec<&str> = waiting.iter().map(|one| &*one.name).collect();
+    assert_eq!(names, ["Hall light", "Bedroom"]);
+    anna.dismiss_waiting_automation(waiting[0].id).await.unwrap();
+    let again = emil.upload_backup(&file, |_, _| {}).await.unwrap();
+    emil.look_into_backup(again).await.unwrap();
+    emil.finish_import(again).await.unwrap();
+    let waiting = emil.waiting_automations().await.unwrap();
+    assert_eq!(waiting.iter().map(|one| &*one.name).collect::<Vec<_>>(), ["Bedroom"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

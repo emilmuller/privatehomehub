@@ -1536,6 +1536,8 @@ const WITHOUT_IDS: &[&str] = &[
     "/house/updates",
     // Everyone at home sees all floors.
     "/house/floors",
+    // Neither has the backup that an administrator is about to upload.
+    "/house/import",
     // What one person has chosen for themselves, or whoever runs the hub for everyone.
     "/ai/autonomy",
     "/ai/autonomy/household",

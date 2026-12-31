@@ -134,6 +134,22 @@ impl Session {
         self.post(&format!("/uploads/{upload}/finish"), &()).await
     }
 
+    /// Uploads a backup of Home Assistant and says which one it is on the hub, see
+    /// [`look_into_backup`](Self::look_into_backup). `progress` learns that at once.
+    pub async fn upload_backup(&self, path: &Path, mut progress: impl FnMut(Uuid, Progress)) -> Result<Uuid, Error> {
+        let mut file = tokio::fs::File::open(path).await?;
+        let mut sending = self.begin_backup(file.metadata().await?.len()).await?;
+        while let Some((offset, length)) = sending.next() {
+            progress(sending.id, sending.progress());
+            file.seek(std::io::SeekFrom::Start(offset)).await?;
+            let mut piece = Vec::with_capacity(length as usize);
+            (&mut file).take(length).read_to_end(&mut piece).await?;
+            self.send_piece(&mut sending, piece.into()).await?;
+        }
+        progress(sending.id, sending.progress());
+        Ok(sending.id)
+    }
+
     /// Saves a file on this device. It appears under its name only once it is complete.
     pub async fn download(&self, id: Uuid, to: &Path) -> Result<(), Error> {
         let mut response = self.send_large(Method::GET, &format!("/files/{id}/content"), |request| request).await?;

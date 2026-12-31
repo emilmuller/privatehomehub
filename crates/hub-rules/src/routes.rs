@@ -1,17 +1,19 @@
 use axum::{
     Json, Router,
-    extract::{FromRef, FromRequestParts, Path, State},
+    body::Body as Content,
+    extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, State},
     http::{StatusCode, request::Parts},
-    routing::{get, post},
+    routing::{delete, get, patch, post},
 };
 use hub_protocol::{
     Role,
     house::{
-        AskPreview, Automation, AutomationInside, CheckAutomation, CheckedAutomation, Preview, SaveAutomation,
-        SavedAutomation, UseDevice,
+        AskPreview, Automation, AutomationInside, CheckAutomation, CheckedAutomation, ImportState, InBackup, NewImport,
+        Preview, SaveAutomation, SavedAutomation, UseDevice, WaitingAutomation,
     },
 };
-use hub_web::{ApiError, Body, Gate, SignedIn};
+use hub_web::{Administrator, ApiError, Body, Gate, SignedIn};
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{Automations, RulesError, Saved, Who};
@@ -24,6 +26,14 @@ struct RouterState {
 
 pub fn router(gate: Gate, automations: Automations) -> Router {
     Router::new()
+        .route("/house/import", post(begin_import))
+        .route("/house/import/{id}", patch(receive_import).delete(cancel_import))
+        .route("/house/import/{id}/look", post(look_into_import))
+        .route("/house/import/{id}/finish", post(finish_import))
+        // The pieces are as large as the app makes them.
+        .layer(DefaultBodyLimit::disable())
+        .route("/house/automations/old", get(waiting))
+        .route("/house/automations/old/{id}", delete(dismiss))
         .route("/house/automations", get(list).post(save))
         .route("/house/automations/check", post(check))
         .route("/house/automations/preview", post(preview))
@@ -105,4 +115,57 @@ async fn use_own(
 
 async fn restore(State(all): State<Automations>, Asks(who): Asks, Path(version): Path<Uuid>) -> Reply<Automation> {
     Ok(Json(all.restore(&who, version).await?))
+}
+
+/// Those of Home Assistant that nobody has set up here yet.
+async fn waiting(State(all): State<Automations>, Asks(who): Asks) -> Reply<Vec<WaitingAutomation>> {
+    Ok(Json(all.waiting(&who).await?))
+}
+
+async fn dismiss(State(all): State<Automations>, Asks(who): Asks, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    all.is_done(&who, id, None).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn begin_import(
+    State(all): State<Automations>,
+    _: Administrator,
+    Body(NewImport { size }): Body<NewImport>,
+) -> Reply<ImportState> {
+    Ok(Json(all.begin_import(size).await?))
+}
+
+#[derive(Deserialize)]
+struct Offset {
+    offset: u64,
+}
+
+async fn receive_import(
+    State(all): State<Automations>,
+    _: Administrator,
+    Path(id): Path<Uuid>,
+    Query(Offset { offset }): Query<Offset>,
+    piece: Content,
+) -> Reply<ImportState> {
+    Ok(Json(all.receive_import(id, offset, piece.into_data_stream()).await?))
+}
+
+async fn look_into_import(State(all): State<Automations>, _: Administrator, Path(id): Path<Uuid>) -> Reply<InBackup> {
+    Ok(Json(all.look_into_import(id).await?))
+}
+
+async fn finish_import(
+    State(all): State<Automations>,
+    _: Administrator,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    // Runs to the end even if the app hangs up.
+    let finishing = tokio::spawn(async move { all.finish_import(id).await });
+    finishing.await.map_err(ApiError::internal)??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn cancel_import(State(all): State<Automations>, _: Administrator, Path(id): Path<Uuid>) -> StatusCode {
+    all.cancel_import(id).await;
+    StatusCode::NO_CONTENT
 }

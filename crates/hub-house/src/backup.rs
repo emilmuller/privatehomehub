@@ -13,12 +13,13 @@ use std::{
 
 use flate2::read::GzDecoder;
 use hub_matter::{Keys, KeysError};
+use hub_protocol::house::InBackup;
 use serde_json::Value as Json;
 use tar::Archive;
 use tempfile::TempDir;
 use zeroize::Zeroizing;
 
-use crate::Entity;
+use crate::{Entity, foreign::Files};
 
 /// Longer files have something else in them than what is needed here.
 const LONGEST: u64 = 64 * 1024 * 1024;
@@ -48,6 +49,8 @@ pub struct Backup {
     pub names: BTreeMap<u64, String>,
     /// The values of the Matter devices, by the names under which they are in `recorded`.
     pub entities: Vec<Entity>,
+    /// What it did besides that.
+    files: Files,
     recorded: Option<TempDir>,
 }
 
@@ -86,10 +89,30 @@ impl Backup {
         self.recorded.as_ref().map(|folder| folder.path().join(RECORDED)).filter(|file| file.exists())
     }
 
+    /// What people see before they import it.
+    pub fn found(&self) -> InBackup {
+        InBackup {
+            devices: self.names.values().filter(|_| self.keys.is_some()).cloned().collect(),
+            has_network: self.network.is_some(),
+            has_history: self.recorded().is_some() && !self.entities.is_empty(),
+            automations: self.files.automations(),
+            others: self.files.others(),
+            problem: None,
+        }
+    }
+
     /// Reads one of the archives inside.
     fn part(&mut self, from: impl Read) -> Result<(), BackupError> {
         for entry in Archive::new(from).entries()? {
             let mut entry = entry?;
+            let path = entry.path().ok().and_then(|path| Some(path.to_str()?.replace('\\', "/"))).unwrap_or_default();
+            let text = || {
+                let mut text = String::new();
+                entry.by_ref().take(LONGEST).read_to_string(&mut text).ok().map(|_| text)
+            };
+            if self.files.take(&path, text) {
+                continue;
+            }
             match file_name(&entry).as_str() {
                 "chip.json" => {
                     let mut text = Zeroizing::new(String::new());
@@ -97,8 +120,14 @@ impl Backup {
                     self.keys = Some(Keys::from_home_assistant(&text)?);
                 }
                 "thread.datasets" => self.network = network(&json(&mut entry)?),
-                "core.device_registry" => self.names = names(&json(&mut entry)?),
-                "core.entity_registry" => self.entities = entities(&json(&mut entry)?),
+                "core.device_registry" => {
+                    self.files.devices = json(&mut entry)?;
+                    self.names = names(&self.files.devices);
+                }
+                "core.entity_registry" => {
+                    self.files.entities = json(&mut entry)?;
+                    self.entities = entities(&self.files.entities);
+                }
                 // What was written last is in a file of its own.
                 name if name.strip_prefix(RECORDED).is_some_and(|rest| rest.is_empty() || rest == "-wal") => {
                     if let Some(folder) = &self.recorded {
@@ -207,6 +236,7 @@ mod tests {
             ("data/.storage/thread.datasets", datasets.to_string().into_bytes()),
             ("data/.storage/core.device_registry", devices.to_string().into_bytes()),
             ("data/home-assistant_v2.db", vec![0; 100_000]),
+            ("data/automations.yaml", b"- id: '1'\n  alias: Hall\n".to_vec()),
         ];
         let folder = tempfile::tempdir().unwrap();
         let read = backup(&json!({ "protected": false }), &files, folder.path()).unwrap();
@@ -215,6 +245,9 @@ mod tests {
         assert!(read.keys.is_none());
         assert_eq!(read.entities.iter().map(|one| one.id.as_str()).collect::<Vec<_>>(), ["switch.heater"]);
         assert_eq!(read.recorded().unwrap().metadata().unwrap().len(), 100_000);
+        let found = read.found();
+        assert!(found.devices.is_empty(), "nobody can talk to them without the keys");
+        assert_eq!((found.has_network, found.has_history, &*found.automations[0].name), (true, true, "Hall"));
     }
 
     #[test]

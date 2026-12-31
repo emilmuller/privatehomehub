@@ -16,13 +16,11 @@ use hub_client::{
 use hub_ui::{
     ActiveStyle, Button, Card, Field, FormGroup, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog,
     dialog_buttons, dialog_content, in_order, menu, open_dialog, progress_ring, region, row, row_icon, section, smooth,
-    switch,
+    steps, switch,
 };
 use hub_views::sources::how_it_is;
 use jiff::ZonedDateTime;
 use uuid::Uuid;
-
-use crate::steps::steps;
 
 const STEPS: [&str; 3] = [
     "In a browser, open Immich, click your picture, then \"Account settings\" and \"API keys\".",

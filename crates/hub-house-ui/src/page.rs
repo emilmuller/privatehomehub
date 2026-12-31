@@ -29,6 +29,7 @@ use crate::{
     automations::{self, AUTOMATION, AllAutomations, AutomationPage},
     controls,
     details::Details,
+    import,
     signs,
     state::{House, act},
     tile::{MenuOn, Tiles, menu},
@@ -101,6 +102,8 @@ impl HousePage {
             .detach();
             let automations = AllAutomations::of(cx);
             cx.observe(&automations, |_, _, cx| cx.notify()).detach();
+            let waiting = import::Waiting::of(cx);
+            cx.observe(&waiting, |_, _, cx| cx.notify()).detach();
             let keys = ListKeys::new("Rooms", cx);
             keys.focus(window, cx);
             Self {
@@ -554,7 +557,7 @@ fn nothing(cx: &App) -> AnyElement {
     let may_add = add::may_add(cx);
     let words = match (may_add, is_in_charge) {
         (_, true) => {
-            "Add devices that have a Matter QR code, or connect a system that you already use, such as Home Assistant."
+            "Add devices that have a Matter QR code, move here from Home Assistant, or connect a system that you already use."
         }
         (true, false) => {
             "Add devices that have a Matter QR code. An administrator can connect systems such as Home Assistant."
@@ -584,6 +587,10 @@ fn nothing(cx: &App) -> AnyElement {
                 .when(may_add, |this| {
                     let add = Button::new("add", "Add device").primary().large();
                     this.child(add.on_click(|_, window, cx| add::open(window, cx)))
+                })
+                .when(import::may_import(cx), |this| {
+                    let import = Button::new("import", "Import from Home Assistant").large();
+                    this.child(import.on_click(|_, window, cx| import::open(window, cx)))
                 })
                 .when(is_in_charge, |this| {
                     let connect = Button::new("connect", "Connect a system").large();
@@ -882,6 +889,9 @@ fn ask_what_to_add(place: Point<Pixels>, window: &mut Window, cx: &mut App) {
     }
     options
         .push((Picked::from("New automation").icon(Icon::Named("automation")), |_, cx| automations::ask_for_new(cx)));
+    if import::may_import(cx) {
+        options.push((Picked::from("Import from Home Assistant").icon(Icon::Download), import::open));
+    }
     let (options, does): (Vec<_>, Vec<_>) = options.into_iter().unzip();
     let pick = move |index: usize, window: &mut Window, cx: &mut App| {
         if let Some(does) = does.get(index) {
@@ -924,6 +934,14 @@ pub fn show_automation(id: Uuid, cx: &mut App) {
 fn show_place(place: Place, cx: &mut App) {
     let look = move |window: &mut Window, cx: &mut App| {
         HousePage::of(window, cx).update(cx, |page, cx| page.go(place, cx));
+    };
+    go_to_and(HOUSE.id, look, cx);
+}
+
+/// The page with all automations, from anywhere in the app.
+pub fn show_automations(cx: &mut App) {
+    let look = move |window: &mut Window, cx: &mut App| {
+        HousePage::of(window, cx).update(cx, |page, cx| page.show_automations(None, cx));
     };
     go_to_and(HOUSE.id, look, cx);
 }

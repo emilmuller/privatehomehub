@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use data_encoding::BASE64;
 use hub_house::{Around, Matter, Node, SmartHome};
-use hub_house_line::{Guest, News, Offer, Row, RuleFile};
+use hub_house_line::{Guest, GuestNow, News, Offer, Row, RuleFile};
 use hub_matter::{
     Controller, Keys, Packets, Value,
     pretend::{CODE, Fault, Model, Network, Pretend, Unboxed, Updates, firmware},
@@ -566,9 +566,22 @@ async fn automations_use_what_plugins_bring() {
             json!({ "kind": "light", "state": state, "is_on": is_on, "can": ["on", "off"], "reachable": true }),
         )
     };
-    let (_, mut news) = home.home.follow();
-    let known = home.home.hear_guests(vec![pump(20.), lamp(false)], true).unwrap();
-    assert_eq!(known.iter().map(|one| one.graph.as_deref()).collect::<Vec<_>>(), [Some("value"), Some("is_on")]);
+    let (mut news, mut more) = (home.home.follow().1, home.home.follow().1);
+    let mut known = async |is_it: &dyn Fn(&[GuestNow]) -> bool| {
+        let next = async {
+            loop {
+                if let News::Guests { guests } = more.recv().await.unwrap()
+                    && is_it(&guests)
+                {
+                    return guests;
+                }
+            }
+        };
+        timeout(Duration::from_secs(10), next).await.expect("nothing is known about them")
+    };
+    home.home.hear_guests(vec![pump(20.), lamp(false)], true).unwrap();
+    let both = known(&|_| true).await;
+    assert_eq!(both.iter().map(|one| one.graph.as_deref()).collect::<Vec<_>>(), [Some("value"), Some("is_on")]);
     let in_code = async {
         loop {
             let in_code = home.home.in_code().await.unwrap();
@@ -632,20 +645,18 @@ async fn automations_use_what_plugins_bring() {
     assert_eq!(graph.last.map(|last| last.value), Some(json!(26.)));
 
     // Somebody turns the lamp off in the hub, and changes their mind.
-    let by_hand = async |home: &SmartHome, wanted: bool| {
-        while home.hear_guests(Vec::new(), false).is_ok()
-            && home.hear_guests(vec![lamp(!wanted)], false).unwrap()[0].by_hand.is_some() != wanted
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+    let is_by_hand = |wanted: bool| {
+        move |guests: &[GuestNow]| guests.iter().any(|one| one.id.as_u128() == 2 && one.by_hand.is_some() == wanted)
     };
     home.home.guest_by_hand(Uuid::from_u128(2), &Command::new("off"));
-    timeout(Duration::from_secs(10), by_hand(&home.home, true)).await.unwrap();
+    home.home.hear_guests(vec![lamp(false)], false).unwrap();
+    known(&is_by_hand(true)).await;
     home.home.order(&Guest::key(Uuid::from_u128(2)), &Command::new(AUTOMATIC)).await.unwrap();
     let (number, device, command) = wish().await;
     assert_eq!((device, command), (2, Command::new("on")));
     home.home.guest_did(number, None);
-    timeout(Duration::from_secs(10), by_hand(&home.home, false)).await.unwrap();
+    known(&is_by_hand(false)).await;
+    home.home.hear_guests(vec![lamp(true)], false).unwrap();
     let (number, device, _) = wish().await;
     assert_eq!(device, 1, "the lamp is on again");
     home.home.guest_did(number, None);

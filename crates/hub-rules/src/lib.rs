@@ -7,7 +7,9 @@
 //! - **The smart home runs them** (`hub-house`), next to the devices and without the hub. It gets all of them whenever one
 //!   has changed or it has started, and says what each rule is doing (`now`).
 
+mod importing;
 mod now;
+mod old;
 mod routes;
 mod sharing;
 mod store;
@@ -38,6 +40,7 @@ use serde_json::Value;
 use tokio::sync::{Mutex, OnceCell, broadcast::error::RecvError};
 use uuid::Uuid;
 
+use importing::Import;
 use now::Now;
 pub use routes::router;
 use store::Row;
@@ -133,6 +136,7 @@ struct Inner {
     running: RwLock<Vec<Running>>,
     /// Two changes at the same time could each be fine and not fit together.
     changing: Mutex<()>,
+    import: Mutex<Option<Import>>,
 }
 
 struct Running {
@@ -169,6 +173,7 @@ impl Automations {
             checker: OnceCell::new(),
             running: RwLock::default(),
             changing: Mutex::default(),
+            import: Mutex::default(),
         }))
     }
 
@@ -552,7 +557,9 @@ impl Automations {
 
     /// Has the smart home run what is there now.
     async fn sync(&self) -> Result<()> {
-        let new = compiled(self.everything().await?);
+        let all = self.everything().await?;
+        self.wait_again(&all.iter().map(|(_, row)| row.automation).collect::<Vec<_>>()).await?;
+        let new = compiled(all);
         let ask = Ask::Rules { files: files(&new) };
         let changed = {
             let mut running = self.0.running.write();
@@ -635,6 +642,7 @@ impl Automations {
 
     /// Keeps the smart home up to date, for as long as the hub runs.
     pub async fn keep_up(self, tell: Tell) {
+        self.clear_imports().await;
         let (mut news, mut from_rules) = (self.0.live.listen_for_all(), self.0.plugins.from_rules());
         let (mut is_stale, mut has_moved) = (true, true);
         loop {

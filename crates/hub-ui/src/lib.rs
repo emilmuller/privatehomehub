@@ -93,6 +93,7 @@ mod sign;
 mod slider;
 mod smooth;
 mod spring;
+mod steps;
 mod style;
 mod swatches;
 mod system;
@@ -220,6 +221,7 @@ pub use sign::{OneOfTwo, Sign};
 pub use slider::Slider;
 pub use smooth::{JustClosed, Smooth, smooth};
 pub use spring::{Spring, Springs};
+pub use steps::steps;
 pub use style::{
     ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TEXT_FONTS,
     TextSize, font_for_pictures, high, home_place, outlook, pt, set_night, set_place, set_weather, small_letters, wide,

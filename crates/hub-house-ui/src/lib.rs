@@ -12,6 +12,7 @@
 //! - `arrange` is the window with all floors and rooms, and what can be done with each of them.
 //! - `add` is the window for a new device, `scan` reads its code with the camera, and both only exist for the hub's own
 //!   smart home.
+//! - `import` is the window for moving here from Home Assistant, and the list of the automations that wait since then.
 //! - `plugins` and `form` are where an administrator adds them, on the page with everything that is connected.
 
 mod add;
@@ -24,6 +25,7 @@ mod dial;
 mod element;
 mod form;
 mod history;
+mod import;
 mod page;
 mod plugins;
 mod preview;

@@ -1,0 +1,171 @@
+//! Moving a home from Home Assistant to here, with a backup of it. The keys of its networks take the place of the ones
+//! that the smart home has made for itself, so it begins anew with them while it runs.
+
+use std::{path::PathBuf, time::Duration};
+
+use hub_protocol::house::InBackup;
+use parking_lot::Mutex;
+use tokio::{
+    sync::{Notify, oneshot},
+    task::spawn_blocking,
+    time::sleep,
+};
+
+use crate::{Backup, SmartHome, SmartHomeError, home::refused};
+
+/// What the old network still had to write down is written by then.
+const SETTLED: Duration = Duration::from_millis(600);
+const TAKEN: &str = "Your hub already has Matter devices of its own, so the devices in this backup can't be imported. Share \
+                     each one with your hub instead: select “Share device” on its page in Home Assistant, and enter the \
+                     code here under + > Add device.";
+const NOTHING: &str = "There are no Matter devices in this backup";
+
+/// A backup that somebody imports right now.
+#[derive(Default)]
+pub struct Import {
+    next: Mutex<Option<(Backup, oneshot::Sender<Result<(), SmartHomeError>>)>>,
+    begins: Notify,
+}
+
+impl SmartHome {
+    async fn open_backup(&self, file: PathBuf) -> Result<Backup, SmartHomeError> {
+        let unpack = self.0.folder.clone();
+        let opened = spawn_blocking(move || Backup::open(file, &unpack)).await.map_err(std::io::Error::from)?;
+        opened.or_else(|error| refused(error.to_string()))
+    }
+
+    /// What there is in a backup of Home Assistant.
+    pub(crate) async fn look_into(&self, file: PathBuf) -> Result<InBackup, SmartHomeError> {
+        let backup = self.open_backup(file).await?;
+        Ok(InBackup { problem: self.problem(&backup)?.map(str::to_owned), ..backup.found() })
+    }
+
+    /// Why its devices can't be taken over.
+    fn problem(&self, backup: &Backup) -> Result<Option<&'static str>, SmartHomeError> {
+        let broken = |error: anyhow::Error| SmartHomeError::Safe(error.to_string());
+        let Some(theirs) = &backup.keys else { return Ok(Some(NOTHING)) };
+        let Some(own) = self.secrets().matter().map_err(broken)? else { return Ok(None) };
+        let home = |keys: &hub_matter::Keys| keys.home().map_err(|error| broken(error.into()));
+        let is_free = self.0.devices.lock().is_empty() || home(&own)? == home(theirs)?;
+        Ok((!is_free).then_some(TAKEN))
+    }
+
+    /// Takes over the devices and the network. The history follows.
+    pub(crate) async fn import(&self, file: PathBuf) -> Result<(), SmartHomeError> {
+        self.hand_over(self.open_backup(file).await?).await
+    }
+
+    async fn hand_over(&self, backup: Backup) -> Result<(), SmartHomeError> {
+        if let Some(problem) = self.problem(&backup)? {
+            return refused(problem);
+        }
+        let (done, is_done) = oneshot::channel();
+        *self.0.import.next.lock() = Some((backup, done));
+        self.0.import.begins.notify_one();
+        is_done.await.unwrap_or_else(|_| refused("The import was interrupted. Try again."))
+    }
+
+    /// Returns when nobody may talk with the devices any more, because the keys change.
+    pub(crate) async fn begins_anew(&self) {
+        self.0.import.begins.notified().await;
+    }
+
+    /// Does what waits, now that nobody talks with the devices.
+    pub(crate) async fn change_keys(&self) {
+        let Some((backup, done)) = self.0.import.next.lock().take() else { return };
+        sleep(SETTLED).await;
+        let taken = self.take_backup(&backup);
+        if taken.is_ok() {
+            let home = self.clone();
+            drop(spawn_blocking(move || home.take_history(&backup)));
+        }
+        let _ = done.send(taken);
+    }
+
+    /// Everything but the history.
+    pub fn take_backup(&self, backup: &Backup) -> Result<(), SmartHomeError> {
+        if let Some(problem) = self.problem(backup)? {
+            return refused(problem);
+        }
+        let Some(keys) = &backup.keys else { return refused(NOTHING) };
+        let broken = |error: anyhow::Error| SmartHomeError::Safe(error.to_string());
+        if let Some(network) = &backup.network {
+            self.secrets().keep_thread(network).map_err(broken)?;
+        }
+        self.secrets().keep_matter(keys).map_err(broken)?;
+        let count = self.take_over(&backup.names)?;
+        tracing::info!(devices = count, "Imported from Home Assistant");
+        Ok(())
+    }
+
+    /// Can take minutes.
+    pub fn take_history(&self, backup: &Backup) -> usize {
+        let Some(recorded) = backup.recorded() else { return 0 };
+        match self.take_over_recorded(&recorded, &backup.entities) {
+            Ok(count) => {
+                tracing::info!(values = count, "Imported the history of Home Assistant");
+                count
+            }
+            Err(error) => {
+                tracing::warn!("The history of Home Assistant can't be imported: {error}");
+                0
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use hub_house_line::News;
+    use hub_matter::Keys;
+    use zeroize::Zeroizing;
+
+    use super::*;
+    use crate::program::keep_in_touch;
+
+    fn backup(lamp: &str) -> Backup {
+        let mut backup = Backup::default();
+        backup.keys = Some(Keys::new().unwrap());
+        backup.network = Some(Zeroizing::new(vec![0x0E, 8, 0, 0xFF]));
+        backup.names = BTreeMap::from([(15, lamp.to_owned())]);
+        backup
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_home_moves_in_while_the_smart_home_runs() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = SmartHome::open(folder.path()).unwrap();
+        let (end, ended) = oneshot::channel::<()>();
+        let running = {
+            let home = home.clone();
+            tokio::spawn(async move { keep_in_touch(&home, None, async { drop(ended.await) }).await })
+        };
+        while home.secrets().matter().unwrap().is_none() {
+            sleep(Duration::from_millis(20)).await;
+        }
+        let (rows, mut news) = home.follow();
+        assert!(rows.is_empty());
+
+        let backup = backup("Lamp");
+        let theirs = backup.keys.as_ref().unwrap().home().unwrap();
+        home.hand_over(backup).await.unwrap();
+        assert_eq!(home.secrets().matter().unwrap().unwrap().home().unwrap(), theirs);
+        assert_eq!(home.secrets().thread().unwrap().unwrap().as_slice(), [0x0E, 8, 0, 0xFF]);
+        let said = news.recv().await.unwrap();
+        let News::Changed { rows } = said else { panic!("the hub hears of the devices at once: {said:?}") };
+        assert_eq!(rows[0].name, "Lamp");
+
+        // It talks with them now, and nobody else can take the place of these.
+        while home.0.matter.read().is_none() {
+            sleep(Duration::from_millis(20)).await;
+        }
+        let other = home.hand_over(self::backup("Other")).await.unwrap_err();
+        assert!(other.to_string().contains("Share"), "{other}");
+        let nothing = home.hand_over(Backup::default()).await.unwrap_err();
+        assert_eq!(nothing.to_string(), NOTHING);
+        drop(end);
+        running.await.unwrap().unwrap();
+    }
+}

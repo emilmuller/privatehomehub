@@ -11,12 +11,14 @@ use uuid::Uuid;
 mod adding;
 mod automations;
 mod firmware;
+mod importing;
 mod inside;
 mod layout;
 
 pub use adding::*;
 pub use automations::*;
 pub use firmware::*;
+pub use importing::*;
 pub use inside::*;
 pub use layout::*;
 

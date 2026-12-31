@@ -42,7 +42,8 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
 - **One automation for one purpose,** so that people can turn it off without losing something else. Use the values of
   another one with `import { house } from "./house"`. The name of its file is in the list.
 - **What could hurt somebody is not for rules:** opening a door or a gate, or turning off an alarm. They can close and lock.
-- **A heater that nobody watches** needs a limit in the same file, such as at most two hours or a temperature.
+- **A heater that nobody watches** needs a limit in the same file, such as at most two hours or a temperature. If it follows
+  a sensor, say with `ifUnknown(false)` that it goes off while the sensor is silent. Otherwise it would stay on.
 
 Something that happens, and something that waits:
 
@@ -73,7 +74,8 @@ class VirtualThermostat extends Thermostat {
 
   constructor(name: string, heater: Switch, private readonly sensor: TemperatureSensor) {
     super(name);
-    this.keep(heater.isOn, this.isHeating);
+    // Without the sensor nobody notices when it gets too warm, so the heater goes off.
+    this.keep(heater.isOn, () => this.isHeating.ifUnknown(false));
   }
 }
 

@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use hub_house_line::{Ask, Guest, GuestNow};
+use hub_house_line::{Ask, Guest};
 use hub_protocol::house::{Command, OWN};
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -124,8 +124,7 @@ impl Plugins {
     }
 
     async fn tell_smart_home(&self, guests: Vec<Guest>, all: bool) -> Result<()> {
-        let known: Vec<GuestNow> = self.ask_smart_home(&Ask::Guests { guests, all }).await?;
-        house::keep(&self.0.home, &known).await
+        self.ask_smart_home::<Value>(&Ask::Guests { guests, all }).await.map(drop)
     }
 
     fn name_of(&self, plugin: Uuid) -> Option<String> {
