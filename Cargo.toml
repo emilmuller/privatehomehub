@@ -39,6 +39,7 @@ hub-disk = { path = "crates/hub-disk" }
 hub-earth = { path = "crates/hub-earth" }
 hub-gpu = { path = "crates/hub-gpu" }
 hub-crypto = { path = "crates/hub-crypto" }
+hub-thread = { path = "crates/hub-thread" }
 hub-tls = { path = "crates/hub-tls" }
 hub-tables = { path = "crates/hub-tables" }
 hub-talk = { path = "crates/hub-talk" }
@@ -212,6 +213,11 @@ blitz-traits = { version = "=0.3.0-beta.8", default-features = false }
 anyrender = { version = "0.16.0", default-features = false }
 anyrender_vello_cpu = { version = "0.20.0", default-features = false, features = ["multithreading"] }
 blake3 = "1.8.9"
+critical-section = { version = "1.2.0", features = ["std"] }
+embassy-time = { version = "0.5.2", features = ["std", "generic-queue-64"] }
+embedded-io-async = { version = "0.7.0", features = ["std"] }
+# The hub is a whole node of a Thread network: a router that devices register with. Built from C++ by its build script.
+openthread = { version = "0.5.0", default-features = false, features = ["rcp", "ftd", "srp-server", "border-router", "service", "slaac", "ecdsa", "netdata-publisher", "netdiag-client", "mesh-diag", "child-supervision", "heap-int-65528", "log"] }
 peniko = "0.6.1"
 kurbo = "0.13.2"
 bytemuck = "1.25.2"
@@ -251,6 +257,7 @@ http = "1.4"
 calamine = "0.40.0"
 cfb = "0.17.0"
 office_oxide = { version = "0.1.17", default-features = false }
+rand_core = "0.10.1"
 rtf-parser-tt = "0.7.0"
 emf-core = { version = "0.1.2", default-features = false, features = ["svg"] }
 hayro = "0.10.0"
@@ -285,6 +292,7 @@ imara-diff = "0.2.0"
 interprocess = { version = "2.4.11", features = ["tokio"] }
 # The shortcut that works in every program. By the makers of `tray-icon`.
 global-hotkey = "0.11.0"
+serial2 = "0.2.41"
 tray-icon = "0.29.0"
 instant-acme = "0.8.6"
 jiff = { version = "1.1.1", features = ["js", "serde"] }

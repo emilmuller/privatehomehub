@@ -286,6 +286,7 @@ flowchart LR
 | `hub-runner-ui` | Runs such a program in the app and shows it |
 | `hub-libraries` | The npm libraries that such programs import: gets them once and makes files for a browser out of them |
 | `hub-plugins` | Programs that connect the hub with something else, such as Home Assistant, and the devices in the house |
+| `hub-thread` | Makes the hub a member of a Thread network through an antenna with the usual radio firmware, with OpenThread inside the hub |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-hearing` | Writes down what people say in recordings and videos, with a model that runs on the hub |
