@@ -8,10 +8,14 @@ use hub_ui::{ActiveStyle, StyledText, progress_ring};
 use hub_views::house::find;
 use uuid::Uuid;
 
-use crate::{state::House, tile::Tiles};
+use crate::{automations::Glance, state::House, tile::Tiles};
 
 /// Draws the parts that are about the house.
 pub fn element(part: &Part, _: &mut Window, cx: &mut Context<Live>) -> Option<AnyView> {
+    if let Part::Automation { id, code } = part {
+        let (id, code) = (*id, *code);
+        return Some(Live::with(cx, move |cx| Glance::new(id, code, cx)));
+    }
     let Part::Devices { ids, room, kind, title } = part.clone() else { return None };
     Some(Live::with(cx, |cx| {
         let house = House::of(cx);

@@ -1,9 +1,10 @@
 //! The icons of devices, and what they shine in.
 
-use gpui_kit::{Hsla, rgb};
+use gpui_kit::prelude::*;
+use gpui_kit::{Div, Hsla, Pixels, div, rgb};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_colors::Hue;
-use hub_ui::{Icon, Style};
+use hub_ui::{Icon, Style, legible};
 use hub_views::house;
 
 pub fn icon(device: &Device) -> Icon {
@@ -13,6 +14,38 @@ pub fn icon(device: &Device) -> Icon {
 /// Anything nobody has drawn looks like something to read about.
 pub fn named(name: &str) -> Icon {
     Icon::named(name).unwrap_or(Icon::Info)
+}
+
+/// Whether it is on without a reason to look there, such as a heater that has nothing to do.
+pub fn rests(device: &Device) -> bool {
+    device.is_on == Some(true) && device.kind == DeviceKind::Climate && !house::is_busy(device)
+}
+
+/// Its icon in a circle, which shines while it is on.
+pub fn badge(device: &Device, size: Pixels, style: &Style) -> Div {
+    let c = &style.colors;
+    let tint = tint(device, style);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(size)
+        .rounded_full()
+        .map(|this| match device.is_on == Some(true) && device.reachable {
+            true if rests(device) && style.dark => this.bg(tint.opacity(0.18)).text_color(tint),
+            true if rests(device) => this.bg(tint.opacity(0.18)).text_color(legible(tint, gpui_kit::white(), 3.8)),
+            true => this.bg(tint).text_color(ink_on(tint)),
+            false => this.bg(c.subtle_hover).text_color(c.text_secondary),
+        })
+        .child(icon(device).size(size * 0.53).plain())
+}
+
+/// Dark on what shines, and light on what does not.
+fn ink_on(color: Hsla) -> Hsla {
+    let light = color.to_rgb();
+    let light = 0.299 * light.r + 0.587 * light.g + 0.114 * light.b;
+    if light > 0.55 { gpui_kit::black().opacity(0.78) } else { gpui_kit::white() }
 }
 
 /// The color of the light that a lamp gives. Warm white if it does not say.

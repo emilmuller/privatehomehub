@@ -1,17 +1,25 @@
 //! The devices at home: what they do, which room they are in, and what is worth knowing about all of them.
 
+mod adding;
+pub mod automations;
+mod firmware;
+mod graph;
 mod notes;
 mod plugins;
+pub mod preview;
 mod wishes;
 mod words;
 
-use hub_protocol::house::{Command, Device, DeviceKind};
+use hub_protocol::house::{AUTOMATIC, Command, Device, DeviceKind};
 use uuid::Uuid;
 
+pub use adding::{AddStep, CodeKind, StepState, add_steps, grouped, kind_of_code, new_device};
+pub use firmware::{about_update, how_far, share_done};
+pub use graph::{Mark, Range, Span, exactly, in_their_unit, levels, marks, yes_or_no};
 pub use notes::{AtHome, Note, Weight, at_home, notes, warmth, warmth_inside};
 pub use plugins::how_it_is;
 pub use wishes::{SETTLES, ToSend, Wishes};
-pub use words::{by_click, how, icon, is_busy, level, measure, plain, question};
+pub use words::{by_click, how, how_beside, icon, is_busy, level, measure, plain, question, says_nothing};
 
 /// What stands under each other for one room, or for everything that is in none.
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +50,15 @@ pub fn find(all: &[Device], ids: &[Uuid], room: Option<&str>, kind: Option<Devic
     let mut found: Vec<Device> = all.iter().filter(fits).cloned().collect();
     found.sort_by_key(|device| (device.kind, device.name.to_lowercase()));
     found
+}
+
+/// Its name, with the room if others are called the same.
+pub fn full_name(device: &Device, all: &[Device]) -> String {
+    let is_shared = all.iter().any(|other| other.id != device.id && !other.hidden && other.name == device.name);
+    match &device.room {
+        Some(room) if is_shared => format!("{}, {room}", device.name),
+        _ => device.name.clone(),
+    }
 }
 
 /// The names of all rooms, in the order of the alphabet.
@@ -127,6 +144,11 @@ pub fn expect(device: &mut Device, command: &Command) {
         "unlock" => state(device, "unlocking"),
         "play" => state(device, "playing"),
         "pause" => state(device, "paused"),
+        AUTOMATIC => {
+            if let Some(by_hand) = device.details.by_hand.take() {
+                expect(device, &by_hand.wants);
+            }
+        }
         _ => {}
     }
 }
@@ -156,6 +178,19 @@ mod tests {
         });
         whole.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         serde_json::from_value(whole).unwrap()
+    }
+
+    #[test]
+    fn devices_with_the_same_name_are_told_apart() {
+        let one = |name: &str, room: Option<&str>| device(json!({ "id": Uuid::new_v4(), "name": name, "room": room }));
+        let all = [
+            one("Ceiling", Some("Hall")),
+            one("Ceiling", Some("Kitchen")),
+            one("Sofa lamp", Some("Hall")),
+            one("Ceiling", None),
+        ];
+        let names = all.iter().map(|device| full_name(device, &all)).collect::<Vec<_>>();
+        assert_eq!(names, ["Ceiling, Hall", "Ceiling, Kitchen", "Sofa lamp", "Ceiling"]);
     }
 
     #[test]

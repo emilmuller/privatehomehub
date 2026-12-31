@@ -622,6 +622,12 @@ impl Composer {
         .detach();
     }
 
+    /// Words that somebody goes on with.
+    pub fn begin_with(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let words = words.to_owned();
+        self.text.update(cx, |text, cx| text.set_value(words, window, cx));
+    }
+
     /// Folders are for the AI to work in. Everything else goes along with the message, except that what is no picture goes
     /// into the folder if the AI works in one already.
     pub fn drop_in(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {

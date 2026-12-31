@@ -1,10 +1,13 @@
 //! All devices in the house, for every window that shows some of them, the way they are about to be: see [`Wishes`].
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use gpui_kit::{App, Context, Entity, SharedString, Window};
 use hub_app::{Account, AskHub, Loaded, failure, keep, online};
-use hub_client::protocol::house::{ChangeDevice, Command, Device, HOUSE};
+use hub_client::protocol::house::{ChangeDevice, Command, Device, HOUSE, UseDevice};
 use hub_ui::Sure;
 use hub_views::house::{SETTLES, ToSend, Wishes, names_of_rooms, question};
 use uuid::Uuid;
@@ -16,6 +19,10 @@ pub struct House {
     all: Loaded<Vec<Device>>,
     wishes: Wishes,
     trouble: HashMap<Uuid, SharedString>,
+    /// What only private automations have, and which one it is. Known for as long as somebody looks at it.
+    own: HashMap<Uuid, (Uuid, Device)>,
+    /// What this person has removed. Its windows close by themselves.
+    removed: HashSet<Uuid>,
 }
 
 impl House {
@@ -23,7 +30,13 @@ impl House {
         keep(cx, |cx| {
             let fetch = |session: hub_client::Session| async move { session.house().await };
             Loaded::follow(cx, &[HOUSE], |this: &mut Self| &mut this.all, fetch);
-            Self { all: Loaded::Loading, wishes: Wishes::default(), trouble: HashMap::new() }
+            Self {
+                all: Loaded::Loading,
+                wishes: Wishes::default(),
+                trouble: HashMap::new(),
+                own: HashMap::new(),
+                removed: HashSet::new(),
+            }
         })
     }
 
@@ -38,12 +51,40 @@ impl House {
     }
 
     pub fn device(&self, id: Uuid) -> Option<Device> {
+        if let Some((_, own)) = self.own.get(&id) {
+            return self.wishes.shown(std::slice::from_ref(own)).pop();
+        }
         self.devices()?.into_iter().find(|device| device.id == id)
+    }
+
+    /// What a private automation has, as its page has just heard. Nothing if it isn't private.
+    pub fn knows_own(&mut self, automation: Uuid, own: &[Device], cx: &mut Context<Self>) {
+        let known = self.own.values().filter(|(of, _)| *of == automation).count();
+        if known == own.len() && own.iter().all(|one| self.own.get(&one.id).is_some_and(|(_, known)| known == one)) {
+            return;
+        }
+        self.own.retain(|_, (of, _)| *of != automation);
+        self.own.extend(own.iter().map(|one| (one.id, (automation, one.clone()))));
+        cx.notify();
+    }
+
+    /// Whether only a private automation has it. Then its page is the only place for it.
+    pub fn is_own(&self, id: Uuid) -> bool {
+        self.own.contains_key(&id)
     }
 
     /// Why the last thing that somebody wanted from it did not work.
     pub fn trouble(&self, id: Uuid) -> Option<SharedString> {
         self.trouble.get(&id).cloned()
+    }
+
+    pub fn is_removed_here(&self, id: Uuid) -> bool {
+        self.removed.contains(&id)
+    }
+
+    pub fn has_removed(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.removed.insert(id);
+        cx.notify();
     }
 
     /// The names of all rooms, in the order of the alphabet.
@@ -63,14 +104,20 @@ impl House {
     fn ask(&mut self, id: Uuid, command: Command, confirmed: bool, cx: &mut Context<Self>) {
         self.trouble.remove(&id);
         if let Some(first) = self.wishes.ask(id, command, confirmed) {
-            Self::send(id, first, cx);
+            self.send(id, first, cx);
         }
         cx.notify();
     }
 
-    fn send(id: Uuid, (command, confirmed): ToSend, cx: &mut Context<Self>) {
+    fn send(&self, id: Uuid, (command, confirmed): ToSend, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.use_device(id, &command, confirmed).await });
+        let own = self.own.get(&id).map(|(automation, _)| *automation);
+        let answer = online(cx, async move {
+            match own {
+                Some(automation) => session.use_own_device(automation, id, &UseDevice { command, confirmed }).await,
+                None => session.use_device(id, &command, confirmed).await,
+            }
+        });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let turn = this.update(cx, |this, cx| this.sent(id, answer, cx))?;
@@ -99,7 +146,7 @@ impl House {
         }
         let (turn, next) = self.wishes.sent(id)?;
         if let Some(next) = next {
-            Self::send(id, next, cx);
+            self.send(id, next, cx);
         }
         Some(turn)
     }

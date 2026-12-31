@@ -3,19 +3,22 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Hsla, MouseDownEvent, SharedString, Window, div, hsla, px, rgb};
-use hub_app::words::ago;
-use hub_client::protocol::house::{Command, Device, DeviceKind};
+use hub_app::words::{ago, since, time};
+use hub_client::protocol::house::{AUTOMATIC, Command, Device, DeviceKind};
 use hub_colors::Hue;
 use hub_ui::{
-    ActiveStyle, Button, Choice, Icon, Kind, Notice, Picked, Segmented, Slider, StyledText, Swatch, Swatches, Tone,
-    open_beside, region, smooth, switch,
+    ActiveStyle, Button, Choice, Icon, Kind, Notice, Picked, Segmented, Slider, Style, StyledText, Swatch, Swatches,
+    Tone, close_dialog, open_beside, region, smooth, switch,
 };
 use hub_views::house::{self, step};
 use uuid::Uuid;
 
 use crate::{
+    automations::AllAutomations,
+    details::find_cause,
     dial::Dial,
-    signs,
+    history::{History, Place},
+    page, signs,
     state::{House, act},
     tile::menu,
 };
@@ -27,19 +30,38 @@ const SIDE_BY_SIDE: usize = 4;
 
 pub fn open(device: &Device, window: &mut Window, cx: &mut App) {
     let id = device.id;
-    open_beside(device.name.clone(), px(340.), move |_, cx| cx.new(|cx| Controls::new(id, cx)), window, cx);
+    open_beside(
+        device.name.clone(),
+        px(384.),
+        move |window, cx| cx.new(|cx| Controls::new(id, window, cx)),
+        window,
+        cx,
+    );
 }
 
 struct Controls {
     id: Uuid,
     house: Entity<House>,
+    /// What was measured, for a device that has more to say.
+    history: Option<Entity<History>>,
 }
 
 impl Controls {
-    fn new(id: Uuid, cx: &mut Context<Self>) -> Self {
+    fn new(id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let house = House::of(cx);
-        cx.observe(&house, |_, _, cx| cx.notify()).detach();
-        Self { id, house }
+        cx.observe_in(&house, window, |this, house, window, cx| {
+            if house.read(cx).is_removed_here(this.id) {
+                return close_dialog(window, cx);
+            }
+            if let Some(history) = &this.history {
+                history.update(cx, |history, cx| history.renew(cx));
+            }
+            cx.notify();
+        })
+        .detach();
+        let graph = house.read(cx).device(id).and_then(|device| device.details.graph);
+        let history = graph.map(|key| cx.new(|cx| History::new(id, key, Place::Beside, cx)));
+        Self { id, house, history }
     }
 }
 
@@ -55,16 +77,20 @@ fn sends(device: &Device, command: impl Fn(f32) -> Command + 'static) -> impl Fn
     move |share, window, cx| act(&device, command(share), window, cx)
 }
 
-fn button(device: &Device, name: &'static str, label: &'static str, icon: &'static str) -> Option<Button> {
-    let of = device.clone();
-    let press = move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
-        act(&of, Command::new(name), window, cx);
-    };
-    device.can(name).then(|| Button::new(name, label).icon(Icon::Named(icon)).on_click(press))
+/// How bright, how loud or how far open. None for what somebody has to say yes to at every step, which is no way to drag.
+pub fn level(device: &Device, style: &Style) -> Option<Slider> {
+    if !device.can("level") || device.needs_care("level") {
+        return None;
+    }
+    let share = device.level.filter(|_| device.is_on == Some(true) || device.kind == DeviceKind::Media).unwrap_or(0.);
+    let to = |share: f32| Command::to("level", f64::from((share * 100.).round()));
+    let line = Slider::new("level", house::level(device.kind), share as f32 / 100., sends(device, to));
+    let line = line.words(format!("{}%", share.round()));
+    Some(if device.kind == DeviceKind::Light { line.color(signs::tint(device, style)) } else { line })
 }
 
 /// How bright, how warm and which color.
-fn light(device: &Device) -> Vec<AnyElement> {
+pub fn light(device: &Device) -> Vec<AnyElement> {
     let details = &device.details;
     let mut parts = Vec::new();
     let (warmest, coolest) = (details.warmest.unwrap_or(2000.), details.coolest.unwrap_or(6500.));
@@ -186,25 +212,68 @@ fn modes(device: &Device) -> Option<AnyElement> {
     Some(choice.into_any_element())
 }
 
-/// Buttons for everything that is neither on nor off.
-fn deeds(device: &Device) -> Vec<Button> {
+/// Says that somebody has set it by hand although an automation wants something else, until when, and what comes then.
+pub(crate) fn by_hand(device: &Device, cx: &mut App) -> Option<AnyElement> {
+    let by_hand = device.details.by_hand.as_ref()?;
+    let all = AllAutomations::of(cx);
+    let name = by_hand.automation.as_ref().and_then(|file| all.read(cx).in_file(file)).map(|one| one.name.clone());
+    let title = by_hand.until.map_or_else(|| "Manual".into(), |until| format!("Manual until {}", time(until)));
+    let of = device.clone();
+    let resume = Button::new("resume", "Resume automation")
+        .on_click(move |_, window, cx| act(&of, Command::new(AUTOMATIC), window, cx));
+    let words = house::automations::after_by_hand(by_hand, name.as_deref(), region());
+    let notice = Notice::new(Tone::Info, title).text(words);
+    Some(notice.child(div().flex().child(resume)).into_any_element())
+}
+
+/// The automations that use it, for whoever wonders why it does something. A dialog closes when one of them opens.
+pub(crate) fn automations(device: &Device, is_dialog: bool, cx: &mut App) -> Option<AnyElement> {
+    let (all, style) = (AllAutomations::of(cx), cx.style());
+    let about: Vec<_> = all.read(cx).about(device.id).into_iter().map(|one| (one.id, one.name.clone())).collect();
+    let one = move |(id, name): (Uuid, String)| {
+        Button::new(SharedString::from(format!("automation {id}")), name).icon(Icon::Named("automation")).on_click(
+            move |_, window, cx| {
+                page::show_automation(id, cx);
+                if is_dialog {
+                    close_dialog(window, cx);
+                }
+            },
+        )
+    };
+    (!about.is_empty()).then(|| {
+        let links = div().flex().flex_wrap().gap(px(6.)).children(about.into_iter().map(one));
+        let title = div().text_strong(&style).child("Automations");
+        div().flex().flex_col().gap(px(8.)).child(title).child(links).into_any_element()
+    })
+}
+
+/// Buttons for everything that is neither on nor off. Short ones have only an icon.
+pub fn deeds(device: &Device, is_short: bool) -> Vec<Button> {
     let is_playing = device.state.as_deref() == Some("playing");
+    let is_media = device.kind == DeviceKind::Media;
+    let opens = if device.kind == DeviceKind::Lock { "door" } else { "up" };
     let known = [
-        button(device, "open", "Open", if device.kind == DeviceKind::Lock { "door" } else { "up" }),
-        button(device, "stop", "Stop", "stop"),
-        button(device, "close", "Close", "down"),
-        button(device, "previous", "Previous", "skip-back"),
-        button(device, "play", "Play", "play").filter(|_| !is_playing),
-        button(device, "pause", "Pause", "pause").filter(|_| is_playing || device.kind != DeviceKind::Media),
-        button(device, "next", "Next", "skip-next"),
-        button(device, "start", "Start", "play"),
-        button(device, "dock", "Return to dock", "home"),
-        button(device, "lock", "Lock", "lock").filter(|_| device.is_on != Some(false)),
-        button(device, "unlock", "Unlock", "unlock").filter(|_| device.is_on != Some(true)),
-        button(device, "disarm", "Disarm", "unlock").filter(|_| device.is_on != Some(false)),
-        button(device, "run", "Run", "play"),
+        ("open", "Open", opens, true),
+        ("stop", "Stop", "stop", true),
+        ("close", "Close", "down", true),
+        ("previous", "Previous", "skip-back", true),
+        ("play", "Play", "play", !is_playing),
+        ("pause", "Pause", "pause", is_playing || !is_media),
+        ("next", "Next", "skip-next", true),
+        ("start", "Start", "play", true),
+        ("dock", "Return to dock", "home", true),
+        ("lock", "Lock", "lock", device.is_on != Some(false)),
+        ("unlock", "Unlock", "unlock", device.is_on != Some(true)),
+        ("disarm", "Disarm", "unlock", device.is_on != Some(false)),
+        ("run", "Run", "play", true),
     ];
-    known.into_iter().flatten().collect()
+    let known = known.into_iter().filter(|(name, _, _, fits)| *fits && device.can(name));
+    let button = |(name, label, icon, _)| {
+        let (of, icon) = (device.clone(), Icon::Named(icon));
+        let button = if is_short { Button::icon_only(name, icon, label) } else { Button::new(name, label).icon(icon) };
+        button.on_click(move |_, window, cx| act(&of, Command::new(name), window, cx))
+    };
+    known.map(button).collect()
 }
 
 impl Render for Controls {
@@ -217,19 +286,7 @@ impl Render for Controls {
             return div().text_body(&style).text_color(c.text_secondary).child(words);
         };
         let is_on = device.is_on == Some(true);
-        let color = signs::tint(&device, &style);
-        let sign = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(44.))
-            .rounded_full()
-            .map(|this| match is_on {
-                true => this.bg(color).text_color(crate::tile::ink_on(color)),
-                false => this.bg(c.subtle_hover).text_color(c.text_secondary),
-            })
-            .child(signs::icon(&device).size(px(24.)).plain());
+        let sign = signs::badge(&device, px(44.), &style);
         let switches = device.can("on") && device.can("off");
         let of = device.clone();
         let power = switches.then(|| {
@@ -243,7 +300,7 @@ impl Render for Controls {
             Some(state) => house::plain(state),
             None => house::how(&device, region()),
         };
-        let place = device.room.clone().unwrap_or_else(|| "No room".into());
+        let place = device.room.clone();
         let heading = div()
             .flex()
             .items_center()
@@ -253,23 +310,37 @@ impl Render for Controls {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().text_strong(&style).child(if how.is_empty() { place.clone() } else { how }))
-                    .child(div().truncate().text_caption(&style).child(place)),
+                    .child(div().truncate().text_strong(&style).child(match (how.is_empty(), &place) {
+                        (true, Some(place)) => place.clone(),
+                        _ => how,
+                    }))
+                    .children(place.map(|place| div().truncate().text_caption(&style).child(place))),
             )
             .children(power);
-        let level = device.can("level").then(|| {
-            let share = device.level.filter(|_| is_on || device.kind == DeviceKind::Media).unwrap_or(0.);
-            let to = |share: f32| Command::to("level", f64::from((share * 100.).round()));
-            let line = Slider::new("level", house::level(device.kind), share as f32 / 100., sends(&device, to));
-            let line = line.words(format!("{}%", share.round()));
-            if device.kind == DeviceKind::Light { line.color(color) } else { line }
-        });
-        // Somebody has to say yes to every step then, which is no way to drag.
-        let level = level.filter(|_| !device.needs_care("level"));
+        let level = level(&device, &style);
         let lamp = if device.kind == DeviceKind::Light { light(&device) } else { Vec::new() };
-        let deeds = deeds(&device);
+        let deeds = deeds(&device, false);
         let deeds = (!deeds.is_empty()).then(|| div().flex().flex_wrap().justify_center().gap(px(8.)).children(deeds));
         let trouble = self.house.read(cx).trouble(self.id);
+        let of = device.clone();
+        let offline = (!device.reachable).then(|| {
+            let silent = match device.silent_since {
+                Some(moment) => format!("It hasn't answered since {}.", since(moment)),
+                None => "It doesn't answer.".into(),
+            };
+            let why = format!("{silent} Check that it has power, or a battery that isn't empty.");
+            let words = div().text_body(&style).text_color(c.text_secondary).child(why);
+            div().flex().flex_col().gap(px(8.)).child(words).child(div().flex().child(find_cause(&device.name)))
+        });
+        let is_own = self.house.read(cx).is_own(self.id);
+        // The graph says when it changed, and an offline device hasn't.
+        let changed = device.reachable && self.history.is_none() && !is_own;
+        let details = device.details.inside.is_some().then(|| {
+            Button::new("details", "Details").icon(Icon::Info).kind(Kind::Subtle).on_click(move |_, window, cx| {
+                page::show_details(&of, cx);
+                close_dialog(window, cx);
+            })
+        });
         let of = device.clone();
         let more = Button::icon_only("more", Icon::More, "More options").kind(Kind::Subtle);
         let more = div()
@@ -286,18 +357,29 @@ impl Render for Controls {
                     .in_gap(px(18.))
                     .children(trouble.map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words))),
             )
+            .children(offline)
+            .children(by_hand(&device, cx))
             .children(level)
             .children(lamp)
             .children(target(&device, cx))
             .children(modes(&device))
             .children(deeds)
+            .children(self.history.clone())
+            .children(automations(&device, true, cx))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .child(div().text_caption(&style).child(format!("Last changed {}", ago(device.changed_at))))
-                    .child(more),
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_caption(&style)
+                            .children(changed.then(|| format!("Last changed {}", ago(device.changed_at)))),
+                    )
+                    .children(details)
+                    .children((!is_own).then_some(more)),
             )
     }
 }

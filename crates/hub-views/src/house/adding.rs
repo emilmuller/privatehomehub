@@ -1,0 +1,112 @@
+//! Adding a device: which code somebody has, how far it is, and what helps when it takes long.
+
+use hub_protocol::house::{Adding, Stage};
+
+/// One thing after the other that has to happen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AddStep {
+    pub words: &'static str,
+    pub state: StepState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepState {
+    Done,
+    Now,
+    Next,
+}
+
+/// What the smart home does to add it, and how far it is.
+pub fn add_steps(stage: Stage) -> [AddStep; 5] {
+    let steps = [
+        (Stage::Looks, "Find the device"),
+        (Stage::Greets, "Check the setup code"),
+        (Stage::Joins, "Exchange encryption keys"),
+        (Stage::Connects, "Connect it to the network"),
+        (Stage::Appears, "Read what it can do"),
+    ];
+    steps.map(|(step, words)| {
+        let state = match step.cmp(&stage) {
+            std::cmp::Ordering::Less => StepState::Done,
+            std::cmp::Ordering::Equal => StepState::Now,
+            std::cmp::Ordering::Greater => StepState::Next,
+        };
+        AddStep { words, state }
+    })
+}
+
+/// What the new device is called until somebody gives it a name, such as `IKEA of Sweden TRADFRI bulb`.
+pub fn new_device(adding: &Adding) -> String {
+    let words = [&adding.maker, &adding.name].into_iter().flatten().map(|words| words.trim());
+    let words: Vec<&str> = words.filter(|words| !words.is_empty()).collect();
+    if words.is_empty() { "New device".into() } else { words.join(" ") }
+}
+
+/// What a camera has read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeKind {
+    Matter,
+    /// Many devices have two of them next to each other.
+    HomeKit,
+    Other,
+}
+
+pub fn kind_of_code(code: &str) -> CodeKind {
+    let begins = |with: &str| code.trim_start().get(..with.len()).is_some_and(|start| start.eq_ignore_ascii_case(with));
+    match () {
+        () if begins("MT:") => CodeKind::Matter,
+        () if begins("X-HM:") => CodeKind::HomeKit,
+        () => CodeKind::Other,
+    }
+}
+
+/// The digits of a setup code in groups, as they are printed on devices.
+pub fn grouped(digits: &str) -> String {
+    let only: String = digits.chars().filter(char::is_ascii_digit).collect();
+    match only.len() {
+        11 => format!("{}-{}-{}", &only[..4], &only[4..7], &only[7..]),
+        21 => format!(
+            "{}-{}-{}-{}-{}-{}",
+            &only[..4],
+            &only[4..7],
+            &only[7..11],
+            &only[11..14],
+            &only[14..17],
+            &only[17..]
+        ),
+        _ => digits.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_step_after_the_other() {
+        let states = |stage| add_steps(stage).map(|step| step.state);
+        use StepState::{Done, Next, Now};
+        assert_eq!(states(Stage::Looks), [Now, Next, Next, Next, Next]);
+        assert_eq!(states(Stage::Connects), [Done, Done, Done, Now, Next]);
+        assert_eq!(states(Stage::Added), [Done; 5]);
+    }
+
+    #[test]
+    fn tells_codes_apart() {
+        assert_eq!(kind_of_code("MT:Y.K9042C00KA0648G00"), CodeKind::Matter);
+        assert_eq!(kind_of_code("X-HM://0023ISYWYQT7B"), CodeKind::HomeKit);
+        assert_eq!(kind_of_code("https://example.com"), CodeKind::Other);
+        assert_eq!(kind_of_code("Mü"), CodeKind::Other);
+        assert_eq!(grouped("34970112332"), "3497-011-2332");
+        assert_eq!(grouped("3497-0112332"), "3497-011-2332");
+    }
+
+    #[test]
+    fn a_new_device_has_a_name() {
+        let of = |maker: &str, name: &str| {
+            new_device(&Adding { maker: Some(maker.into()), name: Some(name.into()), ..Adding::default() })
+        };
+        assert_eq!(of("IKEA of Sweden", "TRADFRI bulb"), "IKEA of Sweden TRADFRI bulb");
+        assert_eq!(of("", " "), "New device");
+    }
+}

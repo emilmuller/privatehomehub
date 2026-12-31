@@ -5,9 +5,10 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, DragMoveEvent, Empty, Hsla, MouseButton, Pixels,
-    Point, Role, SharedString, Task, Window, black, canvas, div, linear_color_stop, linear_gradient, px, relative,
+    AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, DragMoveEvent, Empty, MouseButton, Pixels, Point,
+    Role, SharedString, Task, Window, canvas, div, linear_color_stop, linear_gradient, px, relative,
 };
+use hub_app::{OnDesktop, is_on_desktop, show_on_desktop, show_on_desktop_words};
 use hub_client::protocol::house::{ChangeDevice, Command, Device, DeviceKind};
 use hub_ui::{
     ActiveStyle, AskName, Button, Icon, Kind, Picked, Reachable, StyledText, legible,
@@ -18,7 +19,7 @@ use hub_views::house::{self, step};
 use uuid::Uuid;
 
 use crate::{
-    controls, signs,
+    add, controls, page, signs,
     state::{House, act},
 };
 
@@ -118,7 +119,7 @@ impl RenderOnce for DeviceTile {
         let is_on = device.is_on == Some(true) && device.reachable;
         let tint = signs::tint(&device, &style);
         let trouble = House::of(cx).read(cx).trouble(id);
-        let said: SharedString = trouble.clone().unwrap_or_else(|| house::how(&device, region()).into());
+        let said: SharedString = trouble.clone().unwrap_or_else(|| house::how_beside(&device, region()).into());
         // Only what has a level fills up. Music that is paused is as loud as before, which says nothing.
         let level = device.level.filter(|_| is_on && device.can("level")).unwrap_or(0.) as f32 / 100.;
         // A lamp shines on what is around it.
@@ -129,24 +130,7 @@ impl RenderOnce for DeviceTile {
             false => 0.,
         };
         let shines = motion::follow(SharedString::from(format!("{key} shines")), shines, motion::USUAL, window, cx);
-        // A heater that has nothing to do is on, but no reason to look there.
-        let rests = is_on && device.kind == DeviceKind::Climate && !house::is_busy(&device);
-
-        let on_tint = c.clone();
-        let sign = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(34.))
-            .rounded_full()
-            .map(|this| match is_on {
-                true if rests && style.dark => this.bg(tint.opacity(0.18)).text_color(tint),
-                true if rests => this.bg(tint.opacity(0.18)).text_color(legible(tint, gpui_kit::white(), 3.8)),
-                true => this.bg(tint).text_color(ink_on(tint)),
-                false => this.bg(c.subtle_hover).text_color(on_tint.text_secondary),
-            })
-            .child(signs::icon(&device).size(px(18.)).plain());
+        let sign = signs::badge(&device, px(34.), &style);
         let tools = div().flex().items_center().gap(px(2.)).children(tools(&device, cx));
         let text = div()
             .relative()
@@ -167,7 +151,7 @@ impl RenderOnce for DeviceTile {
 
         let (clicked, menued) = (device.clone(), device.clone());
         let radius = px(ROUND);
-        let is_lit = is_on && !rests;
+        let is_lit = is_on && !signs::rests(&device);
         // By night its words are light, and a warm white lamp would leave too little between them and the tile.
         let shine = if style.dark { legible(tint, gpui_kit::white(), 4.) } else { tint };
         let ground = div().absolute().inset_0().rounded(radius).overflow_hidden().child(paper(radius)).child(
@@ -248,13 +232,6 @@ impl RenderOnce for DeviceTile {
     }
 }
 
-/// Dark on what shines, and light on what does not.
-pub fn ink_on(color: Hsla) -> Hsla {
-    let light = color.to_rgb();
-    let light = 0.299 * light.r + 0.587 * light.g + 0.114 * light.b;
-    if light > 0.55 { black().opacity(0.78) } else { gpui_kit::white() }
-}
-
 /// What a click on the tile does not do, but people want often.
 fn tools(device: &Rc<Device>, cx: &App) -> Vec<AnyElement> {
     let id = device.id;
@@ -302,22 +279,49 @@ fn tools(device: &Rc<Device>, cx: &App) -> Vec<AnyElement> {
 
 /// Everything about a device that has nothing to do with how it is.
 pub fn menu(device: &Device, place: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    let options = vec![
-        Picked::from("All controls").icon(Icon::Named("adjust")),
-        Picked::from("Rename").icon(Icon::Named("rename")).divided(),
-        Picked::from("Move to another room").icon(Icon::Named("door")),
-        Picked::from(if device.hidden { "Unhide" } else { "Hide" }).icon(if device.hidden {
-            Icon::Eye
-        } else {
-            Icon::Named("eye-off")
-        }),
-    ];
+    type Does = fn(&Device, Point<Pixels>, &mut Window, &mut App);
+    let is_own = device.details.inside.is_some();
+    let mut options: Vec<(Picked, Does)> =
+        vec![(Picked::from("All controls").icon(Icon::Named("adjust")), |device, _, window, cx| {
+            controls::open(device, window, cx);
+        })];
+    if is_own {
+        options.push((Picked::from("Details").icon(Icon::Info), |device, _, _, cx| page::show_details(device, cx)));
+    }
+    let is_there = is_on_desktop(&OnDesktop::Device(device.id), cx);
+    let show = Picked::from(show_on_desktop_words(cx)).icon(Icon::Named("computer")).chosen(is_there);
+    options.push((show, |device, _, _, cx| {
+        let widget = OnDesktop::Device(device.id);
+        show_on_desktop(&widget, !is_on_desktop(&widget, cx), cx);
+    }));
+    options.push((Picked::from("Rename").icon(Icon::Named("rename")).divided(), |device, _, window, cx| {
+        rename(device, window, cx);
+    }));
+    // Rooms come with plugins. The hub's own devices stand by themselves.
+    if !is_own {
+        let move_it = Picked::from("Move to another room").icon(Icon::Named("door"));
+        options.push((move_it, |device, place, window, cx| ask_room(device, place, window, cx)));
+    }
+    let (words, icon) = if device.hidden { ("Unhide", Icon::Eye) } else { ("Hide", Icon::Named("eye-off")) };
+    options.push((Picked::from(words).icon(icon), |device, _, _, cx| {
+        change(device.id, ChangeDevice { hidden: Some(!device.hidden), ..Default::default() }, cx);
+    }));
+    if is_own && add::may_add(cx) {
+        let share = Picked::from("Share with another app").icon(Icon::Named("share")).divided();
+        options.push((share, |device, _, window, cx| add::share(device, window, cx)));
+        let remove = Picked::from("Remove device").icon(Icon::Delete);
+        options.push((remove, |device, _, window, cx| add::remove(device, window, cx)));
+    }
+    if House::of(cx).read(cx).is_own(device.id) {
+        // It's nowhere else, and its name is in the code.
+        options.truncate(1);
+    }
+    let (options, does): (Vec<_>, Vec<_>) = options.into_iter().unzip();
     let device = device.clone();
-    let pick = move |index, window: &mut Window, cx: &mut App| match index {
-        0 => controls::open(&device, window, cx),
-        1 => rename(&device, window, cx),
-        2 => ask_room(&device, place, window, cx),
-        _ => change(device.id, ChangeDevice { hidden: Some(!device.hidden), ..Default::default() }, cx),
+    let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+        if let Some(does) = does.get(index) {
+            does(&device, place, window, cx);
+        }
     };
     open_menu(place, options, pick, window, cx);
 }

@@ -42,6 +42,8 @@ pub fn icon(device: &Device) -> &str {
         (_, "monetary") => "coins",
         (_, "problem" | "safety" | "tamper") => "warning",
         (_, "connectivity") => "router",
+        (_, "button") => "record",
+        (_, "") => "chip",
         // Many of them have the name of an icon.
         (_, what) => what,
     }
@@ -85,6 +87,9 @@ pub fn is_busy(device: &Device) -> bool {
 
 /// What it is doing or measures, in as few words as possible.
 pub fn how(device: &Device, region: &Region) -> String {
+    if device.details.is_updating {
+        return "Updating".into();
+    }
     if !device.reachable {
         return "Offline".into();
     }
@@ -118,7 +123,25 @@ pub fn how(device: &Device, region: &Region) -> String {
         },
         DeviceKind::Setting => device.mode.as_deref().map(plain).or(target).unwrap_or_else(state),
         DeviceKind::Scene => String::new(),
-        _ => value.unwrap_or_else(state),
+        // A button has nothing to say until somebody presses it.
+        _ => value
+            .or(Some(state()).filter(|state| !state.is_empty()))
+            .unwrap_or_else(|| device.what.as_deref().map(plain).unwrap_or_default()),
+    }
+}
+
+/// Whether there is only its name to show, as with a button that nobody has pressed yet.
+pub fn says_nothing(device: &Device) -> bool {
+    let has_state = device.state.as_deref().is_some_and(|state| !state.is_empty());
+    let is_plain = matches!(device.kind, DeviceKind::Other | DeviceKind::Sensor);
+    is_plain && device.reachable && !device.details.is_updating && device.value.is_none() && !has_state
+}
+
+/// The same beside the number that somebody can set. For a setting, that says all of it.
+pub fn how_beside(device: &Device, region: &Region) -> String {
+    match device.kind {
+        DeviceKind::Setting if device.target.is_some() => String::new(),
+        _ => how(device, region),
     }
 }
 

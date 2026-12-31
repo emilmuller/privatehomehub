@@ -119,8 +119,12 @@ pub fn section_with(
     button: Option<impl IntoElement>,
     cx: &App,
 ) -> Div {
+    let words = words.into();
+    let is_short = words.is_empty();
     let heading = heading(title, words, cx).flex_1().min_w_0();
-    let row = div().flex().items_end().gap(px(16.)).child(heading);
+    // Beside several lines, the button belongs to the last one.
+    let row = div().flex().gap(px(16.)).map(|row| if is_short { row.items_center() } else { row.items_end() });
+    let row = row.child(heading);
     let row = row.children(button.map(|button| div().flex_none().child(button)));
     div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(row)
 }

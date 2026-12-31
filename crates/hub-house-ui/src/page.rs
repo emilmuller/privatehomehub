@@ -4,25 +4,37 @@ use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, Pixels, Role, SharedString, Task,
-    Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Empty, Entity, MouseButton, MouseDownEvent, Pixels, Role,
+    SharedString, Task, Window, div, px,
 };
-use hub_app::{Account, CONNECTIONS, Hit, Loaded, Reference, could_not_load, go_to, keep_in, kept};
-use hub_client::protocol::house::{Device, DeviceKind};
+use hub_app::{
+    AccessChip, Account, CONNECTIONS, Hit, Loaded, Reference, could_not_load, go_to, go_to_and, keep_in, kept,
+};
+use hub_client::protocol::{
+    house::{Device, DeviceKind},
+    search::Named,
+};
 use hub_ui::{
     ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picture,
     Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, apart, cheer, fitting_icon, high, list_room,
     motion::Appears, page_width, paper, progress_ring, region, screen, side, side_heading, side_icon, side_item,
-    side_title, smooth, wide, with_list,
+    side_title, smooth, wide, with_list, with_title_sign,
 };
 use hub_views::house::{self, Note, Room, Weight, notes, rooms};
+use uuid::Uuid;
 
 use crate::{
-    HOUSE, controls, signs,
+    HOUSE, add,
+    automations::{self, AUTOMATION, AllAutomations, AutomationPage},
+    controls,
+    details::Details,
+    signs,
     state::{House, act},
     tile::{Tiles, menu},
+    update,
 };
 
+const AUTOMATIONS: &str = "Automations";
 const LIST: &str = "house-rooms-list";
 const WIDE: f32 = 210.;
 /// The page does not get wider than this.
@@ -42,6 +54,11 @@ fn sign_of(room: &str) -> Icon {
 
 pub struct HousePage {
     house: Entity<House>,
+    /// In place of the others, everything about one of them.
+    details: Option<Entity<Details>>,
+    /// Instead of the devices, what the house does by itself.
+    with_automations: bool,
+    automation: Option<Entity<AutomationPage>>,
     /// None for all of them.
     room: Option<String>,
     with_hidden: bool,
@@ -55,6 +72,9 @@ pub struct HousePage {
 struct Seen {
     /// None for all rooms.
     here: Option<String>,
+    details: Option<Entity<Details>>,
+    with_automations: bool,
+    automation: Option<Entity<AutomationPage>>,
     warmth: String,
     room: f32,
 }
@@ -63,16 +83,51 @@ impl HousePage {
     pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
         keep_in(window, cx, |window, cx| {
             let house = House::of(cx);
-            cx.observe(&house, |_, _, cx| cx.notify()).detach();
+            cx.observe(&house, |this: &mut Self, house, cx| {
+                let is_removed =
+                    |details: &mut Entity<Details>| house.read(cx).is_removed_here(details.read(cx).device());
+                this.details.take_if(is_removed);
+                cx.notify();
+            })
+            .detach();
+            let automations = AllAutomations::of(cx);
+            cx.observe(&automations, |_, _, cx| cx.notify()).detach();
             let keys = ListKeys::new("Rooms", cx);
             keys.focus(window, cx);
-            Self { house, room: None, with_hidden: false, unfolded: HashSet::new(), keys }
+            Self {
+                house,
+                details: None,
+                with_automations: false,
+                automation: None,
+                room: None,
+                with_hidden: false,
+                unfolded: HashSet::new(),
+                keys,
+            }
         })
     }
 
     fn go(&mut self, room: Option<String>, cx: &mut Context<Self>) {
-        self.room = room;
+        (self.room, self.details) = (room, None);
+        (self.with_automations, self.automation) = (false, None);
         self.keys.reveal();
+        cx.notify();
+    }
+
+    /// What the house does by itself, or one of these.
+    fn show_automations(&mut self, one: Option<Uuid>, cx: &mut Context<Self>) {
+        (self.with_automations, self.details) = (true, None);
+        let is_there = |page: &Entity<AutomationPage>, cx: &App| Some(page.read(cx).id()) == one;
+        if self.automation.as_ref().is_none_or(|page| !is_there(page, cx)) {
+            self.automation = one.map(|id| cx.new(|cx| AutomationPage::new(id, cx)));
+        }
+        cx.notify();
+    }
+
+    fn look_at(&mut self, device: &Device, cx: &mut Context<Self>) {
+        if self.details.as_ref().is_none_or(|details| details.read(cx).device() != device.id) {
+            self.details = Some(cx.new(|cx| Details::new(device, cx)));
+        }
         cx.notify();
     }
 
@@ -80,8 +135,14 @@ impl HousePage {
         const ALL: &str = "All devices";
         let all = self
             .keys
-            .item("everything", Icon::Named("smart-home"), ALL, self.room.is_none(), cx)
+            .item("everything", Icon::Named("smart-home"), ALL, self.room.is_none() && !self.with_automations, cx)
             .on_click(cx.listener(|this, _, _, cx| this.go(None, cx)));
+        // An older hub has none.
+        let automations = AllAutomations::of(cx).read(cx).count().map(|count| {
+            let count = (count > 0).then(|| SharedString::from(count.to_string()));
+            side_item("automations", Icon::Named(AUTOMATION), AUTOMATIONS, count, self.with_automations, cx)
+                .on_click(cx.listener(|this, _, _, cx| this.show_automations(None, cx)))
+        });
         let named =
             rooms.iter().filter_map(|room| room.name).map(|name| (Some(name.to_owned()), name.to_owned().into()));
         let rows = std::iter::once((None, ALL.into())).chain(named).collect();
@@ -96,7 +157,7 @@ impl HousePage {
                 let count =
                     room.warmth.as_ref().map(|(value, unit)| house::measure(*value, Some(unit), region()).into());
                 let to = name.to_owned();
-                let is_here = self.room.as_deref() == Some(name);
+                let is_here = self.room.as_deref() == Some(name) && !self.with_automations;
                 let front = side_icon(sign_of(name), cx);
                 self.keys
                     .item_with(("room", index), front, name.to_owned(), count, is_here, cx)
@@ -114,26 +175,33 @@ impl HousePage {
                 cx.notify();
             }))
         });
-        let content =
-            div().size_full().flex().flex_col().child(side_title(HOUSE.name, Tools::new(), window, cx)).child(
-                self.keys
-                    .over(div(), rows, Some(&self.room), move |key, window, cx| on_key(&key, window, cx), cx)
-                    .id("house-rooms")
-                    .track_scroll(self.keys.scroll())
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .scrolls()
-                    .gap(px(1.))
-                    .px(px(8.))
-                    .pb(px(12.))
-                    .child(all)
-                    .when(has_rooms, |this| this.child(side_heading("Rooms", cx)))
-                    .children(items)
-                    .child(div().flex_1())
-                    .children(show),
-            );
+        let tools = match add::may_add(cx) {
+            true => Tools::new().tool(
+                Button::icon_only("add-device", Icon::Add, "Add device")
+                    .on_click(|_, window, cx| add::open(window, cx)),
+            ),
+            false => Tools::new(),
+        };
+        let content = div().size_full().flex().flex_col().child(side_title(HOUSE.name, tools, window, cx)).child(
+            self.keys
+                .over(div(), rows, Some(&self.room), move |key, window, cx| on_key(&key, window, cx), cx)
+                .id("house-rooms")
+                .track_scroll(self.keys.scroll())
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .scrolls()
+                .gap(px(1.))
+                .px(px(8.))
+                .pb(px(12.))
+                .child(all)
+                .children(automations)
+                .when(has_rooms, |this| this.child(side_heading("Rooms", cx)))
+                .children(items)
+                .child(div().flex_1())
+                .children(show),
+        );
         side(LIST, Edge::Left, WIDE, content, cx)
     }
 
@@ -160,7 +228,7 @@ impl HousePage {
                 })
         });
         // Names often tell where something is, and nobody likes to sort eighty devices.
-        let sorts = (room.name.is_none() && room.tiles.len() >= MANY).then(|| {
+        let sorts = (room.name.is_none() && !is_alone && room.tiles.len() >= MANY).then(|| {
             let ask = |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 let words =
                     "Some of our smart home devices aren't assigned to a room. Assign them based on their names.";
@@ -249,6 +317,10 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
         // Something moves, or stands open.
         let is_lively = device.is_on == Some(true) && device.reachable;
         let (of, menued) = ((*device).clone(), (*device).clone());
+        let (first, second) = match house::says_nothing(device) {
+            true => (device.name.clone(), None),
+            false => (house::how(device, region()), Some(device.name.clone())),
+        };
         div()
             .id(SharedString::from(format!("{key} reading {index}")))
             .role(gpui_kit::Role::Button)
@@ -284,9 +356,9 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
                             .flex_none()
                             .text_strong(&style)
                             .when(is_lively, |this| this.text_color(c.accent_text))
-                            .child(house::how(device, region())),
+                            .child(first),
                     )
-                    .child(div().min_w_0().truncate().text_caption(&style).child(device.name.clone())),
+                    .children(second.map(|name| div().min_w_0().truncate().text_caption(&style).child(name))),
             )
     });
     (!devices.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).children(chips))
@@ -376,6 +448,12 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
                 }
             })
         });
+        let act_on = act_on.or(note.is_update.then(|| {
+            Button::new(("do", index), "Show").kind(Kind::Subtle).on_click(|_, window, cx| {
+                cx.stop_propagation();
+                update::open(window, cx);
+            })
+        }));
         let has_button = act_on.is_some();
         div()
             .id(("note", index))
@@ -397,7 +475,7 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
                 Weight::Fine => this.child(paper(px(12.))),
             })
             // One thing leads to what it can do. Several are on the page anyway.
-            .when_some(first.filter(|_| note.devices.len() == 1), |this, device| {
+            .when_some(first.filter(|_| note.devices.len() == 1 && !note.is_update), |this, device| {
                 this.on_click(move |_, window, cx| controls::open(&device, window, cx))
             })
             .child(signs::named(note.icon).size(px(20.)).flex_none())
@@ -407,13 +485,19 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
     Some(div().flex().flex_wrap().gap(px(10.)).children(chips))
 }
 
-/// There is nothing to show before the owner of the hub has connected something.
+/// There is nothing to show before somebody has added a device, or has connected something that has some.
 fn nothing(cx: &App) -> AnyElement {
     let style = cx.style();
     let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
-    let words = match is_in_charge {
-        true => "Connect your lights, heating, locks and sensors to control them here.",
-        false => "An administrator can connect lights, heating, locks and sensors.",
+    let may_add = add::may_add(cx);
+    let words = match (may_add, is_in_charge) {
+        (_, true) => {
+            "Add devices that have a Matter QR code, or connect a system that you already use, such as Home Assistant."
+        }
+        (true, false) => {
+            "Add devices that have a Matter QR code. An administrator can connect systems such as Home Assistant."
+        }
+        (false, false) => "Your parents can add lights, heating, locks and sensors.",
     };
     div()
         .size_full()
@@ -428,10 +512,22 @@ fn nothing(cx: &App) -> AnyElement {
         .child(
             div().max_w(px(400.)).text_center().text_body(&style).text_color(style.colors.text_secondary).child(words),
         )
-        .when(is_in_charge, |this| {
-            let connect = Button::new("connect", "Add devices").primary().large();
-            this.child(div().pt(px(12.)).child(connect.on_click(|_, _, cx| go_to(CONNECTIONS, cx))))
-        })
+        .child(
+            div()
+                .pt(px(12.))
+                .flex()
+                .flex_wrap()
+                .justify_center()
+                .gap(px(8.))
+                .when(may_add, |this| {
+                    let add = Button::new("add", "Add device").primary().large();
+                    this.child(add.on_click(|_, window, cx| add::open(window, cx)))
+                })
+                .when(is_in_charge, |this| {
+                    let connect = Button::new("connect", "Connect a system").large();
+                    this.child(connect.on_click(|_, _, cx| go_to(CONNECTIONS, cx)))
+                }),
+        )
         .appears("nothing")
         .into_any_element()
 }
@@ -454,13 +550,30 @@ impl Render for HousePage {
         let rooms = rooms(&all, self.with_hidden);
         // A room can go away while somebody looks at it, and then this is the whole house again.
         let here = self.room.clone().filter(|here| rooms.iter().any(|room| room.name == Some(here)));
-        let turn = Turn::to("here", here, window, cx);
+        // The same goes for a device that somebody has removed.
+        let details = self.details.clone().filter(|details| {
+            let id = details.read(cx).device();
+            all.iter().any(|device| device.id == id)
+        });
+        let automation = self.automation.clone().filter(|page| {
+            let all = AllAutomations::of(cx);
+            let is_loading = all.read(cx).count().is_none();
+            is_loading || all.read(cx).get(page.read(cx).id()).is_some()
+        });
+        let turn = Turn::to("here", (here, details, self.with_automations, automation), window, cx);
         let room_left = page_width(window, cx).as_f32() - list_room(LIST, WIDE, window, cx);
-        let page = turn.draw(|here| {
+        let page = turn.draw(|(here, details, with_automations, automation)| {
             let room = rooms.iter().find(|room| here.is_some() && room.name == here.as_deref());
             let warmth = room.and_then(|room| room.warmth.as_ref());
             let warmth = warmth.map(|(value, unit)| house::measure(*value, Some(unit), region())).unwrap_or_default();
-            let seen = Seen { here: here.clone(), warmth, room: room_left };
+            let seen = Seen {
+                here: here.clone(),
+                details: details.clone(),
+                with_automations: *with_automations,
+                automation: automation.clone(),
+                warmth,
+                room: room_left,
+            };
             apart("page", seen, window, cx, Self::page).into_any_element()
         });
         let list = self.list(&rooms, hidden, window, cx);
@@ -471,10 +584,77 @@ impl Render for HousePage {
 impl HousePage {
     /// What is seen of the house. Scrolling only draws the toolbar and moves the rest, which is drawn apart.
     fn page(&mut self, seen: &Seen, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(details) = &seen.details {
+            return self.details(details, cx);
+        }
+        if seen.with_automations {
+            return self.automations(seen.automation.as_ref(), cx);
+        }
         let title: SharedString = seen.here.clone().unwrap_or_else(|| "All devices".into()).into();
         let devices = apart("devices", seen.clone(), window, cx, Self::devices);
         let content = div().id("house").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(32.)).child(devices);
         screen(Toolbar::new(title).detail(seen.warmth.clone()).inner(), content, cx).into_any_element()
+    }
+
+    /// What the house does by itself, or everything about one of these.
+    fn automations(&self, one: Option<&Entity<AutomationPage>>, cx: &mut Context<Self>) -> AnyElement {
+        let Some(page) = one else {
+            let new = Button::new("new-automation", "New automation").icon(Icon::Add);
+            let toolbar =
+                Toolbar::new(AUTOMATIONS).inner().right(new.on_click(|_, _, cx| automations::ask_for_new(cx)));
+            let this = cx.entity();
+            let open = move |id: Uuid, _: &mut Window, cx: &mut App| {
+                this.update(cx, |this, cx| this.show_automations(Some(id), cx));
+            };
+            let list = automations::list(open, cx);
+            let content =
+                div().id("automations").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(32.)).child(list);
+            let list = screen(toolbar, content, cx);
+            // Then each of them says it.
+            return match AllAutomations::of(cx).read(cx).differ() {
+                true => with_title_sign("automations-differ", |_, _| Empty.into_any_element(), list).into_any_element(),
+                false => list.into_any_element(),
+            };
+        };
+        let id = page.read(cx).id();
+        let known = AllAutomations::of(cx).read(cx).get(id).map(|one| (one.name.clone(), one.audience));
+        let (name, audience) = known.unzip();
+        let back = Button::back("back").on_click(cx.listener(|this, _, _, cx| this.show_automations(None, cx)));
+        let of = page.clone();
+        let delete = Button::icon_only("delete", Icon::Delete, "Delete automation")
+            .on_click(move |_, window, cx| of.update(cx, |page, cx| page.delete(window, cx)));
+        let toolbar = Toolbar::new(name.unwrap_or_default()).lead(back).inner().right(delete);
+        let whole = screen(toolbar, page.clone(), cx);
+        let sign = move |_: &mut Window, _: &mut App| match audience {
+            Some(audience) => AccessChip::new("automation-access", Named::thing(id), audience).into_any_element(),
+            None => Empty.into_any_element(),
+        };
+        with_title_sign(format!("automation {id} {audience:?}"), sign, whole).into_any_element()
+    }
+
+    /// Everything about one device.
+    fn details(&self, details: &Entity<Details>, cx: &mut Context<Self>) -> AnyElement {
+        let device = self.house.read(cx).device(details.read(cx).device());
+        let back = Button::back("back").on_click(cx.listener(|this, _, _, cx| {
+            this.details = None;
+            cx.notify();
+        }));
+        let name = device.as_ref().map(|device| device.name.clone()).unwrap_or_default();
+        let how = device.as_ref().map(|device| house::how(device, region())).unwrap_or_default();
+        let toolbar = Toolbar::new(name).detail(how).lead(back).inner();
+        let controls = device.filter(|device| !device.can.is_empty()).map(|device| {
+            Button::icon_only("controls", Icon::Named("adjust"), "All controls")
+                .on_click(move |_, window, cx| controls::open(&device, window, cx))
+        });
+        let toolbar = match controls {
+            Some(controls) => toolbar.right(controls),
+            None => toolbar,
+        };
+        let toolbar = match self.house.read(cx).device(details.read(cx).device()) {
+            Some(device) => toolbar.right(more(&device)),
+            None => toolbar,
+        };
+        screen(toolbar, details.clone(), cx).into_any_element()
     }
 
     /// The devices of one room, or of all of them.
@@ -482,7 +662,8 @@ impl HousePage {
         let all = Rc::new(self.house.read(cx).devices().unwrap_or_default());
         let rooms = rooms(&all, self.with_hidden);
         let here = seen.here.as_deref();
-        let is_alone = here.is_some();
+        // Many homes have no rooms here, and then the title of the page says it all.
+        let is_alone = here.is_some() || rooms.iter().all(|room| room.name.is_none());
         let here_now: Vec<Device> = match here {
             Some(_) => all.iter().filter(|device| device.room.as_deref() == here).cloned().collect(),
             None => all.to_vec(),
@@ -492,7 +673,8 @@ impl HousePage {
             .iter()
             .filter(|room| if is_alone { room.name == here } else { room.name.is_some() || has_any(room) })
             .collect();
-        let scenes = rooms.iter().find(|room| room.name.is_none() && !is_alone).and_then(|room| scenes(&room.scenes));
+        let scenes =
+            rooms.iter().find(|room| room.name.is_none() && here.is_none()).and_then(|room| scenes(&room.scenes));
         // Rooms with little in them share a line, or most of the page would be empty.
         let is_small = |room: &Room<'_>| room.tiles.len() <= 2;
         let room_for_two = seen.room > wide(740.).as_f32();
@@ -533,7 +715,34 @@ impl HousePage {
     }
 }
 
-/// Devices by their name or room.
+/// What else there is to do with it.
+fn more(device: &Device) -> impl IntoElement + use<> {
+    let device = device.clone();
+    let button = Button::icon_only("more", Icon::More, "More options");
+    div()
+        .id("more-of-it")
+        .capture_any_mouse_down(move |event: &MouseDownEvent, window, cx| menu(&device, event.position, window, cx))
+        .child(button)
+}
+
+/// Shows everything about a device of the hub's own smart home, from anywhere in the app.
+pub fn show_details(device: &Device, cx: &mut App) {
+    let device = device.clone();
+    let look = move |window: &mut Window, cx: &mut App| {
+        HousePage::of(window, cx).update(cx, |page, cx| page.look_at(&device, cx));
+    };
+    go_to_and(HOUSE.id, look, cx);
+}
+
+/// The page of an automation, from anywhere in the app.
+pub fn show_automation(id: Uuid, cx: &mut App) {
+    let look = move |window: &mut Window, cx: &mut App| {
+        HousePage::of(window, cx).update(cx, |page, cx| page.show_automations(Some(id), cx));
+    };
+    go_to_and(HOUSE.id, look, cx);
+}
+
+/// Devices by their name or room, and automations by their name.
 pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let all = House::of(cx).read(cx).devices().unwrap_or_default();
     let asked: Vec<&str> = words.split_whitespace().collect();
@@ -546,7 +755,13 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         }
     }
     found.sort_by_key(|(is_far, device)| (*is_far, device.kind, device.name.to_lowercase()));
-    Task::ready(found.into_iter().take(6).map(|(_, device)| hit(device)).collect())
+    let devices: Vec<Hit> = found.into_iter().take(6).map(|(_, device)| hit(device)).collect();
+    let automations = AllAutomations::of(cx);
+    let automations = automations.read(cx).find(words).into_iter().take(4).map(|one| {
+        let id = one.id;
+        Hit::new(Icon::Named(AUTOMATION), one.name.clone(), "Automation", move |_, cx| show_automation(id, cx))
+    });
+    Task::ready(devices.into_iter().chain(automations).collect())
 }
 
 /// A device with its room and how it is now.
