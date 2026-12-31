@@ -291,7 +291,7 @@ impl OpenThreadBuilder {
             .define("OT_THREAD_VERSION", "1.4")
             .cflag("-DOPENTHREAD_CONFIG_MAC_CSL_TRANSMITTER_ENABLE=OPENTHREAD_FTD")
             .cxxflag("-DOPENTHREAD_CONFIG_MAC_CSL_TRANSMITTER_ENABLE=OPENTHREAD_FTD")
-            .define("OT_LOG_LEVEL", "NOTE")
+            .define("OT_LOG_LEVEL", "INFO")
             // Build BOTH device types so the prebuilt cache covers MTD and FTD.
             // The actual archives shipped/linked are chosen by the umbrella
             // target in our wrapper `CMakeLists.txt` and the `ftd`/`rcp`/`tcp`
