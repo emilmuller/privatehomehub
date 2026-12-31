@@ -1,3 +1,5 @@
 /target
 /.data
 __pycache__/
+/packages/*/node_modules
+/packages/*/dist

@@ -1,0 +1,30 @@
+{
+  "name": "observable",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Values that know what depends on them, and code that runs when they change.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc",
+    "test": "node --test --test-reporter=dot"
+  },
+  "dependencies": {
+    "alien-signals": "3.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}

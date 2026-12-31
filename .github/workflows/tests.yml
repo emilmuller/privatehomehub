@@ -72,3 +72,19 @@ jobs:
       - name: Show how much space is left
         if: always()
         run: df -h .
+
+  observable:
+    name: test the TypeScript library
+    if: ${{ !inputs.only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: packages/observable
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci --no-fund --no-audit
+      - run: npm run check
+      - run: npm test
+        env:
+          SEEDS: 5000

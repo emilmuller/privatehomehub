@@ -196,6 +196,8 @@ The hub stores all its data in one folder: `%LOCALAPPDATA%\PrivateHomeHub\server
 cargo test -p hub-crypto
 ```
 
+The TypeScript library in `packages/observable` has its own commands, see its [guide](packages/observable/README.md).
+
 On Linux or a Mac, `scripts/check-windows.sh -p hub-desktop` checks whether the app also compiles for Windows.
 
 After a push to `main`, but at most once an hour, GitHub checks in the background that the programs build and a hub starts. The result is shown next to the commit. All tests run only for a release.
