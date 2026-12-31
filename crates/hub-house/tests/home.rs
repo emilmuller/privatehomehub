@@ -372,6 +372,7 @@ async fn rules_run_next_to_the_devices() {
     home.home.set_rules(vec![rule("evening", &["bedButton", "sofaLamp"], RULES)]).unwrap();
     let guests = home.until("We have guests", |_| true).await;
     assert_eq!((guests.is_on, guests.reachable), (Some(false), true));
+    assert_eq!((guests.details.made_by.as_deref(), &row.details.made_by), (Some("evening"), &None));
     // The last press was before the rules, and a new connection counts as old for a while.
     tokio::time::sleep(Duration::from_secs(11)).await;
     button.happen(1, 0x3B, 1, Value::Struct(vec![(0, Value::Uint(1))]));

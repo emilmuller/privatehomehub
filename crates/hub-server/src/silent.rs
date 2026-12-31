@@ -1,6 +1,7 @@
-//! Devices of the house that haven't answered for a day. Administrators hear of all of them together, and only once.
+//! Devices of the house that haven't answered for a day. Administrators hear of all of them together, and only once. A
+//! sensor that would warn of smoke or water doesn't wait that long, and has a notice of its own.
 
-use std::collections::BTreeMap;
+use std::{cmp::Reverse, collections::BTreeSet};
 
 use hub_notice::{Answer, Asked, Lookout};
 use hub_plugins::Plugins;
@@ -9,11 +10,15 @@ use hub_protocol::{
     notices::{Notice, Thing, ThingKind, Weight},
 };
 use hub_vault::Vault;
-use hub_words::{listed_in_short, many};
+use hub_words::{listed, listed_in_short, many};
 use jiff::{SignedDuration, Timestamp};
+use uuid::Uuid;
 
 /// Batteries are changed and routers restart. Before this, it isn't worth a word.
 const PATIENCE: SignedDuration = SignedDuration::from_hours(24);
+/// The same for a sensor that would warn of smoke or water. Nobody would hear of that meanwhile.
+const PATIENCE_WITH_GUARDS: SignedDuration = SignedDuration::from_hours(2);
+const CHECK: &str = "Check that it has power, or a battery that isn't empty.";
 
 pub struct SilentDevices {
     vault: Vault,
@@ -26,24 +31,45 @@ impl SilentDevices {
     }
 }
 
-fn notice(devices: &[Device], asked: &Asked) -> Option<Notice> {
+fn notices(devices: &[Device], asked: &Asked) -> Vec<Notice> {
+    // What an automation makes is only gone when the automation is, and that one says so itself.
+    let is_watched = |device: &&Device| !device.reachable && !device.hidden && device.details.made_by.is_none();
+    let mut silent: Vec<(&Device, Timestamp)> =
+        devices.iter().filter(is_watched).filter_map(|device| Some((device, device.silent_since?))).collect();
+    silent.sort_by_key(|(device, since)| (Reverse(*since), device.id));
+    let is_over = |since: Timestamp, patience| asked.now.duration_since(since) >= patience;
+
     // One device can have several parts, and all of them are silent together.
-    let mut silent: BTreeMap<_, (&Device, Timestamp)> = BTreeMap::new();
-    for device in devices.iter().filter(|device| !device.reachable && !device.hidden && !device.minor) {
-        let Some(since) = device.silent_since.filter(|since| asked.now.duration_since(*since) >= PATIENCE) else {
-            continue;
-        };
-        silent.entry(device.details.inside.unwrap_or(device.id)).or_insert((device, since));
-    }
-    let mut silent: Vec<_> = silent.into_values().collect();
-    silent.sort_by_key(|(device, since)| (std::cmp::Reverse(*since), device.id));
+    let of = |device: &Device| device.details.inside.unwrap_or(device.id);
+    let guards: BTreeSet<Uuid> =
+        silent.iter().filter(|(device, _)| device.watches_for().is_some()).map(|(device, _)| of(device)).collect();
+    let mut told = guards.clone();
+    let others = silent.iter().filter(|(device, since)| !device.minor && is_over(*since, PATIENCE));
+    let others: Vec<_> = others.filter(|(device, _)| told.insert(of(device))).copied().collect();
+
+    let parts =
+        |guard: &Uuid| -> Vec<_> { silent.iter().filter(|(device, _)| of(device) == *guard).copied().collect() };
+    let guards = guards.iter().map(parts).filter(|parts| is_over(parts[0].1, PATIENCE_WITH_GUARDS));
+    guards.map(|parts| without_guard(&parts, asked)).chain(together(&others, asked)).collect()
+}
+
+/// The parts of one sensor that would have warned of something, such as smoke and carbon monoxide.
+fn without_guard(parts: &[(&Device, Timestamp)], asked: &Asked) -> Notice {
+    let watching = parts.iter().filter_map(|(device, _)| Some((device.name.as_str(), device.watches_for()?.words())));
+    let (names, dangers): (Vec<_>, Vec<_>) = watching.map(|(name, words)| (name, words.to_lowercase())).unzip();
+    let (device, since) = parts[0];
+    let at = asked.at(since).replacen("Today", "today", 1);
+    let text = format!("It hasn't answered since {at}, so the hub can't warn you of {}. {CHECK}", listed(&dangers));
+    offline(device, since, format!("“{}” is offline", names[0]), text, Weight::Urgent)
+}
+
+fn together(silent: &[(&Device, Timestamp)], asked: &Asked) -> Option<Notice> {
     let (last, since) = *silent.first()?;
-    let (title, text) = match silent.as_slice() {
+    let (title, text) = match silent {
         [_] => {
             let day = asked.on(asked.day_of(since));
             let since = day.strip_prefix("on ").unwrap_or(&day);
-            let words = "Check that it has power, or a battery that isn't empty.";
-            (format!("“{}” is offline", last.name), format!("Since {since}. {words}"))
+            (format!("“{}” is offline", last.name), format!("Since {since}. {CHECK}"))
         }
         several => {
             let names: Vec<_> = several.iter().map(|(device, _)| device.name.as_str()).collect();
@@ -54,21 +80,25 @@ fn notice(devices: &[Device], asked: &Asked) -> Option<Notice> {
             )
         }
     };
-    Some(Notice {
+    Some(offline(last, since, title, text, Weight::Matters))
+}
+
+fn offline(device: &Device, since: Timestamp, title: String, text: String, weight: Weight) -> Notice {
+    Notice {
         // Whoever has read it hears of it again when another one is silent, and not when one of them is back.
-        id: format!("offline:{}@{}", last.id, since.as_second()),
+        id: format!("offline:{}@{}", device.id, since.as_second()),
         kind: "offline".into(),
         icon: "🔌".into(),
         title,
         text,
-        weight: Weight::Matters,
+        weight,
         at: Some(since),
         people: vec![],
         private: false,
-        about: Some(Thing::new(ThingKind::House, last.id)),
+        about: Some(Thing::new(ThingKind::House, device.id)),
         opens: None,
         presses: vec![],
-    })
+    }
 }
 
 impl Lookout for SilentDevices {
@@ -84,18 +114,17 @@ impl Lookout for SilentDevices {
                 return Ok(vec![]);
             }
             let devices = self.plugins.devices().await.map_err(|error| error.to_string())?;
-            Ok(notice(&devices, asked).into_iter().collect())
+            Ok(notices(&devices, asked))
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use hub_protocol::house::DeviceKind;
     use jiff::tz::TimeZone;
     use serde_json::json;
-    use uuid::Uuid;
-
-    use super::*;
 
     fn device(number: u128, name: &str, silent_since: Option<&str>) -> Device {
         serde_json::from_value(json!({
@@ -108,7 +137,10 @@ mod tests {
     fn seen(devices: &[Device]) -> Option<(String, String, String)> {
         let now = "2026-12-24T12:00:00Z".parse().unwrap();
         let asked = Asked { user: Uuid::nil(), person: Uuid::nil(), now, zone: TimeZone::UTC, clock_24: true };
-        notice(devices, &asked).map(|notice| (notice.id, notice.title, notice.text))
+        let mut all = notices(devices, &asked).into_iter();
+        let first = all.next().map(|notice| (notice.id, notice.title, notice.text));
+        assert_eq!(all.count(), 0);
+        first
     }
 
     #[test]
@@ -133,5 +165,30 @@ mod tests {
         let mut parts = [device(1, "Sensor", since), device(2, "Sensor, humidity", since)];
         parts.iter_mut().for_each(|part| part.details.inside = Some(Uuid::from_u128(9)));
         assert_eq!(seen(&parts).unwrap().1, "“Sensor” is offline");
+    }
+    #[test]
+    fn a_smoke_alarm_does_not_wait_a_day() {
+        let guard = |number, name: &str, what: &str, since| {
+            let mut device = device(number, name, Some(since));
+            (device.kind, device.what) = (DeviceKind::Sensor, Some(what.into()));
+            device.details.inside = Some(Uuid::from_u128(9));
+            device
+        };
+        let recently = [guard(1, "Alarm in the hallway", "smoke", "2026-12-24T11:00:00Z")];
+        assert_eq!(seen(&recently), None, "it may be a new battery");
+        let since = "2026-12-24T08:00:00Z";
+        let parts = [guard(1, "Alarm in the hallway", "smoke", since), guard(2, "Alarm, CO", "carbon_monoxide", since)];
+        let (_, title, text) = seen(&parts).unwrap();
+        assert_eq!(title, "“Alarm in the hallway” is offline");
+        let expected =
+            "It hasn't answered since today at 08:00, so the hub can't warn you of smoke and carbon monoxide.";
+        assert!(text.starts_with(expected), "{text}");
+    }
+
+    #[test]
+    fn devices_of_automations_are_not_out_of_battery() {
+        let mut made = device(1, "Thermostat upstairs", Some("2026-12-22T11:00:00Z"));
+        made.details.made_by = Some("thermostats".into());
+        assert_eq!(seen(&[made]), None);
     }
 }

@@ -119,6 +119,11 @@ fn power(values: &Values, endpoint: u16) -> Option<f64> {
     Some((watts * 10.).round() / 10.)
 }
 
+pub(super) fn is_light(values: &Values, endpoint: u16) -> bool {
+    values.types(endpoint).iter().any(|kind| [0x100, 0x101, 0x10C, 0x10D].contains(kind))
+        || values.has(endpoint, cluster::COLOR)
+}
+
 /// What a part of a device is. What it does counts more than what it measures on the side: a heater with a thermometer is a
 /// heater.
 fn faces(values: &Values, endpoint: u16) -> Vec<Face> {
@@ -462,7 +467,7 @@ impl Part<'_> {
     /// Lamps, plugs and pumps.
     fn switched(&self) -> Row {
         let is_on = self.values.yes(self.endpoint, cluster::ON_OFF, 0);
-        let is_light = self.is_a(&[0x100, 0x101, 0x10C, 0x10D]) || self.has(cluster::COLOR);
+        let is_light = is_light(self.values, self.endpoint);
         // A light sensor or a switch on the wall says whether it is on, and nobody can switch it.
         let can_switch = self.takes(cluster::ON_OFF, 1) && !self.is_a(&[0x850]);
         let level = self.number(cluster::LEVEL, 0).filter(|_| self.takes(cluster::LEVEL, 4));

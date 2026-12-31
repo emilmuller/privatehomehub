@@ -127,7 +127,7 @@ impl Made {
                 since: self.since,
                 heard: self.values.iter().map(|value| value.at).max(),
                 failed: 0,
-                problem: None,
+                problem: (!self.is_there()).then(|| "The automation that makes this device isn't running".into()),
                 way: Vec::new(),
             },
             firmware: None,
@@ -553,6 +553,7 @@ impl SmartHome {
         let device = made.id.to_string();
         for row in &mut rows {
             row.details.inside = Some(made.id);
+            row.details.made_by = Some(file.into());
         }
         let was_there = made.is_there();
         let before = std::mem::replace(&mut made.rows, rows);

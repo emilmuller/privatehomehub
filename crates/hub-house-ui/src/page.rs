@@ -4,8 +4,8 @@ use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Empty, Entity, MouseButton, MouseDownEvent, Pixels, Role,
-    SharedString, Task, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Empty, Entity, MouseButton, MouseDownEvent, Pixels, Point,
+    Role, SharedString, Task, Window, div, px,
 };
 use hub_app::{
     AccessChip, Account, CONNECTIONS, Hit, Loaded, Reference, could_not_load, go_to, go_to_and, keep_in, kept,
@@ -15,10 +15,10 @@ use hub_client::protocol::{
     search::Named,
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picture,
+    ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picked, Picture,
     Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, apart, cheer, fitting_icon, high, list_room,
-    motion::Appears, page_width, paper, progress_ring, region, screen, side, side_heading, side_icon, side_item,
-    side_title, smooth, wide, with_list, with_title_sign,
+    motion::Appears, open_menu, page_width, paper, progress_ring, region, screen, side, side_heading, side_icon,
+    side_item, side_title, smooth, wide, with_list, with_title_sign,
 };
 use hub_views::house::{self, Note, Room, Weight, notes, rooms};
 use uuid::Uuid;
@@ -30,7 +30,7 @@ use crate::{
     details::Details,
     signs,
     state::{House, act},
-    tile::{Tiles, menu},
+    tile::{MenuOn, Tiles, menu},
     update,
 };
 
@@ -175,13 +175,10 @@ impl HousePage {
                 cx.notify();
             }))
         });
-        let tools = match add::may_add(cx) {
-            true => Tools::new().tool(
-                Button::icon_only("add-device", Icon::Add, "Add device")
-                    .on_click(|_, window, cx| add::open(window, cx)),
-            ),
-            false => Tools::new(),
-        };
+        let new = div().id("something-new").capture_any_mouse_down(|event: &MouseDownEvent, window, cx| {
+            ask_what_to_add(event.position, window, cx);
+        });
+        let tools = Tools::new().tool(new.child(Button::icon_only("new", Icon::Add, "Add")));
         let content = div().size_full().flex().flex_col().child(side_title(HOUSE.name, tools, window, cx)).child(
             self.keys
                 .over(div(), rows, Some(&self.room), move |key, window, cx| on_key(&key, window, cx), cx)
@@ -341,7 +338,7 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
             .on_click(move |_: &ClickEvent, window, cx| controls::open(&of, window, cx))
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
-                menu(&menued, event.position, window, cx);
+                menu(&menued, MenuOn::Tile, event.position, window, cx);
             })
             .child(paper(px(17.)))
             .child(signs::icon(device).size(px(16.)).flex_none())
@@ -715,13 +712,32 @@ impl HousePage {
     }
 }
 
+fn ask_what_to_add(place: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    type Does = fn(&mut Window, &mut App);
+    let mut options: Vec<(Picked, Does)> = Vec::new();
+    if add::may_add(cx) {
+        options.push((Picked::from("Add device").icon(Icon::Named("plug")), add::open));
+    }
+    options
+        .push((Picked::from("New automation").icon(Icon::Named("automation")), |_, cx| automations::ask_for_new(cx)));
+    let (options, does): (Vec<_>, Vec<_>) = options.into_iter().unzip();
+    let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+        if let Some(does) = does.get(index) {
+            does(window, cx);
+        }
+    };
+    open_menu(place, options, pick, window, cx);
+}
+
 /// What else there is to do with it.
 fn more(device: &Device) -> impl IntoElement + use<> {
     let device = device.clone();
     let button = Button::icon_only("more", Icon::More, "More options");
     div()
         .id("more-of-it")
-        .capture_any_mouse_down(move |event: &MouseDownEvent, window, cx| menu(&device, event.position, window, cx))
+        .capture_any_mouse_down(move |event: &MouseDownEvent, window, cx| {
+            menu(&device, MenuOn::Page, event.position, window, cx);
+        })
         .child(button)
 }
 

@@ -20,7 +20,7 @@ use crate::{
     history::{History, Place},
     page, signs,
     state::{House, act},
-    tile::menu,
+    tile::{MenuOn, maker, menu},
 };
 
 /// Colors that lamps look good in.
@@ -323,14 +323,28 @@ impl Render for Controls {
         let deeds = (!deeds.is_empty()).then(|| div().flex().flex_wrap().justify_center().gap(px(8.)).children(deeds));
         let trouble = self.house.read(cx).trouble(self.id);
         let of = device.clone();
+        let maker = maker(&device, cx);
         let offline = (!device.reachable).then(|| {
             let silent = match device.silent_since {
                 Some(moment) => format!("It hasn't answered since {}.", since(moment)),
                 None => "It doesn't answer.".into(),
             };
-            let why = format!("{silent} Check that it has power, or a battery that isn't empty.");
+            let why = match &device.details.made_by {
+                Some(_) => "The automation that makes this device isn't running.".into(),
+                None => format!("{silent} Check that it has power, or a battery that isn't empty."),
+            };
+            let help = match maker {
+                Some(automation) => Button::new("maker", "Show automation")
+                    .icon(Icon::Named("automation"))
+                    .kind(Kind::Subtle)
+                    .on_click(move |_, window, cx| {
+                        page::show_automation(automation, cx);
+                        close_dialog(window, cx);
+                    }),
+                None => find_cause(&device.name),
+            };
             let words = div().text_body(&style).text_color(c.text_secondary).child(why);
-            div().flex().flex_col().gap(px(8.)).child(words).child(div().flex().child(find_cause(&device.name)))
+            div().flex().flex_col().gap(px(8.)).child(words).child(div().flex().child(help))
         });
         let is_own = self.house.read(cx).is_own(self.id);
         // The graph says when it changed, and an offline device hasn't.
@@ -345,7 +359,9 @@ impl Render for Controls {
         let more = Button::icon_only("more", Icon::More, "More options").kind(Kind::Subtle);
         let more = div()
             .id("more-of-it")
-            .capture_any_mouse_down(move |event: &MouseDownEvent, window, cx| menu(&of, event.position, window, cx))
+            .capture_any_mouse_down(move |event: &MouseDownEvent, window, cx| {
+                menu(&of, MenuOn::Page, event.position, window, cx);
+            })
             .child(more);
         div()
             .flex()

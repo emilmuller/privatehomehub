@@ -19,7 +19,9 @@ use hub_views::house::{self, step};
 use uuid::Uuid;
 
 use crate::{
-    add, controls, page, signs,
+    add,
+    automations::AllAutomations,
+    controls, page, signs,
     state::{House, act},
 };
 
@@ -195,7 +197,7 @@ impl RenderOnce for DeviceTile {
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
-                menu(&menued, event.position, window, cx);
+                menu(&menued, MenuOn::Tile, event.position, window, cx);
             })
             .when(slides(&device), |this| {
                 let start = device.level.filter(|_| is_on).unwrap_or(0.) as f32 / 100.;
@@ -277,16 +279,33 @@ fn tools(device: &Rc<Device>, cx: &App) -> Vec<AnyElement> {
     tools
 }
 
+/// Where somebody opens the menu of a device.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MenuOn {
+    Tile,
+    /// Its controls or its details, which have buttons for each other.
+    Page,
+}
+
 /// Everything about a device that has nothing to do with how it is.
-pub fn menu(device: &Device, place: Point<Pixels>, window: &mut Window, cx: &mut App) {
+pub fn menu(device: &Device, on: MenuOn, place: Point<Pixels>, window: &mut Window, cx: &mut App) {
     type Does = fn(&Device, Point<Pixels>, &mut Window, &mut App);
-    let is_own = device.details.inside.is_some();
-    let mut options: Vec<(Picked, Does)> =
-        vec![(Picked::from("All controls").icon(Icon::Named("adjust")), |device, _, window, cx| {
+    let (is_own, is_made) = (device.details.inside.is_some(), device.details.made_by.is_some());
+    let mut options: Vec<(Picked, Does)> = Vec::new();
+    if on == MenuOn::Tile {
+        options.push((Picked::from("All controls").icon(Icon::Named("adjust")), |device, _, window, cx| {
             controls::open(device, window, cx);
-        })];
-    if is_own {
-        options.push((Picked::from("Details").icon(Icon::Info), |device, _, _, cx| page::show_details(device, cx)));
+        }));
+        if is_own {
+            options.push((Picked::from("Details").icon(Icon::Info), |device, _, _, cx| page::show_details(device, cx)));
+        }
+    }
+    if maker(device, cx).is_some() {
+        options.push((Picked::from("Show automation").icon(Icon::Named("automation")), |device, _, _, cx| {
+            if let Some(automation) = maker(device, cx) {
+                page::show_automation(automation, cx);
+            }
+        }));
     }
     let is_there = is_on_desktop(&OnDesktop::Device(device.id), cx);
     let show = Picked::from(show_on_desktop_words(cx)).icon(Icon::Named("computer")).chosen(is_there);
@@ -294,9 +313,12 @@ pub fn menu(device: &Device, place: Point<Pixels>, window: &mut Window, cx: &mut
         let widget = OnDesktop::Device(device.id);
         show_on_desktop(&widget, !is_on_desktop(&widget, cx), cx);
     }));
-    options.push((Picked::from("Rename").icon(Icon::Named("rename")).divided(), |device, _, window, cx| {
-        rename(device, window, cx);
-    }));
+    // The name of a virtual device is in the code of its automation.
+    if !is_made {
+        options.push((Picked::from("Rename").icon(Icon::Named("rename")).divided(), |device, _, window, cx| {
+            rename(device, window, cx);
+        }));
+    }
     // Rooms come with plugins. The hub's own devices stand by themselves.
     if !is_own {
         let move_it = Picked::from("Move to another room").icon(Icon::Named("door"));
@@ -306,7 +328,7 @@ pub fn menu(device: &Device, place: Point<Pixels>, window: &mut Window, cx: &mut
     options.push((Picked::from(words).icon(icon), |device, _, _, cx| {
         change(device.id, ChangeDevice { hidden: Some(!device.hidden), ..Default::default() }, cx);
     }));
-    if is_own && add::may_add(cx) {
+    if is_own && !is_made && add::may_add(cx) {
         let share = Picked::from("Share with another app").icon(Icon::Named("share")).divided();
         options.push((share, |device, _, window, cx| add::share(device, window, cx)));
         let remove = Picked::from("Remove device").icon(Icon::Delete);
@@ -324,6 +346,12 @@ pub fn menu(device: &Device, place: Point<Pixels>, window: &mut Window, cx: &mut
         }
     };
     open_menu(place, options, pick, window, cx);
+}
+
+/// The automation that makes a virtual device.
+pub fn maker(device: &Device, cx: &mut App) -> Option<Uuid> {
+    let file = device.details.made_by.as_deref()?;
+    AllAutomations::of(cx).read(cx).in_file(file).map(|one| one.id)
 }
 
 pub fn change(id: Uuid, change: ChangeDevice, cx: &mut App) {

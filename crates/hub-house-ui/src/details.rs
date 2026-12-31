@@ -107,7 +107,7 @@ impl Details {
         let failed = (contact.failed > 0)
             .then(|| format!("Tried to connect {}", words::many(contact.failed as usize, "time", "times")));
         let what = match contact.state {
-            ContactState::Missing => {
+            ContactState::Missing if contact.problem.is_none() => {
                 Some("It isn't in the network. Check that it has power, or a battery that isn't empty".to_owned())
             }
             _ => contact.problem.clone(),

@@ -98,6 +98,7 @@ fn with_unit(value: &Value, unit: Option<&str>) -> String {
 fn everything(device: &Device, inside: &Inside, zone: &TimeZone) -> String {
     let contact = &inside.contact;
     let state = match contact.state {
+        _ if device.details.made_by.is_some() && !device.reachable => "offline",
         ContactState::Connected => "connected",
         ContactState::Connecting => "connecting",
         ContactState::Silent => "offline, it is in the network but doesn't answer",

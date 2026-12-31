@@ -7,7 +7,7 @@ use hub_protocol::house::{Fact, Happened, ValueNow};
 use jiff::Timestamp;
 use serde_json::{Map, Value as Json};
 
-use super::{FIRST_GLOBAL, Values, cluster};
+use super::{FIRST_GLOBAL, Values, cluster, face};
 
 /// Who may do what with the device, and its keys. It has no meaning for anybody but controllers.
 const NOT_KEPT: [u32; 3] = [cluster::ACCESS, cluster::CREDENTIALS, cluster::GROUP_KEYS];
@@ -328,7 +328,10 @@ pub fn recorded(device: &str, at: Attribute, value: &Foreign) -> Option<(Series,
 pub fn values(values: &Values) -> Vec<ValueNow> {
     let mut all = Vec::with_capacity(values.0.len());
     for (at, (value, since)) in values.0.iter().filter(|(at, _)| is_shown(**at)) {
-        let (group, name) = label(*at);
+        let (group, name) = match (at.cluster, at.attribute) {
+            (cluster::LEVEL, 0) if face::is_light(values, at.endpoint) => ("Brightness".into(), "Brightness".into()),
+            _ => label(*at),
+        };
         for (key, piece, unit, meaning) in pieces(*at, value) {
             all.push(ValueNow {
                 key,
@@ -420,6 +423,16 @@ mod tests {
         let shown = values(&Values::of(&[(1, ENERGY, 1, said.value)]));
         assert_eq!(shown[0].name, "Energy used");
         assert_eq!((&shown[0].value, shown[0].unit.as_deref()), (&json!(1.234), Some("kWh")));
+    }
+
+    #[test]
+    fn only_lamps_have_a_brightness() {
+        let level = |kind| {
+            let types = Value::List(vec![Value::Struct(vec![(0, Value::Uint(kind))])]);
+            let shown = values(&Values::of(&[(1, 0x1D, 0, types), (1, cluster::LEVEL, 0, Value::Uint(127))]));
+            shown.into_iter().find(|value| value.key == "1/8/0").unwrap().name
+        };
+        assert_eq!((level(0x101), level(0x303)), ("Brightness".into(), "Level".into()));
     }
 
     #[test]

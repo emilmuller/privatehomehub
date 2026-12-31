@@ -94,12 +94,17 @@ impl Device {
         if !self.reachable || self.is_on != Some(true) {
             return None;
         }
-        match (self.kind, self.what.as_deref()) {
-            (DeviceKind::Sensor, Some("smoke")) => Some(Danger::Smoke),
-            (DeviceKind::Sensor, Some("gas")) => Some(Danger::Gas),
-            (DeviceKind::Sensor, Some("carbon_monoxide")) => Some(Danger::CarbonMonoxide),
-            (DeviceKind::Sensor, Some("moisture")) => Some(Danger::Water),
-            (DeviceKind::Alarm, _) if self.state.as_deref() == Some("triggered") => Some(Danger::Alarm),
+        let is_triggered = self.kind == DeviceKind::Alarm && self.state.as_deref() == Some("triggered");
+        if is_triggered { Some(Danger::Alarm) } else { self.watches_for() }
+    }
+
+    /// What nobody hears of any more when this sensor is offline.
+    pub fn watches_for(&self) -> Option<Danger> {
+        match (self.kind, self.what.as_deref()?) {
+            (DeviceKind::Sensor, "smoke") => Some(Danger::Smoke),
+            (DeviceKind::Sensor, "gas") => Some(Danger::Gas),
+            (DeviceKind::Sensor, "carbon_monoxide") => Some(Danger::CarbonMonoxide),
+            (DeviceKind::Sensor, "moisture") => Some(Danger::Water),
             _ => None,
         }
     }
@@ -200,6 +205,9 @@ pub struct DeviceDetails {
     /// The device in the smart home that this is a part of. Then there is more to see of it, see [`Inside`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inside: Option<Uuid>,
+    /// The file of the automation that makes it. Left out for a device that really exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub made_by: Option<String>,
     /// The value in there that says most about it over time, by its key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graph: Option<String>,
