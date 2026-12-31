@@ -14,6 +14,18 @@ pub(super) struct Second {
     pub budget: Duration,
 }
 
+/// With fewer frames in a second nothing moves, and nobody sees whether they were slow.
+const FEWEST: usize = 10;
+/// Unless there were no more because the graphics card was busy with these for most of the time.
+const FEWEST_SLOW: usize = 3;
+
+/// How long the usual one of these frames took, which are all from the last `time`. Nothing if that says nothing.
+pub(super) fn usual(mut times: Vec<Duration>, time: Duration) -> Option<Duration> {
+    let fewest = if times.iter().sum::<Duration>() > time / 2 { FEWEST_SLOW } else { FEWEST };
+    times.sort_unstable();
+    times.get(times.len() / 2).copied().filter(|_| times.len() >= fewest)
+}
+
 /// The screen shows this many pictures in a second where nobody knows better.
 const USUAL: Duration = Duration::from_micros(16_667);
 /// More pictures than this in a second nobody misses, even if the screen could show them.
@@ -136,6 +148,19 @@ mod tests {
     fn hear(learned: &mut Learned, milliseconds: u64, seconds: i64, from: Timestamp) -> usize {
         let at = |passed| from + SignedDuration::from_secs(passed);
         (0..seconds).filter(|passed| learned.hear(&card(OLD), second(milliseconds), at(*passed))).count()
+    }
+
+    #[test]
+    fn few_frames_say_something_only_if_the_card_got_no_further() {
+        let usual = |milliseconds, frames| {
+            let time = Duration::from_secs(1);
+            usual(vec![Duration::from_millis(milliseconds); frames], time).map(|took| took.as_millis())
+        };
+        assert_eq!(usual(3, 60), Some(3));
+        assert_eq!(usual(3, 4), None, "nothing has moved");
+        assert_eq!(usual(300, 3), Some(300));
+        assert_eq!(usual(600, 1), None, "the first frame has a lot to get ready");
+        assert_eq!(usual(0, 0), None);
     }
 
     #[test]
