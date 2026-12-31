@@ -9,10 +9,16 @@
 //! [`State`] says everything that this node knows of the network, so that people can see where a problem is. No key is
 //! ever in there.
 
+// Without OpenThread, nobody uses what is there for it.
+#![cfg_attr(target_env = "msvc", allow(dead_code))]
+
 mod antenna;
 mod dataset;
 mod network;
+#[cfg_attr(target_env = "msvc", path = "no_node.rs")]
+mod node;
 mod port;
+#[cfg(not(target_env = "msvc"))]
 mod raw;
 mod saved;
 
@@ -38,8 +44,11 @@ pub enum ThreadError {
     OpenThread(u32),
     #[error("The connection to the antenna is closed")]
     Closed,
+    #[error("This build has no support for Thread. Build the smart home with GCC or Clang")]
+    NotBuilt,
 }
 
+#[cfg(not(target_env = "msvc"))]
 impl From<openthread::OtError> for ThreadError {
     fn from(error: openthread::OtError) -> Self {
         Self::OpenThread(error.into_inner())

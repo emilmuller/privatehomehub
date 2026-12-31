@@ -115,12 +115,14 @@ fn in_words(error: &VideoError) -> SharedString {
 pub fn has_camera() -> bool {
     #[cfg(windows)]
     return !hub_video::cameras().is_empty();
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_family = "wasm")))]
     return pretend().is_some();
+    #[cfg(target_family = "wasm")]
+    return false;
 }
 
 /// A picture in place of a camera, for trying this where there is none.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_family = "wasm")))]
 fn pretend() -> Option<std::path::PathBuf> {
     std::env::var_os("HOMEHUB_PRETEND_CAMERA").filter(|_| cfg!(debug_assertions)).map(Into::into)
 }
@@ -164,7 +166,12 @@ fn film(is_wanted: &AtomicBool, say: &(impl Fn(Seen) + Sync)) -> hub_video::Resu
     })
 }
 
-#[cfg(not(windows))]
+#[cfg(target_family = "wasm")]
+fn film(_: &AtomicBool, _: &(impl Fn(Seen) + Sync)) -> hub_video::Result<()> {
+    Err(VideoError::None)
+}
+
+#[cfg(not(any(windows, target_family = "wasm")))]
 fn film(is_wanted: &AtomicBool, say: &(impl Fn(Seen) + Sync)) -> hub_video::Result<()> {
     let picture = pretend().and_then(|path| image::open(path).ok()).ok_or(VideoError::None)?;
     let small = picture.resize_to_fill(WIDE, HIGH, image::imageops::FilterType::Triangle);

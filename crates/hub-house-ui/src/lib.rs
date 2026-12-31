@@ -25,6 +25,7 @@ mod history;
 mod page;
 mod plugins;
 mod preview;
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 mod scan;
 mod signs;
 mod state;
