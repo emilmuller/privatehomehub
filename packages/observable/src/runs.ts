@@ -41,6 +41,10 @@ type Cancel = (reason: unknown) => void;
 /** A single run of a function, with everything that it starts. */
 export class Run implements RunContext, Cancellable {
   readonly #holder: Holder;
+  /** The run that this was started in. */
+  readonly outer: Run | undefined;
+  /** The one that all of this comes from in the end, such as that of the outermost scope. */
+  readonly root: Run;
   /** Counts the runs of the same holder. */
   readonly number: number;
   /** For a run that is about a change. */
@@ -58,8 +62,10 @@ export class Run implements RunContext, Cancellable {
   #controller: AbortController | undefined = undefined;
   #isSignalUsed = false;
 
-  constructor(holder: Holder, number = 1) {
+  constructor(holder: Holder, outer: Run | undefined, number = 1) {
     this.#holder = holder;
+    this.outer = outer;
+    this.root = outer?.root ?? this;
     this.number = number;
   }
 
@@ -129,16 +135,21 @@ export class Run implements RunContext, Cancellable {
     this.#hasEnded = true;
     this.#isSignalUsed = isSignalUsed && this.#controller !== undefined;
     if (error !== undefined) {
-      if (!isCancelled(error)) report(error);
+      if (!isCancelled(error)) this.#report(error);
     } else if (this.#loose?.size) {
       // The error says it already. If this is cancelled later, that isn't one more.
       for (const wait of this.#loose) wait.catch(() => {});
-      report(new Error(`Write await in front of untilAsync and delayAsync: ${name} has ended without waiting for it.`));
+      this.#report(new Error(`Write await in front of untilAsync and delayAsync: ${name} has ended without waiting for it.`));
     }
     this.#loose = undefined;
     // The function may have cancelled what it belongs to.
     if (this.isCancelled) this.#owed = undefined;
     this.#tellHolder();
+  }
+
+  /** Whoever hears of it can find out which run it was. */
+  #report(error: unknown): void {
+    within(this, report, error);
   }
 
   #tellHolder(): void {
@@ -206,17 +217,24 @@ export function within<G extends unknown[], T>(run: Run, work: (...given: G) => 
 
 export const currentRun = (): Run | undefined => carrier?.getStore();
 
-/** Everything that was started in a `scope`. */
-export interface Scope {
-  /** Ends everything that was started in it. */
+/** Something that goes on until somebody cancels it. */
+export interface Subscription {
   cancel(): void;
   /** For `using`, which cancels this at the end of the block. */
   [Symbol.dispose](): void;
 }
 
+/** Everything that was started in a `scope`. */
+export interface Scope extends Subscription {
+  /** Ends everything that was started in it. */
+  cancel(): void;
+  /** Runs one more function, and what that starts belongs to the scope, too. In a cancelled scope, nothing starts any more. */
+  run<T>(work: () => T): T;
+}
+
 class OwnScope implements Scope, Holder {
-  readonly #run = new Run(this);
   readonly #outer = currentRun();
+  readonly #run = new Run(this, this.#outer);
   #isCancelled = false;
 
   start(work: () => unknown): void {
@@ -244,6 +262,10 @@ class OwnScope implements Scope, Holder {
 
   keeps(): boolean {
     return !this.#isCancelled;
+  }
+
+  run<T>(work: () => T): T {
+    return within(this.#run, work);
   }
 
   cancel(): void {
@@ -284,6 +306,18 @@ export class Wait<T> extends Promise<T> {
     this.#run = run;
     run?.addLoose(this);
     return this;
+  }
+
+  /**
+   * For engines that can't tell which run the code after an `await` belongs to, if somebody changes the code beforehand:
+   * `await x` becomes `await carry(x)`.
+   */
+  static carry(value: unknown): unknown {
+    const run = currentRun();
+    if (!run || value instanceof Wait) return value;
+    const wait = new Wait<unknown>((resolve) => resolve(value));
+    wait.#run = run;
+    return wait;
   }
 
   override then<A = T, B = never>(

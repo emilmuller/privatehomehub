@@ -68,6 +68,8 @@ list.set([...list(), "bread"]);   // Right
 list().push("bread");             // Error: the list is read-only
 ```
 
+Objects of your own classes are the same if their method `equals(other)` says so. Without one, each object is different.
+
 ### Unknown
 
 Some values aren't there yet, such as the temperature before the sensor has reported. Everything that depends on one is then unknown, too, so you don't have to check for it anywhere.
@@ -196,6 +198,8 @@ const page = scope(() => {
 page.cancel();
 ```
 
+`page.run(() => …)` adds more to the scope later.
+
 Your function gets a `signal` of its own, for everything else that takes one:
 
 ```ts
@@ -276,6 +280,8 @@ const isDark = computed(() => !isSunUp(), { label: "It's dark" });
 ## Where it runs
 
 In browsers, Node.js, Deno, Bun and QuickJS. It needs `setTimeout`, `queueMicrotask` and `AbortController`, which QuickJS leaves to the program around it. It uses [alien-signals](https://github.com/stackblitz/alien-signals) to find out what is outdated.
+
+A program that adds values and events of its own finds what it needs in `observable/inside`. `rememberConditions` is for one that ends and starts again while the world goes on: a condition that was true at the end hasn't become true just because of that.
 
 Times are measured with the clock of the computer. If someone sets it to another time, what is being waited for right then can come too early or too late.
 

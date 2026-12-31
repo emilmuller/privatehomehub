@@ -161,7 +161,7 @@ pub fn unpack(bytes: &[u8]) -> Result<Vec<At>, HistoryError> {
 }
 
 fn broken() -> HistoryError {
-    HistoryError::Strange("a block with parts that don’t belong together".into())
+    HistoryError::Strange("a block with parts that don't belong together".into())
 }
 
 fn column<T: Number>(values: &[T]) -> Result<Vec<u8>, HistoryError> {

@@ -1,5 +1,5 @@
 import { report } from "./errors.ts";
-import { Derived, Failure, refuseInComputed, settle, unknown, untracked, valueOf, ValueWatcher, type Value } from "./graph.ts";
+import { Derived, enqueue, Failure, isInBatch, refuseInComputed, settle, unknown, untracked, valueOf, ValueWatcher, Value } from "./graph.ts";
 import { same } from "./same.ts";
 import { milliseconds, Timer, type Stoppable, type Time } from "./time.ts";
 
@@ -167,28 +167,52 @@ class TruthEvent extends Happening {
   }
 }
 
-/** A condition that is unknown for a while and then still true hasn't become true again. */
+/** Remembers whether a condition was true, for a program that goes on after a restart where it was. */
+export interface Truth {
+  /** Whether it was true when the program ended. Then it hasn't become true just because the program starts again. */
+  readonly wasTrue: boolean;
+  /** It has become true or false. */
+  note(isTrue: boolean): void;
+}
+
+/**
+ * A condition that is unknown for a while and then still true hasn't become true again. In a batch, only what it is at the
+ * end counts.
+ */
 class TruthWatcher extends ValueWatcher {
   readonly #listener: Listener;
+  readonly #truth: Truth | undefined;
   #wasTrue = false;
+  #isOver = false;
 
-  constructor(value: Value, isNowEnough: boolean, listener: Listener) {
+  constructor(value: Value, isNowEnough: boolean, listener: Listener, truth?: Truth) {
     super(value);
     this.#listener = listener;
-    if (isNowEnough || !value.isGood) this.see(value.content);
+    this.#truth = truth;
+    if (truth) this.#wasTrue = truth.wasTrue;
+    if (isNowEnough && isInBatch()) enqueue(() => !this.#isOver && this.look());
+    else if (isNowEnough || !value.isGood) this.see(value.content);
     else this.#wasTrue = Boolean(value.content);
+  }
+
+  override stop(): void {
+    this.#isOver = true;
+    super.stop();
   }
 
   see(now: unknown): void {
     if (now instanceof Failure) return report(now.error);
     if (now === unknown) return;
-    const isNew = Boolean(now) && !this.#wasTrue;
-    this.#wasTrue = Boolean(now);
+    const isTrue = Boolean(now);
+    const isNew = isTrue && !this.#wasTrue;
+    if (isTrue !== this.#wasTrue) this.#truth?.note(isTrue);
+    this.#wasTrue = isTrue;
     if (isNew) this.#listener.hear([]);
   }
 }
 
-const conditionOf = (condition: () => boolean): Value => valueOf(condition) ?? new Derived(condition, undefined);
+/** A function as a value that can be watched. */
+export const conditionOf = (condition: () => boolean): Value => valueOf(condition) ?? new Derived(condition, undefined);
 
 /** Happens each time that a condition turns from false to true: `whenever(becameTrue(() => temperature() > 25), …)`. */
 export function becameTrue(condition: () => boolean): Event {
@@ -279,8 +303,9 @@ export function every(time: Time): Event {
 }
 
 /** Tells the listener each time that something happens. If it is a condition, one that is true already counts, too. */
-export function listen(trigger: Trigger, listener: Listener): Stoppable {
+export function listen(trigger: Trigger | Value, listener: Listener, truth?: Truth): Stoppable {
+  if (trigger instanceof Value) return new TruthWatcher(trigger, true, listener, truth);
   if (trigger instanceof Happening) return trigger.listen(listener);
-  if (typeof trigger === "function") return new TruthWatcher(conditionOf(trigger), true, listener);
+  if (typeof trigger === "function") return new TruthWatcher(conditionOf(trigger), true, listener, truth);
   throw new TypeError("This needs an event, an observable or a function, such as () => temperature() > 25.");
 }

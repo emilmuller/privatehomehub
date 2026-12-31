@@ -1,0 +1,291 @@
+import { $ as currentFile, At as rememberConditions, B as describeDevices, Dt as connect$1, Ft as Wait, G as hear, K as namesFor, L as act, Mt as onError, Ot as host, P as implement, Q as RULES, R as plain, U as gone, V as deviceAs, W as happened, Wt as Happening, X as rowOf, Y as answered, Z as File, Zt as Alarm, an as Value, dn as look, en as Derived, et as fileAt, gn as valueOf, jt as onActivity, kt as OwnReaction, nn as NODE, on as Watcher, q as OwnKeep, tn as Failure, tt as files, wt as place, xt as unitOf } from "./shared.js";
+// ../observable/src/explain.ts
+/**
+* Says what something comes from, down to the values that your code sets. An app can show it as a picture:
+*
+*     explain(light).because   // [{ label: "It's dark", value: true, since: …, because: […] }, …]
+*/
+function explain(what) {
+	const known = /* @__PURE__ */ new Map();
+	const watchers = [];
+	try {
+		return describe(what);
+	} finally {
+		for (const watcher of watchers) watcher.stop();
+	}
+	function describe(thing) {
+		const value = thing instanceof Value ? thing : valueOf(thing);
+		const key = value ?? thing;
+		let found = known.get(key);
+		if (!found) known.set(key, found = value ? ofValue(value) : ofOther(thing));
+		return found;
+	}
+	function ofValue(value) {
+		const watcher = new Watcher();
+		watchers.push(watcher);
+		watcher.track(() => look(value));
+		const because = [];
+		let changesAt = 1e400;
+		for (let link = value.deps; link; link = link.nextDep) if (link.dep instanceof Alarm) changesAt = Math.min(changesAt, link.dep.at);
+		else because.push(describe(link.dep));
+		const { label, content } = value;
+		return {
+			kind: value instanceof Derived ? "computed" : "observable",
+			label,
+			of: value.accessor,
+			...content instanceof Failure ? { error: content.error } : { value: content },
+			since: new Date(value.changedAt),
+			...changesAt < 1e400 && { changesAt: new Date(changesAt) },
+			because
+		};
+	}
+	function ofOther(thing) {
+		if (thing instanceof Happening) {
+			const { kind, label, from } = thing;
+			return {
+				kind,
+				label,
+				of: thing,
+				because: from.map(describe)
+			};
+		}
+		if (thing instanceof OwnReaction) {
+			const { label, state, trigger } = thing;
+			const runs = [...thing.runs];
+			const waitingFor = runs.flatMap((run) => [...run.pauses]).map(({ what, endsAt }) => ({
+				...what && { what: describe(what) },
+				...endsAt !== void 0 && { endsAt: new Date(endsAt) }
+			}));
+			return {
+				kind: "reaction",
+				label,
+				of: thing,
+				state,
+				...runs.length && {
+					since: new Date(runs[0].startedAt),
+					waitingFor
+				},
+				because: [describe(trigger)]
+			};
+		}
+		throw new TypeError("Only an observable, a computed, an event or what whenever and once return can be explained.");
+	}
+}
+// src/prelude.ts
+var Signal = class {
+	aborted = false;
+	reason = void 0;
+	#listeners = /* @__PURE__ */ new Set();
+	addEventListener(type, listener) {
+		if (type === "abort") this.#listeners.add(listener);
+	}
+	removeEventListener(_type, listener) {
+		this.#listeners.delete(listener);
+	}
+	throwIfAborted() {
+		if (this.aborted) throw this.reason;
+	}
+	/** Only for the controller. */
+	end(reason) {
+		this.aborted = true;
+		this.reason = reason;
+		for (const listener of [...this.#listeners]) listener({ type: "abort" });
+		this.#listeners.clear();
+	}
+};
+var Controller = class {
+	signal = new Signal();
+	abort(reason = Object.assign(/* @__PURE__ */ new Error("This was cancelled."), { name: "AbortError" })) {
+		if (!this.signal.aborted) this.signal.end(reason);
+	}
+};
+/** What `setTimeout` still has to do. */
+const timers = /* @__PURE__ */ new Map();
+let last = 0;
+/** It's time for something that `setTimeout` was asked for. */
+function wake(id) {
+	const work = timers.get(id);
+	timers.delete(id);
+	work?.();
+}
+const global = globalThis;
+global["AbortSignal"] ??= Signal;
+global["AbortController"] ??= Controller;
+global["queueMicrotask"] ??= (work) => void Promise.resolve().then(work);
+global["setTimeout"] ??= (work, time = 0, ...given) => {
+	timers.set(++last, () => work(...given));
+	host().wait(last, Math.max(0, Number(time) || 0));
+	return last;
+};
+global["clearTimeout"] ??= (id) => {
+	if (id !== void 0 && timers.delete(id)) host().unwait(id);
+};
+// src/engine.ts
+/** Has to be called once, before any file starts. */
+function connect(around) {
+	connect$1(around);
+	rememberConditions((trigger, action) => currentFile()?.truthOf(`${textOf(trigger)} => ${textOf(action)}`));
+	const from = /* @__PURE__ */ new WeakMap();
+	onActivity(({ what, reaction, run, error }) => {
+		if (what === "created") {
+			const file = currentFile();
+			if (!file) return;
+			from.set(reaction, file);
+			return file.follow(reaction, fileAt((/* @__PURE__ */ new Error()).stack));
+		}
+		const file = from.get(reaction);
+		const rule = file?.ruleOf(reaction);
+		if (!rule) return;
+		if (what === "started") {
+			rule.times++;
+			rule.startedAt = Date.now();
+			rule.problem = void 0;
+			if (run) file.runs.set(run, rule);
+		} else if (what !== "skipped") {
+			rule.endedAt = Date.now();
+			if (error !== void 0 && what === "failed") rule.problem = String(error?.message ?? error);
+		}
+	});
+	onError((error) => {
+		const place = fileAt(error?.stack);
+		host().log(currentFile()?.name ?? place?.slice(6).replace(/:\d+:\d+$/, ""), "error", inWords(error));
+	});
+	const log = (...words) => host().log(currentFile()?.name, "info", words.map(inWords).join(" "));
+	Object.assign(globalThis, { console: {
+		log,
+		info: log,
+		debug: log,
+		warn: log,
+		error: log
+	} });
+}
+/** The code of a function. An observable has none that says anything. */
+const textOf = (it) => NODE in it ? `value ${it[NODE].label ?? ""}` : Function.prototype.toString.call(it);
+/** An error with where it comes from, and anything else in the way that people read it. */
+function inWords(value) {
+	if (value instanceof Error) {
+		const cause = value.cause === void 0 ? "" : `\nBecause: ${inWords(value.cause)}`;
+		const { stack = "" } = value;
+		return `${stack.startsWith(value.name) ? "" : `${value.name}: ${value.message}\n`}${stack}${cause}`;
+	}
+	if (typeof value === "string") return value;
+	if (typeof value !== "object" || value === null || Object.getPrototypeOf(value) !== Object.prototype && !Array.isArray(value)) return String(value);
+	try {
+		return JSON.stringify(value);
+	} catch {
+		return String(value);
+	}
+}
+/** Runs a file. `evaluate` runs its code and returns what it exports. */
+function startFile(name, version, saved, evaluate) {
+	new File(name, version, saved).start(evaluate);
+}
+function stopFile(name) {
+	for (const file of [...files()]) if (file.name === name) file.stop();
+}
+/** Everything that a file is doing right now, and why. */
+function overview() {
+	return [...files()].map((file) => ({
+		file: file.name,
+		rules: file.rules().map(ruleNow)
+	}));
+}
+function ruleNow({ reaction, at, times, startedAt, endedAt, problem }) {
+	const all = {
+		...at && { at },
+		times,
+		...startedAt && { startedAt },
+		...endedAt && { endedAt },
+		...problem && { problem }
+	};
+	if (reaction instanceof OwnKeep) {
+		const { label, state, wanted } = reaction;
+		const { value, unit, problem, because = [], since } = reasonOf(explain(wanted));
+		const target = reasonOf(explain(state));
+		return {
+			...all,
+			kind: "keep",
+			...label && { label },
+			state: "waiting",
+			because,
+			keeps: {
+				kind: target.kind,
+				...target.label && { label: target.label },
+				...target.row && {
+					row: target.row,
+					state: target.state
+				},
+				...value !== void 0 && { value },
+				...unit && { unit },
+				...problem && { problem },
+				...since && { since }
+			}
+		};
+	}
+	const { label, state, because } = explain(reaction);
+	const kind = reaction.isOnce ? "once" : "whenever";
+	return {
+		...all,
+		kind,
+		...label && { label },
+		state: state === "running" ? "running" : "waiting",
+		because: because.map(reasonOf)
+	};
+}
+function reasonOf({ kind, label, of, value, error, since, changesAt, because }) {
+	const known = value !== void 0 && typeof value !== "symbol" ? plain(value) : void 0;
+	const unit = unitOf(value);
+	const device = typeof of === "function" ? rowOf(of) : void 0;
+	return {
+		kind,
+		...label && { label },
+		...device,
+		...known !== void 0 && known !== null && { value: known },
+		...unit && { unit },
+		...error !== void 0 && { problem: String(error?.message ?? error) },
+		...since && { since: since.getTime() },
+		...changesAt && { changesAt: changesAt.getTime() },
+		...because.length && { because: because.map(reasonOf) }
+	};
+}
+// src/inside.ts
+const TELLS = [
+	"order",
+	"claim",
+	"letGo",
+	"publish",
+	"withdraw",
+	"save",
+	"tell",
+	"log",
+	"wait",
+	"unwait",
+	"offset"
+];
+/** `undefined` and `null` are not the same to a claim, and JSON has only one of them. */
+const UNKNOWN = { unknown: true };
+/** For a program in another language: all that goes out goes through one function, as JSON. */
+function connectTo(call) {
+	connect(Object.fromEntries(TELLS.map((what) => [what, (...given) => {
+		const answer = call(what, JSON.stringify(what === "claim" && given[2] === void 0 ? [...given.slice(0, 2), UNKNOWN] : given));
+		return answer === void 0 ? void 0 : JSON.parse(answer);
+	}])));
+}
+/** What that program can ask for. */
+const does = {
+	act: (row, command) => act(row, command),
+	answered: (order, problem) => answered(order, problem ?? void 0),
+	describeDevices,
+	gone,
+	happened,
+	hear,
+	namesFor,
+	overview,
+	wake,
+	place: (to) => place.set(to ?? void 0)
+};
+/** All that comes in comes through here, as JSON. */
+function take(what, given) {
+	return JSON.stringify(does[what](...JSON.parse(given))) ?? "null";
+}
+export { RULES, Wait, act, answered, connect, connectTo, describeDevices, deviceAs, gone, happened, hear, implement, namesFor, overview, place, startFile, stopFile, take, wake };

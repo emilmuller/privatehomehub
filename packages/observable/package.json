@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./inside": {
+      "types": "./dist/inside.d.ts",
+      "default": "./dist/inside.js"
     }
   },
   "files": [

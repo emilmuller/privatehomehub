@@ -11,8 +11,8 @@ use std::{
 use jiff::Timestamp;
 use parking_lot::{Condvar, Mutex};
 use redb::{
-    Database, ReadOnlyTable, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition, WriteTransaction,
-    backends::InMemoryBackend,
+    Database, Key, ReadOnlyTable, ReadTransaction, ReadableDatabase, ReadableTable, ReadableTableMetadata,
+    TableDefinition, WriteTransaction, backends::InMemoryBackend,
 };
 
 use crate::{
@@ -45,11 +45,11 @@ const CACHE: usize = 16 << 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum HistoryError {
-    #[error("The history can’t be opened: {0}")]
+    #[error("The history can't be opened: {0}")]
     Open(#[from] redb::DatabaseError),
-    #[error("The history can’t be read or written: {0}")]
+    #[error("The history can't be read or written: {0}")]
     File(#[from] redb::Error),
-    #[error("The history has something in it that can’t be read: {0}")]
+    #[error("The history has something in it that can't be read: {0}")]
     Strange(String),
 }
 
@@ -104,6 +104,34 @@ struct Known {
     last: Option<At>,
     /// Values that aren't in blocks yet, by their time, with the number of their piece.
     new: Vec<(u64, At)>,
+}
+
+/// So many rows are written at once, so that a small computer has room for them.
+const AT_ONCE: usize = 4096;
+
+fn copy_table<K: Key + 'static>(
+    from: &ReadTransaction,
+    to: &Database,
+    table: TableDefinition<'static, K, &'static [u8]>,
+) -> Result<(), HistoryError> {
+    let from = from.open_table(table)?;
+    let mut rows = from.iter()?;
+    loop {
+        let write = to.begin_write()?;
+        let mut count = 0;
+        {
+            let mut to = write.open_table(table)?;
+            for entry in rows.by_ref().take(AT_ONCE) {
+                let (key, value) = entry?;
+                to.insert(key.value(), value.value())?;
+                count += 1;
+            }
+        }
+        write.commit()?;
+        if count < AT_ONCE {
+            return Ok(());
+        }
+    }
 }
 
 /// One piece of new values, for all series together.
@@ -184,6 +212,24 @@ impl History {
         let (blocks, summaries) = (read.open_table(BLOCKS)?.stats()?, read.open_table(SUMMARIES)?.stats()?);
         let parts = [blocks, summaries, read.open_table(NEW)?.stats()?];
         Ok(parts.iter().map(|part| part.stored_bytes() + part.metadata_bytes() + part.fragmented_bytes()).sum())
+    }
+
+    /// Writes all of it into a new file, as it is at one moment, while new values go on arriving here.
+    pub fn copy_to(&self, path: &Path) -> Result<(), HistoryError> {
+        self.flush();
+        let read = self.shared.database.begin_read()?;
+        let copy = Database::builder().set_cache_size(CACHE).create(path)?;
+        copy_table(&read, &copy, SERIES)?;
+        copy_table(&read, &copy, BLOCKS)?;
+        copy_table(&read, &copy, SUMMARIES)?;
+        copy_table(&read, &copy, NEW)?;
+        let write = copy.begin_write()?;
+        for entry in read.open_table(NUMBERS)?.iter()? {
+            let (name, number) = entry?;
+            write.open_table(NUMBERS)?.insert(name.value(), number.value())?;
+        }
+        write.commit()?;
+        Ok(())
     }
 
     /// Waits until everything that was recorded before is in the file.
@@ -430,13 +476,13 @@ impl Shared {
                         waiting.clear();
                         said = Instant::now();
                     }
-                    Err(error) => tracing::warn!(%error, "New values of devices can’t be written, and are tried again"),
+                    Err(error) => tracing::warn!(%error, "New values of devices can't be written, and are tried again"),
                 }
             }
             if bytes > 0 && (bytes >= MOVE_AT_BYTES || moved.elapsed() >= MOVE_EVERY || is_over) && waiting.is_empty() {
                 match self.move_new() {
                     Ok(()) => bytes = 0,
-                    Err(error) => tracing::warn!(%error, "The history can’t be packed, and is tried again"),
+                    Err(error) => tracing::warn!(%error, "The history can't be packed, and is tried again"),
                 }
                 moved = Instant::now();
             }

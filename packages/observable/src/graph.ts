@@ -504,6 +504,9 @@ export function batch<T>(work: () => T): T {
   }
 }
 
+/** Whether several changes are being made that count as one. */
+export const isInBatch = (): boolean => batches > 0;
+
 /** Lets something run after the current change, one after the other. */
 export function enqueue(action: () => void): void {
   actions.push(action);

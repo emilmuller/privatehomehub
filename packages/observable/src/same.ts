@@ -6,7 +6,17 @@ const isPlain = (value: object) => {
   return prototype === Object.prototype || prototype === null;
 };
 
-/** Whether two values say the same. Lists, plain objects and dates are compared by what is in them. */
+/** Something that knows itself whether it says the same as another one of its class, such as a temperature. */
+interface Comparable {
+  equals(other: unknown): boolean;
+}
+
+const isComparable = (value: object): value is Comparable => typeof (value as Partial<Comparable>).equals === "function";
+
+/**
+ * Whether two values say the same. Lists, plain objects and dates are compared by what is in them, and objects of a class by
+ * its method `equals`, if it has one.
+ */
 export function same(one: unknown, other: unknown): boolean {
   if (one === other) return true;
   if (typeof one !== "object" || typeof other !== "object") return one !== one && other !== other;
@@ -20,6 +30,7 @@ function sameInside(one: unknown, other: unknown, depth: number): boolean {
     return Array.isArray(other) && one.length === other.length
       && one.every((item, index) => sameInside(item, other[index], depth + 1));
   }
+  if (isComparable(one)) return one.constructor === other.constructor && one.equals(other);
   if (one instanceof Date) return other instanceof Date && one.getTime() === other.getTime();
   if (Array.isArray(other) || !isPlain(one) || !isPlain(other)) return false;
   const names = Object.keys(one);

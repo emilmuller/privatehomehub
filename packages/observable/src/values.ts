@@ -48,10 +48,10 @@ export interface Observable<T> extends Readable<T> {
   /** Sets a value that depends on the one before: `count.update((before) => before + 1)`. */
   update(change: (before: T) => T): void;
   /** Turns true into false, and false into true. */
-  toggle(this: Observable<boolean>): void;
+  toggle(this: Readable<boolean> & { set(value: boolean): void }): void;
 }
 
-type Accessor = (() => unknown) & { readonly [NODE]: Value };
+export type Accessor = (() => unknown) & { readonly [NODE]: Value };
 
 /** What the function of a computed gives back for a content that it passes on. */
 function pass(content: unknown): unknown {

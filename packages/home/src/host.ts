@@ -1,0 +1,87 @@
+// The program around the rules, which has the devices, the clock of the home and the store. Everything that a rule does
+// reaches the world through here and in no other way.
+
+/** A part of a device, in the words that the whole hub uses for it. */
+export interface Row {
+  key: string;
+  name: string;
+  kind: string;
+  what?: string;
+  state?: string;
+  is_on?: boolean;
+  level?: number;
+  value?: number;
+  unit?: string;
+  target?: number;
+  mode?: string;
+  details: Details;
+  can: string[];
+  careful: string[];
+  reachable: boolean;
+}
+
+export interface Details {
+  /** The device that this is a part of. */
+  inside?: string;
+  /** How far one press of plus or minus goes. */
+  step?: number;
+  least?: number;
+  most?: number;
+  modes?: string[];
+  color?: string;
+  warmth?: number;
+  battery?: number;
+  power?: number;
+  /** The value that says most about it over time. */
+  graph?: string;
+  [name: string]: unknown;
+}
+
+export interface Command {
+  do: string;
+  /** What the ones that take something take. */
+  to?: unknown;
+}
+
+/** A value of a virtual device, for its page and its history. */
+export interface Shown {
+  key: string;
+  name: string;
+  value: unknown;
+  unit?: string;
+}
+
+export interface Host {
+  /** Has a device do something, and says which rule wants it. `answered` in `inside.ts` hears how it went. */
+  order(id: number, row: string, command: Command, origin: { file: string; at?: string } | undefined): void;
+  /**
+   * What a `keep` wants for one state of a device right now: a command, `null` for nothing, or `undefined` while nobody
+   * knows. The host decides between several of them, and sends it again when a device is back that wasn't there.
+   */
+  claim(claim: number, of: { file: string; at?: string; row: string; state: string; byHand?: number | string }, wanted: Command | null | undefined): void;
+  letGo(claim: number): void;
+  /** A virtual device is there, or has changed. */
+  publish(file: string, rows: Row[], values: Shown[]): void;
+  withdraw(file: string, keys: string[]): void;
+  /** Keeps a value over a restart. */
+  save(file: string, name: string, value: unknown): void;
+  tell(file: string, whom: string, words: string): void;
+  /** Something for whoever looks for a mistake. */
+  log(file: string | undefined, level: "info" | "error", words: string): void;
+  /** Calls `wake` in `inside.ts` with this number after so many milliseconds. For an engine without `setTimeout`. */
+  wait(id: number, time: number): void;
+  unwait(id: number): void;
+  /** How many minutes the clocks at home are ahead of UTC at this moment. */
+  offset(at: number): number;
+}
+
+let around: Host | undefined;
+
+export function connect(host: Host): void {
+  around = host;
+}
+
+export function host(): Host {
+  if (!around) throw new Error("This only works in a rule of the hub.");
+  return around;
+}

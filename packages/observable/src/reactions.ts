@@ -1,6 +1,6 @@
 import { note } from "./activity.ts";
-import { listen, type Before, type Changed, type Event, type Listener, type Trigger } from "./events.ts";
-import { change, enqueue, refuseInComputed, settle } from "./graph.ts";
+import { conditionOf, listen, type Before, type Changed, type Event, type Listener, type Trigger, type Truth } from "./events.ts";
+import { change, enqueue, refuseInComputed, settle, type Value } from "./graph.ts";
 import { report } from "./errors.ts";
 import { currentRun, DISPOSE, Run, within, type Holder, type RunContext } from "./runs.ts";
 import { milliseconds, Timer, type Stoppable, type Time } from "./time.ts";
@@ -46,7 +46,7 @@ export interface OnceOptions extends Options {
 }
 
 /** Gets the value that the event came with, if there is one, and then the context. */
-type Action<W> = (...given: W extends Changed<infer T> ? [now: T, context: RunContext & Before<T>]
+export type Action<W> = (...given: W extends Changed<infer T> ? [now: T, context: RunContext & Before<T>]
   : W extends Event<infer T> ? ([T] extends [void] ? [context: RunContext] : [value: T, context: RunContext])
   : [context: RunContext]) => unknown;
 
@@ -63,10 +63,21 @@ export interface Reaction {
   [Symbol.dispose](): void;
 }
 
+type Remembers = (trigger: () => boolean, action: (...payload: never[]) => unknown) => Truth | undefined;
+let remembers: Remembers | undefined;
+
+/**
+ * For a program that ends and starts again while the world goes on, such as one for a home. The function is asked for each
+ * condition of `whenever` and `once` whether it was true at the end.
+ */
+export function rememberConditions(remember: Remembers | undefined): void {
+  remembers = remember;
+}
+
 /** What is behind every reaction. */
 export class OwnReaction implements Reaction, Listener, Holder {
   readonly label: string | undefined;
-  readonly trigger: Trigger;
+  readonly trigger: Trigger | Value;
   readonly #action: (...payload: unknown[]) => unknown;
   readonly #ifRunning: NonNullable<WheneverOptions["ifRunning"]>;
   readonly #rest: number;
@@ -95,7 +106,7 @@ export class OwnReaction implements Reaction, Listener, Holder {
   constructor(trigger: Trigger, action: (...payload: never[]) => unknown, options: WheneverOptions & OnceOptions, isOnce: boolean) {
     refuseInComputed(isOnce ? "once" : "whenever");
     const { label, signal, stopWhen, maxWait, ifRunning = "skip", atMostEvery } = options;
-    this.trigger = trigger;
+    this.trigger = typeof trigger === "function" ? conditionOf(trigger) : trigger;
     this.label = label;
     this.#action = action as never;
     this.#ifRunning = ifRunning;
@@ -107,7 +118,8 @@ export class OwnReaction implements Reaction, Listener, Holder {
       return;
     }
     try {
-      this.#keep(listen(trigger, this));
+      const truth = typeof trigger === "function" ? remembers?.(trigger, action) : undefined;
+      this.#keep(listen(this.trigger, this, truth));
       if (stopWhen && this.#isListening) this.#keep(listen(stopWhen, { hear: () => this.#stop() }));
       if (maxWait && this.#isListening) this.#keep(new Timer(milliseconds(maxWait), () => this.#stop()));
     } catch (error) {
@@ -127,6 +139,10 @@ export class OwnReaction implements Reaction, Listener, Holder {
 
   get state(): Reaction["state"] {
     return this.#runs?.size ? "running" : this.#isListening ? "waiting" : "ended";
+  }
+
+  get isOnce(): boolean {
+    return this.#isOnce;
   }
 
   /** The runs that wait for something in the middle of the function. */
@@ -241,7 +257,7 @@ export class OwnReaction implements Reaction, Listener, Holder {
   }
 
   #start(payload: readonly unknown[], before: unknown): void {
-    const run = new Run(this, ++this.#latest);
+    const run = new Run(this, this.#outer, ++this.#latest);
     run.before = before;
     // What the last run has started would otherwise go on next to the same things from this one.
     if (this.#left?.size && this.#ifRunning !== "parallel") for (const old of [...this.#left]) old.cancel();

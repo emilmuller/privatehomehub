@@ -21,10 +21,12 @@ pub struct Series {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    /// It stays so until the next one, such as a temperature.
+    /// It is so until the next one, such as a temperature. When the device is gone, nobody knows.
     Holds,
     /// It happened at that moment and is over, such as a press of a button.
     Happens,
+    /// It is so until the next one, also while the device is gone, such as its version or a setting.
+    Stays,
 }
 
 /// What a device said.

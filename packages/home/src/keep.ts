@@ -1,0 +1,131 @@
+// A state of a device that is always equal to something else.
+
+import type { Subscription, Time, Unknown } from "../../observable/src/index.ts";
+import {
+  change, currentRun, Derived, enqueue, Failure, refuseInComputed, report, settle, ValueWatcher, valueOf, type Cancellable, type Value,
+} from "../../observable/src/inside.ts";
+import { milliseconds } from "../../observable/src/time.ts";
+import { sinceMidnight, type TimeOfDay } from "./clock.ts";
+import { currentFile, fileAt } from "./file.ts";
+import { host } from "./host.ts";
+import { claimOf } from "./state.ts";
+
+const MOST_IN_A_ROW = 1000;
+
+export interface Keep extends Subscription {
+  readonly label: string | undefined;
+}
+
+export interface KeepOptions {
+  /** What people see for this in the app. */
+  label?: string;
+  /**
+   * How long it holds when somebody sets the device by hand to something else: for a time such as `"3 h"`, until a time of
+   * the day such as `"04:00"`, or until the result here changes. The app shows it. Usually 3 hours for heating, until 04:00
+   * for a lamp that was turned on, and until the next change for one that was turned off and for blinds.
+   */
+  byHand?: Time | TimeOfDay | "next change";
+}
+
+function howLong(byHand: NonNullable<KeepOptions["byHand"]>): number | string {
+  if (byHand === "next change") return byHand;
+  if (byHand.includes(" ")) return milliseconds(byHand as Time);
+  sinceMidnight(byHand as TimeOfDay);
+  return byHand;
+}
+
+/** Something whose state can be kept: a state of a device, or a value of the home's own. */
+interface Keepable<T> {
+  (): T;
+  set(value: T): void;
+}
+
+let claims = 0;
+
+export class OwnKeep implements Keep, Cancellable {
+  readonly label: string | undefined;
+  /** What it sets. */
+  readonly state: unknown;
+  readonly wanted: Value;
+  readonly #watcher: Watcher;
+  readonly #letGo: () => void;
+  readonly #outer = currentRun();
+  readonly #file = currentFile();
+
+  constructor(state: Keepable<never>, wanted: () => unknown, { label, byHand }: KeepOptions) {
+    refuseInComputed("keep");
+    this.label = label;
+    this.state = state;
+    this.wanted = valueOf(wanted) ?? new Derived(wanted, label);
+    const claim = claimOf(state);
+    const at = fileAt(new Error().stack);
+    let tell: (value: unknown, isKnown: boolean) => void;
+    if (claim) {
+      const id = ++claims;
+      const of = { file: this.#file?.name ?? "", ...(at && { at }), row: claim.row, state: claim.state, ...(byHand && { byHand: howLong(byHand) }) };
+      tell = (value, isKnown) => host().claim(id, of, !isKnown ? undefined : value === undefined ? null : claim.order(value));
+      this.#letGo = () => host().letGo(id);
+    } else {
+      tell = (value) => value !== undefined && (state.set as (value: unknown) => void)(value);
+      this.#letGo = () => {};
+    }
+    this.#watcher = new Watcher(this.wanted, tell);
+    this.#outer?.add(this);
+    this.#file?.follow(this, at);
+    // Not before everything around it is there.
+    enqueue(() => this.#watcher.start());
+    settle();
+  }
+
+  cancel(): void {
+    this.#watcher.stop();
+    this.#letGo();
+    this.#outer?.remove(this);
+    this.#file?.unfollow(this);
+  }
+
+  [Symbol.dispose](): void {
+    this.cancel();
+  }
+}
+
+class Watcher extends ValueWatcher {
+  readonly #tell: (value: unknown, isKnown: boolean) => void;
+  #isOver = false;
+  #change = 0;
+  #inARow = 0;
+
+  constructor(value: Value, tell: (value: unknown, isKnown: boolean) => void) {
+    super(value);
+    this.#tell = tell;
+  }
+
+  start(): void {
+    if (!this.#isOver) this.look();
+  }
+
+  see(now: unknown): void {
+    if (this.#change !== change) [this.#change, this.#inARow] = [change, 0];
+    if (++this.#inARow > MOST_IN_A_ROW) return report(new Error("What is kept changes what it depends on, so it was stopped until the next change."));
+    if (now instanceof Failure) report(now.error);
+    this.#tell(this.value.isGood ? now : undefined, this.value.isGood);
+  }
+
+  override stop(): void {
+    this.#isOver = true;
+    super.stop();
+  }
+}
+
+/**
+ * Keeps a state of a device equal to something else:
+ *
+ *     keep(lamp.isOn, () => hall.hasMotion() && sun.isDown());
+ *
+ * The device is told each time that the result changes. What somebody sets by hand comes first: it stays until the result is
+ * the same or `undefined`, or until a time, see `byHand`. While the result is unknown or `undefined`, the device stays as it
+ * is. If it wasn't reachable, it's told when it's back.
+ */
+export function keep<T>(state: Keepable<T>, wanted: () => NoInfer<T> | Unknown | undefined, options: KeepOptions = {}): Keep {
+  return new OwnKeep(state as Keepable<never>, wanted, options);
+}

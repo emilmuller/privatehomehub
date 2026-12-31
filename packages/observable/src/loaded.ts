@@ -74,7 +74,7 @@ class Loader implements Cancellable, Holder {
 
   #load(): void {
     this.#run?.cancel();
-    const run = (this.#run = new Run(this));
+    const run = (this.#run = new Run(this, this.#outer));
     this.isLoading.set(true);
     const end = (content: unknown, error?: unknown) => {
       run.end(this.value.label ? `“${this.value.label}”` : "what loads a value", undefined, true);

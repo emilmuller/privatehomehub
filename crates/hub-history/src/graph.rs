@@ -97,7 +97,7 @@ impl History {
         }
         let end = to.min(Timestamp::now().as_millisecond());
         let mut graph = Graph { from, to, end, columns: vec![(Sums::default(), 0); columns], near: (0, 0, 0) };
-        let holds = series.kind == Kind::Holds;
+        let holds = series.kind != Kind::Happens;
         let found = self.pieces(series, from, end)?;
         let mut before: Option<At> = None;
         for piece in &found.pieces {

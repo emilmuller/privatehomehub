@@ -14,6 +14,8 @@ mod install;
 mod npm;
 mod tool;
 
+pub use tool::typescript;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -260,6 +262,17 @@ mod tests {
     }
 
     /// Asks npm, so it only runs when somebody wants it to. `KEEP=folder` keeps the files.
+    #[tokio::test]
+    #[ignore = "needs the internet"]
+    async fn typescript_is_there_after_the_first_time() {
+        let folder = tempfile::tempdir().unwrap();
+        let web = reqwest::Client::new();
+        let program = typescript(&web, folder.path()).await.unwrap();
+        let version = tokio::process::Command::new(&program).arg("--version").output().await.unwrap();
+        assert!(String::from_utf8_lossy(&version.stdout).starts_with("Version 7."));
+        assert_eq!(typescript(&web, folder.path()).await.unwrap(), program);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs the internet"]
     async fn libraries_become_files_for_a_browser() {
