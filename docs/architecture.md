@@ -289,6 +289,7 @@ flowchart LR
 | `hub-thread` | Makes the hub a member of a Thread network through an antenna with the usual radio firmware, with OpenThread inside the hub |
 | `hub-matter` | Talks with Matter devices: follows every value of each one, reads, writes and sends commands. Takes over the keys of Home Assistant. With the feature `pretend`, it has simulated devices for tests. |
 | `hub-matter-standard` | What the numbers of Matter mean: the names, types and units of all clusters and types of devices. Made by `tools/matter-standard`. No I/O. |
+| `hub-history` | Every value of every device with its time, in about two bytes each, and graphs of any stretch of time |
 | `hub-house` | The devices of the house: brings `hub-thread` and `hub-matter` together, keeps in touch with every device that shows up, and reads what the hub takes over from a backup of Home Assistant |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
@@ -425,7 +426,9 @@ flowchart LR
 - **A broken device holds up nobody.** Each one has its own connection, its own order of commands and its own waiting time, which gets longer up to five minutes. `Contact` says what is wrong with it.
 - **Keys stay inside.** `Keys` doesn't print them, and no error contains any.
 
-`hub-house` connects the two. `cargo run -p hub-house --example listen` takes over a real house from a backup of Home Assistant, listens to every device for some minutes and says what it heard. It switches nothing.
+`hub-house` connects the two. `cargo run -p hub-house --example listen` takes over a real house from a backup of Home Assistant, listens to every device for some minutes and says what it heard. It switches nothing. The example `try` switches lamps, blinds and one plug, and puts them back.
+
+**The history** is `hub-history`. It keeps each value that a device confirmed, without rounding and without an end, and knows nothing of Matter. New values are written every five seconds in one piece, and once an hour they move into blocks that each fill a page of the file, packed with `pco`. A graph reads the summaries of the blocks and opens only those at the edges of its columns, so it takes about the same time however long the history is. While a device or the hub is gone, the history says `Silence`, so that a gap stays a gap. `cargo run --release -p hub-history --example measure` measures the size and the speed.
 
 ### Adding a feature
 

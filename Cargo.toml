@@ -44,6 +44,7 @@ hub-tls = { path = "crates/hub-tls" }
 hub-tables = { path = "crates/hub-tables" }
 hub-talk = { path = "crates/hub-talk" }
 hub-tasks = { path = "crates/hub-tasks" }
+hub-history = { path = "crates/hub-history" }
 hub-house = { path = "crates/hub-house" }
 hub-http = { path = "crates/hub-http" }
 hub-to-dos = { path = "crates/hub-to-dos" }
@@ -336,9 +337,12 @@ openmls_traits = "0.7.0"
 parking_lot = "0.13.0"
 parquet = { version = "60.2.0", default-features = false, features = ["json", "zstd"] }
 notify = "9.0.1"
+# Packs numbers that belong together, without losing any of them.
+pco = "1.1.0"
 percent-encoding = "2.3"
 psl = "2.1.283"
 pollster = "1.0.3"
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
 realfft = "3.5.1"
 redb = "5.0.1"
 regex-lite = "0.1.9"
