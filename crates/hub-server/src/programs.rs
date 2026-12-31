@@ -19,6 +19,9 @@ pub const LEFT_OUT: &[&str] = &[
     "map",
     "browser",
     "workroom",
+    // It runs while the hub updates, and only starts in a new version once the hub works. Every version can read what the
+    // next one writes, because nothing there may change its meaning.
+    "smart-home",
     "logs",
     "control",
     "trouble.txt",

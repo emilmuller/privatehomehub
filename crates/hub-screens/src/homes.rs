@@ -406,6 +406,7 @@ impl Harmless {
             | Part::Files { .. }
             | Part::Attachments { .. }
             | Part::Devices { .. }
+            | Part::Automation { .. }
             | Part::Unknown => return None,
         })
     }

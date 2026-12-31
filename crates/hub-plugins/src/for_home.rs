@@ -3,7 +3,7 @@
 use hub_front::{Offer, Offers, Worth};
 use hub_notice::{Answer, Asked};
 use hub_protocol::{
-    front::{HomeKind, HomeSize},
+    front::{HomeKind, HomeSize, HomeThing},
     house::{Device, DeviceKind},
 };
 
@@ -17,9 +17,17 @@ impl Offers for Plugins {
     fn offers<'a>(&'a self, _: &'a Asked) -> Answer<'a, Vec<Offer>> {
         Box::pin(async {
             let devices = self.devices().await.map_err(|error| error.to_string())?;
-            Ok(offer(&devices).into_iter().collect())
+            Ok(offer(&devices).into_iter().chain(devices.iter().map(alone)).collect())
         })
     }
+}
+
+/// One device, for whoever wants to have it there.
+fn alone(device: &Device) -> Offer {
+    const SIZES: [HomeSize; 3] = [HomeSize::Small, HomeSize::Medium, HomeSize::Large];
+    let facts = [device.room.clone(), device.state.clone()].into_iter().flatten().collect::<Vec<_>>().join(". ");
+    let thing = HomeThing::new(HomeKind::Device, device.id);
+    Offer::new(thing, device.name.clone(), &SIZES).facts(facts).only_wanted()
 }
 
 /// None while there are no devices.

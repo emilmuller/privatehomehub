@@ -398,7 +398,7 @@ impl Job for SaveScreen {
 static DRAFTS: Mutex<Vec<(Uuid, String, String)>> = Mutex::new(Vec::new());
 const MOST_DRAFTS: usize = 30;
 
-fn draft(work: &Work, name: &str) -> Option<String> {
+pub fn draft(work: &Work, name: &str) -> Option<String> {
     let (talk, name) = (work.talk.shown.id, name.trim().to_lowercase());
     DRAFTS.lock().iter().find(|(of, called, _)| *of == talk && *called == name).map(|(.., code)| code.clone())
 }

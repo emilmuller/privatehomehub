@@ -216,6 +216,12 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
     let connector =
         json!({ "source": offers[0]["source"].take(), "name": format!("Connector {word}"), "audience": of });
     who.does("POST", "/connectors", connector).await;
+    let automation = json!({
+        "audience": of, "name": format!("Automation {word}"), "about": format!("Runs for {word}"),
+        "code": format!("import {{ observable }} from \"home\";\nexport const wish = observable(\"{word}\");"),
+        "why": format!("Because of {word}"),
+    });
+    who.does("POST", "/house/automations", automation).await;
     Shareable { calendar, album, folder }
 }
 
@@ -872,6 +878,16 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/old-chats/{id}", &[], r#"{"version":1,"data":"AAAA","pages":[],"files":null}"#),
     // Other parts of the house.
     ("POST", "/house/{id}/do", &[], r#"{"do":"turn_on","to":null,"confirmed":true}"#),
+    ("POST", "/house/adding/{id}/air", &[], r#"{"first":0,"heard":[]}"#),
+    ("POST", "/house/automations", &["house/automations"], r#"{"id":"$id","name":"mine","why":"mine"}"#),
+    ("POST", "/house/automations/{id}/devices/{device}/do", &[], r#"{"do":"on","confirmed":true}"#),
+    ("POST", "/house/automations/preview", &["house/automations"], r#"{"id":"$id","is_on":false}"#),
+    (
+        "POST",
+        "/house/automations/check",
+        &["house/automations"],
+        r#"{"id":"$id","audience":"private","code":"let mine = 1;"}"#,
+    ),
     ("PUT", "/homes/{id}/found", &[], r#"{"person":"$child","on":true}"#),
     ("PUT", "/accounts/services/{id}", &[], r#"{"id":"mine","secret":null}"#),
     ("POST", "/calendar/accounts/{id}/calendars", &[], r#"{"audience":"home","addresses":["$id"]}"#),
@@ -1512,6 +1528,9 @@ const WITHOUT_IDS: &[&str] = &[
     "/passkeys/finish",
     "/ready",
     "/recovery/code",
+    // A new device has no owner, and neither has its software.
+    "/house/adding",
+    "/house/updates",
     // What one person has chosen for themselves, or whoever runs the hub for everyone.
     "/ai/autonomy",
     "/ai/autonomy/household",

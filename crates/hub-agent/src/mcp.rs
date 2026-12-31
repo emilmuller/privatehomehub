@@ -40,7 +40,7 @@ use crate::{
     books::{Books, NewLetter, Origin, Talk},
     chat, hidden,
     secrecy::Secrecy,
-    tools::{self, Failure, Place, USE_DEVICES, Work},
+    tools::{self, Failure, LOOK_AT_DEVICE, Place, USE_DEVICES, Work},
 };
 
 pub const PATH: &str = "/mcp";
@@ -54,7 +54,7 @@ pub const AREA: Area = Area {
 };
 
 /// Those that work without one of the hub's own conversations, and whether they need access to private things.
-const OFFERED: [(&str, bool); 11] = [
+const OFFERED: [(&str, bool); 12] = [
     ("search", false),
     ("describe_data", false),
     ("query", false),
@@ -66,6 +66,7 @@ const OFFERED: [(&str, bool); 11] = [
     ("remember", true),
     ("notify", true),
     (USE_DEVICES, false),
+    (LOOK_AT_DEVICE, false),
 ];
 
 const ASK: &str = "ask_hub_ai";
@@ -134,7 +135,7 @@ impl Server {
             // It can reach private things and change what it likes, so an app needs both to use it.
             return self.user.private && self.can_write;
         }
-        if name == USE_DEVICES && self.account.hub.plugins.is_empty() {
+        if [USE_DEVICES, LOOK_AT_DEVICE].contains(&name) && self.account.hub.plugins.is_empty() {
             return false;
         }
         let Some((_, is_private)) = OFFERED.iter().find(|(offered, _)| *offered == name) else { return false };

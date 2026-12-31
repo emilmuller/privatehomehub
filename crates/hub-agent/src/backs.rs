@@ -49,6 +49,10 @@ pub enum Back {
         place: Audience,
         version: Uuid,
     },
+    /// A version of what the house does automatically.
+    Automation {
+        version: Uuid,
+    },
     Draft {
         id: Uuid,
     },
@@ -165,18 +169,19 @@ impl Back {
             Self::AlbumCover { album, .. } => vec![*album],
             Self::Attachments { to, .. } => vec![to.id],
             // Nothing about the mail itself is different, and the search does not know the pages of the app.
-            Self::Mail { .. } | Self::NewMailRule { .. } | Self::Invitation { .. } | Self::Screen { .. } => vec![],
+            Self::Mail { .. } | Self::NewMailRule { .. } | Self::Invitation { .. } => vec![],
+            Self::Screen { .. } | Self::Automation { .. } => vec![],
         }
     }
 }
 
 impl Work {
-    /// Whether it made this version of a screen in this conversation, or one of its helpers.
+    /// Whether it made this version of a screen or an automation in this conversation, or one of its helpers.
     pub async fn has_made(&self, version: Uuid) -> sqlx::Result<bool> {
         sqlx::query_scalar(
             "select exists (
                  select from backs
-                 where conversation_id = $1 and back->>'type' = 'screen' and (back->>'version')::uuid = $2
+                 where conversation_id = $1 and back->>'type' in ('screen', 'automation') and (back->>'version')::uuid = $2
              )",
         )
         .bind(self.talk.whole())
@@ -313,6 +318,12 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
             // It was allowed once, and going back to how it was needs no permission.
             let undone = hub_screens::undo(&account.space(place).await?.home, version, by, true).await;
             stayed = usize::from(!undone.unwrap_or_default());
+            None
+        }
+        Back::Automation { version } => {
+            // Somebody has changed it since then, or it is gone from where this person can see it.
+            let undone = account.hub.automations.undo(&tools::automation::who(account).await?, version).await;
+            stayed = usize::from(undone.is_err());
             None
         }
         Back::Draft { id } => {

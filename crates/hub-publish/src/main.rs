@@ -197,8 +197,9 @@ fn pack(part: Part, target: &str, from: &Path, to: &Path) -> anyhow::Result<()> 
     }
     if part == Part::Hub {
         // Built elsewhere, because they are the same for several systems or made with other tools.
-        let others = [hub_keeper::SITE.to_owned(), format!("{}{ending}", hub_keeper::FUNNEL)];
-        files.extend(others.map(|file| from.join(file)).into_iter().filter(|file| file.exists()));
+        let others = [hub_keeper::FUNNEL, hub_keeper::SMART_HOME].map(|program| format!("{program}{ending}"));
+        let others = others.into_iter().chain([hub_keeper::SITE.to_owned()]);
+        files.extend(others.map(|file| from.join(file)).filter(|file| file.exists()));
     }
     if let Some(missing) = files.iter().find(|file| !file.exists()) {
         bail!("{} is missing", missing.display());

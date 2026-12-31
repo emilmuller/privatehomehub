@@ -58,6 +58,40 @@ fn same(one: &str, other: &str) -> bool {
     one.trim().to_lowercase() == other.trim().to_lowercase()
 }
 
+/// The one with this name or id, or what to say instead. `place` is where it has to be, for the words.
+fn find<'a>(
+    all: &'a [Device],
+    name: &str,
+    is_there: &dyn Fn(&&'a Device) -> bool,
+    place: &str,
+) -> Result<&'a Device, Failure> {
+    let known: Vec<_> = match name.trim().parse::<uuid::Uuid>() {
+        Ok(id) => all.iter().filter(|device| device.id == id).collect(),
+        Err(_) => all.iter().filter(|device| is_there(device)).filter(|device| same(&device.name, name)).collect(),
+    };
+    match known[..] {
+        [one] => Ok(one),
+        [] => {
+            let small = name.to_lowercase();
+            let near = all.iter().filter(|device| device.name.to_lowercase().contains(&small)).take(8);
+            let near = near.map(|device| device.name.as_str()).collect::<Vec<_>>().join(", ");
+            let near = if near.is_empty() { "Look into house_devices".into() } else { format!("There is {near}") };
+            Err(Failure(format!("There is no device called “{name}”{place}. {near}")))
+        }
+        _ => {
+            let several =
+                known.iter().map(|device| format!("{} in {}", device.id, device.room.as_deref().unwrap_or("no room")));
+            let several = several.collect::<Vec<_>>().join(", ");
+            Err(Failure(format!("Several are called “{name}”, so use an id: {several}")))
+        }
+    }
+}
+
+/// The device with this name or id.
+pub fn named(all: &[Device], name: &str) -> Result<Device, Failure> {
+    find(all, name, &|_| true, "").cloned()
+}
+
 /// Which devices should do what. Fails if one of them is not there or cannot do it, before anything happens.
 fn plan(all: &[Device], orders: &[Order]) -> Result<Vec<(Device, Command)>, Failure> {
     let mut plan: Vec<(Device, Command)> = Vec::new();
@@ -84,28 +118,7 @@ fn plan(all: &[Device], orders: &[Order]) -> Result<Vec<(Device, Command)>, Fail
             }
         }
         for name in &order.devices {
-            let known: Vec<_> = match name.trim().parse::<uuid::Uuid>() {
-                Ok(id) => all.iter().filter(|device| device.id == id).collect(),
-                Err(_) => all.iter().filter(is_there).filter(|device| same(&device.name, name)).collect(),
-            };
-            match known[..] {
-                [one] => found.push(one),
-                [] => {
-                    let small = name.to_lowercase();
-                    let near = all.iter().filter(|device| device.name.to_lowercase().contains(&small)).take(8);
-                    let near = near.map(|device| device.name.as_str()).collect::<Vec<_>>().join(", ");
-                    let near =
-                        if near.is_empty() { "Look into house_devices".into() } else { format!("There is {near}") };
-                    return Err(Failure(format!("There is no device called “{name}”{place}. {near}")));
-                }
-                _ => {
-                    let several = known
-                        .iter()
-                        .map(|device| format!("{} in {}", device.id, device.room.as_deref().unwrap_or("no room")));
-                    let several = several.collect::<Vec<_>>().join(", ");
-                    return Err(Failure(format!("Several are called “{name}”, so use an id: {several}")));
-                }
-            }
+            found.push(find(all, name, &is_there, &place)?);
         }
         for device in found {
             let command = Command { name: order.does.trim().to_lowercase(), to: to.clone() };
@@ -155,8 +168,9 @@ impl Job for UseDevices {
     const ABOUT: &'static str = "Does something with devices in the house, as many as you like in one call: lamps, \
         heating, blinds, locks, speakers, scenes. What there is and how it is now is in house_devices in home, together \
         with entities, and its column can has the commands each one understands. Just do it when someone asks. The hub asks them automatically for what needs care, such as opening a lock. It answers with how the devices are \
-        afterwards. To do something later or when something happens, such as when a door stays open, plan it with \
-        create_schedule.";
+        afterwards. For what should happen again and again, or as soon as something else happens in the house, write an \
+        automation with save_automation if you have it, because it runs without you. Plan everything else that is for \
+        later with create_schedule.";
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Devices);
     const CARE: Option<ChildArea> = Some(ChildArea::Devices);
@@ -238,7 +252,7 @@ impl Job for UseDevices {
 }
 
 /// How it is, on one line.
-fn describe(device: &Device) -> String {
+pub(super) fn describe(device: &Device) -> String {
     let unit = device.unit.as_deref().unwrap_or_default();
     let known = [
         (!device.reachable).then(|| "offline".to_owned()),

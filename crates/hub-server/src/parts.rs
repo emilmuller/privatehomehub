@@ -37,9 +37,10 @@ use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::Papers;
-use hub_plugins::Plugins;
+use hub_plugins::{Plugins, SmartHome};
 use hub_posts::Posts;
 use hub_protocol::{Era, POSTS};
+use hub_rules::Automations;
 use hub_safe::Safe;
 use hub_screens::{Screens, Things};
 use hub_search_models::Models;
@@ -72,7 +73,7 @@ use crate::{
     relay::Relay,
     restore::Restore,
     secrets::Secrets,
-    set_up, sign_ins,
+    set_up, sign_ins, silent,
     site::Site,
     space,
     start_by_itself::StartByItself,
@@ -156,9 +157,26 @@ impl App {
             safe: safe.clone(),
             index: index.clone(),
         })?;
-        let plugins =
-            Plugins::open(databases.plugins.clone(), safe.clone(), databases.home.clone(), live.clone(), only_public)
-                .await?;
+        let register = config.device_register.clone();
+        let register = register.map_or_else(|| hub_firmware::REGISTER.parse(), Ok)?;
+        let plugins = Plugins::open(
+            databases.plugins.clone(),
+            safe.clone(),
+            databases.home.clone(),
+            live.clone(),
+            journal.clone(),
+            SmartHome { folder: data.join("smart-home"), register },
+            only_public,
+        )
+        .await?;
+        let automations = Automations::new(
+            (databases.home.clone(), databases.private_homes.clone()),
+            databases.vault.clone(),
+            plugins.clone(),
+            live.clone(),
+            reqwest::Client::new(),
+            data.join("libraries"),
+        );
         let connectors = ground.connectors(&safe)?;
         let libraries = Libraries::open(databases.libraries.clone(), data.join("libraries")).await?;
         let screens = Screens::new(
@@ -250,6 +268,7 @@ impl App {
             },
             carers: Arc::new(children::ByVault(databases.vault.clone())),
             plugins: plugins.clone(),
+            automations: automations.clone(),
             connectors: connectors.clone(),
             homes: homes.clone(),
             screens: screens.clone(),
@@ -477,6 +496,7 @@ impl App {
             sources,
             connectors,
             plugins,
+            automations,
             homes,
             away,
             relay,
@@ -507,6 +527,7 @@ impl App {
             Arc::new(self.screens.clone()),
             Arc::new(self.contacts.clone()),
             Arc::new(Things(self.screens.clone())),
+            Arc::new(self.automations.clone()),
             Arc::new(SharedPages { wikis: self.wikis.clone(), home: self.home.clone() }),
         ]);
     }
@@ -525,6 +546,7 @@ impl App {
         notices.add(self.relay.clone());
         notices.add(self.web_address.clone());
         notices.add(space::DiskSpace::new(vault.clone(), self.backups.clone()));
+        notices.add(silent::SilentDevices::new(vault.clone(), self.plugins.clone()));
         notices.add(set_up::SetUp { home: self.home.clone(), vault: vault.clone() });
         notices.add(sign_ins::SignIns { vault: vault.clone(), logins: self.logins.clone(), live: self.live.clone() });
         notices.add(emergency::EmergencyRequests { vault: vault.clone(), home: self.home.clone() });

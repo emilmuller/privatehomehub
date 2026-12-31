@@ -7,6 +7,7 @@
 mod alert;
 mod ask;
 mod attach;
+pub mod automation;
 mod browser;
 mod calendar;
 mod carry;
@@ -16,6 +17,7 @@ pub mod consent;
 mod copy;
 mod data;
 mod delegate;
+mod device;
 mod edits;
 mod element;
 mod elsewhere;
@@ -72,6 +74,7 @@ pub use commands::heavy;
 pub use computer::{got as got_place, place_of, runs_by_itself, wanted as wanted_computer};
 pub use copy::places_of;
 pub use data::{look, shape, tables};
+pub use device::LOOK_AT_DEVICE;
 pub use element::{known as known_elements, tag_of as element_tag};
 pub use fit::fit;
 pub use given::{INSIDE, in_words};
@@ -777,6 +780,10 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<screen::SaveScreen>(),
         hidden::<screen::RemoveScreen>(),
         hidden::<house::UseDevices>(),
+        hidden::<device::LookAtDevice>(),
+        hidden::<automation::OpenAutomations>(),
+        hidden::<automation::SaveAutomationJob>(),
+        hidden::<automation::RemoveAutomation>(),
         hidden::<plugin::LookAtPlugins>(),
         hidden::<plugin::SavePlugin>(),
         hidden::<plugin::UsePlugin>(),
@@ -1035,9 +1042,14 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         <visit::VisitSite as Job>::NAME,
     ]
     .contains(&tool.name());
-    let is_house =
-        [<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME, deeds::PARTS[deeds::HOUSE].tool]
-            .contains(&tool.name());
+    let is_house = [USE_DEVICES, LOOK_AT_DEVICE, <plugin::UsePlugin as Job>::NAME, deeds::PARTS[deeds::HOUSE].tool]
+        .contains(&tool.name());
+    let is_automation = [
+        <automation::OpenAutomations as Job>::NAME,
+        <automation::SaveAutomationJob as Job>::NAME,
+        <automation::RemoveAutomation as Job>::NAME,
+    ]
+    .contains(&tool.name());
     // Only administrators can change plugins, and a chat has none.
     let is_plugin = [<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME].contains(&tool.name());
     let is_alert = tool.name() == <alert::AlertParents as Job>::NAME;
@@ -1063,13 +1075,14 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
             || !FOR_PEOPLE.contains(&tool.name()) && (is_tidying || !is_deed && !ONLY_OF_SOMEBODY.contains(&tool.name())))
         && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()) || may_change())
         && (!is_screen || screen::can_build(account, talk.shown.kind))
-        && (!(is_calendar || is_reading || is_house) || account.chat().is_none_or(|chat| !chat.has_guests()))
+        && (!(is_calendar || is_reading || is_house || is_automation) || account.chat().is_none_or(|chat| !chat.has_guests()))
         // What it says there is the notification.
         && (!is_notice || account.chat().is_none() || talk.shown.kind != ConversationKind::Chat)
         // People have one page for everyone at home, and it does not say what is only known in one chat.
         && (!is_field || account.chat().is_none())
         && (!is_piece || account.chat().is_none() || talk.shown.kind == ConversationKind::Chat)
         && (!is_house || !account.hub.plugins.is_empty())
+        && (!is_automation || account.hub.automations.can_run())
         && (!(is_question || is_for_one || is_deed || is_plugin || is_project) || account.chat().is_none())
 }
 
@@ -1406,6 +1419,7 @@ mod tests {
         "use_letters",
         "use_mailboxes",
         "use_house",
+        "save_automation",
         "use_app",
         "use_hub",
         "use_assistant",
@@ -1422,6 +1436,8 @@ mod tests {
     /// These only look, stay with the person, or start work that is as private as the conversation. What parents read in
     /// an alert are words of the hub.
     const REACH_NOBODY: &[&str] = &[
+        "open_automations",
+        "remove_automation",
         "agenda",
         "answer_for",
         "ask_home",
@@ -1446,6 +1462,7 @@ mod tests {
         "leave_out",
         "list_files",
         "look_at_command",
+        "look_at_device",
         "look_at_mail_settings",
         "look_at_plugins",
         "notify",

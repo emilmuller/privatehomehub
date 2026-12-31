@@ -6,6 +6,7 @@ use hub_home::RESTORE_POINTS;
 use hub_protocol::plugins::PluginState;
 use serde_json::Value;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     Added, Plugins,
@@ -30,6 +31,16 @@ pub(crate) async fn keep_up(plugins: Plugins, added: Arc<Added>) {
         () = stop.cancelled() => {}
         () = tend(&plugins, &added.tables) => {}
         () = work(&plugins, &added) => {}
+    }
+}
+
+/// The same for the hub's own smart home.
+pub(crate) async fn keep_up_own(plugins: Plugins, stop: CancellationToken) {
+    let own = &plugins.0.own;
+    tokio::select! {
+        () = stop.cancelled() => {}
+        () = tend(&plugins, &own.tables) => {}
+        () = own.keep_up(|| plugins.0.makers.known()) => {}
     }
 }
 

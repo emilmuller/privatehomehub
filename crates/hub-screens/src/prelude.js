@@ -199,6 +199,7 @@
         files: (which, more) => ({ part: 'files', ...found(which), ...more }),
         attachments: (id, more = {}) => ({ part: 'attachments', id, ...more }),
         devices: (which = {}, more) => ({ part: 'devices', ...(Array.isArray(which) ? { ids: which } : which), ...more }),
+        automation: (id, more = {}) => ({ part: 'automation', id, ...more }),
         drawing: (svg, about = '') => ({ part: 'drawing', svg, about }),
         on_device,
 

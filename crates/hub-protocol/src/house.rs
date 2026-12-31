@@ -8,8 +8,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+mod adding;
+mod automations;
+mod firmware;
+mod inside;
+
+pub use adding::*;
+pub use automations::*;
+pub use firmware::*;
+pub use inside::*;
+
 /// The table with the devices in the home database, and with that the topic that says that one has changed.
 pub const HOUSE: &str = "house_devices";
+
+/// The topic for what is only in [`Inside`] of a device. Whoever has looked hears of it once, and looks again.
+pub fn inside_topic(device: Uuid) -> String {
+    format!("house/{device}")
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Device {
@@ -60,6 +75,9 @@ pub struct Device {
     #[serde(default)]
     pub hidden: bool,
     pub changed_at: Timestamp,
+    /// When it stopped answering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silent_since: Option<Timestamp>,
 }
 
 impl Device {
@@ -173,9 +191,45 @@ pub struct DeviceDetails {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// How full its battery is, in percent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery: Option<f64>,
+    /// How much power goes through it right now, in watts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power: Option<f64>,
+    /// The device in the smart home that this is a part of. Then there is more to see of it, see [`Inside`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inside: Option<Uuid>,
+    /// The value in there that says most about it over time, by its key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graph: Option<String>,
+    /// The version of its software that it can get, such as `3.2.1`. More about it is in [`Inside::firmware`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<String>,
+    /// It is getting new software right now, and may be offline for a few minutes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_updating: bool,
+    /// Why it didn't get it the last time that somebody tried, in words for people.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_problem: Option<String>,
+    /// Somebody set it by hand while an automation wants something else. The command `automatic` ends that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by_hand: Option<ByHand>,
     /// Whatever else the plugin keeps for itself.
     #[serde(flatten)]
     pub more: Map<String, Value>,
+}
+
+/// A device that people have set to something else than an automation wants.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ByHand {
+    /// Without it, until the automation wants something new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Timestamp>,
+    /// The file of the automation. Left out when it's a personal one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<String>,
+    pub wants: Command,
 }
 
 /// Something for a device to do.
@@ -235,7 +289,11 @@ pub const COMMANDS: &[(&str, Takes)] = &[
     ("run", Takes::Nothing),
     ("start", Takes::Nothing),
     ("dock", Takes::Nothing),
+    // The automations decide again about what somebody set by hand.
+    (AUTOMATIC, Takes::Nothing),
 ];
+
+pub const AUTOMATIC: &str = "automatic";
 
 impl Command {
     pub fn new(name: &str) -> Self {

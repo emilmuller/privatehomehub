@@ -28,6 +28,10 @@ pub const CONTACTS: &str = "contacts";
 pub const THINGS: &str = "things";
 /// Pages of the wiki. Only for the people at home, too.
 pub const WIKI: &str = "wiki";
+/// What the smart home does automatically.
+pub const AUTOMATIONS: &str = "automations";
+/// What no other home can have.
+pub const ONLY_AT_HOME: [&str; 4] = [CONTACTS, THINGS, WIKI, AUTOMATIONS];
 
 /// How long an invitation can be used.
 pub const INVITATION_DAYS: i64 = 7;

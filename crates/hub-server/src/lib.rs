@@ -37,6 +37,7 @@ mod run;
 mod secrets;
 mod set_up;
 mod sign_ins;
+mod silent;
 mod site;
 mod space;
 mod start_by_itself;
@@ -141,6 +142,9 @@ impl Hub {
         let programs = programs::of_this_hub();
         hub_backup::finish(&data)?;
         let secrets = Secrets::open(&data)?;
+        if let Err(error) = hub_backup::settle_smart_home(&data, &secrets.backup_key()?) {
+            tracing::error!("The restored smart home can't be used: {error:#}");
+        }
         let identity = secrets.identity()?;
 
         // Taken first: if another hub is already running here, nothing else should be touched.

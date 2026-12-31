@@ -11,6 +11,7 @@ use hub_protocol::{APPS_PORT, DEFAULT_PORT, WEB_PORT};
 use hub_release::{RELEASES, Source};
 use hub_web_address::WebAddress;
 use sqlx::postgres::PgConnectOptions;
+use url::Url;
 
 const LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), DEFAULT_PORT);
 const APPS_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), APPS_PORT);
@@ -138,6 +139,11 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_WEATHER_SERVICE", global = true, hide = true, value_name = "URL")]
     pub weather_service: Option<String>,
 
+    /// Look for updates of Matter devices in this register instead of the one of the Connectivity Standards Alliance. It has
+    /// to answer in the same way.
+    #[arg(long, env = "HOMEHUB_DEVICE_REGISTER", global = true, hide = true, value_name = "URL")]
+    pub device_register: Option<Url>,
+
     /// Look for the logos of companies at this address instead of on their websites. The one of `shop.example` has to be
     /// in a folder with that name.
     #[arg(long, env = "HOMEHUB_LOGO_SERVICE", global = true, hide = true, value_name = "URL")]
@@ -242,6 +248,7 @@ impl Config {
             updates_from,
             kept: _,
             weather_service,
+            device_register,
             logo_service,
             sign_in_service,
             issue_service,
@@ -281,6 +288,7 @@ impl Config {
             });
         }
         arguments.extend(weather_service.iter().map(|address| format!("--weather-service={address}")));
+        arguments.extend(device_register.iter().map(|address| format!("--device-register={address}")));
         arguments.extend(logo_service.iter().map(|address| format!("--logo-service={address}")));
         arguments.extend(sign_in_service.iter().map(|address| format!("--sign-in-service={address}")));
         arguments.extend(issue_service.iter().map(|address| format!("--issue-service={address}")));

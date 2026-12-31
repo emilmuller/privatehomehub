@@ -111,6 +111,7 @@ fn one(part: &Part, depth: usize, into: &mut String) {
             let which = [room, &kind].into_iter().flatten().cloned().collect::<Vec<_>>().join(", ");
             line(&things("devices", ids.len(), &Some(which).filter(|which| !which.is_empty()), title), depth, into);
         }
+        Part::Automation { id, .. } => line(&format!("the automation {id}"), depth, into),
         Part::Drawing { about, .. } => line(&format!("drawing: {about}"), depth, into),
         Part::Design(node) => design(node, depth, into),
         Part::OnDevice(program) => {

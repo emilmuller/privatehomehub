@@ -99,7 +99,7 @@ impl Kind {
 }
 
 /// The columns of a device that a program fills.
-const OF_A_DEVICE: &[(&str, Kind)] = &[
+pub(crate) const OF_A_DEVICE: &[(&str, Kind)] = &[
     ("name", Kind::Text),
     ("kind", Kind::Text),
     ("what", Kind::Text),
@@ -508,7 +508,8 @@ impl Tables {
         if !gone.is_empty() {
             // It may only be away for a while, and people have connected things with it.
             sqlx::query(
-                "update house_devices set missing_since = now(), reachable = false where plugin = $1 and key = any($2)",
+                "update house_devices set missing_since = now(), reachable = false, silent_since = coalesce(silent_since, now())
+                 where plugin = $1 and key = any($2)",
             )
             .bind(self.plugin)
             .bind(gone)
@@ -573,7 +574,8 @@ impl Tables {
                  kind = r.kind, what = r.what, state = r.state, is_on = r.is_on, level = r.level, value = r.value,
                  unit = r.unit, target = r.target, mode = r.mode, details = coalesce(r.details, '{}'),
                  can = coalesce(r.can, '{}'), careful = coalesce(r.careful, '{}'),
-                 reachable = coalesce(r.reachable, true), minor = coalesce(r.minor, false), missing_since = null
+                 reachable = coalesce(r.reachable, true),
+                 silent_since = case when not r.reachable then coalesce(d.silent_since, now()) end, minor = coalesce(r.minor, false), missing_since = null
              from jsonb_to_recordset($2) r (
                  key text, name text, kind text, what text, room text, state text, is_on boolean,
                  level double precision, value double precision, unit text, target double precision, mode text,
@@ -588,7 +590,6 @@ impl Tables {
     }
 }
 
-/// Two at the same time would both find that a table is not there and make it.
 /// The table with the devices of all plugins.
 static HOUSE: HubTables = HubTables::new(
     || sqlx::migrate!("./house"),
@@ -622,6 +623,7 @@ const NOT_FOUND: &[&str] = &[
     "their_name",
     "their_room",
     "missing_since",
+    "silent_since",
 ];
 
 /// Puts the table with the devices into the hub's database.
@@ -687,13 +689,22 @@ fn same_row(one: &Row, other: &Row) -> bool {
     one.len() == other.len() && one.iter().all(|(name, value)| other.get(name).is_some_and(|known| same(value, known)))
 }
 
+/// Whether nothing is different but numbers that a device measures all the time.
 fn only_measured(one: &Row, other: &Row) -> bool {
     let without = |row: &Row| {
         let mut row = row.clone();
-        row.remove("value");
+        // Which number it is makes no difference here, but whether there is one does.
+        if let Some(value) = row.get_mut("value") {
+            *value = Value::Null;
+        }
+        if let Some(Value::Object(details)) = row.get_mut("details") {
+            for (_, number) in details.iter_mut().filter(|(name, _)| ["power", "battery"].contains(&name.as_str())) {
+                *number = Value::Null;
+            }
+        }
         row
     };
-    one.contains_key("value") && other.contains_key("value") && same_row(&without(one), &without(other))
+    same_row(&without(one), &without(other))
 }
 
 /// So that a device looks the same whether the program said something obvious or not.

@@ -516,6 +516,13 @@ pub enum Part {
         #[serde(default)]
         title: Option<String>,
     },
+    /// Something that the house does by itself, as it is now: what it is for, what each rule is doing, and its code.
+    Automation {
+        id: Uuid,
+        /// Whether the code is there from the start. Otherwise people unfold it.
+        #[serde(default)]
+        code: bool,
+    },
     /// A picture made of lines and shapes, for what no other part can show.
     Drawing {
         svg: String,

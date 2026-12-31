@@ -1,0 +1,98 @@
+# How to write an automation
+
+An automation is a file in TypeScript that runs next to the devices, day and night, also while the hub is off. It has
+rules, and it can have values that people set in the app and virtual devices. `"home"` has everything that a rule can use,
+and `"devices"` has the devices of this home by their names in code. Both are below, and there is nothing else: no `fetch`
+and no packages.
+
+```ts
+import { computed, keep, observable, percent, sun, time } from "home";
+import { hallLamp, hallSensor } from "devices";
+
+export const brightness = observable(percent(60), { label: "Brightness at night" });
+
+const isNight = computed(() => time.isBetween("23:00", "06:00"));
+
+keep(hallLamp.isOn, () => sun.isDown() && hallSensor.hasMotion());
+keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
+```
+
+- **`keep` says how something should be.** Prefer it. It tells the device again when it was offline. Several `keep` for
+  one device: the first one that isn't `undefined` decides.
+- **What somebody sets by hand comes first,** in the app or at the switch on the wall. It stays until the result is the same
+  again, and for heating 3 hours at most, for a lamp that was turned on until 04:00. The app shows it. If something else is
+  better for this device, say so: `keep(plug.isOn, …, { byHand: "30 min" })`, `"22:00"` or `"next change"`.
+- **`whenever` does something each time.** With an event, such as `button.pressed` or `at("07:00")`, or with a condition
+  that becomes true. A condition that is true already runs right away, also after a restart. Use `.becameTrue` for only the
+  next time.
+- **Read a value with `()`,** and inside the function: `() => door.isOpen()`. Outside of it you get the value once and the
+  rule never hears of a change.
+- **A value is unknown while a device is offline.** A `computed` or `keep` that reads it then does nothing. Use
+  `ifUnknown` when something must happen anyway.
+- **The `level`, `whiteness` and `color` of a light** say how it looks while it's on, and never turn it on. So a `keep` of the
+  level also counts when somebody turns the light on by hand. `light.dimTo(percent(20))` turns it on with that brightness.
+- **Amounts have units:** `celsius(21)`, `percent(40)`, `watts(5)`. Compare them with `<` and `>`, and add with `plus`.
+- **Numbers and times that people may want to change** are an exported `observable` with a label. They see it in the app and
+  set it there, without you. What they set stays when you change the code.
+- **People are called by their first name** in `tell("Anna", …)`, and by their whole name if somebody else has the same.
+- **How the house is used,** such as a vacation, is a `Mode`. Only one person has to set it. Never ask people to say where
+  they are, and never decide that nobody is home because a phone is gone.
+- **Say why in a comment** if the code doesn't. A `label` is what people read about a rule in the app, so write it for them.
+  A condition for `whenever` always needs one.
+- **One automation for one purpose,** so that people can turn it off without losing something else. Use the values of
+  another one with `import { house } from "./house"`. The name of its file is in the list.
+- **What could hurt somebody is not for rules:** opening a door or a gate, or turning off an alarm. They can close and lock.
+- **A heater that nobody watches** needs a limit in the same file, such as at most two hours or a temperature.
+
+Something that happens, and something that waits:
+
+```ts
+import { delayAsync, tell, untilAsync, watts, whenever } from "home";
+import { bedroomButton, readingLamp, washerPlug } from "devices";
+
+whenever(bedroomButton.pressed, () => readingLamp.toggle());
+
+// It uses little for a moment in the middle of each wash.
+whenever(() => washerPlug.power() > watts(20), async () => {
+  await untilAsync(() => washerPlug.power() < watts(5));
+  await delayAsync("3 min");
+  if (washerPlug.power() < watts(5)) tell("everyone", "The washing machine is done");
+}, { label: "Washing machine" });
+```
+
+A virtual device is a class. It shows up in the app like any other device, with its history, and other rules can use it:
+
+```ts
+import { celsius, computed, degrees, observable, Thermostat, type Switch, type TemperatureSensor } from "home";
+import { bathroomHeater, bathroomSensor } from "devices";
+
+class VirtualThermostat extends Thermostat {
+  readonly targetTemperature = observable(celsius(21));
+  readonly temperature = computed(() => this.sensor.temperature());
+  readonly isHeating = computed(() => this.temperature() < this.targetTemperature().minus(degrees(0.2)));
+
+  constructor(name: string, heater: Switch, private readonly sensor: TemperatureSensor) {
+    super(name);
+    this.keep(heater.isOn, this.isHeating);
+  }
+}
+
+export const bathroom = new VirtualThermostat("Bathroom", bathroomHeater, bathroomSensor);
+```
+
+When you save, the hub checks the code and says what is wrong with its line. Nothing is saved until that is corrected.
+Afterwards, read what each rule says that it's doing now, and what the automation would have done in the last days. Is that
+what the person wants on each of these days? Correct it if it isn't. For a big change of something that people rely on, look
+at these days first with `only_try`, and tell them what will be different.
+
+People can't edit the code. They tell you, so describe what a rule does in their words. They can always read the code in
+Smart home > Automations. If somebody asks for it here, show it with `automation(id, { code: true })` instead of a copy.
+
+On a page of the wiki belongs why the home does something, such as what somebody needs or what you found out about the
+house. What an automation does changes, so never write it down there. Show it as it is now, with a live block:
+
+````
+```live
+const view = () => automation("its id")
+```
+````

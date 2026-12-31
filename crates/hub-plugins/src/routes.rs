@@ -1,13 +1,16 @@
 use axum::{
     Json, Router,
-    extract::{FromRef, Path, State},
+    extract::{FromRef, Path, Query, State},
     http::StatusCode,
     routing::{get, patch, post},
 };
 use hub_protocol::{
-    Role,
+    ProblemCode, Role,
     children::{ChildArea, Lasts},
-    house::{ChangeDevice, Device, UseDevice},
+    house::{
+        AddDevice, Adding, AirReport, AirTasks, AskAir, AskGraph, ChangeDevice, Device, Graph, Inside, Invitation,
+        Removed, UseDevice,
+    },
     plugins::{BuildPlugin, ChangePlugin, NewPlugin, PluginProgram, Plugins as List, Step},
 };
 use hub_web::{Administrator, ApiError, Body, Gate, SignedIn, Wish};
@@ -26,8 +29,15 @@ struct RouterState {
 pub fn router(gate: Gate, plugins: Plugins) -> Router {
     Router::new()
         .route("/house", get(house))
-        .route("/house/{id}", patch(change_device))
+        .route("/house/adding", get(adding).post(add_device).delete(stop_adding))
+        .route("/house/adding/{id}/air", get(air_tasks).post(air_heard))
+        .route("/house/updates", post(check_updates))
+        .route("/house/{id}/update", post(update_device).delete(stop_update))
+        .route("/house/{id}", patch(change_device).delete(remove_device))
+        .route("/house/{id}/invite", post(invite))
         .route("/house/{id}/do", post(use_device))
+        .route("/house/{id}/inside", get(inside))
+        .route("/house/{id}/graph", get(graph))
         .route("/plugins", get(list).post(add))
         .route("/plugins/build", post(build))
         .route("/plugins/{id}", post(change).delete(remove))
@@ -59,6 +69,100 @@ async fn change_device(
     Body(change): Body<ChangeDevice>,
 ) -> Reply<Device> {
     Ok(Json(plugins.change_device(id, change).await?))
+}
+
+async fn inside(State(plugins): State<Plugins>, _: SignedIn, Path(id): Path<Uuid>) -> Reply<Inside> {
+    Ok(Json(plugins.inside(id).await?))
+}
+
+async fn graph(
+    State(plugins): State<Plugins>,
+    _: SignedIn,
+    Path(id): Path<Uuid>,
+    Query(graph): Query<AskGraph>,
+) -> Reply<Graph> {
+    Ok(Json(plugins.graph(id, graph).await?))
+}
+
+/// Which devices there are is up to the adults at home.
+fn is_adult(me: &SignedIn) -> Result<(), ApiError> {
+    match me.role {
+        Role::Child => Err(ApiError::new(ProblemCode::NotAllowed, "Ask a parent to do this")),
+        _ => Ok(()),
+    }
+}
+
+async fn adding(State(plugins): State<Plugins>, _: SignedIn) -> Json<Option<Adding>> {
+    Json(plugins.adding())
+}
+
+async fn add_device(State(plugins): State<Plugins>, me: SignedIn, Body(new): Body<AddDevice>) -> Reply<Adding> {
+    is_adult(&me)?;
+    Ok(Json(plugins.add_device(new).await?))
+}
+
+async fn stop_adding(State(plugins): State<Plugins>, me: SignedIn) -> Result<StatusCode, ApiError> {
+    is_adult(&me)?;
+    plugins.stop_adding().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Waits until there is something to do, for a while.
+async fn air_tasks(
+    State(plugins): State<Plugins>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Query(AskAir { from }): Query<AskAir>,
+) -> Reply<AirTasks> {
+    is_adult(&me)?;
+    Ok(Json(plugins.air_tasks(id, from).await?))
+}
+
+async fn air_heard(
+    State(plugins): State<Plugins>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(report): Body<AirReport>,
+) -> Result<StatusCode, ApiError> {
+    is_adult(&me)?;
+    plugins.air_heard(id, report).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_device(State(plugins): State<Plugins>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Removed> {
+    is_adult(&me)?;
+    Ok(Json(plugins.remove_device(id).await?))
+}
+
+async fn check_updates(State(plugins): State<Plugins>, me: SignedIn) -> Result<StatusCode, ApiError> {
+    is_adult(&me)?;
+    plugins.check_updates().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn update_device(
+    State(plugins): State<Plugins>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    is_adult(&me)?;
+    plugins.update_device(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn stop_update(
+    State(plugins): State<Plugins>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    is_adult(&me)?;
+    plugins.stop_update(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn invite(State(plugins): State<Plugins>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Invitation> {
+    is_adult(&me)?;
+    Ok(Json(plugins.invite(id).await?))
 }
 
 /// Whoever manages a child decides whether it opens a lock or anything else that needs care.

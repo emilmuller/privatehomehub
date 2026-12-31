@@ -1686,6 +1686,75 @@ pub static DEEDS: &[Deed] = &[
     )
     .tells(Tells::Home),
     deed(
+        "house.set_own",
+        "POST",
+        "/house/automations/{id}/devices/{device}/do",
+        Mine,
+        "{ id: id of the automation, device: id from open_automations, do: \"on\" | \"off\" | \"target\" | \"mode\", to?: number | string }",
+        "Changes a setting or a virtual device of an automation that isn't for everyone at home. Everything else is for \
+         use_devices. Undo it with the old value.",
+    ),
+    deed(
+        "house.add",
+        "POST",
+        "/house/adding",
+        Shared,
+        "{ code: string /* starts with MT:, or the 11 digits */ }",
+        "Adds a new Matter device to the home with the code that is printed on it. It has to have power and be close by. \
+         house.adding says how far it is. A phone or a computer with Bluetooth helps when someone adds it in the app, in \
+         Smart home with the plus sign, so suggest that if it isn't found. The password of the Wi-Fi belongs there, too.",
+    )
+    .open(),
+    deed(
+        "house.adding",
+        "GET",
+        "/house/adding",
+        Looks,
+        "",
+        "How far the device is that is being added now, or why the last one couldn't be added.",
+    )
+    .open(),
+    deed("house.stop_adding", "DELETE", "/house/adding", Mine, "", "Stops adding a device.").open(),
+    deed(
+        "house.remove",
+        "DELETE",
+        "/house/{id}",
+        Final,
+        "{ id }",
+        "Removes a device from the home, with its settings. To add it again, someone needs its code.",
+    )
+    .open(),
+    deed(
+        "house.share",
+        "POST",
+        "/house/{id}/invite",
+        Final,
+        "{ id }",
+        "Gives you a code with which another app, such as Apple Home, can use a device as well. It is valid for \
+         15 minutes. Whoever has the code can control the device from then on.",
+    )
+    .open(),
+    deed(
+        "house.look_for_updates",
+        "POST",
+        "/house/updates",
+        Mine,
+        "",
+        "Asks the makers of the devices for new firmware now. What there is stands in the details of each device.",
+    )
+    .harmless()
+    .open(),
+    deed(
+        "house.update",
+        "POST",
+        "/house/{id}/update",
+        Final,
+        "{ id }",
+        "Installs the new firmware of a device. That takes up to an hour, and the old one can't be installed again.",
+    )
+    .open(),
+    deed("house.stop_update", "DELETE", "/house/{id}/update", Mine, "{ id }", "Stops it before it is installed.").open(),
+    deed(
         "plugins.pause",
         "POST",
         "/plugins/{id}",
@@ -1974,7 +2043,7 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/shares/{area:word}/{item}/audience",
         Shared,
-        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\" | \"contacts\" | \"things\" | \"wiki\", item: string /* the id of a calendar, an album, a folder or file, a screen, a contact, of anything else in entities, such as a list, or of a page or a memo of the wiki */, audience: \"home\" | \"private\" | names of the others }",
+        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\" | \"contacts\" | \"things\" | \"wiki\" | \"automations\", item: string /* the id of a calendar, an album, a folder or file, a screen, a contact, of anything else in entities, such as a list, of a page or a memo of the wiki, or of an automation */, audience: \"home\" | \"private\" | names of the others }",
         "Shows something to these people at home and to nobody else, with everything in it. A screen takes along the tables that were made for it, and a thing what belongs to it in other tables. A page keeps its sources that the others can't see to itself. So never copy or make it again for that. Undo it by showing it to those who saw it before.",
     )
     .so_far("/shares/{area:word}/{item}"),
@@ -1983,7 +2052,7 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/access",
         Looks,
-        "{ source: \"files\" | \"mail\" | \"posts\" | \"wiki\" | \"memos\" | \"conversations\" | \"home\" /* \"home\" for events, contacts, lists and everything else in entities */, id: string }",
+        "{ source: \"files\" | \"mail\" | \"posts\" | \"wiki\" | \"memos\" | \"conversations\" | \"home\" /* \"home\" for events, contacts, lists, automations and everything else in entities */, id: string }",
         "Who can see one thing at home and in other homes, whether the assistant and connected apps can read it, where it is kept and who added it. For whoever asks who can see something, instead of a guess.",
     ),
     deed(

@@ -14,9 +14,9 @@ use hub_ai::ToolDefinition;
 use hub_protocol::{ai::ConversationKind, plan::PLAN, wiki::Topic};
 
 use super::{
-    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, attach, browser, computer, copy, data, delegate,
-    element, event, feature, field, house, is_offered, kits, letter, library, loose, map, memory, message, offered,
-    own, page, places, plugin, project, schedule, screen, script, served, tell, visit, whereabouts,
+    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, attach, automation, browser, computer, copy, data,
+    delegate, device, element, event, feature, field, house, is_offered, kits, letter, library, loose, map, memory,
+    message, offered, own, page, places, plugin, project, schedule, screen, script, served, tell, visit, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -83,6 +83,7 @@ pub const DATA: &str = "data";
 pub const DESIGN: &str = "design";
 pub const SCREENS: &str = "screens";
 pub const HOUSE: &str = "house";
+pub const AUTOMATIONS: &str = "automations";
 pub const PLUGINS: &str = "plugins";
 pub const WIKI: &str = "wiki";
 pub const BROWSER: &str = "browser";
@@ -274,7 +275,23 @@ const GROUPS: &[Group] = &[
     Group {
         name: HOUSE,
         about: "lights, heating, locks and other devices, and what plugins do",
-        tools: &[<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME, of(deeds::HOUSE)],
+        tools: &[
+            <house::UseDevices as Job>::NAME,
+            <device::LookAtDevice as Job>::NAME,
+            <plugin::UsePlugin as Job>::NAME,
+            of(deeds::HOUSE),
+        ],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: AUTOMATIONS,
+        about: "what the house does by itself: rules for devices, house modes and virtual devices",
+        tools: &[
+            <automation::OpenAutomations as Job>::NAME,
+            <automation::SaveAutomationJob as Job>::NAME,
+            <automation::RemoveAutomation as Job>::NAME,
+        ],
         guides: &[],
         kinds: &[],
     },

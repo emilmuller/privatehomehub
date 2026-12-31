@@ -44,12 +44,14 @@ pub enum Area {
     Wiki,
     /// What the assistant goes by: the instructions and the skills.
     Assistant,
+    /// What the house does automatically.
+    SmartHome,
     /// The app itself: its pages, and those that the assistant made.
     App,
 }
 
 impl Area {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Calendar,
         Self::ToDo,
         Self::People,
@@ -58,6 +60,7 @@ impl Area {
         Self::Posts,
         Self::Wiki,
         Self::Assistant,
+        Self::SmartHome,
         Self::App,
     ];
 
@@ -71,6 +74,7 @@ impl Area {
             Self::Posts => "Posts",
             Self::Wiki => "Wiki",
             Self::Assistant => "Instructions and skills",
+            Self::SmartHome => "Smart home",
             Self::App => "Pages of the app",
         }
     }
@@ -86,6 +90,7 @@ impl Area {
             Self::Posts => "posts",
             Self::Wiki => "wiki",
             Self::Assistant => "assistant",
+            Self::SmartHome => "smart_home",
             Self::App => "app",
         }
     }

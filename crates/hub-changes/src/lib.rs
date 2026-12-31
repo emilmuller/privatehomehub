@@ -30,7 +30,7 @@ use uuid::Uuid;
 pub use routes::router;
 pub use trash::{Deleted, Trash, who_deletes, who_deletes_for};
 pub use words::DATED;
-use words::{Names, Row};
+use words::{Names, Row, VERSIONS};
 
 /// How many people get at once.
 const PAGE: usize = 40;
@@ -521,12 +521,12 @@ async fn names(homes: &[(Audience, Home)], rows: &[Vec<Row>]) -> Result<Names> {
             names.of.insert(id, (kind, name));
         }
     }
-    if rows.iter().flatten().any(|row| row.table == "screens") {
+    for (table, of) in VERSIONS.into_iter().filter(|(table, _)| rows.iter().flatten().any(|row| row.table == *table)) {
+        // Both are written in this program.
+        let first = format!("select distinct on ({of}) id from {table} order by {of}, id");
         for (_, home) in homes {
-            let first = "select distinct on (screen) id from screens order by screen, id";
-            names
-                .first_versions
-                .extend(sqlx::query_scalar::<_, Uuid>(first).fetch_all(&mut *home.connection().await?).await?);
+            let first = sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(&*first));
+            names.first_versions.extend(first.fetch_all(&mut *home.connection().await?).await?);
         }
     }
     for (_, home) in homes {

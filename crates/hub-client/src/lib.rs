@@ -23,6 +23,7 @@ mod approve;
 mod apps;
 mod attach;
 mod attachments;
+mod automations;
 mod backups;
 pub mod browser;
 mod calendar;
