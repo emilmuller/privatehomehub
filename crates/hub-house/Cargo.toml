@@ -18,6 +18,7 @@ tracing.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+hub-matter-standard.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

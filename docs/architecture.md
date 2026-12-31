@@ -288,6 +288,7 @@ flowchart LR
 | `hub-plugins` | Programs that connect the hub with something else, such as Home Assistant, and the devices in the house |
 | `hub-thread` | Makes the hub a member of a Thread network through an antenna with the usual radio firmware, with OpenThread inside the hub |
 | `hub-matter` | Talks with Matter devices: follows every value of each one, reads, writes and sends commands. Takes over the keys of Home Assistant. With the feature `pretend`, it has simulated devices for tests. |
+| `hub-matter-standard` | What the numbers of Matter mean: the names, types and units of all clusters and types of devices. Made by `tools/matter-standard`. No I/O. |
 | `hub-house` | The devices of the house: brings `hub-thread` and `hub-matter` together, keeps in touch with every device that shows up, and reads what the hub takes over from a backup of Home Assistant |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
@@ -418,7 +419,8 @@ flowchart LR
 
 `hub-matter` is the controller of a home's Matter devices, and `hub-thread` one of the ways to them. Neither knows the other: `hub-house` gives `hub-matter` a `Wire`, which carries packets, and the `Place` of each device, which is its address and how often it wakes up. The standard is implemented by `rs-matter`, which is copied into `vendor/`.
 
-- **Nothing in here knows any type of device.** A device says which clusters and attributes it has, and all of them arrive as a `Value`. So a device that is newer than the hub still shows everything. What a value means is up to whoever uses the crate.
+- **Nothing in here knows any type of device.** A device says which clusters and attributes it has, and all of them arrive as a `Value`. So a device that is newer than the hub still shows everything.
+- **What a value means** is in `hub-matter-standard`, which has the whole standard as data and makes 21.5 °C out of 2150. For a new version of Matter, change the version in `tools/matter-standard/package.json` and run `npm install && npm run make` there.
 - **Devices speak by themselves.** `Controller::follow` subscribes to all attributes and events of a device, and nothing is ever polled. What a device confirmed arrives as `Heard`.
 - **A broken device holds up nobody.** Each one has its own connection, its own order of commands and its own waiting time, which gets longer up to five minutes. `Contact` says what is wrong with it.
 - **Keys stay inside.** `Keys` doesn't print them, and no error contains any.

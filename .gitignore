@@ -3,3 +3,4 @@
 __pycache__/
 /packages/*/node_modules
 /packages/*/dist
+/tools/*/node_modules

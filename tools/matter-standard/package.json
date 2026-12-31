@@ -1,0 +1,12 @@
+{
+  "name": "matter-standard",
+  "description": "Makes crates/hub-matter-standard/src/standard.json. Run: npm install && npm run make",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "make": "node make.mjs ../../crates/hub-matter-standard/src/standard.json"
+  },
+  "dependencies": {
+    "@matter/model": "0.18.2"
+  }
+}

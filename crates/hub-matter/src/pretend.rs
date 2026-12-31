@@ -31,7 +31,7 @@ use rs_matter::{
 use tokio::{sync::mpsc, time::sleep};
 
 use crate::{
-    Attribute, Datagram, Keys, KeysError, Pace, Place, Random, Value, Wire,
+    Attribute, Datagram, Keys, KeysError, Pace, Place, Random, Value, Wire, value,
     wire::{In, Out},
 };
 
@@ -390,13 +390,13 @@ impl AsyncHandler for Device<'_> {
             _ => return Err(ErrorCode::ConstraintError.into()),
         };
         let tag = reply.tag().clone();
-        value.write(&tag, &mut reply.writer())?;
+        value::write(value, &tag, &mut reply.writer())?;
         reply.complete()
     }
 
     async fn write(&self, ctx: impl WriteContext) -> Result<(), Error> {
         let attribute = ctx.attr();
-        let value = Value::read(ctx.data())?;
+        let value = value::read(ctx.data())?;
         let (endpoint, cluster, attribute) = (attribute.endpoint_id, attribute.cluster_id, attribute.attr_id);
         self.model.borrow_mut().values.set(endpoint, cluster, attribute, value);
         self.tell(&ctx);
@@ -405,7 +405,7 @@ impl AsyncHandler for Device<'_> {
 
     async fn invoke(&self, ctx: impl InvokeContext, reply: impl InvokeReply) -> Result<(), Error> {
         let command = ctx.cmd();
-        let fields = Value::read(ctx.data())?;
+        let fields = value::read(ctx.data())?;
         let order =
             Order { endpoint: command.endpoint_id, cluster: command.cluster_id, command: command.cmd_id, fields };
         let answer = {
@@ -415,7 +415,7 @@ impl AsyncHandler for Device<'_> {
         if let Some((command, fields)) = answer {
             let mut reply = reply.with_command(command)?;
             let tag = reply.tag().clone();
-            fields.write(&tag, &mut reply.writer())?;
+            value::write(&fields, &tag, &mut reply.writer())?;
             reply.complete()?;
         }
         self.tell(&ctx);
@@ -436,7 +436,7 @@ impl AsyncHandler for Device<'_> {
                 }
                 Change::Happen { endpoint, cluster, event, fields } => {
                     ctx.emit_event(endpoint, cluster, event, EventPriority::Info, |mut to| {
-                        fields.write(&TLVTag::Context(7), &mut to)
+                        value::write(&fields, &TLVTag::Context(7), &mut to)
                     })?;
                 }
             }

@@ -9,7 +9,7 @@ use rs_matter::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::Value;
+use crate::{Value, value};
 
 /// One value of a device. An endpoint is a part of it, such as one of two sockets, and a cluster is what that part can
 /// do, such as being switched.
@@ -99,7 +99,7 @@ impl Report {
                     };
                     let attribute = Attribute { endpoint, cluster, attribute };
                     // What can't be read says nothing about the others.
-                    let Ok(value) = Value::read(&data.data) else { continue };
+                    let Ok(value) = value::read(&data.data) else { continue };
                     let is_next_item = data.path.list_index.is_some();
                     match self.said.last_mut().filter(|last| is_next_item && last.attribute == attribute) {
                         Some(Said { value: Value::List(items), .. }) => items.push(value),
@@ -140,7 +140,7 @@ impl Report {
                     (EventDataTimestamp::DeltaEpochTimestamp(at), _) => Clock::Time(at),
                     (EventDataTimestamp::DeltaSystemTimestamp(at), _) => Clock::SinceStart(at),
                 },
-                fields: Value::read(&event.data)?,
+                fields: value::read(&event.data)?,
             });
         }
         Ok(())

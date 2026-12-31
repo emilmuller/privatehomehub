@@ -30,9 +30,9 @@ use rs_matter::{
 };
 
 pub use controller::{Contact, Controller, Heard, MatterError, State, Status};
+pub use hub_matter_standard::Value;
 pub use keys::{Keys, KeysError};
 pub use report::{Attribute, Clock, Happened, Priority, Said, Where};
-pub use value::Value;
 pub use wire::{Datagram, Pace, Place, Wire, node_of};
 
 pub(crate) struct Random;

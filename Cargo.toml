@@ -86,6 +86,7 @@ hub-house-ui = { path = "crates/hub-house-ui" }
 hub-blobs = { path = "crates/hub-blobs" }
 hub-models = { path = "crates/hub-models" }
 hub-matter = { path = "crates/hub-matter" }
+hub-matter-standard = { path = "crates/hub-matter-standard" }
 hub-map = { path = "crates/hub-map" }
 hub-map-ui = { path = "crates/hub-map-ui" }
 hub-position = { path = "crates/hub-position" }

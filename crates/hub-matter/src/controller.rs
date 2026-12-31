@@ -39,6 +39,7 @@ use tokio::{
 use crate::{
     Attribute, Happened, Keys, KeysError, Pace, Place, Random, Said, Value, Where, Wire,
     report::Report,
+    value,
     wire::{In, Out},
 };
 
@@ -507,7 +508,8 @@ impl<C: Crypto> Home<'_, C> {
                 let mut writes = request.write_requests()?;
                 for (Attribute { endpoint, cluster, attribute }, value) in what {
                     let write = writes.push()?.path(*endpoint, *cluster, *attribute)?;
-                    writes = write.data(|to| value.write(&TLVTag::Context(AttrDataTag::Data as u8), to))?.end()?;
+                    writes =
+                        write.data(|to| value::write(value, &TLVTag::Context(AttrDataTag::Data as u8), to))?.end()?;
                 }
                 writes.end()?.end()
             });
@@ -533,7 +535,7 @@ impl<C: Crypto> Home<'_, C> {
             let request = exchange.invoke_with(limit, |request| {
                 let commands = request.suppress_response(false)?.timed_request(*is_timed)?.invoke_requests()?;
                 let one = commands.push()?.path(*endpoint, *cluster, *command)?;
-                one.data(|to| fields.write(&TLVTag::Context(CmdDataTag::Data as u8), to))?.end()?.end()?.end()
+                one.data(|to| value::write(fields, &TLVTag::Context(CmdDataTag::Data as u8), to))?.end()?.end()?.end()
             });
             let mut said = Value::NOTHING;
             let mut piece = Some(request.await?);
@@ -541,7 +543,7 @@ impl<C: Crypto> Home<'_, C> {
                 if let Some(answer) = now.response()? {
                     for one in answer.invoke_responses.iter().flat_map(|answers| answers.iter()) {
                         match one? {
-                            CmdResp::Cmd(answer) => said = Value::read(&answer.data)?,
+                            CmdResp::Cmd(answer) => said = value::read(&answer.data)?,
                             CmdResp::Status(answer) if answer.status.status != IMStatusCode::Success => {
                                 let detail = answer.status.cluster_status.map(NonZeroU8::get);
                                 return Err(MatterError::Refused(Status { code: answer.status.status as u8, detail }));

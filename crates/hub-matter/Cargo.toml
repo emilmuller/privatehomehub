@@ -15,6 +15,7 @@ base64.workspace = true
 critical-section.workspace = true
 embassy-time.workspace = true
 futures.workspace = true
+hub-matter-standard.workspace = true
 hub-primitives.workspace = true
 rand_core.workspace = true
 rs-matter.workspace = true

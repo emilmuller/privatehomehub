@@ -8820,6 +8820,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "hub-matter",
+ "hub-matter-standard",
  "hub-thread",
  "serde_json",
  "tar",
@@ -9329,6 +9330,7 @@ dependencies = [
  "embassy-time",
  "futures",
  "hub-matter",
+ "hub-matter-standard",
  "hub-primitives",
  "rand_core 0.10.1",
  "rs-matter",
@@ -9339,6 +9341,14 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "zeroize",
+]
+
+[[package]]
+name = "hub-matter-standard"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

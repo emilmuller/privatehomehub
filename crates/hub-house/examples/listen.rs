@@ -17,6 +17,7 @@ use std::{
 
 use hub_house::{Backup, House};
 use hub_matter::{Attribute, Contact, Heard, State, Value};
+use hub_matter_standard::{Meaning, Standard, words};
 use hub_thread::{Join, Port, SPEED, Saved};
 use tokio::sync::mpsc;
 
@@ -40,32 +41,24 @@ impl Device {
         self.values.get(&at).and_then(Value::as_text).unwrap_or_default().trim()
     }
 
-    /// What people look at first, of all parts of the device.
+    /// Everything it says about itself and the house, without what is only there to run it.
     fn readings(&self) -> String {
         let mut said = String::new();
         for (at, value) in &self.values {
-            let number = value.as_number();
-            let one = match (at.cluster, at.attribute) {
-                (0x06, 0) => value.as_bool().map(|is_on| if is_on { "on".into() } else { "off".into() }),
-                (0x08, 0) => number.map(|level| format!("level {level}")),
-                (0x2F, 12) => number.map(|half| format!("battery {} %", half / 2.0)),
-                (0x3B, 1) => number.map(|at| format!("position {at}")),
-                (0x45, 0) => value.as_bool().map(|is_so| format!("contact {is_so}")),
-                (0x5B, 0) => number.map(|quality| format!("air quality {quality}")),
-                (0x90, 8) => number.map(|power| format!("{} W", power / 1000.0)),
-                (0x91, 1) => value.field(0).and_then(Value::as_number).map(|energy| format!("{} kWh", energy / 1e6)),
-                (0x201, 0) => number.map(|degrees| format!("thermostat {} °C", degrees / 100.0)),
-                (0x400, 0) => number.map(|light| format!("{:.0} lx", 10_f64.powf((light - 1.0) / 10_000.0))),
-                (0x402, 0) => number.map(|degrees| format!("{} °C", degrees / 100.0)),
-                (0x405, 0) => number.map(|humidity| format!("{} % humidity", humidity / 100.0)),
-                (0x406, 0) => number.map(|seen| format!("occupancy {seen}")),
-                (0x40D, 0) => number.map(|parts| format!("{parts} ppm CO2")),
-                (0x42A, 0) => number.map(|dust| format!("{dust} µg/m³ PM2.5")),
-                _ => None,
-            };
-            if let Some(one) = one {
-                let _ = write!(said, "{}{one} ({})", if said.is_empty() { "" } else { ", " }, at.endpoint);
+            let Some(cluster) = Standard::get().cluster(at.cluster) else { continue };
+            let Some(attribute) = cluster.attribute(at.attribute) else { continue };
+            let is_power = cluster.name == "PowerSource" && attribute.name.starts_with("Bat");
+            if (cluster.is_utility && !is_power) || attribute.is_fixed {
+                continue;
             }
+            let meaning = cluster.read(at.attribute, value);
+            let _ = write!(
+                said,
+                "\n        {}  {}: {}: {meaning}",
+                at.endpoint,
+                words(&cluster.name),
+                words(&attribute.name)
+            );
         }
         said
     }
@@ -75,8 +68,11 @@ impl Device {
         let types = self.values.iter().filter(|(at, _)| (at.cluster, at.attribute) == (0x1D, 0));
         let types = types.map(|(at, value)| {
             let numbers = value.as_list().unwrap_or_default().iter().filter_map(|one| one.field(0)?.as_int());
-            let numbers: Vec<_> = numbers.map(|number| format!("{number:04x}")).collect();
-            format!("{}: {}", at.endpoint, numbers.join("+"))
+            let names = numbers.map(|number| {
+                let known = u32::try_from(number).ok().and_then(|number| Standard::get().device_type(number));
+                known.map_or_else(|| format!("{number:04x}"), |known| words(&known.name))
+            });
+            format!("{}: {}", at.endpoint, names.collect::<Vec<_>>().join(" + "))
         });
         types.collect::<Vec<_>>().join(", ")
     }
@@ -116,7 +112,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let name = |node: &u64| backup.names.get(node).map_or("?", String::as_str);
     let mut devices: BTreeMap<u64, Device> = backup.names.keys().map(|node| (*node, Device::default())).collect();
     let mut network = house.network();
-    let mut role = network.borrow().role;
+    let (mut role, mut registered) = (network.borrow().role, 0);
     let end = tokio::time::sleep(Duration::from_secs(seconds));
     tokio::pin!(end);
     loop {
@@ -128,10 +124,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     println!("{:>6.1} s  The antenna is gone", secs(start));
                     break;
                 }
-                let now = network.borrow_and_update().role;
-                if now != role {
-                    println!("{:>6.1} s  The hub is {now:?} in the network", secs(start));
-                    role = now;
+                let now = network.borrow_and_update();
+                if now.role != role {
+                    println!("{:>6.1} s  The hub is {:?} in the network", secs(start), now.role);
+                    role = now.role;
+                }
+                if now.hosts.len() != registered {
+                    println!("{:>6.1} s  {} devices have registered", secs(start), now.hosts.len());
+                    registered = now.hosts.len();
                 }
                 continue;
             }
@@ -164,7 +164,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Heard::Happened { node, happened } => {
                 let device = devices.entry(node).or_default();
                 for one in happened {
-                    let what = format!("{}/{:04x}/{:02x} {:?}", one.endpoint, one.cluster, one.event, one.fields);
+                    let cluster = Standard::get().cluster(one.cluster);
+                    let known = cluster.and_then(|cluster| Some((cluster, cluster.event(one.event)?)));
+                    let what = match known {
+                        Some((cluster, event)) => {
+                            let said = Meaning::of_fields(&event.fields, &one.fields);
+                            format!("{} {}: {}: {said}", one.endpoint, words(&cluster.name), words(&event.name))
+                        }
+                        None => format!("{}/{:04x}/{:02x} {:?}", one.endpoint, one.cluster, one.event, one.fields),
+                    };
                     device.events.push(format!("{at:.1} s, number {}, at {:?}: {what}", one.number, one.at));
                 }
             }
@@ -192,22 +200,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             device.readings(),
         );
         for (at, times) in &device.changes {
-            println!("      changed {times} times: {}/{:04x}/{:04x}", at.endpoint, at.cluster, at.attribute);
+            println!("      changed {times} times: {}", name_of(*at));
         }
         writeln!(all, "\n{node} {}: {:?}", name(node), device.contact)?;
         for (at, value) in &device.values {
-            let value: String = format!("{value:?}").chars().take(WIDEST).collect();
-            writeln!(all, "  {}/{:04x}/{:04x} {value}", at.endpoint, at.cluster, at.attribute)?;
+            let meaning = match Standard::get().cluster(at.cluster) {
+                Some(cluster) => cluster.read(at.attribute, value).to_string(),
+                None => format!("{value:?}"),
+            };
+            writeln!(all, "  {}: {}", name_of(*at), meaning.chars().take(WIDEST).collect::<String>())?;
         }
         for event in &device.events {
             writeln!(all, "  {event}")?;
         }
     }
     fs::write(folder.join("values.txt"), all)?;
-    println!("\n{:?}", house.network().borrow().traffic);
+    let network = house.network().borrow().clone();
+    println!("\n{} neighbors, {} routers, {:?}", network.neighbors.len(), network.routers.len(), network.traffic);
     house.close().await;
     println!("Left the network");
     Ok(())
+}
+
+/// Such as `1 On off: On time`. The numbers stay if the standard doesn't know it.
+fn name_of(at: Attribute) -> String {
+    let cluster = Standard::get().cluster(at.cluster);
+    let attribute = cluster.and_then(|cluster| cluster.attribute(at.attribute));
+    let cluster = cluster.map_or_else(|| format!("{:04x}", at.cluster), |cluster| words(&cluster.name));
+    let attribute = attribute.map_or_else(|| format!("{:04x}", at.attribute), |attribute| words(&attribute.name));
+    format!("{} {cluster}: {attribute}", at.endpoint)
 }
 
 fn secs(since: Instant) -> f32 {
