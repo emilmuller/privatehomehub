@@ -287,6 +287,7 @@ flowchart LR
 | `hub-libraries` | The npm libraries that such programs import: gets them once and makes files for a browser out of them |
 | `hub-plugins` | Programs that connect the hub with something else, such as Home Assistant, and the devices in the house |
 | `hub-thread` | Makes the hub a member of a Thread network through an antenna with the usual radio firmware, with OpenThread inside the hub |
+| `hub-matter` | Talks with Matter devices: follows every value of each one, reads, writes and sends commands. Takes over the keys of Home Assistant. With the feature `pretend`, it has simulated devices for tests. |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-hearing` | Writes down what people say in recordings and videos, with a model that runs on the hub |
@@ -411,6 +412,15 @@ flowchart LR
 ### Outside of the crates
 
 `packages/observable` is a TypeScript library for values that know what depends on them, and for code that runs when something happens. The rules of the smart home will be written with it. It knows nothing of the hub and works in any program, and its [guide](../packages/observable/README.md) shows all of it. What only the hub can know stays out of it: devices, sunset, messages to people, and keeping values and runs over a restart. A function that never comes back can't be stopped from inside JavaScript either, so the hub has to do that.
+
+### Matter devices
+
+`hub-matter` is the controller of a home's Matter devices, and `hub-thread` one of the ways to them. Neither knows the other: `hub-matter` gets a `Wire`, which carries packets, and the `Place` of each device, which is its address and how often it wakes up. The standard is implemented by `rs-matter`, which is copied into `vendor/`.
+
+- **Nothing in here knows any type of device.** A device says which clusters and attributes it has, and all of them arrive as a `Value`. So a device that is newer than the hub still shows everything. What a value means is up to whoever uses the crate.
+- **Devices speak by themselves.** `Controller::follow` subscribes to all attributes and events of a device, and nothing is ever polled. What a device confirmed arrives as `Heard`.
+- **A broken device holds up nobody.** Each one has its own connection, its own order of commands and its own waiting time, which gets longer up to five minutes. `Contact` says what is wrong with it.
+- **Keys stay inside.** `Keys` doesn't print them, and no error contains any.
 
 ### Adding a feature
 

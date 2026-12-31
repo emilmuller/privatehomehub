@@ -84,6 +84,7 @@ hub-homes-ui = { path = "crates/hub-homes-ui" }
 hub-house-ui = { path = "crates/hub-house-ui" }
 hub-blobs = { path = "crates/hub-blobs" }
 hub-models = { path = "crates/hub-models" }
+hub-matter = { path = "crates/hub-matter" }
 hub-map = { path = "crates/hub-map" }
 hub-map-ui = { path = "crates/hub-map-ui" }
 hub-position = { path = "crates/hub-position" }
@@ -218,6 +219,8 @@ embassy-time = { version = "0.5.2", features = ["std", "generic-queue-64"] }
 embedded-io-async = { version = "0.7.0", features = ["std"] }
 # The hub is a whole node of a Thread network: a router that devices register with. Built from C++ by its build script.
 openthread = { version = "0.5.0", default-features = false, features = ["rcp", "ftd", "srp-server", "border-router", "service", "slaac", "ecdsa", "netdata-publisher", "netdiag-client", "mesh-diag", "child-supervision", "heap-int-65528", "log"] }
+# Speaks Matter with devices. A copy, see its CHANGES.md. It has no memory of its own, so its limits are chosen here.
+rs-matter = { path = "vendor/rs-matter/rs-matter", default-features = false, features = ["std", "log", "rustcrypto", "max-sessions-64", "max-exchanges-per-session-16"] }
 peniko = "0.6.1"
 kurbo = "0.13.2"
 bytemuck = "1.25.2"
