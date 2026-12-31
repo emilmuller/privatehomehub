@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -26,6 +26,7 @@ use hub_client::{
     },
 };
 use hub_home::{Home, rooms::Kept};
+use hub_libraries::typescript;
 use hub_pretend_house::{NAMES, PretendHouse};
 use hub_pretend_mail::{PretendMail, Skills};
 use hub_sealed::Theme;
@@ -36,6 +37,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
 use tempfile::TempDir;
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::{model::Models, tasks::today};
@@ -125,6 +127,21 @@ pub struct Steps {
     pub usage: Usage,
 }
 
+/// Puts the compiler for automations where the hub looks for it, so that not every hub downloads its 10 MB.
+async fn share_compiler(libraries: &Path) -> anyhow::Result<()> {
+    static COMPILER: OnceCell<PathBuf> = OnceCell::const_new();
+    let kept = std::env::temp_dir().join("homehub-eval");
+    let compiler = COMPILER.get_or_try_init(|| async { typescript(&reqwest::Client::new(), &kept).await }).await?;
+    let from = compiler.parent().context("the compiler has no folder")?;
+    let to = libraries.join(from.file_name().context("the folder of the compiler has no name")?);
+    std::fs::create_dir_all(&to)?;
+    for file in std::fs::read_dir(from)? {
+        let file = file?;
+        std::fs::copy(file.path(), to.join(file.file_name()))?;
+    }
+    Ok(())
+}
+
 impl World {
     pub async fn start(models: &Models, programs: &Path) -> anyhow::Result<Self> {
         let folder = tempfile::tempdir()?;
@@ -157,8 +174,8 @@ impl World {
             updates_from: None,
             kept: false,
             weather_service: None,
-            device_register: None,
             // Nothing in a made-up world is worth asking real websites about.
+            device_register: Some("http://127.0.0.1:9".parse()?),
             logo_service: Some("http://127.0.0.1:9".into()),
             sign_in_service: None,
             issue_service: None,
@@ -264,16 +281,19 @@ impl World {
     /// The home gets devices that only exist in memory. They answer once this returns, except for one that never does.
     pub async fn smart_home(&self) -> anyhow::Result<PretendHouse> {
         const LONGEST: Duration = Duration::from_secs(60);
+        share_compiler(&self.folder().join("libraries")).await?;
         let house = PretendHouse::start(self.folder()).await?;
         let began = Instant::now();
         loop {
             let devices = self.emil.house().await?;
-            let answers = |name: &str| devices.iter().any(|device| device.name == name && device.reachable);
-            if NAMES.iter().filter(|(_, name)| answers(name)).count() == NAMES.len() - 1 {
+            // One that measures several things is several here, such as "Outside temperature".
+            let answers = |name: &str| devices.iter().any(|device| device.name.starts_with(name) && device.reachable);
+            let silent: Vec<_> = NAMES.iter().map(|(_, name)| *name).filter(|name| !answers(name)).collect();
+            if silent.len() == 1 {
                 return Ok(house);
             }
             if began.elapsed() > LONGEST {
-                bail!("the devices don't answer");
+                bail!("these devices don't answer: {}", silent.join(", "));
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
