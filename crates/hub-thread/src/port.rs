@@ -28,12 +28,16 @@ impl Port {
         let port = SerialPort::open(path, |mut settings: Settings| {
             settings.set_raw();
             settings.set_baud_rate(speed)?;
-            settings.set_flow_control(FlowControl::RtsCts);
+            // On Windows, serial2 would turn RTS on and off with every message, which is meant for another kind of port.
+            settings.set_flow_control(if cfg!(windows) { FlowControl::None } else { FlowControl::RtsCts });
             Ok(settings)
         })?;
-        // Without this signal, some antennas believe that nobody is there. Not every port has it.
-        if let Err(error) = port.set_dtr(true) {
-            tracing::debug!("The port has no DTR: {error}");
+        // Both signals say that somebody is there. On a ZBT-2, RTS without DTR restarts the radio, so DTR comes first.
+        // Not every port has them.
+        for (name, result) in [("DTR", port.set_dtr(true)), ("RTS", port.set_rts(true))] {
+            if let Err(error) = result {
+                tracing::debug!("The port has no {name}: {error}");
+            }
         }
         Self::on(port)
     }

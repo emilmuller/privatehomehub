@@ -15406,8 +15406,6 @@ dependencies = [
 [[package]]
 name = "openthread-sys"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32ed782d1532b46594efdbf820523c251d0de3ec0c343a7140d4221f882990d9"
 dependencies = [
  "anyhow",
  "bindgen 0.72.1",
