@@ -14,6 +14,8 @@ use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::smart_home;
+
 /// The same rows stand in more than one place, such as in their table and among the last changes. A window this large
 /// notices that.
 const WINDOW_LOG: u32 = 27;
@@ -103,6 +105,15 @@ pub async fn make(
         Ok(None) => {}
         Err(error) => tracing::error!("The snapshot has no key for the safe: {error}"),
     }
+    // Nor must a smart home that has trouble. A test of the backup says so.
+    let added = match smart_home::copy(data).await {
+        Ok(Some(copy)) => smart_home::add(&mut archive, data, copy.path(), key),
+        Ok(None) => Ok(()),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = added {
+        tracing::error!("The snapshot doesn't have all of the smart home: {error:#}");
+    }
     if let Some(snapshots) = snapshots {
         archive = snapshots.add_to(archive, Path::new("postgres")).await?;
     }
@@ -112,7 +123,7 @@ pub async fn make(
 
 /// Adds a file, or all that is in a folder. The hub replaces some of these files while this reads them, so each is read at
 /// once, and one that is gone by then was only there for a moment.
-fn keep<W: io::Write>(archive: &mut tar::Builder<W>, data: &Path, at: &Path) -> io::Result<()> {
+pub(crate) fn keep<W: io::Write>(archive: &mut tar::Builder<W>, data: &Path, at: &Path) -> io::Result<()> {
     let path = data.join(at);
     let kept = if path.is_dir() {
         let mut names = fs::read_dir(&path)?.map(|entry| Ok(entry?.file_name())).collect::<io::Result<Vec<_>>>()?;
@@ -126,11 +137,21 @@ fn keep<W: io::Write>(archive: &mut tar::Builder<W>, data: &Path, at: &Path) -> 
     kept.or_else(|error| if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) })
 }
 
-fn add<W: io::Write>(archive: &mut tar::Builder<W>, path: &Path, content: &[u8]) -> io::Result<()> {
+pub(crate) fn add<W: io::Write>(archive: &mut tar::Builder<W>, path: &Path, content: &[u8]) -> io::Result<()> {
+    archive.append_data(&mut header(content.len() as u64), path, content)
+}
+
+/// The same for a file that may be too large to be read at once, and that nobody changes meanwhile.
+pub(crate) fn add_file<W: io::Write>(archive: &mut tar::Builder<W>, path: &Path, file: &Path) -> io::Result<()> {
+    let file = fs::File::open(file)?;
+    archive.append_data(&mut header(file.metadata()?.len()), path, file)
+}
+
+fn header(size: u64) -> tar::Header {
     let mut header = tar::Header::new_gnu();
-    header.set_size(content.len() as u64);
+    header.set_size(size);
     header.set_mode(0o600);
-    archive.append_data(&mut header, path, content)
+    header
 }
 
 fn open(snapshot: &Path) -> anyhow::Result<tar::Archive<impl Read + use<>>> {

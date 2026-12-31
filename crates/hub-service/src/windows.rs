@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
-use hub_keeper::{KEEPER, SERVER, file_name};
+use hub_keeper::{KEEPER, SERVER, SMART_HOME, file_name};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, ERROR_CANCELLED, ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, HLOCAL, LocalFree},
@@ -61,13 +61,17 @@ const NAME: &str = "PrivateHomeHub";
 /// Where Windows lists what is installed, for everybody.
 const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PrivateHomeHubServer";
 const FOR_VISITORS: &str = "Private Home Hub (web address)";
-/// Of the firewall. All are for the hub alone.
-const RULES: [(&str, &[&str]); 3] = [
-    ("Private Home Hub", &["profile=private,domain"]),
+/// Of the firewall, each for one program.
+const RULES: [(&str, &str, &[&str]); 5] = [
+    ("Private Home Hub", SERVER, &["profile=private,domain"]),
     // Windows takes many networks at home for public ones until somebody says otherwise.
-    ("Private Home Hub (local network)", &["profile=public", "remoteip=localsubnet"]),
+    ("Private Home Hub (local network)", SERVER, &["profile=public", "remoteip=localsubnet"]),
     // Visitors that the router sends here come from anywhere. The hub only listens there while somebody has a use for it.
-    (FOR_VISITORS, &["profile=public", "protocol=TCP", "localport=7447"]),
+    (FOR_VISITORS, SERVER, &["profile=public", "protocol=TCP", "localport=7447"]),
+    // Devices say by themselves where they are and what changed, also those that are new here. They are all at home.
+    // Those in a Thread network of another device have addresses of their own.
+    ("Private Home Hub (smart home)", SMART_HOME, &["profile=private,domain"]),
+    ("Private Home Hub (smart home, local network)", SMART_HOME, &["profile=public", "remoteip=localsubnet,fc00::/7"]),
 ];
 const _: () = assert!(hub_protocol::WEB_PORT == 7447);
 
@@ -249,11 +253,11 @@ pub fn keeps_visitors_out() -> bool {
 
 /// A service can't ask whether other devices may connect to it, the way programs do that somebody starts.
 pub fn let_in() -> anyhow::Result<()> {
-    let program = programs_folder()?.join(file_name(SERVER));
-    for (name, limits) in RULES {
+    let programs = programs_folder()?;
+    for (name, program, limits) in RULES {
         let name = format!("name={name}");
         let _ = netsh(&["delete", "rule", &name]);
-        let program = format!("program={}", program.display());
+        let program = format!("program={}", programs.join(file_name(program)).display());
         let rule = ["add", "rule", &name, "dir=in", "action=allow", &program, "enable=yes"];
         netsh(&[&rule, limits].concat()).context("Couldn't allow connections in Windows Firewall")?;
     }
@@ -485,7 +489,7 @@ pub fn take_away() -> anyhow::Result<()> {
     if let Some(service) = open(ServiceAccess::DELETE)? {
         service.delete()?;
     }
-    for (name, _) in RULES {
+    for (name, ..) in RULES {
         let _ = netsh(&["delete", "rule", &format!("name={name}")]);
     }
     let _ = LOCAL_MACHINE.remove_tree(ENTRY);

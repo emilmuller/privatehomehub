@@ -19,6 +19,7 @@ mod restore_test;
 mod routes;
 mod run;
 mod settings;
+mod smart_home;
 mod snapshot;
 mod words;
 
@@ -56,6 +57,7 @@ pub use noticing::Watch;
 pub use restore::{Opener, finish, prepare, prepared};
 pub use routes::router;
 use settings::{Settings, Target};
+pub use smart_home::settle_smart_home;
 pub use words::problem;
 
 /// Cheap to clone.
