@@ -195,6 +195,19 @@ export function becameTrue(condition: () => boolean): Event {
   return new TruthEvent(conditionOf(condition)) as never;
 }
 
+/** What listens to several events. */
+class Several implements Stoppable {
+  readonly #parts: readonly Stoppable[];
+
+  constructor(parts: readonly Stoppable[]) {
+    this.#parts = parts;
+  }
+
+  stop(): void {
+    for (const part of this.#parts) part.stop();
+  }
+}
+
 class AnyEvent extends Happening {
   readonly kind = "any of";
   readonly from: readonly Event<any>[];
@@ -205,8 +218,7 @@ class AnyEvent extends Happening {
   }
 
   listen(listener: Listener): Stoppable {
-    const parts = this.from.map((event) => listen(event, listener));
-    return { stop: () => parts.forEach((part) => part.stop()) };
+    return new Several(this.from.map((event) => listen(event, listener)));
   }
 }
 
@@ -216,6 +228,33 @@ export function anyOf<const E extends readonly Event<any>[]>(...events: E): Even
     throw new TypeError("anyOf only takes events. For conditions, use || in a function: () => isOpen() || isWarm().");
   }
   return new AnyEvent(events) as never;
+}
+
+class Ticks implements Stoppable {
+  readonly #ms: number;
+  readonly #listener: Listener;
+  #next = Date.now();
+  #timer!: Timer;
+
+  constructor(ms: number, listener: Listener) {
+    this.#ms = ms;
+    this.#listener = listener;
+    this.#plan();
+  }
+
+  #plan(): void {
+    // After the computer was asleep, it happens once and not once for each time that was missed.
+    this.#next = Math.max(this.#next + this.#ms, Date.now());
+    this.#timer = new Timer(this.#next - Date.now(), () => {
+      this.#plan();
+      this.#listener.hear([]);
+      settle();
+    });
+  }
+
+  stop(): void {
+    this.#timer.stop();
+  }
 }
 
 class EveryEvent extends Happening {
@@ -230,19 +269,7 @@ class EveryEvent extends Happening {
   }
 
   listen(listener: Listener): Stoppable {
-    let next = Date.now();
-    let timer: Timer;
-    const plan = () => {
-      // After the computer was asleep, it happens once and not once for each time that was missed.
-      next = Math.max(next + this.#ms, Date.now());
-      timer = new Timer(next - Date.now(), () => {
-        plan();
-        listener.hear([]);
-        settle();
-      });
-    };
-    plan();
-    return { stop: () => timer.stop() };
+    return new Ticks(this.#ms, listener);
   }
 }
 

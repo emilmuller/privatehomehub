@@ -3,6 +3,8 @@ import { batch, enqueue, Failure, refuseInComputed, settle, Source, unknown, Unk
 import { currentRun, DISPOSE, Run, within, type Cancellable, type Holder, type RunContext } from "./runs.ts";
 import { accessor, observable, readable, type Computed, type ValueOptions } from "./values.ts";
 
+const LOADER = Symbol("loader");
+
 export interface LoadedOptions extends ValueOptions {
   signal?: AbortSignal;
 }
@@ -93,6 +95,30 @@ class Loader implements Cancellable, Holder {
   }
 }
 
+interface WithLoader {
+  [LOADER]: Loader;
+}
+
+const loadable = {
+  __proto__: readable,
+
+  get isLoading() {
+    return (this as unknown as WithLoader)[LOADER].isLoading;
+  },
+
+  reload(this: WithLoader) {
+    this[LOADER].reload();
+  },
+
+  cancel(this: WithLoader) {
+    this[LOADER].cancel();
+  },
+
+  [DISPOSE](this: WithLoader) {
+    this[LOADER].cancel();
+  },
+};
+
 /**
  * Makes a value that takes time to get, such as an answer from the internet:
  *
@@ -107,11 +133,7 @@ class Loader implements Cancellable, Holder {
 export function loaded<T>(work: (context: RunContext) => PromiseLike<T>, options: LoadedOptions = {}): Loaded<T> {
   refuseInComputed("loaded");
   const loader = new Loader(work, options);
-  const cancel = () => loader.cancel();
-  return Object.assign(accessor(loader.value, readable), {
-    isLoading: loader.isLoading,
-    reload: () => loader.reload(),
-    cancel,
-    [DISPOSE]: cancel,
-  }) as unknown as Loaded<T>;
+  const value = accessor(loader.value, loadable) as unknown as Loaded<T> & WithLoader;
+  value[LOADER] = loader;
+  return value;
 }

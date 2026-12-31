@@ -11,7 +11,7 @@ export interface ValueOptions {
   label?: string;
 }
 
-type BecameTrue<T> = IsAny<T> extends true ? any : [T] extends [boolean] ? Event : "Only what is true or false can become true";
+type Became<T> = IsAny<T> extends true ? any : [T] extends [boolean] ? Event : "Only what is true or false can become true or false";
 type IsAny<T> = 0 extends 1 & T ? true : false;
 
 /** Something with a value. Call it to get the value: `temperature()`. */
@@ -25,9 +25,13 @@ export interface Readable<T> {
   /** Happens each time that the value has changed. */
   readonly changed: Changed<T>;
   /** Happens each time that the value turns from false to true. */
-  readonly becameTrue: BecameTrue<T>;
+  readonly becameTrue: Became<T>;
+  /** Happens each time that the value turns from true to false. */
+  readonly becameFalse: Became<T>;
   /** Whether this has been true for this time without a break: `whenever(door.isOpen.hasBeenTrueFor("5 min"), …)`. */
   hasBeenTrueFor(this: Readable<boolean>, time: Time): Computed<boolean>;
+  /** Whether this has been false for this time without a break: `whenever(hall.hasMotion.hasBeenFalseFor("5 min"), …)`. */
+  hasBeenFalseFor(this: Readable<boolean>, time: Time): Computed<boolean>;
   /** Follows this value as soon as it hasn't changed for this time, such as after someone stopped typing. */
   debounced(time: Time): Computed<T>;
   /** Follows this value, but changes at most once in this time. */
@@ -80,6 +84,11 @@ export const readable = {
     return becameTrue(this as unknown as Accessor as () => boolean);
   },
 
+  get becameFalse() {
+    const source = (this as unknown as Accessor)[NODE];
+    return becameTrue(own(source, "is false", () => () => !pass(look(source))) as () => boolean);
+  },
+
   get isKnown() {
     const source = (this as unknown as Accessor)[NODE];
     return own(source, "is known", () => () => pass(look(source)) !== unknown);
@@ -95,6 +104,15 @@ export const readable = {
     return own(source, `for ${time}`, () => {
       const alarm = new Alarm();
       return () => (this() ? alarm.hasCome(source.changedAt + ms) : false);
+    });
+  },
+
+  hasBeenFalseFor(this: Accessor, time: Time) {
+    const source = this[NODE];
+    const ms = milliseconds(time);
+    return own(source, `false for ${time}`, () => {
+      const alarm = new Alarm();
+      return () => (this() ? false : alarm.hasCome(source.changedAt + ms));
     });
   },
 

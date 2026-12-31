@@ -197,6 +197,26 @@ test("hasBeenTrueFor, debounced and atMostEvery", async () => {
   assert.deepEqual(log, ["a", "f", "h"]);
 });
 
+test("hasBeenFalseFor and becameFalse", async () => {
+  const hasMotion = observable<boolean>();
+  const log: string[] = [];
+  whenever(hasMotion.hasBeenFalseFor("2 min"), () => log.push("off"));
+  whenever(hasMotion.becameFalse, () => log.push("still"));
+  await pass(5 * MINUTE);
+  assert.deepEqual(log, []); // Nobody knows yet.
+  hasMotion.set(true);
+  await pass(5 * MINUTE);
+  hasMotion.set(false);
+  await pass(MINUTE);
+  hasMotion.set(true);
+  await pass(MINUTE);
+  hasMotion.set(false);
+  await pass(MINUTE);
+  assert.deepEqual(log.splice(0), ["still", "still"]);
+  await pass(5 * MINUTE);
+  assert.deepEqual(log, ["off"]);
+});
+
 test("values that depend on the time are right even if nobody watches them", () => {
   const isOpen = observable(false);
   const isOpenLong = isOpen.hasBeenTrueFor("5 min");

@@ -37,7 +37,7 @@ You never say what depends on what. `total` reads `amount` and `price`, so it is
 |---|---|
 | `event()` | An event that your code fires |
 | `value.changed` | The value has changed |
-| `condition.becameTrue` | The condition has changed from false to true |
+| `condition.becameTrue`, `condition.becameFalse` | The condition has changed |
 | `every("10 min")` | Again and again |
 | `anyOf(one, other)` | Any of these events |
 | `isOpen`, `() => amount() > 5` | Conditions |
@@ -158,6 +158,7 @@ const shownProgress = progress.atMostEvery("1 s");
 | | |
 |---|---|
 | `isOpen.hasBeenTrueFor("5 min")` | True after it has been true for five minutes without a break |
+| `hasMotion.hasBeenFalseFor("5 min")` | True after it has been false for five minutes without a break |
 | `searchText.debounced("300 ms")` | Changes after there was no change for 300 ms |
 | `progress.atMostEvery("1 s")` | Changes at most once a second, and never misses the last value |
 
