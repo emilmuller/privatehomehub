@@ -73,9 +73,13 @@ const FLEETING_IN: &[(&str, &[&str])] = &[
     ("/ai/schedules", &["next_at", "last_at"]),
     // The things in the house go on living.
     ("/house", &["changed_at", "value", "level", "state"]),
+    ("/house/automations", &["ran_at"]),
     // A storm is on its way from now on, and every look takes a little of the disk.
     ("/notices?time_zone=UTC", &["at", "text"]),
 ];
+
+/// Tips about the disk of the computer and about the sky. They come and go by themselves, and a backup has neither.
+const OUTSIDE: &[&str] = &["space:", "weather:"];
 
 /// The things in the house are in this table.
 const LIVING: &str = "house_devices";
@@ -335,9 +339,17 @@ fn leave_out(names: &[&str], value: &mut Value) {
             fields.retain(|name, _| !names.contains(&name.as_str()));
             fields.values_mut().for_each(|value| leave_out(names, value));
         }
-        Value::Array(items) => items.iter_mut().for_each(|value| leave_out(names, value)),
+        Value::Array(items) => {
+            items.retain(|item| !is_outside(item));
+            items.iter_mut().for_each(|value| leave_out(names, value));
+        }
         _ => {}
     }
+}
+
+fn is_outside(item: &Value) -> bool {
+    let id = item["id"].as_str().or_else(|| item["thing"]["id"].as_str());
+    id.is_some_and(|id| OUTSIDE.iter().any(|kind| id.starts_with(kind)))
 }
 
 fn sort(value: &mut Value) {

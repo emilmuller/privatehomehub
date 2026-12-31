@@ -48,10 +48,10 @@ The hub needs no screen and no fast computer. With its database it uses about 45
 rustup target add aarch64-unknown-linux-gnu
 sudo apt install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
-cargo build --release --target aarch64-unknown-linux-gnu --bin homehub-server --bin homehub-background
+cargo build --release --target aarch64-unknown-linux-gnu --bin homehub-server --bin homehub-background --bin homehub-smart-home
 ```
 
-Copy both programs from `target/aarch64-unknown-linux-gnu/release` to a folder on the device and run `sudo ./homehub-server install` there. The hub gets a user of its own and starts with the device, and you get a link to set it up. To move an existing hub, restore its backup there with `sudo homehub-server restore`.
+Copy all three programs from `target/aarch64-unknown-linux-gnu/release` to a folder on the device and run `sudo ./homehub-server install` there. The hub gets a user of its own and starts with the device, and you get a link to set it up. To move an existing hub, restore its backup there with `sudo homehub-server restore`.
 
 ## Test home
 

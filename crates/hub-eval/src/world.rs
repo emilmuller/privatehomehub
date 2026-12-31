@@ -26,6 +26,7 @@ use hub_client::{
     },
 };
 use hub_home::{Home, rooms::Kept};
+use hub_pretend_house::{NAMES, PretendHouse};
 use hub_pretend_mail::{PretendMail, Skills};
 use hub_sealed::Theme;
 use hub_server::{Config, Hub};
@@ -105,6 +106,18 @@ pub struct World {
     skill: Option<String>,
 }
 
+/// Whether something is so within this time.
+pub async fn soon(longest: Duration, is_so: impl Fn() -> bool) -> bool {
+    let began = Instant::now();
+    while !is_so() {
+        if began.elapsed() > longest {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    true
+}
+
 #[derive(Default)]
 pub struct Steps {
     pub count: usize,
@@ -144,6 +157,7 @@ impl World {
             updates_from: None,
             kept: false,
             weather_service: None,
+            device_register: None,
             // Nothing in a made-up world is worth asking real websites about.
             logo_service: Some("http://127.0.0.1:9".into()),
             sign_in_service: None,
@@ -242,6 +256,26 @@ impl World {
     pub async fn stop(self) {
         if let Err(error) = self.hub.stop().await {
             eprintln!("a hub did not stop: {error:#}");
+        }
+    }
+
+    // The house
+
+    /// The home gets devices that only exist in memory. They answer once this returns, except for one that never does.
+    pub async fn smart_home(&self) -> anyhow::Result<PretendHouse> {
+        const LONGEST: Duration = Duration::from_secs(60);
+        let house = PretendHouse::start(self.folder()).await?;
+        let began = Instant::now();
+        loop {
+            let devices = self.emil.house().await?;
+            let answers = |name: &str| devices.iter().any(|device| device.name == name && device.reachable);
+            if NAMES.iter().filter(|(_, name)| answers(name)).count() == NAMES.len() - 1 {
+                return Ok(house);
+            }
+            if began.elapsed() > LONGEST {
+                bail!("the devices don't answer");
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }
 

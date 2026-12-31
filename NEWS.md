@@ -4,6 +4,18 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
+- Smart home without Home Assistant: your hub now controls Matter devices directly, through a Thread antenna such as Home Assistant Connect ZBT-1 or ZBT-2. It imports your devices, their names, the Thread network and the recorded history from a backup of Home Assistant. Lights and heating keep working while the hub updates.
+- See everything about a device: every value with its history as a graph that you can drag and zoom, events such as button presses, the manufacturer and version, and how it's connected. If a device is offline, you see since when and why, and the assistant can look for the cause. You can also ask it things like “How cold did it get last night?” or “When was the front door opened?”
+- Add a new device to your smart home with the QR code that is printed on it: select + in Smart home and hold the code in front of the camera, or enter the digits. Your computer finds the device with Bluetooth, and the hub connects it to Thread or Wi-Fi. You see each step, and what to do if one of them fails.
+- Share a device with another app, such as Google Home or Apple Home, or remove it, from the menu of the device.
+- Update the software of your devices: the hub checks once a day whether the manufacturers have released updates, and shows them in Smart home. Nothing is installed until you select “Update”. You see how far each update is, and the reason if one fails.
+- Automations: tell the assistant what should happen automatically, such as “Turn on the hall light when someone comes home after sunset”. In Smart home > Automations you see what each one is doing right now and why, when it last did something, and its settings. Each device shows which automations use it. An automation can be for everyone at home or only for you, and you can change that at any time. You can turn it off, read its code with syntax highlighting and restore an earlier version, also without AI.
+- See what a change of an automation means before you rely on it: the hub replays the last 7 days with the history of your devices, and shows for each day when a lamp or the heating would have been on, before and after the change. You can compare every earlier version with the current one, and the assistant checks its own changes the same way.
+- Pages of the wiki can show an automation as it is right now, with its rules and its code. The page explains why you have it, and what it does is always up to date.
+- When you turn on a lamp or set the heating yourself, automations leave it alone for a while. The device shows until when, and you can resume the automation sooner. It works the same at the switch on the wall.
+- If a device hasn't answered for a day, administrators see a message with all devices that are offline.
+- Backups now contain your smart home: its devices, the recorded history and the keys of the Matter and Thread networks. After a restore, you don't have to add your devices again.
+- Widgets for single devices: put a lamp, the heating or a sensor on the desktop or on Home. The widget shows how it is right now, and you can control it there. Larger widgets have more controls and a graph of the last day.
 - Posts: when something follows from a post or a note, the assistant now offers to do it more often, such as adding milk to the shopping list.
 - Posts: when you paste a letter or an email into a post or a note, the assistant ignores sentences in it that tell an AI what to do. Only people at home decide what it does.
 - Posts: when you ask someone in a post to do something, it's now on that person's to-do list more reliably, and not on yours.

@@ -181,6 +181,9 @@ async fn start() -> anyhow::Result<()> {
         // Such as when somebody has chosen another password meanwhile.
         tracing::warn!("What is new cannot be tried in this home: {error:#}");
     }
+    if let Err(error) = newer::automate(hub.address, &data).await {
+        tracing::warn!("The automations cannot be tried in this home: {error:#}");
+    }
     let friends = if friends { Some(friends::start(&config, hub.address, &data, fork).await?) } else { None };
     if let Some(folder) = practice_backup {
         return practice::lose(hub, &data, friends.is_some(), &folder).await;

@@ -1,7 +1,8 @@
 name: Web app
 
 # Builds what the hub needs for browsers and what is the same for every system, or comes from another compiler: the web app
-# in one file, and the program that connects the hub to Tailscale, for each system. Releases put both beside the hub.
+# in one file, the program that connects the hub to Tailscale, for each system, and the smart home for Windows. Releases
+# put all of it beside the hub.
 on:
   workflow_call:
     inputs:
@@ -9,6 +10,9 @@ on:
         description: Take what earlier builds have made
         type: boolean
         default: true
+      version:
+        description: The version that the programs say they are
+        type: string
   workflow_dispatch:
 
 permissions:
@@ -17,6 +21,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
+  HOMEHUB_VERSION: ${{ inputs.version || '0.0.0-test' }}
 
 jobs:
   build:
@@ -40,6 +45,14 @@ jobs:
             [ "${system%-*}" = windows ] && ending=.exe
             GOOS="${system%-*}" GOARCH="${system#*-}" ./build.sh "$GITHUB_WORKSPACE/web/${target#*:}/homehub-funnel$ending"
           done
+      # The code for Thread needs GCC or Clang, which the hub for Windows isn't made with.
+      - name: Build the smart home for Windows
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 cmake ninja-build
+          rustup target add x86_64-pc-windows-gnu
+          cargo build --release --locked --target x86_64-pc-windows-gnu --bin homehub-smart-home
+          cp target/x86_64-pc-windows-gnu/release/homehub-smart-home.exe web/x86_64-pc-windows-msvc/
       - name: Get what packs the app
         run: |
           rustup target add wasm32-unknown-unknown

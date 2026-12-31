@@ -290,7 +290,10 @@ flowchart LR
 | `hub-matter` | Talks with Matter devices: follows every value of each one, reads, writes and sends commands. Takes over the keys of Home Assistant. With the feature `pretend`, it has simulated devices for tests. |
 | `hub-matter-standard` | What the numbers of Matter mean: the names, types and units of all clusters and types of devices. Made by `tools/matter-standard`. No I/O. |
 | `hub-history` | Every value of every device with its time, in about two bytes each, and graphs of any stretch of time |
-| `hub-house` | The devices of the house: brings `hub-thread` and `hub-matter` together, keeps in touch with every device that shows up, and reads what the hub takes over from a backup of Home Assistant |
+| `hub-house` | The smart home, which is a program of its own (`homehub-smart-home`): keeps in touch with every device, writes down what it says, tells it what to do, and imports the devices of Home Assistant |
+| `hub-house-line` | What the hub and the smart home say to each other, over a socket or a named pipe on the same computer |
+| `hub-bluetooth` | Lends the Bluetooth of the computer that the app runs on to the hub, which talks with new devices that way |
+| `hub-firmware` | Finds newer software for Matter devices in the public register of all products, and gets it from the makers |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-hearing` | Writes down what people say in recordings and videos, with a model that runs on the hub |
@@ -298,6 +301,7 @@ flowchart LR
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
 | `hub-page` | Draws an email with the formatting of its sender, light or dark, without a browser and without any way into the internet |
 | `hub-mail` | The mailboxes people have elsewhere: keeps a copy at home, sends, and has the AI sort what comes in |
+| `hub-pretend-house` | A smart home with devices that only exist in memory, for tests and to try the hub |
 | `hub-pretend-mail` | A mail service that is only made up, for tests and the test home |
 | `hub-pretend-mcp` | A made-up MCP server that speaks every version, with every way to sign in, for tests |
 | `hub-pretend-storage` | A made-up storage service that speaks S3 (with Deep Archive) and WebDAV, and remembers everything it was sent, for tests |
@@ -429,7 +433,49 @@ flowchart LR
 
 `hub-house` connects the two. `cargo run -p hub-house --example listen` takes over a real house from a backup of Home Assistant, listens to every device for some minutes and says what it heard. It switches nothing. The example `try` switches lamps, blinds and one plug, and puts them back.
 
+**The smart home is a program next to the hub**, `homehub-smart-home`. Lamps and the heating go on while the hub updates, starts or falls over, and it is ready a second after a power cut, long before a database is. It has a folder of its own in the data of the hub (`smart-home`): `devices.redb` with every device and what it last said, `history.redb`, and `safe` with the keys of the networks. Nothing of that is in PostgreSQL, and the hub only opens it for a backup.
+
+- **The keeper runs both** (`beside.rs` in `hub-keeper`). The smart home goes on while the hub updates, and starts in the new version once that works. So every version has to read what the next one wrote: only add to these files, never change what is there. Without a keeper, or with one from before there was a smart home, the hub starts it itself (`keep_smart_home` in `run.rs`).
+- **They talk in lines of JSON** (`hub-house-line`). The two can be of different versions for a while, so what they say only ever gets new optional fields.
+- **For the rest of the hub, these are devices like all others.** `own.rs` in `hub-plugins` puts them into `house_devices`, as if they came from a plugin, and takes commands to the smart home. `details.inside` marks them. A change that people would notice is there at once, and one that is only measured every ten seconds.
+- **What isn't in that table is asked for**: everything that a device says (`GET /house/{id}/inside`) and what a value was over time (`GET /house/{id}/graph`). Whoever has asked for the first hears once when something is new (`inside_topic`), and then asks again. The tool `look_at_device` shows the same to the assistant.
+- **What people see of a device** is made in `matter/face.rs` of `hub-house`: a row for each part that they use, with the commands it takes. What everything is called and measured in comes from the standard (`matter/values.rs`). A type of device that nobody has thought of has its values all the same.
+- **To try it without devices**, run `cargo run -p hub-pretend-house -- <data folder of a hub>` next to a hub. Its devices speak real Matter and only exist in memory, and they have a past of forty days.
+- **On Windows it is made with GCC**, because OpenThread can't be built with Microsoft's compiler: `cargo build --release --target x86_64-pc-windows-gnu --bin homehub-smart-home`. `web.yml` does that for releases.
+
+**Adding a device** begins with the code that is printed on it. `adding.rs` in `hub-matter` says the steps of Matter, one after the other: prove to each other that both know the code, give the device the keys of this home, bring it into the Thread or Wi-Fi network, and find it there. A few things around that are the hub's own:
+
+- **The app is the Bluetooth of the hub.** A new device has no network yet, and whoever adds it stands next to it with the app, while the hub may be in a cabinet and have no Bluetooth. So `hub-bluetooth` in the app does what the smart home says (`AirTask`) and tells it what it hears (`AirHeard`). It carries packets that only the hub and the device can read. Both ways have numbers, so nothing gets lost or counts twice when a connection breaks.
+- **A device that is in a network already** needs no Bluetooth: one with a cable, or one that another app has shared. It is found through mDNS, or registers itself with the hub's own Thread network.
+- **What goes wrong half-way** is put right without anybody noticing if that is possible: the device forgets the keys and begins again once. What is left is said in words that help (`AddError`).
+- **Removing** has the device forget this home. One that is offline can't hear it, so `needs_reset` says that somebody has to reset it. Its history is kept.
+- To try it without a device, `pretend` has a lamp that waits with the code `MT:Y.K9042C00KA0648G00`. `HOMEHUB_PRETEND_CAMERA=<picture>` stands in for the camera where there is none.
+
+**New software for a device** comes from its maker. `hub-firmware` asks the public register of Matter products once a day which versions there are, and says only which products somebody has. What it finds goes to the smart home as an `Offer`.
+
+- **Nobody's device is updated by itself.** An update can't be undone, and a maker can make things worse. An adult starts it, on the page of the device or in the window with all updates.
+- **The hub brings the file, and the smart home hands it out**, because the smart home has nothing to do with the internet. It goes on when the hub is gone. `Controller::update` tells the device that there is something, and from then on the device leads: it asks, fetches the file in pieces (BDX), and says when it installs it. It has worked when the device says that it has the new version, and only then.
+- **One device at a time.** A radio network is slow, and the others still have to be reached in it.
+- **The device checks the signature of its maker.** The hub only checks that the file is the one from the register, and that it is for this device.
+- To try it, start `pretend` and a hub with `HOMEHUB_DEVICE_REGISTER=http://127.0.0.1:8499`. The heater takes the update, and the sofa lamp goes back to its old version.
+
+`homehub-smart-home import <backup.tar>` takes over the devices, the Thread network and what was recorded (`recorded.rs`) from a backup of Home Assistant. The smart home must not be running meanwhile. Home Assistant has to be off after that, because two hubs with the same keys get in each other's way.
+
 **The history** is `hub-history`. It keeps each value that a device confirmed, without rounding and without an end, and knows nothing of Matter. New values are written every five seconds in one piece, and once an hour they move into blocks that each fill a page of the file, packed with `pco`. A graph reads the summaries of the blocks and opens only those at the edges of its columns, so it takes about the same time however long the history is. While a device or the hub is gone, the history says `Silence`, so that a gap stays a gap. `cargo run --release -p hub-history --example measure` measures the size and the speed.
+
+**Automations** are files in TypeScript. People ask the assistant for them, read in the app what they do, and never have to edit code. `packages/home` is the library that they use, and its types are all that a file can reach: devices, times, the sun, values of its own, and messages. There is no network, no file and no private data in there, so nothing has to be forbidden.
+
+- **The hub keeps them** (`hub-rules`), in the table `house_automations` of the database of whoever they belong to: the home, a circle or one person. Every change is a new row, so each version can be restored, and the newest one counts. The hub makes JavaScript of the newest rows and sends it to the smart home whenever something is different.
+- **A mistake is found before it counts.** `hub-typescript` turns a file into JavaScript and finds what isn't valid. The types are checked by the compiler of Microsoft, which `hub-libraries` downloads the first time that somebody writes an automation. Each mistake has its line and goes to the assistant, and nothing is saved until all are corrected. If there is no internet, the file is saved without that check and says so.
+- **The smart home runs them** (`hub-automations`), so they go on while the hub is off. Files that use each other share one engine (QuickJS). One that breaks or never ends stops alone, says why, and starts again after a while.
+- **`keep` claims a state** of a device (`claims.rs`). The first claim that wants something decides, in the order of the files. A device is told when the result changes, and again when it was offline.
+- **What somebody sets by hand comes first**, in the app or at the device itself: `at_the_device` in `engine.rs` notices a change that nobody here has asked for. It ends when the automation wants the same or nothing, and otherwise after a time that depends on the device or stands in the rule (`byHand`). `details.by_hand` says until when and what comes then, and the command `automatic` ends it at once.
+- **How a lamp looks doesn't turn it on.** In a rule, the brightness and the color of a lamp are how it is while it's on (`Order::stays_off`). `tell_devices` in `engine.rs` has a lamp hear that first and then go on, so nobody is dazzled at night. Some lamps don't listen while they are off, so they hear it once more when they have gone on. In the app it's the other way around: whoever dims a lamp turns it on.
+- **Whoever made an automation chooses who sees it** (`sharing.rs` in `hub-rules`). It moves with all of its versions to the database of those who see it from then on, unless something that uses it would be left without it. The settings and virtual devices of a private one aren't in `house_devices`, which everyone sees. They come with the automation itself (`own`), and only its page shows them.
+- **Each rule says why.** An observable knows what it depends on, so `RulesNow` has the reasons for every result, down to the devices, and the app shows them.
+- **A change is tried with the last days** (`hub_automations::play`). `past.rs` in `hub-house` makes the days out of the history: how each device was at each moment, and what happened there. The files live through that twice, the way they are and after the change, with a clock that jumps from one moment to the next (`time.rs`), so a week takes a second or two. What an old rule has ordered doesn't count, and neither does what somebody set by hand where a rule decides. The app draws a line for each day (`hub_views::house::preview`), and the assistant reads the same as text after it has saved something, or before with `only_try`.
+- **The wiki says why, and the automation shows what.** A page has no copy of what an automation does. `automation(id)` in a live block (`Part::Automation`) shows its rules as they are now and its code, and the app asks the hub for it as whoever is reading. So a personal one stays hidden from others on a page that they share.
+- **A personal automation stays personal.** What it does to a device is seen by everyone at home, but not its name, its code or its virtual devices.
 
 ### Adding a feature
 
@@ -1088,7 +1134,7 @@ On Windows the app asks Windows for the hubs it knows of instead of listening it
 
 ## Keeping the hub running
 
-`homehub-background` is a small program without a window, the keeper. It starts `homehub-server` next to it with the settings it got itself, starts it again when it ends by itself, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server autostart on` makes the system start the keeper with the computer. The owner has a switch for that in the app. `homehub-server stop` stops both properly.
+`homehub-background` is a small program without a window, the keeper. It starts `homehub-server` and the smart home next to it with the settings it got itself, starts them again when they end by themselves, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server autostart on` makes the system start the keeper with the computer. The owner has a switch for that in the app. `homehub-server stop` stops both properly.
 
 **The installed hub has an account of its own** (`hub-service`). Whatever somebody starts on a computer can read everything that they can read: a game, a script from the internet, and a command that the AI runs for them. In the account of a person, all of that could read the whole home, with what is private to everybody else in it. So the installed hub belongs to nobody. On Windows it is a service with a virtual account, `NT SERVICE\PrivateHomeHub`. On Linux it is a service of systemd with a user `homehub`, whom nobody can sign in as.
 
@@ -1890,7 +1936,7 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 A plugin connects the hub with something else (`hub-plugins`). It is one program in JavaScript, and it runs on the hub, in QuickJS, like the screens that the AI builds. Home Assistant comes with the hub (`home_assistant.js`). Everything else the AI writes when somebody wants it, with `guide.md` in its hands. Both are the same thing: a plugin that comes with the hub can do nothing that a written one cannot.
 
-**What it brings are rows in the home**, and that is all. So nothing else in the hub has to know about plugins: the AI queries those rows, screens show them, schedules watch them, and apps hear of every change. A plugin can have tables of its own, which it declares and the hub makes. Devices go into `house_devices`, whatever plugin they come from.
+**What it brings are rows in the home**, and that is all. So nothing else in the hub has to know about plugins: the AI queries those rows, screens show them, schedules watch them, and apps hear of every change. A plugin can have tables of its own, which it declares and the hub makes. Devices go into `house_devices`, whatever plugin they come from. Those that the hub talks with itself are there as well, see [Matter devices](#matter-devices).
 
 **A plugin says what it is** before it does anything: its settings, the services it talks to, its tables and its actions. Apps make the form out of the settings (`form.rs` in `hub-house-ui`), and the plugin may ask for one more on the way, such as a code from somebody's phone. Nobody ever has to open a browser.
 
@@ -2316,6 +2362,7 @@ What somebody wants to tell everybody, or a group, is a post. What others say ab
 - A snapshot holds all databases, `secrets/`, what the hub needs to keep its address on the internet (`tailscale/`) and whether it installs updates automatically, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, within the hour when files were added or deleted, and whenever the owner asks for a backup. The app shows its time as the time of the last backup, because that is what a restore goes back to. Its name says when it was made and in which era of the hub, and the first thing in it says which version made it.
 - A run stores the snapshot first and then the files, the newest first. Copying files for the first time can take days, and without the databases they are worth nothing. So a snapshot may mention files that are not there yet, and a hub that is restored from it says which ones are missing. After half an hour with the files of one place, the run ends and the next one begins at once, so neither the databases nor the other places wait for a long copy.
 - On a disk, files leave room for the snapshots of a year. When it is full, chats, calendars and accounts are still backed up.
+- The smart home goes on while the hub makes a snapshot, and nobody else can read the files that it has open. So it makes a copy of them for that (`smart_home.rs`), with its devices, their history and the keys of the networks. When a hub is restored, the smart home puts them in its place itself. It joins the Thread network under a new address, because the others ignore a node that counts from where it was before.
 - Every part of the hub that keeps files has a `Ledger` (in `hub-blobs`), which says what is in use and what was deleted. All of them share one store, so photos, files and what people send in chats get the same backups.
 - Where the files themselves are is decided here too (`main_place.rs`), because it needs the same places, prices and disks. The setting is in `secrets/files.json`, so it is part of the snapshots: a hub that is brought back finds files it kept with a service right where they were. On a disk that is not connected, the hub writes nothing and calls nothing lost.
 - An address outside of the home has to start with `https://`. The files are sealed anyway, but the login is not.

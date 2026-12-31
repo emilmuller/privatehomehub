@@ -24,6 +24,7 @@ hub-emoji.workspace = true
 hub-home.workspace = true
 hub-local.workspace = true
 hub-posts.workspace = true
+hub-pretend-house.workspace = true
 hub-pretend-mail.workspace = true
 hub-screens.workspace = true
 hub-sealed.workspace = true

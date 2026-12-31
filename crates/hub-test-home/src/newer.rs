@@ -26,6 +26,8 @@ const DETAILS: &str = "has-details";
 const GROUP: &str = "has-a-group";
 const CONNECTORS: &str = "has-connectors";
 const ATTACHMENTS: &str = "has-attachments";
+/// Only next to a simulated smart home.
+const AUTOMATIONS: &str = "has-automations";
 /// Emma's requests, together with the friends.
 const REQUESTS: &str = "has-requests";
 /// Only the friends lack one. The family gets it before everything else.
@@ -63,6 +65,18 @@ fn lacks(data: &Path, name: &str) -> anyhow::Result<bool> {
         fs::write(mark, "")?;
     }
     Ok(lacks)
+}
+
+/// Once the simulated smart home runs next to a home, it does something automatically.
+pub async fn automate(hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
+    if std::env::var_os("HOMEHUB_HAS_SMART_HOME").is_none() || data.join(AUTOMATIONS).exists() {
+        return Ok(());
+    }
+    let family = Family::come_home(hub).await?;
+    if house::has_smart_home(&family.bob).await && lacks(data, AUTOMATIONS)? {
+        house::automate(&family).await?;
+    }
+    Ok(family.leave().await?)
 }
 
 pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::Result<()> {

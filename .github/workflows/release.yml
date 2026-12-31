@@ -81,6 +81,7 @@ jobs:
     uses: ./.github/workflows/web.yml
     with:
       cache: false
+      version: ${{ inputs.version }}
 
   build:
     needs: [draft, web]
@@ -121,7 +122,11 @@ jobs:
 
       - name: Build the hub
         if: matrix.part == 'hub'
-        run: cargo build --release --locked --bin homehub-server --bin homehub-background
+        run: |
+          programs=(--bin homehub-server --bin homehub-background)
+          # The one for Windows comes from web.yml.
+          if [ "$RUNNER_OS" = Linux ]; then programs+=(--bin homehub-smart-home); fi
+          cargo build --release --locked "${programs[@]}"
 
       # First of all, because the app knows their fingerprints.
       - name: Pack what the app downloads only when somebody needs it
@@ -166,8 +171,8 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          cp web/homehub-site.tar "web/$TARGET"/homehub-funnel* target/release/
-          chmod +x target/release/homehub-funnel*
+          cp web/homehub-site.tar "web/$TARGET"/homehub-* target/release/
+          chmod +x target/release/homehub-{funnel,smart-home}*
 
       # On a computer that never had one.
       - name: Install, start and stop a hub
