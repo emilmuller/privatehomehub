@@ -28,8 +28,9 @@ const VERSION: &str = match option_env!("HOMEHUB_VERSION") {
     Some(version) if !version.is_empty() => version,
     _ => env!("CARGO_PKG_VERSION"),
 };
-/// openthread says much about each step on its way into a network.
-const LOG: &str = "info,openthread=warn,rs_matter=warn";
+/// openthread says much about each step on its way into a network. That a device doesn't answer is in the log already, with
+/// its name.
+const LOG: &str = "info,openthread=warn,rs_matter=warn,rs_matter_transport::mrp=off";
 /// The shortest and the longest time until the antenna is looked for again.
 const FIRST_WAIT: Duration = Duration::from_secs(2);
 const LONGEST_WAIT: Duration = Duration::from_secs(60);

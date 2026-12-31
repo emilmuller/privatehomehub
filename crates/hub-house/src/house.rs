@@ -6,7 +6,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::pending,
-    net::{Ipv6Addr, SocketAddr, SocketAddrV6},
+    net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6},
 };
 
 use hub_matter::{Controller, Datagram, Heard, Keys, KeysError, Place, Wire};
@@ -74,6 +74,16 @@ pub struct Around {
     pub has_thread: bool,
 }
 
+/// A device of this home, as it was known before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Node {
+    pub number: u64,
+    /// The number of the last thing that happened there.
+    pub last_event: Option<u64>,
+    /// Where it was then.
+    pub place: Option<Place>,
+}
+
 /// All devices of the home that can be reached.
 pub struct House {
     pub devices: Controller,
@@ -81,24 +91,34 @@ pub struct House {
     says_around: watch::Sender<Around>,
     threads: mpsc::UnboundedSender<Thread>,
     in_thread: watch::Sender<Vec<Registered>>,
+    /// Where devices were before, as if they had registered there.
+    before: Vec<Registered>,
 }
 
 impl House {
     /// Keeps in touch with every device in the network at home that belongs to this home. What the devices say goes to
-    /// `heard`. Of those that are `known`, it comes with the number of the last thing that happened there. Those that are
-    /// `gone` were removed, even if they don't know it.
+    /// `heard`. Those that are `gone` were removed, even if they don't know it.
     pub async fn open(
         keys: &Keys,
-        known: &[(u64, Option<u64>)],
+        known: &[Node],
         gone: BTreeSet<u64>,
         heard: mpsc::UnboundedSender<Heard>,
     ) -> Result<Self, HouseError> {
         let (to_devices, goes) = mpsc::unbounded_channel();
         let (came, from_devices) = mpsc::unbounded_channel();
         let devices = Controller::start(keys, Wire { to_devices, from_devices }, heard)?;
-        for (node, last) in known {
-            devices.follow(*node, *last);
+        for node in known {
+            devices.follow(node.number, node.last_event);
         }
+        let home = keys.home()?;
+        let before = known.iter().filter(|node| node.place.is_some()).map(|node| Registered {
+            name: hub_matter::name_of(node.number, home),
+            is_waiting: false,
+            details: Vec::new(),
+            place: node.place,
+            fresh: 0,
+        });
+        let before = before.collect();
         let lan =
             Lan::open().await.inspect_err(|error| tracing::warn!(%error, "Only devices with Thread can be reached"));
         let at_home =
@@ -108,8 +128,8 @@ impl House {
         let ((in_thread, threads_say), (says_around, around)) =
             (watch::channel(vec![]), watch::channel(Around::default()));
         let at_home = at_home.unwrap_or_else(|_| watch::channel(vec![]).1);
-        tokio::spawn(find([threads_say, at_home], devices.clone(), keys.home()?, gone, says_around.clone()));
-        Ok(Self { devices, around, says_around, threads, in_thread })
+        tokio::spawn(find([threads_say, at_home], devices.clone(), home, gone, says_around.clone()));
+        Ok(Self { devices, around, says_around, threads, in_thread, before })
     }
 
     /// Joins the Thread network as well. The devices in there are found until it ends.
@@ -120,12 +140,18 @@ impl House {
         let is_in = move |is_in: bool| {
             around.send_if_modified(|around| std::mem::replace(&mut around.has_thread, is_in) != is_in);
         };
+        let before = self.before.clone();
         tokio::spawn(async move {
             let mut times = BTreeMap::new();
             while state.changed().await.is_ok() {
                 let state = state.borrow_and_update();
-                found.send_replace(registered(&state, &mut times));
-                is_in(!matches!(state.role, hub_thread::Role::Off | hub_thread::Role::Searching));
+                let is_here = !matches!(state.role, hub_thread::Role::Off | hub_thread::Role::Searching);
+                let mut there = registered(&state, &mut times);
+                if is_here {
+                    there.extend(still_there(&before, &there, &state));
+                }
+                found.send_replace(there);
+                is_in(is_here);
             }
             found.send_replace(Vec::new());
             is_in(false);
@@ -143,8 +169,15 @@ struct Thread {
 impl Thread {
     /// Whether an address is in the network. All others are somewhere at home.
     fn has(&self, ip: Ipv6Addr) -> bool {
-        self.state.borrow().addresses.iter().any(|own| network_of(own.ip) == network_of(ip))
+        let state = self.state.borrow();
+        // A device can have an address from a border router of somebody else, which this node has none of.
+        is_near(ip, &state) || state.hosts.iter().any(|host| host.addresses.contains(&ip))
     }
+}
+
+/// Whether an address belongs to the same network as one of this node's own.
+fn is_near(ip: Ipv6Addr, state: &ThreadState) -> bool {
+    state.addresses.iter().any(|own| network_of(own.ip) == network_of(ip))
 }
 
 /// The first half of an address, which all in the same network share.
@@ -202,7 +235,7 @@ async fn carry(
 }
 
 /// Where the devices of this home are, by what they say in both networks. Thread comes first, because there the hub talks
-/// with them itself.
+/// with them itself. The other way is tried when that one doesn't work.
 type Places = BTreeMap<u64, [Option<(Place, u32)>; 2]>;
 
 /// Tells the controller where each device of this home is, and everybody else who waits to be added.
@@ -261,14 +294,17 @@ fn places(lists: [&[Registered]; 2], home: u64) -> Places {
 }
 
 /// What the controller has to hear: where a device is now, or that it is there because it has just said so again.
-fn news(before: &Places, now: &Places) -> Vec<(u64, Option<Place>)> {
-    let best = |places: &Places, node: &u64| places.get(node).and_then(|ways| ways[0].or(ways[1]));
+fn news(before: &Places, now: &Places) -> Vec<(u64, Vec<Place>)> {
+    let ways = |places: &Places, node: &u64| -> Vec<(Place, u32)> {
+        places.get(node).into_iter().flatten().flatten().copied().collect()
+    };
     let nodes: BTreeSet<_> = before.keys().chain(now.keys()).collect();
     let changed = nodes.into_iter().filter_map(|node| {
-        let (was, is) = (best(before, node), best(now, node));
-        let is_new = is.is_some_and(|(_, fresh)| was.is_none_or(|(_, before)| fresh > before));
-        let has_moved = was.map(|(place, _)| place) != is.map(|(place, _)| place);
-        (is_new || has_moved || !before.contains_key(node)).then(|| (*node, is.map(|(place, _)| place)))
+        let (was, is) = (ways(before, node), ways(now, node));
+        let is_new = is.iter().any(|(place, fresh)| !was.iter().any(|(at, before)| at == place && before >= fresh));
+        let is_less = is.len() < was.len();
+        (is_new || is_less || !before.contains_key(node))
+            .then(|| (*node, is.into_iter().map(|(place, _)| place).collect()))
     });
     changed.collect()
 }
@@ -310,8 +346,15 @@ fn registered(state: &ThreadState, times: &mut BTreeMap<String, (u32, u32)>) -> 
 
 /// The address of a device that this node can reach. It may have others, from a border router that is gone.
 fn way_to(host: &Host, state: &ThreadState) -> Option<Ipv6Addr> {
-    let is_near = |address: &&Ipv6Addr| state.addresses.iter().any(|own| network_of(own.ip) == network_of(**address));
-    host.addresses.iter().find(is_near).or(host.addresses.first()).copied()
+    host.addresses.iter().find(|ip| is_near(**ip, state)).or(host.addresses.first()).copied()
+}
+
+/// Devices that were in this network before and haven't registered yet. When this node starts, it knows of nobody, and
+/// some only register again after minutes, but they are where they were.
+fn still_there(before: &[Registered], there: &[Registered], state: &ThreadState) -> Vec<Registered> {
+    let is_in = |place: Place| matches!(place.address.ip(), IpAddr::V6(ip) if is_near(ip, state));
+    let is_missing = |one: &&Registered| !there.iter().any(|other| other.name.eq_ignore_ascii_case(&one.name));
+    before.iter().filter(|one| one.place.is_some_and(is_in)).filter(is_missing).cloned().collect()
 }
 
 /// The entries of a record in which a device registers, where each one has its length in front.
@@ -327,6 +370,7 @@ fn entries(mut record: &[u8]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use hub_matter::Pace;
     use hub_thread::{Address, Service};
 
     use super::*;
@@ -374,7 +418,7 @@ mod tests {
     fn finds_the_devices_of_this_home_and_new_ones() {
         let list = registered(&thread(7000), &mut BTreeMap::new());
         let places = places([&list, &[]], HOME);
-        assert_eq!(news(&Places::new(), &places), [(15, Some(at("[fd00:1::7]:5540"))), (16, None)]);
+        assert_eq!(news(&Places::new(), &places), [(15, vec![at("[fd00:1::7]:5540")]), (16, vec![])]);
         let new = waiting([&list, &[]]);
         assert_eq!((new.len(), new[0].mark, new[0].made), (1, 3840, Some((5, 517))));
     }
@@ -389,14 +433,34 @@ mod tests {
         let at_home = [Registered::new(name, false, details, Some(far.parse().unwrap()), 1)];
 
         let first = places([&[], &at_home], HOME);
-        assert_eq!(news(&Places::new(), &first), [(15, Some(at(far)))]);
+        assert_eq!(news(&Places::new(), &first), [(15, vec![at(far)])]);
         let both = places([&in_thread(7000), &at_home], HOME);
-        assert_eq!(news(&first, &both), [(15, Some(at(near))), (16, None)]);
+        assert_eq!(news(&first, &both), [(15, vec![at(near), at(far)]), (16, vec![])]);
         let later = places([&in_thread(6990), &at_home], HOME);
         assert_eq!(news(&both, &later), [], "nothing is new");
         let again = places([&in_thread(7200), &at_home], HOME);
-        assert_eq!(news(&later, &again), [(15, Some(at(near)))], "it has registered again, so it is there");
-        assert_eq!(news(&again, &first), [(15, Some(at(far)))], "the antenna is gone");
-        assert_eq!(news(&first, &Places::new()), [(15, None)]);
+        assert_eq!(news(&later, &again), [(15, vec![at(near), at(far)])], "it has registered again, so it is there");
+        assert_eq!(news(&again, &first), [(15, vec![at(far)])], "the antenna is gone");
+        assert_eq!(news(&first, &Places::new()), [(15, vec![])]);
+    }
+
+    #[test]
+    fn a_device_is_where_it_was_until_it_registers() {
+        let mut state = thread(7000);
+        let of = |node: &str, at: &str| Registered {
+            name: format!("00000000000000AA-{node}"),
+            is_waiting: false,
+            details: vec![],
+            place: Some(Place { address: at.parse().unwrap(), pace: Pace::default() }),
+            fresh: 0,
+        };
+        let lamp = of("000000000000000F", "[fd00:1::7]:5540");
+        let before = [lamp.clone(), of("0000000000000011", "192.168.1.20:5540")];
+        let there = registered(&state, &mut BTreeMap::new());
+        assert_eq!(still_there(&before, &there, &state), [], "it has registered");
+        state.hosts.clear();
+        assert_eq!(still_there(&before, &[], &state), [lamp], "the other one isn't in this network");
+        state.addresses.clear();
+        assert_eq!(still_there(&before, &[], &state), [], "this node isn't in it itself");
     }
 }

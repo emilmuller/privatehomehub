@@ -29,7 +29,7 @@ use crate::{
     adding::Desk,
     automations::{APP, Rules, Wanted, told},
     firmware::{ForOne, Shelf},
-    house::{Around, OWN_NUMBERS},
+    house::{Around, Node, OWN_NUMBERS},
     matter::{self, Order, Values},
     recorded::take_over,
     store::{Known, Last, Store, StoreError},
@@ -300,6 +300,7 @@ impl SmartHome {
             node,
             added_at,
             last_event: None,
+            place: None,
             in_code: None,
         }
     }
@@ -349,9 +350,11 @@ impl SmartHome {
         Ok(self.0.store.removed()?)
     }
 
-    /// The numbers of all devices in the Matter network, and what is known already of what has happened there.
-    pub fn nodes(&self) -> Vec<(u64, Option<u64>)> {
-        self.0.devices.lock().values().map(|device| (device.known.node, device.known.last_event)).collect()
+    /// All devices in the Matter network, with what is known of each from before.
+    pub fn nodes(&self) -> Vec<Node> {
+        let devices = self.0.devices.lock();
+        let known = devices.values().map(|device| &device.known);
+        known.map(|known| Node { number: known.node, last_event: known.last_event, place: known.place }).collect()
     }
 
     /// Talks with the devices through this controller, and takes in what they say. Returns when it is gone, or when `until`
@@ -380,7 +383,7 @@ impl SmartHome {
             }
         }
         *self.0.matter.write() = None;
-        let nodes: Vec<u64> = self.nodes().into_iter().map(|(node, _)| node).collect();
+        let nodes: Vec<u64> = self.nodes().into_iter().map(|node| node.number).collect();
         for node in nodes {
             self.take(Heard::Contact { node, contact: Contact::default() }, Timestamp::now());
         }
@@ -485,8 +488,19 @@ impl SmartHome {
         let heard = contact.heard.and_then(|heard| Timestamp::try_from(heard).ok());
         device.heard = device.heard.max(heard);
         device.contact = contact;
+        let (now, name) = (&device.contact, &device.known.name);
+        let address = now.place.map(|place| place.address.to_string());
+        // Only the first time, because a device can be off for months.
+        if let Some(problem) = now.problem.as_ref().filter(|_| now.failed == 1) {
+            tracing::info!(name, address, "Can't connect: {problem}");
+        } else if let Some(problem) = now.problem.as_ref().filter(|_| now.failed > 1) {
+            tracing::debug!(name, address, failed = now.failed, "Can't connect: {problem}");
+        }
         if was == is {
             return;
+        }
+        if is {
+            device.known.place = device.contact.place;
         }
         let id = device.known.id.to_string();
         // Its values were true for as long as it was heard, and not until somebody noticed that it's gone.
@@ -496,7 +510,7 @@ impl SmartHome {
         }
         let connected = Series { device: id, name: CONNECTED.into(), unit: None, kind: Kind::Holds };
         self.0.history.record(&connected, at, Reading::YesOrNo(is));
-        tracing::info!(name = device.known.name, "{}", if is { "Connected" } else { "Connection lost" });
+        tracing::info!(name = device.known.name, address, "{}", if is { "Connected" } else { "Connection lost" });
     }
 
     fn tell_who_looks(&self) {

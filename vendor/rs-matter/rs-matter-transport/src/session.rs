@@ -2020,6 +2020,12 @@ impl Sessions {
 }
 
 impl Sessions {
+    /// Counts from here on. Without it, everybody begins with 1 after a restart, and what others
+    /// still send in a session from before then ends up in a new one with the same number.
+    pub fn count_from(&mut self, sess_id: u16) {
+        self.next_sess_id = sess_id.max(1);
+    }
+
     pub fn get_next_sess_id(&mut self) -> u16 {
         let mut next_sess_id: u16;
         loop {

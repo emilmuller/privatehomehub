@@ -84,6 +84,11 @@ pub fn node_of(name: &str, home: u64) -> Option<u64> {
     number(node).filter(|_| number(of) == Some(home))
 }
 
+/// The name under which a device registers in a [home](crate::Keys::home), see [`node_of`].
+pub fn name_of(node: u64, home: u64) -> String {
+    format!("{home:016X}-{node:016X}")
+}
+
 impl From<Pace> for PeerMrpParams {
     fn from(pace: Pace) -> Self {
         Self { sii: pace.idle, sai: pace.active, sat: pace.awake }

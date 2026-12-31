@@ -429,6 +429,7 @@ flowchart LR
 - **What a value means** is in `hub-matter-standard`, which has the whole standard as data and makes 21.5 °C out of 2150. For a new version of Matter, change the version in `tools/matter-standard/package.json` and run `npm install && npm run make` there.
 - **Devices speak by themselves.** `Controller::follow` subscribes to all attributes and events of a device, and nothing is ever polled. What a device confirmed arrives as `Heard`.
 - **A broken device holds up nobody.** Each one has its own connection, its own order of commands and its own waiting time, which gets longer up to five minutes. `Contact` says what is wrong with it.
+- **There can be several ways to a device**, such as the hub's own antenna and a speaker that is a border router. `Controller::place` gets all of them, the best one first, and the next one is tried when one doesn't work. After a restart, a device in the Thread network is where it was before (`still_there` in `house.rs`), because some only register again after minutes.
 - **Keys stay inside.** `Keys` doesn't print them, and no error contains any.
 
 `hub-house` connects the two. `cargo run -p hub-house --example listen` takes over a real house from a backup of Home Assistant, listens to every device for some minutes and says what it heard. It switches nothing. The example `try` switches lamps, blinds and one plug, and puts them back.
@@ -441,7 +442,7 @@ flowchart LR
 - **What isn't in that table is asked for**: everything that a device says (`GET /house/{id}/inside`) and what a value was over time (`GET /house/{id}/graph`). Whoever has asked for the first hears once when something is new (`inside_topic`), and then asks again. The tool `look_at_device` shows the same to the assistant.
 - **What people see of a device** is made in `matter/face.rs` of `hub-house`: a row for each part that they use, with the commands it takes. What everything is called and measured in comes from the standard (`matter/values.rs`). A type of device that nobody has thought of has its values all the same.
 - **To try it without devices**, run `cargo run -p hub-pretend-house -- <data folder of a hub>` next to a hub. Its devices speak real Matter and only exist in memory, and they have a past of forty days.
-- **On Windows it is made with GCC**, because OpenThread can't be built with Microsoft's compiler: `cargo build --release --target x86_64-pc-windows-gnu --bin homehub-smart-home`. `web.yml` does that for releases.
+- **On Windows it is made with GCC**, because OpenThread can't be built with Microsoft's compiler: `cargo build --release --target x86_64-pc-windows-gnu --bin homehub-smart-home`. `web.yml` does that for releases. With Microsoft's compiler, `hub-thread` builds without OpenThread and says so when somebody has an antenna (`no_node.rs`).
 
 **Adding a device** begins with the code that is printed on it. `adding.rs` in `hub-matter` says the steps of Matter, one after the other: prove to each other that both know the code, give the device the keys of this home, bring it into the Thread or Wi-Fi network, and find it there. A few things around that are the hub's own:
 

@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use data_encoding::BASE64;
-use hub_house::{Around, Matter, SmartHome};
+use hub_house::{Around, Matter, Node, SmartHome};
 use hub_house_line::{News, Offer, Row, RuleFile};
 use hub_matter::{
     Controller, Keys, Packets, Value,
@@ -44,7 +44,7 @@ impl Home {
         let keys = Keys::new().unwrap();
         let (say, heard) = unbounded_channel();
         let matter = Controller::start(&keys, wire, say).unwrap();
-        for (node, last) in home.nodes() {
+        for Node { number: node, last_event: last, .. } in home.nodes() {
             matter.follow(node, last);
         }
         let (own, controller) = (home.clone(), matter.clone());
@@ -140,7 +140,7 @@ async fn a_plug_is_switched_recorded_and_remembered() {
     assert_eq!((row.is_on, row.reachable, row.can.join(" ")), (Some(false), false, "on off".into()));
     assert_eq!(home.home.look(id(&row)).unwrap().happened, look.happened);
     assert_eq!(home.home.nodes().len(), 1);
-    assert!(home.home.nodes()[0].1.is_some(), "it knows what has happened already");
+    assert!(home.home.nodes()[0].last_event.is_some(), "it knows what has happened already");
 }
 
 #[tokio::test(flavor = "multi_thread")]

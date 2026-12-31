@@ -9,7 +9,7 @@ use std::{
 };
 
 use hub_house_line::RuleLine;
-use hub_matter::{Attribute, Value};
+use hub_matter::{Attribute, Place, Value};
 use hub_protocol::house::Happened;
 use jiff::Timestamp;
 use redb::{
@@ -84,6 +84,9 @@ pub struct Known {
     /// The number of the last thing that happened at it. What comes before is known already.
     #[serde(default)]
     pub last_event: Option<u64>,
+    /// Where it was when it was last connected. After a restart, this saves the wait until it registers again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
     /// What it is called in code. It changes with the name for as long as no rule uses it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_code: Option<String>,

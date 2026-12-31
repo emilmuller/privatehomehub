@@ -46,7 +46,7 @@ pub use hub_matter_standard::Value;
 pub use invite::Invitation;
 pub use keys::{Keys, KeysError};
 pub use report::{Attribute, Clock, Happened, Priority, Said, Where};
-pub use wire::{Datagram, Pace, Place, Wire, node_of};
+pub use wire::{Datagram, Pace, Place, Wire, name_of, node_of};
 
 pub(crate) struct Random;
 
@@ -81,5 +81,9 @@ pub(crate) fn crypto() -> impl Crypto {
 /// A node of Matter that belongs to no home yet. It is big, so it is on the heap.
 pub(crate) fn matter() -> Box<Matter<'static>> {
     // Only somebody who wants to add this node to a home would look at these, and nobody can.
-    Box::new(Matter::new(&TEST_DEV_DET, TEST_DEV_COMM, &TEST_DEV_ATT, 0))
+    let matter = Box::new(Matter::new(&TEST_DEV_DET, TEST_DEV_COMM, &TEST_DEV_ATT, 0));
+    // Devices still talk in sessions from before a restart, which must not be taken for new ones.
+    let Ok(number) = Random.try_next_u32();
+    matter.with_state(|state| state.sessions.count_from(number as u16));
+    matter
 }

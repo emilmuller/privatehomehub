@@ -23,3 +23,9 @@ A controller and a new device prove to each other that both know the code. When 
 A device that says that it is busy is now told apart from one that has another code.
 
 Changed: `rs-matter-sc/src/pase/initiator.rs`, `rs-matter-sc/src/pase/responder.rs`.
+
+## Sessions can begin with another number than 1
+
+After a restart, devices go on for a while in the sessions that they had before. The new ones got the same numbers again, from 1, so such a message was taken for one of a new session, and the log said `InvalidData` because it couldn't be opened. Whoever uses this can now say with `Sessions::count_from` where to begin.
+
+Changed: `rs-matter-transport/src/session.rs`.

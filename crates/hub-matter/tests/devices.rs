@@ -182,6 +182,19 @@ async fn a_silent_device_holds_up_nobody() {
     house.controller.command((1, 1, ON_OFF, 1), Value::NOTHING, false).await.unwrap();
 }
 
+/// Such as one that a border router used to reach, which is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_way_is_tried_when_one_does_not_work() {
+    let mut house = house();
+    let lamp = Pretend::start(&house.network, &house.keys, 5, Model::switched("Lamp", PLUG)).unwrap();
+    let mut nowhere = lamp.place;
+    nowhere.address.set_port(9);
+    house.controller.place(5, [nowhere, lamp.place]);
+    house.controller.follow(5, None);
+    house.until_connected(5).await;
+    house.controller.command((5, 1, ON_OFF, 1), Value::NOTHING, false).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bad_connection_still_works() {
     let mut house = house();

@@ -32,7 +32,7 @@ mod store;
 
 pub use backup::{Backup, BackupError};
 pub use home::{Matter, SmartHome, SmartHomeError};
-pub use house::{Around, House, HouseError, Waiting};
+pub use house::{Around, House, HouseError, Node, Waiting};
 pub use program::{run, serve, take_restored};
 pub use recorded::{Entity, RecordedError};
 pub use secrets::Secrets;

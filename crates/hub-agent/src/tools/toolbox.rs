@@ -274,7 +274,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: HOUSE,
-        about: "lights, heating, locks and other devices, and what plugins do",
+        about: "lights, heating, locks and other devices: control, add, share, update and remove them, look for problems. Also what plugins do",
         tools: &[
             <house::UseDevices as Job>::NAME,
             <device::LookAtDevice as Job>::NAME,
@@ -322,7 +322,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: PLUGINS,
-        about: "connect a smart home, a device or a service",
+        about: "connect another service, or a smart home that runs elsewhere, such as Home Assistant",
         tools: &[<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME],
         guides: &[Guide::Building],
         kinds: &[],

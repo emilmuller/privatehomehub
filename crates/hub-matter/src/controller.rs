@@ -196,7 +196,7 @@ type Updated = oneshot::Sender<Result<(), UpdateError>>;
 
 enum Job {
     Follow { node: u64, after: Option<u64> },
-    Place { node: u64, place: Option<Place> },
+    Place { node: u64, ways: Vec<Place> },
     Forget { node: u64 },
     Read { node: u64, what: Vec<Where>, answer: Answer<Vec<Said>> },
     Write { node: u64, what: Vec<(Attribute, Value)>, answer: Answer<()> },
@@ -253,10 +253,10 @@ impl Controller {
         let _ = self.jobs.send(Job::Follow { node, after });
     }
 
-    /// Says where a device is, or that nobody knows any more. Saying the same again helps: the device has just said so
-    /// itself, so it is there, and a waiting try happens at once.
-    pub fn place(&self, node: u64, place: Option<Place>) {
-        let _ = self.jobs.send(Job::Place { node, place });
+    /// Where a device can be reached, the best way first, or nothing if it isn't in any network. If one doesn't work, the
+    /// next one is tried. Say the same again when the device has just said that it is there.
+    pub fn place(&self, node: u64, ways: impl IntoIterator<Item = Place>) {
+        let _ = self.jobs.send(Job::Place { node, ways: ways.into_iter().collect() });
     }
 
     /// Doesn't talk with a device any longer.
@@ -348,6 +348,9 @@ fn patience(pace: Pace) -> Duration {
 
 pub(crate) struct Device {
     node: u64,
+    /// All ways to it, the best one first.
+    ways: RefCell<Vec<Place>>,
+    /// The one that is used now.
     pub place: watch::Sender<Option<Place>>,
     contact: RefCell<Contact>,
     /// Held while a connection is made, so that there is only one.
@@ -369,6 +372,7 @@ impl Device {
     fn new(node: u64) -> Self {
         Self {
             node,
+            ways: RefCell::default(),
             place: watch::Sender::new(None),
             contact: RefCell::default(),
             connecting: Mutex::new(()),
@@ -434,13 +438,15 @@ impl<C: Crypto> Home<'_, C> {
                     work(self.follow(device).boxed_local());
                 }
             }
-            Job::Place { node, place } => {
+            Job::Place { node, ways } => {
                 let device = self.device(node);
-                device.place.send_replace(place);
+                let now = *device.place.borrow();
+                // It stays with the way that works, as long as there is one.
+                let is_connected = device.contact.borrow().state == State::Connected;
+                let same = |way: &&Place| is_connected && now.is_some_and(|now| now.address == way.address);
+                self.go(&device, ways.iter().find(same).or(ways.first()).copied());
+                device.ways.replace(ways);
                 device.news.notify_one();
-                if device.contact.borrow().place != place {
-                    self.contact(&device, |contact| contact.place = place);
-                }
             }
             Job::Forget { node } => self.leave(node),
             Job::Read { node, what, answer } => {
@@ -486,6 +492,21 @@ impl<C: Crypto> Home<'_, C> {
 
     pub fn device(&self, node: u64) -> Rc<Device> {
         self.devices.borrow_mut().entry(node).or_insert_with(|| Rc::new(Device::new(node))).clone()
+    }
+
+    /// Uses this way to a device from now on.
+    fn go(&self, device: &Device, place: Option<Place>) {
+        device.place.send_replace(place);
+        if device.contact.borrow().place != place {
+            self.contact(device, |contact| contact.place = place);
+        }
+    }
+
+    /// The way that comes after this one that didn't work.
+    fn next_way(device: &Device, failed: Place) -> Option<Place> {
+        let ways = device.ways.borrow();
+        let place = ways.iter().position(|way| way.address == failed.address)?;
+        ways.get((place + 1) % ways.len()).copied()
     }
 
     fn say(&self, heard: Heard) {
@@ -599,11 +620,11 @@ impl<C: Crypto> Home<'_, C> {
     async fn follow(&self, device: Rc<Device>) {
         let mut failed = 0_u32;
         while device.is_followed.get() {
-            if device.place.borrow().is_none() {
+            let Some(place) = *device.place.borrow() else {
                 self.contact(&device, |contact| contact.state = State::NotFound);
                 device.news.notified().await;
                 continue;
-            }
+            };
             self.contact(&device, |contact| {
                 // It stays silent for whoever looks until it really answers.
                 if contact.state != State::Silent {
@@ -624,12 +645,17 @@ impl<C: Crypto> Home<'_, C> {
                     device.subscription.set(None);
                     self.forget_session(&device);
                 }
+                // It turned out to be somewhere else meanwhile, which says nothing about the way there.
+                Err(_) if device.place.borrow().is_none_or(|now| now.address != place.address) => failed = 0,
                 Err(problem) => {
                     failed += 1;
                     self.contact(&device, |contact| {
                         (contact.state, contact.every) = (State::Silent, None);
                         (contact.failed, contact.problem) = (failed, Some(problem));
                     });
+                    if let Some(next) = Self::next_way(&device, place).filter(|next| *next != place) {
+                        self.go(&device, Some(next));
+                    }
                     let wait = (FIRST_WAIT * 2_u32.saturating_pow(failed - 1)).min(LONGEST_WAIT);
                     // After a power cut, all of them come back at once.
                     let wait = wait.mul_f64(0.8 + 0.4 * f64::from(Random.next_u32()) / f64::from(u32::MAX));
