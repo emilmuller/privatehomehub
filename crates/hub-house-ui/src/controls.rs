@@ -300,7 +300,7 @@ impl Render for Controls {
             Some(state) => house::plain(state),
             None => house::how(&device, region()),
         };
-        let place = device.room.clone();
+        let place = self.house.read(cx).room_of(&device);
         let heading = div()
             .flex()
             .items_center()

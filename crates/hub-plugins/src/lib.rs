@@ -17,6 +17,7 @@
 mod firmware;
 mod for_home;
 mod house;
+mod layout;
 mod lent;
 mod manifest;
 mod noticing;
@@ -43,7 +44,7 @@ use hub_live::{Live, To};
 use hub_protocol::{
     house::{
         AUTOMATIC, AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeDevice, Command, Device, Graph, Inside,
-        Invitation, OWN, Removed,
+        Invitation, Layout, OWN, Removed,
     },
     plugins::{
         About, ActionAbout, BuildPlugin, ChangePlugin, Given, NewPlugin, Offer, PLUGINS, Plugin, PluginProgram,
@@ -592,17 +593,27 @@ impl Plugins {
         Ok(Step::Done { plugin: Box::new(self.describe(&added).await) })
     }
 
+    fn home(&self) -> &Home {
+        &self.0.home
+    }
+
     pub async fn devices(&self) -> Result<Vec<Device>> {
         house::all(&self.0.home).await
     }
 
-    async fn change_device(&self, id: Uuid, change: ChangeDevice) -> Result<Device> {
+    /// The floors and rooms of the home. The topics [`ROOMS`](hub_protocol::house::ROOMS) and
+    /// [`FLOORS`](hub_protocol::house::FLOORS) say when they are different, and that of the entities when one has another name.
+    pub async fn layout(&self) -> Result<Layout> {
+        layout::all(&self.0.home).await
+    }
+
+    async fn change_device(&self, id: Uuid, change: ChangeDevice, may_add_rooms: bool) -> Result<Device> {
         let (device, seen) = house::one(&self.0.home, id).await?;
         if let Some(name) = change.name.as_ref().filter(|_| device.plugin == OWN) {
             // There, rules know it by its name.
             self.0.own.ask::<Value>(&Ask::Rename { row: key(&seen), name: name.clone() }).await?;
         }
-        let changed = house::change(&self.0.home, id, change).await?;
+        let changed = house::change(&self.0.home, id, change, may_add_rooms).await?;
         self.0.own.changes.add(device.plugin, [&key(&seen)]);
         Ok(changed)
     }

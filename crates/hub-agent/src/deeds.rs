@@ -1681,10 +1681,80 @@ pub static DEEDS: &[Deed] = &[
         "PATCH",
         "/house/{id}",
         Shared,
-        "{ id, name?: string, room?: string, hidden?: boolean }",
-        "Calls a device something else for everyone, puts it in another room, or hides it. An empty name restores the original one.",
+        "{ id, name?: string, room?: string, room_id?: id, only_this_part?: boolean, hidden?: boolean }",
+        "Calls a device something else for everyone, puts it in another room, or hides it. An empty name restores the \
+         original one, and an empty room takes it out of its room. A room that doesn't exist yet is added. Give room_id \
+         from house.rooms if several have the same name. The other parts of the same device move along unless \
+         only_this_part is true.",
     )
     .tells(Tells::Home),
+    deed(
+        "house.rooms",
+        "GET",
+        "/house/rooms",
+        Looks,
+        "",
+        "The floors of the home from the lowest to the highest, and all rooms with the floor that they are on.",
+    )
+    .open(),
+    deed(
+        "house.add_room",
+        "POST",
+        "/house/rooms",
+        Shared,
+        "{ name: string, floor?: id }",
+        "Adds a room, on a floor from house.rooms if you know it. Undo it with changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.change_room",
+        "PATCH",
+        "/house/rooms/{id}",
+        Shared,
+        "{ id, name?: string, floor?: id | null, at?: number /* how many rooms on its floor are before it */ }",
+        "Renames a room, or says on which floor it is and where in the list. Undo it with changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.remove_room",
+        "DELETE",
+        "/house/rooms/{id}",
+        Shared,
+        "{ id }",
+        "Removes a room. Its devices stay, and are in no room then. Undo it with changes.undo.",
+    )
+    .open(),
+    deed(
+        "house.add_floor",
+        "POST",
+        "/house/floors",
+        Shared,
+        "{ name: string, at?: number /* how many floors are below it, all of them if you leave it out */ }",
+        "Adds a floor, such as “Upstairs” or “Basement”. Undo it with changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.change_floor",
+        "PATCH",
+        "/house/floors/{id}",
+        Shared,
+        "{ id, name?: string, at?: number /* how many floors are below it */ }",
+        "Renames a floor or moves it up or down. Undo it with changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.remove_floor",
+        "DELETE",
+        "/house/floors/{id}",
+        Shared,
+        "{ id }",
+        "Removes a floor. Its rooms stay, and are on no floor then. Undo it with changes.undo.",
+    )
+    .open(),
     deed(
         "house.set_own",
         "POST",

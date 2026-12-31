@@ -9,12 +9,14 @@
 //! - `automations` has what the house does by itself, and why. `preview` draws what a change of one would do.
 //! - `page` is the section, `widget` what the widget shows of it, `alone` the widget of a single device, and `element` shows devices between other things, such as the
 //!   words of the AI.
+//! - `arrange` is the window with all floors and rooms, and what can be done with each of them.
 //! - `add` is the window for a new device, `scan` reads its code with the camera, and both only exist for the hub's own
 //!   smart home.
 //! - `plugins` and `form` are where an administrator adds them, on the page with everything that is connected.
 
 mod add;
 mod alone;
+mod arrange;
 mod automations;
 mod controls;
 mod details;

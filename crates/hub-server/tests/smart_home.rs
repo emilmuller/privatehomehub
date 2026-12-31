@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use common::{TestHub, family, hears, refusal};
 use futures::StreamExt;
@@ -41,6 +41,14 @@ fn heater(device: Uuid, is_on: bool) -> Row {
     }
 }
 
+fn guest_now(id: Uuid, by_hand: Option<ByHand>) -> GuestNow {
+    GuestNow { id, graph: Some("is_on".into()), by_hand }
+}
+
+fn set_by_hand() -> ByHand {
+    ByHand { until: None, automation: Some("evening".into()), wants: Command::new("on") }
+}
+
 /// A smart home with one heater, which says what the hub asks for and does it. It remembers what it's called.
 async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut says: mpsc::UnboundedReceiver<News>) {
     let mut caller = door.wait().await.unwrap();
@@ -48,7 +56,7 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
     let named = |ask: &Ask| if let Ask::Rename { name, .. } = ask { Some(name.clone()) } else { None };
     let name = asked.lock().iter().rev().find_map(named);
     let answer = async {
-        let mut files = Vec::new();
+        let (mut files, mut by_hand) = (Vec::new(), HashMap::new());
         while let Some((ask, reply)) = caller.next().await {
             asked.lock().push(ask.clone());
             let answer = match ask {
@@ -114,8 +122,14 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                     continue;
                 }
                 Ask::Guests { guests, .. } => {
-                    let known = |Guest { id, .. }| GuestNow { id, graph: Some("is_on".into()), by_hand: None };
+                    let known = |guest: Guest| guest_now(guest.id, by_hand.get(&guest.id).cloned());
                     json!(guests.into_iter().map(known).collect::<Vec<_>>())
+                }
+                // An automation wanted something else.
+                Ask::ByHand { device, .. } => {
+                    by_hand.insert(device, set_by_hand());
+                    news(News::Guests { guests: vec![guest_now(device, Some(set_by_hand()))] });
+                    Value::Null
                 }
                 _ => Value::Null,
             };
@@ -306,11 +320,9 @@ async fn automations_get_the_devices_of_plugins() {
     // Somebody sets it by hand, and changes their mind.
     anna.use_device(lamp.id, &Command::new("off"), false).await.unwrap();
     assert!(asked.lock().contains(&Ask::ByHand { device: lamp.id, command: Command::new("off") }));
-    let by_hand = ByHand { until: None, automation: Some("evening".into()), wants: Command::new("on") };
-    let now = GuestNow { id: lamp.id, graph: Some("is_on".into()), by_hand: Some(by_hand.clone()) };
-    say.send(News::Guests { guests: vec![now] }).unwrap();
-    let by = when(&anna, "The lamp being set by hand", |one| one.details.by_hand.as_ref() == Some(&by_hand)).await;
-    assert!(by.can(AUTOMATIC) && by.is_on == Some(false));
+    let is_so = |one: &Device| one.details.by_hand == Some(set_by_hand()) && one.is_on == Some(false);
+    let by = when(&anna, "The lamp being set by hand", is_so).await;
+    assert!(by.can(AUTOMATIC));
     anna.use_device(lamp.id, &Command::new(AUTOMATIC), false).await.unwrap();
     assert!(asked.lock().contains(&Ask::Do { row: Guest::key(lamp.id), command: Command::new(AUTOMATIC) }));
 

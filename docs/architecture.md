@@ -1940,6 +1940,12 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 
 **What it brings are rows in the home**, and that is all. So nothing else in the hub has to know about plugins: the AI queries those rows, screens show them, schedules watch them, and apps hear of every change. A plugin can have tables of its own, which it declares and the hub makes. Devices go into `house_devices`, whatever plugin they come from. Those that the hub talks with itself are there as well, see [Matter devices](#matter-devices).
 
+**The rooms and floors of the home** (`layout.rs` in `hub-plugins`) are entities, in the tables `house_rooms` and `house_floors`. Whatever is about a place at home can refer to them, such as the 3D model, whether a device is there or not. `Session::layout` has all of them in their order. Three things to know:
+
+- `house_places` says which room each device is in. That is a table of its own because `house_devices` follows what the devices say, and restore points leave it alone. What people decide about rooms is restored with everything else. A plugin can say `room` and `floor` for a device, and that counts until somebody has moved it (`chosen`). It goes by the names that the other side uses (`their_room`), so a room that somebody renames here stays the same one.
+- `house_devices.room` still has the name of the room, for everything that reads that table. `layout::settle` writes it, and nothing else does.
+- Two rooms can have the same name on two floors. So compare ids (`Device::room_id`), and use `Layout::full_name` for what people read.
+
 **A plugin says what it is** before it does anything: its settings, the services it talks to, its tables and its actions. Apps make the form out of the settings (`form.rs` in `hub-house-ui`), and the plugin may ask for one more on the way, such as a code from somebody's phone. Nobody ever has to open a browser.
 
 **What it may do** is little, because nobody has read most of these programs:

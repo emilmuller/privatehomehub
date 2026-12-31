@@ -2,10 +2,10 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, Context, Entity, SharedString, Window, div, px};
-use hub_client::protocol::{house::DeviceKind, screens::Part};
+use hub_client::protocol::screens::Part;
 use hub_elements_ui::Live;
 use hub_ui::{ActiveStyle, StyledText, progress_ring};
-use hub_views::house::find;
+use hub_views::house::{Asked, find};
 use uuid::Uuid;
 
 use crate::{automations::Glance, state::House, tile::Tiles};
@@ -16,26 +16,26 @@ pub fn element(part: &Part, _: &mut Window, cx: &mut Context<Live>) -> Option<An
         let (id, code) = (*id, *code);
         return Some(Live::with(cx, move |cx| Glance::new(id, code, cx)));
     }
-    let Part::Devices { ids, room, kind, title } = part.clone() else { return None };
+    let Part::Devices { ids, room, floor, kind, title } = part.clone() else { return None };
     Some(Live::with(cx, |cx| {
         let house = House::of(cx);
         cx.observe(&house, |_, _, cx| cx.notify()).detach();
-        Shown { house, ids, room, kind, title: title.map(Into::into) }
+        Shown { house, ids, asked: Asked { room, floor, kind }, title: title.map(Into::into) }
     }))
 }
 
 struct Shown {
     house: Entity<House>,
     ids: Vec<Uuid>,
-    room: Option<String>,
-    kind: Option<DeviceKind>,
+    asked: Asked,
     title: Option<SharedString>,
 }
 
 impl Render for Shown {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let found = self.house.read(cx).devices().map(|all| find(&all, &self.ids, self.room.as_deref(), self.kind));
+        let house = self.house.read(cx);
+        let found = house.devices().map(|all| find(&all, &house.layout(), &self.ids, &self.asked));
         let shown = match found {
             None => progress_ring("loading", px(24.), cx).into_any_element(),
             Some(found) if found.is_empty() => div()

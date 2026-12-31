@@ -9,17 +9,22 @@ use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, types::Json};
 use uuid::Uuid;
 
-use crate::{PluginsError, Result};
+use crate::{
+    PluginsError, Result,
+    layout::{self, To},
+};
 
 /// All of them, as [`Device`] reads them. The key is only for the plugin.
 const DEVICES: &str = "select jsonb_build_object(
         'id', d.id, 'plugin', d.plugin, 'key', d.key, 'name', coalesce(e.name, d.their_name, d.key), 'kind', d.kind,
-        'what', d.what, 'room', d.room, 'state', d.state, 'is_on', d.is_on, 'level', d.level, 'value', d.value,
-        'unit', d.unit, 'target', d.target, 'mode', d.mode, 'details', d.details || coalesce(d.from_smart_home, '{}'),
+        'what', d.what, 'room', r.name, 'room_id', r.id, 'state', d.state, 'is_on', d.is_on, 'level', d.level,
+        'value', d.value, 'unit', d.unit, 'target', d.target, 'mode', d.mode,
+        'details', d.details || coalesce(d.from_smart_home, '{}'),
         'can', case when d.from_smart_home ? 'by_hand' then d.can || $3 else d.can end, 'careful', d.careful,
         'reachable', d.reachable, 'minor', d.minor, 'hidden', d.hidden, 'changed_at', d.changed_at,
         'silent_since', d.silent_since)
-    from house_devices d join entities e on e.id = d.id where";
+    from house_devices d join entities e on e.id = d.id
+    left join house_places p on p.device = d.id left join entities r on r.id = p.room where";
 
 /// What the plugins call some of their devices.
 pub type Keys = BTreeSet<(Uuid, String)>;
@@ -121,8 +126,18 @@ pub async fn one(home: &Home, id: Uuid) -> Result<(Device, Value)> {
     Ok((device, row))
 }
 
-pub async fn change(home: &Home, id: Uuid, change: ChangeDevice) -> Result<Device> {
+/// A room that nobody knows yet is only made if whoever asks `may_add` one.
+pub async fn change(home: &Home, id: Uuid, change: ChangeDevice, may_add: bool) -> Result<Device> {
     one(home, id).await?;
+    let to = match (change.room_id, change.room) {
+        (Some(room), _) => Some(To::Room(room)),
+        (None, Some(name)) if name.trim().is_empty() => Some(To::Nowhere),
+        (None, Some(name)) => Some(To::Called { name, may_add }),
+        (None, None) => None,
+    };
+    if let Some(to) = to {
+        layout::place(home, id, to, change.only_this_part).await?;
+    }
     let mut connection = home.connection().await?;
     if let Some(name) = change.name.as_deref().map(str::trim) {
         // Without a name it gets back the one it came with.
@@ -135,17 +150,10 @@ pub async fn change(home: &Home, id: Uuid, change: ChangeDevice) -> Result<Devic
         .execute(&mut *connection)
         .await?;
     }
-    sqlx::query(
-        "update house_devices set
-             room = case when $2::text is null then room else nullif(trim($2), '') end,
-             hidden = coalesce($3, hidden)
-         where id = $1",
-    )
-    .bind(id)
-    .bind(change.room)
-    .bind(change.hidden)
-    .execute(&mut *connection)
-    .await?;
+    if let Some(hidden) = change.hidden {
+        let query = sqlx::query("update house_devices set hidden = $2 where id = $1");
+        query.bind(id).bind(hidden).execute(&mut *connection).await?;
+    }
     drop(connection);
     Ok(one(home, id).await?.0)
 }

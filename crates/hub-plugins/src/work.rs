@@ -3,13 +3,13 @@
 use std::{sync::Arc, time::Duration};
 
 use hub_home::RESTORE_POINTS;
-use hub_protocol::plugins::PluginState;
+use hub_protocol::{house::ROOMS, plugins::PluginState};
 use serde_json::Value;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Added, Plugins,
+    Added, Plugins, layout,
     program::{self, Outcome, Task},
     tables::Tables,
 };
@@ -42,6 +42,7 @@ pub(crate) async fn keep_up_own(plugins: Plugins, stop: CancellationToken) {
         () = tend(&plugins, &own.tables) => {}
         () = own.keep_up(|| plugins.0.makers.known(), |wish, device, command| plugins.grant(wish, device, command)) => {}
         () = plugins.lend_devices() => {}
+        () = settle_rooms(&plugins) => {}
     }
 }
 
@@ -148,6 +149,25 @@ async fn tend(plugins: &Plugins, tables: &Tables) {
         };
         if let Err(error) = done {
             tracing::debug!("A plugin could not write down everything: {error}");
+        }
+    }
+}
+
+/// Keeps the names of rooms in the table with the devices, also when somebody has changed one with a query, or went back to
+/// a restore point.
+async fn settle_rooms(plugins: &Plugins) {
+    const TOPICS: &[&str] = &[ROOMS, "house_places", "entities", RESTORE_POINTS];
+    let mut news = plugins.0.live.listen_for_all();
+    loop {
+        if let Err(error) = layout::settle_all(plugins.home()).await {
+            tracing::warn!("The rooms of devices may have old names: {error}");
+        }
+        loop {
+            match news.next().await {
+                Some(change) if TOPICS.iter().any(|topic| change.has(topic)) => break,
+                Some(_) => {}
+                None => return std::future::pending().await,
+            }
         }
     }
 }

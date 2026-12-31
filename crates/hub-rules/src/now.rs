@@ -77,6 +77,7 @@ fn device(row: &Row) -> Device {
         kind: row.kind,
         what: row.what,
         room: None,
+        room_id: None,
         state: row.state,
         is_on: row.is_on,
         level: row.level,

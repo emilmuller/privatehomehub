@@ -7,9 +7,9 @@ use std::{
 
 use gpui_kit::{App, Context, Entity, SharedString, Window};
 use hub_app::{Account, AskHub, Loaded, failure, keep, online};
-use hub_client::protocol::house::{ChangeDevice, Command, Device, HOUSE, UseDevice};
+use hub_client::protocol::house::{ChangeDevice, Command, Device, FLOORS, HOUSE, Layout, ROOMS, Room, UseDevice};
 use hub_ui::Sure;
-use hub_views::house::{SETTLES, ToSend, Wishes, names_of_rooms, question};
+use hub_views::house::{self, SETTLES, ToSend, Wishes, question, with_ids};
 use uuid::Uuid;
 
 /// How long words about something that did not work stay.
@@ -17,6 +17,8 @@ const COMPLAINS: Duration = Duration::from_secs(7);
 
 pub struct House {
     all: Loaded<Vec<Device>>,
+    /// The floors and rooms. A hub before 0.5.0 doesn't have them.
+    layout: Loaded<Layout>,
     wishes: Wishes,
     trouble: HashMap<Uuid, SharedString>,
     /// What only private automations have, and which one it is. Known for as long as somebody looks at it.
@@ -28,10 +30,13 @@ pub struct House {
 impl House {
     pub fn of(cx: &mut App) -> Entity<Self> {
         keep(cx, |cx| {
-            let fetch = |session: hub_client::Session| async move { session.house().await };
+            let fetch = |session: hub_client::Session| async move { session.house().await.map(with_ids) };
             Loaded::follow(cx, &[HOUSE], |this: &mut Self| &mut this.all, fetch);
+            let layout = |session: hub_client::Session| async move { session.layout().await };
+            Loaded::follow(cx, &[ROOMS, FLOORS, "entities"], |this: &mut Self| &mut this.layout, layout);
             Self {
                 all: Loaded::Loading,
+                layout: Loaded::Loading,
                 wishes: Wishes::default(),
                 trouble: HashMap::new(),
                 own: HashMap::new(),
@@ -87,9 +92,32 @@ impl House {
         cx.notify();
     }
 
-    /// The names of all rooms, in the order of the alphabet.
-    pub fn rooms(&self) -> Vec<String> {
-        self.all.ready().map(|all| names_of_rooms(all)).unwrap_or_default()
+    /// The floors and rooms, or the rooms that the devices are in as long as nobody knows more.
+    pub fn layout(&self) -> Layout {
+        self.layout.ready().cloned().unwrap_or_else(|| {
+            let (all, none) = (self.all.ready().map(Vec::as_slice).unwrap_or_default(), Layout::default());
+            let rooms = house::rooms(all, &none, true).into_iter();
+            let rooms = rooms.filter_map(|room| Some(Room { id: room.id?, name: room.name?.into(), floor: None }));
+            Layout { rooms: rooms.collect(), floors: Vec::new() }
+        })
+    }
+
+    /// What people call the room of a device.
+    pub fn room_of(&self, device: &Device) -> Option<String> {
+        let layout = self.layout();
+        let room = device.room_id.and_then(|id| layout.room(id)).map(|room| layout.full_name(room));
+        room.or_else(|| device.room.clone())
+    }
+
+    /// Whether the hub has a list of floors and rooms that people can change.
+    pub fn has_layout(&self) -> bool {
+        self.layout.ready().is_some()
+    }
+
+    /// Shows a change of the floors and rooms before the hub says so.
+    pub fn expects(&mut self, layout: Layout, cx: &mut Context<Self>) {
+        self.layout = Loaded::Ready(layout);
+        cx.notify();
     }
 
     /// Sets the level while somebody drags. What is between two whole percent is not worth telling anybody.

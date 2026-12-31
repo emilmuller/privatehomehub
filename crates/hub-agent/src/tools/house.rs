@@ -7,7 +7,7 @@ use hub_protocol::{
     ai::Area,
     changes::{ChangedThing, How, Said},
     children::ChildArea,
-    house::{Command, Device},
+    house::{Command, Device, Floor, Layout, Room, is_same},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -30,11 +30,13 @@ pub struct UseInput {
 
 #[derive(Deserialize, JsonSchema)]
 struct Order {
-    /// Names or ids of devices. Leave it out for all of a room, a kind or both.
+    /// Names or ids of devices. Leave it out for all in a room, on a floor or of a kind, or any of these together.
     #[serde(default)]
     devices: Vec<String>,
     #[serde(default)]
     room: Option<String>,
+    #[serde(default)]
+    floor: Option<String>,
     /// light, switch, climate, cover, lock, alarm, media, fan, vacuum, mower, valve, scene or setting.
     #[serde(default)]
     kind: Option<String>,
@@ -54,10 +56,6 @@ enum To {
     Text(String),
 }
 
-fn same(one: &str, other: &str) -> bool {
-    one.trim().to_lowercase() == other.trim().to_lowercase()
-}
-
 /// The one with this name or id, or what to say instead. `place` is where it has to be, for the words.
 fn find<'a>(
     all: &'a [Device],
@@ -67,7 +65,7 @@ fn find<'a>(
 ) -> Result<&'a Device, Failure> {
     let known: Vec<_> = match name.trim().parse::<uuid::Uuid>() {
         Ok(id) => all.iter().filter(|device| device.id == id).collect(),
-        Err(_) => all.iter().filter(|device| is_there(device)).filter(|device| same(&device.name, name)).collect(),
+        Err(_) => all.iter().filter(|device| is_there(device)).filter(|device| is_same(&device.name, name)).collect(),
     };
     match known[..] {
         [one] => Ok(one),
@@ -92,8 +90,24 @@ pub fn named(all: &[Device], name: &str) -> Result<Device, Failure> {
     find(all, name, &|_| true, "").cloned()
 }
 
+/// The rooms and floors that somebody means with a name, or what to say instead.
+fn called<'a, T>(
+    all: &'a [T],
+    names: impl Fn(&'a T) -> Vec<String>,
+    what: &str,
+    name: &str,
+) -> Result<Vec<&'a T>, Failure> {
+    let found: Vec<&T> = all.iter().filter(|one| names(one).iter().any(|known| is_same(known, name))).collect();
+    if !found.is_empty() {
+        return Ok(found);
+    }
+    let known: Vec<String> = all.iter().filter_map(|one| names(one).pop()).collect();
+    let known = if known.is_empty() { String::new() } else { format!(". There is {}", known.join(", ")) };
+    Err(Failure(format!("There is no {what} called “{name}”{known}")))
+}
+
 /// Which devices should do what. Fails if one of them is not there or cannot do it, before anything happens.
-fn plan(all: &[Device], orders: &[Order]) -> Result<Vec<(Device, Command)>, Failure> {
+fn plan(all: &[Device], layout: &Layout, orders: &[Order]) -> Result<Vec<(Device, Command)>, Failure> {
     let mut plan: Vec<(Device, Command)> = Vec::new();
     for order in orders {
         let to = match &order.to {
@@ -101,16 +115,24 @@ fn plan(all: &[Device], orders: &[Order]) -> Result<Vec<(Device, Command)>, Fail
             Some(To::Number(number)) => (*number).into(),
             Some(To::Text(text)) => text.as_str().into(),
         };
+        let names = |room: &Room| vec![room.name.clone(), layout.full_name(room)];
+        let rooms = order.room.as_ref().map(|name| called(&layout.rooms, names, "room", name)).transpose()?;
+        let names = |floor: &Floor| vec![floor.name.clone()];
+        let floors = order.floor.as_ref().map(|name| called(&layout.floors, names, "floor", name)).transpose()?;
         let is_there = |device: &&Device| {
             let kind = serde_json::to_value(device.kind).unwrap_or_default();
-            order.room.as_ref().is_none_or(|room| device.room.as_ref().is_some_and(|known| same(known, room)))
-                && order.kind.as_ref().is_none_or(|wanted| kind.as_str().is_some_and(|kind| same(kind, wanted)))
+            let room = device.room_id.and_then(|id| layout.room(id));
+            let floor = room.and_then(|room| room.floor);
+            rooms.as_ref().is_none_or(|rooms| room.is_some_and(|room| rooms.contains(&room)))
+                && floors.as_ref().is_none_or(|floors| floors.iter().any(|one| floor == Some(one.id)))
+                && order.kind.as_ref().is_none_or(|wanted| kind.as_str().is_some_and(|kind| is_same(kind, wanted)))
         };
-        let place = order.room.as_deref().map(|room| format!(" in {room}")).unwrap_or_default();
+        let place: Vec<&str> = order.room.iter().chain(&order.floor).map(String::as_str).collect();
+        let place = if place.is_empty() { String::new() } else { format!(" in {}", place.join(", ")) };
         let mut found: Vec<&Device> = Vec::new();
         if order.devices.is_empty() {
-            if order.room.is_none() && order.kind.is_none() {
-                return Err(Failure("Say which devices, or a room or kind".into()));
+            if order.room.is_none() && order.floor.is_none() && order.kind.is_none() {
+                return Err(Failure("Say which devices, or a room, floor or kind".into()));
             }
             found.extend(all.iter().filter(is_there).filter(|device| !device.hidden && device.can(&order.does)));
             if found.is_empty() {
@@ -160,6 +182,12 @@ fn in_words(command: &Command) -> Said {
     }
 }
 
+async fn planned(work: &Work, input: &UseInput) -> Result<Vec<(Device, Command)>, Failure> {
+    let plugins = &work.account.hub.plugins;
+    let (devices, layout) = (plugins.devices().await?, plugins.layout().await?);
+    plan(&devices, &layout, &input.orders)
+}
+
 pub struct UseDevices;
 
 impl Job for UseDevices {
@@ -180,7 +208,7 @@ impl Job for UseDevices {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let plan = plan(&work.account.hub.plugins.devices().await?, &input.orders)?;
+        let plan = planned(work, input).await?;
         let careful: Vec<_> = plan.iter().filter(|(device, command)| device.needs_care(&command.name)).collect();
         if careful.is_empty() {
             return Ok(None);
@@ -201,7 +229,7 @@ impl Job for UseDevices {
     async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
         let plugins = &work.account.hub.plugins;
         let abilities = plugins.abilities();
-        let plan = plan(&plugins.devices().await?, &input.orders)?;
+        let plan = planned(work, input).await?;
         let sent = plan.iter().filter_map(|(device, command)| {
             let ability = abilities.iter().find(|ability| ability.plugin == device.plugin)?;
             let what = format!("{}: {}", device.name, command.name);
@@ -212,7 +240,7 @@ impl Job for UseDevices {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let plugins = &work.account.hub.plugins;
-        let plan = plan(&plugins.devices().await?, &input.orders)?;
+        let plan = planned(work, &input).await?;
         for (device, command) in &plan {
             match way_back(device, command) {
                 Some(commands) => {
@@ -269,26 +297,47 @@ pub(super) fn describe(device: &Device) -> String {
     format!("{}: {}", device.name, if known.is_empty() { "done" } else { known.trim_end() })
 }
 
-/// The devices by room, without how they are, because that changes all the time.
+/// The floors and rooms with their devices, without how they are, because that changes all the time.
 pub async fn known(account: &Account) -> Option<String> {
+    let plugins = &account.hub.plugins;
+    let (devices, layout) = (plugins.devices().await.ok()?, plugins.layout().await.ok()?);
+    all_by_room(&devices, &layout)
+}
+
+fn all_by_room(all: &[Device], layout: &Layout) -> Option<String> {
     const MOST: usize = 6000;
-    let devices = account.hub.plugins.devices().await.ok()?;
-    let mut rooms = std::collections::BTreeMap::<&str, Vec<String>>::new();
-    for device in devices.iter().filter(|device| !device.hidden && !device.minor) {
+    let is_shown = |device: &&Device| !device.hidden && !device.minor;
+    let with_kind = |device: &Device| {
         let kind = serde_json::to_value(device.kind).unwrap_or_default();
         let kind = device.what.as_deref().or(kind.as_str()).unwrap_or_default().to_owned();
-        rooms.entry(device.room.as_deref().unwrap_or("No room")).or_default().push(format!("{} ({kind})", device.name));
+        format!("{} ({kind})", device.name)
+    };
+    let is_in = |device: &Device, room: Option<uuid::Uuid>| match device.room_id {
+        Some(id) if layout.room(id).is_some() => room == Some(id),
+        _ => room.is_none(),
+    };
+    let here = |room: Option<uuid::Uuid>| -> Vec<String> {
+        all.iter().filter(is_shown).filter(|device| is_in(device, room)).map(with_kind).collect()
+    };
+    let mut rooms: Vec<(String, Vec<String>)> = Vec::new();
+    for room in &layout.rooms {
+        let floor = room.floor.and_then(|id| layout.floor(id)).map(|floor| format!("{}, ", floor.name));
+        rooms.push((format!("{}{}", floor.unwrap_or_default(), room.name), here(Some(room.id))));
     }
+    rooms.extend(Some(("No room".to_owned(), here(None))).filter(|(_, devices)| !devices.is_empty()));
     if rooms.is_empty() {
         return None;
     }
-    let lines: Vec<_> = rooms.iter().map(|(room, devices)| format!("- {room}: {}", devices.join(", "))).collect();
-    let text = lines.join("\n");
+    let line = |(room, devices): &(String, Vec<String>)| match devices.is_empty() {
+        true => format!("- {room}: no devices"),
+        false => format!("- {room}: {}", devices.join(", ")),
+    };
+    let text = rooms.iter().map(line).collect::<Vec<_>>().join("\n");
     Some(if text.len() <= MOST {
         text
     } else {
         let counts = rooms.iter().map(|(room, devices)| format!("{room} ({})", devices.len()));
-        format!("There are many, see house_devices. By room: {}", counts.collect::<Vec<_>>().join(", "))
+        format!("There are many, see house_devices. By room: {}", counts.collect::<Vec<_>>().join("; "))
     })
 }
 
@@ -298,18 +347,42 @@ mod tests {
 
     use super::*;
 
+    const fn id(number: u128) -> uuid::Uuid {
+        uuid::Uuid::from_u128(number)
+    }
+
+    fn home() -> Layout {
+        let room = |number, name: &str, floor| Room { id: id(number), name: name.into(), floor };
+        Layout {
+            floors: vec![
+                Floor { id: id(21), name: "Ground floor".into() },
+                Floor { id: id(22), name: "Upstairs".into() },
+            ],
+            rooms: vec![
+                room(11, "Kitchen", Some(id(21))),
+                room(12, "Hall", Some(id(21))),
+                room(13, "Hall", Some(id(22))),
+                room(14, "Shed", None),
+            ],
+        }
+    }
+
     fn house() -> Vec<Device> {
-        let device = |id: u128, name: &str, room: &str, kind: &str, can: &[&str]| {
+        let device = |number: u128, name: &str, room: u128, kind: &str, can: &[&str]| {
+            let room = home().room(id(room)).cloned();
             serde_json::from_value(json!({
-                "id": uuid::Uuid::from_u128(id), "plugin": uuid::Uuid::nil(), "name": name, "room": room, "kind": kind,
-                "can": can, "reachable": true, "changed_at": "2026-12-24T12:00:00Z",
+                "id": id(number), "plugin": uuid::Uuid::nil(), "name": name, "kind": kind, "can": can,
+                "room": room.as_ref().map(|room| &room.name), "room_id": room.as_ref().map(|room| room.id),
+                "reachable": true, "changed_at": "2026-12-24T12:00:00Z",
             }))
             .unwrap()
         };
         vec![
-            device(1, "Ceiling", "Kitchen", "light", &["on", "off", "level"]),
-            device(2, "Ceiling", "Hall", "light", &["on", "off"]),
-            device(3, "Blinds", "Kitchen", "cover", &["open", "close"]),
+            device(1, "Ceiling", 11, "light", &["on", "off", "level"]),
+            device(2, "Ceiling", 12, "light", &["on", "off"]),
+            device(3, "Blinds", 11, "cover", &["open", "close"]),
+            device(4, "Spots", 13, "light", &["on", "off"]),
+            device(5, "Porch", 0, "light", &["on", "off"]),
         ]
     }
 
@@ -317,15 +390,29 @@ mod tests {
     fn orders_reach_the_right_devices() {
         let order = |order: Value| {
             let orders = [Order::deserialize(order).unwrap()];
-            let plan = plan(&house(), &orders).map_err(|failure| failure.0)?;
+            let plan = plan(&house(), &home(), &orders).map_err(|failure| failure.0)?;
             Ok::<_, String>(plan.iter().map(|(device, _)| device.id.as_u128()).collect::<Vec<_>>())
         };
-        assert_eq!(order(json!({ "kind": "light", "do": "off" })), Ok(vec![1, 2]));
+        assert_eq!(order(json!({ "kind": "light", "do": "off" })), Ok(vec![1, 2, 4, 5]));
         assert_eq!(order(json!({ "room": "kitchen", "do": "off" })), Ok(vec![1]));
         assert_eq!(order(json!({ "devices": ["ceiling"], "room": "Hall", "do": "off" })), Ok(vec![2]));
+        assert_eq!(order(json!({ "floor": "ground floor", "do": "off" })), Ok(vec![1, 2]));
+        assert_eq!(order(json!({ "room": "Hall", "do": "off" })), Ok(vec![2, 4]), "both of them");
+        assert_eq!(order(json!({ "room": "Hall, Upstairs", "do": "off" })), Ok(vec![4]));
+        assert_eq!(order(json!({ "room": "Hall", "floor": "Upstairs", "do": "off" })), Ok(vec![4]));
         assert!(order(json!({ "devices": ["Ceiling"], "do": "off" })).unwrap_err().contains("use an id"));
         assert!(order(json!({ "devices": ["Blind"], "do": "open" })).unwrap_err().contains("There is Blinds"));
         assert!(order(json!({ "devices": ["Blinds"], "do": "level", "to": 5 })).unwrap_err().contains("cannot do"));
+        assert!(order(json!({ "room": "Attic", "do": "off" })).unwrap_err().contains("Kitchen, Hall, Ground floor"));
+        assert!(order(json!({ "floor": "Attic", "do": "off" })).unwrap_err().contains("Ground floor, Upstairs"));
         assert!(order(json!({ "do": "off" })).is_err());
+    }
+
+    #[test]
+    fn the_rooms_are_known() {
+        let known = "- Ground floor, Kitchen: Ceiling (light), Blinds (cover)\n- Ground floor, Hall: Ceiling (light)\n\
+            - Upstairs, Hall: Spots (light)\n- Shed: no devices\n- No room: Porch (light)";
+        assert_eq!(all_by_room(&house(), &home()).as_deref(), Some(known));
+        assert_eq!(all_by_room(&[], &Layout::default()), None);
     }
 }

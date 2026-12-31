@@ -877,6 +877,9 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/chats/{id}/guests/{guest}/room", &[], r#""AAAA""#),
     ("PUT", "/old-chats/{id}", &[], r#"{"version":1,"data":"AAAA","pages":[],"files":null}"#),
     // Other parts of the house.
+    ("POST", "/house/rooms", &[], r#"{"name":"mine","floor":"$id"}"#),
+    ("PATCH", "/house/rooms/{id}", &[], r#"{"name":"mine","floor":null,"at":0}"#),
+    ("PATCH", "/house/floors/{id}", &[], r#"{"name":"mine","at":0}"#),
     ("POST", "/house/{id}/do", &[], r#"{"do":"turn_on","to":null,"confirmed":true}"#),
     ("POST", "/house/adding/{id}/air", &[], r#"{"first":0,"heard":[]}"#),
     ("POST", "/house/automations", &["house/automations"], r#"{"id":"$id","name":"mine","why":"mine"}"#),
@@ -1531,6 +1534,8 @@ const WITHOUT_IDS: &[&str] = &[
     // A new device has no owner, and neither has its software.
     "/house/adding",
     "/house/updates",
+    // Everyone at home sees all floors.
+    "/house/floors",
     // What one person has chosen for themselves, or whoever runs the hub for everyone.
     "/ai/autonomy",
     "/ai/autonomy/household",

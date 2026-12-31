@@ -197,11 +197,13 @@ pub fn warmth(devices: &[&Device]) -> Option<(f64, String)> {
 
 /// How warm it is inside: every room counts once, however many thermometers it has. What is in no room may be outside.
 pub fn warmth_inside(all: &[Device]) -> Option<(f64, String)> {
-    let mut rooms: Vec<&str> = all.iter().filter_map(|device| device.room.as_deref()).collect();
+    // Two rooms can have the same name.
+    let room_of = |device: &Device| device.room.clone().map(|name| (name, device.room_id));
+    let mut rooms: Vec<_> = all.iter().filter_map(room_of).collect();
     rooms.sort_unstable();
     rooms.dedup();
-    let of = |room: &str| {
-        let here: Vec<&Device> = all.iter().filter(|device| device.room.as_deref() == Some(room)).collect();
+    let of = |room| {
+        let here: Vec<&Device> = all.iter().filter(|device| room_of(device).as_ref() == Some(&room)).collect();
         warmth(&here)
     };
     let known: Vec<(f64, String)> = rooms.into_iter().filter_map(of).collect();

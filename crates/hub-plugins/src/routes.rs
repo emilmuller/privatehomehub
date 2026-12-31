@@ -4,12 +4,14 @@ use axum::{
     http::StatusCode,
     routing::{get, patch, post},
 };
+use hub_home::Doer;
 use hub_protocol::{
     ProblemCode, Role,
+    changes::DeletedBy,
     children::{ChildArea, Lasts},
     house::{
-        AddDevice, Adding, AirReport, AirTasks, AskAir, AskGraph, ChangeDevice, Device, Graph, Inside, Invitation,
-        Removed, UseDevice,
+        AddDevice, Adding, AirReport, AirTasks, AskAir, AskGraph, ChangeDevice, ChangeFloor, ChangeRoom, Device, Floor,
+        Graph, Inside, Invitation, Layout, NewFloor, NewRoom, Removed, Room, UseDevice,
     },
     plugins::{BuildPlugin, ChangePlugin, NewPlugin, PluginProgram, Plugins as List, Step},
 };
@@ -17,7 +19,7 @@ use hub_web::{Administrator, ApiError, Body, Gate, SignedIn, Wish};
 use hub_words::capital;
 use uuid::Uuid;
 
-use crate::{Plugins, PluginsError};
+use crate::{Plugins, PluginsError, layout};
 
 /// What the routes work with.
 #[derive(Clone, FromRef)]
@@ -29,6 +31,10 @@ struct RouterState {
 pub fn router(gate: Gate, plugins: Plugins) -> Router {
     Router::new()
         .route("/house", get(house))
+        .route("/house/rooms", get(rooms).post(add_room))
+        .route("/house/rooms/{id}", patch(change_room).delete(remove_room))
+        .route("/house/floors", post(add_floor))
+        .route("/house/floors/{id}", patch(change_floor).delete(remove_floor))
         .route("/house/adding", get(adding).post(add_device).delete(stop_adding))
         .route("/house/adding/{id}/air", get(air_tasks).post(air_heard))
         .route("/house/updates", post(check_updates))
@@ -64,11 +70,12 @@ async fn house(State(plugins): State<Plugins>, _: SignedIn) -> Reply<Vec<Device>
 
 async fn change_device(
     State(plugins): State<Plugins>,
-    _: SignedIn,
+    me: SignedIn,
     Path(id): Path<Uuid>,
     Body(change): Body<ChangeDevice>,
 ) -> Reply<Device> {
-    Ok(Json(plugins.change_device(id, change).await?))
+    let may_add_rooms = is_adult(&me).is_ok();
+    Ok(Json(plugins.change_device(id, change, may_add_rooms).await?))
 }
 
 async fn inside(State(plugins): State<Plugins>, _: SignedIn, Path(id): Path<Uuid>) -> Reply<Inside> {
@@ -84,12 +91,58 @@ async fn graph(
     Ok(Json(plugins.graph(id, graph).await?))
 }
 
-/// Which devices there are is up to the adults at home.
+/// Which devices and rooms there are is up to the adults at home.
 fn is_adult(me: &SignedIn) -> Result<(), ApiError> {
     match me.role {
         Role::Child => Err(ApiError::new(ProblemCode::NotAllowed, "Ask a parent to do this")),
         _ => Ok(()),
     }
+}
+
+async fn rooms(State(plugins): State<Plugins>, _: SignedIn) -> Reply<Layout> {
+    Ok(Json(plugins.layout().await?))
+}
+
+async fn add_room(State(plugins): State<Plugins>, me: SignedIn, Body(new): Body<NewRoom>) -> Reply<Room> {
+    is_adult(&me)?;
+    Ok(Json(layout::add_room(plugins.home(), new).await?))
+}
+
+async fn change_room(
+    State(plugins): State<Plugins>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(change): Body<ChangeRoom>,
+) -> Reply<Room> {
+    is_adult(&me)?;
+    Ok(Json(layout::change_room(plugins.home(), id, change).await?))
+}
+
+async fn remove_room(State(plugins): State<Plugins>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    is_adult(&me)?;
+    layout::remove_room(plugins.home(), id).await?;
+    Ok(Json(DeletedBy { change: Doer::change() }))
+}
+
+async fn add_floor(State(plugins): State<Plugins>, me: SignedIn, Body(new): Body<NewFloor>) -> Reply<Floor> {
+    is_adult(&me)?;
+    Ok(Json(layout::add_floor(plugins.home(), new).await?))
+}
+
+async fn change_floor(
+    State(plugins): State<Plugins>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(change): Body<ChangeFloor>,
+) -> Reply<Floor> {
+    is_adult(&me)?;
+    Ok(Json(layout::change_floor(plugins.home(), id, change).await?))
+}
+
+async fn remove_floor(State(plugins): State<Plugins>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    is_adult(&me)?;
+    layout::remove_floor(plugins.home(), id).await?;
+    Ok(Json(DeletedBy { change: Doer::change() }))
 }
 
 async fn adding(State(plugins): State<Plugins>, _: SignedIn) -> Json<Option<Adding>> {

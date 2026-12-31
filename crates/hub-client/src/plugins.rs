@@ -1,7 +1,8 @@
 use hub_protocol::{
+    changes::DeletedBy,
     house::{
-        AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeDevice, Command, Device, Graph, Inside, Invitation,
-        Removed, UseDevice,
+        AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeDevice, ChangeFloor, ChangeRoom, Command, Device,
+        Floor, Graph, Inside, Invitation, Layout, NewFloor, NewRoom, Removed, Room, UseDevice,
     },
     plugins::{BuildPlugin, ChangePlugin, NewPlugin, PluginProgram, Plugins, Step},
 };
@@ -14,6 +15,38 @@ impl Session {
     /// Everything in the house that plugins know. Follow the topic [`HOUSE`](hub_protocol::house::HOUSE).
     pub async fn house(&self) -> Result<Vec<Device>, Error> {
         self.get("/house").await
+    }
+
+    /// The floors and rooms of the home. Follow the topics [`ROOMS`](hub_protocol::house::ROOMS),
+    /// [`FLOORS`](hub_protocol::house::FLOORS) and `entities`, where their names are. A hub before 0.5.0 has none.
+    pub async fn layout(&self) -> Result<Layout, Error> {
+        self.get("/house/rooms").await
+    }
+
+    pub async fn add_room(&self, new: &NewRoom) -> Result<Room, Error> {
+        self.post("/house/rooms", new).await
+    }
+
+    pub async fn change_room(&self, id: Uuid, change: &ChangeRoom) -> Result<Room, Error> {
+        read(self.send(Method::PATCH, &format!("/house/rooms/{id}"), |request| request.json(change)).await?).await
+    }
+
+    /// The devices in it are in no room afterwards.
+    pub async fn remove_room(&self, id: Uuid) -> Result<DeletedBy, Error> {
+        read(self.send(Method::DELETE, &format!("/house/rooms/{id}"), |request| request).await?).await
+    }
+
+    pub async fn add_floor(&self, new: &NewFloor) -> Result<Floor, Error> {
+        self.post("/house/floors", new).await
+    }
+
+    pub async fn change_floor(&self, id: Uuid, change: &ChangeFloor) -> Result<Floor, Error> {
+        read(self.send(Method::PATCH, &format!("/house/floors/{id}"), |request| request.json(change)).await?).await
+    }
+
+    /// Its rooms stay.
+    pub async fn remove_floor(&self, id: Uuid) -> Result<DeletedBy, Error> {
+        read(self.send(Method::DELETE, &format!("/house/floors/{id}"), |request| request).await?).await
     }
 
     /// Lets a device do something. `confirmed` says that somebody was asked, which careful commands need. How the

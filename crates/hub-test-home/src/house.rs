@@ -3,7 +3,12 @@ use std::time::Duration;
 use anyhow::Context as _;
 use hub_client::{
     Error, Session,
-    protocol::{Audience, house::SaveAutomation, plugins::BuildPlugin, wiki::SaveWikiPage},
+    protocol::{
+        Audience,
+        house::{ChangeDevice, Device, OWN, SaveAutomation},
+        plugins::BuildPlugin,
+        wiki::SaveWikiPage,
+    },
 };
 use uuid::Uuid;
 
@@ -19,7 +24,7 @@ pub async fn build(owner: &Session) -> Result<(), Error> {
 /// Whether the smart home of `hub-house` runs next to it, see its example `pretend`.
 pub async fn has_smart_home(owner: &Session) -> bool {
     for _ in 0..50 {
-        if owner.house().await.is_ok_and(|all| all.iter().any(|device| device.name == "Sofa lamp")) {
+        if owner.house().await.is_ok_and(|all| all.iter().any(|device| device.plugin == OWN)) {
             return true;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -78,6 +83,30 @@ async fn save(who: &Session, new: SaveAutomation) -> anyhow::Result<Uuid> {
     let saved = who.save_automation(&new).await?;
     let automation = saved.automation.with_context(|| format!("{name:?}: {:?}", saved.checked.mistakes))?;
     Ok(automation.id)
+}
+
+/// Where the devices of the simulated smart home are. Nobody has said it for the plug in the garage yet.
+pub async fn arrange(owner: &Session) -> Result<(), Error> {
+    const PLACES: [(&str, &str); 8] = [
+        ("Heater in the hallway", "Hall"),
+        ("Front door", "Hall"),
+        ("Smoke alarm", "Hall"),
+        ("Sofa lamp", "Living room"),
+        ("Bedroom blind", "Bedroom"),
+        ("Button at the bed", "Bedroom"),
+        ("Bathroom heating", "Bathroom"),
+        ("Outside", "Garden"),
+    ];
+    let all = owner.house().await?;
+    for (name, room) in PLACES {
+        // Such as “Outside temperature”. The other parts of it come along.
+        let is_it = |device: &&Device| device.name.starts_with(name) && device.room.is_none() && device.plugin == OWN;
+        if let Some(device) = all.iter().find(is_it) {
+            let change = ChangeDevice { room: Some(room.into()), ..ChangeDevice::default() };
+            owner.change_device(device.id, &change).await?;
+        }
+    }
+    Ok(())
 }
 
 /// What the simulated smart home does automatically, with an earlier version, and a page of the wiki that shows one.

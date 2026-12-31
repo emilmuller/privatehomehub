@@ -9,17 +9,18 @@ use gpui_kit::{
     Role, SharedString, Task, Window, canvas, div, linear_color_stop, linear_gradient, px, relative,
 };
 use hub_app::{OnDesktop, is_on_desktop, show_on_desktop, show_on_desktop_words};
-use hub_client::protocol::house::{ChangeDevice, Command, Device, DeviceKind, OWN};
+use hub_client::protocol::house::{ChangeDevice, Command, Device, DeviceKind, Room};
 use hub_ui::{
     ActiveStyle, AskName, Button, Icon, Kind, Picked, Reachable, StyledText, legible,
     motion::{self, Appears},
     open_menu, paper, region,
 };
-use hub_views::house::{self, step};
+use hub_views::house::{self, groups, step};
 use uuid::Uuid;
 
 use crate::{
     add,
+    arrange::OTHER_ROOMS,
     automations::AllAutomations,
     controls, page, signs,
     state::{House, act},
@@ -313,15 +314,19 @@ pub fn menu(device: &Device, on: MenuOn, place: Point<Pixels>, window: &mut Wind
         show_on_desktop(&widget, !is_on_desktop(&widget, cx), cx);
     }));
     // The name of a virtual device is in the code of its automation.
-    if device.details.made_by.is_none() {
+    let is_made = device.details.made_by.is_some();
+    if !is_made {
         options.push((Picked::from("Rename").icon(Icon::Named("rename")).divided(), |device, _, window, cx| {
             rename(device, window, cx);
         }));
     }
-    // Rooms come with plugins. The hub's own devices stand by themselves.
-    if device.plugin != OWN {
-        let move_it = Picked::from("Move to another room").icon(Icon::Named("door"));
-        options.push((move_it, |device, place, window, cx| ask_room(device, place, window, cx)));
+    let move_it = Picked::from("Move to another room").icon(Icon::Named("door"));
+    let move_it = if is_made { move_it.divided() } else { move_it };
+    options.push((move_it, |device, place, window, cx| ask_room(device, false, place, window, cx)));
+    if has_parts(device, cx) {
+        // Such as one button of a switch, which turns on the lamp in the next room.
+        let only = Picked::from("Move only this part").icon(Icon::Named("move"));
+        options.push((only, |device, place, window, cx| ask_room(device, true, place, window, cx)));
     }
     let (words, icon) = if device.hidden { ("Unhide", Icon::Eye) } else { ("Hide", Icon::Named("eye-off")) };
     options.push((Picked::from(words).icon(icon), |device, _, _, cx| {
@@ -366,31 +371,74 @@ pub fn rename(device: &Device, window: &mut Window, cx: &mut App) {
     AskName::new("Rename device", "Name", "Rename").now(name).ask(rename, |(), _, _| {}, window, cx);
 }
 
+/// Whether other parts of the same device are on the page as well.
+fn has_parts(device: &Device, cx: &mut App) -> bool {
+    let is_part = |other: &Device| {
+        other.id != device.id && !other.minor && !other.hidden && other.details.inside == device.details.inside
+    };
+    device.details.inside.is_some() && House::of(cx).read(cx).devices().is_some_and(|all| all.iter().any(is_part))
+}
+
 /// One of the rooms that there are, or a new one.
-pub fn ask_room(device: &Device, place: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    let id = device.id;
-    let rooms = House::of(cx).read(cx).rooms();
-    let mut options: Vec<Picked> =
-        rooms.iter().map(|room| Picked::from(room.clone()).chosen(device.room.as_ref() == Some(room))).collect();
-    options.push(Picked::from("New room").icon(Icon::Add).divided());
-    if device.room.is_some() {
-        options.push(Picked::from("No room"));
-    }
-    let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-        let to = |room: String| ChangeDevice { room: Some(room), ..Default::default() };
-        if let Some(room) = rooms.get(index) {
-            change(id, to(room.clone()), cx);
-        } else if index > rooms.len() {
-            change(id, to(String::new()), cx);
-        } else {
-            let go = move |room: String, cx: &mut App| {
-                change(id, to(room), cx);
-                Task::ready(Ok(()))
+fn ask_room(device: &Device, only_this_part: bool, place: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let (id, now) = (device.id, device.room_id);
+    let house = House::of(cx).read(cx);
+    let (layout, may_add) = (house.layout(), add::may_add(cx));
+    let mut options = Vec::new();
+    let mut rooms: Vec<Room> = Vec::new();
+    for (floor, on) in groups(&layout) {
+        for (index, room) in on.into_iter().enumerate() {
+            let option = Picked::from(room.name.clone()).chosen(now == Some(room.id));
+            let heading = match floor {
+                Some(floor) => floor.name.clone(),
+                None if layout.floors.is_empty() => String::new(),
+                None => OTHER_ROOMS.to_owned(),
             };
-            AskName::new("New room", "Name", "Create").ask(go, |(), _, _| {}, window, cx);
+            let begins = index == 0 && !heading.is_empty();
+            options.push(if begins { option.heading(heading) } else { option });
+            rooms.push(room.clone());
+        }
+    }
+    #[derive(Clone, Copy)]
+    enum Else {
+        New,
+        None,
+    }
+    let mut others = Vec::new();
+    if may_add {
+        others.push(Else::New);
+        options.push(Picked::from("New room").icon(Icon::Add).divided());
+    }
+    if now.is_some() {
+        others.push(Else::None);
+        let none = Picked::from("No room");
+        options.push(if may_add { none } else { none.divided() });
+    }
+    let to = move |name: String, room: Option<Uuid>| ChangeDevice {
+        room: Some(name),
+        room_id: room,
+        only_this_part,
+        ..Default::default()
+    };
+    let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+        if let Some(room) = rooms.get(index) {
+            // A hub that knows no ids goes by the name.
+            return change(id, to(room.name.clone(), Some(room.id)), cx);
+        }
+        match others.get(index - rooms.len()) {
+            Some(Else::None) => change(id, to(String::new(), None), cx),
+            Some(Else::New) => {
+                let go = move |room: String, cx: &mut App| {
+                    change(id, to(room, None), cx);
+                    Task::ready(Ok(()))
+                };
+                AskName::new("New room", "Name", "Create").ask(go, |(), _, _| {}, window, cx);
+            }
+            None => {}
         }
     };
-    open_menu(place, options, pick, window, cx);
+    // The menu before it is still closing.
+    window.defer(cx, move |window, cx| open_menu(place, options, pick, window, cx));
 }
 
 #[cfg(test)]

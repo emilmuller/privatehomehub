@@ -14,7 +14,7 @@ use hub_ui::{
     ActiveStyle, Button, HomeTile, Icon, Kind, Picked, StyledText, TILE_RADIUS, large_number, motion::Appears, region,
     tile_figure, tile_name,
 };
-use hub_views::house::{self, step};
+use hub_views::house::{self, Asked, step};
 use uuid::Uuid;
 
 use crate::{
@@ -52,8 +52,9 @@ impl DeviceWidget {
 
     /// All that somebody might want on the desktop, in the order of the page.
     pub fn all(cx: &mut App) -> Vec<Uuid> {
-        let all = House::of(cx).read(cx).devices().unwrap_or_default();
-        house::find(&all, &[], None, None).into_iter().map(|device| device.id).collect()
+        let house = House::of(cx).read(cx);
+        let all = house.devices().unwrap_or_default();
+        house::find(&all, &house.layout(), &[], &Asked::default()).into_iter().map(|device| device.id).collect()
     }
 
     /// None for one that is gone, or that the hub has not told about yet.

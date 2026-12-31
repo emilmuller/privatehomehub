@@ -12,11 +12,13 @@ mod adding;
 mod automations;
 mod firmware;
 mod inside;
+mod layout;
 
 pub use adding::*;
 pub use automations::*;
 pub use firmware::*;
 pub use inside::*;
+pub use layout::*;
 
 /// The table with the devices in the home database, and with that the topic that says that one has changed.
 pub const HOUSE: &str = "house_devices";
@@ -36,8 +38,12 @@ pub struct Device {
     /// More exactly what it is or measures, such as `garage`, `temperature` or `motion`.
     #[serde(default)]
     pub what: Option<String>,
+    /// The name of its room.
     #[serde(default)]
     pub room: Option<String>,
+    /// Which one that is in the [`Layout`] of the home. Two of them can have the same name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_id: Option<Uuid>,
     /// In one word for programs, such as `on`, `closed`, `heating`.
     #[serde(default)]
     pub state: Option<String>,
@@ -373,9 +379,15 @@ impl Command {
 pub struct ChangeDevice {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// An empty one takes it out of its room.
+    /// An empty one takes it out of its room, and an unknown one is a new room.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub room: Option<String>,
+    /// The same by the id of a room, which counts more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room_id: Option<Uuid>,
+    /// Everything else that is [`inside`](DeviceDetails::inside) the same device stays in its room. Otherwise it comes along.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_this_part: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hidden: Option<bool>,
 }

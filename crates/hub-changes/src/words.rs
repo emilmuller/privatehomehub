@@ -74,6 +74,8 @@ const HIDDEN: &[&str] = &[
     "code",
     "removed",
     "undone_at",
+    "rank",
+    "chosen",
 ];
 
 /// What the hub remembers for itself about something. It is undone with the rest, but tells people nothing.

@@ -7,10 +7,11 @@ mod graph;
 mod notes;
 mod plugins;
 pub mod preview;
+mod rooms;
 mod wishes;
 mod words;
 
-use hub_protocol::house::{AUTOMATIC, Command, Device, DeviceKind};
+use hub_protocol::house::{AUTOMATIC, Command, Device, DeviceKind, Layout, is_same};
 use uuid::Uuid;
 
 pub use adding::{AddStep, CodeKind, StepState, add_steps, grouped, kind_of_code, new_device};
@@ -18,32 +19,31 @@ pub use firmware::{about_update, how_far, share_done};
 pub use graph::{Mark, Range, Span, exactly, in_their_unit, levels, marks, yes_or_no};
 pub use notes::{AtHome, Note, Weight, at_home, notes, warmth, warmth_inside};
 pub use plugins::how_it_is;
+pub use rooms::{Over, Room, arranged, dragged, groups, ideas, place_in, rooms, things, with_ids};
 pub use wishes::{SETTLES, ToSend, Wishes};
 pub use words::{by_click, how, how_beside, icon, is_busy, level, measure, plain, question, says_nothing};
 
-/// What stands under each other for one room, or for everything that is in none.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Room<'a> {
-    pub name: Option<&'a str>,
-    pub scenes: Vec<&'a Device>,
-    /// What can be used.
-    pub tiles: Vec<&'a Device>,
-    /// What can only be looked at.
-    pub readings: Vec<&'a Device>,
-    /// Both, of what nobody looks for.
-    pub more: Vec<&'a Device>,
-    pub warmth: Option<(f64, String)>,
+/// Which devices somebody wants to see. All of it has to be true for each of them.
+#[derive(Debug, Clone, Default)]
+pub struct Asked {
+    /// The name of a room, also with its floor as in “Hall, Upstairs”.
+    pub room: Option<String>,
+    pub floor: Option<String>,
+    pub kind: Option<DeviceKind>,
 }
 
-/// Those that were asked for by name, in that order. Otherwise all that fit and are worth seeing.
-pub fn find(all: &[Device], ids: &[Uuid], room: Option<&str>, kind: Option<DeviceKind>) -> Vec<Device> {
+/// Those that were asked for by their ids, in that order. Otherwise all that fit and are worth seeing.
+pub fn find(all: &[Device], layout: &Layout, ids: &[Uuid], asked: &Asked) -> Vec<Device> {
     if !ids.is_empty() {
         return ids.iter().filter_map(|id| all.iter().find(|device| device.id == *id).cloned()).collect();
     }
     let fits = |device: &&Device| {
-        let here = device.room.as_deref().unwrap_or_default();
-        room.is_none_or(|wanted| wanted.eq_ignore_ascii_case(here))
-            && kind.is_none_or(|kind| kind == device.kind)
+        let room = device.room_id.and_then(|id| layout.room(id));
+        let floor = room.and_then(|room| layout.floor(room.floor?));
+        let names = device.room.clone().into_iter().chain(room.map(|room| layout.full_name(room)));
+        asked.room.as_ref().is_none_or(|wanted| names.into_iter().any(|name| is_same(&name, wanted)))
+            && asked.floor.as_ref().is_none_or(|wanted| floor.is_some_and(|floor| is_same(&floor.name, wanted)))
+            && asked.kind.is_none_or(|kind| kind == device.kind)
             && !device.hidden
             && !device.minor
     };
@@ -59,42 +59,6 @@ pub fn full_name(device: &Device, all: &[Device]) -> String {
         Some(room) if is_shared => format!("{}, {room}", device.name),
         _ => device.name.clone(),
     }
-}
-
-/// The names of all rooms, in the order of the alphabet.
-pub fn names_of_rooms(all: &[Device]) -> Vec<String> {
-    let mut rooms: Vec<_> = all.iter().filter_map(|device| device.room.clone()).collect();
-    rooms.sort_by_key(|room| room.to_lowercase());
-    rooms.dedup();
-    rooms
-}
-
-/// The room with the most in it first, and what is in none of them at the end.
-pub fn rooms(all: &[Device], with_hidden: bool) -> Vec<Room<'_>> {
-    let shown: Vec<&Device> = all.iter().filter(|device| with_hidden || !device.hidden).collect();
-    let mut names: Vec<Option<&str>> = shown.iter().map(|device| device.room.as_deref()).collect();
-    names.sort_by_key(|name| (name.is_none(), name.map(str::to_lowercase)));
-    names.dedup();
-    let room = |name: Option<&'_ str>| {
-        let here: Vec<&Device> = shown.iter().copied().filter(|device| device.room.as_deref() == name).collect();
-        let of = |wanted: &dyn Fn(&Device) -> bool| -> Vec<&Device> {
-            let mut some: Vec<&Device> = here.iter().copied().filter(|device| wanted(device)).collect();
-            some.sort_by_key(|device| (device.kind, device.name.to_lowercase()));
-            some
-        };
-        let is_scene = |device: &Device| device.kind == DeviceKind::Scene;
-        Room {
-            scenes: of(&|device| !device.minor && is_scene(device)),
-            tiles: of(&|device| !device.minor && !is_scene(device) && !device.can.is_empty()),
-            readings: of(&|device| !device.minor && !is_scene(device) && device.can.is_empty()),
-            more: of(&|device| device.minor),
-            warmth: name.and_then(|_| warmth(&here)),
-            name: None,
-        }
-    };
-    let mut rooms: Vec<_> = names.into_iter().map(|name| Room { name, ..room(name) }).collect();
-    rooms.sort_by_key(|room| (room.name.is_none(), std::cmp::Reverse(room.tiles.len())));
-    rooms
 }
 
 /// How a device will be once it has done something. What nobody can know stays as it is.
@@ -218,22 +182,5 @@ mod tests {
             step(&device(json!({ "kind": "climate", "target": target, "details": details })), turns).to
         };
         assert_eq!((of(20.6, 1.), of(20.7, -2.), of(21., 1.)), (json!(20.7), json!(20.5), json!(21.)));
-    }
-
-    #[test]
-    fn everything_has_its_place() {
-        let all = [
-            device(json!({ "name": "Roof", "can": ["on"] })),
-            device(json!({ "name": "Spots", "room": "kitchen", "can": ["on", "off"] })),
-            device(json!({ "name": "Battery", "room": "kitchen", "kind": "sensor", "minor": true })),
-            device(json!({ "name": "Air", "room": "Bath", "kind": "sensor", "what": "temperature", "value": 23 })),
-            device(json!({ "name": "Old", "room": "Attic", "hidden": true })),
-        ];
-        let names = |with_hidden| rooms(&all, with_hidden).iter().map(|room| room.name).collect::<Vec<_>>();
-        assert_eq!(names(false), [Some("kitchen"), Some("Bath"), None]);
-        assert_eq!(names(true)[1], Some("Attic"));
-        let rooms = rooms(&all, false);
-        assert_eq!((rooms[1].readings.len(), rooms[1].warmth.clone()), (1, Some((23., "°C".into()))));
-        assert_eq!((rooms[0].tiles.len(), rooms[0].more.len()), (1, 1));
     }
 }

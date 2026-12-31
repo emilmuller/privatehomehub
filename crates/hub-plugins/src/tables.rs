@@ -24,7 +24,7 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection, types::Json};
 use tokio::{sync::Mutex, time::Instant};
 use uuid::Uuid;
 
-use crate::lent::Changes;
+use crate::{layout, lent::Changes};
 
 /// What programs call the table with the devices.
 pub const DEVICES: &str = "devices";
@@ -107,6 +107,7 @@ pub(crate) const OF_A_DEVICE: &[(&str, Kind)] = &[
     ("kind", Kind::Text),
     ("what", Kind::Text),
     ("room", Kind::Text),
+    ("floor", Kind::Json),
     ("state", Kind::Text),
     ("is_on", Kind::Boolean),
     ("level", Kind::Number),
@@ -377,7 +378,7 @@ impl Tables {
     async fn read(&self, table: &str) -> Result<Rows, TableError> {
         let statement = if table == DEVICES {
             "select r.key, to_jsonb(r) - 'key' from (
-                 select key, their_name as name, kind, what, their_room as room, state, is_on, level, value, unit,
+                 select key, their_name as name, kind, what, their_room as room, their_floor as floor, state, is_on, level, value, unit,
                         target, mode, details, can, careful, reachable, minor
                  from house_devices where plugin = $1 and missing_since is null) r"
                 .to_owned()
@@ -541,7 +542,6 @@ impl Tables {
             let ids: Vec<Uuid> = new.iter().map(|_| Uuid::now_v7()).collect();
             let names: Vec<&str> = new.iter().map(|row| row["name"].as_str().unwrap_or_default()).collect();
             let keys: Vec<&str> = new.iter().map(|row| row["key"].as_str().unwrap_or_default()).collect();
-            let rooms: Vec<Option<&str>> = new.iter().map(|row| row["room"].as_str()).collect();
             sqlx::query(
                 "insert into entities (id, kind, name) select id, 'device', name from unnest($1::uuid[], $2::text[]) \
                  n (id, name)",
@@ -551,19 +551,18 @@ impl Tables {
             .execute(&mut *tx)
             .await?;
             sqlx::query(
-                "insert into house_devices (id, plugin, key, their_name, room, their_room)
-                 select id, $1, key, name, room, room
-                 from unnest($2::uuid[], $3::text[], $4::text[], $5::text[]) n (id, key, name, room)",
+                "insert into house_devices (id, plugin, key, their_name)
+                 select id, $1, key, name from unnest($2::uuid[], $3::text[], $4::text[]) n (id, key, name)",
             )
             .bind(self.plugin)
             .bind(&ids)
             .bind(&keys)
             .bind(&names)
-            .bind(&rooms)
             .execute(&mut *tx)
             .await?;
         }
-        // What somebody here has called it, or where they have put it, counts more than what it is called there.
+        layout::follow(tx, self.plugin, &rows).await?;
+        // What somebody here has called it counts more than what it is called there.
         sqlx::query(
             "update entities e set name = r.name, updated_at = now()
              from jsonb_to_recordset($2) r (key text, name text) join house_devices d on d.plugin = $1 and d.key = r.key
@@ -576,8 +575,8 @@ impl Tables {
         sqlx::query(
             "update house_devices d set
                  their_name = r.name,
-                 room = case when d.room is not distinct from d.their_room then r.room else d.room end,
                  their_room = r.room,
+                 their_floor = r.floor,
                  changed_at = case when (d.state, d.is_on, d.mode) is distinct from (r.state, r.is_on, r.mode)
                                    then now() else d.changed_at end,
                  kind = r.kind, what = r.what, state = r.state, is_on = r.is_on, level = r.level, value = r.value,
@@ -586,7 +585,7 @@ impl Tables {
                  reachable = coalesce(r.reachable, true),
                  silent_since = case when not r.reachable then coalesce(d.silent_since, now()) end, minor = coalesce(r.minor, false), missing_since = null
              from jsonb_to_recordset($2) r (
-                 key text, name text, kind text, what text, room text, state text, is_on boolean,
+                 key text, name text, kind text, what text, room text, floor jsonb, state text, is_on boolean,
                  level double precision, value double precision, unit text, target double precision, mode text,
                  details jsonb, can text[], careful text[], reachable boolean, minor boolean)
              where d.plugin = $1 and d.key = r.key",
@@ -603,14 +602,28 @@ impl Tables {
 static HOUSE: HubTables = HubTables::new(
     || sqlx::migrate!("./house"),
     "_house_migrations",
-    &[("house_devices", "plugin", "uuid"), ("house_devices", "key", "text")],
+    &[
+        ("house_devices", "plugin", "uuid"),
+        ("house_devices", "key", "text"),
+        ("house_floors", "id", "uuid"),
+        ("house_floors", "rank", "double precision"),
+        ("house_rooms", "floor", "uuid"),
+        ("house_rooms", "rank", "double precision"),
+        ("house_places", "device", "uuid"),
+        ("house_places", "room", "uuid"),
+        ("house_places", "chosen", "boolean"),
+    ],
 )
-.for_people(&[ForPeople {
-    table: "house_devices",
-    title: "Devices",
-    about: "Lamps, sensors and everything else in your smart home, as it is right now",
-    kind: "device",
-}]);
+.for_people(&[
+    ForPeople {
+        table: "house_devices",
+        title: "Devices",
+        about: "Lamps, sensors and everything else in your smart home, as it is right now",
+        kind: "device",
+    },
+    ForPeople { table: "house_rooms", title: "Rooms", about: "The rooms of your home", kind: "room" },
+    ForPeople { table: "house_floors", title: "Floors", about: "The floors that the rooms are on", kind: "floor" },
+]);
 
 /// What nobody looks for, and what changes with every click on a lamp.
 const NOT_FOUND: &[&str] = &[
@@ -631,6 +644,7 @@ const NOT_FOUND: &[&str] = &[
     "changed_at",
     "their_name",
     "their_room",
+    "their_floor",
     "missing_since",
     "silent_since",
     "from_smart_home",
@@ -639,7 +653,13 @@ const NOT_FOUND: &[&str] = &[
 /// Puts the table with the devices into the hub's database.
 pub async fn furnish(home: &Home) -> Result<(), HomeError> {
     HOUSE.furnish(home).await?;
-    home.leave_out_of_search(&[("house_devices", NOT_FOUND)]).await?;
+    home.leave_out_of_search(&[
+        ("house_devices", NOT_FOUND),
+        ("house_floors", &["rank"]),
+        ("house_rooms", &["rank"]),
+        ("house_places", &["*"]),
+    ])
+    .await?;
     home.follows_elsewhere(&["house_devices"], &["device"]).await
 }
 

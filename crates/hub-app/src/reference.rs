@@ -139,6 +139,7 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "task" => Icon::Named("check"),
         "project" => Icon::Named("suitcase"),
         "device" => Icon::Named("smart-home"),
+        "room" | "floor" => Icon::Named("door"),
         "feature_request" => Icon::Idea,
         // The AI may have made a table for it, and its icon may be called like that.
         kind => Icon::named(kind).unwrap_or(Icon::Table),

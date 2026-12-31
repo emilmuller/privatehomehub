@@ -17,19 +17,22 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::{get, post, put},
 };
-use common::{TestHub, family, hears, refusal};
+use common::{TestHub, family, form, hears, refusal};
 use futures::StreamExt;
 use hub_client::{
-    Error, Session,
+    Error, Hub as FoundHub, Session,
     protocol::{
-        ProblemCode,
-        house::{ChangeDevice, Command, Device, DeviceKind, HOUSE},
+        HubLink, ProblemCode,
+        house::{
+            ChangeDevice, ChangeFloor, ChangeRoom, Command, Device, DeviceKind, HOUSE, Layout, NewFloor, NewRoom, ROOMS,
+        },
         plugins::{BuildPlugin, ChangePlugin, Given, NewPlugin, Plugin, PluginState, Step},
     },
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use sqlx::Connection;
+use uuid::Uuid;
 
 const KEY: &str = "very secret key";
 
@@ -194,7 +197,12 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     anna.use_device(door.id, &Command::new("off"), true).await.unwrap();
 
     // What people decide stays when the service says something new.
-    let change = ChangeDevice { name: Some("Ceiling".into()), room: Some("Hall".into()), hidden: Some(true) };
+    let change = ChangeDevice {
+        name: Some("Ceiling".into()),
+        room: Some("Hall".into()),
+        hidden: Some(true),
+        ..ChangeDevice::default()
+    };
     anna.change_device(lamp.id, &change).await.unwrap();
     there.lock().lamps.get_mut("kitchen").unwrap().0 = true;
     let is_on = async || named(&emil, "Ceiling").await.filter(|lamp| lamp.is_on == Some(true));
@@ -265,6 +273,177 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     assert_eq!(left, 0);
     let safe = std::fs::read_dir(hub.folder.path().join("secrets")).unwrap();
     assert!(safe.count() > 0);
+}
+
+/// A plugin with whatever devices the test says.
+async fn devices_of_a_test() -> (Arc<Mutex<Value>>, String) {
+    let there = Arc::new(Mutex::new(json!([])));
+    let all = there.clone();
+    let router = Router::new().route("/", get(async move || Json(all.lock().clone())));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let code = format!(
+        "const plugin = {{ name: 'Rooms', icon: 'idea', about: 'For a test.', reaches: ['{address}'] }};
+         function keep_up() {{ replace('devices', get('http://{address}/')); return 1; }}"
+    );
+    (there, code)
+}
+
+/// Such as “Upstairs: Bedroom, Bathroom; Kitchen”, with the rooms that are on no floor at the end.
+fn plan_of(layout: &Layout) -> String {
+    let rooms = |floor| layout.on(floor).map(|room| room.name.as_str()).collect::<Vec<_>>().join(", ");
+    let floors = layout.floors.iter().map(|floor| format!("{}: {}", floor.name, rooms(Some(floor.id))));
+    floors.chain([rooms(None)]).collect::<Vec<_>>().join("; ")
+}
+
+#[tokio::test]
+async fn devices_are_in_the_rooms_of_the_home() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    assert_eq!(emil.layout().await.unwrap(), Layout::default());
+
+    // A system that knows rooms and floors brings them along.
+    let (there, code) = devices_of_a_test().await;
+    let switch = Uuid::now_v7();
+    let device = |key: &str, room: Value, floor: Value| {
+        let details = if key.starts_with("Button") { json!({ "inside": switch }) } else { json!({}) };
+        json!({ "key": key, "name": key, "kind": "light", "can": ["on", "off"], "details": details, "room": room,
+            "floor": floor })
+    };
+    let ground = json!({ "name": "Ground floor", "level": 0 });
+    let all = |kitchen: &str, bedroom: &str| {
+        json!([
+            device("Bed", json!(bedroom), json!({ "name": "Upstairs", "level": 1 })),
+            device("Oven", json!(kitchen), ground.clone()),
+            device("Kettle", json!(kitchen), ground.clone()),
+            device("Shelf", json!("Storage"), json!({ "name": "Basement", "level": -1 })),
+            device("Button 1", Value::Null, Value::Null),
+            device("Button 2", Value::Null, Value::Null),
+        ])
+    };
+    *there.lock() = all("Kitchen", "Bedroom");
+    done(emil.build_plugin(&built(code)).await.unwrap());
+    eventually("the devices", || named(&anna, "Bed")).await;
+    let plan = async || plan_of(&anna.layout().await.unwrap());
+    assert_eq!(plan().await, "Basement: Storage; Ground floor: Kitchen; Upstairs: Bedroom; ");
+    let room =
+        async |name: &str| anna.layout().await.unwrap().rooms.into_iter().find(|room| room.name == name).unwrap();
+    let device_named = async |name: &str| named(&anna, name).await.unwrap();
+    let kitchen = room("Kitchen").await;
+    assert_eq!(device_named("Oven").await.room_id, Some(kitchen.id));
+
+    // Somebody calls a room something else, also for what comes into it later.
+    let mut news = Box::pin(emil.changes());
+    // The first thing that it says is that it is connected.
+    news.next().await;
+    let name = |name: &str| ChangeRoom { name: Some(name.into()), ..ChangeRoom::default() };
+    anna.change_room(kitchen.id, &name(" Dining  kitchen ")).await.unwrap();
+    assert!(hears(&mut news, HOUSE).await);
+    assert_eq!(device_named("Oven").await.room.as_deref(), Some("Dining kitchen"));
+    // And there, somebody calls the bedroom something else.
+    let mut more = all("Kitchen", "Loft");
+    more.as_array_mut().unwrap().push(device("Fridge", json!("kitchen"), ground.clone()));
+    let bedroom = room("Bedroom").await;
+    *there.lock() = more;
+    let fridge = eventually("the fridge", || named(&anna, "Fridge")).await;
+    assert_eq!((fridge.room.as_deref(), fridge.room_id), (Some("Dining kitchen"), Some(kitchen.id)));
+    assert_eq!(room("Loft").await.id, bedroom.id);
+    assert_eq!(plan().await, "Basement: Storage; Ground floor: Dining kitchen; Upstairs: Loft; ");
+    let written: String =
+        hub.finds(None, "select string_agg(distinct room, ', ' order by room) from house_devices").await;
+    assert_eq!(written, "Dining kitchen, Loft, Storage", "whoever reads the table sees the same");
+
+    // Two rooms can have the same name, but not on one floor.
+    let floors = anna.layout().await.unwrap().floors;
+    let new = |name: &str, floor: Option<Uuid>| NewRoom { name: name.into(), floor };
+    let below = anna.add_room(&new("Bathroom", Some(floors[0].id))).await.unwrap();
+    assert!(hears(&mut news, ROOMS).await);
+    let again = anna.add_room(&new("bathroom", Some(floors[0].id))).await.unwrap_err();
+    assert_eq!(words(again), "There is already a room called “bathroom” on “Basement”");
+    let above = anna.add_room(&new("Bathroom", Some(floors[2].id))).await.unwrap();
+    let layout = anna.layout().await.unwrap();
+    assert_eq!(layout.full_name(&above), "Bathroom, Upstairs");
+    assert_eq!(layout.full_name(layout.room(kitchen.id).unwrap()), "Dining kitchen");
+    let to = |floor: usize, at: usize| ChangeRoom { floor: Some(Some(floors[floor].id)), at: Some(at), name: None };
+    assert!(words(anna.change_room(above.id, &to(0, 0)).await.unwrap_err()).contains("already a room"));
+    assert!(words(anna.add_room(&new(" ", None)).await.unwrap_err()).contains("Enter a name"));
+
+    // Everything can be sorted.
+    anna.change_room(above.id, &to(2, 0)).await.unwrap();
+    anna.change_room(below.id, &to(1, 0)).await.unwrap();
+    let attic = anna.add_floor(&NewFloor { name: "Attic".into(), at: None }).await.unwrap();
+    assert!(anna.add_floor(&NewFloor { name: "ATTIC".into(), at: None }).await.is_err());
+    let cellar = ChangeFloor { name: Some("Cellar".into()), at: None };
+    anna.change_floor(floors[0].id, &cellar).await.unwrap();
+    assert_eq!(
+        plan().await,
+        "Cellar: Storage; Ground floor: Bathroom, Dining kitchen; Upstairs: Bathroom, Loft; Attic: ; "
+    );
+    anna.change_floor(attic.id, &ChangeFloor { name: None, at: Some(1) }).await.unwrap();
+    anna.change_room(below.id, &to(1, 1)).await.unwrap();
+    assert_eq!(
+        plan().await,
+        "Cellar: Storage; Attic: ; Ground floor: Dining kitchen, Bathroom; Upstairs: Bathroom, Loft; "
+    );
+    anna.remove_floor(floors[1].id).await.unwrap();
+    assert_eq!(plan().await, "Cellar: Storage; Attic: ; Upstairs: Bathroom, Loft; Dining kitchen, Bathroom");
+
+    // The whole switch goes into a room, and then a single button into another one.
+    let put = |room: Uuid| ChangeDevice { room_id: Some(room), ..ChangeDevice::default() };
+    let first = device_named("Button 1").await.id;
+    assert_eq!(anna.change_device(first, &put(above.id)).await.unwrap().room.as_deref(), Some("Bathroom"));
+    assert_eq!(device_named("Button 2").await.room_id, Some(above.id));
+    let only = ChangeDevice { only_this_part: true, ..put(kitchen.id) };
+    anna.change_device(first, &only).await.unwrap();
+    assert_eq!(device_named("Button 2").await.room_id, Some(above.id));
+    let refused = anna.change_device(first, &put(Uuid::now_v7())).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::NotFound);
+    // An app that only knows names gets along, and a new name is a new room.
+    let called = |room: &str| ChangeDevice { room: Some(room.into()), ..ChangeDevice::default() };
+    assert_eq!(anna.change_device(first, &called("BATHROOM")).await.unwrap().room.as_deref(), Some("Bathroom"));
+    assert_eq!(anna.change_device(first, &called("Garage")).await.unwrap().room.as_deref(), Some("Garage"));
+    assert_eq!(anna.change_device(first, &called("")).await.unwrap().room, None);
+    assert!(plan().await.ends_with("Bathroom, Garage"));
+
+    // Without a room, its devices are in none, whatever the other system goes on saying.
+    let before = emil.create_restore_point("Before").await.unwrap();
+    anna.remove_room(kitchen.id).await.unwrap();
+    assert_eq!(device_named("Oven").await.room_id, None);
+    let mut other = all("Kitchen", "Loft");
+    other[1]["is_on"] = json!(true);
+    *there.lock() = other;
+    let oven =
+        eventually("the oven", async || named(&anna, "Oven").await.filter(|oven| oven.is_on == Some(true))).await;
+    assert_eq!((oven.room, oven.room_id), (None, None));
+    assert_eq!(refusal(anna.remove_room(kitchen.id).await.unwrap_err()), ProblemCode::NotFound);
+
+    // It comes back with everything in it.
+    emil.go_back_to(before.id).await.unwrap();
+    assert_eq!(room("Dining kitchen").await.id, kitchen.id);
+    assert_eq!(device_named("Oven").await.room_id, Some(kitchen.id));
+    let is_written = async || {
+        let count: i64 = hub.finds(None, "select count(*) from house_devices where room = 'Dining kitchen'").await;
+        (count == 3).then_some(())
+    };
+    eventually("the names in the table", is_written).await;
+
+    // Whoever removed it can bring it back right away, too, with everything in it.
+    let removed = anna.remove_room(kitchen.id).await.unwrap();
+    assert_eq!(device_named("Oven").await.room_id, None);
+    anna.undo_change(removed.change).await.unwrap();
+    eventually("the kitchen", async || device_named("Oven").await.room_id.filter(|room| *room == kitchen.id)).await;
+
+    // Children see all of it, and don't change which rooms there are.
+    let leo = emil.add_person("Leo").await.unwrap().id;
+    let link: HubLink = emil.invite(leo, true).await.unwrap().link.parse().unwrap();
+    let leo =
+        FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "blue tractor!")).await.unwrap();
+    assert_eq!(leo.layout().await.unwrap(), emil.layout().await.unwrap());
+    assert_eq!(refusal(leo.add_room(&new("Fort", None)).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(leo.remove_room(kitchen.id).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(words(leo.change_device(first, &called("Fort")).await.unwrap_err()), "There is no room called “Fort”");
+    leo.change_device(first, &put(kitchen.id)).await.unwrap();
 }
 
 #[tokio::test]

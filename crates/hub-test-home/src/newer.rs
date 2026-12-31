@@ -74,6 +74,7 @@ pub async fn automate(hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
     }
     let family = Family::come_home(hub).await?;
     if house::has_smart_home(&family.bob).await && lacks(data, AUTOMATIONS)? {
+        house::arrange(&family.bob).await?;
         house::automate(&family).await?;
     }
     Ok(family.leave().await?)

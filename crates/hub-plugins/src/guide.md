@@ -89,6 +89,8 @@ save('devices', { key: 'lamp-1', name: 'Ceiling', room: 'Kitchen', kind: 'light'
 - what: more exactly, such as garage, temperature, motion. state: one word. is_on. level: 0 to 100. value and unit: what
   it measures. target: what it should reach. mode: one of details.modes. minor: true for what nobody looks for, such as
   the battery of a sensor. reachable: false if it does not answer.
+- room: its name, if the other side knows it. floor: the name of the floor that the room is on, or { name, level } with 0
+  for the ground floor. Both only count until someone at home says something else.
 - details: { least, most, step, modes, color: '#ffb46b', warmth, warmest, coolest (kelvin), title, by }.
 - can: which of these it understands: on, off, open, close, stop, lock, unlock, disarm, play, pause, next, previous,
   run, start, dock, and with a value level, target, mode, warmth, color. careful: those of them that a person has to
