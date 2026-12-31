@@ -93,6 +93,9 @@ impl<'a, M: ScHost, C: Crypto, N: AttrChangeNotifier> PaseResponder<'a, M, C, N>
         // PBKDFParamRequest isn't blocked by a stale "session in progress"
         // marker left behind by an aborted handshake.
         let pake_failed = matches!(result, Ok(false) | Err(_));
+        if result.is_err() {
+            let _ = self.clear_session_timeout(&exchange);
+        }
 
         if pake_failed {
             let notify_mdns = || exchange.transport().notify_comm_window_changed();

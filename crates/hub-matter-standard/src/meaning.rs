@@ -143,6 +143,18 @@ fn time(since: Since, number: i128) -> Option<SystemTime> {
     SystemTime::UNIX_EPOCH.checked_add(after)
 }
 
+impl Since {
+    /// The way back: how a device says this moment.
+    pub fn count(self, at: SystemTime) -> Option<u64> {
+        let since_1970 = at.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+        match self {
+            Self::SecondsSince2000 => Some(since_1970.checked_sub(UNTIL_2000)?.as_secs()),
+            Self::MicrosecondsSince2000 => since_1970.checked_sub(UNTIL_2000)?.as_micros().try_into().ok(),
+            Self::MillisecondsSince1970 => since_1970.as_millis().try_into().ok(),
+        }
+    }
+}
+
 /// Short, for people who look for a fault and for the assistant. It is English and has the names of the standard.
 impl Display for Meaning {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {

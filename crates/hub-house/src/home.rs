@@ -1,0 +1,796 @@
+//! The smart home itself: which devices there are, what they say, and what they are told.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    path::Path,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
+use hub_automations::Origin;
+use hub_history::{History, HistoryError, Kind, Moment, Reading, Series};
+use hub_house_line::{News, OPEN_FILES, Row};
+use hub_matter::{Clock, Contact, Controller, Happened as Event, Heard, Said, State, Value};
+use hub_protocol::house::{
+    AUTOMATIC, AskGraph, ByHand, Command, Contact as ContactNow, ContactState, Fact, Graph, GraphColumn, GraphKind,
+    GraphMoment, Happened, Inside, MOST_COLUMNS,
+};
+use jiff::{SignedDuration, Timestamp};
+use parking_lot::{Mutex, RwLock};
+use serde_json::Value as Json;
+use tokio::{
+    sync::{Notify, broadcast, mpsc, watch},
+    time::{MissedTickBehavior, interval},
+};
+use uuid::Uuid;
+
+use crate::{
+    Entity, RecordedError, Secrets,
+    adding::Desk,
+    automations::{APP, Rules, Wanted, told},
+    firmware::{ForOne, Shelf},
+    house::{Around, OWN_NUMBERS},
+    matter::{self, Order, Values},
+    recorded::take_over,
+    store::{Known, Last, Store, StoreError},
+};
+
+/// So much of what the devices last said is lost in a power cut at most. The history loses less.
+const KEEP_EVERY: Duration = Duration::from_secs(60);
+/// Whoever looks at a device doesn't need its values more often.
+const TELL_EVERY: Duration = Duration::from_secs(1);
+/// So many of the last things that happened at a device are at hand. The history has all of them.
+pub(crate) const HAPPENED: usize = 50;
+/// What a device is called that has not said anything yet.
+pub(crate) const NEW: &str = "New device";
+/// The value in the history that says whether a device was there.
+pub(crate) const CONNECTED: &str = "connected";
+/// Words can't be in a graph. So many of them can be shown one by one.
+const MOST_MOMENTS: usize = 500;
+/// A device that says that something happened later than this from now has a wrong clock.
+const AHEAD: SignedDuration = SignedDuration::from_mins(2);
+/// A device that was gone tells what happened meanwhile. A lamp must not turn on because of a button that was pressed an
+/// hour ago, so rules only hear of what is as new as this.
+const FRESH: SignedDuration = SignedDuration::from_secs(10);
+
+#[derive(Debug, thiserror::Error)]
+pub enum SmartHomeError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    History(#[from] HistoryError),
+    #[error("The folder of the smart home can't be used: {0}")]
+    Folder(#[from] std::io::Error),
+    #[error("The keys of the smart home can't be opened: {0}")]
+    Safe(String),
+    /// In words for people.
+    #[error("{0}")]
+    Refused(String),
+}
+
+pub(crate) const NO_LONGER: &str = "This device no longer exists";
+
+pub(crate) fn refused<T>(words: impl Into<String>) -> Result<T, SmartHomeError> {
+    Err(SmartHomeError::Refused(words.into()))
+}
+
+/// Cheap to clone. Everything is written when the last one is dropped, or before that with [`SmartHome::keep`].
+#[derive(Clone)]
+pub struct SmartHome(pub(crate) Arc<Inner>);
+
+pub(crate) struct Inner {
+    pub store: Store,
+    pub history: History,
+    pub secrets: Secrets,
+    pub devices: Mutex<BTreeMap<Uuid, Device>>,
+    pub matter: RwLock<Option<Matter>>,
+    pub news: broadcast::Sender<News>,
+    pub desk: Desk,
+    pub shelf: Shelf,
+    pub rules: Rules,
+    /// Somebody adds a device that may need the Thread network.
+    pub wants_thread: Notify,
+}
+
+/// What the home reaches its devices with.
+#[derive(Debug, Clone)]
+pub struct Matter {
+    pub devices: Controller,
+    pub around: watch::Receiver<Around>,
+}
+
+pub(crate) struct Device {
+    pub known: Known,
+    contact: Contact,
+    heard: Option<Timestamp>,
+    pub values: Values,
+    happened: VecDeque<Happened>,
+    /// As the hub last heard of them.
+    pub rows: Vec<Row>,
+    /// The newer software that there is for it, and whether it gets it right now.
+    update: ForOne,
+    /// The parts that somebody set by hand, by their rows.
+    by_hand: BTreeMap<String, ByHand>,
+    /// When the device was started, if it says so.
+    started: Option<Timestamp>,
+    /// Something is not in the store yet.
+    is_new: bool,
+    /// Something was not told yet.
+    is_untold: bool,
+}
+
+impl Device {
+    fn new(known: Known, last: Last) -> Self {
+        let mut values = Values::default();
+        for (attribute, value, at) in last.values {
+            values.take(Said { attribute, value }, at);
+        }
+        let mut device = Self {
+            known,
+            contact: Contact::default(),
+            heard: last.heard,
+            values,
+            happened: last.happened.into(),
+            rows: Vec::new(),
+            update: ForOne::default(),
+            by_hand: BTreeMap::new(),
+            started: None,
+            is_new: false,
+            is_untold: false,
+        };
+        device.rows = device.see();
+        device
+    }
+
+    fn see(&self) -> Vec<Row> {
+        let mut rows =
+            matter::rows(self.known.id, &self.known.name, &self.values, self.contact.state == State::Connected);
+        for row in &mut rows {
+            if let Some(name) = self.known.parts.get(&row.key) {
+                row.name.clone_from(name);
+            }
+            row.details.update.clone_from(&self.update.version);
+            row.details.update_problem.clone_from(&self.update.problem);
+            row.details.is_updating = self.update.is_going;
+            row.details.by_hand = self.by_hand.get(&row.key).cloned();
+            if row.details.by_hand.is_some() {
+                row.can.push(AUTOMATIC.into());
+            }
+        }
+        rows
+    }
+
+    /// What it calls itself.
+    fn own_name(&self) -> &str {
+        let own = [5, 3].into_iter().find_map(|name| self.values.text(0, matter::cluster::INFORMATION, name));
+        own.unwrap_or(NEW)
+    }
+
+    /// The numbers of its maker and of the product.
+    pub fn made(&self) -> (u16, u16) {
+        let number = |name| {
+            let value = self.values.get(0, matter::cluster::INFORMATION, name).and_then(Value::as_int);
+            value.and_then(|value| u16::try_from(value).ok()).unwrap_or(0)
+        };
+        (number(2), number(4))
+    }
+
+    fn last(&self) -> Last {
+        let values = self.values.0.iter().map(|(at, (value, since))| (*at, value.clone(), *since));
+        Last { heard: self.heard, values: values.collect(), happened: self.happened.iter().cloned().collect() }
+    }
+
+    fn remember(&mut self, happened: Happened) {
+        self.happened.push_back(happened);
+        let too_many = self.happened.len().saturating_sub(HAPPENED);
+        self.happened.drain(..too_many);
+    }
+
+    /// Looks at the device as the hub sees it, and says what is different.
+    fn see_again(&mut self) -> Vec<News> {
+        let rows = self.see();
+        let changed: Vec<Row> = rows.iter().filter(|row| !self.rows.contains(row)).cloned().collect();
+        let is_gone = |old: &&Row| rows.iter().all(|row| row.key != old.key);
+        let gone: Vec<String> = self.rows.iter().filter(is_gone).map(|row| row.key.clone()).collect();
+        self.rows = rows;
+        let changed = (!changed.is_empty()).then_some(News::Changed { rows: changed });
+        let gone = (!gone.is_empty()).then_some(News::Gone { keys: gone });
+        changed.into_iter().chain(gone).collect()
+    }
+
+    /// When something happened. Few devices know what time it is. The others say how long after their start it was, and
+    /// also how long ago that is now. Says as well whether it has only just happened.
+    fn when(&self, at: Clock, heard: Timestamp) -> (Timestamp, bool) {
+        let said = match at {
+            Clock::Time(at) => i64::try_from(at).ok().and_then(|at| Timestamp::from_millisecond(at).ok()),
+            Clock::SinceStart(after) => {
+                let after = SignedDuration::from_millis(i64::try_from(after).unwrap_or(i64::MAX));
+                self.started.and_then(|started| started.checked_add(after).ok())
+            }
+        };
+        let said = said.filter(|said| *said <= heard + AHEAD).map(|said| said.min(heard));
+        let since = Timestamp::try_from(self.contact.since).unwrap_or(heard);
+        let is_connected = self.contact.state == State::Connected && heard.duration_since(since) > FRESH;
+        // The clock of a device that has been on for a month may be off by a minute.
+        let limit = if is_connected { AHEAD } else { FRESH };
+        let is_fresh = said.map_or(is_connected, |said| heard.duration_since(said) <= limit);
+        (said.unwrap_or(heard), is_fresh)
+    }
+
+    /// The name has changed. In code, the device keeps its name if a rule uses it.
+    fn is_renamed(&mut self, rules: &Rules) {
+        if self.known.in_code.as_ref().is_some_and(|name| !rules.uses(name)) {
+            self.known.in_code = None;
+        }
+    }
+}
+
+impl SmartHome {
+    /// Opens the smart home that is in this folder, or begins one.
+    pub fn open(folder: &Path) -> Result<Self, SmartHomeError> {
+        std::fs::create_dir_all(folder)?;
+        let (store, history) = (Store::open(&folder.join(OPEN_FILES[0]))?, History::open(&folder.join(OPEN_FILES[1]))?);
+        let secrets = Secrets::open(folder).map_err(|error| SmartHomeError::Safe(error.to_string()))?;
+        let devices = store.all()?.into_iter().map(|(known, last)| (known.id, Device::new(known, last)));
+        let devices = Mutex::new(devices.collect());
+        let (news, _) = broadcast::channel(1024);
+        Ok(Self(Arc::new(Inner {
+            store,
+            history,
+            secrets,
+            devices,
+            matter: RwLock::default(),
+            news,
+            desk: Desk::default(),
+            shelf: Shelf::default(),
+            rules: Rules::default(),
+            wants_thread: Notify::new(),
+        })))
+    }
+
+    /// The keys of its networks.
+    pub fn secrets(&self) -> &Secrets {
+        &self.0.secrets
+    }
+
+    /// Returns when somebody adds a device that may need the Thread network.
+    pub async fn wants_thread(&self) {
+        self.0.wants_thread.notified().await;
+    }
+
+    pub(crate) fn tell(&self, news: News) {
+        let _ = self.0.news.send(news);
+    }
+
+    /// Adds devices that belong to this home already, by their numbers in its Matter network. Those that are known get the
+    /// name.
+    pub fn take_over(&self, names: &BTreeMap<u64, String>) -> Result<usize, SmartHomeError> {
+        let mut devices = self.0.devices.lock();
+        let mut all = Vec::new();
+        for (node, name) in names {
+            match devices.values_mut().find(|device| device.known.node == *node) {
+                // Whoever has chosen a name here means that one.
+                Some(device) if device.known.is_named => {}
+                Some(device) => (device.known.name, device.known.is_named) = (name.clone(), true),
+                None => {
+                    let device = Device::new(Self::meet(*node, name, true), Last::default());
+                    devices.insert(device.known.id, device);
+                }
+            }
+        }
+        all.extend(devices.values().map(|device| &device.known));
+        self.0.store.keep(&all)?;
+        Ok(all.len())
+    }
+
+    /// Adds what Home Assistant has recorded about these devices to their history. Says how many values that were.
+    pub fn take_over_recorded(&self, file: &Path, entities: &[Entity]) -> Result<usize, RecordedError> {
+        let devices = self.0.devices.lock();
+        let devices = devices.values().map(|device| (device.known.node, device.known.id.to_string())).collect();
+        take_over(file, entities, &devices, &self.0.history)
+    }
+
+    fn meet(node: u64, name: &str, is_named: bool) -> Known {
+        let (id, added_at) = (Uuid::now_v7(), Timestamp::now());
+        Known {
+            id,
+            name: name.into(),
+            is_named,
+            parts: BTreeMap::new(),
+            node,
+            added_at,
+            last_event: None,
+            in_code: None,
+        }
+    }
+
+    /// A new device belongs to the home now.
+    pub(crate) fn welcome(&self, node: u64, name: Option<&str>) -> Result<Uuid, SmartHomeError> {
+        let device = Device::new(Self::meet(node, name.unwrap_or(NEW), false), Last::default());
+        self.0.store.keep(&[&device.known])?;
+        let id = device.known.id;
+        self.0.devices.lock().insert(id, device);
+        tracing::info!(name, "Added a device");
+        Ok(id)
+    }
+
+    /// Something is different with the software of a device.
+    pub(crate) fn look_again(&self, id: Uuid) {
+        let mut devices = self.0.devices.lock();
+        let Some(device) = devices.get_mut(&id) else { return };
+        device.update = self.0.shelf.there_is(device);
+        device.is_untold = true;
+        self.show(device);
+    }
+
+    /// Whether a new device has said what it is.
+    pub(crate) fn has_spoken(&self, id: Uuid) -> bool {
+        let devices = self.0.devices.lock();
+        devices.get(&id).is_none_or(|device| device.contact.state == State::Connected && !device.rows.is_empty())
+    }
+
+    /// A device doesn't belong to the home any more.
+    pub(crate) fn part_with(&self, id: Uuid) -> Result<(), SmartHomeError> {
+        let mut devices = self.0.devices.lock();
+        let Some(device) = devices.remove(&id) else { return refused(NO_LONGER) };
+        if let Err(error) = self.0.store.remove(id, device.known.node) {
+            devices.insert(id, device);
+            return Err(error.into());
+        }
+        self.0.history.silent(&id.to_string(), Timestamp::now());
+        self.0.rules.gone(id);
+        self.tell(News::Gone { keys: device.rows.into_iter().map(|row| row.key).collect() });
+        tracing::info!(name = device.known.name, "Removed a device");
+        Ok(())
+    }
+
+    /// The numbers of all devices that were removed. They may not know it.
+    pub fn removed(&self) -> Result<BTreeSet<u64>, SmartHomeError> {
+        Ok(self.0.store.removed()?)
+    }
+
+    /// The numbers of all devices in the Matter network, and what is known already of what has happened there.
+    pub fn nodes(&self) -> Vec<(u64, Option<u64>)> {
+        self.0.devices.lock().values().map(|device| (device.known.node, device.known.last_event)).collect()
+    }
+
+    /// Talks with the devices through this controller, and takes in what they say. Returns when it is gone, or when `until`
+    /// has come.
+    pub async fn live(
+        &self,
+        matter: Matter,
+        mut heard: mpsc::UnboundedReceiver<Heard>,
+        until: impl Future<Output = ()>,
+    ) {
+        tokio::pin!(until);
+        *self.0.matter.write() = Some(matter);
+        let (mut tell, mut keep) = (interval(TELL_EVERY), interval(KEEP_EVERY));
+        for ticks in [&mut tell, &mut keep] {
+            ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        }
+        loop {
+            tokio::select! {
+                one = heard.recv() => match one {
+                    Some(one) => self.take(one, Timestamp::now()),
+                    None => break,
+                },
+                () = &mut until => break,
+                _ = tell.tick() => self.tell_who_looks(),
+                _ = keep.tick() => self.keep(),
+            }
+        }
+        *self.0.matter.write() = None;
+        let nodes: Vec<u64> = self.nodes().into_iter().map(|(node, _)| node).collect();
+        for node in nodes {
+            self.take(Heard::Contact { node, contact: Contact::default() }, Timestamp::now());
+        }
+        self.keep();
+    }
+
+    fn take(&self, heard: Heard, at: Timestamp) {
+        let node = match &heard {
+            Heard::Said { node, .. } | Heard::Happened { node, .. } | Heard::Contact { node, .. } => *node,
+        };
+        let mut devices = self.0.devices.lock();
+        let id = devices.values().find(|device| device.known.node == node).map(|device| device.known.id);
+        let id = match id {
+            Some(id) => id,
+            // One of the hub's own, which isn't added yet or was just removed.
+            None if node >= OWN_NUMBERS || matches!(heard, Heard::Contact { .. }) => return,
+            None => {
+                let device = Device::new(Self::meet(node, NEW, false), Last::default());
+                let id = device.known.id;
+                devices.insert(id, device);
+                id
+            }
+        };
+        let Some(device) = devices.get_mut(&id) else { return };
+        device.is_new = true;
+        device.is_untold = true;
+        match heard {
+            Heard::Said { said, is_all, .. } => self.said(device, said, is_all, at),
+            Heard::Happened { happened, .. } => self.happened(device, happened, at),
+            Heard::Contact { contact, .. } => self.contact(device, contact, at),
+        }
+        // It may have the new software now.
+        device.update = self.0.shelf.there_is(device);
+        self.show(device);
+        if device.known.in_code.is_none() {
+            self.name_in_code(&devices);
+        }
+    }
+
+    /// Tells the hub and the rules what is different about a device. Nobody else can change anything meanwhile, so news come
+    /// in the order in which they are true.
+    fn show(&self, device: &mut Device) {
+        let news = device.see_again();
+        if !news.is_empty()
+            && let Some(told) = told(device)
+        {
+            self.0.rules.hear(vec![told]);
+        }
+        news.into_iter().for_each(|one| self.tell(one));
+    }
+
+    fn said(&self, device: &mut Device, said: Vec<Said>, is_all: bool, at: Timestamp) {
+        const RUNS_FOR: (u16, u32, u32) = (0, matter::cluster::DIAGNOSTICS, 2);
+        device.heard = Some(at);
+        let id = device.known.id.to_string();
+        for said in said {
+            for (series, reading) in matter::readings(&id, &said) {
+                // After a break, a device repeats all that it has. What is the same as before is nothing new.
+                let is_known = || self.0.history.latest(&series).is_some_and(|last| last.reading == reading);
+                if !(is_all && is_known()) {
+                    self.0.history.record(&series, at, reading);
+                }
+            }
+            let attribute = said.attribute;
+            if (attribute.endpoint, attribute.cluster, attribute.attribute) == RUNS_FOR {
+                let runs_for = said.value.as_int().map(SignedDuration::from_secs);
+                device.started = runs_for.and_then(|runs_for| at.checked_sub(runs_for).ok());
+            }
+            device.values.take(said, at);
+        }
+        if !device.known.is_named && device.known.name != device.own_name() {
+            device.known.name = device.own_name().to_owned();
+            device.is_renamed(&self.0.rules);
+        }
+    }
+
+    fn happened(&self, device: &mut Device, happened: Vec<Event>, at: Timestamp) {
+        device.heard = Some(at);
+        let id = device.known.id.to_string();
+        for event in happened {
+            let (when, is_fresh) = device.when(event.at, at);
+            let (series, happened) = matter::happened(&id, &event, when);
+            for what in matter::press(&device.values, &event).iter().filter(|_| is_fresh) {
+                self.0.rules.happened(device.known.id, event.endpoint, what);
+            }
+            let more = match &happened.value {
+                Json::Null => Reading::YesOrNo(true),
+                more => Reading::Parts(more.to_string().into()),
+            };
+            self.0.history.record(&series, happened.at, more);
+            device.known.last_event = device.known.last_event.max(Some(event.number));
+            device.remember(happened);
+        }
+        // Whoever starts again too early would hear all of it once more.
+        if let Err(error) = self.0.store.keep(&[&device.known]) {
+            tracing::error!(%error, "What happened at a device isn't kept");
+        }
+    }
+
+    fn contact(&self, device: &mut Device, contact: Contact, at: Timestamp) {
+        let (was, is) = (device.contact.state == State::Connected, contact.state == State::Connected);
+        let heard = contact.heard.and_then(|heard| Timestamp::try_from(heard).ok());
+        device.heard = device.heard.max(heard);
+        device.contact = contact;
+        if was == is {
+            return;
+        }
+        let id = device.known.id.to_string();
+        // Its values were true for as long as it was heard, and not until somebody noticed that it's gone.
+        let at = if is { at } else { device.heard.unwrap_or(at).min(at) };
+        if !is {
+            self.0.history.silent(&id, at);
+        }
+        let connected = Series { device: id, name: CONNECTED.into(), unit: None, kind: Kind::Holds };
+        self.0.history.record(&connected, at, Reading::YesOrNo(is));
+        tracing::info!(name = device.known.name, "{}", if is { "Connected" } else { "Connection lost" });
+    }
+
+    fn tell_who_looks(&self) {
+        for (id, device) in self.0.devices.lock().iter_mut() {
+            if std::mem::take(&mut device.is_untold) {
+                self.tell(News::Said { device: *id });
+            }
+        }
+    }
+
+    /// Copies the files that nobody else can read while they are open here. They are the same as if the program had ended.
+    pub fn copy_to(&self, folder: &Path) -> Result<(), SmartHomeError> {
+        self.keep();
+        self.keep_saved();
+        self.0.store.copy_to(&folder.join(OPEN_FILES[0]))?;
+        Ok(self.0.history.copy_to(&folder.join(OPEN_FILES[1]))?)
+    }
+
+    /// Writes down what the devices last said.
+    pub fn keep(&self) {
+        let mut devices = self.0.devices.lock();
+        let new: Vec<_> = devices.values().filter(|device| device.is_new).collect();
+        if new.is_empty() {
+            return;
+        }
+        let new: Vec<_> = new.into_iter().map(|device| (&device.known, device.last())).collect();
+        match self.0.store.keep_last(&new) {
+            Ok(()) => devices.values_mut().for_each(|device| device.is_new = false),
+            Err(error) => tracing::error!(%error, "What the devices last said isn't kept"),
+        }
+    }
+
+    /// Everything as it is now, and what changes from then on.
+    pub fn follow(&self) -> (Vec<Row>, broadcast::Receiver<News>) {
+        // Nothing can change in between.
+        let devices = self.0.devices.lock();
+        let mut rows: Vec<Row> = devices.values().flat_map(|device| device.rows.iter().cloned()).collect();
+        let news = self.0.news.subscribe();
+        // What the rules make may come once more in the news, and that's no harm.
+        rows.extend(self.0.rules.rows());
+        (rows, news)
+    }
+
+    /// What rules wanted to tell somebody while no hub was there.
+    pub fn messages(&self) -> Vec<News> {
+        self.0.rules.take_messages()
+    }
+
+    /// Everything about one device.
+    pub fn look(&self, id: Uuid) -> Result<Inside, SmartHomeError> {
+        let devices = self.0.devices.lock();
+        let Some(device) = devices.get(&id) else {
+            return self.0.rules.look(id).map_or_else(|| refused(NO_LONGER), Ok);
+        };
+        let mut about = matter::about(&device.values);
+        let added = device.known.added_at;
+        about.push(Fact::new("Added", added.strftime("%-d %B %Y").to_string()));
+        Ok(Inside {
+            name: device.known.name.clone(),
+            about,
+            firmware: self.0.shelf.about(device),
+            contact: contact_now(&device.contact, device.heard),
+            values: matter::values(&device.values),
+            happened: device.happened.iter().rev().cloned().collect(),
+        })
+    }
+
+    /// What one value of a device was over a time.
+    pub fn graph(&self, id: Uuid, ask: &AskGraph) -> Result<Graph, SmartHomeError> {
+        let name = match self.0.devices.lock().get(&id) {
+            Some(device) => name_of(device, &ask.key),
+            None => match self.0.rules.look(id) {
+                Some(made) => made
+                    .values
+                    .into_iter()
+                    .find(|value| value.key == ask.key)
+                    .map(|value| value.name)
+                    .unwrap_or_default(),
+                None => return refused(NO_LONGER),
+            },
+        };
+        let device = id.to_string();
+        // A value that has got another unit has two of them, and the last one counts.
+        let known = self.0.history.series(&device).into_iter().filter(|series| series.name == ask.key);
+        let known = known.filter_map(|series| Some((self.0.history.latest(&series)?, series)));
+        let Some((last, series)) = known.max_by_key(|(last, _)| last.at) else {
+            return Ok(Graph { name, ..Graph::default() });
+        };
+        let columns = ask.columns.min(MOST_COLUMNS) as usize;
+        let columns = self.0.history.graph(&series, ask.from, ask.to, columns)?;
+        let mut moments = self.0.history.moments(&series, ask.from, ask.to, MOST_MOMENTS + 1)?;
+        if moments.len() > MOST_MOMENTS {
+            moments.clear();
+        } else if let Some(before) = self.0.history.at(&series, ask.from)?.filter(|_| series.kind != Kind::Happens) {
+            moments.insert(0, before);
+        }
+        // When the device went away, nobody knows what the value is.
+        let shown = moments.iter().rev().chain([&last]).find(|moment| moment.reading != Reading::Silence);
+        let shows = match shown.map(|moment| &moment.reading) {
+            _ if series.kind == Kind::Happens => GraphKind::Events,
+            Some(Reading::YesOrNo(_)) => GraphKind::YesOrNo,
+            Some(Reading::Text(_) | Reading::Parts(_)) => GraphKind::Words,
+            _ => GraphKind::Numbers,
+        };
+        let columns = columns.into_iter().map(|column| GraphColumn {
+            numbers: column.numbers.map(|numbers| [numbers.lowest, numbers.highest, numbers.average]),
+            count: column.count,
+        });
+        Ok(Graph {
+            name,
+            shows,
+            columns: columns.collect(),
+            moments: moments.into_iter().map(moment).collect(),
+            unit: series.unit.as_deref().and_then(symbol),
+            last: Some(moment(last)),
+        })
+    }
+
+    /// Gives a part of a device another name, or without one, the name that it came with.
+    pub fn rename(&self, row: &str, name: &str) -> Result<(), SmartHomeError> {
+        let name = name.trim();
+        let mut devices = self.0.devices.lock();
+        let device = part_of(row).and_then(|(id, _)| devices.get_mut(&id));
+        let Some(device) = device else { return self.not_ours(|_, one| one.key == row, "Change its name there.") };
+        if device.rows.len() < 2 {
+            device.known.is_named = !name.is_empty();
+            device.known.name = if name.is_empty() { device.own_name() } else { name }.to_owned();
+            device.known.parts.clear();
+            device.is_renamed(&self.0.rules);
+        } else if name.is_empty() {
+            device.known.parts.remove(row);
+        } else {
+            device.known.parts.insert(row.into(), name.into());
+        }
+        self.0.store.keep(&[&device.known])?;
+        self.show(device);
+        self.name_in_code(&devices);
+        Ok(())
+    }
+
+    /// Has a part of a device do something for somebody. Returns when the device has said that it does it.
+    pub async fn order(&self, row: &str, command: &Command) -> Result<(), SmartHomeError> {
+        if let Some(done) = self.act(row, command).await {
+            return done;
+        }
+        if command.name == AUTOMATIC {
+            self.0.rules.automatic(row)?;
+            self.remember(row, command, APP, None);
+            return Ok(());
+        }
+        self.order_by(row, command, false, None).await?;
+        self.0.rules.by_hand(row, command);
+        Ok(())
+    }
+
+    /// A part of a device is set by hand while a rule wants something else, or it isn't any more.
+    pub(crate) fn is_by_hand(&self, row: &str, by_hand: Option<ByHand>) {
+        let mut devices = self.0.devices.lock();
+        let Some(device) = part_of(row).and_then(|(id, _)| devices.get_mut(&id)) else { return };
+        match by_hand {
+            Some(by_hand) => drop(device.by_hand.insert(row.into(), by_hand)),
+            None => drop(device.by_hand.remove(row)),
+        }
+        self.show(device);
+    }
+
+    /// The same for a rule, or for somebody if it's none. It goes into the history of the device, with how it went.
+    pub(crate) async fn order_by(
+        &self,
+        row: &str,
+        command: &Command,
+        stays_off: bool,
+        by: Option<&Origin>,
+    ) -> Result<(), SmartHomeError> {
+        let done = self.order_now(row, command, stays_off).await;
+        let problem = done.as_ref().err().map(ToString::to_string);
+        self.remember(row, command, &self.0.rules.started_by(by), problem.as_deref());
+        done
+    }
+
+    /// Writes down what was wanted of a device.
+    fn remember(&self, row: &str, command: &Command, by: &str, problem: Option<&str>) {
+        let Some((id, part)) = part_of(row) else { return };
+        let mut devices = self.0.devices.lock();
+        if let Some(device) = devices.get_mut(&id) {
+            let at = Timestamp::now();
+            let (series, happened) = Wanted { command, by, problem }.happened(&id.to_string(), part, at);
+            self.0.history.record(&series, at, Reading::Parts(happened.value.to_string().into()));
+            device.remember(happened);
+            (device.is_new, device.is_untold) = (true, true);
+        }
+    }
+
+    async fn order_now(&self, row: &str, command: &Command, stays_off: bool) -> Result<(), SmartHomeError> {
+        let Some((id, endpoint)) = part_of(row) else { return refused(NO_LONGER) };
+        let (node, name, orders) = {
+            let devices = self.0.devices.lock();
+            let Some(device) = devices.get(&id) else { return refused(NO_LONGER) };
+            let orders = matter::orders(&device.values, endpoint, command, stays_off);
+            (device.known.node, device.known.name.clone(), orders)
+        };
+        if orders.is_empty() {
+            return refused(format!("{name} can't do this"));
+        }
+        let Some(matter) = self.0.matter.read().clone() else { return refused("The smart home is still starting") };
+        for order in orders {
+            let done = match order {
+                Order::Command { endpoint, cluster, command, fields, is_timed } => matter
+                    .devices
+                    .command((node, endpoint, cluster, command), fields, is_timed)
+                    .await
+                    .map(drop::<Value>),
+                Order::Write(attribute, value) => matter.devices.write(node, vec![(attribute, value)]).await,
+            };
+            if let Err(error) = done {
+                return refused(format!("{name}: {error}"));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        let new = self.devices.get_mut().values().filter(|device| device.is_new);
+        let new: Vec<_> = new.map(|device| (&device.known, device.last())).collect();
+        if !new.is_empty()
+            && let Err(error) = self.store.keep_last(&new)
+        {
+            tracing::error!(%error, "What the devices last said isn't kept");
+        }
+    }
+}
+
+/// What a value or an event is called, without what it belongs to.
+fn name_of(device: &Device, key: &str) -> String {
+    if key == CONNECTED {
+        return "Connected".into();
+    }
+    let value = matter::values(&device.values).into_iter().find(|value| value.key == key).map(|value| value.name);
+    let event = || device.happened.iter().find(|happened| happened.key == key).map(|happened| happened.name.clone());
+    value.or_else(event).unwrap_or_default()
+}
+
+fn moment(at: Moment) -> GraphMoment {
+    GraphMoment {
+        at: at.at,
+        is_gone: at.reading == Reading::Silence,
+        value: match at.reading {
+            Reading::Silence | Reading::Nothing => Json::Null,
+            Reading::YesOrNo(value) => value.into(),
+            Reading::Whole(value) => value.into(),
+            Reading::Number(value) => value.into(),
+            Reading::Text(value) => value.as_ref().into(),
+            Reading::Parts(value) => serde_json::from_str(&value).unwrap_or_default(),
+        },
+    }
+}
+
+/// Which device a row is of, and which part of it.
+pub(crate) fn part_of(row: &str) -> Option<(Uuid, u16)> {
+    let mut parts = row.split('/');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+/// How people write the unit of a series. Those of virtual devices are written like this already.
+fn symbol(unit: &str) -> Option<String> {
+    let known: Result<hub_matter_standard::Unit, _> = serde_json::from_value(unit.into());
+    Some(known.map_or(unit, |unit| unit.symbol()).to_owned()).filter(|symbol| !symbol.is_empty())
+}
+
+fn contact_now(contact: &Contact, heard: Option<Timestamp>) -> ContactNow {
+    let time = |time: SystemTime| Timestamp::try_from(time).unwrap_or_default();
+    let mut way = vec![Fact::new("Protocol", "Matter")];
+    if let Some(place) = &contact.place {
+        way.push(Fact::new("Address", place.address.to_string()));
+        if let Some(idle) = place.pace.idle.filter(|_| place.pace.sleeps()) {
+            way.push(Fact::new("Wake-up interval", format!("{} s", f64::from(idle) / 1000.)));
+        }
+    }
+    if let Some(every) = contact.every {
+        way.push(Fact::new("Report interval", format!("{every} s")));
+    }
+    ContactNow {
+        state: match contact.state {
+            State::Connected => ContactState::Connected,
+            State::Connecting => ContactState::Connecting,
+            State::Silent => ContactState::Silent,
+            State::NotFound => ContactState::Missing,
+        },
+        since: time(contact.since),
+        heard,
+        failed: contact.failed,
+        problem: contact.problem.as_ref().map(ToString::to_string),
+        way,
+    }
+}

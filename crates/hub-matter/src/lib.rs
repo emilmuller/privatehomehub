@@ -7,13 +7,22 @@
 //! It doesn't know how a device is connected. Whoever starts it gives it a [`Wire`] that carries messages, such as the
 //! hub's own Thread antenna (`hub-thread`) or the network at home, and says where each device is ([`Place`]).
 //!
+//! New devices come into the home with [`Controller::add`]. It takes the [`Code`] that is printed on them, or an
+//! [`Invitation`] from another home.
+//!
 //! Values are what devices send, by number ([`Value`]). What they mean is another matter, and somebody else's.
 
+mod adding;
+mod code;
 mod controller;
+mod firmware;
+mod invite;
 mod keys;
 #[cfg(feature = "pretend")]
 pub mod pretend;
+mod radio;
 mod report;
+mod talk;
 mod value;
 mod wire;
 
@@ -29,8 +38,12 @@ use rs_matter::{
     dm::devices::test::{TEST_DEV_ATT, TEST_DEV_COMM, TEST_DEV_DET},
 };
 
+pub use adding::{AddError, Introduction, Networks, New, Packets, Step, Way, Wifi};
+pub use code::{Code, CodeError, Mark};
 pub use controller::{Contact, Controller, Heard, MatterError, State, Status};
+pub use firmware::{Firmware, UpdateError, UpdateStep};
 pub use hub_matter_standard::Value;
+pub use invite::Invitation;
 pub use keys::{Keys, KeysError};
 pub use report::{Attribute, Clock, Happened, Priority, Said, Where};
 pub use wire::{Datagram, Pace, Place, Wire, node_of};

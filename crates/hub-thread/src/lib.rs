@@ -5,10 +5,12 @@
 //! with an antenna on a USB port as its radio. So the hub is a router in the network like any lamp, it reaches each
 //! device directly, and devices register with it. It works the same on Windows, Linux and a Mac.
 //!
-//! [`Network::join`] joins a network with its dataset, which holds the keys. It never makes a new network by itself.
+//! [`Network::join`] joins a network with its dataset, which holds the keys. [`new_network`] makes the dataset of a new one.
 //! [`State`] says everything that this node knows of the network, so that people can see where a problem is. No key is
 //! ever in there.
 
+mod antenna;
+mod dataset;
 mod network;
 mod port;
 mod raw;
@@ -18,17 +20,19 @@ use std::net::{Ipv6Addr, SocketAddrV6};
 
 use serde::{Deserialize, Serialize};
 
+pub use antenna::Antenna;
+pub use dataset::new_network;
 pub use network::{Join, Network, Socket};
 pub use port::{Port, SPEED};
 pub use saved::{Keep, Saved};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ThreadError {
-    #[error("The antenna can’t be opened: {0}")]
+    #[error("The antenna can't be opened: {0}")]
     Port(#[from] std::io::Error),
-    #[error("The antenna doesn’t answer. It may have firmware for Zigbee and not for Thread")]
+    #[error("The antenna doesn't answer. It may have firmware for Zigbee and not for Thread")]
     Silent,
-    #[error("These aren’t the keys of a Thread network")]
+    #[error("These aren't the keys of a Thread network")]
     Dataset,
     #[error("OpenThread reports error {0}")]
     OpenThread(u32),

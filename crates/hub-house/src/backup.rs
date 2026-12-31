@@ -8,23 +8,26 @@ use std::{
     collections::BTreeMap,
     fs::File,
     io::{self, BufReader, Read},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use flate2::read::GzDecoder;
 use hub_matter::{Keys, KeysError};
 use serde_json::Value as Json;
 use tar::Archive;
+use tempfile::TempDir;
 use zeroize::Zeroizing;
+
+use crate::Entity;
 
 /// Longer files have something else in them than what is needed here.
 const LONGEST: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BackupError {
-    #[error("The backup can’t be read: {0}")]
+    #[error("The backup can't be read: {0}")]
     Io(#[from] io::Error),
-    #[error("This isn’t a backup of Home Assistant")]
+    #[error("This isn't a backup of Home Assistant")]
     NotABackup,
     #[error(
         "The backup is encrypted. Download it from the backup page of Home Assistant, which removes the encryption"
@@ -43,15 +46,22 @@ pub struct Backup {
     pub network: Option<Zeroizing<Vec<u8>>>,
     /// What people call their Matter devices, by the number of the device.
     pub names: BTreeMap<u64, String>,
+    /// The values of the Matter devices, by the names under which they are in `recorded`.
+    pub entities: Vec<Entity>,
+    recorded: Option<TempDir>,
 }
 
+/// Where Home Assistant writes down what its devices say.
+const RECORDED: &str = "home-assistant_v2.db";
+
 impl Backup {
-    pub fn open(file: impl AsRef<Path>) -> Result<Self, BackupError> {
-        Self::read(BufReader::with_capacity(1024 * 1024, File::open(file)?))
+    /// What was recorded can be much, so it is unpacked in this folder for as long as this is there.
+    pub fn open(file: impl AsRef<Path>, unpack: &Path) -> Result<Self, BackupError> {
+        Self::read(BufReader::with_capacity(1024 * 1024, File::open(file)?), unpack)
     }
 
-    pub fn read(from: impl Read) -> Result<Self, BackupError> {
-        let mut backup = Self::default();
+    pub fn read(from: impl Read, unpack: &Path) -> Result<Self, BackupError> {
+        let mut backup = Self { recorded: Some(tempfile::tempdir_in(unpack)?), ..Self::default() };
         let mut is_backup = false;
         for entry in Archive::new(from).entries()? {
             let mut entry = entry?;
@@ -71,6 +81,11 @@ impl Backup {
         if is_backup { Ok(backup) } else { Err(BackupError::NotABackup) }
     }
 
+    /// The file with what was recorded, if there is one.
+    pub fn recorded(&self) -> Option<PathBuf> {
+        self.recorded.as_ref().map(|folder| folder.path().join(RECORDED)).filter(|file| file.exists())
+    }
+
     /// Reads one of the archives inside.
     fn part(&mut self, from: impl Read) -> Result<(), BackupError> {
         for entry in Archive::new(from).entries()? {
@@ -83,6 +98,13 @@ impl Backup {
                 }
                 "thread.datasets" => self.network = network(&json(&mut entry)?),
                 "core.device_registry" => self.names = names(&json(&mut entry)?),
+                "core.entity_registry" => self.entities = entities(&json(&mut entry)?),
+                // What was written last is in a file of its own.
+                name if name.strip_prefix(RECORDED).is_some_and(|rest| rest.is_empty() || rest == "-wal") => {
+                    if let Some(folder) = &self.recorded {
+                        io::copy(&mut entry, &mut File::create(folder.path().join(name))?)?;
+                    }
+                }
                 _ => {}
             }
         }
@@ -125,6 +147,14 @@ fn names(file: &Json) -> BTreeMap<u64, String> {
     file["data"]["devices"].as_array().into_iter().flatten().filter_map(named).collect()
 }
 
+fn entities(file: &Json) -> Vec<Entity> {
+    let entity = |one: &Json| {
+        let is_matter = one["platform"] == "matter";
+        is_matter.then(|| Entity::read(one["entity_id"].as_str()?, one["unique_id"].as_str()?)).flatten()
+    };
+    file["data"]["entities"].as_array().into_iter().flatten().filter_map(entity).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use flate2::{Compression, write::GzEncoder};
@@ -150,9 +180,9 @@ mod tests {
         encoder.finish().unwrap()
     }
 
-    fn backup(about: &Json, files: &[(&str, Vec<u8>)]) -> Result<Backup, BackupError> {
+    fn backup(about: &Json, files: &[(&str, Vec<u8>)], unpack: &Path) -> Result<Backup, BackupError> {
         let files = [("./backup.json", about.to_string().into_bytes()), ("./homeassistant.tar.gz", packed(files))];
-        Backup::read(archive(&files).as_slice())
+        Backup::read(archive(&files).as_slice(), unpack)
     }
 
     #[test]
@@ -168,24 +198,34 @@ mod tests {
             device("deviceid_00000000000000AA-0000000000000011-3", json!("Behind a bridge"), Json::Null),
             { "identifiers": [["hue", "deviceid_1-2-MatterNodeDevice"]], "name": "Not Matter", "name_by_user": null },
         ]}});
+        let entities = json!({ "data": { "entities": [
+            { "entity_id": "switch.heater", "platform": "matter", "unique_id": "AA-000000000000000F-MatterNodeDevice-1-Plug-6-0" },
+            { "entity_id": "switch.other", "platform": "hue", "unique_id": "AA-000000000000000F-MatterNodeDevice-1-Plug-6-0" },
+        ]}});
         let files = [
+            ("data/.storage/core.entity_registry", entities.to_string().into_bytes()),
             ("data/.storage/thread.datasets", datasets.to_string().into_bytes()),
             ("data/.storage/core.device_registry", devices.to_string().into_bytes()),
             ("data/home-assistant_v2.db", vec![0; 100_000]),
         ];
-        let read = backup(&json!({ "protected": false }), &files).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let read = backup(&json!({ "protected": false }), &files, folder.path()).unwrap();
         assert_eq!(read.network.as_deref(), Some(&vec![0x0E, 8, 0, 0xFF]));
         assert_eq!(read.names, BTreeMap::from([(15, "Heater".to_owned()), (16, "Lamp".to_owned())]));
         assert!(read.keys.is_none());
+        assert_eq!(read.entities.iter().map(|one| one.id.as_str()).collect::<Vec<_>>(), ["switch.heater"]);
+        assert_eq!(read.recorded().unwrap().metadata().unwrap().len(), 100_000);
     }
 
     #[test]
     fn says_what_is_wrong() {
-        assert!(matches!(backup(&json!({ "protected": true }), &[]), Err(BackupError::Encrypted)));
+        let folder = tempfile::tempdir().unwrap();
+        let encrypted = backup(&json!({ "protected": true }), &[], folder.path());
+        assert!(matches!(encrypted, Err(BackupError::Encrypted)));
         let other = archive(&[("holiday.txt", b"Hello".to_vec())]);
-        assert!(matches!(Backup::read(other.as_slice()), Err(BackupError::NotABackup)));
-        assert!(Backup::read(&b"no archive"[..]).is_err());
-        let broken = backup(&json!({ "protected": false }), &[("data/chip.json", b"{}".to_vec())]);
+        assert!(matches!(Backup::read(other.as_slice(), folder.path()), Err(BackupError::NotABackup)));
+        assert!(Backup::read(&b"no archive"[..], folder.path()).is_err());
+        let broken = backup(&json!({ "protected": false }), &[("data/chip.json", b"{}".to_vec())], folder.path());
         assert!(matches!(broken, Err(BackupError::Keys(KeysError::NotTheFile))));
     }
 }

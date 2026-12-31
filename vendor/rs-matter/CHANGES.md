@@ -15,3 +15,11 @@ A controller connects with three messages, and the last one is `Sigma3`. If no a
 A device that says that it is busy is now told apart from one that refuses.
 
 Changed: `rs-matter-sc/src/case/casep.rs`, `rs-matter-sc/src/case/initiator.rs`.
+
+## Adding a device goes on after a wrong code
+
+A controller and a new device prove to each other that both know the code. When the controller found out that the code was wrong, it said nothing, and the device waited for the next message for a minute and refused everybody else until then. The controller now says so (`InvalidParameter`), and the device ends an attempt that was interrupted.
+
+A device that says that it is busy is now told apart from one that has another code.
+
+Changed: `rs-matter-sc/src/pase/initiator.rs`, `rs-matter-sc/src/pase/responder.rs`.

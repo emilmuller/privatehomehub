@@ -62,6 +62,10 @@ impl Value {
         if let Self::Text(value) = self { Some(value) } else { None }
     }
 
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        if let Self::Bytes(value) = self { Some(value) } else { None }
+    }
+
     pub fn as_list(&self) -> Option<&[Self]> {
         if let Self::List(value) = self { Some(value) } else { None }
     }

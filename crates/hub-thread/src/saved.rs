@@ -8,6 +8,16 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Saved(Vec<(u16, Vec<u8>)>);
 
+impl Saved {
+    /// The dataset of the network, which may have changed since this node joined.
+    pub fn dataset(&self) -> Option<&[u8]> {
+        self.0
+            .iter()
+            .find(|(key, _)| u32::from(*key) == openthread::sys::OT_SETTINGS_KEY_ACTIVE_DATASET as u32)
+            .map(|(_, value)| value.as_slice())
+    }
+}
+
 /// Hears of everything that has to be remembered, each time that it changes.
 pub type Keep = Box<dyn FnMut(&Saved) + Send>;
 

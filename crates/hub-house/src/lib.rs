@@ -1,13 +1,38 @@
-//! The devices of the house.
+//! The smart home. It is a program of its own next to the hub, so that lamps and the heating go on working while the hub is
+//! updated, restarted or broken. They talk over a line (`hub-house-line`).
 //!
-//! [`House`] brings together what the hub needs to talk with devices: its place in the Thread network
-//! (`hub-thread`) and the controller of the Matter devices (`hub-matter`). It keeps in touch with every device that
-//! shows up and belongs to this home.
-//!
-//! [`Backup`] is what the hub takes over from Home Assistant, so that nobody has to add their devices again.
+//! - [`SmartHome`] knows all devices, writes down what they say and tells them what to do. It has a history of every value
+//!   (`hub-history`).
+//! - [`House`] is the way to the devices: the network at home (`lan`), the place in the Thread network (`hub-thread`), and
+//!   the controller of the Matter devices (`hub-matter`). It keeps in touch with every device that belongs to this home.
+//! - `adding` brings new devices in and removes them. The app next to a new device lends the hub its Bluetooth (`air`).
+//! - `firmware` gives them new software, which the hub has found. The smart home has nothing to do with the internet.
+//! - `matter` makes something for people out of what a Matter device says, and orders for the device out of what people
+//!   want.
+//! - `automations` runs the rules that people and the assistant have written (`hub-automations`), also while the hub is gone.
+//! - [`Backup`] is what the hub takes over from Home Assistant, so that nobody has to add their devices again, and
+//!   `recorded` adds what it knows about the past.
+//! - `examples/pretend.rs` is a smart home with devices that only exist in memory, to try things with.
+//! - [`Secrets`] keeps the keys of the networks, and [`run`] is the program.
 
+mod adding;
+mod air;
+mod automations;
 mod backup;
+mod firmware;
+mod home;
 mod house;
+mod lan;
+mod matter;
+mod past;
+mod program;
+mod recorded;
+mod secrets;
+mod store;
 
 pub use backup::{Backup, BackupError};
-pub use house::{House, HouseError};
+pub use home::{Matter, SmartHome, SmartHomeError};
+pub use house::{Around, House, HouseError, Waiting};
+pub use program::{run, serve, take_restored};
+pub use recorded::{Entity, RecordedError};
+pub use secrets::Secrets;

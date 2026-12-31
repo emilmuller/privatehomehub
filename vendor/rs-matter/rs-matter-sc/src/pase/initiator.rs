@@ -206,7 +206,12 @@ impl<'a, M: ScHost, C: Crypto> PaseInitiator<'a, M, C> {
                 "PASE failed: general={:?}, proto_code={}",
                 status.general_code, status.proto_code
             );
-            return Err(ErrorCode::Invalid.into());
+            // Another handshake is in progress, or the last one was aborted a moment ago
+            let code = match status.general_code {
+                GeneralCode::Busy => ErrorCode::Busy,
+                _ => ErrorCode::Invalid,
+            };
+            return Err(code.into());
         }
 
         // Verify opcode
@@ -328,12 +333,17 @@ impl<'a, M: ScHost, C: Crypto> PaseInitiator<'a, M, C> {
 
         // Complete prover - this verifies cB and computes cA
         let mut ca = HMAC_HASH_ZEROED;
-        self.spake2p
-            .complete_prover(self.crypto, &prover_ctx, pa.reference(), pb, cb, &mut ca)
-            .map_err(|_| {
-                error!("PASE: cB verification failed (wrong password?)");
-                ErrorCode::Invalid
-            })?;
+        let verified =
+            self.spake2p
+                .complete_prover(self.crypto, &prover_ctx, pa.reference(), pb, cb, &mut ca);
+        if verified.is_err() {
+            error!("PASE: cB verification failed (wrong password?)");
+            // The responder waits for Pake3 otherwise, and refuses everybody else until then
+            // (Matter Core spec, 4.14.1.2)
+            exchange.rx_done()?;
+            let _ = complete_with_status(exchange, SCStatusCodes::InvalidParameter, &[]).await;
+            return Err(ErrorCode::Invalid.into());
+        }
 
         // Store cA for Pake3
         self.ca = ca;

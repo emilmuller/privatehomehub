@@ -16,14 +16,15 @@ use futures::{FutureExt, StreamExt, future::LocalBoxFuture, stream::FuturesUnord
 use rand_core::Rng;
 use rs_matter::{
     Matter,
+    bdx::PROTO_ID_BDX,
     crypto::Crypto,
     error::{Error, ErrorCode},
     im::{
-        AttrDataTag, AttrPath, CmdDataTag, CmdResp, EventFilter, EventPath, IMStatusCode, ImClient, OpCode,
-        PROTO_ID_INTERACTION_MODEL, ReportDataResp, StatusResp, SubscribeOutcome,
+        AttrPath, EventFilter, EventPath, IMStatusCode, ImClient, OpCode, PROTO_ID_INTERACTION_MODEL, ReportDataResp,
+        StatusResp, SubscribeOutcome,
     },
     sc::{PROTO_ID_SECURE_CHANNEL, SecureChannel, case::CaseInitiator},
-    tlv::{FromTLV, TLVElement, TLVTag, TlvError},
+    tlv::{FromTLV, TLVElement, TlvError},
     transport::{
         exchange::Exchange,
         network::{Address, NoNetwork},
@@ -37,9 +38,12 @@ use tokio::{
 };
 
 use crate::{
-    Attribute, Happened, Keys, KeysError, Pace, Place, Random, Said, Value, Where, Wire,
+    AddError, Attribute, Firmware, Happened, Invitation, Keys, KeysError, New, Pace, Place, Random, Said, Step,
+    UpdateError, UpdateStep, Value, Where, Wire,
+    firmware::Offers,
+    radio::Radio,
     report::Report,
-    value,
+    talk::{self, Command},
     wire::{In, Out},
 };
 
@@ -54,28 +58,28 @@ const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
 const SIGN_OF_LIFE: u16 = 60;
 const SIGN_OF_LIFE_ASLEEP: u16 = 600;
 
-/// So many connections begin at the same time. More only get in each other’s way: a radio network is slow, and the
+/// So many connections begin at the same time. More only get in each other's way: a radio network is slow, and the
 /// devices that pass messages on have little room for them.
 const BEGIN_TOGETHER: usize = 3;
 
-/// The next one doesn’t wait longer than this for a device that takes its time.
+/// The next one doesn't wait longer than this for a device that takes its time.
 const BEGIN_ANYWAY: Duration = Duration::from_secs(8);
 
 /// Why something didn't work.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MatterError {
-    #[error("The device isn’t in the network")]
+    #[error("The device isn't in the network")]
     NotFound,
-    #[error("The device doesn’t answer")]
+    #[error("The device doesn't answer")]
     Silent,
-    #[error("The device doesn’t belong to this home")]
+    #[error("The device doesn't belong to this home")]
     NotOurs,
     #[error("The device is busy")]
     Busy,
     #[error("The device refused: {0}")]
     Refused(Status),
-    #[error("The device answered something that can’t be understood: {0}")]
+    #[error("The device answered something that can't be understood: {0}")]
     Strange(String),
     #[error("The connection to the devices is closed")]
     Closed,
@@ -92,11 +96,11 @@ pub struct Status {
 impl std::fmt::Display for Status {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let known = match self.code {
-            0x7e | 0x9d => "it doesn’t allow that to this controller",
-            0x7f | 0x81 | 0x86 | 0xc3 | 0xc7 => "it can’t do that",
-            0x80 | 0x85 | 0x8d => "it doesn’t understand the request",
-            0x87 | 0xcf => "the value isn’t allowed",
-            0x88 => "the value can’t be changed",
+            0x7e | 0x9d => "it doesn't allow that to this controller",
+            0x7f | 0x81 | 0x86 | 0xc3 | 0xc7 => "it can't do that",
+            0x80 | 0x85 | 0x8d => "it doesn't understand the request",
+            0x87 | 0xcf => "the value isn't allowed",
+            0x88 => "the value can't be changed",
             0x89 | 0xc8 => "it has no memory left",
             0x94 => "it took too long",
             0x9c => "it is busy",
@@ -188,6 +192,7 @@ impl Default for Contact {
 }
 
 type Answer<T> = oneshot::Sender<Result<T, MatterError>>;
+type Updated = oneshot::Sender<Result<(), UpdateError>>;
 
 enum Job {
     Follow { node: u64, after: Option<u64> },
@@ -196,14 +201,9 @@ enum Job {
     Read { node: u64, what: Vec<Where>, answer: Answer<Vec<Said>> },
     Write { node: u64, what: Vec<(Attribute, Value)>, answer: Answer<()> },
     Command { node: u64, command: Command, answer: Answer<Value> },
-}
-
-struct Command {
-    endpoint: u16,
-    cluster: u32,
-    command: u32,
-    fields: Value,
-    is_timed: bool,
+    Invite { node: u64, made: (u16, u16), answer: Answer<Invitation> },
+    Add { new: Box<New>, steps: mpsc::UnboundedSender<Step>, answer: oneshot::Sender<Result<(), AddError>> },
+    Update { node: u64, firmware: Firmware, steps: mpsc::UnboundedSender<UpdateStep>, answer: Updated },
 }
 
 /// The controller of a home. The connections end when the last copy of it is dropped.
@@ -231,8 +231,12 @@ impl Controller {
             };
             let _ = began.send(Ok(()));
             let (devices, begins) = (RefCell::default(), Semaphore::new(BEGIN_TOGETHER));
-            let home = Home { matter: &matter, crypto: crate::crypto(), index, heard, devices, begins };
-            runtime.block_on(home.run(wire, asked));
+            let (radio, to_radio) = Radio::new();
+            let out = Out { to_devices: wire.to_devices, to_radio };
+            let from = In::new(wire.from_devices, radio.pieces.clone());
+            let (crypto, offers) = (crate::crypto(), Offers::default());
+            let home = Home { matter: &matter, crypto, keys, index, heard, devices, begins, radio, offers };
+            runtime.block_on(home.run(out, from, asked));
         };
         // Matter keeps all its connections in one piece, which is big while it is made.
         std::thread::Builder::new()
@@ -258,6 +262,52 @@ impl Controller {
     /// Doesn't talk with a device any longer.
     pub fn forget(&self, node: u64) {
         let _ = self.jobs.send(Job::Forget { node });
+    }
+
+    /// Adds a new device to the home, and says how far it is. Whoever drops this cancels it, and the device forgets all of
+    /// it. Somebody has to say where the device is ([`Controller::place`]) as soon as it shows up in the network.
+    pub async fn add(&self, new: New, steps: mpsc::UnboundedSender<Step>) -> Result<(), AddError> {
+        let (answer, answered) = oneshot::channel();
+        let job = Job::Add { new: Box::new(new), steps, answer };
+        self.jobs.send(job).map_err(|_| MatterError::Closed)?;
+        answered.await.map_err(|_| MatterError::Closed)?
+    }
+
+    /// Lets another home add this device as well, for a few minutes. `made` are the numbers of its maker and of the product.
+    pub async fn invite(&self, node: u64, made: (u16, u16)) -> Result<Invitation, MatterError> {
+        self.ask(|answer| Job::Invite { node, made, answer }).await
+    }
+
+    /// Gives a device new software, says how far it is, and is done when the device runs with it. Whoever drops this cancels
+    /// it, unless the device has all of it already.
+    pub async fn update(
+        &self,
+        node: u64,
+        firmware: Firmware,
+        steps: mpsc::UnboundedSender<UpdateStep>,
+    ) -> Result<(), UpdateError> {
+        let (answer, answered) = oneshot::channel();
+        let job = Job::Update { node, firmware, steps, answer };
+        self.jobs.send(job).map_err(|_| MatterError::Closed)?;
+        answered.await.map_err(|_| MatterError::Closed)?
+    }
+
+    /// Has a device forget this home, so that it can be added again. Nobody follows it any longer. When it doesn't answer, it
+    /// still thinks that it belongs here, and somebody has to reset it before it can be added anywhere.
+    pub async fn remove(&self, node: u64) -> Result<(), MatterError> {
+        const CREDENTIALS: u32 = 0x3E;
+        // Its number for this home is another one than for the others that it belongs to.
+        let own = Attribute { endpoint: 0, cluster: CREDENTIALS, attribute: 5 };
+        let said = self.read(node, vec![own.into()]).await?;
+        let index = said.into_iter().next().map(|said| said.value);
+        let index = index.ok_or_else(|| MatterError::Strange("it doesn't say which home this is".into()))?;
+        let done = self.command((node, 0, CREDENTIALS, 0x0A), Value::Struct(vec![(0, index)]), false).await;
+        self.forget(node);
+        match done {
+            // Many forget the home so fast that they can't say so any more.
+            Ok(_) | Err(MatterError::Silent) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     /// Asks a device for values. What it doesn't have is left out.
@@ -296,9 +346,9 @@ fn patience(pace: Pace) -> Duration {
     Duration::from_secs(10) + Duration::from_millis(pace.idle.unwrap_or(500).into()) * 12
 }
 
-struct Device {
+pub(crate) struct Device {
     node: u64,
-    place: watch::Sender<Option<Place>>,
+    pub place: watch::Sender<Option<Place>>,
     contact: RefCell<Contact>,
     /// Held while a connection is made, so that there is only one.
     connecting: Mutex<()>,
@@ -332,21 +382,27 @@ impl Device {
             news: Notify::new(),
         }
     }
+
+    pub fn node(&self) -> u64 {
+        self.node
+    }
 }
 
-struct Home<'a, C> {
-    matter: &'a Matter<'a>,
-    crypto: C,
+pub(crate) struct Home<'a, C> {
+    pub matter: &'a Matter<'a>,
+    pub crypto: C,
+    pub keys: Keys,
     index: NonZeroU8,
     heard: mpsc::UnboundedSender<Heard>,
     devices: RefCell<HashMap<u64, Rc<Device>>>,
     begins: Semaphore,
+    pub radio: Radio,
+    pub offers: Offers,
 }
 
 impl<C: Crypto> Home<'_, C> {
-    async fn run(self, wire: Wire, mut jobs: mpsc::UnboundedReceiver<Job>) {
+    async fn run(self, out: Out, from: In, mut jobs: mpsc::UnboundedReceiver<Job>) {
         let home = &self;
-        let (out, from) = (Out(wire.to_devices), In::new(wire.from_devices));
         let mut transport = pin!(home.matter.run(&home.crypto, out, from, NoNetwork));
         let mut working: FuturesUnordered<LocalBoxFuture<'_, ()>> = FuturesUnordered::new();
         for _ in 0..LISTENERS {
@@ -386,14 +442,7 @@ impl<C: Crypto> Home<'_, C> {
                     self.contact(&device, |contact| contact.place = place);
                 }
             }
-            Job::Forget { node } => {
-                if let Some(device) = self.devices.borrow_mut().remove(&node) {
-                    device.is_followed.set(false);
-                    device.subscription.set(None);
-                    device.news.notify_one();
-                }
-                self.matter.with_state(|state| state.sessions.remove_case_for_peer(self.index, node));
-            }
+            Job::Forget { node } => self.leave(node),
             Job::Read { node, what, answer } => {
                 let device = self.device(node);
                 work(async move { drop(answer.send(self.read(&device, &what).await)) }.boxed_local());
@@ -406,10 +455,36 @@ impl<C: Crypto> Home<'_, C> {
                 let device = self.device(node);
                 work(async move { drop(answer.send(self.command(&device, &command).await)) }.boxed_local());
             }
+            Job::Invite { node, made, answer } => {
+                let device = self.device(node);
+                work(async move { drop(answer.send(self.invite(&device, made).await)) }.boxed_local());
+            }
+            Job::Add { new, steps, answer } => work(self.add(*new, steps, answer).boxed_local()),
+            Job::Update { node, firmware, steps, mut answer } => {
+                let device = self.device(node);
+                let update = async move {
+                    let updated = tokio::select! {
+                        updated = self.update(&device, firmware, steps) => updated,
+                        () = answer.closed() => return,
+                    };
+                    let _ = answer.send(updated);
+                };
+                work(update.boxed_local());
+            }
         }
     }
 
-    fn device(&self, node: u64) -> Rc<Device> {
+    /// Has nothing to do with a device any longer.
+    pub fn leave(&self, node: u64) {
+        if let Some(device) = self.devices.borrow_mut().remove(&node) {
+            device.is_followed.set(false);
+            device.subscription.set(None);
+            device.news.notify_one();
+        }
+        self.matter.with_state(|state| state.sessions.remove_case_for_peer(self.index, node));
+    }
+
+    pub fn device(&self, node: u64) -> Rc<Device> {
         self.devices.borrow_mut().entry(node).or_insert_with(|| Rc::new(Device::new(node))).clone()
     }
 
@@ -468,7 +543,7 @@ impl<C: Crypto> Home<'_, C> {
     }
 
     /// Does something with a device that takes one conversation, within its time.
-    async fn within<T>(
+    pub async fn within<T>(
         &self,
         device: &Device,
         work: impl AsyncFnOnce(Exchange<'_>) -> Result<T, MatterError>,
@@ -477,11 +552,20 @@ impl<C: Crypto> Home<'_, C> {
         let pace = device.place.borrow().map(|place| place.pace).unwrap_or_default();
         let result = timeout(patience(pace), work(exchange)).await.unwrap_or(Err(MatterError::Silent));
         match &result {
-            // It may have been without power, and then it has forgotten what they agreed on.
-            Err(MatterError::Silent) => self.forget_session(device),
+            // It may have been without power, and then it has forgotten what they agreed on. What it has promised to say
+            // is gone as well, so whoever follows it doesn't wait for that and begins anew.
+            Err(MatterError::Silent) => self.begin_anew(device),
             _ => self.is_there(device),
         }
         result
+    }
+
+    /// Has forgotten what was agreed on with a device, as the device has.
+    pub fn begin_anew(&self, device: &Device) {
+        self.forget_session(device);
+        if device.subscription.take().is_some() {
+            device.news.notify_one();
+        }
     }
 
     fn is_there(&self, device: &Device) {
@@ -489,83 +573,24 @@ impl<C: Crypto> Home<'_, C> {
         device.contact.borrow_mut().heard = Some(SystemTime::now());
     }
 
-    async fn read(&self, device: &Device, what: &[Where]) -> Result<Vec<Said>, MatterError> {
+    pub async fn read(&self, device: &Device, what: &[Where]) -> Result<Vec<Said>, MatterError> {
         let _turn = device.reads.acquire().await;
-        let paths: Vec<AttrPath> = what.iter().map(AttrPath::from).collect();
+        let report = self.within(device, async |exchange| talk::read(exchange, what).await).await?;
         let is_one = matches!(what, [Where { endpoint: Some(_), cluster: Some(_), attribute: Some(_) }]);
-        self.within(device, async |exchange| {
-            let mut report = Report::default();
-            let request =
-                exchange.read_with(|request| request.attr_requests_from(&paths)?.fabric_filtered(false)?.end());
-            let mut piece = Some(request.await?);
-            while let Some(now) = piece {
-                report.add(&now.response()?)?;
-                piece = now.complete().await?;
-            }
-            match report.refused.first() {
-                Some((_, code)) if is_one => Err(MatterError::Refused(Status { code: *code, detail: None })),
-                _ => Ok(report.said),
-            }
-        })
-        .await
+        match report.refused.first() {
+            Some((_, code)) if is_one => Err(MatterError::Refused(Status { code: *code, detail: None })),
+            _ => Ok(report.said),
+        }
     }
 
     async fn write(&self, device: &Device, what: &[(Attribute, Value)]) -> Result<(), MatterError> {
         let _turn = device.order.lock().await;
-        self.within(device, async |exchange| {
-            let request = exchange.write_with(None, |request| {
-                let mut writes = request.write_requests()?;
-                for (Attribute { endpoint, cluster, attribute }, value) in what {
-                    let write = writes.push()?.path(*endpoint, *cluster, *attribute)?;
-                    writes =
-                        write.data(|to| value::write(value, &TLVTag::Context(AttrDataTag::Data as u8), to))?.end()?;
-                }
-                writes.end()?.end()
-            });
-            let answer = request.await?;
-            for written in answer.response()?.write_responses.iter() {
-                let status = written?.status;
-                if status.status != IMStatusCode::Success {
-                    let detail = status.cluster_status.map(NonZeroU8::get);
-                    return Err(MatterError::Refused(Status { code: status.status as u8, detail }));
-                }
-            }
-            Ok(())
-        })
-        .await
+        self.within(device, async |exchange| talk::write(exchange, what).await).await
     }
 
-    async fn command(&self, device: &Device, command: &Command) -> Result<Value, MatterError> {
+    pub async fn command(&self, device: &Device, command: &Command) -> Result<Value, MatterError> {
         let _turn = device.order.lock().await;
-        let Command { endpoint, cluster, command, fields, is_timed } = command;
-        self.within(device, async |exchange| {
-            // Time enough for the second message, and short enough that keeping the first one is of no use.
-            let limit = is_timed.then_some(10_000);
-            let request = exchange.invoke_with(limit, |request| {
-                let commands = request.suppress_response(false)?.timed_request(*is_timed)?.invoke_requests()?;
-                let one = commands.push()?.path(*endpoint, *cluster, *command)?;
-                one.data(|to| value::write(fields, &TLVTag::Context(CmdDataTag::Data as u8), to))?.end()?.end()?.end()
-            });
-            let mut said = Value::NOTHING;
-            let mut piece = Some(request.await?);
-            while let Some(now) = piece {
-                if let Some(answer) = now.response()? {
-                    for one in answer.invoke_responses.iter().flat_map(|answers| answers.iter()) {
-                        match one? {
-                            CmdResp::Cmd(answer) => said = value::read(&answer.data)?,
-                            CmdResp::Status(answer) if answer.status.status != IMStatusCode::Success => {
-                                let detail = answer.status.cluster_status.map(NonZeroU8::get);
-                                return Err(MatterError::Refused(Status { code: answer.status.status as u8, detail }));
-                            }
-                            CmdResp::Status(_) => {}
-                        }
-                    }
-                }
-                piece = now.complete().await?;
-            }
-            Ok(said)
-        })
-        .await
+        self.within(device, async |exchange| talk::command(exchange, command).await).await
     }
 
     // What a device says by itself.
@@ -707,8 +732,17 @@ impl<C: Crypto> Home<'_, C> {
 
     async fn listen(&self) {
         loop {
-            let Ok(exchange) = Exchange::accept(self.matter.transport()).await else { continue };
-            match timeout(Duration::from_secs(120), self.answer(exchange)).await {
+            let Ok(mut exchange) = Exchange::accept(self.matter.transport()).await else { continue };
+            let limit = Duration::from_secs(120);
+            let is_fetching = async { Ok(exchange.recv_fetch().await?.meta().proto_id == PROTO_ID_BDX) };
+            let answered = match timeout(limit, is_fetching).await {
+                // A whole file takes minutes, and has a limit for each piece.
+                Ok(Ok(true)) => Ok(self.fetches(exchange).await),
+                Ok(Ok(false)) => timeout(limit, self.answer(exchange)).await,
+                Ok(Err(error)) => Ok(Err(error)),
+                Err(late) => Err(late),
+            };
+            match answered {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => tracing::debug!(%error, "A device said something that led nowhere"),
                 Err(_) => tracing::debug!("A device began something and never ended it"),
@@ -722,18 +756,25 @@ impl<C: Crypto> Home<'_, C> {
             // A device may be the one that begins.
             PROTO_ID_SECURE_CHANNEL => SecureChannel::new(self.matter, &self.crypto, &()).handle(exchange).await,
             PROTO_ID_INTERACTION_MODEL if meta.proto_opcode == OpCode::ReportData as u8 => self.hear(exchange).await,
+            PROTO_ID_INTERACTION_MODEL if meta.proto_opcode == OpCode::InvokeRequest as u8 => {
+                self.asked(exchange).await
+            }
             PROTO_ID_INTERACTION_MODEL => status(&mut exchange, IMStatusCode::UnsupportedAccess).await,
             _ => Err(ErrorCode::InvalidProto.into()),
         }
     }
 
-    /// A device says what has changed, or only that it is still there.
-    async fn hear(&self, mut exchange: Exchange<'_>) -> Result<(), Error> {
-        let from = self.matter.with_state(|state| {
+    /// The device of this home that talks here, after it has proved who it is.
+    pub fn from(&self, exchange: &Exchange<'_>) -> Option<u64> {
+        self.matter.with_state(|state| {
             let session = state.sessions.get(exchange.id().session_id())?;
             (session.get_local_fabric_idx() == self.index.get()).then(|| session.get_peer_node_id())?
-        });
-        let device = from.and_then(|node| self.devices.borrow().get(&node).cloned());
+        })
+    }
+
+    /// A device says what has changed, or only that it is still there.
+    async fn hear(&self, mut exchange: Exchange<'_>) -> Result<(), Error> {
+        let device = self.from(&exchange).and_then(|node| self.devices.borrow().get(&node).cloned());
         let mut report = Report::default();
         loop {
             let (subscription, is_more, is_quiet) = {

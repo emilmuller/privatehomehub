@@ -1,11 +1,11 @@
 //! How messages get to devices and back.
 
-use std::net::SocketAddr;
+use std::{net::SocketAddr, rc::Rc};
 
 use rs_matter::{
     error::{Error, ErrorCode},
     transport::{
-        network::{Address, NetworkReceive, NetworkSend},
+        network::{Address, NetworkReceive, NetworkSend, btp::Btp},
         session::PeerMrpParams,
     },
 };
@@ -90,12 +90,20 @@ impl From<Pace> for PeerMrpParams {
     }
 }
 
-pub(crate) struct Out(pub UnboundedSender<Datagram>);
+pub(crate) struct Out {
+    pub to_devices: UnboundedSender<Datagram>,
+    pub to_radio: UnboundedSender<Vec<u8>>,
+}
 
 impl NetworkSend for Out {
     async fn send_to(&mut self, data: &[u8], to: Address) -> Result<(), Error> {
-        let address = to.udp().ok_or(ErrorCode::NoNetworkInterface)?;
-        self.0.send(Datagram { address, bytes: data.to_vec() }).map_err(|_| ErrorCode::NoNetworkInterface.into())
+        let bytes = data.to_vec();
+        let is_sent = match to {
+            Address::Btp(_) => self.to_radio.send(bytes).is_ok(),
+            Address::Udp(address) => self.to_devices.send(Datagram { address, bytes }).is_ok(),
+            _ => false,
+        };
+        is_sent.then_some(()).ok_or(ErrorCode::NoNetworkInterface.into())
     }
 }
 
@@ -103,18 +111,23 @@ pub(crate) struct In {
     from: UnboundedReceiver<Datagram>,
     /// It has come, but nobody has taken it yet.
     waiting: Option<Datagram>,
+    /// What comes over Bluetooth.
+    radio: Rc<Btp>,
 }
 
 impl In {
-    pub fn new(from: UnboundedReceiver<Datagram>) -> Self {
-        Self { from, waiting: None }
+    pub fn new(from: UnboundedReceiver<Datagram>, radio: Rc<Btp>) -> Self {
+        Self { from, waiting: None, radio }
     }
 }
 
 impl NetworkReceive for In {
     async fn wait_available(&mut self) -> Result<(), Error> {
         if self.waiting.is_none() {
-            self.waiting = Some(self.from.recv().await.ok_or(ErrorCode::NoNetworkInterface)?);
+            tokio::select! {
+                datagram = self.from.recv() => self.waiting = Some(datagram.ok_or(ErrorCode::NoNetworkInterface)?),
+                ready = self.radio.wait_available() => ready?,
+            }
         }
         Ok(())
     }
@@ -122,7 +135,17 @@ impl NetworkReceive for In {
     async fn recv_from(&mut self, buffer: &mut [u8]) -> Result<(usize, Address), Error> {
         loop {
             self.wait_available().await?;
-            let Some(Datagram { address, bytes }) = self.waiting.take() else { continue };
+            let Some(Datagram { address, bytes }) = self.waiting.take() else {
+                match self.radio.recv(buffer).await {
+                    Ok((length, from)) => return Ok((length, Address::Btp(from))),
+                    // Something is wrong with this one, and not with the others.
+                    Err(error) => {
+                        tracing::debug!(%error, "A message over Bluetooth can't be read");
+                        self.radio.reset();
+                        continue;
+                    }
+                }
+            };
             // Longer ones are no messages of Matter.
             if let Some(space) = buffer.get_mut(..bytes.len()) {
                 space.copy_from_slice(&bytes);

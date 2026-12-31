@@ -1,0 +1,738 @@
+//! The rules of the home next to its devices (`hub-automations`), and the devices that the rules make.
+//!
+//! The hub sends the files, and they stay here, so that everything goes on while the hub is updated or broken. The rules
+//! run in a thread of their own. They hear of each change of a device, and what they want goes through [`Doors`].
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque, hash_map::Entry},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use futures::{StreamExt, stream::FuturesUnordered};
+use hub_automations::{Around, Automations, Order, Origin, RuleFile, Shown, Told};
+use hub_history::{Kind, Reading, Series};
+use hub_house_line::{InCode, News, Place, Row, RuleLine, RulesNow};
+use hub_protocol::house::{ByHand, Command, Contact, ContactState, Fact, Happened, Inside, ValueNow};
+use jiff::{Timestamp, tz::TimeZone};
+use parking_lot::{Mutex, RwLock};
+use serde_json::{Map, Value as Json, json};
+use tokio::{
+    runtime::Handle,
+    sync::{mpsc, oneshot},
+    time::{MissedTickBehavior, interval},
+};
+use uuid::Uuid;
+
+use crate::{
+    SmartHome, SmartHomeError,
+    home::{CONNECTED, Device, HAPPENED, Inner, NEW, NO_LONGER, part_of, refused},
+};
+
+/// So many of the last things that the rules of a file did are kept.
+const LINES: usize = 30;
+/// So many messages wait while no hub is there.
+const MESSAGES: usize = 50;
+/// What the rules keep is written after this, and whoever looks at them hears of something new as often.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// What started something that a person or the assistant did.
+pub(crate) const APP: &str = "App";
+const FILES: &str = "files";
+const PLACE: &str = "place";
+
+#[derive(Default)]
+pub(crate) struct Rules {
+    run: RwLock<Option<Automations>>,
+    files: RwLock<Vec<RuleFile>>,
+    zone: RwLock<Option<TimeZone>>,
+    /// Latitude and longitude of the home.
+    at: RwLock<Option<(f64, f64)>>,
+    /// Somebody looks at what a change would do. One after the other, because each takes a processor for some seconds.
+    pub previews: tokio::sync::Mutex<()>,
+    /// The devices that they make, by the key of the first row.
+    made: Mutex<BTreeMap<String, Made>>,
+    saved: Mutex<Saved>,
+    lines: Mutex<Lines>,
+    /// The files with news that nobody was told yet.
+    untold: Mutex<BTreeSet<String>>,
+    /// Messages that no hub has heard yet.
+    messages: Mutex<VecDeque<News>>,
+    /// Names in code are being found.
+    is_naming: AtomicBool,
+}
+
+/// What the rules have kept, and what of it isn't written yet.
+#[derive(Default)]
+struct Saved {
+    all: BTreeMap<String, Map<String, Json>>,
+    new: BTreeMap<(String, String), Option<Json>>,
+}
+
+/// What the rules did last.
+#[derive(Default)]
+struct Lines {
+    /// By file, the newest last. The numbers go up.
+    of: BTreeMap<String, VecDeque<(u64, RuleLine)>>,
+    last: u64,
+    /// What isn't written yet, and what is to be forgotten.
+    new: BTreeMap<(String, u64), Option<RuleLine>>,
+}
+
+impl Lines {
+    fn add(&mut self, line: RuleLine) {
+        self.last += 1;
+        let file = line.file.clone().unwrap_or_default();
+        self.new.insert((file.clone(), self.last), Some(line.clone()));
+        let of = self.of.entry(file.clone()).or_default();
+        of.push_back((self.last, line));
+        while of.len() > LINES
+            && let Some((number, _)) = of.pop_front()
+        {
+            self.new.insert((file.clone(), number), None);
+        }
+    }
+}
+
+/// A virtual device, or a value of the home that people can change.
+struct Made {
+    /// It comes from the key, so that it stays the same.
+    id: Uuid,
+    file: String,
+    rows: Vec<Row>,
+    values: Vec<ValueNow>,
+    happened: VecDeque<Happened>,
+    /// Since when it answers, or doesn't.
+    since: Timestamp,
+    is_untold: bool,
+}
+
+impl Made {
+    fn is_there(&self) -> bool {
+        self.rows.iter().any(|row| row.reachable)
+    }
+
+    fn name(&self) -> &str {
+        self.rows.first().map(|row| row.name.as_str()).unwrap_or_default()
+    }
+
+    fn look(&self) -> Inside {
+        Inside {
+            name: self.name().to_owned(),
+            about: vec![Fact::new("Type", "Virtual device"), Fact::new("Automation", self.file.clone())],
+            contact: Contact {
+                state: if self.is_there() { ContactState::Connected } else { ContactState::Missing },
+                since: self.since,
+                heard: self.values.iter().map(|value| value.at).max(),
+                failed: 0,
+                problem: None,
+                way: Vec::new(),
+            },
+            firmware: None,
+            values: self.values.clone(),
+            happened: self.happened.iter().rev().cloned().collect(),
+        }
+    }
+}
+
+/// Something that somebody or a rule wanted from a device, for its history.
+pub(crate) struct Wanted<'a> {
+    pub command: &'a Command,
+    /// In words for people.
+    pub by: &'a str,
+    pub problem: Option<&'a str>,
+}
+
+impl Wanted<'_> {
+    /// How it goes into the history of a device.
+    pub fn happened(&self, device: &str, part: u16, at: Timestamp) -> (Series, Happened) {
+        let mut value = json!({ "Command": in_words(self.command), "Started by": self.by });
+        if let Some(problem) = self.problem {
+            value["Problem"] = problem.into();
+        }
+        let key = format!("{part}/command");
+        let series = Series { device: device.into(), name: key.clone(), unit: None, kind: Kind::Happens };
+        (series, Happened { key, part, group: "Control".into(), name: "Command".into(), value, at })
+    }
+}
+
+/// Such as `Target 21`.
+pub(crate) fn in_words(Command { name, to }: &Command) -> String {
+    let mut words = name.replace('_', " ");
+    if let Some(first) = words.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    match to {
+        Json::Null => words,
+        Json::String(to) => format!("{words} {to}"),
+        to => format!("{words} {to}"),
+    }
+}
+
+/// What the rules reach. They must not keep the home from ending.
+struct Doors {
+    home: Weak<Inner>,
+    orders: mpsc::UnboundedSender<Order>,
+}
+
+impl Doors {
+    fn home(&self) -> Option<SmartHome> {
+        self.home.upgrade().map(SmartHome)
+    }
+}
+
+impl Around for Doors {
+    fn order(&self, order: Order) {
+        let _ = self.orders.send(order);
+    }
+
+    fn publish(&self, file: &str, rows: Vec<Row>, values: Vec<Shown>) {
+        if let Some(home) = self.home() {
+            home.made(file, rows, values);
+        }
+    }
+
+    fn withdraw(&self, _: &str, keys: &[String]) {
+        let (Some(home), Some(first)) = (self.home(), keys.first()) else { return };
+        let mut all = home.0.rules.made.lock();
+        let Some(made) = all.remove(first) else { return };
+        home.0.history.silent(&made.id.to_string(), Timestamp::now());
+        // Whoever never heard of one doesn't mind to hear that it's gone.
+        home.tell(News::Gone { keys: made.rows.into_iter().map(|row| row.key).collect() });
+    }
+
+    fn saved(&self, file: &str) -> Map<String, Json> {
+        self.home().and_then(|home| home.0.rules.saved.lock().all.get(file).cloned()).unwrap_or_default()
+    }
+
+    fn save(&self, file: &str, name: &str, value: Option<Json>) {
+        let Some(home) = self.home() else { return };
+        let mut saved = home.0.rules.saved.lock();
+        let all = saved.all.entry(file.into()).or_default();
+        match &value {
+            Some(value) => drop(all.insert(name.into(), value.clone())),
+            None => drop(all.remove(name)),
+        }
+        saved.new.insert((file.into(), name.into()), value);
+    }
+
+    fn by_hand(&self, row: &str, by_hand: Option<hub_automations::ByHand>) {
+        let Some(home) = self.home() else { return };
+        let by_hand = by_hand.map(|hub_automations::ByHand { until, file, wants }| ByHand {
+            until: until.and_then(|until| Timestamp::from_millisecond(until).ok()),
+            automation: (!home.0.rules.is_private(&file)).then_some(file),
+            wants,
+        });
+        home.is_by_hand(row, by_hand);
+    }
+
+    fn tell(&self, file: &str, whom: &str, words: &str) {
+        let Some(home) = self.home() else { return };
+        let message = News::Message { file: file.into(), whom: whom.into(), words: words.into() };
+        // Whoever begins to follow takes these first.
+        let mut waiting = home.0.rules.messages.lock();
+        if let Err(message) = home.0.news.send(message) {
+            waiting.push_back(message.0);
+            let too_many = waiting.len().saturating_sub(MESSAGES);
+            waiting.drain(..too_many);
+        }
+    }
+
+    fn log(&self, file: Option<&str>, is_problem: bool, words: &str) {
+        let Some(home) = self.home() else { return };
+        match is_problem {
+            true => tracing::warn!(rule = file, "{words}"),
+            false => tracing::info!(rule = file, "{words}"),
+        }
+        let (at, file) = (Timestamp::now(), file.map(str::to_owned));
+        home.0.rules.note(RuleLine { at, file, is_problem, words: words.into(), ..RuleLine::default() });
+    }
+
+    fn offset(&self, at: i64) -> i32 {
+        offset(&self.home().map_or_else(TimeZone::system, |home| home.0.rules.zone()), at)
+    }
+}
+
+/// How many minutes the clocks of a time zone are ahead of UTC.
+pub(crate) fn offset(zone: &TimeZone, at: i64) -> i32 {
+    zone.to_offset(Timestamp::from_millisecond(at).unwrap_or_default()).seconds() / 60
+}
+
+impl Rules {
+    pub fn zone(&self) -> TimeZone {
+        self.zone.read().clone().unwrap_or_else(TimeZone::system)
+    }
+
+    pub fn place(&self) -> Option<(f64, f64)> {
+        *self.at.read()
+    }
+
+    pub fn files(&self) -> Vec<RuleFile> {
+        self.files.read().clone()
+    }
+
+    /// The virtual devices and values of all files: which file it is, the id in the history, and how it is now.
+    pub fn virtuals(&self) -> Vec<(String, Uuid, Vec<Row>, Vec<ValueNow>)> {
+        self.made
+            .lock()
+            .values()
+            .map(|made| (made.file.clone(), made.id, made.rows.clone(), made.values.clone()))
+            .collect()
+    }
+
+    /// What each file has kept.
+    pub fn saved(&self) -> BTreeMap<String, Map<String, Json>> {
+        self.saved.lock().all.clone()
+    }
+
+    fn note(&self, line: RuleLine) {
+        let file = line.file.clone();
+        self.lines.lock().add(line);
+        if let Some(file) = file {
+            self.untold.lock().insert(file);
+        }
+    }
+
+    /// Something is new about devices.
+    pub fn hear(&self, devices: Vec<Told>) {
+        if let Some(run) = &*self.run.read() {
+            run.hear(devices);
+        }
+    }
+
+    pub fn gone(&self, device: Uuid) {
+        if let Some(run) = &*self.run.read() {
+            run.gone(vec![device.to_string()]);
+        }
+    }
+
+    pub fn happened(&self, device: Uuid, part: u16, what: &str) {
+        if let Some(run) = &*self.run.read() {
+            run.happened(device.to_string(), format!("{device}/{part}"), what.into());
+        }
+    }
+
+    /// Somebody set something about a device, not a rule.
+    pub fn by_hand(&self, row: &str, command: &Command) {
+        if let Some(run) = &*self.run.read() {
+            run.by_hand(row.into(), command.clone());
+        }
+    }
+
+    /// The rules decide about a part of a device again.
+    pub fn automatic(&self, row: &str) -> Result<(), SmartHomeError> {
+        let run = self.run.read();
+        let Some(run) = &*run else { return refused("The smart home is still starting") };
+        run.automatic(row.into());
+        Ok(())
+    }
+
+    /// Whether code says this name. Then it can't change any more.
+    pub fn uses(&self, name: &str) -> bool {
+        self.files.read().iter().flat_map(|file| &file.devices).any(|used| used == name)
+    }
+
+    /// Everybody can see what happened at a device, but not what others call their own automations.
+    pub fn started_by(&self, by: Option<&Origin>) -> String {
+        match by {
+            None => APP.into(),
+            Some(by) if self.is_private(&by.file) => "A personal automation".into(),
+            Some(by) => format!("Automation {}", by.file),
+        }
+    }
+
+    fn rows_of(&self, file: &str) -> Vec<Row> {
+        self.made.lock().values().filter(|made| made.file == file).flat_map(|made| made.rows.clone()).collect()
+    }
+
+    fn is_private(&self, file: &str) -> bool {
+        self.files.read().iter().any(|one| one.name == file && one.is_private)
+    }
+
+    /// All rows of the devices that the rules make for everybody.
+    pub fn rows(&self) -> Vec<Row> {
+        let made = self.made.lock();
+        made.values().filter(|made| !self.is_private(&made.file)).flat_map(|made| made.rows.iter().cloned()).collect()
+    }
+
+    pub fn look(&self, id: Uuid) -> Option<Inside> {
+        self.made.lock().values().find(|made| made.id == id).map(Made::look)
+    }
+
+    /// The messages that nobody has heard yet.
+    pub fn take_messages(&self) -> Vec<News> {
+        self.messages.lock().drain(..).collect()
+    }
+}
+
+/// A device as the rules see it, once it has a name in code.
+pub(crate) fn told(device: &Device) -> Option<Told> {
+    let known = &device.known;
+    Some(Told {
+        id: known.id.to_string(),
+        name: known.name.clone(),
+        known_as: known.in_code.clone()?,
+        rows: device.rows.clone(),
+    })
+}
+
+fn id_of(key: &str) -> Uuid {
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&blake3::hash(key.as_bytes()).as_bytes()[..16]);
+    Uuid::new_v8(bytes)
+}
+
+fn reading(value: &Json, unit: Option<&str>) -> Reading {
+    match value {
+        Json::Null => Reading::Nothing,
+        Json::Bool(value) => Reading::YesOrNo(*value),
+        Json::Number(value) => match value.as_i64() {
+            // What is measured is a whole number only by chance.
+            Some(value) if unit.is_none() => Reading::Whole(value),
+            _ => Reading::Number(value.as_f64().unwrap_or(f64::NAN)),
+        },
+        Json::String(value) => Reading::Text(value.as_str().into()),
+        parts => Reading::Parts(parts.to_string().into()),
+    }
+}
+
+impl SmartHome {
+    /// Runs the rules from now on, until [`SmartHome::stop_rules`]. The devices that they make are there when this returns,
+    /// and answer once their rules run.
+    pub fn start_rules(&self) -> Result<(), SmartHomeError> {
+        let Inner { store, rules, .. } = &*self.0;
+        rules.saved.lock().all = store.saved()?;
+        let mut lines = Lines::default();
+        for (file, number, line) in store.lines()? {
+            lines.last = lines.last.max(number);
+            lines.of.entry(file).or_default().push_back((number, line));
+        }
+        *rules.lines.lock() = lines;
+        let place: Place = store.rules(PLACE)?.unwrap_or_default();
+        let files: Vec<RuleFile> = store.rules(FILES)?.unwrap_or_default();
+        rules.files.write().clone_from(&files);
+        let (orders, wishes) = mpsc::unbounded_channel();
+        let run = Automations::start(Doors { home: Arc::downgrade(&self.0), orders })?;
+        run.place(place.at);
+        (*rules.zone.write(), *rules.at.write()) = (zone(&place), place.at);
+        {
+            // Nothing can change in between.
+            let devices = self.0.devices.lock();
+            run.hear(devices.values().filter_map(told).collect());
+            run.files(files);
+            *rules.run.write() = Some(run);
+            self.name_in_code(&devices);
+        }
+        Handle::current().spawn(follow_orders(Arc::downgrade(&self.0), wishes));
+        Ok(())
+    }
+
+    pub fn stop_rules(&self) {
+        *self.0.rules.run.write() = None;
+        for made in self.0.rules.made.lock().values() {
+            self.0.history.silent(&made.id.to_string(), Timestamp::now());
+        }
+        self.keep_saved();
+    }
+
+    fn run(&self) -> Result<Automations, SmartHomeError> {
+        self.0.rules.run.read().clone().map_or_else(|| refused("The smart home is still starting"), Ok)
+    }
+
+    /// Runs these files from now on, and only these.
+    pub fn set_rules(&self, files: Vec<RuleFile>) -> Result<(), SmartHomeError> {
+        let run = self.run()?;
+        self.0.store.keep_rules(FILES, &files)?;
+        let before = std::mem::replace(&mut *self.0.rules.files.write(), files.clone());
+        let is_changed = |file: &&RuleFile| !(before.contains(file) && files.contains(file));
+        let changed = before.iter().chain(&files).filter(is_changed).map(|file| file.name.clone());
+        self.0.rules.untold.lock().extend(changed);
+        self.tell_whose(&before, &files);
+        run.files(files);
+        Ok(())
+    }
+
+    /// What a file makes comes and goes for everybody when somebody shares it or keeps it for themselves.
+    fn tell_whose(&self, before: &[RuleFile], files: &[RuleFile]) {
+        let was = |name: &str| before.iter().find(|file| file.name == name).map(|file| file.is_private);
+        for file in files.iter().filter(|file| was(&file.name).is_some_and(|was| was != file.is_private)) {
+            let rows = self.0.rules.rows_of(&file.name);
+            if rows.is_empty() {
+                continue;
+            }
+            self.tell(match file.is_private {
+                true => News::Gone { keys: rows.into_iter().map(|row| row.key).collect() },
+                false => News::Changed { rows },
+            });
+        }
+    }
+
+    pub fn set_place(&self, place: &Place) -> Result<(), SmartHomeError> {
+        self.0.store.keep_rules(PLACE, place)?;
+        (*self.0.rules.zone.write(), *self.0.rules.at.write()) = (zone(place), place.at);
+        self.run()?.place(place.at);
+        Ok(())
+    }
+
+    pub async fn rules_now(&self) -> Result<RulesNow, SmartHomeError> {
+        let (done, files) = oneshot::channel();
+        self.run()?.overview(move |files| drop(done.send(files)));
+        let mut files = files.await.or_else(|_| refused("The rules don't run right now"))?;
+        for file in files.iter_mut().filter(|file| self.0.rules.is_private(&file.file)) {
+            file.own = self.0.rules.rows_of(&file.file);
+        }
+        let mut lines: Vec<RuleLine> =
+            self.0.rules.lines.lock().of.values().flatten().map(|(_, line)| line.clone()).collect();
+        lines.sort_by_key(|line| line.at);
+        Ok(RulesNow { files, lines })
+    }
+
+    /// How the devices are called in code, and what they can do there.
+    pub async fn in_code(&self) -> Result<InCode, SmartHomeError> {
+        let devices: Vec<Told> = self.0.devices.lock().values().filter_map(told).collect();
+        let names = devices.iter().filter_map(|told| Some((told.id.parse().ok()?, told.known_as.clone()))).collect();
+        let (done, types) = oneshot::channel();
+        self.run()?.describe(devices, move |types| drop(done.send(types)));
+        Ok(InCode { names, types: types.await.or_else(|_| refused("The rules don't run right now"))? })
+    }
+
+    /// Somebody wants something from a device that a rule makes. None if there is none with this row.
+    pub(crate) async fn act(&self, row: &str, command: &Command) -> Option<Result<(), SmartHomeError>> {
+        let (name, id) = {
+            let made = self.0.rules.made.lock();
+            let made = made.values().find(|made| made.rows.iter().any(|one| one.key == row))?;
+            (made.name().to_owned(), made.id)
+        };
+        let (done, did) = oneshot::channel();
+        match self.run() {
+            Ok(run) => run.act(row.into(), command.clone(), move |did| {
+                let _ = done.send(did);
+            }),
+            Err(error) => return Some(Err(error)),
+        }
+        let is_done = did.await.unwrap_or(false);
+        let problem = (!is_done).then(|| format!("{name} can't do this"));
+        let at = Timestamp::now();
+        let (series, happened) =
+            Wanted { command, by: APP, problem: problem.as_deref() }.happened(&id.to_string(), 0, at);
+        self.0.history.record(&series, at, Reading::Parts(happened.value.to_string().into()));
+        if let Some(made) = self.0.rules.made.lock().values_mut().find(|made| made.id == id) {
+            made.happened.push_back(happened);
+            let too_many = made.happened.len().saturating_sub(HAPPENED);
+            made.happened.drain(..too_many);
+            made.is_untold = true;
+        }
+        Some(problem.map_or(Ok(()), refused))
+    }
+
+    /// Why a device that isn't one of the network can't be renamed or removed here.
+    pub(crate) fn not_ours<T>(&self, is_it: impl Fn(Uuid, &Row) -> bool, what: &str) -> Result<T, SmartHomeError> {
+        let made = self.0.rules.made.lock();
+        match made.values().find(|made| made.rows.iter().any(|row| is_it(made.id, row))) {
+            Some(made) => refused(format!("{} is made by the automation {}. {what}", made.name(), made.file)),
+            None => refused(NO_LONGER),
+        }
+    }
+
+    /// A virtual device is there, or has changed.
+    fn made(&self, file: &str, mut rows: Vec<Row>, values: Vec<Shown>) {
+        let Some(key) = rows.first().map(|row| row.key.clone()) else { return };
+        let (at, history) = (Timestamp::now(), &self.0.history);
+        let mut all = self.0.rules.made.lock();
+        let made = all.entry(key.clone()).or_insert_with(|| Made {
+            id: id_of(&key),
+            file: file.into(),
+            rows: Vec::new(),
+            values: Vec::new(),
+            happened: VecDeque::new(),
+            since: at,
+            is_untold: false,
+        });
+        let device = made.id.to_string();
+        for row in &mut rows {
+            row.details.inside = Some(made.id);
+        }
+        let was_there = made.is_there();
+        let before = std::mem::replace(&mut made.rows, rows);
+        let is_there = made.is_there();
+        if was_there != is_there {
+            made.since = at;
+            if !is_there {
+                history.silent(&device, at);
+            }
+            let connected = Series { device: device.clone(), name: CONNECTED.into(), unit: None, kind: Kind::Holds };
+            history.record(&connected, at, Reading::YesOrNo(is_there));
+        }
+        if is_there {
+            for Shown { key, name, value, unit } in values {
+                let reading = reading(&value, unit.as_deref());
+                let series =
+                    Series { device: device.clone(), name: key.clone(), unit: unit.clone(), kind: Kind::Holds };
+                if history.latest(&series).is_some_and(|last| last.reading == reading) {
+                    continue;
+                }
+                history.record(&series, at, reading);
+                let now = ValueNow { key, part: 0, group: String::new(), name, value, unit, at, is_technical: false };
+                match made.values.iter_mut().find(|known| known.key == now.key) {
+                    Some(known) => *known = now,
+                    None => made.values.push(now),
+                }
+                made.is_untold = true;
+            }
+        }
+        if self.0.rules.is_private(file) {
+            // It's part of what its automation is doing.
+            self.0.rules.untold.lock().insert(file.into());
+            return;
+        }
+        // While nobody else can change anything, so that news come in the order in which they are true.
+        let changed: Vec<Row> = made.rows.iter().filter(|row| !before.contains(row)).cloned().collect();
+        let is_gone = |old: &Row| made.rows.iter().all(|row| row.key != old.key);
+        let gone: Vec<String> = before.into_iter().filter(is_gone).map(|row| row.key).collect();
+        if !changed.is_empty() {
+            self.tell(News::Changed { rows: changed });
+        }
+        if !gone.is_empty() {
+            self.tell(News::Gone { keys: gone });
+        }
+    }
+
+    /// Finds a name in code for each device that has none yet. How it is made is a matter of the library.
+    pub(crate) fn name_in_code(&self, devices: &BTreeMap<Uuid, Device>) {
+        let rules = &self.0.rules;
+        let is_ready = |device: &&Device| device.known.in_code.is_none() && device.known.name != NEW;
+        let ready: Vec<(Uuid, String)> =
+            devices.values().filter(is_ready).map(|device| (device.known.id, device.known.name.clone())).collect();
+        let Some(run) = rules.run.read().clone().filter(|_| !ready.is_empty()) else { return };
+        if rules.is_naming.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let names = ready.iter().map(|(_, name)| name.clone()).collect();
+        let taken = devices.values().filter_map(|device| device.known.in_code.clone()).collect();
+        let home = Arc::downgrade(&self.0);
+        run.names(names, taken, move |found| {
+            if let Some(inner) = home.upgrade() {
+                SmartHome(inner).named(&ready, found);
+            }
+        });
+    }
+
+    fn named(&self, asked: &[(Uuid, String)], found: Vec<String>) {
+        let mut devices = self.0.devices.lock();
+        self.0.rules.is_naming.store(false, Ordering::Relaxed);
+        if found.len() != asked.len() {
+            return;
+        }
+        let mut told_now = Vec::new();
+        for ((id, name), in_code) in asked.iter().zip(found) {
+            // Somebody may have given it another name meanwhile.
+            let Some(device) = devices.get_mut(id).filter(|device| device.known.name == *name) else { continue };
+            device.known.in_code = Some(in_code);
+            if let Err(error) = self.0.store.keep(&[&device.known]) {
+                tracing::error!(%error, "The name of a device in code isn't kept");
+            }
+            told_now.extend(told(device));
+        }
+        self.0.rules.hear(told_now);
+        // Others may have come meanwhile.
+        self.name_in_code(&devices);
+    }
+
+    /// Writes down what the rules want to keep, and what they did.
+    pub(crate) fn keep_saved(&self) {
+        let lines = std::mem::take(&mut self.0.rules.lines.lock().new);
+        if !lines.is_empty()
+            && let Err(error) = self.0.store.keep_lines(&lines)
+        {
+            tracing::error!(%error, "What the rules did isn't kept");
+        }
+        let new = std::mem::take(&mut self.0.rules.saved.lock().new);
+        if !new.is_empty()
+            && let Err(error) = self.0.store.save(&new)
+        {
+            tracing::error!(%error, "What the rules want to keep isn't kept");
+        }
+    }
+
+    /// Whoever looks at the rules and their devices hears that there is something new.
+    fn tell_about_rules(&self) {
+        for made in self.0.rules.made.lock().values_mut().filter(|made| made.is_untold) {
+            made.is_untold = false;
+            // Nobody else knows that there is one.
+            if !self.0.rules.is_private(&made.file) {
+                self.tell(News::Said { device: made.id });
+            }
+        }
+        let files = std::mem::take(&mut *self.0.rules.untold.lock());
+        if !files.is_empty() {
+            self.tell(News::Rules { files: files.into_iter().collect() });
+        }
+    }
+}
+
+fn zone(place: &Place) -> Option<TimeZone> {
+    let name = place.time_zone.as_deref()?;
+    TimeZone::get(name).inspect_err(|error| tracing::warn!(%error, "The time zone of the home isn't known")).ok()
+}
+
+/// Has the devices do what the rules want, until the rules end. Each device does one after the other, so that a lamp knows
+/// how bright it should be before it goes on. One that takes long holds up none of the others.
+async fn follow_orders(home: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<Order>) {
+    let mut at_work = FuturesUnordered::new();
+    let mut waiting: HashMap<Option<Uuid>, VecDeque<Order>> = HashMap::new();
+    let begin = |home: SmartHome, order: Order| async move {
+        let device = part_of(&order.row).map(|(device, _)| device);
+        home.fulfil(order).await;
+        device
+    };
+    let mut look = interval(LOOK_EVERY);
+    look.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            order = orders.recv() => {
+                let (Some(order), Some(home)) = (order, home.upgrade().map(SmartHome)) else { return };
+                match waiting.entry(part_of(&order.row).map(|(device, _)| device)) {
+                    Entry::Occupied(mut others) => others.get_mut().push_back(order),
+                    Entry::Vacant(place) => {
+                        place.insert(VecDeque::new());
+                        at_work.push(begin(home, order));
+                    }
+                }
+            }
+            Some(device) = at_work.next() => {
+                let next = waiting.get_mut(&device).and_then(VecDeque::pop_front);
+                match (next, home.upgrade().map(SmartHome)) {
+                    (Some(order), Some(home)) => at_work.push(begin(home, order)),
+                    _ => drop(waiting.remove(&device)),
+                }
+            }
+            _ = look.tick() => {
+                let Some(home) = home.upgrade().map(SmartHome) else { return };
+                home.tell_about_rules();
+                home.keep_saved();
+            }
+        }
+    }
+}
+
+impl SmartHome {
+    async fn fulfil(self, Order { id, row, command, stays_off, origin }: Order) {
+        let done = self.order_by(&row, &command, stays_off, origin.as_ref()).await;
+        let problem = done.err().map(|error| error.to_string());
+        let (file, place) = origin.map_or((None, None), |origin| (Some(origin.file), origin.at));
+        self.0.rules.note(RuleLine {
+            at: Timestamp::now(),
+            file,
+            place,
+            is_problem: problem.is_some(),
+            words: problem.clone().unwrap_or_default(),
+            row: Some(row),
+            command: Some(command),
+        });
+        if let Ok(run) = self.run() {
+            run.answered(id, problem);
+        }
+    }
+}

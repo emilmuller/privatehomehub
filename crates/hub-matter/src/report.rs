@@ -83,7 +83,7 @@ pub enum Clock {
 pub(crate) struct Report {
     pub said: Vec<Said>,
     pub happened: Vec<Happened>,
-    /// Values that the device doesn’t give, with why.
+    /// Values that the device doesn't give, with why.
     pub refused: Vec<(Where, u8)>,
 }
 

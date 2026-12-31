@@ -26,24 +26,24 @@ use crate::Random;
 
 /// What the hub calls itself to devices, until it has a number of its own from the makers of Matter. This one is for
 /// trying things out, and devices don't look at it.
-const VENDOR: u16 = 0xFFF1;
+pub(crate) const VENDOR: u16 = 0xFFF1;
 /// The highest number that a node can have.
 const LAST_NODE: u64 = 0xFFFF_FFEF_FFFF_FFFF;
 
 /// Why the keys can't be used.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum KeysError {
-    #[error("This isn’t the file with the Matter keys of Home Assistant")]
+    #[error("This isn't the file with the Matter keys of Home Assistant")]
     NotTheFile,
     #[error("The file has no {0}")]
     Missing(&'static str),
-    #[error("The {0} can’t be read")]
+    #[error("The {0} can't be read")]
     Broken(&'static str),
-    #[error("The certificate and its key don’t belong together")]
+    #[error("The certificate and its key don't belong together")]
     DontMatch,
-    #[error("The devices use a group key that isn’t in the file")]
+    #[error("The devices use a group key that isn't in the file")]
     OtherGroupKey,
-    #[error("The keys can’t be used: {0}")]
+    #[error("The keys can't be used: {0}")]
     Refused(String),
 }
 
@@ -131,6 +131,47 @@ impl Keys {
         Ok(keys)
     }
 
+    /// All of it as text. It belongs in a safe.
+    pub fn to_text(&self) -> Zeroizing<String> {
+        let parts: [&[u8]; 6] = [
+            &self.root,
+            &self.intermediate,
+            &*self.signer,
+            &self.fabric.to_be_bytes(),
+            &self.node.to_be_bytes(),
+            &*self.group_key,
+        ];
+        let mut text = Zeroizing::new(String::with_capacity(2048));
+        for (at, part) in parts.into_iter().enumerate() {
+            if at > 0 {
+                text.push('.');
+            }
+            STANDARD.encode_string(part, &mut text);
+        }
+        text
+    }
+
+    /// The other way around.
+    pub fn from_text(text: &str) -> Result<Self, KeysError> {
+        const WHAT: &str = "text with the keys";
+        let parts = text.split('.').map(|part| STANDARD.decode(part).map(Zeroizing::new));
+        let parts: Vec<_> = parts.collect::<Result<_, _>>().map_err(|_| KeysError::Broken(WHAT))?;
+        let [root, intermediate, signer, fabric, node, group_key] = parts.as_slice() else {
+            return Err(KeysError::Broken(WHAT));
+        };
+        fn exactly<const LENGTH: usize>(part: &[u8]) -> Result<[u8; LENGTH], KeysError> {
+            part.try_into().map_err(|_| KeysError::Broken(WHAT))
+        }
+        Ok(Self {
+            root: root.to_vec(),
+            intermediate: intermediate.to_vec(),
+            signer: Zeroizing::new(exactly(signer)?),
+            fabric: u64::from_be_bytes(exactly(fabric)?),
+            node: u64::from_be_bytes(exactly(node)?),
+            group_key: Zeroizing::new(exactly(group_key)?),
+        })
+    }
+
     /// The number that devices know this home by. It is in the names under which they can be found.
     pub fn home(&self) -> Result<u64, KeysError> {
         let matter = crate::matter();
@@ -153,7 +194,7 @@ impl Keys {
     }
 
     /// Signs a certificate for somebody in this home, as the home itself has the number of the node.
-    fn sign(&self, node: u64, public: &CanonPkcPublicKey) -> Result<Vec<u8>, KeysError> {
+    pub(crate) fn sign(&self, node: u64, public: &CanonPkcPublicKey) -> Result<Vec<u8>, KeysError> {
         let crypto = crate::crypto();
         let is_root = self.intermediate.is_empty();
         let above = CertRef::new(TLVElement::new(if is_root { &self.root } else { &self.intermediate }));
@@ -299,6 +340,15 @@ mod tests {
         assert!(read == keys);
         assert_eq!(read.home().unwrap(), keys.home().unwrap());
         assert_eq!(read.node(), 112_233);
+    }
+
+    #[test]
+    fn come_back_from_the_safe() {
+        let (keys, _) = home_assistant();
+        let text = keys.to_text();
+        assert!(Keys::from_text(&text).unwrap() == keys);
+        assert!(Keys::from_text(&text[1..]).is_err());
+        assert!(Keys::from_text("").is_err());
     }
 
     /// The device was added by Home Assistant and has never heard of the hub.

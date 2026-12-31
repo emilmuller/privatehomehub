@@ -7,7 +7,7 @@
 //! devices have said.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     fmt::Write as _,
     fs,
@@ -92,7 +92,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let folder = PathBuf::from(folder);
 
     let start = Instant::now();
-    let backup = Backup::open(backup)?;
+    let backup = Backup::open(backup, &std::env::temp_dir())?;
     let keys = backup.keys.ok_or("The backup has no Matter devices")?;
     let dataset = backup.network.ok_or("The backup has no Thread network")?;
     println!("{:>6.1} s  Read the backup, with the names of {} devices", secs(start), backup.names.len());
@@ -106,12 +106,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let (say, mut heard) = mpsc::unbounded_channel();
     let join = Join { dataset: dataset.to_vec(), saved, keep };
-    let house = House::open(Port::open(port, SPEED)?, join, &keys, say).await?;
+    let house = House::open(&keys, &[], BTreeSet::new(), say).await?;
+    let thread = house.join(Port::open(port, SPEED)?, join).await?;
     println!("{:>6.1} s  The antenna answers", secs(start));
 
     let name = |node: &u64| backup.names.get(node).map_or("?", String::as_str);
     let mut devices: BTreeMap<u64, Device> = backup.names.keys().map(|node| (*node, Device::default())).collect();
-    let mut network = house.network();
+    let mut network = thread.state();
     let (mut role, mut registered) = (network.borrow().role, 0);
     let end = tokio::time::sleep(Duration::from_secs(seconds));
     tokio::pin!(end);
@@ -215,9 +216,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     fs::write(folder.join("values.txt"), all)?;
-    let network = house.network().borrow().clone();
+    let network = thread.state().borrow().clone();
     println!("\n{} neighbors, {} routers, {:?}", network.neighbors.len(), network.routers.len(), network.traffic);
-    house.close().await;
+    thread.leave().await;
     println!("Left the network");
     Ok(())
 }

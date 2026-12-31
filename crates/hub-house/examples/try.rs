@@ -7,7 +7,7 @@
 //! antenna fails. A plug that is on is left alone.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     path::PathBuf,
     time::{Duration, Instant},
@@ -152,7 +152,7 @@ impl Test {
         let (Some(is_on), Some(level), Some(warmth)) =
             (self.value(node, IS_ON), self.number(node, BRIGHTNESS), self.number(node, WARMTH))
         else {
-            return self.say(node, "doesn’t say how it is, so it is left alone");
+            return self.say(node, "doesn't say how it is, so it is left alone");
         };
         self.say(node, &format!("is on: {is_on:?}, brightness {level}, color temperature {warmth} mired"));
         self.switch(node, true).await;
@@ -183,7 +183,7 @@ impl Test {
         let commands = commands.as_ref().and_then(Value::as_list).unwrap_or_default();
         let can = commands.iter().any(|command| command.as_int() == Some(ON_WITH_TIMED_OFF.into()));
         if self.value(node, IS_ON) != Some(Value::Bool(false)) || !can {
-            return self.say(node, "is on or can’t go off by itself, so it is left alone");
+            return self.say(node, "is on or can't go off by itself, so it is left alone");
         }
         let fields = vec![(0, Value::Uint(0)), (1, Value::Uint(30)), (2, Value::Uint(0))];
         let is_on = move |test: &Self| test.value(node, IS_ON) == Some(Value::Bool(true));
@@ -199,7 +199,7 @@ impl Test {
 
     async fn blind(&mut self, node: u64) {
         let Some(position) = self.number(node, POSITION) else {
-            return self.say(node, "doesn’t say where it is, so it is left alone");
+            return self.say(node, "doesn't say where it is, so it is left alone");
         };
         let other = if position < 5000 { position + 1500 } else { position - 1500 };
         self.move_to(node, other).await;
@@ -231,7 +231,7 @@ async fn main() -> Result<(), Failed> {
     };
     let (folder, plug) = (PathBuf::from(folder), plug.parse::<u64>()?);
     let start = Instant::now();
-    let backup = Backup::open(backup)?;
+    let backup = Backup::open(backup, &std::env::temp_dir())?;
     let keys = backup.keys.ok_or("The backup has no Matter devices")?;
     let dataset = backup.network.ok_or("The backup has no Thread network")?;
     let memory = folder.join("network.saved");
@@ -242,8 +242,9 @@ async fn main() -> Result<(), Failed> {
         }
     });
     let (say, heard) = mpsc::unbounded_channel();
-    let house = House::open(Port::open(port, SPEED)?, Join { dataset: dataset.to_vec(), saved, keep }, &keys, say);
-    let (house, names) = (house.await?, backup.names.into_iter().collect());
+    let house = House::open(&keys, &[], BTreeSet::new(), say).await?;
+    let thread = house.join(Port::open(port, SPEED)?, Join { dataset: dataset.to_vec(), saved, keep }).await?;
+    let names = backup.names.into_iter().collect();
     let mut test = Test { house, heard, names, contacts: BTreeMap::new(), values: BTreeMap::new(), start };
 
     // Whoever is there after this is tried. The others are off.
@@ -274,7 +275,7 @@ async fn main() -> Result<(), Failed> {
         let after = test.read(node, &what).await;
         test.say(node, &format!("before {before:?}, after {after:?}\n"));
     }
-    test.house.close().await;
+    thread.leave().await;
     println!("{:>6.1} s  Left the network", start.elapsed().as_secs_f32());
     Ok(())
 }

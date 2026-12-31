@@ -2,24 +2,30 @@
 //!
 //! They speak real Matter over a [`Network`] in memory, so a controller can't tell the difference. A device is a table of
 //! values with what its commands do to them. So one can be made for every type, also from what a real device has said. It
-//! can be broken as well, see [`Fault`].
+//! can be broken as well, see [`Fault`], or be new and wait to be added, see [`Unboxed`].
+
+mod unboxed;
+mod updates;
 
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
     net::{Ipv4Addr, SocketAddr},
+    num::NonZeroU8,
     pin::pin,
+    rc::Rc,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use rand_core::Rng;
 use rs_matter::{
-    crypto::Crypto as _,
+    Matter,
+    crypto::Crypto,
     dm::{
-        Access, AsyncHandler, AttrChangeNotifier, Attribute as Has, Cluster, Command as Can, DeviceType, Endpoint,
-        Event as Tells, HandlerContext, InvokeContext, InvokeReply, MatchContext, Metadata, Node, Quality, ReadContext,
-        ReadReply, Reply, WriteContext,
+        Access, AsyncHandler, AttrChangeNotifier, Attribute as Has, Cluster, Command as Can, DataModel, DeviceType,
+        Endpoint, Event as Tells, HandlerContext, InvokeContext, InvokeReply, MatchContext, Metadata, Node, Quality,
+        ReadContext, ReadReply, Reply, WriteContext,
     },
     error::{Error, ErrorCode},
     im::{EventPriority, InteractionModel, InteractionModelState},
@@ -28,12 +34,18 @@ use rs_matter::{
     tlv::TLVTag,
     transport::{MatterBuffers, network::NoNetwork},
 };
-use tokio::{sync::mpsc, time::sleep};
+use tokio::{
+    sync::{mpsc, watch},
+    time::sleep,
+};
+pub use unboxed::{CODE, Unboxed};
+pub use updates::{Updates, firmware};
 
 use crate::{
     Attribute, Datagram, Keys, KeysError, Pace, Place, Random, Value, Wire, value,
     wire::{In, Out},
 };
+use updates::{TAKES, Told};
 
 /// What every cluster has.
 const COMMANDS_IT_SENDS: u32 = 0xFFF8;
@@ -53,7 +65,7 @@ pub enum Fault {
     Silent,
     /// Each of its messages takes this long, in each direction.
     Slow(Duration),
-    /// So many of a hundred messages don’t arrive.
+    /// So many of a hundred messages don't arrive.
     Loses(u8),
     /// Each long message arrives only when it is sent again.
     LosesEachOnce,
@@ -168,6 +180,7 @@ pub struct Model {
     pub commands: Vec<(u16, u32, u32)>,
     pub does: Option<Does>,
     pub pace: Pace,
+    updates: Option<Updates>,
 }
 
 impl Model {
@@ -208,6 +221,56 @@ impl Model {
             Some(None)
         }));
         model
+    }
+
+    /// A lamp that can be dimmed and be warmer or cooler, as endpoint 1. It is on.
+    pub fn lamp(name: &str) -> Self {
+        let mut model = Self::switched(name, 0x010C);
+        for (cluster, attribute, value) in [
+            (8, 0, 160),
+            (8, 2, 1),
+            (8, 3, 254),
+            (0x300, 7, 370),
+            (0x300, 0x400B, 153),
+            (0x300, 0x400C, 500),
+            (0x300, 8, 2),
+        ] {
+            model.values.set(1, cluster, attribute, Value::Uint(value));
+        }
+        model.values.set(1, 6, 0, true.into());
+        model.values.set(1, 0x300, 0xFFFC, Value::Uint(0x10));
+        model.commands.extend([(1, 8, 0), (1, 8, 4), (1, 0x300, 10)]);
+        let mut switch = model.does.take();
+        model.does = Some(Box::new(move |order, values| {
+            let field = |number: u8| order.fields.field(number).cloned();
+            let is_on = values.get(1, 6, 0) == &Value::Bool(true);
+            // These say whether it also counts while the lamp is off.
+            let counts = is_on || [2, 3].iter().all(|number| field(*number) == Some(Value::Uint(1)));
+            match (order.cluster, order.command) {
+                (8, 4) => {
+                    values.set(1, 8, 0, field(0)?);
+                    values.set(1, 6, 0, true.into());
+                }
+                (8, _) if counts => values.set(1, 8, 0, field(0)?),
+                (0x300, _) if counts => values.set(1, 0x300, 7, field(0)?),
+                (6, _) => return switch.as_mut()?(order, values),
+                _ => {}
+            }
+            Some(None)
+        }));
+        model
+    }
+
+    /// It can get new software over Matter.
+    pub fn takes_updates(mut self, updates: Updates) -> Self {
+        for (attribute, value) in
+            [(0, Value::List(Vec::new())), (1, true.into()), (2, Value::Uint(1)), (3, Value::Null)]
+        {
+            self.values.set(0, TAKES, attribute, value);
+        }
+        self.commands.push((0, TAKES, 0));
+        self.updates = Some(updates);
+        self
     }
 
     /// Adds what every cluster has to say about itself.
@@ -255,23 +318,46 @@ pub struct Pretend {
 
 impl Pretend {
     /// Puts a device into the network that belongs to this home already.
-    pub fn start(network: &Network, keys: &Keys, node: u64, mut model: Model) -> Result<Self, KeysError> {
-        model.complete();
+    pub fn start(network: &Network, keys: &Keys, node: u64, model: Model) -> Result<Self, KeysError> {
         let number = u32::try_from(node).unwrap_or(node as u32);
+        let keys = keys.clone();
+        let live = move |model: Model, out: Out, from, changes| async move {
+            let matter = crate::matter();
+            keys.enter_as(&matter, node).map_err(|_| ErrorCode::InvalidData)?;
+            let parts = parts(&model);
+            let clusters = clusters(&parts);
+            let endpoints = endpoints(&clusters);
+            let device = Device::new(&matter, &endpoints, model, changes);
+            serve(&matter, &device, out, In::new(from, Rc::default())).await
+        };
+        Self::begin(network, node, number, model, live)
+    }
+
+    /// Runs a device on a thread of its own, at an address that goes with the number.
+    fn begin<F: Future<Output = Result<(), Error>>>(
+        network: &Network,
+        node: u64,
+        number: u32,
+        mut model: Model,
+        live: impl FnOnce(Model, Out, mpsc::UnboundedReceiver<Datagram>, mpsc::UnboundedReceiver<Change>) -> F
+        + Send
+        + 'static,
+    ) -> Result<Self, KeysError> {
+        model.complete();
         let address = SocketAddr::from((Ipv4Addr::from((10 << 24) + 1000 + number), 5540));
         let place = Place { address, pace: model.pace };
         let way = Arc::new(Mutex::new(Way::default()));
         let (to, from) = mpsc::unbounded_channel();
         locked(&network.lines).insert(address, Line { to, way: way.clone() });
         let (changes, changed) = mpsc::unbounded_channel();
-        let (keys, to_controller, back) = (keys.clone(), network.to_controller.clone(), way.clone());
+        let (to_controller, back) = (network.to_controller.clone(), way.clone());
         std::thread::Builder::new()
-            .name(format!("pretend {node}"))
+            .name(format!("pretend {number}"))
             .stack_size(16 * 1024 * 1024)
             .spawn(move || {
                 let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build();
                 let Ok(runtime) = runtime else { return };
-                let (sends, mut sent) = mpsc::unbounded_channel::<Datagram>();
+                let (to_devices, mut sent) = mpsc::unbounded_channel::<Datagram>();
                 let local = tokio::task::LocalSet::new();
                 local.spawn_local(async move {
                     while let Some(message) = sent.recv().await {
@@ -281,10 +367,10 @@ impl Pretend {
                         }
                     }
                 });
-                if let Err(error) =
-                    local.block_on(&runtime, live(&keys, node, model, Out(sends), In::new(from), changed))
-                {
-                    tracing::warn!(%error, node, "A pretend device has ended");
+                // Nobody listens over Bluetooth unless the device is new, and then it has a radio of its own.
+                let out = Out { to_devices, to_radio: mpsc::unbounded_channel().0 };
+                if let Err(error) = local.block_on(&runtime, live(model, out, from, changed)) {
+                    tracing::warn!(%error, number, "A pretend device has ended");
                 }
             })
             .map_err(|error| KeysError::Refused(error.to_string()))?;
@@ -309,15 +395,8 @@ impl Pretend {
 /// What a cluster has, can do and tells.
 type Parts = (Vec<Has>, Vec<Can>, Vec<Tells>);
 
-async fn live(
-    keys: &Keys,
-    node: u64,
-    model: Model,
-    out: Out,
-    from: In,
-    changes: mpsc::UnboundedReceiver<Change>,
-) -> Result<(), Error> {
-    // The description of the device borrows from these.
+/// What each part of a device can do. Its description borrows from this.
+fn parts(model: &Model) -> BTreeMap<u16, BTreeMap<u32, Parts>> {
     let mut parts: BTreeMap<u16, BTreeMap<u32, Parts>> = BTreeMap::new();
     for (attribute, value) in &model.values.all {
         let cluster = parts.entry(attribute.endpoint).or_default().entry(attribute.cluster).or_default();
@@ -331,32 +410,32 @@ async fn live(
         let cluster = parts.entry(*endpoint).or_default().entry(*cluster).or_default();
         cluster.1.push(Can::new(*command, None, Access::WO));
     }
-    let clusters: Vec<(u16, Vec<Cluster<'_>>)> = parts
-        .iter()
-        .map(|(endpoint, clusters)| {
-            let clusters = clusters.iter().map(|(id, (has, can, tells))| {
-                Cluster::new(*id, 1, 0, has, can, tells, |_, _, _| true, |_, _, _| true, |_, _, _| true)
-            });
-            (*endpoint, clusters.collect())
-        })
-        .collect();
-    let types = [DeviceType { dtype: 0x16, drev: 1 }];
-    let endpoints: Vec<Endpoint<'_>> =
-        clusters.iter().map(|(endpoint, clusters)| Endpoint::new(*endpoint, &types, clusters)).collect();
+    parts
+}
 
-    let matter = crate::matter();
-    keys.enter_as(&matter, node).map_err(|_| ErrorCode::InvalidData)?;
+fn clusters(parts: &BTreeMap<u16, BTreeMap<u32, Parts>>) -> Vec<(u16, Vec<Cluster<'_>>)> {
+    parts.iter().map(|(endpoint, clusters)| (*endpoint, clusters_of(clusters))).collect()
+}
+
+fn clusters_of(clusters: &BTreeMap<u32, Parts>) -> Vec<Cluster<'_>> {
+    let clusters = clusters.iter().map(|(id, (has, can, tells))| {
+        Cluster::new(*id, 1, 0, has, can, tells, |_, _, _| true, |_, _, _| true, |_, _, _| true)
+    });
+    clusters.collect()
+}
+
+fn endpoints<'a>(clusters: &'a [(u16, Vec<Cluster<'a>>)]) -> Vec<Endpoint<'a>> {
+    const TYPES: &[DeviceType] = &[DeviceType { dtype: 0x16, drev: 1 }];
+    clusters.iter().map(|(endpoint, clusters)| Endpoint::new(*endpoint, TYPES, clusters)).collect()
+}
+
+/// Lives until nobody needs the device any more.
+async fn serve(matter: &Matter<'_>, model: impl DataModel, out: Out, from: In) -> Result<(), Error> {
     let crypto = crate::crypto();
     let buffers = Box::new(MatterBuffers::<10>::new());
     let state = Box::new(InteractionModelState::<16>::new());
-    let device = Device {
-        endpoints: &endpoints,
-        model: RefCell::new(model),
-        version: std::cell::Cell::new(crypto.weak_rand()?.next_u32()),
-        changes: tokio::sync::Mutex::new(changes),
-    };
     let store = matter.kv(DummyKvBlobStore);
-    let talks = InteractionModel::new(&matter, &crypto, &*buffers, &device, &store, &state);
+    let talks = InteractionModel::new(matter, &crypto, &*buffers, model, &store, &state);
     let responder = DefaultResponder::new(&talks);
     let mut transport = pin!(matter.run(&crypto, out, from, NoNetwork));
     let mut answers = pin!(responder.run::<4, 4>());
@@ -368,15 +447,55 @@ async fn live(
     }
 }
 
-struct Device<'a> {
+struct Device<'a, 'm> {
+    matter: &'a Matter<'m>,
     endpoints: &'a [Endpoint<'a>],
     model: RefCell<Model>,
     /// Changes whenever a value does.
     version: std::cell::Cell<u32>,
     changes: tokio::sync::Mutex<mpsc::UnboundedReceiver<Change>>,
+    told: watch::Sender<Option<Told>>,
 }
 
-impl Device<'_> {
+impl<'a, 'm> Device<'a, 'm> {
+    fn new(
+        matter: &'a Matter<'m>,
+        endpoints: &'a [Endpoint<'a>],
+        model: Model,
+        changes: mpsc::UnboundedReceiver<Change>,
+    ) -> Self {
+        let version = std::cell::Cell::new(Random.next_u32());
+        let (changes, told) = (tokio::sync::Mutex::new(changes), watch::Sender::new(None));
+        Self { matter, endpoints, model: RefCell::new(model), version, changes, told }
+    }
+
+    /// Takes new software whenever somebody has some.
+    async fn update(&self, crypto: &impl Crypto, to: &impl AttrChangeNotifier) {
+        let mut heard = self.told.subscribe();
+        while heard.changed().await.is_ok() {
+            let told = *heard.borrow_and_update();
+            let (updates, now) = {
+                let model = self.model.borrow();
+                (model.updates, model.values.clone())
+            };
+            let Some(told) = told.filter(|_| updates != Some(Updates::Ignores)) else { continue };
+            match updates::fetch(self.matter, crypto, told, &now).await {
+                Ok(Some((version, name))) => {
+                    // It starts again, and has forgotten whom it talked with.
+                    self.matter.with_state(|state| state.sessions.remove_case_for_peer(told.home, told.node));
+                    if updates == Some(Updates::Installs) {
+                        let values = &mut self.model.borrow_mut().values;
+                        values.set(0, 0x28, 9, Value::Uint(version.into()));
+                        values.set(0, 0x28, 10, Value::Text(name));
+                    }
+                    self.tell(to);
+                }
+                Ok(None) => {}
+                Err(error) => tracing::warn!(%error, "A pretend device couldn't get its new software"),
+            }
+        }
+    }
+
     /// Tells everybody who has subscribed what has changed.
     fn tell(&self, to: &impl AttrChangeNotifier) {
         let changed = std::mem::take(&mut self.model.borrow_mut().values.changed);
@@ -389,7 +508,7 @@ impl Device<'_> {
     }
 }
 
-impl Metadata for Device<'_> {
+impl Metadata for Device<'_, '_> {
     fn access<F, R>(&self, look: F) -> R
     where
         F: FnOnce(&Node<'_>) -> R,
@@ -398,7 +517,7 @@ impl Metadata for Device<'_> {
     }
 }
 
-impl AsyncHandler for Device<'_> {
+impl AsyncHandler for Device<'_, '_> {
     async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), Error> {
         let attribute = ctx.attr();
         let Some(mut reply) = reply.with_dataver(self.version.get())? else { return Ok(()) };
@@ -431,6 +550,16 @@ impl AsyncHandler for Device<'_> {
     async fn invoke(&self, ctx: impl InvokeContext, reply: impl InvokeReply) -> Result<(), Error> {
         let command = ctx.cmd();
         let fields = value::read(ctx.data())?;
+        if (command.cluster_id, command.cmd_id) == (TAKES, 0) {
+            let number = |field| match fields.field(field) {
+                Some(Value::Uint(number)) => Some(*number),
+                _ => None,
+            };
+            let home = NonZeroU8::new(command.fab_idx).ok_or(ErrorCode::Invalid)?;
+            let (node, endpoint) = (number(0).zip(number(4))).ok_or(ErrorCode::InvalidData)?;
+            self.told.send_replace(Some(Told { home, node, endpoint: endpoint as u16 }));
+            return Ok(());
+        }
         let order =
             Order { endpoint: command.endpoint_id, cluster: command.cluster_id, command: command.cmd_id, fields };
         let answer = {
@@ -453,7 +582,15 @@ impl AsyncHandler for Device<'_> {
 
     async fn run(&self, ctx: impl HandlerContext) -> Result<(), Error> {
         let mut changes = self.changes.lock().await;
-        while let Some(change) = changes.recv().await {
+        let crypto = ctx.crypto();
+        let mut update = pin!(self.update(&crypto, &ctx));
+        loop {
+            let change = tokio::select! {
+                change = changes.recv() => change,
+                () = &mut update => None,
+            };
+            // Whoever made this device doesn't need it any more.
+            let Some(change) = change else { return Ok(()) };
             match change {
                 Change::Set(Attribute { endpoint, cluster, attribute }, value) => {
                     self.model.borrow_mut().values.set(endpoint, cluster, attribute, value);
@@ -466,7 +603,5 @@ impl AsyncHandler for Device<'_> {
                 }
             }
         }
-        // Whoever made this device doesn't need it any more.
-        Ok(())
     }
 }

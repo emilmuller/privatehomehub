@@ -15,6 +15,7 @@ openthread.workspace = true
 rand_core.workspace = true
 serde.workspace = true
 serial2.workspace = true
+serialport.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
