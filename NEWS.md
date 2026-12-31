@@ -40,6 +40,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Browser access: on your home network and over a VPN, you can sign in with a browser without a web address. Settings > Your home shows the address.
 - Browser access: “Sign in on a browser” is now also there when your home has no web address.
 - In a browser, the background and photos are as sharp as your screen allows.
+- After your hub restarts, the assistant and some parts of Home are ready sooner.
 
 ## 0.4.0
 

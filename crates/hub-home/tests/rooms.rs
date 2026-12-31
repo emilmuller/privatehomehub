@@ -459,3 +459,46 @@ async fn a_room_that_nobody_waits_for_any_more_leaves_no_answers_behind() {
     drop((own, room, rooms));
     engine.stop().await.unwrap();
 }
+
+#[tokio::test]
+async fn nobody_waits_until_the_rooms_from_before_the_start_are_gone() {
+    const LOOKS: &str = "create table if not exists looks (kind text primary key, size int not null)";
+    let folder = tempfile::tempdir().unwrap();
+    let rose = Uuid::now_v7();
+    let start = async || {
+        let hub = hub(&folder.path().join("postgres"), LOOKS).await;
+        let room = hub.rooms.seen_by(rose).await.unwrap().room().await.unwrap();
+        let administrator = PgPool::connect_with(hub.engine.admin().clone()).await.unwrap();
+        (hub, room, administrator)
+    };
+    let names = "select datname::text from pg_database where datname ~ '^room_[0-9a-f]' order by datname";
+    let names = async |admin: &PgPool| sqlx::query_scalar::<_, String>(names).fetch_all(admin).await.unwrap();
+
+    let (Hub { engine, owner, rooms }, room, administrator) = start().await;
+    assert!(does(&room, "insert into looks values ('party', 7)").await.unwrap());
+    let before = names(&administrator).await;
+    assert_eq!(before.len(), 1);
+    administrator.close().await;
+    owner.close().await;
+    drop((room, rooms));
+    engine.stop().await.unwrap();
+
+    let (Hub { engine, owner, rooms }, room, administrator) = start().await;
+    let sees = async || all(&room, "select size from looks").await == [r#"{"size": 7}"#];
+    assert!(sees().await);
+    let both = names(&administrator).await;
+    assert!(both.len() == 2 && both.contains(&before[0]), "{both:?}");
+    // They go once the hub has started.
+    for _ in 0..600 {
+        if names(&administrator).await.len() > 1 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    let after = names(&administrator).await;
+    assert!(after.len() == 1 && after != before, "{after:?}");
+    assert!(sees().await);
+    administrator.close().await;
+    owner.close().await;
+    drop((room, rooms));
+    engine.stop().await.unwrap();
+}
