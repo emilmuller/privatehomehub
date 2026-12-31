@@ -1,0 +1,244 @@
+{
+ "north": 70,
+ "floors": [
+  {
+   "name": "Flat",
+   "height": 2.6,
+   "facade": "walls",
+   "outlines": [
+    [
+     [0, 0],
+     [6.5, 0],
+     [8, 2.4],
+     [8, 5.5],
+     [0, 5.5]
+    ]
+   ],
+   "rooms": [
+    {
+     "name": "Room",
+     "corners": [
+      [0.3, 0.3],
+      [6.3, 0.3],
+      [7.7, 2.5],
+      [7.7, 5.2],
+      [2.6, 5.2],
+      [2.6, 3.1],
+      [0.3, 3.1]
+     ],
+     "floor": "oak",
+     "walls": "walls",
+     "skirting": "white"
+    },
+    {
+     "name": "Bathroom",
+     "corners": [
+      [0.3, 3.2],
+      [2.5, 3.2],
+      [2.5, 5.2],
+      [0.3, 5.2]
+     ],
+     "floor": "tiles",
+     "walls": "walls",
+     "skirting": "white"
+    }
+   ],
+   "openings": [
+    {
+     "kind": "window",
+     "at": [3.2, 0],
+     "wide": 2.2,
+     "from": 0.9,
+     "to": 2.1,
+     "panes": [1, 1],
+     "frame": "frame"
+    },
+    {
+     "kind": "window",
+     "at": [7.25, 1.2],
+     "wide": 1.6,
+     "from": 0.4,
+     "to": 2.2,
+     "panes": [1, 1],
+     "frame": "frame"
+    },
+    {
+     "kind": "door",
+     "at": [1.4, 3.15],
+     "wide": 0.85,
+     "to": 2.08,
+     "frame": "white",
+     "leaf": "white",
+     "open": [1.75, 2.35]
+    },
+    {
+     "kind": "door",
+     "at": [4.5, 5.4],
+     "wide": 0.95,
+     "to": 2.1,
+     "frame": "frame",
+     "leaf": "frame"
+    }
+   ],
+   "things": [
+    {
+     "is": "cupboards",
+     "at": [7.7, 4.2, 0],
+     "turned": -90,
+     "size": [1.8, 0.6, 0.9],
+     "columns": [1, 3, 1],
+     "paint": "kitchen",
+     "top": "counter",
+     "base": 0.1
+    },
+    {
+     "is": "toilet",
+     "at": [0.8, 5.2, 0],
+     "paint": "porcelain"
+    }
+   ],
+   "lamps": [
+    {
+     "name": "Room",
+     "kind": "shade",
+     "at": [
+      [4.4, 2.6, 1.8]
+     ],
+     "size": 0.45,
+     "strength": 1.4,
+     "paint": "black"
+    },
+    {
+     "name": "Bathroom",
+     "kind": "ceiling",
+     "at": [
+      [1.4, 4.2, 2.59]
+     ],
+     "size": 0.3,
+     "paint": "white"
+    }
+   ]
+  }
+ ],
+ "paints": {
+  "cut": {
+   "colour": "#f6f2ea",
+   "shine": 0.05
+  },
+  "ceiling": {
+   "colour": "#f4f2ee",
+   "shine": 0.05
+  },
+  "white": {
+   "colour": "#f1efea",
+   "shine": 0.15
+  },
+  "walls": {
+   "colour": "#dfd9d0",
+   "shine": 0.05
+  },
+  "green wall": {
+   "colour": "#a9bfa4",
+   "shine": 0.05
+  },
+  "oak": {
+   "colour": "#cfb18b",
+   "second": "#ab8b65",
+   "pattern": "wood",
+   "size": [0.14, 1.6],
+   "shine": 0.3,
+   "turned": 90
+  },
+  "tiles": {
+   "colour": "#bcb5ab",
+   "second": "#958e85",
+   "pattern": "tiles",
+   "size": [0.3, 0.3],
+   "shine": 0.25
+  },
+  "kitchen": {
+   "colour": "#8fa3a0",
+   "shine": 0.3
+  },
+  "counter": {
+   "colour": "#d8d2c8",
+   "shine": 0.4
+  },
+  "base": {
+   "colour": "#5a5652",
+   "shine": 0.05
+  },
+  "joints": {
+   "colour": "#6d6a66",
+   "shine": 0.05
+  },
+  "porcelain": {
+   "colour": "#f7f6f3",
+   "shine": 0.6
+  },
+  "black": {
+   "colour": "#26262a",
+   "shine": 0.5
+  },
+  "frame": {
+   "colour": "#4a4f4c",
+   "shine": 0.3
+  },
+  "glass": {
+   "colour": "#cfe0e6",
+   "shine": 1,
+   "clear": 0.85
+  },
+  "handle": {
+   "colour": "#8c8c8c",
+   "shine": 0.8
+  },
+  "cord": {
+   "colour": "#e8e6e0",
+   "shine": 0.05
+  },
+  "bulb": {
+   "colour": "#fff4e0",
+   "shine": 0.05
+  },
+  "facade": {
+   "colour": "#9b4a3c",
+   "second": "#5f2a22",
+   "pattern": "boards",
+   "size": [0.14, 0],
+   "shine": 0.05
+  },
+  "roof": {
+   "colour": "#5d5f63",
+   "second": "#3d3f43",
+   "pattern": "roof_tiles",
+   "size": [0.3, 0.33],
+   "shine": 0.1
+  },
+  "roof edge": {
+   "colour": "#efece6",
+   "shine": 0.05
+  },
+  "stairs": {
+   "colour": "#c9b08d",
+   "second": "#a98f6b",
+   "pattern": "wood",
+   "size": [0.3, 3],
+   "shine": 0.25
+  },
+  "deck": {
+   "colour": "#a3917f",
+   "second": "#5e5148",
+   "pattern": "boards",
+   "size": [0.12, 0],
+   "shine": 0.05
+  },
+  "grass": {
+   "colour": "#8b9666",
+   "second": "#687653",
+   "pattern": "grass",
+   "size": [1, 1],
+   "shine": 0.05
+  }
+ }
+}

@@ -287,12 +287,16 @@ iroh-relay = { version = "1.7.0", default-features = false, features = ["platfor
 n0-dns-resolver = { version = "0.1.2", default-features = false }
 # Time and tasks, from tokio or from the browser.
 n0-future = "0.3.2"
+naga = { version = "31.0.1", features = ["glsl-out", "wgsl-in"] }
 nodejs-semver = "8.0.1"
 nucleo-matcher = "0.3.1"
 # Only to ask how a connection of iroh is sealed. The version has to be the one that iroh uses.
 noq-proto = { version = "1.7.0", default-features = false, features = ["rustls"] }
 ignore = "0.4.35"
 idna = "1.1.0"
+# Cuts doors and windows out of walls, and makes triangles of what is left.
+i_overlay = "9.5.0"
+i_triangle = "0.54.0"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 imara-diff = "0.2.0"
 interprocess = { version = "2.4.11", features = ["tokio"] }
@@ -346,6 +350,7 @@ postcard = { version = "1.2.0", default-features = false, features = ["use-std"]
 realfft = "3.5.1"
 redb = "5.0.1"
 regex-lite = "0.1.9"
+rayon = "1.12.0"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 ratex-layout = "0.1.16"
 ratex-parser = "0.1.16"
@@ -493,6 +498,12 @@ opt-level = 3
 [profile.dev.package.stylo]
 opt-level = 2
 [profile.dev.package.taffy]
+opt-level = 3
+
+# The light of a whole home.
+[profile.dev.package.hub-rooms]
+opt-level = 3
+[profile.dev.package.i_overlay]
 opt-level = 3
 
 # The assistant waits while it goes through all of the source code.
