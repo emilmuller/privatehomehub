@@ -8,6 +8,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
     time::Duration,
 };
 
@@ -22,6 +23,8 @@ use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, types::Json};
 use tokio::{sync::Mutex, time::Instant};
 use uuid::Uuid;
+
+use crate::lent::Changes;
 
 /// What programs call the table with the devices.
 pub const DEVICES: &str = "devices";
@@ -148,6 +151,7 @@ pub struct Tables {
     home: Home,
     plugin: Uuid,
     own: BTreeMap<String, TableAbout>,
+    changes: Arc<Changes>,
     state: Mutex<State>,
 }
 
@@ -164,8 +168,8 @@ struct State {
 }
 
 impl Tables {
-    pub fn new(home: Home, plugin: Uuid, own: BTreeMap<String, TableAbout>) -> Self {
-        Self { home, plugin, own, state: Mutex::default() }
+    pub fn new(home: Home, plugin: Uuid, own: BTreeMap<String, TableAbout>, changes: Arc<Changes>) -> Self {
+        Self { home, plugin, own, changes, state: Mutex::default() }
     }
 
     fn columns(&self, table: &str) -> Result<Vec<(&str, Kind)>, TableError> {
@@ -202,6 +206,7 @@ impl Tables {
             return Ok(());
         }
         self.furnish().await?;
+        self.changes.is_unclear();
         for table in self.names() {
             let written = self.read(table).await?;
             let keys = state.truth.get(table).into_iter().chain([&written]).flat_map(BTreeMap::keys).cloned().collect();
@@ -321,6 +326,7 @@ impl Tables {
             .bind(self.plugin)
             .execute(&mut *self.home.connection().await?)
             .await?;
+        self.changes.is_unclear();
         let own: Vec<&str> = self.own.keys().map(String::as_str).collect();
         for name in &own {
             // The AI may have thrown the table out.
@@ -436,6 +442,9 @@ impl Tables {
                     state.open.entry(table).or_default().extend(keys);
                     return Err(error);
                 }
+            }
+            if table == DEVICES {
+                self.changes.add(self.plugin, new.iter().map(|(key, _)| key).chain(&gone));
             }
             let written = state.written.entry(table.clone()).or_default();
             gone.iter().for_each(|key| drop(written.remove(key)));
@@ -624,6 +633,7 @@ const NOT_FOUND: &[&str] = &[
     "their_room",
     "missing_since",
     "silent_since",
+    "from_smart_home",
 ];
 
 /// Puts the table with the devices into the hub's database.

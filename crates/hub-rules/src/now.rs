@@ -4,8 +4,7 @@
 use std::collections::HashMap;
 
 use hub_house_line::{Ask, FileNow, InCode, Row, RuleLine, RulesNow};
-use hub_plugins::OWN;
-use hub_protocol::house::{Device, DeviceDetails, Reason, RuleDid, RuleKind, RuleNow};
+use hub_protocol::house::{Device, DeviceDetails, OWN, Reason, RuleDid, RuleKind, RuleNow};
 use hub_typescript::Places;
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -99,7 +98,7 @@ fn device(row: &Row) -> Device {
 impl Now {
     pub async fn of(automations: &Automations) -> Self {
         let plugins = &automations.0.plugins;
-        let mut devices = plugins.own_devices().await.unwrap_or_default();
+        let mut devices = plugins.devices_by_key().await.unwrap_or_default();
         let places =
             |running: &Running| Some((running.row.file.clone(), running.compiled.as_ref().ok()?.places.clone()));
         let places = automations.0.running.read().iter().filter_map(places).collect();

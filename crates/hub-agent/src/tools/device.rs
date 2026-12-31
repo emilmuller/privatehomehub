@@ -45,8 +45,7 @@ impl Job for LookAtDevice {
     const ABOUT: &'static str = "Shows everything about one device: whether the hub reaches it and what is wrong if not, \
         who made it, every value that it has with its unit, and what happened at it last. With history, what one of its \
         values was over time, such as how warm it was last night, how much power a plug used or when a blind moved. Use \
-        it to find out why something doesn't work and to answer questions about the past. Only for devices whose details \
-        in house_devices have \"inside\", which are those that the hub talks with itself.";
+        it to find out why something doesn't work and to answer questions about the past.";
 
     fn title(input: &Self::Input) -> String {
         match input.history {
@@ -98,7 +97,7 @@ fn with_unit(value: &Value, unit: Option<&str>) -> String {
 fn everything(device: &Device, inside: &Inside, zone: &TimeZone) -> String {
     let contact = &inside.contact;
     let state = match contact.state {
-        _ if device.details.made_by.is_some() && !device.reachable => "offline",
+        _ if !device.is_direct() && !device.reachable => "offline",
         ContactState::Connected => "connected",
         ContactState::Connecting => "connecting",
         ContactState::Silent => "offline, it is in the network but doesn't answer",
@@ -183,7 +182,7 @@ fn history(graph: &Graph, from: Timestamp, to: Timestamp, zone: &TimeZone) -> St
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::house::{Contact, GraphColumn, GraphMoment, NewFirmware, ValueNow};
+    use hub_protocol::house::{Contact, GraphColumn, GraphMoment, NewFirmware, OWN, ValueNow};
     use serde_json::json;
 
     use super::*;
@@ -193,7 +192,7 @@ mod tests {
         let oslo = clock::zone("Europe/Oslo");
         let then: Timestamp = "2026-12-24T07:00:00Z".parse().unwrap();
         let device = serde_json::from_value(json!({
-            "id": uuid::Uuid::nil(), "plugin": uuid::Uuid::nil(), "name": "Heater", "kind": "switch", "reachable": false,
+            "id": uuid::Uuid::nil(), "plugin": OWN, "name": "Heater", "kind": "switch", "reachable": false,
             "changed_at": then,
         }));
         let contact = Contact {

@@ -9,16 +9,18 @@
 
 use std::{collections::BTreeMap, io, sync::Arc, time::Duration};
 
+use data_encoding::BASE64URL_NOPAD;
 use futures::{SinkExt, StreamExt};
 use hub_internet::{check_public, find_public, only_public_internet, read};
 use reqwest::{
     Client, Method,
-    header::{HeaderMap, HeaderName, HeaderValue, LOCATION},
+    header::{HeaderMap, HeaderName, HeaderValue, LOCATION, SET_COOKIE},
 };
 use rustls::pki_types::ServerName;
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpStream,
@@ -30,6 +32,7 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
 };
 use url::Url;
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 const LARGEST: usize = 32 * 1024 * 1024;
@@ -276,11 +279,14 @@ impl Doors {
             let answer = timeout_at(until, sent.send()).await.map_err(|_| silent())?;
             let answer = answer.map_err(|error| why(&name, &error))?;
             let status = answer.status();
-            let next = answer.headers().get(LOCATION).and_then(|to| to.to_str().ok());
-            if let Some(next) = next.filter(|_| status.is_redirection() && method == Method::GET) {
-                address = url.join(next).map_err(|_| silent())?.into();
+            let next = answer.headers().get(LOCATION).filter(|_| status.is_redirection());
+            let next = next.and_then(|to| to.to_str().ok()).map(|to| url.join(to).map_err(|_| silent())).transpose()?;
+            if let Some(next) = next.as_ref().filter(|_| !asked.one_step && method == Method::GET) {
+                address = next.as_str().into();
                 continue;
             }
+            let cookies = answer.headers().get_all(SET_COOKIE).iter();
+            let cookies: Vec<String> = cookies.filter_map(|cookie| Some(cookie.to_str().ok()?.into())).collect();
             let said: Map<String, Value> = answer
                 .headers()
                 .iter()
@@ -288,7 +294,14 @@ impl Doors {
                 .collect();
             let body = timeout_at(until, read(answer, LARGEST)).await.map_err(|_| silent())?;
             let body = body.map_err(|error| error.to_string())?;
-            return Ok(json!({ "status": status.as_u16(), "headers": said, "text": String::from_utf8_lossy(&body) }));
+            return Ok(json!({
+                "status": status.as_u16(),
+                "headers": said,
+                "text": String::from_utf8_lossy(&body),
+                "address": url.as_str(),
+                "next": next.map(String::from),
+                "cookies": cookies,
+            }));
         }
         Err("It redirects too many times".into())
     }
@@ -384,6 +397,16 @@ pub struct Asked {
     pub user: Option<(String, String)>,
     #[serde(default)]
     pub seconds: Option<f64>,
+    /// Says where it goes on instead of going there.
+    #[serde(default)]
+    pub one_step: bool,
+}
+
+/// What an app shows first, and what it proves later that it was the one who asked (RFC 7636).
+pub fn proof() -> Value {
+    let verifier = [Uuid::new_v4(), Uuid::new_v4()].map(|random| random.simple().to_string()).concat();
+    let challenge = BASE64URL_NOPAD.encode(&Sha256::digest(&verifier));
+    json!({ "verifier": verifier, "challenge": challenge })
 }
 
 trait Both: AsyncRead + AsyncWrite + Unpin + Send {}

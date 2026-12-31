@@ -1,0 +1,312 @@
+// MELCloud (melcloud.com) is the service of Mitsubishi Electric for heat pumps and ventilation with one of its older Wi-Fi
+// adapters. There is no documentation. Others have found out how its website works, such as pymelcloud.
+//
+// One look brings everything. It has to be a rare one: whoever asks too often is locked out for hours. After a command, the
+// service says at once how things are.
+
+const plugin = {
+    name: 'MELCloud',
+    icon: 'thermostat',
+    about: 'Control the heat pumps from Mitsubishi Electric that you have in the MELCloud app.',
+    reaches: ['app.melcloud.com'],
+    settings: [
+        field('email', 'Email address', { hint: 'The one you use to sign in to the MELCloud app.' }),
+        field('password', 'Password', { kind: 'secret', once: true }),
+    ],
+};
+
+const SERVICE = 'https://app.melcloud.com/Mitsubishi.Wifi.Client';
+/// Others were locked out with less than five minutes.
+const LOOK_EVERY = 360;
+/// Asking again would only make it longer.
+const WHEN_LOCKED_OUT = 2 * 3600;
+
+function sign_in() {
+    const { LoginData, LoginMinutes } = post(`${SERVICE}/Login/ClientLogin`, {
+        Email: settings.email,
+        Password: settings.password,
+        Language: 0,
+        AppVersion: '1.19.1.1',
+        Persist: true,
+        CaptchaResponse: null,
+    });
+    if (!LoginData?.ContextKey) {
+        throw new OutsideError(LoginMinutes > 0
+            ? `MELCloud blocked the sign-in after too many attempts. Try again in ${LoginMinutes} minutes`
+            : 'Wrong email address or password');
+    }
+    keep('token', LoginData.ContextKey);
+    return settings.email;
+}
+
+function ask(path, json) {
+    const answer = request(`${SERVICE}${path}`, {
+        method: json ? 'POST' : 'GET',
+        json,
+        headers: { 'x-mitscontextkey': settings.token, 'x-requested-with': 'XMLHttpRequest', cookie: 'policyaccepted=true' },
+    });
+    if (answer.status === 401) try_later(WHEN_LOCKED_OUT, 'Your MELCloud sign-in has expired. Sign in again');
+    if (answer.status === 429) try_later(WHEN_LOCKED_OUT, 'MELCloud received too many requests. It works again in a few hours');
+    if (!answer.ok) try_later(LOOK_EVERY, `MELCloud returned an error (${answer.status})`);
+    return answer.json();
+}
+
+function keep_up() {
+    replace('devices', ask('/User/ListDevices').flatMap(units).flatMap(devices));
+    return LOOK_EVERY;
+}
+
+/// A building has units, and so have its floors and areas. Some are in it twice.
+function units({ Structure }) {
+    const places = [Structure, ...Structure.Areas ?? [], ...(Structure.Floors ?? []).flatMap(it => [it, ...it.Areas ?? []])];
+    const all = places.flatMap(it => it.Devices ?? []);
+    return [...new Map(all.map(it => [it.DeviceID, it])).values()];
+}
+
+// What there is
+
+const [AIR, WATER, FRESH_AIR] = [0, 1, 3];
+
+const devices = ({ DeviceID, BuildingID, DeviceName, Device: about }) => {
+    const unit = { key: `${BuildingID}/${DeviceID}`, name: DeviceName?.trim() || 'Heat pump', about };
+    const parts = { [AIR]: air, [WATER]: water, [FRESH_AIR]: fresh_air }[about.DeviceType]?.(unit) ?? [];
+    const problem = {
+        key: `${unit.key} problem`,
+        name: `${unit.name} fault`,
+        kind: 'sensor',
+        what: 'problem',
+        minor: true,
+        ...switched(!!about.HasError),
+    };
+    const outside = about.HasOutdoorTemperature && about.OutdoorTemperature != null && {
+        key: `${unit.key} outside`,
+        name: `${unit.name} outdoor temperature`,
+        kind: 'sensor',
+        what: 'temperature',
+        value: about.OutdoorTemperature,
+        unit: '°C',
+    };
+    const energy = about.HasEnergyConsumedMeter && about.CurrentEnergyConsumed > 0 && {
+        key: `${unit.key} energy`,
+        name: `${unit.name} energy use`,
+        kind: 'sensor',
+        what: 'energy',
+        value: about.CurrentEnergyConsumed / 1000,
+        unit: 'kWh',
+    };
+    const all = [...parts, problem, outside, energy].filter(Boolean);
+    return all.map(it => ({ reachable: !about.Offline, ...it }));
+};
+
+const switched = is_on => ({ is_on, state: is_on ? 'on' : 'off' });
+/// The name of a code, and the code of a name.
+const name_of = (names, code) => names.find(([, theirs]) => theirs === code)?.[0];
+const code_of = (names, name) => names.find(([ours]) => ours === name)?.[1];
+const choice = (key, name, names, code, minor) => ({
+    key,
+    name,
+    kind: 'setting',
+    ...chosen(names, code),
+    details: { modes: names.map(([ours]) => ours) },
+    can: ['mode'],
+    minor,
+});
+const chosen = (names, code) => ({ mode: name_of(names, code), state: name_of(names, code) });
+
+const MODES = [['heat', 1], ['cool', 3], ['auto', 8], ['dry', 2], ['fan_only', 7]];
+const DOES = { heat: 'heating', cool: 'cooling', auto: 'auto', dry: 'drying', fan_only: 'fan' };
+const SPEEDS = [['auto', 0], ['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5]];
+const UP_DOWN = [['auto', 0], ['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5], ['swing', 7]];
+const SIDES = [
+    ['auto', 0], ['left', 1], ['left_center', 2], ['center', 3], ['right_center', 4], ['right', 5], ['wide', 8], ['swing', 12],
+];
+
+/// How one is now, whether it comes from a look or from the answer to a command.
+const air_now = has => {
+    const mode = name_of(MODES, has.OperationMode);
+    return {
+        state: has.Power ? DOES[mode] ?? 'on' : 'off',
+        is_on: has.Power,
+        value: has.RoomTemperature,
+        target: mode === 'fan_only' ? null : has.SetTemperature,
+        mode: has.Power ? mode : 'off',
+    };
+};
+
+function air({ key, name, about }) {
+    const [least, most] = {
+        heat: [about.MinTempHeat, about.MaxTempHeat],
+        auto: [about.MinTempAutomatic, about.MaxTempAutomatic],
+    }[name_of(MODES, about.OperationMode)] ?? [about.MinTempCoolDry, about.MaxTempCoolDry];
+    const has = {
+        heat: about.CanHeat, cool: about.CanCool, auto: about.ModelSupportsAuto, dry: about.CanDry, fan_only: true,
+    };
+    const modes = MODES.map(([ours]) => ours).filter(ours => has[ours] !== false);
+    const speeds = SPEEDS.filter(([, code]) => code ? code <= (about.NumberOfFanSpeeds ?? 5) : about.HasAutomaticFanSpeed);
+    const swings = ([ours]) => ours !== 'swing' || about.SwingFunction !== false;
+    return [
+        {
+            key,
+            name,
+            kind: 'climate',
+            unit: '°C',
+            details: { least, most, step: about.TemperatureIncrement ?? 0.5, modes: ['off', ...modes] },
+            can: ['on', 'off', 'target', 'mode'],
+            ...air_now(about),
+        },
+        about.NumberOfFanSpeeds !== 0 && choice(`${key} speed`, `${name} fan speed`, speeds, about.FanSpeed, false),
+        // The service has these two the wrong way round.
+        about.ModelSupportsVaneHorizontal && !about.HideVaneControls
+            && choice(`${key} up_down`, `${name} vertical airflow`, UP_DOWN.filter(swings), about.VaneVerticalDirection, true),
+        about.ModelSupportsVaneVertical && !about.HideVaneControls
+            && choice(`${key} sides`, `${name} horizontal airflow`, SIDES.filter(swings), about.VaneHorizontalDirection, true),
+    ];
+}
+
+const ZONE_MODES = [['heat', 0], ['heat_flow', 1], ['heat_curve', 2], ['cool', 3], ['cool_flow', 4]];
+const [HEATS_WATER, HEATS, COOLS] = [1, 2, 3];
+
+const zone_now = (has, zone) => ({
+    state: !has.Power ? 'off' : has[`IdleZone${zone}`] ? 'idle'
+        : { [HEATS]: 'heating', [COOLS]: 'cooling' }[has.OperationMode] ?? 'idle',
+    is_on: has.Power,
+    value: has[`RoomTemperatureZone${zone}`],
+    target: has[`SetTemperatureZone${zone}`],
+    mode: name_of(ZONE_MODES, has[`OperationModeZone${zone}`]),
+});
+const tank_now = has => ({
+    state: !has.Power ? 'off' : has.OperationMode === HEATS_WATER ? 'heating' : 'idle',
+    is_on: has.Power,
+    value: has.TankWaterTemperature,
+    target: has.SetTankWaterTemperature,
+    mode: has.ForcedHotWaterMode ? 'now' : 'auto',
+});
+
+function water({ key, name, about }) {
+    const modes = ZONE_MODES.map(([ours]) => ours);
+    const zone = number => ({
+        key: `${key} zone${number}`,
+        name: about.HasZone2 ? `${name} zone ${number}` : name,
+        kind: 'climate',
+        unit: '°C',
+        details: {
+            least: about.MinSetTemperature,
+            most: about.MaxSetTemperature,
+            step: about.TemperatureIncrement ?? 0.5,
+            modes: modes.filter(ours => ours.startsWith('heat') ? about.CanHeat !== false : about.CanCool),
+        },
+        can: ['on', 'off', 'target', 'mode'],
+        ...zone_now(about, number),
+    });
+    const tank = {
+        key: `${key} tank`,
+        name: `${name} hot water`,
+        kind: 'climate',
+        what: 'water',
+        unit: '°C',
+        details: { least: 40, most: about.MaxTankTemperature ?? 60, step: 1, modes: ['auto', 'now'] },
+        can: ['target', 'mode'],
+        ...tank_now(about),
+    };
+    return [zone(1), about.HasZone2 && zone(2), about.HasHotWaterTank && tank];
+}
+
+const VENTILATION = [['recovery', 0], ['bypass', 1], ['auto', 2]];
+
+const fresh_air_now = has => ({ ...switched(has.Power), mode: name_of(VENTILATION, has.VentilationMode) });
+
+function fresh_air({ key, name, about }) {
+    const speeds = SPEEDS.filter(([, code]) => code <= (about.NumberOfFanSpeeds ?? 4));
+    return [
+        {
+            key,
+            name,
+            kind: 'fan',
+            details: { modes: VENTILATION.map(([ours]) => ours) },
+            can: ['on', 'off', 'mode'],
+            ...fresh_air_now(about),
+        },
+        choice(`${key} speed`, `${name} fan speed`, speeds, about.FanSpeed, false),
+        about.RoomTemperature != null && {
+            key: `${key} room`, name: `${name} room temperature`, kind: 'sensor', what: 'temperature',
+            value: about.RoomTemperature, unit: '°C',
+        },
+        about.HasCO2Sensor && {
+            key: `${key} co2`, name: `${name} CO₂`, kind: 'sensor', what: 'carbon_dioxide', value: about.RoomCO2Level, unit: 'ppm',
+        },
+    ];
+}
+
+// Controlling it
+
+const POWER = 1;
+
+/// What is different then, and the flags that say so. Without them, the service leaves it as it is.
+const CHANGES = {
+    [AIR]: {
+        '': {
+            on: () => [{ Power: true }, POWER],
+            off: () => [{ Power: false }, POWER],
+            target: to => [{ SetTemperature: to }, 4],
+            mode: to => to === 'off' ? [{ Power: false }, POWER]
+                : [{ Power: true, OperationMode: code_of(MODES, to) }, POWER + 2],
+        },
+        speed: { mode: to => [{ SetFanSpeed: code_of(SPEEDS, to) }, 8] },
+        up_down: { mode: to => [{ VaneVertical: code_of(UP_DOWN, to) }, 0x10] },
+        sides: { mode: to => [{ VaneHorizontal: code_of(SIDES, to) }, 0x100] },
+    },
+    [WATER]: {
+        zone1: zone(1, 0x200000080, 8),
+        zone2: zone(2, 0x800000200, 0x10),
+        tank: {
+            target: to => [{ SetTankWaterTemperature: to }, 0x1000000000020],
+            mode: to => [{ ForcedHotWaterMode: to === 'now' }, 0x10000],
+        },
+    },
+    [FRESH_AIR]: {
+        '': {
+            on: () => [{ Power: true }, POWER],
+            off: () => [{ Power: false }, POWER],
+            mode: to => [{ VentilationMode: code_of(VENTILATION, to) }, 4],
+        },
+        speed: { mode: to => [{ SetFanSpeed: code_of(SPEEDS, to) }, 8] },
+    },
+};
+
+function zone(number, target, mode) {
+    return {
+        on: () => [{ Power: true }, POWER],
+        off: () => [{ Power: false }, POWER],
+        target: to => [{ [`SetTemperatureZone${number}`]: to }, target],
+        mode: to => [{ [`OperationModeZone${number}`]: code_of(ZONE_MODES, to) }, mode],
+    };
+}
+
+function control({ key }, command, to) {
+    const [unit, part = ''] = key.split(' ');
+    const [building, id] = unit.split('/');
+    const now = ask(`/Device/Get?id=${id}&buildingID=${building}`);
+    const [change, flags] = CHANGES[now.DeviceType][part][command](to);
+    const setter = { [AIR]: 'SetAta', [WATER]: 'SetAtw', [FRESH_AIR]: 'SetErv' }[now.DeviceType];
+    const then = ask(`/Device/${setter}`, { ...now, ...change, EffectiveFlags: flags, HasPendingCommand: true });
+    // It says less about them here than in a look, and calls some of it something else.
+    const all = {
+        [AIR]: () => [
+            { key: unit, ...air_now(then) },
+            { key: `${unit} speed`, ...chosen(SPEEDS, then.SetFanSpeed) },
+            { key: `${unit} up_down`, ...chosen(UP_DOWN, then.VaneVertical) },
+            { key: `${unit} sides`, ...chosen(SIDES, then.VaneHorizontal) },
+        ],
+        [WATER]: () => [
+            { key: `${unit} zone1`, ...zone_now(then, 1) },
+            { key: `${unit} zone2`, ...zone_now(then, 2) },
+            { key: `${unit} tank`, ...tank_now(then) },
+        ],
+        [FRESH_AIR]: () => [
+            { key: unit, ...fresh_air_now(then) },
+            { key: `${unit} speed`, ...chosen(SPEEDS, then.SetFanSpeed) },
+        ],
+    }[now.DeviceType]();
+    const known = new Set(rows('devices').map(it => it.key));
+    save('devices', all.filter(it => known.has(it.key)).map(it => ({ reachable: true, ...it })));
+}

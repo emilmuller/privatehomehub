@@ -6,14 +6,17 @@
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use hub_home::Home;
 use hub_house_line::{Ask, Line, LineError, News, Row, call};
 use hub_live::{Live, To};
-use hub_protocol::house::{ADDING, Adding, DeviceKind, inside_topic};
+use hub_protocol::house::{ADDING, Adding, Command, DeviceKind, OWN, inside_topic};
 use parking_lot::{Mutex, RwLock};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -24,12 +27,10 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    PluginsError, Result,
+    PluginsError, Result, house,
+    lent::Changes,
     tables::{self, TableError, Tables},
 };
-
-/// What stands in the place of a plugin in the table with the devices.
-pub const OWN: Uuid = Uuid::from_u128(0x01900000_0000_7000_8000_736d61727421);
 
 /// Between two calls to a smart home that isn't running.
 const PAUSE: Duration = Duration::from_secs(2);
@@ -56,8 +57,11 @@ pub enum FromRules {
 
 pub(crate) struct Own {
     folder: PathBuf,
+    home: Home,
     live: Live,
     pub tables: Tables,
+    /// What is different about the devices of plugins.
+    pub changes: Arc<Changes>,
     line: RwLock<Option<Line>>,
     /// Who is looked at, by the ids of the smart home, and what they are called here. Each is told of once. Whoever
     /// still looks then asks again.
@@ -76,11 +80,14 @@ impl From<LineError> for PluginsError {
 
 impl Own {
     pub fn new(folder: PathBuf, home: Home, live: Live) -> Self {
-        let tables = Tables::new(home, OWN, Default::default());
+        let changes = Arc::<Changes>::default();
+        let tables = Tables::new(home.clone(), OWN, Default::default(), changes.clone());
         Self {
             folder,
+            home,
             live,
             tables,
+            changes,
             line: RwLock::default(),
             looked_at: Mutex::default(),
             has_devices: AtomicBool::default(),
@@ -116,8 +123,9 @@ impl Own {
     }
 
     /// Keeps what the hub knows of the devices up to date, for as long as it runs.
-    /// `first` is what a smart home that has just started has to hear besides that.
-    pub async fn keep_up(&self, first: impl Fn() -> Option<Ask>) {
+    /// `first` is what a smart home that has just started has to hear besides that, and `wish` does what an automation
+    /// wants from the device of a plugin.
+    pub async fn keep_up(&self, first: impl Fn() -> Option<Ask>, wish: impl Fn(u64, Uuid, Command)) {
         while let Err(error) = self.tables.open().await {
             tracing::warn!("The devices of the smart home cannot be opened: {error}");
             sleep(PAUSE).await;
@@ -147,7 +155,7 @@ impl Own {
                 std::future::pending::<()>().await;
             };
             tokio::select! {
-                () = self.hear(news) => {}
+                () = self.hear(news, &wish) => {}
                 () = first => {}
                 Err(error) = async { line.ask::<Value>(&Ask::Follow).await.map(drop) } => {
                     tracing::warn!(%error, "The smart home doesn't say how its devices are");
@@ -164,8 +172,14 @@ impl Own {
         self.has_devices.store(sizes.get(tables::DEVICES).is_some_and(|devices| *devices > 0), Ordering::Relaxed);
     }
 
-    async fn hear(&self, mut news: mpsc::UnboundedReceiver<News>) {
+    async fn hear(&self, mut news: mpsc::UnboundedReceiver<News>, wish: &impl Fn(u64, Uuid, Command)) {
+        let mut is_first = true;
         while let Some(one) = news.recv().await {
+            if let News::All { rows } = &one
+                && std::mem::take(&mut is_first)
+            {
+                tracing::info!(devices = rows.len(), "The smart home is connected");
+            }
             let done = match one {
                 News::All { rows } => self.tables.replace(tables::DEVICES, as_rows(rows)).await,
                 News::Changed { rows } => self.tables.save(tables::DEVICES, as_rows(rows)).await,
@@ -190,6 +204,16 @@ impl Own {
                 }
                 News::Message { file, whom, words } => {
                     let _ = self.from_rules.send(FromRules::Message { file, whom, words });
+                    Ok(())
+                }
+                News::Wish { wish: number, device, command } => {
+                    wish(number, device, command);
+                    Ok(())
+                }
+                News::Guests { guests } => {
+                    if let Err(error) = house::keep(&self.home, &guests).await {
+                        tracing::warn!("What the smart home knows about devices of plugins isn't kept: {error}");
+                    }
                     Ok(())
                 }
                 News::Other => Ok(()),

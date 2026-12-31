@@ -377,6 +377,15 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
         Ask::RulesNow => written(serde_json::to_value(home.rules_now().await?)),
         Ask::InCode => written(serde_json::to_value(home.in_code().await?)),
         Ask::Place { place } => home.set_place(&place).map(|()| Value::Null),
+        Ask::Guests { guests, all } => written(serde_json::to_value(home.hear_guests(guests, all)?)),
+        Ask::Did { wish, problem } => {
+            home.guest_did(wish, problem);
+            Ok(Value::Null)
+        }
+        Ask::ByHand { device, command } => {
+            home.guest_by_hand(device, &command);
+            Ok(Value::Null)
+        }
     }
 }
 

@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use hub_protocol::house::{Command, Danger, Device, DeviceKind};
+use hub_protocol::house::{Command, Danger, Device, DeviceKind, OWN};
 use hub_words::{Region, many};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -130,7 +130,7 @@ pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
     // Only those that the hub talks with itself: a plugin that is offline says so on its own.
     let is_news = |device: &Device| Timestamp::now().duration_since(device.changed_at) < OLD_NEWS;
     let is_gone = |device: &&Device| !device.reachable && !device.hidden && !device.details.is_updating;
-    let gone = all.iter().filter(is_gone).filter(|device| device.details.inside.is_some());
+    let gone = all.iter().filter(is_gone).filter(|device| device.plugin == OWN);
     let gone = once_each(gone.filter(|device| is_news(device)).collect());
     if !gone.is_empty() {
         let words = match gone.as_slice() {
@@ -268,7 +268,7 @@ mod tests {
     fn it_says_what_needs_somebody() {
         let inside = uuid::Uuid::from_u128(1);
         let part = |name: &str, more: serde_json::Value| {
-            let mut about = json!({ "name": name, "changed_at": Timestamp::now() });
+            let mut about = json!({ "name": name, "changed_at": Timestamp::now(), "plugin": OWN });
             about.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             device(about)
         };
@@ -277,6 +277,7 @@ mod tests {
             part("Weather station", low.clone()),
             part("Weather station humidity", low),
             part("Plug", json!({ "reachable": false, "details": { "inside": uuid::Uuid::from_u128(2) } })),
+            part("Lamp of a plugin", json!({ "reachable": false, "plugin": uuid::Uuid::from_u128(4) })),
             part(
                 "Fan heater",
                 json!({ "reachable": false, "changed_at": "2026-06-01T00:00:00Z", "details": { "inside": uuid::Uuid::from_u128(3) } }),

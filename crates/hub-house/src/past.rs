@@ -22,7 +22,8 @@ use uuid::Uuid;
 use crate::{
     SmartHome, SmartHomeError,
     automations::{APP, in_words, offset, told},
-    home::{CONNECTED, Device, refused},
+    guests::{Visitor, put},
+    home::{CONNECTED, Device, refused, written},
     matter::{self, Values},
 };
 
@@ -40,6 +41,8 @@ type Kept = BTreeMap<String, Map<String, Json>>;
 /// What changed about a device.
 enum Change {
     Value(Attribute, Value),
+    /// A guest said this under this name.
+    Says(String, Json),
     Connected(bool),
     Happened {
         part: u16,
@@ -52,11 +55,19 @@ enum Change {
     },
 }
 
+/// How a device was at a moment.
+#[derive(Clone)]
+enum Was {
+    Matter(Values),
+    /// One that the hub reaches in another way.
+    Guest(Box<Row>),
+}
+
 /// A device, and all that is known about how it was.
 struct Recorded {
     told: Told,
     id: Uuid,
-    values: Values,
+    was: Was,
 }
 
 impl SmartHome {
@@ -100,7 +111,8 @@ impl SmartHome {
     fn past(&self, days: u32) -> Result<Past, HistoryError> {
         let to = Timestamp::now();
         let from = to - SignedDuration::from_hours(24 * i64::from(days.clamp(1, MOST_DAYS)));
-        let devices: Vec<Recorded> = self.0.devices.lock().values().filter_map(Recorded::of).collect();
+        let mut devices: Vec<Recorded> = self.0.devices.lock().values().filter_map(Recorded::of).collect();
+        devices.extend(self.0.guests.all.lock().values().filter_map(Recorded::of_guest));
         let (mut first, mut then) = (Vec::new(), Vec::new());
         for device in devices {
             let (begin, changes) = device.past(&self.0.history, from, to)?;
@@ -166,12 +178,21 @@ impl SmartHome {
 
 impl Recorded {
     fn of(device: &Device) -> Option<Self> {
-        Some(Self { told: told(device)?, id: device.known.id, values: device.values.clone() })
+        Some(Self { told: told(device)?, id: device.known.id, was: Was::Matter(device.values.clone()) })
+    }
+
+    fn of_guest(visitor: &Visitor) -> Option<Self> {
+        let guest = &visitor.known.guest;
+        Some(Self { told: visitor.told()?, id: guest.id, was: Was::Guest(Box::new(guest.row.clone())) })
     }
 
     /// How it is with these values. Its names are those of today.
-    fn see(&self, values: &Values, is_connected: bool) -> Told {
-        let mut told = Told { rows: matter::rows(self.id, &self.told.name, values, is_connected), ..self.told.clone() };
+    fn see(&self, was: &Was, is_connected: bool) -> Told {
+        let rows = match was {
+            Was::Matter(values) => matter::rows(self.id, &self.told.name, values, is_connected),
+            Was::Guest(row) => vec![Row { reachable: is_connected, ..(**row).clone() }],
+        };
+        let mut told = Told { rows, ..self.told.clone() };
         for row in &mut told.rows {
             if let Some(known) = self.told.rows.iter().find(|known| known.key == row.key) {
                 row.name.clone_from(&known.name);
@@ -191,7 +212,23 @@ impl Recorded {
         let known: BTreeMap<String, Series> =
             history.series(&device).into_iter().map(|series| (series.name.clone(), series)).collect();
         let mut changes: Vec<(i64, Change)> = Vec::new();
-        for (attribute, (value, since)) in self.values.0.clone() {
+        if let Was::Guest(row) = &mut self.was {
+            for series in known.values().filter(|series| series.kind == Kind::Holds && series.name != CONNECTED) {
+                let is_told = |moment: &Moment| moment.reading != Reading::Silence;
+                let mut moments =
+                    history.moments(series, from, to, MOST_VALUES)?.into_iter().filter(is_told).peekable();
+                let before = history.at(series, from)?.filter(is_told);
+                // What nobody had written down yet was most likely what it was first.
+                if let Some(first) = before.as_ref().or_else(|| moments.peek()) {
+                    put(row, &series.name, Some(&written(&first.reading)));
+                }
+                changes.extend(moments.map(|moment| {
+                    (moment.at.as_millisecond(), Change::Says(series.name.clone(), written(&moment.reading)))
+                }));
+            }
+        }
+        let values = if let Was::Matter(values) = &self.was { values.0.clone() } else { Default::default() };
+        for (attribute, (value, since)) in values {
             if !matter::is_told(attribute, &value) {
                 continue;
             }
@@ -202,8 +239,8 @@ impl Recorded {
             let mut moments = history.moments(&series, from, to, MOST_VALUES)?.into_iter().filter_map(read).peekable();
             // What nobody had written down yet was most likely what it was first.
             let first = before.or_else(|| moments.peek().cloned());
-            if let Some((_, first)) = first {
-                self.values.0.insert(attribute, (first, since));
+            if let (Some((_, first)), Was::Matter(values)) = (first, &mut self.was) {
+                values.0.insert(attribute, (first, since));
             }
             changes.extend(moments.map(|(at, value)| (at.as_millisecond(), Change::Value(attribute, value))));
         }
@@ -223,7 +260,7 @@ impl Recorded {
             }
         }
         changes.sort_by_key(|(at, _)| *at);
-        let begin = self.see(&self.values, is_connected);
+        let begin = self.see(&self.was, is_connected);
         Ok((begin.clone(), self.then(changes, begin, is_connected)))
     }
 
@@ -233,8 +270,8 @@ impl Recorded {
             Reading::Parts(parts) => serde_json::from_str(parts).unwrap_or_default(),
             _ => Json::Null,
         };
-        if let Some(event) = matter::happened_then(name, &value) {
-            let pressed = matter::press(&self.values, &event).iter();
+        if let (Some(event), Was::Matter(values)) = (matter::happened_then(name, &value), &self.was) {
+            let pressed = matter::press(values, &event).iter();
             return pressed.map(|what| Change::Happened { part: event.endpoint, event: what }).collect();
         }
         let Some(part) = name.strip_suffix("/command").and_then(|part| part.parse().ok()) else { return Vec::new() };
@@ -243,12 +280,21 @@ impl Recorded {
     }
 
     fn then(&self, changes: Vec<(i64, Change)>, mut last: Told, mut is_connected: bool) -> Vec<(i64, Then)> {
-        let mut values = self.values.clone();
+        let mut was = self.was.clone();
         let mut then = Vec::new();
         let mut changes = changes.into_iter().peekable();
         while let Some((at, change)) = changes.next() {
             match change {
-                Change::Value(attribute, value) => values.take(Said { attribute, value }, Timestamp::UNIX_EPOCH),
+                Change::Value(attribute, value) => {
+                    if let Was::Matter(values) = &mut was {
+                        values.take(Said { attribute, value }, Timestamp::UNIX_EPOCH);
+                    }
+                }
+                Change::Says(name, value) => {
+                    if let Was::Guest(row) = &mut was {
+                        put(row, &name, Some(&value));
+                    }
+                }
                 Change::Connected(is) => is_connected = is,
                 Change::Happened { part, event } => {
                     let (device, row) = (self.told.id.clone(), format!("{}/{part}", self.id));
@@ -266,13 +312,12 @@ impl Recorded {
                 }
             }
             // All that it said at once is one piece of news.
-            if changes
-                .peek()
-                .is_some_and(|(next, change)| *next == at && matches!(change, Change::Value(..) | Change::Connected(_)))
-            {
+            if changes.peek().is_some_and(|(next, change)| {
+                *next == at && matches!(change, Change::Value(..) | Change::Says(..) | Change::Connected(_))
+            }) {
                 continue;
             }
-            let now = self.see(&values, is_connected);
+            let now = self.see(&was, is_connected);
             if now != last {
                 last.clone_from(&now);
                 then.push((at, Then::Said(now)));

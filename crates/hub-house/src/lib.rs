@@ -20,6 +20,7 @@ mod air;
 mod automations;
 mod backup;
 mod firmware;
+mod guests;
 mod home;
 mod house;
 mod lan;

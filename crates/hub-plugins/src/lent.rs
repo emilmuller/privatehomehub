@@ -1,0 +1,161 @@
+//! Devices of plugins in automations. The smart home gets to know how they are, and asks here when an automation wants
+//! something from one.
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::Duration,
+};
+
+use hub_house_line::{Ask, Guest, GuestNow};
+use hub_protocol::house::{Command, OWN};
+use parking_lot::Mutex;
+use serde_json::Value;
+use tokio::{
+    sync::{Notify, broadcast, broadcast::error::RecvError},
+    time::{sleep, timeout},
+};
+use uuid::Uuid;
+
+use crate::{
+    FromRules, Plugins, PluginsError, Result,
+    house::{self, Keys},
+};
+
+/// One change rarely comes alone. An automation that waits for a button doesn't notice this.
+const TOGETHER: Duration = Duration::from_millis(20);
+/// After something went wrong.
+const PAUSE: Duration = Duration::from_secs(5);
+/// Now and then all of them are looked at, because the assistant can change a name in the database as well.
+const LOOK_AGAIN: Duration = Duration::from_secs(300);
+
+/// What the smart home was told.
+type Told = HashMap<Uuid, Guest>;
+
+/// Which devices of plugins are different from what the smart home was told.
+#[derive(Default)]
+pub struct Changes {
+    /// `None` if it could be any.
+    keys: Mutex<Option<Keys>>,
+    news: Notify,
+}
+
+impl Changes {
+    pub fn add<'a>(&self, plugin: Uuid, keys: impl IntoIterator<Item = &'a String>) {
+        if plugin == OWN {
+            return;
+        }
+        if let Some(known) = &mut *self.keys.lock() {
+            known.extend(keys.into_iter().map(|key| (plugin, key.clone())));
+        }
+        self.news.notify_one();
+    }
+
+    pub fn is_unclear(&self) {
+        *self.keys.lock() = None;
+        self.news.notify_one();
+    }
+
+    /// Ends when something is different. `None` if it could be anything.
+    async fn next(&self) -> Option<Keys> {
+        if timeout(LOOK_AGAIN, self.news.notified()).await.is_err() {
+            return None;
+        }
+        sleep(TOGETHER).await;
+        self.take()
+    }
+
+    fn take(&self) -> Option<Keys> {
+        self.keys.lock().replace(BTreeSet::new())
+    }
+}
+
+impl Plugins {
+    /// Tells the smart home about the devices of plugins, whenever something about them is different.
+    pub(crate) async fn lend_devices(&self) {
+        let mut connection = self.from_rules();
+        loop {
+            if self.is_smart_home_there() {
+                tokio::select! {
+                    Err(error) = self.lend() => {
+                        tracing::debug!(%error, "The smart home doesn't take the devices of plugins");
+                        sleep(PAUSE).await;
+                        continue;
+                    }
+                    () = lost(&mut connection) => {}
+                }
+            }
+            // Until it is there again.
+            while !self.is_smart_home_there() {
+                match connection.recv().await {
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return std::future::pending().await,
+                }
+            }
+        }
+    }
+
+    async fn lend(&self) -> Result<()> {
+        let changes = &self.0.own.changes;
+        // Before looking, so that nothing is missed in between.
+        changes.take();
+        let mut told = self.lend_all().await?;
+        loop {
+            let which = changes.next().await;
+            let now = house::guests(&self.0.home, which.as_ref(), |id| self.name_of(id)).await?;
+            let is_there = |id: &Uuid| now.iter().any(|guest| guest.id == *id);
+            if which.is_none() && !told.keys().all(is_there) {
+                // One is gone for good.
+                told = self.lend_all().await?;
+                continue;
+            }
+            let new: Vec<Guest> = now.into_iter().filter(|guest| told.get(&guest.id) != Some(guest)).collect();
+            if !new.is_empty() {
+                told.extend(new.iter().map(|guest| (guest.id, guest.clone())));
+                self.tell_smart_home(new, false).await?;
+            }
+        }
+    }
+
+    async fn lend_all(&self) -> Result<Told> {
+        let guests = house::guests(&self.0.home, None, |id| self.name_of(id)).await?;
+        let told = guests.iter().map(|guest| (guest.id, guest.clone())).collect();
+        self.tell_smart_home(guests, true).await?;
+        Ok(told)
+    }
+
+    async fn tell_smart_home(&self, guests: Vec<Guest>, all: bool) -> Result<()> {
+        let known: Vec<GuestNow> = self.ask_smart_home(&Ask::Guests { guests, all }).await?;
+        house::keep(&self.0.home, &known).await
+    }
+
+    fn name_of(&self, plugin: Uuid) -> Option<String> {
+        Some(self.one(plugin).ok()?.manifest.as_ref().ok()?.about.name.clone())
+    }
+
+    /// Does what an automation wants from a device, and says how it went.
+    pub(crate) fn grant(&self, wish: u64, id: Uuid, command: Command) {
+        let plugins = self.clone();
+        tokio::spawn(async move {
+            let done = async {
+                let (device, seen) = house::one(&plugins.0.home, id).await?;
+                let command = command.check(&device).map_err(PluginsError::Refused)?;
+                if device.needs_care(&command.name) {
+                    let (does, name) = (&command.name, &device.name);
+                    return Err(PluginsError::Refused(format!("Someone has to confirm “{does}” for {name}")));
+                }
+                plugins.control(&device, seen, &command).await
+            };
+            let problem = done.await.err().map(|error| error.to_string());
+            let _ = plugins.ask_smart_home::<Value>(&Ask::Did { wish, problem }).await;
+        });
+    }
+}
+
+async fn lost(connection: &mut broadcast::Receiver<FromRules>) {
+    loop {
+        match connection.recv().await {
+            Ok(FromRules::Lost) | Err(RecvError::Closed) => return,
+            Ok(_) | Err(RecvError::Lagged(_)) => {}
+        }
+    }
+}

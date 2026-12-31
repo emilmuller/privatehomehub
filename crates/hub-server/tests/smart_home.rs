@@ -12,12 +12,16 @@ use hub_client::{
         Audience, ProblemCode,
         homes::AUTOMATIONS,
         house::{
-            AskGraph, AskPreview, AutomationState, ChangeDevice, Command, Contact, ContactState, Device, DeviceDetails,
-            DeviceKind, Graph, GraphColumn, HOUSE, Inside, PreviewStep, SaveAutomation, UseDevice, inside_topic,
+            AUTOMATIC, AskGraph, AskPreview, AutomationState, ByHand, ChangeDevice, Command, Contact, ContactState,
+            Device, DeviceDetails, DeviceKind, Graph, GraphColumn, HOUSE, Inside, PreviewStep, SaveAutomation,
+            UseDevice, inside_topic,
         },
+        plugins::{BuildPlugin, Step},
     },
 };
-use hub_house_line::{Ask, Door, FileNow, News, PreviewRow, Row, RuleFile, RuleLine, RulesNow, RulesPreview};
+use hub_house_line::{
+    Ask, Door, FileNow, Guest, GuestNow, News, PreviewRow, Row, RuleFile, RuleLine, RulesNow, RulesPreview,
+};
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -57,6 +61,7 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                     news(News::Changed { rows: vec![heater(device, false)] });
                     Value::Null
                 }
+                Ask::Do { command, .. } if command.name == AUTOMATIC => Value::Null,
                 Ask::Do { .. } => {
                     reply.send(Err("Heater: The device doesn't answer".into()));
                     continue;
@@ -107,6 +112,10 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                 Ask::InCode => {
                     reply.send(Err("No types here".into()));
                     continue;
+                }
+                Ask::Guests { guests, .. } => {
+                    let known = |Guest { id, .. }| GuestNow { id, graph: Some("is_on".into()), by_hand: None };
+                    json!(guests.into_iter().map(known).collect::<Vec<_>>())
                 }
                 _ => Value::Null,
             };
@@ -228,6 +237,86 @@ async fn the_hubs_own_devices_are_like_all_others() {
     let back = when(&anna, "The heater being back", |device| device.reachable).await;
     assert_eq!((back.id, &*back.name), (heater.id, "Bathroom"));
     drop(hears(&mut news, HOUSE));
+}
+
+const PRETEND: &str = r#"
+const plugin = { name: 'Pretend', icon: 'plug', about: 'A lamp and a gate.' };
+function keep_up() {
+    if (!rows('devices').length) save('devices', [
+        { key: 'lamp', name: 'Porch lamp', kind: 'light', state: 'off', is_on: false, can: ['on', 'off'] },
+        { key: 'gate', name: 'Gate', kind: 'cover', state: 'closed', is_on: false, can: ['open'], careful: ['open'] },
+    ]);
+    return 600;
+}
+function control({ key }, command) {
+    if (key === 'gate') throw new Error('Nobody may open this');
+    save('devices', { key, is_on: command === 'on', state: command });
+}
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn automations_get_the_devices_of_plugins() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (say, says) = mpsc::unbounded_channel();
+    let _runs = tokio::spawn(smart_home(Door::open(&folder).await.unwrap().unwrap(), device, asked.clone(), says));
+    let until_asked = async |what: &str, is_it: &dyn Fn(&Ask) -> bool| {
+        for _ in 0..200 {
+            if asked.lock().iter().any(is_it) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("Nobody asked for {what}: {:?}", asked.lock());
+    };
+    when(&anna, "The heater being there", |device| device.name == "Heater").await;
+    let build = BuildPlugin { id: None, code: PRETEND.into(), why: "For a test".into() };
+    let Step::Done { plugin } = emil.build_plugin(&build).await.unwrap() else { panic!("not built") };
+
+    // The smart home knows them as well, and says what their graph shows.
+    let lamp = when(&anna, "The lamp being known", |one| one.name == "Porch lamp" && one.details.graph.is_some()).await;
+    assert_eq!((lamp.details.inside, lamp.details.graph.as_deref()), (Some(lamp.id), Some("is_on")));
+    let is_it = |ask: &Ask| {
+        matches!(ask, Ask::Guests { guests, .. } if guests.iter().any(|guest| {
+            guest.id == lamp.id && guest.through == "Pretend" && guest.row.is_on == Some(false) && guest.row.reachable
+                && guest.row.key == Guest::key(lamp.id) && guest.row.details.inside.is_none()
+        }))
+    };
+    until_asked("the lamp", &is_it).await;
+    assert_eq!(anna.inside_device(lamp.id).await.unwrap().contact.state, ContactState::Connected);
+    // It isn't one that the hub talks with itself.
+    assert_eq!(refusal(emil.remove_device(lamp.id).await.unwrap_err()), ProblemCode::NotFound);
+
+    // An automation wants something. What needs care is left to people.
+    let gate = when(&anna, "The gate being there", |one| one.name == "Gate").await;
+    say.send(News::Wish { wish: 1, device: lamp.id, command: Command::new("on") }).unwrap();
+    say.send(News::Wish { wish: 2, device: gate.id, command: Command::new("open") }).unwrap();
+    until_asked("the lamp being on", &|ask| *ask == Ask::Did { wish: 1, problem: None }).await;
+    let refused = |ask: &Ask| matches!(ask, Ask::Did { wish: 2, problem: Some(why) } if why.contains("has to confirm"));
+    until_asked("the gate staying closed", &refused).await;
+    when(&anna, "The lamp going on", |one| one.id == lamp.id && one.is_on == Some(true)).await;
+    let is_on = |guest: &Guest| guest.id == lamp.id && guest.row.is_on == Some(true);
+    let is_it = |ask: &Ask| matches!(ask, Ask::Guests { guests, all: false } if guests.iter().any(is_on));
+    until_asked("the lamp that is on", &is_it).await;
+    assert!(!asked.lock().iter().any(|ask| matches!(ask, Ask::ByHand { .. })), "nobody did it by hand");
+
+    // Somebody sets it by hand, and changes their mind.
+    anna.use_device(lamp.id, &Command::new("off"), false).await.unwrap();
+    assert!(asked.lock().contains(&Ask::ByHand { device: lamp.id, command: Command::new("off") }));
+    let by_hand = ByHand { until: None, automation: Some("evening".into()), wants: Command::new("on") };
+    let now = GuestNow { id: lamp.id, graph: Some("is_on".into()), by_hand: Some(by_hand.clone()) };
+    say.send(News::Guests { guests: vec![now] }).unwrap();
+    let by = when(&anna, "The lamp being set by hand", |one| one.details.by_hand.as_ref() == Some(&by_hand)).await;
+    assert!(by.can(AUTOMATIC) && by.is_on == Some(false));
+    anna.use_device(lamp.id, &Command::new(AUTOMATIC), false).await.unwrap();
+    assert!(asked.lock().contains(&Ask::Do { row: Guest::key(lamp.id), command: Command::new(AUTOMATIC) }));
+
+    // They are gone together with their plugin.
+    emil.remove_plugin(plugin.id).await.unwrap();
+    until_asked("nothing", &|ask| *ask == Ask::Guests { guests: vec![], all: true }).await;
 }
 
 /// What the smart home runs now.

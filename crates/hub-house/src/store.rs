@@ -19,11 +19,15 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value as Json};
 use uuid::Uuid;
 
+use crate::guests::Known as Guest;
+
 /// As JSON, because it gets new fields over the years.
 const DEVICES: TableDefinition<'_, u128, &[u8]> = TableDefinition::new("devices");
 const VALUES: TableDefinition<'_, u128, &[u8]> = TableDefinition::new("values");
 /// The numbers of devices that somebody has removed. One that was offline then may come back, and doesn't know it.
 const REMOVED: TableDefinition<'_, u64, ()> = TableDefinition::new("removed");
+/// Those that the hub reaches in another way, as JSON.
+const GUESTS: TableDefinition<'_, u128, &[u8]> = TableDefinition::new("guests");
 /// What the rules need when the hub is gone, as JSON: `files`, and `place`.
 const RULES: TableDefinition<'_, &str, &[u8]> = TableDefinition::new("rules");
 /// What a rule has kept, by its file and the name of it.
@@ -114,6 +118,7 @@ impl Store {
         write.open_table(DEVICES)?;
         write.open_table(VALUES)?;
         write.open_table(REMOVED)?;
+        write.open_table(GUESTS)?;
         write.open_table(RULES)?;
         write.open_table(SAVED)?;
         write.open_table(LINES)?;
@@ -128,6 +133,7 @@ impl Store {
         copy_table(&read, &write, DEVICES)?;
         copy_table(&read, &write, VALUES)?;
         copy_table(&read, &write, REMOVED)?;
+        copy_table(&read, &write, GUESTS)?;
         copy_table(&read, &write, RULES)?;
         copy_table(&read, &write, SAVED)?;
         copy_table(&read, &write, LINES)?;
@@ -169,6 +175,38 @@ impl Store {
             let (known_text, last) = (serde_json::to_vec(known)?, serde_json::to_vec(last)?);
             write.open_table(DEVICES)?.insert(known.id.as_u128(), known_text.as_slice())?;
             write.open_table(VALUES)?.insert(known.id.as_u128(), last.as_slice())?;
+        }
+        write.commit()?;
+        Ok(())
+    }
+
+    /// One that can't be read is left out. The hub says again how it is.
+    pub fn guests(&self) -> Result<Vec<Guest>, StoreError> {
+        let table = self.0.begin_read()?.open_table(GUESTS)?;
+        let mut all = Vec::new();
+        for entry in table.iter()? {
+            all.extend(serde_json::from_slice(entry?.1.value()).ok());
+        }
+        Ok(all)
+    }
+
+    pub fn keep_guests(&self, guests: &[&Guest]) -> Result<(), StoreError> {
+        let write = self.0.begin_write()?;
+        for one in guests {
+            let text = serde_json::to_vec(one)?;
+            write.open_table(GUESTS)?.insert(one.guest.id.as_u128(), text.as_slice())?;
+        }
+        write.commit()?;
+        Ok(())
+    }
+
+    pub fn forget_guests(&self, ids: &[Uuid]) -> Result<(), StoreError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let write = self.0.begin_write()?;
+        for id in ids {
+            write.open_table(GUESTS)?.remove(id.as_u128())?;
         }
         write.commit()?;
         Ok(())

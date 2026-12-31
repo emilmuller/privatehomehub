@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use crate::{
     SmartHome, SmartHomeError,
-    home::{CONNECTED, Device, HAPPENED, Inner, NEW, NO_LONGER, part_of, refused},
+    home::{CONNECTED, Device, HAPPENED, Inner, NEW, NO_LONGER, capitalized, part_of, refused},
 };
 
 /// So many of the last things that the rules of a file did are kept.
@@ -160,10 +160,7 @@ impl Wanted<'_> {
 
 /// Such as `Target 21`.
 pub(crate) fn in_words(Command { name, to }: &Command) -> String {
-    let mut words = name.replace('_', " ");
-    if let Some(first) = words.get_mut(..1) {
-        first.make_ascii_uppercase();
-    }
+    let words = capitalized(name);
     match to {
         Json::Null => words,
         Json::String(to) => format!("{words} {to}"),
@@ -384,7 +381,7 @@ fn id_of(key: &str) -> Uuid {
     Uuid::new_v8(bytes)
 }
 
-fn reading(value: &Json, unit: Option<&str>) -> Reading {
+pub(crate) fn reading(value: &Json, unit: Option<&str>) -> Reading {
     match value {
         Json::Null => Reading::Nothing,
         Json::Bool(value) => Reading::YesOrNo(*value),
@@ -420,7 +417,7 @@ impl SmartHome {
         {
             // Nothing can change in between.
             let devices = self.0.devices.lock();
-            run.hear(devices.values().filter_map(told).collect());
+            run.hear(devices.values().filter_map(told).chain(self.0.guests.told()).collect());
             run.files(files);
             *rules.run.write() = Some(run);
             self.name_in_code(&devices);
@@ -491,7 +488,8 @@ impl SmartHome {
 
     /// How the devices are called in code, and what they can do there.
     pub async fn in_code(&self) -> Result<InCode, SmartHomeError> {
-        let devices: Vec<Told> = self.0.devices.lock().values().filter_map(told).collect();
+        let mut devices: Vec<Told> = self.0.devices.lock().values().filter_map(told).collect();
+        devices.extend(self.0.guests.told());
         let names = devices.iter().filter_map(|told| Some((told.id.parse().ok()?, told.known_as.clone()))).collect();
         let (done, types) = oneshot::channel();
         self.run()?.describe(devices, move |types| drop(done.send(types)));
@@ -603,15 +601,19 @@ impl SmartHome {
     /// Finds a name in code for each device that has none yet. How it is made is a matter of the library.
     pub(crate) fn name_in_code(&self, devices: &BTreeMap<Uuid, Device>) {
         let rules = &self.0.rules;
-        let is_ready = |device: &&Device| device.known.in_code.is_none() && device.known.name != NEW;
+        let guests = self.0.guests.all.lock();
+        let known = devices.values().map(|device| (device.known.id, &device.known.name, &device.known.in_code));
+        let known = known.chain(guests.iter().map(|(id, one)| (*id, &one.known.guest.row.name, &one.known.in_code)));
+        let known: Vec<_> = known.collect();
+        let is_ready = |(_, name, in_code): &&(Uuid, &String, &Option<String>)| in_code.is_none() && *name != NEW;
         let ready: Vec<(Uuid, String)> =
-            devices.values().filter(is_ready).map(|device| (device.known.id, device.known.name.clone())).collect();
+            known.iter().filter(is_ready).map(|(id, name, _)| (*id, (*name).clone())).collect();
         let Some(run) = rules.run.read().clone().filter(|_| !ready.is_empty()) else { return };
         if rules.is_naming.swap(true, Ordering::Relaxed) {
             return;
         }
         let names = ready.iter().map(|(_, name)| name.clone()).collect();
-        let taken = devices.values().filter_map(|device| device.known.in_code.clone()).collect();
+        let taken = known.iter().filter_map(|(.., in_code)| (*in_code).clone()).collect();
         let home = Arc::downgrade(&self.0);
         run.names(names, taken, move |found| {
             if let Some(inner) = home.upgrade() {
@@ -627,15 +629,25 @@ impl SmartHome {
             return;
         }
         let mut told_now = Vec::new();
+        let mut guests = self.0.guests.all.lock();
         for ((id, name), in_code) in asked.iter().zip(found) {
             // Somebody may have given it another name meanwhile.
-            let Some(device) = devices.get_mut(id).filter(|device| device.known.name == *name) else { continue };
-            device.known.in_code = Some(in_code);
-            if let Err(error) = self.0.store.keep(&[&device.known]) {
+            let kept = if let Some(device) = devices.get_mut(id).filter(|device| device.known.name == *name) {
+                device.known.in_code = Some(in_code);
+                told_now.extend(told(device));
+                self.0.store.keep(&[&device.known])
+            } else if let Some(guest) = guests.get_mut(id).filter(|one| one.known.guest.row.name == *name) {
+                guest.known.in_code = Some(in_code);
+                told_now.extend(guest.told());
+                self.0.store.keep_guests(&[&guest.known])
+            } else {
+                continue;
+            };
+            if let Err(error) = kept {
                 tracing::error!(%error, "The name of a device in code isn't kept");
             }
-            told_now.extend(told(device));
         }
+        drop(guests);
         self.0.rules.hear(told_now);
         // Others may have come meanwhile.
         self.name_in_code(&devices);
@@ -712,6 +724,7 @@ async fn follow_orders(home: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<Or
             _ = look.tick() => {
                 let Some(home) = home.upgrade().map(SmartHome) else { return };
                 home.tell_about_rules();
+                home.look_after_guests();
                 home.keep_saved();
             }
         }

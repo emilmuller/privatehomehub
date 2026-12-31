@@ -17,6 +17,7 @@
 mod firmware;
 mod for_home;
 mod house;
+mod lent;
 mod manifest;
 mod noticing;
 mod outside;
@@ -25,6 +26,7 @@ mod program;
 mod routes;
 mod store;
 mod tables;
+mod turns;
 mod work;
 
 use std::{
@@ -36,12 +38,12 @@ use std::{
 
 use hub_firmware::Register;
 use hub_home::{Home, HomeError, Journal};
-use hub_house_line::Ask;
+use hub_house_line::{Ask, Guest};
 use hub_live::{Live, To};
 use hub_protocol::{
     house::{
-        AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeDevice, Command, Device, Graph, Inside, Invitation,
-        Removed,
+        AUTOMATIC, AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeDevice, Command, Device, Graph, Inside,
+        Invitation, OWN, Removed,
     },
     plugins::{
         About, ActionAbout, BuildPlugin, ChangePlugin, Given, NewPlugin, Offer, PLUGINS, Plugin, PluginProgram,
@@ -62,19 +64,24 @@ use uuid::Uuid;
 use firmware::Makers;
 use manifest::Manifest;
 use outside::{Clients, Secrets};
+pub use own::FromRules;
 use own::Own;
-pub use own::{FromRules, OWN};
 use program::{Log, Outcome, SharedSecrets, Task, World};
 pub use routes::router;
 use store::{Row, Store};
 use tables::Tables;
 pub use tables::furnish;
+use turns::Turns;
 
 /// How to write a plugin, for the AI.
 pub const GUIDE: &str = include_str!("guide.md");
 
 /// The plugins that come with the hub.
-const BUILT_IN: &[(&str, &str)] = &[("home-assistant", include_str!("home_assistant.js"))];
+const BUILT_IN: &[(&str, &str)] = &[
+    ("home-assistant", include_str!("home_assistant.js")),
+    ("melcloud", include_str!("melcloud.js")),
+    ("melcloud-home", include_str!("melcloud_home.js")),
+];
 
 /// Somebody waits for these.
 const SIGN_IN_WITHIN: Duration = Duration::from_secs(60);
@@ -137,6 +144,7 @@ struct Inner {
     added: RwLock<Vec<Arc<Added>>>,
     /// Two changes at the same time would get in each other's way.
     changing: Mutex<()>,
+    turns: Turns,
     stop: CancellationToken,
 }
 
@@ -189,6 +197,7 @@ impl Plugins {
             built_in,
             added: RwLock::default(),
             changing: Mutex::default(),
+            turns: Turns::default(),
             stop: CancellationToken::new(),
         }));
         for row in plugins.0.store.all().await? {
@@ -251,7 +260,7 @@ impl Plugins {
             Ok(_) => PluginState::Starting,
         };
         Ok(Arc::new(Added {
-            tables: Arc::new(Tables::new(self.0.home.clone(), row.id, own)),
+            tables: Arc::new(Tables::new(self.0.home.clone(), row.id, own, self.0.own.changes.clone())),
             row,
             code,
             manifest,
@@ -335,7 +344,7 @@ impl Plugins {
         let within = Some(DO_WITHIN);
         match program::run(added.code.clone(), world, task, added.stop.clone(), within).await {
             Outcome::Done(value) => Ok(value),
-            Outcome::Refused(why) | Outcome::Asks { why, .. } => Err(PluginsError::Refused(why)),
+            Outcome::Refused { why, .. } | Outcome::Asks { why, .. } => Err(PluginsError::Refused(why)),
             Outcome::Stopped => Err(PluginsError::Refused(format!("{} was just changed", manifest.about.name))),
             Outcome::Broken(why) => {
                 log.note(&format!("Error in the program: {why}"));
@@ -552,7 +561,7 @@ impl Plugins {
             match program::run(code.clone(), world, Task::SignIn, stop, Some(SIGN_IN_WITHIN)).await {
                 Outcome::Done(account) => row.account = account.as_str().map(str::to_owned),
                 Outcome::Asks { setting, why } => return Ok(Err(Step::Asks { setting, why })),
-                Outcome::Refused(why) => return Err(PluginsError::Refused(why)),
+                Outcome::Refused { why, .. } => return Err(PluginsError::Refused(why)),
                 Outcome::Stopped => return Err(PluginsError::Refused("The hub is shutting down".into())),
                 Outcome::Broken(why) => {
                     let name = &manifest.about.name;
@@ -588,14 +597,14 @@ impl Plugins {
     }
 
     async fn change_device(&self, id: Uuid, change: ChangeDevice) -> Result<Device> {
-        if let Some(name) = &change.name {
-            let (device, seen) = house::one(&self.0.home, id).await?;
-            if device.plugin == OWN {
-                // There, rules know it by its name.
-                self.0.own.ask::<Value>(&Ask::Rename { row: key(&seen), name: name.clone() }).await?;
-            }
+        let (device, seen) = house::one(&self.0.home, id).await?;
+        if let Some(name) = change.name.as_ref().filter(|_| device.plugin == OWN) {
+            // There, rules know it by its name.
+            self.0.own.ask::<Value>(&Ask::Rename { row: key(&seen), name: name.clone() }).await?;
         }
-        house::change(&self.0.home, id, change).await
+        let changed = house::change(&self.0.home, id, change).await?;
+        self.0.own.changes.add(device.plugin, [&key(&seen)]);
+        Ok(changed)
     }
 
     /// Lets a device do something. Returns when the other side has taken it, and how it is afterwards is heard of as
@@ -609,17 +618,33 @@ impl Plugins {
         }
         if device.plugin == OWN {
             self.0.own.ask::<Value>(&Ask::Do { row: key(&seen), command }).await?;
-            return Ok(());
+        } else if command.name == AUTOMATIC {
+            self.0.own.ask::<Value>(&Ask::Do { row: Guest::key(id), command }).await?;
+        } else {
+            self.control(&device, seen, &command).await?;
+            // Without a smart home, no automation wants anything else.
+            let _ = self.0.own.ask::<Value>(&Ask::ByHand { device: id, command }).await;
         }
-        let added = self.one(device.plugin)?;
-        self.run(&added, Task::Control { device: seen, command: command.name, to: command.to }).await?;
         Ok(())
     }
 
-    /// Everything that a device of the hub's own smart home says about itself. Whoever has asked hears of the topic
+    /// Has the plugin of a device do something with it.
+    async fn control(&self, device: &Device, seen: Value, Command { name, to }: &Command) -> Result<()> {
+        let added = self.one(device.plugin)?;
+        let turn = self.0.turns.take(device.id, name);
+        let _at_work = turn.device.at_work.lock().await;
+        // Whoever presses + five times wants the last of the five, and services lock out those who ask too often.
+        if !to.is_null() && !turn.is_newest() {
+            return Ok(());
+        }
+        self.run(&added, Task::Control { device: seen, command: name.clone(), to: to.clone() }).await?;
+        Ok(())
+    }
+
+    /// Everything that a device says about itself, if the smart home knows it. Whoever has asked hears of the topic
     /// [`inside_topic`](hub_protocol::house::inside_topic) once, when something is different.
     pub async fn inside(&self, id: Uuid) -> Result<Inside> {
-        let device = self.own_device(id).await?;
+        let device = self.known_device(id).await?;
         // First, so that nothing is missed in between.
         self.0.own.looks_at(id, device);
         self.0.own.ask(&Ask::Look { device }).await
@@ -627,7 +652,7 @@ impl Plugins {
 
     /// What one value of such a device was over a time.
     pub async fn graph(&self, id: Uuid, graph: AskGraph) -> Result<Graph> {
-        let device = self.own_device(id).await?;
+        let device = self.known_device(id).await?;
         self.0.own.ask(&Ask::Graph { device, graph }).await
     }
 
@@ -645,9 +670,9 @@ impl Plugins {
         self.0.own.from_rules.subscribe()
     }
 
-    /// The devices of the hub's own smart home, by the keys that they have there.
-    pub async fn own_devices(&self) -> Result<HashMap<String, (Uuid, String)>> {
-        house::by_key(&self.0.home, OWN).await
+    /// The devices that automations can use, by the keys that they have in the smart home.
+    pub async fn devices_by_key(&self) -> Result<HashMap<String, (Uuid, String)>> {
+        house::by_key(&self.0.home).await
     }
 
     /// The device that somebody adds right now, or that was the last one. The topic [`ADDING`](hub_protocol::house::ADDING)
@@ -687,10 +712,15 @@ impl Plugins {
         self.0.own.ask(&Ask::Invite { device }).await
     }
 
-    /// Which one it is in the smart home.
+    /// Which one it is in the smart home, if it talks with that one itself.
     async fn own_device(&self, id: Uuid) -> Result<Uuid> {
         let (device, _) = house::one(&self.0.home, id).await?;
-        device.details.inside.filter(|_| device.plugin == OWN).ok_or(PluginsError::NotFound)
+        device.details.inside.filter(|_| device.is_direct()).ok_or(PluginsError::NotFound)
+    }
+
+    /// Which one it is in the smart home, wherever it comes from.
+    async fn known_device(&self, id: Uuid) -> Result<Uuid> {
+        house::one(&self.0.home, id).await?.0.details.inside.ok_or(PluginsError::NotFound)
     }
 
     /// Whether somebody has to confirm this, if the device can do it at all.

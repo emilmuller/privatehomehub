@@ -80,7 +80,16 @@ pub struct Device {
     pub silent_since: Option<Timestamp>,
 }
 
+/// What stands in the place of a plugin at the devices of the hub's own smart home.
+pub const OWN: Uuid = Uuid::from_u128(0x01900000_0000_7000_8000_736d61727421);
+
 impl Device {
+    /// Whether the hub talks with it itself, and neither a plugin nor an automation is in between. Only these can be
+    /// shared, updated and removed here.
+    pub fn is_direct(&self) -> bool {
+        self.plugin == OWN && self.details.made_by.is_none()
+    }
+
     pub fn can(&self, command: &str) -> bool {
         self.can.iter().any(|known| known == command)
     }

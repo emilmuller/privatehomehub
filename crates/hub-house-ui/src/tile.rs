@@ -9,7 +9,7 @@ use gpui_kit::{
     Role, SharedString, Task, Window, canvas, div, linear_color_stop, linear_gradient, px, relative,
 };
 use hub_app::{OnDesktop, is_on_desktop, show_on_desktop, show_on_desktop_words};
-use hub_client::protocol::house::{ChangeDevice, Command, Device, DeviceKind};
+use hub_client::protocol::house::{ChangeDevice, Command, Device, DeviceKind, OWN};
 use hub_ui::{
     ActiveStyle, AskName, Button, Icon, Kind, Picked, Reachable, StyledText, legible,
     motion::{self, Appears},
@@ -290,13 +290,12 @@ pub enum MenuOn {
 /// Everything about a device that has nothing to do with how it is.
 pub fn menu(device: &Device, on: MenuOn, place: Point<Pixels>, window: &mut Window, cx: &mut App) {
     type Does = fn(&Device, Point<Pixels>, &mut Window, &mut App);
-    let (is_own, is_made) = (device.details.inside.is_some(), device.details.made_by.is_some());
     let mut options: Vec<(Picked, Does)> = Vec::new();
     if on == MenuOn::Tile {
         options.push((Picked::from("All controls").icon(Icon::Named("adjust")), |device, _, window, cx| {
             controls::open(device, window, cx);
         }));
-        if is_own {
+        if device.details.inside.is_some() {
             options.push((Picked::from("Details").icon(Icon::Info), |device, _, _, cx| page::show_details(device, cx)));
         }
     }
@@ -314,13 +313,13 @@ pub fn menu(device: &Device, on: MenuOn, place: Point<Pixels>, window: &mut Wind
         show_on_desktop(&widget, !is_on_desktop(&widget, cx), cx);
     }));
     // The name of a virtual device is in the code of its automation.
-    if !is_made {
+    if device.details.made_by.is_none() {
         options.push((Picked::from("Rename").icon(Icon::Named("rename")).divided(), |device, _, window, cx| {
             rename(device, window, cx);
         }));
     }
     // Rooms come with plugins. The hub's own devices stand by themselves.
-    if !is_own {
+    if device.plugin != OWN {
         let move_it = Picked::from("Move to another room").icon(Icon::Named("door"));
         options.push((move_it, |device, place, window, cx| ask_room(device, place, window, cx)));
     }
@@ -328,7 +327,7 @@ pub fn menu(device: &Device, on: MenuOn, place: Point<Pixels>, window: &mut Wind
     options.push((Picked::from(words).icon(icon), |device, _, _, cx| {
         change(device.id, ChangeDevice { hidden: Some(!device.hidden), ..Default::default() }, cx);
     }));
-    if is_own && !is_made && add::may_add(cx) {
+    if device.is_direct() && add::may_add(cx) {
         let share = Picked::from("Share with another app").icon(Icon::Named("share")).divided();
         options.push((share, |device, _, window, cx| add::share(device, window, cx)));
         let remove = Picked::from("Remove device").icon(Icon::Delete);

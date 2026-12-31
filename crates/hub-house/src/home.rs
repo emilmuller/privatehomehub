@@ -29,6 +29,7 @@ use crate::{
     adding::Desk,
     automations::{APP, Rules, Wanted, told},
     firmware::{ForOne, Shelf},
+    guests::Guests,
     house::{Around, Node, OWN_NUMBERS},
     matter::{self, Order, Values},
     recorded::take_over,
@@ -36,7 +37,7 @@ use crate::{
 };
 
 /// So much of what the devices last said is lost in a power cut at most. The history loses less.
-const KEEP_EVERY: Duration = Duration::from_secs(60);
+pub(crate) const KEEP_EVERY: Duration = Duration::from_secs(60);
 /// Whoever looks at a device doesn't need its values more often.
 const TELL_EVERY: Duration = Duration::from_secs(1);
 /// So many of the last things that happened at a device are at hand. The history has all of them.
@@ -88,6 +89,7 @@ pub(crate) struct Inner {
     pub desk: Desk,
     pub shelf: Shelf,
     pub rules: Rules,
+    pub guests: Guests,
     /// Somebody adds a device that may need the Thread network.
     pub wants_thread: Notify,
 }
@@ -233,6 +235,7 @@ impl SmartHome {
         let secrets = Secrets::open(folder).map_err(|error| SmartHomeError::Safe(error.to_string()))?;
         let devices = store.all()?.into_iter().map(|(known, last)| (known.id, Device::new(known, last)));
         let devices = Mutex::new(devices.collect());
+        let guests = Guests::open(store.guests()?, Timestamp::now());
         let (news, _) = broadcast::channel(1024);
         Ok(Self(Arc::new(Inner {
             store,
@@ -244,6 +247,7 @@ impl SmartHome {
             desk: Desk::default(),
             shelf: Shelf::default(),
             rules: Rules::default(),
+            guests,
             wants_thread: Notify::new(),
         })))
     }
@@ -531,6 +535,7 @@ impl SmartHome {
 
     /// Writes down what the devices last said.
     pub fn keep(&self) {
+        self.0.guests.keep(&self.0.store);
         let mut devices = self.0.devices.lock();
         let new: Vec<_> = devices.values().filter(|device| device.is_new).collect();
         if new.is_empty() {
@@ -563,7 +568,8 @@ impl SmartHome {
     pub fn look(&self, id: Uuid) -> Result<Inside, SmartHomeError> {
         let devices = self.0.devices.lock();
         let Some(device) = devices.get(&id) else {
-            return self.0.rules.look(id).map_or_else(|| refused(NO_LONGER), Ok);
+            let made = self.0.rules.look(id).or_else(|| self.0.guests.look(id));
+            return made.map_or_else(|| refused(NO_LONGER), Ok);
         };
         let mut about = matter::about(&device.values);
         let added = device.known.added_at;
@@ -582,7 +588,7 @@ impl SmartHome {
     pub fn graph(&self, id: Uuid, ask: &AskGraph) -> Result<Graph, SmartHomeError> {
         let name = match self.0.devices.lock().get(&id) {
             Some(device) => name_of(device, &ask.key),
-            None => match self.0.rules.look(id) {
+            None => match self.0.rules.look(id).or_else(|| self.0.guests.look(id)) {
                 Some(made) => made
                     .values
                     .into_iter()
@@ -669,7 +675,8 @@ impl SmartHome {
     /// A part of a device is set by hand while a rule wants something else, or it isn't any more.
     pub(crate) fn is_by_hand(&self, row: &str, by_hand: Option<ByHand>) {
         let mut devices = self.0.devices.lock();
-        let Some(device) = part_of(row).and_then(|(id, _)| devices.get_mut(&id)) else { return };
+        let Some((id, _)) = part_of(row) else { return };
+        let Some(device) = devices.get_mut(&id) else { return self.guest_is_by_hand(id, by_hand) };
         match by_hand {
             Some(by_hand) => drop(device.by_hand.insert(row.into(), by_hand)),
             None => drop(device.by_hand.remove(row)),
@@ -692,20 +699,27 @@ impl SmartHome {
     }
 
     /// Writes down what was wanted of a device.
-    fn remember(&self, row: &str, command: &Command, by: &str, problem: Option<&str>) {
+    pub(crate) fn remember(&self, row: &str, command: &Command, by: &str, problem: Option<&str>) {
         let Some((id, part)) = part_of(row) else { return };
-        let mut devices = self.0.devices.lock();
-        if let Some(device) = devices.get_mut(&id) {
-            let at = Timestamp::now();
-            let (series, happened) = Wanted { command, by, problem }.happened(&id.to_string(), part, at);
-            self.0.history.record(&series, at, Reading::Parts(happened.value.to_string().into()));
+        let at = Timestamp::now();
+        let (series, happened) = Wanted { command, by, problem }.happened(&id.to_string(), part, at);
+        let reading = Reading::Parts(happened.value.to_string().into());
+        if let Some(device) = self.0.devices.lock().get_mut(&id) {
             device.remember(happened);
             (device.is_new, device.is_untold) = (true, true);
+        } else if let Some(guest) = self.0.guests.all.lock().get_mut(&id) {
+            guest.remember(happened);
+        } else {
+            return;
         }
+        self.0.history.record(&series, at, reading);
     }
 
     async fn order_now(&self, row: &str, command: &Command, stays_off: bool) -> Result<(), SmartHomeError> {
         let Some((id, endpoint)) = part_of(row) else { return refused(NO_LONGER) };
+        if self.0.guests.has(id) {
+            return self.ask_hub(id, command).await;
+        }
         let (node, name, orders) = {
             let devices = self.0.devices.lock();
             let Some(device) = devices.get(&id) else { return refused(NO_LONGER) };
@@ -742,6 +756,7 @@ impl Drop for Inner {
         {
             tracing::error!(%error, "What the devices last said isn't kept");
         }
+        self.guests.keep(&self.store);
     }
 }
 
@@ -756,18 +771,27 @@ fn name_of(device: &Device, key: &str) -> String {
 }
 
 fn moment(at: Moment) -> GraphMoment {
-    GraphMoment {
-        at: at.at,
-        is_gone: at.reading == Reading::Silence,
-        value: match at.reading {
-            Reading::Silence | Reading::Nothing => Json::Null,
-            Reading::YesOrNo(value) => value.into(),
-            Reading::Whole(value) => value.into(),
-            Reading::Number(value) => value.into(),
-            Reading::Text(value) => value.as_ref().into(),
-            Reading::Parts(value) => serde_json::from_str(&value).unwrap_or_default(),
-        },
+    GraphMoment { at: at.at, is_gone: at.reading == Reading::Silence, value: written(&at.reading) }
+}
+
+pub(crate) fn written(reading: &Reading) -> Json {
+    match reading {
+        Reading::Silence | Reading::Nothing => Json::Null,
+        Reading::YesOrNo(value) => (*value).into(),
+        Reading::Whole(value) => (*value).into(),
+        Reading::Number(value) => (*value).into(),
+        Reading::Text(value) => value.as_ref().into(),
+        Reading::Parts(value) => serde_json::from_str(value).unwrap_or_default(),
     }
+}
+
+/// Such as `Carbon dioxide` for `carbon_dioxide`.
+pub(crate) fn capitalized(name: &str) -> String {
+    let mut words = name.replace('_', " ");
+    if let Some(first) = words.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    words
 }
 
 /// Which device a row is of, and which part of it.

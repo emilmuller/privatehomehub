@@ -40,7 +40,8 @@ pub(crate) async fn keep_up_own(plugins: Plugins, stop: CancellationToken) {
     tokio::select! {
         () = stop.cancelled() => {}
         () = tend(&plugins, &own.tables) => {}
-        () = own.keep_up(|| plugins.0.makers.known()) => {}
+        () = own.keep_up(|| plugins.0.makers.known(), |wish, device, command| plugins.grant(wish, device, command)) => {}
+        () = plugins.lend_devices() => {}
     }
 }
 
@@ -80,7 +81,7 @@ async fn work(plugins: &Plugins, added: &Arc<Added>) {
                 tracing::warn!("The tables of {} cannot be opened: {error}", manifest.about.name);
                 match error {
                     crate::tables::TableError::Wrong(why) => Outcome::Broken(why),
-                    crate::tables::TableError::Home(_) => Outcome::Refused("The hub can't access its database".into()),
+                    crate::tables::TableError::Home(_) => Outcome::refused("The hub can't access its database"),
                 }
             }
             Ok(()) if !manifest.has.keep_up => {
@@ -98,6 +99,7 @@ async fn work(plugins: &Plugins, added: &Arc<Added>) {
                 program::run(added.code.clone(), world, Task::KeepUp, added.stop.clone(), None).await
             }
         };
+        let mut wants = None;
         let (why, broken) = match outcome {
             Outcome::Stopped => return,
             Outcome::Done(seconds) => {
@@ -107,11 +109,15 @@ async fn work(plugins: &Plugins, added: &Arc<Added>) {
                 tokio::time::sleep(Duration::from_secs_f64(seconds.clamp(1., 24. * 3600.))).await;
                 continue;
             }
-            Outcome::Refused(why) | Outcome::Asks { why, .. } => (why, false),
+            Outcome::Refused { why, again } => {
+                wants = again;
+                (why, false)
+            }
+            Outcome::Asks { why, .. } => (why, false),
             Outcome::Broken(why) => (why, true),
         };
         added.log.note(&if broken { format!("Error in the program: {why}") } else { why.clone() });
-        if !broken && started.elapsed() > WORKED && added.state() == PluginState::Working {
+        if !broken && wants.is_none() && started.elapsed() > WORKED && added.state() == PluginState::Working {
             failures = 0;
             tokio::time::sleep(Duration::from_secs(1)).await;
             continue;
@@ -120,7 +126,8 @@ async fn work(plugins: &Plugins, added: &Arc<Added>) {
         if let Err(error) = added.tables.lose_touch().await {
             tracing::warn!("The devices of {} may look as if they could be reached: {error}", manifest.about.name);
         }
-        let pause = (FIRST_PAUSE * 2_u32.pow(failures)).min(LONGEST_PAUSE);
+        let usual = (FIRST_PAUSE * 2_u32.pow(failures)).min(LONGEST_PAUSE);
+        let pause = wants.map_or(usual, |seconds| Duration::from_secs_f64(seconds.clamp(1., 24. * 3600.)));
         failures = (failures + 1).min(8);
         tokio::time::sleep(pause).await;
     }

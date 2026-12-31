@@ -12,7 +12,7 @@ mod line;
 use std::{collections::BTreeMap, path::PathBuf};
 
 use hub_protocol::house::{
-    AddDevice, Adding, AirReport, AskGraph, Command, DeviceDetails, DeviceKind, NewFirmware, PreviewMessage,
+    AddDevice, Adding, AirReport, AskGraph, ByHand, Command, DeviceDetails, DeviceKind, NewFirmware, PreviewMessage,
     PreviewStep,
 };
 use jiff::Timestamp;
@@ -77,6 +77,13 @@ pub enum Ask {
     InCode,
     /// Where the home is and what time it is there, for the rules. The answer is empty.
     Place { place: Place },
+    /// How devices are that the hub reaches in another way, such as through a plugin. If they are `all`, the others are
+    /// gone. The answer is a list of [`GuestNow`], one for each.
+    Guests { guests: Vec<Guest>, all: bool },
+    /// How it went with a [`News::Wish`]: why it didn't work, in words for people. The answer is empty.
+    Did { wish: u64, problem: Option<String> },
+    /// Somebody has set a guest in the hub, and not an automation. The answer is empty.
+    ByHand { device: Uuid, command: Command },
     /// For a backup: a copy of the files that the smart home has open, which nobody else can read then, in this empty
     /// folder. They have the same names there. The answer is empty.
     Copy { to: PathBuf },
@@ -137,6 +144,10 @@ pub enum News {
     Adding { adding: Option<Adding> },
     /// Something is new in [`Ask::RulesNow`] about these files. Not more often than once a second.
     Rules { files: Vec<String> },
+    /// Something is different about guests that only the smart home knows.
+    Guests { guests: Vec<GuestNow> },
+    /// An automation wants a guest to do something. The hub answers with [`Ask::Did`], which has the same number.
+    Wish { wish: u64, device: Uuid, command: Command },
     /// A rule has something to say to somebody at home, or to everyone if it names nobody. It is told once.
     Message { file: String, whom: String, words: String },
     #[serde(other)]
@@ -172,6 +183,41 @@ pub struct Row {
     pub can: Vec<String>,
     pub careful: Vec<String>,
     pub reachable: bool,
+}
+
+/// A device that the hub reaches in another way, such as through a plugin. Automations use it like all others.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Guest {
+    /// Its id in the hub, which stays the same for good.
+    pub id: Uuid,
+    /// As the hub shows it.
+    pub row: Row,
+    /// What the hub reaches it with, such as `Home Assistant`.
+    pub through: String,
+}
+
+impl Guest {
+    /// The only part of each. What has several in its own system comes as several devices.
+    pub const PART: u16 = 1;
+
+    /// What its row is called in the smart home.
+    pub fn key(id: Uuid) -> String {
+        format!("{id}/{}", Self::PART)
+    }
+}
+
+/// What the smart home knows about a [`Guest`] and the hub doesn't.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GuestNow {
+    pub id: Uuid,
+    /// The value that says most about it over time, by its key in [`Ask::Graph`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graph: Option<String>,
+    /// Somebody set it by hand while an automation wants something else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by_hand: Option<ByHand>,
 }
 
 /// A file with rules, as the smart home runs it. The hub has checked it and made JavaScript of it.

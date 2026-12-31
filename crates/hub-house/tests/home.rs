@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use data_encoding::BASE64;
 use hub_house::{Around, Matter, Node, SmartHome};
-use hub_house_line::{News, Offer, Row, RuleFile};
+use hub_house_line::{Guest, News, Offer, Row, RuleFile};
 use hub_matter::{
     Controller, Keys, Packets, Value,
     pretend::{CODE, Fault, Model, Network, Pretend, Unboxed, Updates, firmware},
@@ -533,4 +533,139 @@ keep(sofaLamp.isOn, evening);"#;
     home.until("Sofa lamp", |row| row.is_on == Some(true) && row.level == Some(80.) && row.details.by_hand.is_some())
         .await;
     home.close().await;
+}
+
+/// A lamp or a sensor that a plugin brings, as the hub says it.
+fn guest(id: u128, name: &str, row: serde_json::Value) -> Guest {
+    let row = Row { name: name.into(), ..serde_json::from_value(row).unwrap() };
+    Guest { id: Uuid::from_u128(id), row, through: "MELCloud".into() }
+}
+
+const PUMP: &str = r#"import { celsius, keep, whenever } from "home";
+import { heatPump, sofaLamp } from "devices";
+keep(sofaLamp.isOn, () => heatPump.temperature() > celsius(25), { label: "The heat pump is hot" });
+whenever(sofaLamp.isOn, () => heatPump.targetTemperature.set(celsius(18)));"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn automations_use_what_plugins_bring() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = Home::open(folder.path(), &[]);
+    home.home.start_rules().unwrap();
+    let pump = |value: f64| {
+        let can = json!(["target", "mode"]);
+        let row = json!({ "kind": "climate", "state": "heating", "mode": "heat", "is_on": true, "value": value,
+            "target": 21.0, "unit": "°C", "can": can, "reachable": true,
+            "details": { "modes": ["heat", "off"], "lowest": 10.0, "highest": 30.0 } });
+        guest(1, "Heat pump", row)
+    };
+    let lamp = |is_on: bool| {
+        let state = if is_on { "on" } else { "off" };
+        guest(
+            2,
+            "Sofa lamp",
+            json!({ "kind": "light", "state": state, "is_on": is_on, "can": ["on", "off"], "reachable": true }),
+        )
+    };
+    let (_, mut news) = home.home.follow();
+    let known = home.home.hear_guests(vec![pump(20.), lamp(false)], true).unwrap();
+    assert_eq!(known.iter().map(|one| one.graph.as_deref()).collect::<Vec<_>>(), [Some("value"), Some("is_on")]);
+    let in_code = async {
+        loop {
+            let in_code = home.home.in_code().await.unwrap();
+            if in_code.names.len() == 2 {
+                return in_code;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let in_code = timeout(Duration::from_secs(10), in_code).await.unwrap();
+    assert_eq!(in_code.names[&Uuid::from_u128(1)], "heatPump");
+    assert!(in_code.types.contains("export declare const heatPump: "), "{}", in_code.types);
+    assert!(home.home.follow().0.is_empty(), "the hub knows them already");
+    home.home.set_rules(vec![rule("pump", &["heatPump", "sofaLamp"], PUMP)]).unwrap();
+
+    // What an automation wants goes to the hub, and only the device says that it's so.
+    let mut wish = async || {
+        let next = async {
+            loop {
+                if let News::Wish { wish, device, command } = news.recv().await.unwrap() {
+                    return (wish, device.as_u128(), command);
+                }
+            }
+        };
+        timeout(Duration::from_secs(10), next).await.expect("nobody wants anything")
+    };
+    let (number, device, command) = wish().await;
+    assert_eq!((device, command), (2, Command::new("off")), "a new automation says it once");
+    home.home.guest_did(number, None);
+    home.home.hear_guests(vec![pump(26.)], false).unwrap();
+    let (number, device, command) = wish().await;
+    assert_eq!((device, command), (2, Command::new("on")));
+    home.home.guest_did(number, None);
+    home.home.hear_guests(vec![lamp(true)], false).unwrap();
+    let (number, device, command) = wish().await;
+    assert_eq!((device, command), (1, Command::to("target", 18)));
+    home.home.guest_did(number, Some("MELCloud doesn't answer".into()));
+    let inside = async {
+        loop {
+            let inside = home.home.look(Uuid::from_u128(1)).unwrap();
+            if !inside.happened.is_empty() {
+                return inside;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let inside = timeout(Duration::from_secs(10), inside).await.unwrap();
+    assert_eq!(inside.happened[0].value["Started by"], "Automation pump");
+    assert_eq!(inside.happened[0].value["Problem"], "MELCloud doesn't answer");
+    assert_eq!((inside.values[0].name.as_str(), &inside.values[0].value), ("Temperature", &json!(26.)));
+
+    // Its history is the same as that of all others.
+    let ask = |key: &str| AskGraph {
+        key: key.into(),
+        from: Timestamp::now() - SignedDuration::from_mins(1),
+        to: Timestamp::now(),
+        columns: 10,
+    };
+    let graph = home.home.graph(Uuid::from_u128(1), &ask("value")).unwrap();
+    assert_eq!((graph.name.as_str(), graph.unit.as_deref()), ("Temperature", Some("°C")));
+    assert_eq!(graph.last.map(|last| last.value), Some(json!(26.)));
+
+    // Somebody turns the lamp off in the hub, and changes their mind.
+    let by_hand = async |home: &SmartHome, wanted: bool| {
+        while home.hear_guests(Vec::new(), false).is_ok()
+            && home.hear_guests(vec![lamp(!wanted)], false).unwrap()[0].by_hand.is_some() != wanted
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    home.home.guest_by_hand(Uuid::from_u128(2), &Command::new("off"));
+    timeout(Duration::from_secs(10), by_hand(&home.home, true)).await.unwrap();
+    home.home.order(&Guest::key(Uuid::from_u128(2)), &Command::new(AUTOMATIC)).await.unwrap();
+    let (number, device, command) = wish().await;
+    assert_eq!((device, command), (2, Command::new("on")));
+    home.home.guest_did(number, None);
+    timeout(Duration::from_secs(10), by_hand(&home.home, false)).await.unwrap();
+    let (number, device, _) = wish().await;
+    assert_eq!(device, 1, "the lamp is on again");
+    home.home.guest_did(number, None);
+
+    // What a change would have done goes by what was recorded.
+    let other = rule("pump", &["heatPump", "sofaLamp"], &PUMP.replace("celsius(25)", "celsius(30)"));
+    let preview = home.home.preview(vec![other], &["pump".into()], 1).await.unwrap();
+    assert_eq!(preview.problems, Vec::<String>::new());
+    let of = preview.rows.iter().find(|one| one.key == Guest::key(Uuid::from_u128(2))).unwrap();
+    assert!(of.before.iter().any(|step| step.is_on == Some(true)), "{of:?}");
+    assert!(of.after.iter().all(|step| step.is_on != Some(true)), "{of:?}");
+
+    // They are known after a restart, and offline until the hub is there.
+    home.home.stop_rules();
+    home.close().await;
+    let home = Home::open(folder.path(), &[]);
+    home.home.start_rules().unwrap();
+    let inside = home.home.look(Uuid::from_u128(1)).unwrap();
+    assert_eq!((inside.contact.state, inside.values[0].value.clone()), (ContactState::Silent, json!(26.)));
+    assert_eq!(home.home.in_code().await.unwrap().names[&Uuid::from_u128(1)], "heatPump");
+    home.home.hear_guests(vec![pump(20.)], true).unwrap();
+    assert!(home.home.look(Uuid::from_u128(2)).is_err(), "it's gone");
 }
