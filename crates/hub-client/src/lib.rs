@@ -55,6 +55,7 @@ mod importing;
 mod line;
 #[cfg_attr(target_family = "wasm", path = "local_in_browser.rs")]
 mod local;
+mod machine;
 mod mail;
 mod many_files;
 mod nearby;
