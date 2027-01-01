@@ -106,11 +106,12 @@ fn one(part: &Part, depth: usize, into: &mut String) {
         Part::Photos { ids, search, title } => line(&things("photos", ids.len(), search, title), depth, into),
         Part::Files { ids, search, title } => line(&things("files", ids.len(), search, title), depth, into),
         Part::Attachments { id, title } => line(&format!("attached to {id}{}", titled(title)), depth, into),
-        Part::Devices { ids, room, kind, title } => {
+        Part::Devices { ids, room, floor, kind, title } => {
             let kind = kind.map(|kind| format!("{kind:?}").to_lowercase());
-            let which = [room, &kind].into_iter().flatten().cloned().collect::<Vec<_>>().join(", ");
+            let which = [room, floor, &kind].into_iter().flatten().cloned().collect::<Vec<_>>().join(", ");
             line(&things("devices", ids.len(), &Some(which).filter(|which| !which.is_empty()), title), depth, into);
         }
+        Part::Automation { id, .. } => line(&format!("the automation {id}"), depth, into),
         Part::Drawing { about, .. } => line(&format!("drawing: {about}"), depth, into),
         Part::Design(node) => design(node, depth, into),
         Part::OnDevice(program) => {

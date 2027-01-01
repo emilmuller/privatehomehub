@@ -379,6 +379,7 @@ mod tests {
             requests: None,
             costs: vec![],
             instead: None,
+            work: None,
         };
         Body::Ai { reply: Reply { parts, stop: Stop::Done, usage: Usage::default(), original: None }, made: Some(made) }
     }

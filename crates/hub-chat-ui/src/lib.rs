@@ -160,6 +160,18 @@ pub fn ask(words: String, cx: &mut App) {
     page::in_the_window(move |page, window, cx| page.ask(words, None, window, cx), cx);
 }
 
+/// Code in the colors of its language, only to read and to copy.
+pub fn code(text: &str, language: &str, id: &'static str, cx: &App) -> gpui_kit::AnyElement {
+    let code =
+        hub_views::conversation::code::Code { text: text.into(), language: Some(language.into()), first_line: 1 };
+    code::draw(&code, id, cx)
+}
+
+/// Opens a new chat with the beginning of what somebody wants to say, such as “Change the automation “Lights”: ”.
+pub fn write_about(words: String, cx: &mut App) {
+    page::in_the_window(move |page, window, cx| page.write_about(&words, window, cx), cx);
+}
+
 /// Shows the page of a section that is [within](Section::within) the one of the assistant, in the window that has that.
 pub fn show_part(section: &'static str, page: impl Into<AnyView>, window: &mut Window, cx: &mut App) {
     if let Some(section) = sections_within(ASSISTANT.id, cx).into_iter().find(|part| part.id == section) {

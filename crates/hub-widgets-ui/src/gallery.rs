@@ -104,16 +104,17 @@ impl Gallery {
         let mut items: Vec<AnyElement> = Vec::new();
         let mut from = None;
         for (index, (kind, name)) in kinds.iter().enumerate() {
-            // The lists of a program stand below its name, because each of them has only its own.
-            let screen = match kind {
+            // The lists of a program stand below its name, because each of them has only its own. So do devices.
+            let group: Option<SharedString> = match kind {
                 Kind::Brought { screen, .. } => {
-                    Screens::all(cx).read(cx).get(*screen).map(|screen| screen.name.clone())
+                    Screens::all(cx).read(cx).get(*screen).map(|screen| screen.name.clone().into())
                 }
+                Kind::Device(_) => Some("Devices".into()),
                 _ => None,
             };
-            if screen != from {
-                items.extend(screen.clone().map(|name| side_heading(name, cx).into_any_element()));
-                from = screen;
+            if group != from {
+                items.extend(group.clone().map(|name| side_heading(name, cx).into_any_element()));
+                from = group;
             }
             let (kind, icon) = (kind.clone(), kind.icon(cx));
             let item = self.keys.item(("kind", index), icon, name.clone(), self.kind == kind, cx);
@@ -159,6 +160,8 @@ impl Gallery {
         let words = match kind {
             Kind::Attention if has_home => "Home always shows this when something needs attention.",
             Kind::ForYou => "To choose what it can show, open another widget here.",
+            // It is only where somebody puts it.
+            Kind::Device(_) => return None,
             _ => {
                 // The day in a sentence only stands in for the others there.
                 let is_possible = has_home || (*kind != Kind::Today && is_there(cx));
@@ -173,7 +176,7 @@ impl Gallery {
     fn page(&mut self, kind: Kind, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let samples: Vec<_> = kind
-            .extents()
+            .extents(cx)
             .iter()
             .map(|extent| {
                 let make = || cx.new(|cx| Face::new(kind.clone(), extent.sample(cx), cx));
@@ -198,7 +201,7 @@ impl Gallery {
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut kinds: Vec<(Kind, SharedString)> =
-            Kind::all(cx).into_iter().filter_map(|kind| Some((kind.clone(), kind.name(cx)?))).collect();
+            Kind::all(cx).into_iter().filter_map(|kind| Some((kind.clone(), kind.full_name(cx)?))).collect();
         // Home itself is what the hub chose.
         kinds.retain(|(kind, _)| has_place(cx) || *kind != Kind::ForYou);
         // What the assistant made can go away while somebody looks at it.

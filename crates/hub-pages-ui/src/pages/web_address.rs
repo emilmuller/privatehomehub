@@ -449,9 +449,14 @@ impl SettingUp {
 impl Render for SettingUp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let about = "With a web address, you can send anyone a link to an album, a file or a meeting, and people in your \
-                     home can sign in with a browser from anywhere. On your home network, browsers work without one.";
         let setup = self.setup.ready().cloned();
+        // Some hubs only answer browsers on their own computer.
+        let without = setup.as_ref().is_none_or(|setup| !setup.listens_at_home.is_empty());
+        let about = format!(
+            "With a web address, you can send anyone a link to an album, a file or a meeting, and people in your home can \
+             sign in with a browser from anywhere.{}",
+            if without { " On your home network, browsers work without one." } else { "" }
+        );
         let is_choosing = self.changes || setup.as_ref().is_some_and(|setup| setup.from.is_none());
         let content = match &setup {
             None => vec![],

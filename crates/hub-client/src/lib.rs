@@ -23,6 +23,7 @@ mod approve;
 mod apps;
 mod attach;
 mod attachments;
+mod automations;
 mod backups;
 pub mod browser;
 mod calendar;
@@ -50,6 +51,7 @@ mod front;
 pub mod here;
 mod homes;
 mod hub;
+mod importing;
 mod line;
 #[cfg_attr(target_family = "wasm", path = "local_in_browser.rs")]
 mod local;

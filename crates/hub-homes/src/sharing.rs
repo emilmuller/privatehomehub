@@ -21,7 +21,7 @@ use hub_protocol::{
     Audience,
     chats::POSITIONS,
     clean_name,
-    homes::{Access, CONTACTS, HOMES, OpenLink, PEOPLE, SharedWith, Sharing, THINGS, WIKI},
+    homes::{Access, HOMES, ONLY_AT_HOME, OpenLink, PEOPLE, SharedWith, Sharing, THINGS},
     known::is_name,
 };
 use jiff::Timestamp;
@@ -158,7 +158,7 @@ impl Thing {
     /// Why no other home can see it, if that is so.
     pub(crate) fn why_not(&self, area: &str) -> Option<&'static str> {
         match self.ways.is_empty() {
-            true if [CONTACTS, THINGS, WIKI].contains(&area) => Some("This can only be shared with people at home"),
+            true if ONLY_AT_HOME.contains(&area) => Some("This can only be shared with people at home"),
             _ if stays_here(&self.shows) => {
                 Some("Details about people and organizations can't be shared with other homes")
             }

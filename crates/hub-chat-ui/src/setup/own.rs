@@ -27,7 +27,7 @@ impl Setup {
         let body = match settings.providers.is_empty() {
             true => body,
             false => body
-                .children(has_some.then(|| self.models(settings, cx)))
+                .children(has_some.then(|| self.ranking(settings, cx)))
                 .child(self.services(settings, cx))
                 .children(self.limit(settings, cx))
                 .child(heading("Add a model", "From a provider or your own computer.", cx).pt(px(12.))),

@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Entity, Window, div, px};
-use hub_app::{AI_MODELS, Account, MODELS_BY_TASK, OWN_MODELS_BY_TASK, Part, Section, Seen, keep_in};
+use hub_app::{AI_MODELS, Account, MODEL_RANKING, MODELS_BY_TASK, OWN_MODELS_BY_TASK, Part, Section, Seen, keep_in};
 use hub_ui::{Icon, Segmented, heading, page};
 
 use super::{OWN_MODELS, Place, Setup};
@@ -16,6 +16,10 @@ pub const MODELS: Section = Section::new(AI_MODELS, "AI models", Icon::Chip, Mod
     .setting()
     .also("chatgpt, claude, gemini, local ai, ollama, smarter ai")
     .parts(&[
+        Part::of(MODEL_RANKING, Icon::Chip)
+            .also("best model, order of the models, rank models, default model")
+            .for_administrators()
+            .entered(Models::enter_home),
         Part::of("Providers", Icon::Chip)
             .also("api key, openai, anthropic, claude subscription, local ai, ollama")
             .for_administrators()

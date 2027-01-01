@@ -1,0 +1,533 @@
+import { $ as keep, $t as event, A as Vacuum, At as sun, B as publishValue, Bt as Wait, C as RainSensor, Cn as same, Ct as kilowatts, D as Switch, Dt as watts, E as SmokeAlarm, F as implement, Gt as clock, Ht as scope, I as once, Jt as readable, Kt as computed, L as whenever, M as WaterSensor, N as WhiteLight, Nt as host, O as TemperatureSensor, Ot as at, P as YesNoSensor, Qt as becameTrue, Rt as DISPOSE, S as PowerMeter, Sn as freeze, St as kilowattHours, T as Sensor, Tn as report, Tt as percent, Ut as within, Vt as currentRun, W as devices, Wt as accessor, Xt as OwnEvent, Zt as anyOf, _ as Lock, _n as refuseInComputed, _t as color, a as Button, b as MultiMode, bn as untracked, bt as fahrenheit, c as Cover, cn as Source, ct as Color, d as Fan, dn as Watcher, dt as LightTemperature, en as every, f as Gate, fn as batch, ft as Percent, g as LightSensor, gn as look, gt as celsius, h as Light, hn as isWatched, ht as TemperatureDifference, i as Blind, in as milliseconds, it as currentFile, j as Valve, jt as time, k as Thermostat, l as Device, ln as UnknownValueError, lt as Energy, m as HumiditySensor, mn as enqueue, mt as Temperature, n as Appliance, o as ColorLight, on as Failure, p as Heater, pn as depends, pt as Power, qt as observable$1, r as BatteryPowered, rn as Timer, s as ContactSensor, sn as NODE, st as register, t as AdjustableBlind, tn as listen, u as DimmableLight, ut as Illuminance, v as MediaPlayer, vn as settle, vt as degrees, w as Scene, wn as isCancelled, wt as lux, x as Plug, xt as kelvin, y as MotionSensor, yn as unknown, yt as degreesFahrenheit, zt as Run } from "./shared.js";
+// ../observable/src/collections.ts
+const MISSING = Symbol("missing");
+/** Knows who depends on which key of a map or set. A key takes up space here only while something depends on it. */
+var Dependents = class {
+	changed;
+	/** Changes when a key is added or deleted. */
+	#keys;
+	/** Changes with everything. */
+	#all;
+	#each = /* @__PURE__ */ new Map();
+	#label;
+	constructor(label) {
+		this.#label = label;
+		this.#keys = new Source(0, label);
+		this.#all = new Source(0, label);
+		this.changed = new OwnEvent(label);
+	}
+	onKey(key, content) {
+		if (!depends()) return;
+		if (!isWatched()) return void look(this.#all);
+		let source = this.#each.get(key);
+		if (!source) {
+			source = new Source(content, this.#label && `${this.#label}: ${String(key)}`);
+			source.unwatched = () => void this.#each.delete(key);
+			this.#each.set(key, source);
+		}
+		look(source);
+	}
+	onKeys() {
+		look(this.#keys);
+	}
+	onAll() {
+		look(this.#all);
+	}
+	tell(key, content, isOther) {
+		batch(() => {
+			this.#each.get(key)?.set(content);
+			if (isOther) count(this.#keys);
+			count(this.#all);
+			this.changed.fire(key);
+		});
+	}
+};
+const count = (source) => source.set(source.latest + 1);
+/**
+* A `Map` that computeds can depend on. Reading a key depends on this key alone, so a change to another one costs nothing:
+*
+*     const prices = observableMap([["milk", 20]]);
+*     const milk = computed(() => prices.get("milk"));
+*/
+var ObservableMap = class extends Map {
+	#dependents;
+	constructor(entries = [], options = {}) {
+		super();
+		this.#dependents = new Dependents(options.label);
+		for (const [key, value] of entries) super.set(key, freeze(value));
+	}
+	/** Happens for each key that was added, deleted or has a new value. It comes with the key. */
+	get changed() {
+		return this.#dependents.changed;
+	}
+	get size() {
+		this.#dependents?.onKeys();
+		return super.size;
+	}
+	get(key) {
+		const value = super.get(key);
+		this.#dependents.onKey(key, value === void 0 && !super.has(key) ? MISSING : value);
+		return value;
+	}
+	has(key) {
+		this.get(key);
+		return super.has(key);
+	}
+	set(key, value) {
+		refuseInComputed("set");
+		const isNew = !super.has(key);
+		if (isNew || !same(super.get(key), value)) {
+			super.set(key, freeze(value));
+			this.#dependents.tell(key, value, isNew);
+		}
+		return this;
+	}
+	delete(key) {
+		refuseInComputed("delete");
+		const wasThere = super.delete(key);
+		if (wasThere) this.#dependents.tell(key, MISSING, true);
+		return wasThere;
+	}
+	clear() {
+		batch(() => {
+			for (const key of [...super.keys()]) this.delete(key);
+		});
+	}
+	keys() {
+		this.#dependents.onKeys();
+		return super.keys();
+	}
+	values() {
+		this.#dependents.onAll();
+		return super.values();
+	}
+	entries() {
+		this.#dependents.onAll();
+		return super.entries();
+	}
+	[Symbol.iterator]() {
+		return this.entries();
+	}
+	forEach(work, self) {
+		this.#dependents.onAll();
+		super.forEach(work, self);
+	}
+};
+/** A `Set` that computeds can depend on. `has` depends on this one value alone. */
+var ObservableSet = class extends Set {
+	#dependents;
+	constructor(values = [], options = {}) {
+		super();
+		this.#dependents = new Dependents(options.label);
+		for (const value of values) super.add(value);
+	}
+	/** Happens for each value that was added or deleted, and comes with it. */
+	get changed() {
+		return this.#dependents.changed;
+	}
+	get size() {
+		this.#dependents?.onKeys();
+		return super.size;
+	}
+	has(value) {
+		const isThere = super.has(value);
+		this.#dependents.onKey(value, isThere);
+		return isThere;
+	}
+	add(value) {
+		refuseInComputed("add");
+		if (!super.has(value)) {
+			super.add(value);
+			this.#dependents.tell(value, true, true);
+		}
+		return this;
+	}
+	delete(value) {
+		refuseInComputed("delete");
+		const wasThere = super.delete(value);
+		if (wasThere) this.#dependents.tell(value, false, true);
+		return wasThere;
+	}
+	clear() {
+		batch(() => {
+			for (const value of [...super.values()]) this.delete(value);
+		});
+	}
+	keys() {
+		return this.values();
+	}
+	values() {
+		this.#dependents.onKeys();
+		return super.values();
+	}
+	entries() {
+		this.#dependents.onKeys();
+		return super.entries();
+	}
+	[Symbol.iterator]() {
+		return this.values();
+	}
+	forEach(work, self) {
+		this.#dependents.onKeys();
+		super.forEach(work, self);
+	}
+};
+for (const name of [
+	"union",
+	"intersection",
+	"difference",
+	"symmetricDifference",
+	"isSubsetOf",
+	"isSupersetOf",
+	"isDisjointFrom"
+]) {
+	const method = Set.prototype[name];
+	if (!method) continue;
+	Object.defineProperty(ObservableSet.prototype, name, {
+		configurable: true,
+		writable: true,
+		value(...given) {
+			this.size;
+			return method.apply(this, given);
+		}
+	});
+}
+function observableMap(entries, options) {
+	return new ObservableMap(entries, options);
+}
+function observableSet(values, options) {
+	return new ObservableSet(values, options);
+}
+// ../observable/src/loaded.ts
+const LOADER = Symbol("loader");
+var Loader = class {
+	value;
+	isLoading = observable$1(false);
+	#work;
+	#watcher = new Watcher(() => this.reload());
+	#signal;
+	#outer = currentRun();
+	#onAbort = () => this.cancel();
+	/** The latest one, also after it has ended, because what it has started ends with the next one. */
+	#run = void 0;
+	#isPlanned = false;
+	#isOver = false;
+	constructor(work, { label, signal }) {
+		this.value = new Source(unknown, label);
+		this.#work = work;
+		this.#signal = signal;
+		if (signal?.aborted || this.#outer?.isCancelled) {
+			this.#isOver = true;
+			return;
+		}
+		signal?.addEventListener("abort", this.#onAbort);
+		this.#outer?.add(this);
+		this.reload();
+	}
+	reload() {
+		if (this.#isOver || this.#isPlanned) return;
+		this.#isPlanned = true;
+		enqueue(() => {
+			this.#isPlanned = false;
+			if (!this.#isOver) this.#load();
+		});
+		settle();
+	}
+	hold() {}
+	letGo() {}
+	keeps(run) {
+		return run === this.#run && !this.#isOver;
+	}
+	cancel() {
+		if (this.#isOver) return;
+		this.#isOver = true;
+		this.#watcher.stop();
+		this.#signal?.removeEventListener("abort", this.#onAbort);
+		this.#outer?.remove(this);
+		this.#run?.cancel();
+		this.isLoading.set(false);
+	}
+	#load() {
+		this.#run?.cancel();
+		const run = this.#run = new Run(this, this.#outer);
+		this.isLoading.set(true);
+		const end = (content, error) => {
+			run.end(this.value.label ? `“${this.value.label}”` : "what loads a value", void 0, true);
+			if (!this.keeps(run)) return error === void 0 || isCancelled(error) ? void 0 : report(error);
+			batch(() => {
+				this.value.set(content);
+				this.isLoading.set(false);
+			});
+		};
+		const fail = (error) => end(error instanceof UnknownValueError ? unknown : new Failure(error), error);
+		let result;
+		try {
+			result = this.#watcher.track(() => within(run, () => this.#work(run)));
+		} catch (error) {
+			return fail(error);
+		}
+		Promise.resolve(result).then((content) => end(content), fail);
+	}
+};
+const loadable = {
+	__proto__: readable,
+	get isLoading() {
+		return this[LOADER].isLoading;
+	},
+	reload() {
+		this[LOADER].reload();
+	},
+	cancel() {
+		this[LOADER].cancel();
+	},
+	[DISPOSE]() {
+		this[LOADER].cancel();
+	}
+};
+/**
+* Makes a value that takes time to get, such as an answer from the internet:
+*
+*     const weather = loaded(async ({ signal }) => {
+*       const answer = await fetch(`/weather/${city()}`, { signal });
+*       return answer.json();
+*     });
+*
+* It loads again whenever something changes that the function reads before its first `await`, here `city`, and cancels what
+* it was loading before. Until the new value is there, it keeps the old one.
+*/
+function loaded(work, options = {}) {
+	refuseInComputed("loaded");
+	const loader = new Loader(work, options);
+	const value = accessor(loader.value, loadable);
+	value[LOADER] = loader;
+	return value;
+}
+// ../observable/src/waits.ts
+function wait(name, signal, pause, begin) {
+	refuseInComputed(name);
+	const run = currentRun();
+	return new Wait((resolve, reject) => {
+		const parts = [];
+		let isOver = false;
+		const stop = () => {
+			isOver = true;
+			for (const part of parts) part.stop();
+		};
+		const cancel = (reason) => {
+			if (isOver) return;
+			stop();
+			reject(reason);
+		};
+		if (signal?.aborted) return cancel(signal.reason);
+		const owed = run?.takeOwed();
+		if (owed) return cancel(owed);
+		try {
+			begin((value) => {
+				if (isOver) return;
+				stop();
+				resolve(value);
+			}, parts);
+		} catch (error) {
+			return cancel(error);
+		}
+		if (isOver) return stop();
+		if (run) {
+			run.addWait(cancel, pause);
+			parts.push({ stop: () => run.removeWait(cancel) });
+		}
+		if (signal) {
+			const abort = () => cancel(signal.reason);
+			signal.addEventListener("abort", abort);
+			parts.push({ stop: () => signal.removeEventListener("abort", abort) });
+		}
+	}).belongsTo(run);
+}
+function untilAsync(what, { signal, maxWait, stopWhen } = {}) {
+	const ms = maxWait && milliseconds(maxWait);
+	return wait("untilAsync", signal, ms === void 0 ? { what } : {
+		what,
+		endsAt: Date.now() + ms
+	}, (done, parts) => {
+		parts.push(listen(what, { hear: (payload) => done(payload.length ? payload[0] : true) }));
+		if (stopWhen) parts.push(listen(stopWhen, { hear: () => done(false) }));
+		if (ms !== void 0) parts.push(new Timer(ms, () => done(false)));
+	});
+}
+/** Waits this long: `await delayAsync("5 min")`. */
+function delayAsync(time, { signal } = {}) {
+	const ms = milliseconds(time);
+	return wait("delayAsync", signal, { endsAt: Date.now() + ms }, (done, parts) => parts.push(new Timer(ms, done)));
+}
+// src/own.ts
+/** A value that people see and set, once its file exports it. */
+var Own = class {
+	file = currentFile();
+	ownKey = void 0;
+	#value;
+	#options;
+	#stop;
+	constructor(value, options) {
+		this.#value = value;
+		this.#options = options;
+	}
+	moveIn(key) {
+		if (this.file) this.#stop = publishValue(this.file.name, key, this.#value, this.#options);
+	}
+	parts() {
+		return [["", this.#value]];
+	}
+	leave() {
+		this.#stop?.();
+	}
+};
+function observable(...given) {
+	return make(given.length ? given[0] : unknown, given[1]);
+}
+function make(first, options, choices) {
+	const value = observable$1(first, options);
+	const own = value;
+	Object.assign(value, {
+		expected: () => value(),
+		setAsync: async (next) => value.set(next)
+	});
+	const fits = (next) => !choices || choices.includes(next);
+	currentFile()?.keep({
+		node: own[NODE],
+		set: (next) => value.set(next),
+		fits
+	});
+	register(own, new Own(own, choices));
+	return own;
+}
+const modes = /* @__PURE__ */ new WeakSet();
+var OwnMode = class {
+	static [Symbol.hasInstance](it) {
+		return typeof it === "function" && modes.has(it);
+	}
+	constructor(name, all) {
+		if (!all.length) throw new TypeError(`The mode “${name}” needs something to choose from.`);
+		const value = make(all[0], { label: name }, all);
+		const set = value.set;
+		Object.assign(value, {
+			modes: Object.freeze([...all]),
+			set(next) {
+				if (!all.includes(next)) throw new RangeError(`“${next}” isn't a mode of “${name}”. There are: ${all.join(", ")}.`);
+				set.call(value, next);
+			}
+		});
+		modes.add(value);
+		return value;
+	}
+};
+/**
+* Makes a mode that people choose in the app. It begins with the first one:
+*
+*     export const houseMode = new Mode("House", ["Normal", "Vacation", "Guests"]);
+*/
+const Mode = OwnMode;
+// src/people.ts
+/** Sends a message to somebody at home, or to everyone: `tell("everyone", "The washing is done")`. */
+function tell(whom, words) {
+	refuseInComputed("tell");
+	host().tell(currentFile()?.name ?? "", whom, words);
+}
+// src/room.ts
+/** So far it may be from the target before a heater goes on or off. Otherwise it would do so every minute. */
+const BAND = degrees(.3);
+/** With so much less than the target, one heater isn't enough, if that lasts. */
+const TOO_COLD = degrees(1);
+const MINUTES_TO_HELP = 30;
+/** Nobody wants a room to be colder or warmer, and a mistake must not heat it to 60°. */
+const LIMITS = [celsius(5), celsius(30)];
+/** Modes in which a heat pump doesn't heat. */
+const NO_HEAT = [
+	"off",
+	"cool",
+	"dry",
+	"fan",
+	"fan_only"
+];
+/**
+* Keeps one temperature in a room. People set it in the app, like at a thermostat:
+*
+*     import { bedroom } from "rooms";
+*     export const temperature = new RoomThermostat(bedroom, { sensors: [bedroomSensor], heatWith: [heatPump, bedroomHeater] });
+*
+* It's in that room in the app, and has its name. Without rooms, give it a name instead.
+* A heat pump that several rooms share belongs to only one of them. If no sensor answers for 15 minutes, switches go off.
+*/
+var RoomThermostat = class extends Thermostat {
+	targetTemperature;
+	mode = new Mode("Mode", ["heat", "off"]);
+	temperature;
+	isHeating;
+	/** The names of those that heat right now. */
+	heatingWith;
+	limits = LIMITS;
+	constructor(room, { sensors = [], heatWith, target = celsius(20) }) {
+		const name = typeof room === "string" ? room : room.name;
+		super(name, typeof room === "string" ? void 0 : room);
+		if (typeof room !== "string") Object.defineProperty(this, "name", {
+			get: () => room.name,
+			enumerable: true
+		});
+		this.targetTemperature = observable(target);
+		const measured = [...sensors, ...sensors.length ? [] : heatWith.filter((heater) => heater instanceof Thermostat)];
+		if (!heatWith.length) throw new TypeError(`“${name}” needs something in heatWith.`);
+		if (!measured.length) throw new TypeError(`“${name}” needs a sensor for the temperature.`);
+		this.temperature = computed(() => average(measured));
+		this.heatingWith = computed(() => heatWith.filter((heater) => heats(heater).ifUnknown(false)).map((heater) => heater.name));
+		this.isHeating = computed(() => this.mode() === "heat" && this.heatingWith().length > 0);
+		const isOn = computed(() => this.mode() === "heat");
+		const wantedTemperature = computed(() => {
+			const wanted = this.targetTemperature();
+			return wanted < LIMITS[0] ? LIMITS[0] : wanted > LIMITS[1] ? LIMITS[1] : wanted;
+		});
+		let wanted = false;
+		const wantsHeat = computed(() => {
+			const [now, target] = [this.temperature(), wantedTemperature()];
+			wanted = now < target.minus(BAND) || wanted && now < target.plus(BAND);
+			return wanted;
+		});
+		const isTooCold = computed(() => this.temperature() < wantedTemperature().minus(TOO_COLD));
+		heatWith.forEach((heater, index) => {
+			const before = heatWith.slice(0, index);
+			const hasWaited = isTooCold.hasBeenTrueFor(`${Math.max(1, index) * MINUTES_TO_HELP} min`);
+			let helped = false;
+			const isNeeded = computed(() => {
+				const [has, wants] = [hasWaited(), wantsHeat()];
+				helped = has || helped && wants;
+				return helped || !before.some(canHeat);
+			});
+			if (heater instanceof Thermostat) {
+				this.keep(heater.targetTemperature, () => {
+					if (!isOn()) return void 0;
+					return isNeeded.ifUnknown(false) ? wantedTemperature() : wantedTemperature().minus(TOO_COLD);
+				});
+				if (heater instanceof MultiMode) this.#follow(heater);
+			} else this.keep(heater.isOn, () => {
+				const [wants, needed] = [wantsHeat(), isNeeded()];
+				return isOn() && wants && needed;
+			}, { failSafe: "off" });
+		});
+	}
+	/** Turns it off and on together with the room. Which mode it has in between is up to people. */
+	#follow(heater) {
+		this.whenever(this.mode.changed, () => {
+			if (this.mode() === "off") heater.mode.set("off");
+			else if (heater.mode.ifUnknown("") === "off") heater.mode.set("heat");
+		});
+	}
+};
+implement(RoomThermostat, () => [MultiMode]);
+function average(all) {
+	const known = all.map((one) => one.temperature.ifUnknown(void 0)).filter((one) => one !== void 0);
+	if (!known.length) return all[0].temperature();
+	return celsius(known.reduce((sum, one) => sum + one.celsius, 0) / known.length);
+}
+const heats = (heater) => heater instanceof Thermostat ? heater.isHeating : heater.isOn;
+function canHeat(heater) {
+	if (!heater.isReachable()) return false;
+	return !(heater instanceof MultiMode) || !NO_HEAT.includes(heater.mode.ifUnknown(""));
+}
+export { AdjustableBlind, Appliance, BatteryPowered, Blind, Button, Color, ColorLight, ContactSensor, Cover, Device, DimmableLight, Energy, Fan, Gate, Heater, HumiditySensor, Illuminance, Light, LightSensor, LightTemperature, Lock, MediaPlayer, Mode, MotionSensor, MultiMode, Percent, Plug, Power, PowerMeter, RainSensor, RoomThermostat, Scene, Sensor, SmokeAlarm, Switch, Temperature, TemperatureDifference, TemperatureSensor, Thermostat, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor, anyOf, at, batch, becameTrue, celsius, clock, color, computed, degrees, degreesFahrenheit, delayAsync, devices, event, every, fahrenheit, isCancelled, keep, kelvin, kilowattHours, kilowatts, loaded, lux, observable, observableMap, observableSet, once, percent, scope, sun, tell, time, unknown, untilAsync, untracked, watts, whenever };

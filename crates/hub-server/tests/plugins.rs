@@ -10,25 +10,29 @@ use std::{
     time::Duration,
 };
 
+use aws_lc_rs::digest::{SHA256, digest};
 use axum::{
-    Json, Router,
-    extract::{Path, State},
+    Form, Json, Router,
+    extract::{Path, Query, State, WebSocketUpgrade},
     http::{HeaderMap, StatusCode},
-    routing::{get, post},
+    routing::{get, post, put},
 };
-use common::{TestHub, family, hears, refusal};
+use common::{TestHub, family, form, hears, refusal};
 use futures::StreamExt;
 use hub_client::{
-    Error, Session,
+    Error, Hub as FoundHub, Session,
     protocol::{
-        ProblemCode,
-        house::{ChangeDevice, Command, Device, DeviceKind, HOUSE},
+        HubLink, ProblemCode,
+        house::{
+            ChangeDevice, ChangeFloor, ChangeRoom, Command, Device, DeviceKind, HOUSE, Layout, NewFloor, NewRoom, ROOMS,
+        },
         plugins::{BuildPlugin, ChangePlugin, Given, NewPlugin, Plugin, PluginState, Step},
     },
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use sqlx::Connection;
+use uuid::Uuid;
 
 const KEY: &str = "very secret key";
 
@@ -193,7 +197,12 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     anna.use_device(door.id, &Command::new("off"), true).await.unwrap();
 
     // What people decide stays when the service says something new.
-    let change = ChangeDevice { name: Some("Ceiling".into()), room: Some("Hall".into()), hidden: Some(true) };
+    let change = ChangeDevice {
+        name: Some("Ceiling".into()),
+        room: Some("Hall".into()),
+        hidden: Some(true),
+        ..ChangeDevice::default()
+    };
     anna.change_device(lamp.id, &change).await.unwrap();
     there.lock().lamps.get_mut("kitchen").unwrap().0 = true;
     let is_on = async || named(&emil, "Ceiling").await.filter(|lamp| lamp.is_on == Some(true));
@@ -266,6 +275,177 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     assert!(safe.count() > 0);
 }
 
+/// A plugin with whatever devices the test says.
+async fn devices_of_a_test() -> (Arc<Mutex<Value>>, String) {
+    let there = Arc::new(Mutex::new(json!([])));
+    let all = there.clone();
+    let router = Router::new().route("/", get(async move || Json(all.lock().clone())));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let code = format!(
+        "const plugin = {{ name: 'Rooms', icon: 'idea', about: 'For a test.', reaches: ['{address}'] }};
+         function keep_up() {{ replace('devices', get('http://{address}/')); return 1; }}"
+    );
+    (there, code)
+}
+
+/// Such as “Upstairs: Bedroom, Bathroom; Kitchen”, with the rooms that are on no floor at the end.
+fn plan_of(layout: &Layout) -> String {
+    let rooms = |floor| layout.on(floor).map(|room| room.name.as_str()).collect::<Vec<_>>().join(", ");
+    let floors = layout.floors.iter().map(|floor| format!("{}: {}", floor.name, rooms(Some(floor.id))));
+    floors.chain([rooms(None)]).collect::<Vec<_>>().join("; ")
+}
+
+#[tokio::test]
+async fn devices_are_in_the_rooms_of_the_home() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    assert_eq!(emil.layout().await.unwrap(), Layout::default());
+
+    // A system that knows rooms and floors brings them along.
+    let (there, code) = devices_of_a_test().await;
+    let switch = Uuid::now_v7();
+    let device = |key: &str, room: Value, floor: Value| {
+        let details = if key.starts_with("Button") { json!({ "inside": switch }) } else { json!({}) };
+        json!({ "key": key, "name": key, "kind": "light", "can": ["on", "off"], "details": details, "room": room,
+            "floor": floor })
+    };
+    let ground = json!({ "name": "Ground floor", "level": 0 });
+    let all = |kitchen: &str, bedroom: &str| {
+        json!([
+            device("Bed", json!(bedroom), json!({ "name": "Upstairs", "level": 1 })),
+            device("Oven", json!(kitchen), ground.clone()),
+            device("Kettle", json!(kitchen), ground.clone()),
+            device("Shelf", json!("Storage"), json!({ "name": "Basement", "level": -1 })),
+            device("Button 1", Value::Null, Value::Null),
+            device("Button 2", Value::Null, Value::Null),
+        ])
+    };
+    *there.lock() = all("Kitchen", "Bedroom");
+    done(emil.build_plugin(&built(code)).await.unwrap());
+    eventually("the devices", || named(&anna, "Bed")).await;
+    let plan = async || plan_of(&anna.layout().await.unwrap());
+    assert_eq!(plan().await, "Basement: Storage; Ground floor: Kitchen; Upstairs: Bedroom; ");
+    let room =
+        async |name: &str| anna.layout().await.unwrap().rooms.into_iter().find(|room| room.name == name).unwrap();
+    let device_named = async |name: &str| named(&anna, name).await.unwrap();
+    let kitchen = room("Kitchen").await;
+    assert_eq!(device_named("Oven").await.room_id, Some(kitchen.id));
+
+    // Somebody calls a room something else, also for what comes into it later.
+    let mut news = Box::pin(emil.changes());
+    // The first thing that it says is that it is connected.
+    news.next().await;
+    let name = |name: &str| ChangeRoom { name: Some(name.into()), ..ChangeRoom::default() };
+    anna.change_room(kitchen.id, &name(" Dining  kitchen ")).await.unwrap();
+    assert!(hears(&mut news, HOUSE).await);
+    assert_eq!(device_named("Oven").await.room.as_deref(), Some("Dining kitchen"));
+    // And there, somebody calls the bedroom something else.
+    let mut more = all("Kitchen", "Loft");
+    more.as_array_mut().unwrap().push(device("Fridge", json!("kitchen"), ground.clone()));
+    let bedroom = room("Bedroom").await;
+    *there.lock() = more;
+    let fridge = eventually("the fridge", || named(&anna, "Fridge")).await;
+    assert_eq!((fridge.room.as_deref(), fridge.room_id), (Some("Dining kitchen"), Some(kitchen.id)));
+    assert_eq!(room("Loft").await.id, bedroom.id);
+    assert_eq!(plan().await, "Basement: Storage; Ground floor: Dining kitchen; Upstairs: Loft; ");
+    let written: String =
+        hub.finds(None, "select string_agg(distinct room, ', ' order by room) from house_devices").await;
+    assert_eq!(written, "Dining kitchen, Loft, Storage", "whoever reads the table sees the same");
+
+    // Two rooms can have the same name, but not on one floor.
+    let floors = anna.layout().await.unwrap().floors;
+    let new = |name: &str, floor: Option<Uuid>| NewRoom { name: name.into(), floor };
+    let below = anna.add_room(&new("Bathroom", Some(floors[0].id))).await.unwrap();
+    assert!(hears(&mut news, ROOMS).await);
+    let again = anna.add_room(&new("bathroom", Some(floors[0].id))).await.unwrap_err();
+    assert_eq!(words(again), "There is already a room called “bathroom” on “Basement”");
+    let above = anna.add_room(&new("Bathroom", Some(floors[2].id))).await.unwrap();
+    let layout = anna.layout().await.unwrap();
+    assert_eq!(layout.full_name(&above), "Bathroom, Upstairs");
+    assert_eq!(layout.full_name(layout.room(kitchen.id).unwrap()), "Dining kitchen");
+    let to = |floor: usize, at: usize| ChangeRoom { floor: Some(Some(floors[floor].id)), at: Some(at), name: None };
+    assert!(words(anna.change_room(above.id, &to(0, 0)).await.unwrap_err()).contains("already a room"));
+    assert!(words(anna.add_room(&new(" ", None)).await.unwrap_err()).contains("Enter a name"));
+
+    // Everything can be sorted.
+    anna.change_room(above.id, &to(2, 0)).await.unwrap();
+    anna.change_room(below.id, &to(1, 0)).await.unwrap();
+    let attic = anna.add_floor(&NewFloor { name: "Attic".into(), at: None }).await.unwrap();
+    assert!(anna.add_floor(&NewFloor { name: "ATTIC".into(), at: None }).await.is_err());
+    let cellar = ChangeFloor { name: Some("Cellar".into()), at: None };
+    anna.change_floor(floors[0].id, &cellar).await.unwrap();
+    assert_eq!(
+        plan().await,
+        "Cellar: Storage; Ground floor: Bathroom, Dining kitchen; Upstairs: Bathroom, Loft; Attic: ; "
+    );
+    anna.change_floor(attic.id, &ChangeFloor { name: None, at: Some(1) }).await.unwrap();
+    anna.change_room(below.id, &to(1, 1)).await.unwrap();
+    assert_eq!(
+        plan().await,
+        "Cellar: Storage; Attic: ; Ground floor: Dining kitchen, Bathroom; Upstairs: Bathroom, Loft; "
+    );
+    anna.remove_floor(floors[1].id).await.unwrap();
+    assert_eq!(plan().await, "Cellar: Storage; Attic: ; Upstairs: Bathroom, Loft; Dining kitchen, Bathroom");
+
+    // The whole switch goes into a room, and then a single button into another one.
+    let put = |room: Uuid| ChangeDevice { room_id: Some(room), ..ChangeDevice::default() };
+    let first = device_named("Button 1").await.id;
+    assert_eq!(anna.change_device(first, &put(above.id)).await.unwrap().room.as_deref(), Some("Bathroom"));
+    assert_eq!(device_named("Button 2").await.room_id, Some(above.id));
+    let only = ChangeDevice { only_this_part: true, ..put(kitchen.id) };
+    anna.change_device(first, &only).await.unwrap();
+    assert_eq!(device_named("Button 2").await.room_id, Some(above.id));
+    let refused = anna.change_device(first, &put(Uuid::now_v7())).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::NotFound);
+    // An app that only knows names gets along, and a new name is a new room.
+    let called = |room: &str| ChangeDevice { room: Some(room.into()), ..ChangeDevice::default() };
+    assert_eq!(anna.change_device(first, &called("BATHROOM")).await.unwrap().room.as_deref(), Some("Bathroom"));
+    assert_eq!(anna.change_device(first, &called("Garage")).await.unwrap().room.as_deref(), Some("Garage"));
+    assert_eq!(anna.change_device(first, &called("")).await.unwrap().room, None);
+    assert!(plan().await.ends_with("Bathroom, Garage"));
+
+    // Without a room, its devices are in none, whatever the other system goes on saying.
+    let before = emil.create_restore_point("Before").await.unwrap();
+    anna.remove_room(kitchen.id).await.unwrap();
+    assert_eq!(device_named("Oven").await.room_id, None);
+    let mut other = all("Kitchen", "Loft");
+    other[1]["is_on"] = json!(true);
+    *there.lock() = other;
+    let oven =
+        eventually("the oven", async || named(&anna, "Oven").await.filter(|oven| oven.is_on == Some(true))).await;
+    assert_eq!((oven.room, oven.room_id), (None, None));
+    assert_eq!(refusal(anna.remove_room(kitchen.id).await.unwrap_err()), ProblemCode::NotFound);
+
+    // It comes back with everything in it.
+    emil.go_back_to(before.id).await.unwrap();
+    assert_eq!(room("Dining kitchen").await.id, kitchen.id);
+    assert_eq!(device_named("Oven").await.room_id, Some(kitchen.id));
+    let is_written = async || {
+        let count: i64 = hub.finds(None, "select count(*) from house_devices where room = 'Dining kitchen'").await;
+        (count == 3).then_some(())
+    };
+    eventually("the names in the table", is_written).await;
+
+    // Whoever removed it can bring it back right away, too, with everything in it.
+    let removed = anna.remove_room(kitchen.id).await.unwrap();
+    assert_eq!(device_named("Oven").await.room_id, None);
+    anna.undo_change(removed.change).await.unwrap();
+    eventually("the kitchen", async || device_named("Oven").await.room_id.filter(|room| *room == kitchen.id)).await;
+
+    // Children see all of it, and don't change which rooms there are.
+    let leo = emil.add_person("Leo").await.unwrap().id;
+    let link: HubLink = emil.invite(leo, true).await.unwrap().link.parse().unwrap();
+    let leo =
+        FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "blue tractor!")).await.unwrap();
+    assert_eq!(leo.layout().await.unwrap(), emil.layout().await.unwrap());
+    assert_eq!(refusal(leo.add_room(&new("Fort", None)).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(leo.remove_room(kitchen.id).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(words(leo.change_device(first, &called("Fort")).await.unwrap_err()), "There is no room called “Fort”");
+    leo.change_device(first, &put(kitchen.id)).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_program_with_mistakes_says_what_they_are() {
     let hub = TestHub::start().await;
@@ -294,6 +474,359 @@ async fn a_program_with_mistakes_says_what_they_are() {
     // Somebody goes back to a time before the bell was there. The bell still is.
     emil.go_back_to(empty.id).await.unwrap();
     eventually("the bell once more", || named(&emil, "Bell")).await;
+}
+
+/// The program of a plugin that comes with the hub, which talks to `address` instead of the services it was made for.
+fn moved(code: &str, services: &[&str], address: SocketAddr) -> String {
+    let code = services.iter().fold(code.to_owned(), |code, service| {
+        code.replace(&format!("https://{service}"), &format!("http://{address}"))
+            .replace(&format!("wss://{service}"), &format!("ws://{address}"))
+    });
+    let (before, rest) = code.split_once("reaches: [").unwrap();
+    let (_, after) = rest.split_once(']').unwrap();
+    format!("{before}reaches: ['{address}']{after}")
+}
+
+async fn serve(router: Router) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    address
+}
+
+/// One heat pump on the wall, the way MELCloud says it, and how often somebody asked.
+struct OldMelcloud {
+    unit: Value,
+    asked: usize,
+    is_locked: bool,
+}
+
+/// What the service has under another name in the list.
+fn in_list(unit: &Value) -> Value {
+    let mut unit = unit.clone();
+    for (theirs, there) in [
+        ("SetFanSpeed", "FanSpeed"),
+        ("VaneVertical", "VaneVerticalDirection"),
+        ("VaneHorizontal", "VaneHorizontalDirection"),
+    ] {
+        unit[there] = unit.as_object_mut().unwrap().remove(theirs).unwrap();
+    }
+    unit
+}
+
+async fn old_melcloud() -> (Arc<Mutex<OldMelcloud>>, SocketAddr) {
+    type There = State<Arc<Mutex<OldMelcloud>>>;
+    fn ask(there: &Mutex<OldMelcloud>, headers: &HeaderMap) -> Result<(), StatusCode> {
+        let mut there = there.lock();
+        there.asked += 1;
+        if there.is_locked {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        let is_right = headers.get("x-mitscontextkey").is_some_and(|key| key == KEY);
+        if is_right { Ok(()) } else { Err(StatusCode::UNAUTHORIZED) }
+    }
+    let login = async |Json(given): Json<Value>| {
+        let is_right = given["Email"] == "bob@example.com" && given["Password"] == "right" && given["Persist"] == true;
+        let data = is_right.then(|| json!({ "ContextKey": KEY }));
+        Json(json!({ "ErrorId": if is_right { Value::Null } else { 1.into() }, "LoginMinutes": 0, "LoginData": data }))
+    };
+    let list = async |State(there): There, headers: HeaderMap| {
+        ask(&there, &headers)?;
+        let device = json!({
+            "DeviceID": 7, "BuildingID": 3, "DeviceName": "Living room", "Device": in_list(&there.lock().unit),
+        });
+        // It is in an area, and in the floor of that area as well.
+        let floors = json!([{ "Devices": [device], "Areas": [{ "Devices": [device] }] }]);
+        Ok::<_, StatusCode>(Json(json!([{ "Structure": { "Devices": [], "Areas": [], "Floors": floors } }])))
+    };
+    let state = async |State(there): There, headers: HeaderMap| {
+        ask(&there, &headers)?;
+        Ok::<_, StatusCode>(Json(there.lock().unit.clone()))
+    };
+    let set = async |State(there): There, headers: HeaderMap, Json(new): Json<Value>| {
+        ask(&there, &headers)?;
+        assert_eq!(new["HasPendingCommand"], true);
+        let flags = new["EffectiveFlags"].as_u64().unwrap();
+        let mut there = there.lock();
+        for (flag, name) in [
+            (1, "Power"),
+            (2, "OperationMode"),
+            (4, "SetTemperature"),
+            (8, "SetFanSpeed"),
+            (0x10, "VaneVertical"),
+            (0x100, "VaneHorizontal"),
+        ] {
+            if flags & flag != 0 {
+                there.unit[name] = new[name].clone();
+            }
+        }
+        Ok::<_, StatusCode>(Json(there.unit.clone()))
+    };
+    let unit = json!({
+        "DeviceID": 7, "DeviceType": 0, "Power": true, "OperationMode": 1, "SetTemperature": 21.0, "SetFanSpeed": 2,
+        "NumberOfFanSpeeds": 5, "VaneVertical": 0, "VaneHorizontal": 0, "HasError": false, "Offline": false,
+        "RoomTemperature": 20.5, "HasOutdoorTemperature": true, "OutdoorTemperature": -7.0, "CanHeat": true,
+        "CanCool": true, "CanDry": false, "ModelSupportsAuto": true, "HasAutomaticFanSpeed": true, "MinTempHeat": 10.0,
+        "MaxTempHeat": 31.0, "MinTempCoolDry": 16.0, "MaxTempCoolDry": 31.0, "TemperatureIncrement": 0.5,
+        "ModelSupportsVaneHorizontal": true, "ModelSupportsVaneVertical": false, "SwingFunction": true,
+        "HasEnergyConsumedMeter": true, "CurrentEnergyConsumed": 1_234_500,
+    });
+    let there = Arc::new(Mutex::new(OldMelcloud { unit, asked: 0, is_locked: false }));
+    let inside = Router::new()
+        .route("/Login/ClientLogin", post(login))
+        .route("/User/ListDevices", get(list))
+        .route("/Device/Get", get(state))
+        .route("/Device/SetAta", post(set))
+        .with_state(there.clone());
+    (there, serve(Router::new().nest("/Mitsubishi.Wifi.Client", inside)).await)
+}
+
+fn sign_in(password: &str) -> Given {
+    [("email", "bob@example.com"), ("password", password)].map(|(name, value)| (name.into(), value.into())).into()
+}
+
+#[tokio::test]
+async fn it_works_with_melcloud() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (there, address) = old_melcloud().await;
+    let code = moved(include_str!("../../hub-plugins/src/melcloud.js"), &["app.melcloud.com"], address);
+    let plugin = done(emil.build_plugin(&built(code)).await.unwrap());
+    let give = async |password| {
+        let change = ChangePlugin { given: Some(sign_in(password)), paused: None };
+        emil.change_plugin(plugin.id, &change).await
+    };
+    assert_eq!(words(give("wrong").await.unwrap_err()), "Wrong email address or password");
+    let plugin = done(give("right").await.unwrap());
+    assert_eq!((plugin.account.as_deref(), &*plugin.secrets), (Some("bob@example.com"), &["token".to_owned()][..]));
+
+    let pump = eventually("the heat pump", || named(&anna, "Living room")).await;
+    assert_eq!(
+        (pump.kind, pump.state.as_deref(), pump.mode.as_deref()),
+        (DeviceKind::Climate, Some("heating"), Some("heat"))
+    );
+    assert_eq!((pump.value, pump.target, pump.details.least), (Some(20.5), Some(21.), Some(10.)));
+    assert_eq!(pump.details.modes, ["off", "heat", "cool", "auto", "fan_only"]);
+    let devices = anna.house().await.unwrap();
+    let names: BTreeSet<_> = devices.iter().map(|device| &*device.name).collect();
+    let all = ["", " energy use", " fan speed", " fault", " outdoor temperature", " vertical airflow"];
+    assert_eq!(names, all.map(|more| format!("Living room{more}")).iter().map(|name| &**name).collect());
+    let find = |name: &str| devices.iter().find(|device| device.name.ends_with(name)).unwrap();
+    assert_eq!((find("outdoor temperature").value, find("energy use").value), (Some(-7.), Some(1234.5)));
+    assert_eq!(there.lock().asked, 1);
+
+    // Everybody sees at once what somebody has set, and only that changes there.
+    anna.use_device(pump.id, &Command::to("mode", "cool"), false).await.unwrap();
+    let cools = async || named(&emil, "Living room").await.filter(|it| it.state.as_deref() == Some("cooling"));
+    eventually("cooling", cools).await;
+    anna.use_device(find("fan speed").id, &Command::to("mode", "auto"), false).await.unwrap();
+    anna.use_device(find("vertical airflow").id, &Command::to("mode", "swing"), false).await.unwrap();
+    {
+        let unit = &there.lock().unit;
+        assert_eq!(
+            (&unit["OperationMode"], &unit["SetFanSpeed"], &unit["VaneVertical"]),
+            (&3.into(), &0.into(), &7.into())
+        );
+        assert_eq!(unit["SetTemperature"], 21.);
+    }
+
+    // Whoever presses + ten times does not lock everybody out. How many of them are skipped depends on how fast they arrive.
+    let before = there.lock().asked;
+    let presses = (1..=10).map(|press| Command::to("target", 21. + f64::from(press) / 2.));
+    let presses: Vec<_> = presses.collect();
+    futures::future::join_all(presses.iter().map(|press| anna.use_device(pump.id, press, false))).await;
+    assert!(there.lock().asked <= before + 10, "{} requests", there.lock().asked - before);
+    anna.use_device(pump.id, &Command::to("target", 19), false).await.unwrap();
+    assert_eq!(there.lock().unit["SetTemperature"], 19);
+    anna.use_device(pump.id, &Command::new("off"), false).await.unwrap();
+    let is_off = async || named(&emil, "Living room").await.filter(|it| it.mode.as_deref() == Some("off"));
+    assert_eq!(eventually("off", is_off).await.is_on, Some(false));
+
+    // It says why it doesn't work, and does not ask again soon.
+    there.lock().is_locked = true;
+    let again = async |paused| {
+        emil.change_plugin(plugin.id, &ChangePlugin { given: None, paused: Some(paused) }).await.unwrap();
+    };
+    again(true).await;
+    again(false).await;
+    let trouble = async || match state(&emil).await {
+        PluginState::Trouble { why, broken: false } => Some(why),
+        _ => None,
+    };
+    assert!(eventually("trouble", trouble).await.contains("too many requests"));
+    let asked = there.lock().asked;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(there.lock().asked, asked);
+}
+
+/// One heat pump in the newer service, and those who listen.
+struct NewMelcloud {
+    settings: BTreeMap<String, String>,
+    news: tokio::sync::broadcast::Sender<String>,
+    challenge: String,
+    renewals: usize,
+}
+
+async fn new_melcloud() -> (Arc<Mutex<NewMelcloud>>, SocketAddr) {
+    type There = State<Arc<Mutex<NewMelcloud>>>;
+    type Fields = BTreeMap<String, String>;
+    let has_cookie = |headers: &HeaderMap, cookie: &str| {
+        headers.get("cookie").is_some_and(|all| all.to_str().unwrap().split("; ").any(|one| one == cookie))
+    };
+    let may = |headers: &HeaderMap| {
+        let is_right = headers.get("authorization").is_some_and(|key| key == &format!("Bearer {KEY}"));
+        if is_right { Ok(()) } else { Err(StatusCode::UNAUTHORIZED) }
+    };
+    let begin = async |State(there): There, Form(form): Form<Fields>| {
+        assert_eq!((&*form["client_id"], &*form["code_challenge_method"]), ("homemobile", "S256"));
+        there.lock().challenge = form["code_challenge"].clone();
+        (StatusCode::CREATED, Json(json!({ "request_uri": "urn:one", "expires_in": 600 })))
+    };
+    let authorize = async |Query(query): Query<Fields>| {
+        assert_eq!(query["request_uri"], "urn:one");
+        (StatusCode::FOUND, [("set-cookie", "one=1; Path=/; HttpOnly"), ("location", "/login?client_id=2")])
+    };
+    let page = async || {
+        ([("set-cookie", "two=2; Path=/; Secure")], r#"<form><input type="hidden" name="_csrf" value="abc-1"/></form>"#)
+    };
+    let enter = async move |headers: HeaderMap, Query(query): Query<Fields>, Form(form): Form<Fields>| {
+        assert!(has_cookie(&headers, "two=2") && query["client_id"] == "2" && form["_csrf"] == "abc-1");
+        let to = if form["password"] == "right" { "/signin-oidc-meu?code=1" } else { "/login?client_id=2&error=1" };
+        (StatusCode::FOUND, [("location", to)])
+    };
+    let callback = async || (StatusCode::FOUND, [("location", "/Redirect?RedirectUri=%2Fconnect%2Fcallback%3Fa%3D1")]);
+    let forward = async move |headers: HeaderMap, Query(query): Query<Fields>| {
+        assert!(has_cookie(&headers, "one=1") && query["a"] == "1");
+        (StatusCode::FOUND, [("location", "melcloudhome://?code=four%2D2&state=1")])
+    };
+    let token = async |State(there): There, Form(form): Form<Fields>| {
+        let mut there = there.lock();
+        match &*form["grant_type"] {
+            "authorization_code" => {
+                assert_eq!(form["code"], "four-2");
+                let proof =
+                    data_encoding::BASE64URL_NOPAD.encode(digest(&SHA256, form["code_verifier"].as_bytes()).as_ref());
+                assert_eq!(proof, there.challenge);
+            }
+            _ => {
+                there.renewals += 1;
+                assert_eq!(form["refresh_token"], "again and again");
+            }
+        }
+        Json(json!({ "access_token": KEY, "refresh_token": "again and again", "expires_in": 3600 }))
+    };
+    let context = async move |State(there): There, headers: HeaderMap| {
+        may(&headers)?;
+        let settings: Vec<_> =
+            there.lock().settings.iter().map(|(name, value)| json!({ "name": name, "value": value })).collect();
+        let unit = json!({
+            "id": "a-b-c", "givenDisplayName": "Loft", "isConnected": true, "settings": settings, "capabilities": {
+                "minTempHeat": 10, "maxTempHeat": 31, "minTempCoolDry": 16, "maxTempCoolDry": 31, "numberOfFanSpeeds": 5,
+                "hasHalfDegreeIncrements": true, "hasDryOperationMode": false,
+            },
+        });
+        Ok::<_, StatusCode>(Json(json!({ "buildings": [{ "airToAirUnits": [unit], "airToWaterUnits": [] }] })))
+    };
+    let ticket = async move |headers: HeaderMap| may(&headers).map(|()| Json(json!({ "hash": "a+b" })));
+    let warmth = async move |headers: HeaderMap| {
+        let line = json!({ "label": "REPORT.TREND_SUMMARY_REPORT.DATASET.LABELS.OUTDOOR_TEMPERATURE", "data": [
+            { "x": "1", "y": -3 }, { "x": "2", "y": -4.5 },
+        ] });
+        may(&headers).map(|()| Json(json!([{ "datasets": [line] }])))
+    };
+    let news = async |State(there): There, Query(query): Query<Fields>, open: WebSocketUpgrade| {
+        assert_eq!(query["hash"], "a+b");
+        let mut news = there.lock().news.subscribe();
+        open.on_upgrade(async move |mut line| {
+            while let Ok(text) = news.recv().await {
+                line.send(axum::extract::ws::Message::Text(text.into())).await.unwrap();
+            }
+        })
+    };
+    let set = async move |State(there): There, headers: HeaderMap, Json(new): Json<Value>| {
+        may(&headers)?;
+        let mut there = there.lock();
+        let changes = new.as_object().unwrap().iter().filter(|(_, value)| !value.is_null());
+        // It says codes there where it says names in the list.
+        let said: Vec<_> = changes
+            .map(|(name, value)| {
+                let name = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
+                let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+                there.settings.insert(name.clone(), value.clone());
+                json!({ "name": name, "value": if value == "Cool" { json!(3) } else { json!(value) } })
+            })
+            .collect();
+        let news = json!([{ "messageType": "unitStateChanged", "Data": { "id": "a-b-c", "settings": said } }]);
+        let _ = there.news.send(news.to_string());
+        Ok::<_, StatusCode>(StatusCode::OK)
+    };
+    let settings = [
+        ("Power", "True"),
+        ("OperationMode", "Heat"),
+        ("SetTemperature", "21"),
+        ("RoomTemperature", "19.5"),
+        ("SetFanSpeed", "Auto"),
+        ("IsInError", "False"),
+    ];
+    let there = Arc::new(Mutex::new(NewMelcloud {
+        settings: settings.map(|(name, value)| (name.into(), value.into())).into(),
+        news: tokio::sync::broadcast::channel(16).0,
+        challenge: String::new(),
+        renewals: 0,
+    }));
+    let router = Router::new()
+        .route("/connect/par", post(begin))
+        .route("/connect/authorize", get(authorize))
+        .route("/login", get(page).post(enter))
+        .route("/signin-oidc-meu", get(callback))
+        .route("/Redirect", get(async || "One moment"))
+        .route("/connect/callback", get(forward))
+        .route("/connect/token", post(token))
+        .route("/context", get(context))
+        .route("/report/v1/trendsummary", get(warmth))
+        .route("/monitor/ataunit/a-b-c", put(set))
+        .route("/ticket", get(ticket))
+        .route("/", get(news))
+        .with_state(there.clone());
+    (there, serve(router).await)
+}
+
+#[tokio::test]
+async fn it_works_with_melcloud_home() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (there, address) = new_melcloud().await;
+    let code = include_str!("../../hub-plugins/src/melcloud_home.js");
+    let tickets = "https://6x2dgdulg7omjsxalnhmo4ynba0dcgwk.lambda-url.eu-west-1.on.aws/'";
+    let code = code.replace(tickets, &format!("http://{address}/ticket'"));
+    let services = ["auth.melcloudhome.com", "mobile.bff.melcloudhome.com", "ws.melcloudhome.com"];
+    let plugin = done(emil.build_plugin(&built(moved(&code, &services, address))).await.unwrap());
+    let give = async |password| {
+        let change = ChangePlugin { given: Some(sign_in(password)), paused: None };
+        emil.change_plugin(plugin.id, &change).await
+    };
+    assert_eq!(words(give("wrong").await.unwrap_err()), "Wrong email address or password");
+    assert_eq!(done(give("right").await.unwrap()).account.as_deref(), Some("bob@example.com"));
+
+    let pump = eventually("the heat pump", || named(&anna, "Loft")).await;
+    assert_eq!((pump.state.as_deref(), pump.mode.as_deref()), (Some("heating"), Some("heat")));
+    assert_eq!((pump.value, pump.target, pump.details.step), (Some(19.5), Some(21.), Some(0.5)));
+    assert_eq!(named(&anna, "Loft outdoor temperature").await.unwrap().value, Some(-4.5));
+    assert_eq!(there.lock().renewals, 1);
+
+    // The service says what has changed. Nobody has to look.
+    eventually("listening", async || (there.lock().news.receiver_count() > 0).then_some(())).await;
+    anna.use_device(pump.id, &Command::to("mode", "cool"), false).await.unwrap();
+    let cools = async || named(&emil, "Loft").await.filter(|it| it.state.as_deref() == Some("cooling"));
+    let pump = eventually("cooling", cools).await;
+    assert_eq!((pump.target, pump.details.least), (Some(21.), Some(16.)));
+    anna.use_device(pump.id, &Command::to("target", 22.5), false).await.unwrap();
+    eventually("22.5°", async || named(&emil, "Loft").await.filter(|it| it.target == Some(22.5))).await;
+    let speed = named(&anna, "Loft fan speed").await.unwrap();
+    anna.use_device(speed.id, &Command::to("mode", "3"), false).await.unwrap();
+    eventually("its speed", async || named(&emil, "Loft fan speed").await.filter(|it| it.mode.as_deref() == Some("3")))
+        .await;
+    assert_eq!(there.lock().settings["SetFanSpeed"], "Three");
 }
 
 /// Set `HUB_TEST_HOME_ASSISTANT` to the address of one that has the integration `demo`, and a user bob with the

@@ -1,0 +1,22 @@
+[package]
+name = "hub-automations"
+description = "Runs the rules of the smart home, which are TypeScript and see all devices as observables"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-house-line.workspace = true
+hub-protocol.workspace = true
+jiff.workspace = true
+parking_lot.workspace = true
+rquickjs = { workspace = true, features = ["loader"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

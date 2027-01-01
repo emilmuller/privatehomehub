@@ -49,7 +49,7 @@ pub mod choosing {
     };
 }
 
-use choose::{Pick, Table, decided, say_once};
+use choose::{Pick, Table, decided, leave_out_unwanted, say_once};
 use part::Part;
 use store::Store;
 
@@ -148,6 +148,7 @@ impl Fronts {
         let offers = async { Ok(self.offers(asked).await) };
         let (mut offers, wishes, last) = futures::try_join!(offers, store.wishes(), store.last(asked))?;
         let wishes = decided(&offers, wishes);
+        leave_out_unwanted(&mut offers, &wishes);
         say_once(&mut offers, &wishes);
         Ok(Table { offers, wishes, last })
     }

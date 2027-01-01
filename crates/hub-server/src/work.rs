@@ -1,6 +1,6 @@
 //! What a hub does by itself, from its start until it stops.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use hub_agent::Agents;
 use hub_attachments::Attachments;
@@ -78,6 +78,9 @@ pub async fn begin(
     jobs.keep("Calendar", app.days.clone(), Days::keep_absences);
     jobs.keep("Home", app.fronts.clone(), Fronts::work);
     jobs.keep("Document reading", (app.papers.clone(), readers), |(papers, readers)| papers.work(readers));
+    jobs.keep("Smart home", (app.automations.clone(), app.agents.clone()), |(automations, agents)| {
+        automations.keep_up(messages_to(agents))
+    });
     jobs.keep("Mail", app.mail.clone(), Mail::work);
     jobs.keep("Posts", app.posts.clone(), Posts::work);
     jobs.keep("Photos", app.sources.clone(), Sources::work);
@@ -95,6 +98,18 @@ pub async fn begin(
     jobs.keep("Remote access", app.relay.clone(), Relay::work);
     jobs.keep("Sign-in and security", app, erase::go_on);
     Ok((first_jobs, jobs))
+}
+
+/// What an automation says to somebody is a notification like those of the assistant.
+fn messages_to(agents: Agents) -> hub_rules::Tell {
+    Arc::new(move |hub_rules::Message { user, person, words, from }| {
+        let agents = agents.clone();
+        Box::pin(async move {
+            if let Err(error) = agents.tell(user, person, &from, &words).await {
+                tracing::warn!("A message of an automation isn't delivered: {error:#}");
+            }
+        })
+    })
 }
 
 /// Everybody who may have handed in something before the hub was started.

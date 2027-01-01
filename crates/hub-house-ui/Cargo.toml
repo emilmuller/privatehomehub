@@ -7,6 +7,7 @@ publish.workspace = true
 description = "The house in the app: lamps, heating, locks and sensors, and the plugins that bring them"
 
 [dependencies]
+futures.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
 hub-chat-ui.workspace = true
@@ -14,8 +15,21 @@ hub-client.workspace = true
 hub-colors.workspace = true
 hub-elements-ui.workspace = true
 hub-ui.workspace = true
+hub-video.workspace = true
 hub-views.workspace = true
+jiff.workspace = true
+qrcode.workspace = true
+rqrr.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
 uuid.workspace = true
+
+# The other systems have no camera here, and Bluetooth asks for more on a Mac and in a browser than there is so far.
+[target.'cfg(not(windows))'.dependencies]
+image.workspace = true
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+hub-bluetooth.workspace = true
 
 [lints]
 workspace = true

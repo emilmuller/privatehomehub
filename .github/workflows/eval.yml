@@ -2,8 +2,14 @@ name: Eval
 
 # Builds the program that measures how well the assistant does (hub-eval), so that nobody has to build on a computer that
 # people use. It is started by hand, on any branch. The measuring itself needs a key, so it never runs here.
+#
+# Other programs to try there are built the same way: enter their packages, such as `hub-desktop hub-test-home`.
 on:
   workflow_dispatch:
+    inputs:
+      packages:
+        description: "Packages with the programs"
+        default: hub-eval
 
 permissions:
   contents: read
@@ -27,10 +33,16 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - run: cargo build --locked -p hub-eval --target x86_64-pc-windows-msvc
+      - name: Build
+        shell: bash
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          read -ra packages <<< "$PACKAGES"
+          cargo build --locked "${packages[@]/#/--package=}" --bins --target x86_64-pc-windows-msvc
 
       - uses: actions/upload-artifact@v7
         with:
-          name: hub-eval-${{ github.sha }}
-          path: target/x86_64-pc-windows-msvc/debug/hub-eval.exe
+          name: ${{ inputs.packages == 'hub-eval' && 'hub-eval' || 'programs' }}-${{ github.sha }}
+          path: target/x86_64-pc-windows-msvc/debug/*.exe
           retention-days: 3

@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, hash_map::Entry};
 
-use hub_home::{ForPeople, Home, HomeError, Tables};
+use hub_home::{ForPeople, Home, HomeError, Steps, Tables};
 use hub_protocol::{
     Audience,
     customize::{Customization, CustomizationState},
@@ -176,7 +176,7 @@ pub async fn code_of(home: &Home, screen: Uuid, version: Uuid) -> Result<Option<
 /// turned out to be broken.
 pub(crate) async fn before(home: &Home, row: &Row) -> Result<Vec<Row>, ScreenError> {
     let mut connection = home.connection().await?;
-    let steps = Steps::of(&mut connection, row.screen).await?;
+    let steps = steps(&mut connection, row.screen).await?;
     let earlier = std::iter::successors(steps.counts(), |version| steps.before(*version)).skip(1);
     let earlier: Vec<Uuid> = earlier.collect();
     let query = "select id, screen, name, icon, about, code, broken, brings from screens
@@ -184,40 +184,9 @@ pub(crate) async fn before(home: &Home, row: &Row) -> Result<Vec<Row>, ScreenErr
     Ok(sqlx::query_as(query).bind(earlier).bind(&row.code).fetch_all(&mut *connection).await?)
 }
 
-/// What happened to a program, the newest first.
-struct Steps(Vec<Step>);
-
-#[derive(Clone, Copy, sqlx::FromRow)]
-struct Step {
-    id: Uuid,
-    /// Set if somebody went back to a version with this step, instead of making a new one.
-    copy_of: Option<Uuid>,
-    removed: bool,
-}
-
-impl Steps {
-    async fn of(connection: &mut PgConnection, screen: Uuid) -> Result<Self, sqlx::Error> {
-        let query = "select id, copy_of, removed from screens where screen = $1 order by id desc";
-        Ok(Self(sqlx::query_as(query).bind(screen).fetch_all(connection).await?))
-    }
-
-    /// The version that counts now. None if all of them are undone.
-    fn counts(&self) -> Option<Uuid> {
-        self.counted(0)
-    }
-
-    /// The version that counted before this one was made.
-    fn before(&self, version: Uuid) -> Option<Uuid> {
-        self.counted(self.0.iter().position(|step| step.id == version)? + 1)
-    }
-
-    /// The one that counted after this step.
-    fn counted(&self, step: usize) -> Option<Uuid> {
-        let step = self.0.get(step)?;
-        let Some(version) = step.copy_of else { return Some(step.id) };
-        let was_there = self.0.iter().any(|other| other.id == version && !other.removed);
-        (!(step.removed && was_there)).then_some(version)
-    }
+async fn steps(connection: &mut PgConnection, screen: Uuid) -> Result<Steps, sqlx::Error> {
+    let query = "select id, copy_of, removed from screens where screen = $1 order by id desc";
+    Ok(Steps(sqlx::query_as(query).bind(screen).fetch_all(connection).await?))
 }
 
 /// Writes down what is wrong with a version. It stays that way, because what works for one person may fail for another,
@@ -272,7 +241,7 @@ pub(crate) async fn changes(home: &Home, whose: Audience) -> Result<Vec<Customiz
     let mut counting: HashMap<Uuid, Option<Uuid>> = HashMap::new();
     for made in &made {
         if let Entry::Vacant(place) = counting.entry(made.screen) {
-            place.insert(Steps::of(&mut connection, made.screen).await?.counts());
+            place.insert(steps(&mut connection, made.screen).await?.counts());
         }
     }
     let told = made.into_iter().map(|made| Customization {
@@ -300,7 +269,7 @@ pub async fn undo(home: &Home, version: Uuid, by: Maker, is_free: bool) -> Resul
     let mut connection = home.connection().await?;
     let mut tx = connection.begin().await?;
     let Some(Found { screen, name }) = found(&mut tx, version).await? else { return Ok(false) };
-    let steps = Steps::of(&mut tx, screen).await?;
+    let steps = steps(&mut tx, screen).await?;
     if steps.counts() != Some(version) {
         return Err(ScreenError::Refused(format!(
             "“{name}” has been changed since then. Undo the newer change first."
@@ -366,56 +335,3 @@ async fn copy(
 /// The page of the apps that somebody wants to replace for everyone is one that the others count on.
 pub const ONLY_ADMINISTRATORS_REPLACE: &str =
     "Only administrators can replace a page for everyone at home. You can replace it for yourself.";
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A step for each of these, the oldest first: its number, which version it is a copy of, and whether it is removed.
-    fn steps(all: &[(u128, Option<u128>, bool)]) -> Steps {
-        let step = |&(id, copy_of, removed): &(u128, Option<u128>, bool)| Step {
-            id: Uuid::from_u128(id),
-            copy_of: copy_of.map(Uuid::from_u128),
-            removed,
-        };
-        Steps(all.iter().rev().map(step).collect())
-    }
-
-    fn number(version: Option<Uuid>) -> Option<u128> {
-        version.map(|version| version.as_u128())
-    }
-
-    #[test]
-    fn undoing_goes_back_step_by_step() {
-        let made = [(1, None, false), (2, None, false), (3, None, false)];
-        let all = steps(&made);
-        assert_eq!((number(all.counts()), number(all.before(Uuid::from_u128(3)))), (Some(3), Some(2)));
-
-        // The third is undone, and then the second.
-        let all = steps(&[&made[..], &[(4, Some(2), false)]].concat());
-        assert_eq!((number(all.counts()), number(all.before(Uuid::from_u128(2)))), (Some(2), Some(1)));
-        let all = steps(&[&made[..], &[(4, Some(2), false), (5, Some(1), false)]].concat());
-        assert_eq!((number(all.counts()), number(all.before(Uuid::from_u128(1)))), (Some(1), None));
-
-        // Everything is undone. What is made afterwards comes after nothing.
-        let undone = [(1, None, false), (2, Some(1), true)];
-        assert_eq!(number(steps(&undone).counts()), None);
-        let all = steps(&[&undone[..], &[(3, None, false)]].concat());
-        assert_eq!((number(all.counts()), number(all.before(Uuid::from_u128(3)))), (Some(3), None));
-    }
-
-    #[test]
-    fn what_was_undone_does_not_come_back_with_the_next_undo() {
-        let all = steps(&[(1, None, false), (2, None, false), (3, Some(1), false), (4, None, false)]);
-        assert_eq!((number(all.counts()), number(all.before(Uuid::from_u128(4)))), (Some(4), Some(1)));
-    }
-
-    #[test]
-    fn deleting_can_be_undone_and_done_again() {
-        let made = [(1, None, false), (2, None, true)];
-        assert_eq!((number(steps(&made).counts())), Some(2));
-        assert_eq!(number(steps(&made).before(Uuid::from_u128(2))), Some(1));
-        let again = [&made[..], &[(3, Some(1), false), (4, Some(2), true)]].concat();
-        assert_eq!(number(steps(&again).counts()), Some(2));
-    }
-}

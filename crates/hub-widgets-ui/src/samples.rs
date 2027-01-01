@@ -105,15 +105,16 @@ impl Offer {
         // One list says enough about all of them, if it is one that everybody has.
         let is_brought = |kind: &Kind| matches!(kind, Kind::Brought { .. });
         let list = kinds.iter().find(|kind| is_brought(kind) && kind.is_for_all(cx)).cloned();
-        kinds.retain(|kind| !is_brought(kind));
+        // Somebody who hasn't chosen anything yet has no use for a list of all lamps, either.
+        kinds.retain(|kind| !is_brought(kind) && !matches!(kind, Kind::Device(_)));
         let after_wall = kinds.iter().position(|kind| *kind == Kind::Wall).map_or(0, |at| at + 1);
         kinds.splice(after_wall..after_wall, list);
         kinds.retain(|kind| !widgets.read(cx).shows(kind));
-        kinds.sort_by_key(|kind| kind.extents()[0] != Extent::Small);
+        kinds.sort_by_key(|kind| kind.extents(cx)[0] != Extent::Small);
         let mut widths = Vec::new();
         let mut offers = Vec::new();
         for kind in kinds {
-            let (extent, Some(name)) = (kind.extents()[0], kind.name(cx)) else { continue };
+            let (extent, Some(name)) = (kind.extents(cx)[0], kind.name(cx)) else { continue };
             widths.push(extent.room().width);
             if fits(&widths) {
                 let face = cx.new(|cx| Face::new(kind.clone(), extent.room(), cx));

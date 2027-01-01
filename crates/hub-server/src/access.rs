@@ -27,6 +27,7 @@ const AT_ONCE: usize = 8;
 
 /// What the changes call a page, too.
 const PAGE: &str = "page";
+const AUTOMATION: &str = "automation";
 
 pub fn router() -> Router<App> {
     Router::new().route("/access", post(access)).route("/access/now", post(standing))
@@ -57,19 +58,20 @@ async fn standing(
     Ok(Json(futures::stream::iter(standing).buffered(AT_ONCE).try_collect().await?))
 }
 
-/// What there is to know of these for this person. Pages are not in the index, because their programs are nothing to search
-/// for.
+/// What there is to know of these for this person. Pages and automations are not in the index, because their programs are
+/// nothing to search for.
 async fn find(app: &App, me: &SignedIn, keys: &[Key]) -> Result<Vec<(Audience, Thing)>, ApiError> {
     let mut found = app.index.standing(&Reader::from(me), keys).await.map_err(ApiError::internal)?;
     let known: HashSet<_> = found.iter().map(|(_, thing)| thing.key.id).collect();
     let left = keys.iter().filter(|key| key.source == HomeSource::NAME && !known.contains(&key.id));
     let left: Vec<_> = left.map(|key| key.id).collect();
-    let pages = app.screens.named(me.into(), &left).await?.into_iter();
-    found.extend(pages.map(|(audience, id, name)| {
-        let page = Thing {
+    let pages = app.screens.named(me.into(), &left).await?.into_iter().map(|page| (PAGE, page));
+    let automations = app.automations.named(me.user_id, me.person_id, &left).await?.into_iter();
+    found.extend(pages.chain(automations.map(|one| (AUTOMATION, one))).map(|(kind, (audience, id, name))| {
+        let thing = Thing {
             key: Key::new(HomeSource::NAME, id),
             version: 0,
-            kind: PAGE.into(),
+            kind: kind.into(),
             title: name,
             within: String::new(),
             parts: vec![],
@@ -77,7 +79,7 @@ async fn find(app: &App, me: &SignedIn, keys: &[Key]) -> Result<Vec<(Audience, T
             labels: vec![],
             with: vec![],
         };
-        (audience, page)
+        (audience, thing)
     }));
     Ok(found)
 }
@@ -117,9 +119,9 @@ async fn access(State(app): State<App>, me: SignedIn, Json(which): Json<Named>) 
     let (audience, thing) = found.into_iter().next().ok_or_else(ApiError::not_found)?;
     // The assistant looks with other eyes, and does not find what is hidden from it.
     let its_eyes = Reader::who_lives_here(me.user_id, me.person_id);
-    // It writes most of the pages, and can read each.
-    let can_read =
-        thing.kind == PAGE || app.index.are_there(&its_eyes, std::slice::from_ref(&key)).await.contains(&key);
+    // It writes most of the pages and automations, and can read each.
+    let can_read = [PAGE, AUTOMATION].contains(&&*thing.kind)
+        || app.index.are_there(&its_eyes, std::slice::from_ref(&key)).await.contains(&key);
     let Outside { shared_as, homes, links } = outside(&app, &me, &which).await?;
     let assistant = match app.agents.is_ready() {
         true => Some(AssistantMay {

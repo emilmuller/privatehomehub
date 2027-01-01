@@ -255,7 +255,8 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             | Part::Photos { .. }
             | Part::Files { .. }
             | Part::Attachments { .. }
-            | Part::Devices { .. } => {
+            | Part::Devices { .. }
+            | Part::Automation { .. } => {
                 match self.page.own(path, part, self.window, self.cx) {
                     // Photos are enough by themselves, and devices bring their own paper. Everything else needs some.
                     Some(view) if self.on_card || matches!(part, Part::Photos { .. } | Part::Devices { .. }) => {
@@ -507,6 +508,7 @@ fn kind_of(part: &Part) -> &'static str {
         Part::Files { .. } => "files",
         Part::Attachments { .. } => "attachments",
         Part::Devices { .. } => "devices",
+        Part::Automation { .. } => "automation",
         Part::Drawing { .. } => "drawing",
         Part::Slider { .. } => "slider",
         Part::Design(_) => "design",

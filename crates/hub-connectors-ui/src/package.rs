@@ -16,9 +16,9 @@ use hub_client::protocol::{
 };
 use hub_elements_ui::{links::safe_links, look::markdown};
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, FormGroup, Icon, Kind, Notice, Reachable, StyledText,
-    Tone, close_dialog, dialog_buttons, dialog_content_above, edges, form_words, letter_tile, on_off, open_dialog, row,
-    section, short_row, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, FormGroup, Icon, Kind, Notice, Reachable, Scrolls,
+    StyledText, Tone, close_dialog, dialog_buttons, dialog_content_above, edges, form_words, letter_tile, on_off,
+    open_dialog, row, section, short_row, smooth,
 };
 
 use crate::{add::add, look::where_it_goes, sign_in::head};
@@ -302,7 +302,7 @@ impl Review {
             .style(markdown(&style, cx))
             .text_reading(&style)
             .text_color(style.colors.text);
-        let words = div().id("words").max_h(px(TALLEST)).overflow_y_scroll().p(px(16.)).child(words);
+        let words = div().id("words").max_h(px(TALLEST)).scrolls().p(px(16.)).child(words);
         let files = self.skill(path).filter(|skill| !skill.files.is_empty()).map(|skill| {
             let rows = skill.files.iter().enumerate().map(|(index, file)| {
                 let (of, open) = (path.to_owned(), file.path.clone());
@@ -361,7 +361,7 @@ impl Review {
             Some(Ok(None)) => Some(div().text_note(&style).child("This file isn't text, so there's nothing to read.")),
             Some(Err(why)) => Some(div().text_note(&style).child(why.clone())),
         };
-        let words = div().id("file").h(px(TALLEST + 80.)).overflow_y_scroll().p(px(16.)).children(words);
+        let words = div().id("file").h(px(TALLEST + 80.)).scrolls().p(px(16.)).children(words);
         div()
             .flex()
             .flex_col()

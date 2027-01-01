@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     Fronts, Offer, Worth, ask,
-    choose::{Last, MOST, Pick, Table, decided, panes, say_once},
+    choose::{Last, MOST, Pick, Table, decided, leave_out_unwanted, panes, say_once},
 };
 
 use HomeKind::Photo;
@@ -87,6 +87,26 @@ fn there_is_always_something_in_the_background() {
     assert_eq!(behind(&table), ("Background".into(), Background));
     table.wishes = ["photo", "background"].map(|name| (name.into(), never)).into();
     assert_eq!(behind(&table), ("House".into(), Small));
+}
+
+#[test]
+fn one_of_many_is_only_there_for_whoever_wants_it() {
+    let lamp = |id: &str| Offer::new(HomeThing::new(HomeKind::Device, id), id, &[Small, Medium]).only_wanted();
+    let mut table = usual();
+    table.offers.extend(["Desk", "Hall", "Porch"].map(lamp));
+    let (always, never) = (Wish { show: Some(true), size: Some(Medium) }, Wish { show: Some(false), size: None });
+    table.wishes = HashMap::from([("device:Hall".into(), always), ("device:Porch".into(), never)]);
+    leave_out_unwanted(&mut table.offers, &table.wishes);
+    let (things, others) = table.settle(&table.by_rules());
+    assert!(seen(&things).contains(&("Hall".to_owned(), Medium)));
+    // Nobody has to look through all lamps to see what else there is.
+    assert!(
+        !things
+            .iter()
+            .map(|placed| &placed.name)
+            .chain(others.iter().map(|other| &other.name))
+            .any(|name| name == "Desk" || name == "Porch")
+    );
 }
 
 #[test]

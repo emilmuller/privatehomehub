@@ -137,6 +137,14 @@ GET /wiki/{of}/pages/{id}/history
 GET /wiki/{of}/pages/{id}/skill
 GET /wiki/{of}/pages/{id}/skill.zip
 
+# With the tools open_automations, save_automation and remove_automation
+GET,POST /house/automations
+GET,DELETE /house/automations/{id}
+GET /house/automations/old
+POST /house/automations/check
+POST /house/automations/preview
+POST /house/automations/versions/{id}/restore
+
 # With the tool query
 GET /tables
 GET /tables/rows
@@ -205,9 +213,11 @@ POST /mail/threads/{id}/unsubscribe
 # With the tool use_calendars
 GET /calendar/events/{id}/guests/{contact}
 
-# With the tool use_devices
+# With the tools use_devices and look_at_device
 GET /house
 POST /house/{id}/do
+GET /house/{id}/inside
+GET /house/{id}/graph
 
 # With the tool use_history
 GET /activity/requests/{id}
@@ -325,19 +335,25 @@ POST /connectors/look
 GET,POST,DELETE /connectors/{id}
 POST /connectors/{id}/begin
 POST /connectors/{id}/sign-out
+GET,PUT /contacts/{id}/picture
+PUT /contacts/{id}/picture/person/{person}
 GET /emergency-access
 PUT,DELETE /emergency-access/contacts/{person}
 POST /emergency-access/contacts/{person}/deny
 POST,DELETE /emergency-access/to/{person}
 GET,POST,PUT /features/{id}/issue
 GET /features/{id}/similar
+POST /house/import
+PATCH,DELETE /house/import/{id}
+POST /house/import/{id}/finish
+POST /house/import/{id}/look
 GET,PUT /hub/relay
 PUT /hub/web-address
 POST /hub/web-address/look
 POST /packages/look
 POST /packages/open
-POST /packages/{id}/add
 GET /packages/{id}
+POST /packages/{id}/add
 GET /packages/{id}/file
 GET,POST /passkeys
 POST /passkeys/finish
@@ -352,8 +368,6 @@ POST /people/{id}/password-link
 GET /people/{id}/permissions
 PUT /people/{id}/permissions/{area}
 GET,PUT,DELETE /people/{id}/picture
-GET,PUT /contacts/{id}/picture
-PUT /contacts/{id}/picture/person/{person}
 POST,DELETE /people/{id}/requests/{request}
 PUT /people/{id}/role
 POST /photos/order/waiting/{space}
@@ -457,6 +471,7 @@ GET /files/{id}/preview/{size}
 GET /helper/package/{target}
 POST /home/page/opened
 GET /homes/people/{id}/picture
+GET,POST /house/adding/{id}/air
 GET /hub
 GET /hub/start-by-itself
 PUT /hub/way

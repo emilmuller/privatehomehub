@@ -28,6 +28,16 @@ const plug = (key, room, name, is_on) => ({
 });
 const scene = (key, name) => ({ key, name, kind: 'scene', can: ['run'] });
 
+const FLOORS = {
+    'Ground floor': { level: 0, rooms: ['Living room', 'Kitchen', 'Hall'] },
+    Upstairs: { level: 1, rooms: ['Bedroom', 'Bathroom'] },
+};
+// The garage and the garden are on none.
+const floor_of = room => {
+    const [name, floor] = Object.entries(FLOORS).find(([, { rooms }]) => rooms.includes(room)) ?? [];
+    return name && { name, level: floor.level };
+};
+
 const EVERYTHING = [
     scene('good-night', 'Good night'),
     scene('film', 'Movie night'),
@@ -47,6 +57,9 @@ const EVERYTHING = [
       is_on: true, level: 30, can: ['play', 'pause', 'next', 'previous', 'level', 'mode'], mode: 'Radio',
       details: { title: 'Clair de lune', by: 'Claude Debussy', modes: ['Radio', 'Our music', 'Bluetooth'] } },
     plug('living-tree', 'Living room', 'Christmas tree', true),
+    plug('living-corner', 'Living room', 'Plug in the corner', true),
+    lamp('living-corner-up', 'Living room', 'Upper bulb', { level: 60, warmth: 2700 }),
+    lamp('living-corner-down', 'Living room', 'Lower bulb', { level: 40, warmth: 2200 }),
     sensor('living-humidity', 'Living room', 'Humidity', 'humidity', 38, '%'),
     sensor('living-air', 'Living room', 'Air', 'carbon_dioxide', 640, 'ppm'),
     battery('living-remote', 'Living room', 'Remote battery', 64),
@@ -88,7 +101,7 @@ const EVERYTHING = [
 function keep_up() {
     const known = rows('devices');
     if (known.length === 0) {
-        replace('devices', EVERYTHING);
+        replace('devices', EVERYTHING.map(it => ({ ...it, floor: floor_of(it.room) })));
         return 20;
     }
     const news = known.filter(it => it.kind === 'climate').map(({ key, value, target, is_on }) => {

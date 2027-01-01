@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     manifest::Manifest,
-    outside::{Asked, Doors, Line, Said, Secrets},
+    outside::{Asked, Doors, Line, Said, Secrets, proof},
     tables::{TableError, Tables, is_name},
 };
 
@@ -91,10 +91,20 @@ pub enum Outcome {
         why: String,
     },
     /// The other side does not want to or cannot, in words for people.
-    Refused(String),
+    Refused {
+        why: String,
+        /// The program knows in how many seconds it is worth another try.
+        again: Option<f64>,
+    },
     /// A mistake in the program, in words for whoever wrote it.
     Broken(String),
     Stopped,
+}
+
+impl Outcome {
+    pub fn refused(why: &str) -> Self {
+        Self::Refused { why: why.into(), again: None }
+    }
 }
 
 /// Reads what a program says about itself, without letting it do anything.
@@ -147,7 +157,7 @@ pub async fn run(
     });
     if let Err(error) = started {
         tracing::error!("There is no thread for a plugin: {error}");
-        return Outcome::Refused("The hub is too busy".into());
+        return Outcome::refused("The hub is too busy");
     }
     outcome.await.unwrap_or_else(|_| Outcome::Broken("The program crashed".into()))
 }
@@ -193,6 +203,7 @@ struct Answer {
     done: Value,
     asks: Option<Asks>,
     refused: Option<String>,
+    again: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -246,14 +257,14 @@ fn execute(
     let is_late = ends.is_some_and(|ends| ends <= tokio::time::Instant::now());
     match result {
         Ok(answer) => {
-            let Answer { done, asks, refused } = serde_json::from_str(&answer).unwrap_or_default();
+            let Answer { done, asks, refused, again } = serde_json::from_str(&answer).unwrap_or_default();
             match (asks, refused) {
                 (Some(Asks { setting, why }), _) => Outcome::Asks { setting, why: hide(&why) },
-                (None, Some(words)) => Outcome::Refused(hide(&words)),
+                (None, Some(words)) => Outcome::Refused { why: hide(&words), again },
                 (None, None) => Outcome::Done(done),
             }
         }
-        Err(_) if is_late => Outcome::Refused("It took too long".into()),
+        Err(_) if is_late => Outcome::refused("It took too long"),
         Err(problem) => Outcome::Broken(hide(&problem)),
     }
 }
@@ -383,6 +394,7 @@ impl Host {
                     Ok(Value::Null)
                 })
             }
+            "proof" => Ok(proof()),
             "today" => Ok(ZonedDateTime::now().with_time_zone(self.world.zone.clone()).date().to_string().into()),
             "log" => {
                 let words: String = read_input(input)?;
@@ -459,6 +471,8 @@ fn read_input<T: DeserializeOwned>(input: &str) -> Result<T, No> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::outside::Clients;
 
@@ -466,7 +480,7 @@ mod tests {
         let mut secrets = Secrets::default();
         secrets.put("token", Zeroizing::new("abc-12345".into()));
         World {
-            doors: Doors::new(Clients::new(true).unwrap(), vec![], vec![]),
+            doors: Doors::new(Clients::new(true, BTreeMap::new()).unwrap(), vec![], vec![]),
             secrets: Arc::new(RwLock::new(secrets)),
             settings: Map::new(),
             tables: None,
@@ -485,16 +499,17 @@ mod tests {
     #[tokio::test]
     async fn a_program_ends_in_one_of_a_few_ways() {
         assert_eq!(does("return 'Bob'").await, Outcome::Done(json!("Bob")));
-        assert_eq!(
-            does("throw new Error('The door is blocked')").await,
-            Outcome::Refused("The door is blocked".into())
-        );
+        assert_eq!(does("throw new Error('The door is blocked')").await, Outcome::refused("The door is blocked"));
         let asks = Outcome::Asks { setting: "code".into(), why: "What does it say?".into() };
         assert_eq!(does("ask_for('code', 'What does it say?')").await, asks);
+        let later = Outcome::Refused { why: "Too many requests".into(), again: Some(3600.) };
+        assert_eq!(does("try_later(3600, 'Too many requests')").await, later);
         for broken in ["nothing.at.all", "save('devices', {})", "return (async () => 1)()", "keep('a b', 1)"] {
             assert!(matches!(does(broken).await, Outcome::Broken(_)), "{broken}");
         }
-        assert!(matches!(does("get('https://example.com/')").await, Outcome::Refused(why) if why.contains("reaches")));
+        assert!(
+            matches!(does("get('https://example.com/')").await, Outcome::Refused { why, .. } if why.contains("reaches"))
+        );
     }
 
     #[tokio::test]
@@ -504,7 +519,7 @@ mod tests {
         let world = world();
         let code = "function sign_in() { log('It is abc-12345'); throw new Error('abc-12345 is wrong') }";
         let ended = run(code.into(), world.clone(), Task::SignIn, CancellationToken::new(), None).await;
-        assert_eq!(ended, Outcome::Refused(format!("{} is wrong", Secrets::mark("token"))));
+        assert_eq!(ended, Outcome::refused(&format!("{} is wrong", Secrets::mark("token"))));
         assert!(!world.log.read()[0].contains("abc-12345"));
     }
 
@@ -520,7 +535,7 @@ mod tests {
         }
         let code = "function sign_in() { for (;;) { try { wait(1000) } catch {} } }";
         let late = run(code.into(), world(), Task::SignIn, CancellationToken::new(), Some(Duration::from_millis(100)));
-        assert_eq!(late.await, Outcome::Refused("It took too long".into()));
+        assert_eq!(late.await, Outcome::refused("It took too long"));
     }
 
     #[tokio::test]

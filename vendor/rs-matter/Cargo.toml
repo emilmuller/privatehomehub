@@ -1,0 +1,4 @@
+# Only for working on this copy by itself: `cargo test` in this folder runs its tests. The hub uses the crates by their path.
+[workspace]
+resolver = "2"
+members = ["rs-matter*"]

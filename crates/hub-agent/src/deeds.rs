@@ -710,14 +710,14 @@ pub static DEEDS: &[Deed] = &[
         "/ai/settings",
         Looks,
         "",
-        "How the models of the home are set up: providers, models, stand-ins, web search and limits. Only for administrators.",
+        "How the models of the home are set up: providers, models, their ranking, stand-ins, web search and limits. Only for administrators.",
     ),
     deed(
         "assistant.change_settings",
         "PUT",
         "/ai/settings",
         Final,
-        "{ what should be different of what assistant.settings shows, such as uses, standins, small_model, daily_tokens or people_dollars }",
+        "{ what should be different of what assistant.settings shows, such as uses, ranking /* names, the best first */, standins, small_model, daily_tokens or people_dollars }",
         "Changes how the models are set up for the whole home. A list is replaced as a whole. Keys stay as they are, and \
          new ones are up to people. Only for administrators.",
     )
@@ -1681,10 +1681,221 @@ pub static DEEDS: &[Deed] = &[
         "PATCH",
         "/house/{id}",
         Shared,
-        "{ id, name?: string, room?: string, hidden?: boolean }",
-        "Calls a device something else for everyone, puts it in another room, or hides it. An empty name restores the original one.",
+        "{ id, name?: string, room?: string, room_id?: id, only_this_part?: boolean, hidden?: boolean }",
+        "Calls a device something else for everyone, puts it in another room, or hides it. An empty name restores the \
+         original one, and an empty room takes it out of its room. A room that doesn't exist yet is added. Give room_id \
+         from house.rooms if several have the same name. The other parts of the same device move along unless \
+         only_this_part is true.",
     )
     .tells(Tells::Home),
+    deed(
+        "house.add_appliance",
+        "POST",
+        "/house/appliances",
+        Shared,
+        "{ name: string, kind: \"light\" | \"fan\" | \"switch\", what?: string, parts: id[], room?: id from house.rooms }",
+        "Adds a lamp, heater or anything else that isn't smart itself and says which devices control it: its smart plug, a \
+         relay, or all smart bulbs in it. It becomes a device of its own with its own name, room and history, and its parts \
+         are no longer listed on their own. Automations for all lights include a lamp on a plug then. kind is switch for \
+         everything that is no lamp or fan, and what says more exactly what it is, such as ceiling_lamp, pendant_lamp, \
+         floor_lamp, table_lamp, wall_lamp, string_lights, christmas_tree, heater, coffee_maker, humidifier, tv, computer \
+         or washing_machine. Without a room, it is where its first \
+         part is. Offer this when you notice that a plug is called like a lamp, or when several bulbs are in one lamp. Undo \
+         it with changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.change_appliance",
+        "PATCH",
+        "/house/appliances/{id}",
+        Shared,
+        "{ id, kind?: \"light\" | \"fan\" | \"switch\", what?: string | null, parts?: id[] /* all of them */ }",
+        "Says what one of the house_appliances is, or which devices control it now, such as after someone put in another \
+         bulb or plug. Its name, room, history and automations stay. Use house.change for its name and room. Undo it with \
+         changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.remove_appliance",
+        "DELETE",
+        "/house/appliances/{id}",
+        Shared,
+        "{ id }",
+        "Removes one of the house_appliances. The devices that control it stay, and are listed on their own again. Undo it \
+         with changes.undo.",
+    )
+    .open(),
+    deed(
+        "house.rooms",
+        "GET",
+        "/house/rooms",
+        Looks,
+        "",
+        "The floors of the home from the lowest to the highest, and all rooms with the floor that they are on.",
+    )
+    .open(),
+    deed(
+        "house.add_room",
+        "POST",
+        "/house/rooms",
+        Shared,
+        "{ name: string, floor?: id }",
+        "Adds a room, on a floor from house.rooms if you know it. Undo it with changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.change_room",
+        "PATCH",
+        "/house/rooms/{id}",
+        Shared,
+        "{ id, name?: string, floor?: id | null, at?: number /* how many rooms on its floor are before it */ }",
+        "Renames a room, or says on which floor it is and where in the list. Undo it with changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.remove_room",
+        "DELETE",
+        "/house/rooms/{id}",
+        Shared,
+        "{ id }",
+        "Removes a room. Its devices stay, and are in no room then. Undo it with changes.undo.",
+    )
+    .open(),
+    deed(
+        "house.add_floor",
+        "POST",
+        "/house/floors",
+        Shared,
+        "{ name: string, at?: number /* how many floors are below it, all of them if you leave it out */ }",
+        "Adds a floor, such as “Upstairs” or “Basement”. Undo it with changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.change_floor",
+        "PATCH",
+        "/house/floors/{id}",
+        Shared,
+        "{ id, name?: string, at?: number /* how many floors are below it */ }",
+        "Renames a floor or moves it up or down. Undo it with changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.remove_floor",
+        "DELETE",
+        "/house/floors/{id}",
+        Shared,
+        "{ id }",
+        "Removes a floor. Its rooms stay, and are on no floor then. Undo it with changes.undo.",
+    )
+    .open(),
+    deed(
+        "house.heating",
+        "GET",
+        "/house/heating",
+        Looks,
+        "",
+        "What keeps the temperature of each room that has something for it. Without a setup, its automation does more, and you \
+         change that one with save_automation.",
+    )
+    .open(),
+    deed(
+        "house.heat",
+        "PUT",
+        "/house/rooms/{id}/heating",
+        Shared,
+        "{ id: id of the room, sensors: id[], heaters: id[] /* the best first, the others only help */, target?: number /* \
+         in °C, to begin with */ }",
+        "Has the hub keep one temperature in a room, with everything that heats it: heaters on a plug, thermostats, a heat \
+         pump. It makes an automation and a thermostat in that room, and use_devices sets the temperature there. Use this \
+         instead of an automation of your own, unless it has to do more. To end it, delete the automation.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.dismiss_old",
+        "DELETE",
+        "/house/automations/old/{id}",
+        Shared,
+        "{ id: id from open_automations }",
+        "Takes an automation from Home Assistant that waits off the list, when people don't want it here. One that you have \
+         written anew goes by itself, see `replaces` of save_automation. Undo it with changes.undo.",
+    )
+    .open(),
+    deed(
+        "house.set_own",
+        "POST",
+        "/house/automations/{id}/devices/{device}/do",
+        Mine,
+        "{ id: id of the automation, device: id from open_automations, do: \"on\" | \"off\" | \"target\" | \"mode\", to?: number | string }",
+        "Changes a setting or a virtual device of an automation that isn't for everyone at home. Everything else is for \
+         use_devices. Undo it with the old value.",
+    ),
+    deed(
+        "house.add",
+        "POST",
+        "/house/adding",
+        Shared,
+        "{ code: string /* starts with MT:, or the 11 digits */ }",
+        "Adds a new Matter device to the home with the code that is printed on it. It has to have power and be close by. \
+         house.adding says how far it is. A phone or a computer with Bluetooth helps when someone adds it in the app, in \
+         Smart home with the plus sign, so suggest that if it isn't found. The password of the Wi-Fi belongs there, too.",
+    )
+    .open(),
+    deed(
+        "house.adding",
+        "GET",
+        "/house/adding",
+        Looks,
+        "",
+        "How far the device is that is being added now, or why the last one couldn't be added.",
+    )
+    .open(),
+    deed("house.stop_adding", "DELETE", "/house/adding", Mine, "", "Stops adding a device.").open(),
+    deed(
+        "house.remove",
+        "DELETE",
+        "/house/{id}",
+        Final,
+        "{ id }",
+        "Removes a device from the home, with its settings. To add it again, someone needs its code.",
+    )
+    .open(),
+    deed(
+        "house.share",
+        "POST",
+        "/house/{id}/invite",
+        Final,
+        "{ id }",
+        "Gives you a code with which another app, such as Apple Home, can use a device as well. It is valid for \
+         15 minutes. Whoever has the code can control the device from then on.",
+    )
+    .open(),
+    deed(
+        "house.look_for_updates",
+        "POST",
+        "/house/updates",
+        Mine,
+        "",
+        "Asks the makers of the devices for new firmware now. What there is stands in the details of each device.",
+    )
+    .harmless()
+    .open(),
+    deed(
+        "house.update",
+        "POST",
+        "/house/{id}/update",
+        Final,
+        "{ id }",
+        "Installs the new firmware of a device. That takes up to an hour, and the old one can't be installed again.",
+    )
+    .open(),
+    deed("house.stop_update", "DELETE", "/house/{id}/update", Mine, "{ id }", "Stops it before it is installed.").open(),
     deed(
         "plugins.pause",
         "POST",
@@ -1974,7 +2185,7 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/shares/{area:word}/{item}/audience",
         Shared,
-        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\" | \"contacts\" | \"things\" | \"wiki\", item: string /* the id of a calendar, an album, a folder or file, a screen, a contact, of anything else in entities, such as a list, or of a page or a memo of the wiki */, audience: \"home\" | \"private\" | names of the others }",
+        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\" | \"contacts\" | \"things\" | \"wiki\" | \"automations\", item: string /* the id of a calendar, an album, a folder or file, a screen, a contact, of anything else in entities, such as a list, of a page or a memo of the wiki, or of an automation */, audience: \"home\" | \"private\" | names of the others }",
         "Shows something to these people at home and to nobody else, with everything in it. A screen takes along the tables that were made for it, and a thing what belongs to it in other tables. A page keeps its sources that the others can't see to itself. So never copy or make it again for that. Undo it by showing it to those who saw it before.",
     )
     .so_far("/shares/{area:word}/{item}"),
@@ -1983,7 +2194,7 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/access",
         Looks,
-        "{ source: \"files\" | \"mail\" | \"posts\" | \"wiki\" | \"memos\" | \"conversations\" | \"home\" /* \"home\" for events, contacts, lists and everything else in entities */, id: string }",
+        "{ source: \"files\" | \"mail\" | \"posts\" | \"wiki\" | \"memos\" | \"conversations\" | \"home\" /* \"home\" for events, contacts, lists, automations and everything else in entities */, id: string }",
         "Who can see one thing at home and in other homes, whether the assistant and connected apps can read it, where it is kept and who added it. For whoever asks who can see something, instead of a guess.",
     ),
     deed(

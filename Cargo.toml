@@ -39,10 +39,14 @@ hub-disk = { path = "crates/hub-disk" }
 hub-earth = { path = "crates/hub-earth" }
 hub-gpu = { path = "crates/hub-gpu" }
 hub-crypto = { path = "crates/hub-crypto" }
+hub-thread = { path = "crates/hub-thread" }
 hub-tls = { path = "crates/hub-tls" }
 hub-tables = { path = "crates/hub-tables" }
 hub-talk = { path = "crates/hub-talk" }
 hub-tasks = { path = "crates/hub-tasks" }
+hub-history = { path = "crates/hub-history" }
+hub-house = { path = "crates/hub-house" }
+hub-house-line = { path = "crates/hub-house-line" }
 hub-http = { path = "crates/hub-http" }
 hub-to-dos = { path = "crates/hub-to-dos" }
 hub-talk-ui = { path = "crates/hub-talk-ui" }
@@ -62,18 +66,21 @@ hub-features = { path = "crates/hub-features" }
 hub-features-ui = { path = "crates/hub-features-ui" }
 hub-mail = { path = "crates/hub-mail" }
 hub-mail-ui = { path = "crates/hub-mail-ui" }
+hub-pretend-house = { path = "crates/hub-pretend-house" }
 hub-pretend-mail = { path = "crates/hub-pretend-mail" }
 hub-pretend-mcp = { path = "crates/hub-pretend-mcp" }
 hub-pretend-storage = { path = "crates/hub-pretend-storage" }
 hub-words = { path = "crates/hub-words" }
 hub-weather = { path = "crates/hub-weather" }
 hub-weather-ui = { path = "crates/hub-weather-ui" }
+hub-typescript = { path = "crates/hub-typescript" }
 hub-views = { path = "crates/hub-views" }
 hub-vault = { path = "crates/hub-vault" }
 hub-icons = { path = "crates/hub-icons" }
 hub-emoji = { path = "crates/hub-emoji" }
 hub-home = { path = "crates/hub-home" }
 hub-autostart = { path = "crates/hub-autostart" }
+hub-automations = { path = "crates/hub-automations" }
 hub-away = { path = "crates/hub-away" }
 hub-bridge = { path = "crates/hub-bridge" }
 hub-python = { path = "crates/hub-python" }
@@ -82,7 +89,10 @@ hub-homes = { path = "crates/hub-homes" }
 hub-homes-ui = { path = "crates/hub-homes-ui" }
 hub-house-ui = { path = "crates/hub-house-ui" }
 hub-blobs = { path = "crates/hub-blobs" }
+hub-bluetooth = { path = "crates/hub-bluetooth" }
 hub-models = { path = "crates/hub-models" }
+hub-matter = { path = "crates/hub-matter" }
+hub-matter-standard = { path = "crates/hub-matter-standard" }
 hub-map = { path = "crates/hub-map" }
 hub-map-ui = { path = "crates/hub-map-ui" }
 hub-position = { path = "crates/hub-position" }
@@ -102,6 +112,7 @@ hub-export-ui = { path = "crates/hub-export-ui" }
 hub-format = { path = "crates/hub-format" }
 hub-files = { path = "crates/hub-files" }
 hub-glass = { path = "crates/hub-glass" }
+hub-firmware = { path = "crates/hub-firmware" }
 hub-front = { path = "crates/hub-front" }
 hub-meet = { path = "crates/hub-meet" }
 hub-guests = { path = "crates/hub-guests" }
@@ -136,6 +147,7 @@ hub-import-ui = { path = "crates/hub-import-ui" }
 hub-index = { path = "crates/hub-index" }
 hub-instructions-ui = { path = "crates/hub-instructions-ui" }
 hub-internet = { path = "crates/hub-internet" }
+hub-rules = { path = "crates/hub-rules" }
 hub-safe = { path = "crates/hub-safe" }
 hub-repeat-ui = { path = "crates/hub-repeat-ui" }
 hub-sandbox = { path = "crates/hub-sandbox" }
@@ -212,9 +224,17 @@ blitz-traits = { version = "=0.3.0-beta.8", default-features = false }
 anyrender = { version = "0.16.0", default-features = false }
 anyrender_vello_cpu = { version = "0.20.0", default-features = false, features = ["multithreading"] }
 blake3 = "1.8.9"
+critical-section = { version = "1.2.0", features = ["std"] }
+embassy-time = { version = "0.5.2", features = ["std", "generic-queue-64"] }
+embedded-io-async = { version = "0.7.0", features = ["std"] }
+# The hub is a whole node of a Thread network: a router that devices register with. Built from C++ by its build script.
+openthread = { version = "0.5.0", default-features = false, features = ["rcp", "ftd", "srp-server", "border-router", "service", "slaac", "ecdsa", "netdata-publisher", "netdiag-client", "mesh-diag", "child-supervision", "heap-int-65528", "log"] }
+# Speaks Matter with devices. A copy, see its CHANGES.md. It has no memory of its own, so its limits are chosen here.
+rs-matter = { path = "vendor/rs-matter/rs-matter", default-features = false, features = ["std", "log", "rustcrypto", "max-sessions-64", "max-exchanges-per-session-16", "case-resumption"] }
 peniko = "0.6.1"
 kurbo = "0.13.2"
 bytemuck = "1.25.2"
+btleplug = "0.13.7"
 bytes = "1.11"
 calcard = { version = "0.3.14", default-features = false }
 # The files of the hub in Windows Explorer.
@@ -251,6 +271,7 @@ http = "1.4"
 calamine = "0.40.0"
 cfb = "0.17.0"
 office_oxide = { version = "0.1.17", default-features = false }
+rand_core = "0.10.1"
 rtf-parser-tt = "0.7.0"
 emf-core = { version = "0.1.2", default-features = false, features = ["svg"] }
 hayro = "0.10.0"
@@ -258,6 +279,14 @@ html-escape = "0.2.15"
 htmd = "0.8.1"
 raw-window-handle = "0.6.2"
 roxmltree = "0.21.3"
+oxc_allocator = "0.165.1"
+oxc_ast = "0.165.1"
+oxc_ast_visit = "0.165.1"
+oxc_codegen = "0.165.1"
+oxc_parser = "0.165.1"
+oxc_semantic = "0.165.1"
+oxc_span = "0.165.1"
+oxc_transformer = "0.165.1"
 rquickjs = "0.15.0"
 rmcp = { version = "3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 schemars = { version = "1.2.3", features = ["uuid1"] }
@@ -274,17 +303,26 @@ iroh-relay = { version = "1.7.0", default-features = false, features = ["platfor
 n0-dns-resolver = { version = "0.1.2", default-features = false }
 # Time and tasks, from tokio or from the browser.
 n0-future = "0.3.2"
+naga = { version = "31.0.1", features = ["glsl-out", "wgsl-in"] }
 nodejs-semver = "8.0.1"
 nucleo-matcher = "0.3.1"
 # Only to ask how a connection of iroh is sealed. The version has to be the one that iroh uses.
 noq-proto = { version = "1.7.0", default-features = false, features = ["rustls"] }
 ignore = "0.4.35"
 idna = "1.1.0"
+# Cuts doors and windows out of walls, and makes triangles of what is left.
+i_overlay = "9.5.0"
+i_triangle = "0.54.0"
+qrcode = { version = "0.15.0", default-features = false }
+rqrr = { version = "0.12.0", default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 imara-diff = "0.2.0"
 interprocess = { version = "2.4.11", features = ["tokio"] }
 # The shortcut that works in every program. By the makers of `tray-icon`.
 global-hotkey = "0.11.0"
+serial2 = "0.2.41"
+# Only knows which ports there are. Everything else about them is with serial2.
+serialport = { version = "4.10.1", default-features = false }
 tray-icon = "0.29.0"
 instant-acme = "0.8.6"
 jiff = { version = "1.1.1", features = ["js", "serde"] }
@@ -323,12 +361,16 @@ openmls_traits = "0.7.0"
 parking_lot = "0.13.0"
 parquet = { version = "60.2.0", default-features = false, features = ["json", "zstd"] }
 notify = "9.0.1"
+# Packs numbers that belong together, without losing any of them.
+pco = "1.1.0"
 percent-encoding = "2.3"
 psl = "2.1.283"
 pollster = "1.0.3"
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
 realfft = "3.5.1"
 redb = "5.0.1"
 regex-lite = "0.1.9"
+rayon = "1.12.0"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 ratex-layout = "0.1.16"
 ratex-parser = "0.1.16"
@@ -345,6 +387,8 @@ rfd = "0.18.0"
 rten = { version = "0.28.0", default-features = false, features = ["onnx_format", "random"] }
 rten-tensor = "0.28.0"
 rubato = "5.1.1"
+# The same one that openmls brings, because there can only be one.
+rusqlite = { version = "0.41.0", features = ["bundled"] }
 russh = { version = "0.67.1", default-features = false, features = ["aws-lc-rs", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa"] }
 rustix = { version = "1.1.7", features = ["fs", "process"] }
 ring = "0.17.14"
@@ -435,6 +479,8 @@ gpui-fast = { path = "vendor/gpui-fast" }
 gpui-fast-d3d11 = { path = "vendor/gpui-fast-d3d11" }
 gpui-fast-web = { path = "vendor/gpui-fast-web" }
 gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
+openthread = { path = "vendor/openthread" }
+openthread-sys = { path = "vendor/openthread-sys" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -474,6 +520,12 @@ opt-level = 3
 [profile.dev.package.stylo]
 opt-level = 2
 [profile.dev.package.taffy]
+opt-level = 3
+
+# The light of a whole home.
+[profile.dev.package.hub-rooms]
+opt-level = 3
+[profile.dev.package.i_overlay]
 opt-level = 3
 
 # The assistant waits while it goes through all of the source code.
@@ -591,6 +643,7 @@ rten-simd = { opt-level = 3 }
 rten-tensor = { opt-level = 3 }
 rten-vecmath = { opt-level = 3 }
 rubato = { opt-level = 3 }
+rqrr = { opt-level = 3 }
 rust_h264 = { opt-level = 3 }
 rustfft = { opt-level = 3 }
 sonora = { opt-level = 3 }

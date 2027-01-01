@@ -128,6 +128,16 @@ gpui-fast paints what is in a box that scrolls once, into tiles, and only moves 
 - A layer isn't given up any more because its content is often painted again if that content is only what is near. Without the layer, all of that would be built for each step.
 - The tests are in `src/fast/tests/layers.rs`, `layers_lists.rs` and `page_parts.rs`.
 
+## One thing scrolls at a time
+
+In gpui, everything at the pointer that can scroll hears of each step of the wheel, and each decides for itself. A box in a page moved together with the page. A box in a list with a `ScrollBounce` of gpui-kit around it, such as a chat, only got what that left over, which is nothing until the list is at its end. Now one of them gets the step, as in a browser, and keeps the wheel until it has rested for half a second, the pointer is somewhere else, or another key is held.
+
+- `src/fast/one_scrolls.rs` explains and does it. `begin` and `end` are called around each event, in `src/fast/layers/input.rs` and `Window::dispatch_event`.
+- `src/elements/div.rs` and `src/elements/list.rs` say in the capture phase where they are and how far they can go. `StateInner::wheel_max` is what the list knew only while it scrolled.
+- `HitboxId::should_handle_scroll` in `src/window.rs` asks it. So everything that asks as gpui wants it follows the rule, also what is in gpui-kit.
+- `Window::go_on_scrolling` hands out a part of a step that has begun already, for a glide. `Window::scroll_alone` hands out one that no hand has made.
+- The tests are in `src/fast/tests/one_scrolls.rs`. Those in `layers.rs` and `layers_lists.rs` that turn the wheel over a page and then over a list in it let it rest in between.
+
 ## A list that follows its end glides there
 
 A `list` in `FollowMode::Tail` jumped to its end as soon as something was added there, so each new message moved the whole chat up at once. With this change it goes there on a spring. What is added meanwhile, such as the next line of an answer, only gives the spring more to do. The list moves as it does with a wheel, so its layer goes there and no row is built. What is still at the end stays where it is. Nothing glides in the list's first half second, when it gets another width, or with reduced motion, and whoever scrolls up stops it. It is in `src/fast/list_follow.rs`.
@@ -186,7 +196,7 @@ For a list where the keyboard stays with the list while its rows are drawn or no
 
 ## Tests, and a new version
 
-`src/fast/tests/` has `drag.rs`, `focus_reads.rs`, `front_press.rs`, `hover_look.rs`, `page_parts.rs`, `pose.rs`, `press_look.rs` and `said.rs`, and one of its tests in `text.rs`. `Cargo.toml` allows unused imports, because cargo shows the warnings of a crate in a folder.
+`src/fast/tests/` has `drag.rs`, `focus_reads.rs`, `front_press.rs`, `hover_look.rs`, `one_scrolls.rs`, `page_parts.rs`, `pose.rs`, `press_look.rs` and `said.rs`, and one of its tests in `text.rs`. `Cargo.toml` allows unused imports, because cargo shows the warnings of a crate in a folder.
 
 The published crate lacks some files that its tests need: `examples/image/exif-orientation-rotate-180.jpg`, `test_fonts` and `assets/fonts`. To run the tests, copy the folder, put empty files there, add `static_assertions = "1"` to the dev-dependencies and `#![feature(drop_guard)]` to `src/gpui.rs`, and run `RUSTC_BOOTSTRAP=1 cargo test --lib --features test-support fast::` there.
 

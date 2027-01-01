@@ -10,6 +10,7 @@ use hub_client::protocol::{
 };
 use hub_day_ui::Today;
 use hub_files_ui::PhotoOfTheDay;
+use hub_house_ui::DeviceWidget;
 use hub_posts_ui::WallWidget;
 use hub_screens_ui::{Brought, Screens};
 use hub_ui::{Icon, high, on_desktop::has_place};
@@ -36,6 +37,8 @@ pub enum Kind {
     Today,
     Schedule,
     House,
+    /// One device in the house.
+    Device(Uuid),
     Photo,
     /// One of those that a program brings, such as a shopping list.
     Brought {
@@ -121,6 +124,7 @@ impl Kind {
         let glances = screens.glances().into_iter().filter(|(screen, _)| !has_own(screen));
         all.extend(glances.map(|(screen, _)| Self::Screen(screen.id)));
         all.extend(brought.iter().map(Self::brought));
+        all.extend(DeviceWidget::all(cx).into_iter().map(Self::Device));
         all
     }
 
@@ -131,6 +135,7 @@ impl Kind {
             OnDesktop::Wall => Self::Wall,
             OnDesktop::Program { screen, id } => Self::Brought { screen: *screen, id: id.clone().into() },
             OnDesktop::Glance(screen) => Self::Screen(*screen),
+            OnDesktop::Device(device) => Self::Device(*device),
         }
     }
 
@@ -142,6 +147,7 @@ impl Kind {
             HomeKind::Schedule => Self::Schedule,
             HomeKind::Weather => Self::Weather,
             HomeKind::House => Self::House,
+            HomeKind::Device => Self::Device(thing.id.parse().ok()?),
             HomeKind::Photo => Self::Photo,
             HomeKind::Notice => Self::Attention,
             HomeKind::Wall => Self::Wall,
@@ -161,6 +167,7 @@ impl Kind {
             Self::Schedule => HomeKind::Schedule.into(),
             Self::Weather => HomeKind::Weather.into(),
             Self::House => HomeKind::House.into(),
+            Self::Device(device) => HomeThing::new(HomeKind::Device, device),
             Self::Photo => HomeKind::Photo.into(),
             Self::Wall => HomeKind::Wall.into(),
             Self::Brought { screen, id } => HomeThing::of_widget(*screen, id),
@@ -180,6 +187,7 @@ impl Kind {
             Self::Schedule => !today.read(cx).people(cx).is_empty(),
             Self::Photo => photo.is_some_and(|photo| photo.read(cx).words().is_some()),
             Self::House => hub_house_ui::has_devices(cx),
+            Self::Device(device) => DeviceWidget::name(*device, cx).is_some(),
             Self::Wall => WallWidget::has_notes(cx),
             Self::Screen(id) => screens.read(cx).glances().iter().any(|(screen, _)| screen.id == *id),
             Self::Brought { screen, id } => Brought::all(cx).read(cx).get(*screen, id).is_some(),
@@ -203,10 +211,19 @@ impl Kind {
             Self::Today => "Today".into(),
             Self::Schedule => "Family schedule".into(),
             Self::House => "Smart home".into(),
+            Self::Device(device) => DeviceWidget::name(*device, cx)?,
             Self::Photo => "Photos".into(),
             Self::Brought { screen, id } => Brought::all(cx).read(cx).get(*screen, id)?.name.clone().into(),
             Self::Screen(id) => Screens::all(cx).read(cx).get(*id)?.name.clone().into(),
         })
+    }
+
+    /// The same for a list, where several devices can have the same name.
+    pub fn full_name(&self, cx: &mut App) -> Option<SharedString> {
+        match self {
+            Self::Device(device) => DeviceWidget::full_name(*device, cx),
+            _ => self.name(cx),
+        }
     }
 
     /// What it is for, in one sentence.
@@ -222,6 +239,7 @@ impl Kind {
             Self::Today => "Read your day in a sentence or two.".into(),
             Self::Schedule => "See when everyone at home is busy.".into(),
             Self::House => "See lights, doors and temperature, and turn things on or off.".into(),
+            Self::Device(_) => "See how this device is, and control it.".into(),
             Self::Photo => "See one of your best photos, with a new one every day.".into(),
             Self::Brought { screen, id } => {
                 let brought = Brought::all(cx).read(cx);
@@ -243,6 +261,7 @@ impl Kind {
             Self::Today => Icon::Named("sun"),
             Self::Schedule => Icon::People,
             Self::House => Icon::Named("smart-home"),
+            Self::Device(device) => DeviceWidget::icon(*device, cx),
             Self::Photo => Icon::Photos,
             Self::Brought { screen, id } => {
                 let brought = Brought::all(cx).read(cx);
@@ -268,9 +287,13 @@ impl Kind {
         }
     }
 
-    pub fn extents(&self) -> &'static [Extent] {
+    pub fn extents(&self, cx: &App) -> &'static [Extent] {
         use Extent::*;
         match self {
+            Self::Device(device) => match DeviceWidget::has_more(*device, cx) {
+                true => &[Small, Medium, Large],
+                false => &[Small, Medium],
+            },
             Self::Events | Self::Weather | Self::Wall | Self::Photo | Self::Brought { .. } | Self::Screen(_) => {
                 &[Small, Medium, Large]
             }

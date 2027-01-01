@@ -1,0 +1,24 @@
+[package]
+name = "hub-bluetooth"
+description = "Lends the Bluetooth of this computer to the hub, which talks with new devices of the smart home that way"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+btleplug.workspace = true
+data-encoding.workspace = true
+futures.workspace = true
+hub-protocol.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+# So that nobody needs the headers of the system for a build. Only what `btleplug` uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = { version = "0.9", features = ["vendored"] }
+
+[lints]
+workspace = true

@@ -39,6 +39,7 @@ use hub_protocol::{
     homes::{ALBUMS, CALENDARS, FILES, Feature, PEOPLE, SCREENS, Software},
     meet::GUESTS,
 };
+use hub_rules::Automations;
 use hub_screens::Screens;
 use hub_search_models::Models;
 use hub_skills::Skills;
@@ -101,6 +102,7 @@ pub struct App {
     pub days: Days,
     pub sources: Sources,
     pub plugins: Plugins,
+    pub automations: Automations,
     pub connectors: Connectors,
     pub skills: Skills,
     pub homes: Homes,
@@ -242,6 +244,7 @@ pub fn router(app: &App) -> Router {
         .merge(hub_agent::router(gate.clone(), app.agents.clone()))
         .merge(hub_screens::router(gate.clone(), app.screens.clone()))
         .merge(hub_plugins::router(gate.clone(), app.plugins.clone()))
+        .merge(hub_rules::router(gate.clone(), app.automations.clone()))
         .merge(hub_connectors::router(gate.clone(), app.connectors.clone()))
         .merge(hub_skills::router(gate.clone(), app.skills.clone(), app.wikis.clone(), app.home.clone()))
         .merge(hub_messages::router(gate.clone(), app.messages.clone()))

@@ -5,21 +5,42 @@
 //! - `signs` has the icons and colors of devices. What they say, and what is worth knowing about all of them, is in
 //!   `hub_views::house`.
 //! - `tile` shows a device among others, `controls` everything that it can do, and `dial` a temperature to turn.
-//! - `page` is the section, `widget` what the widget shows of it, and `element` shows devices between other things, such as the
+//! - `details` has everything about one device of the hub's own smart home, and `history` draws what a value was over time.
+//! - `automations` has what the house does by itself, and why. `preview` draws what a change of one would do.
+//! - `page` is the section, `widget` what the widget shows of it, `alone` the widget of a single device, and `element` shows devices between other things, such as the
 //!   words of the AI.
+//! - `arrange` is the window with all floors and rooms, and what can be done with each of them.
+//! - `appliance` is the window for a lamp or an appliance that a plug or bulbs control, and shows what does.
+//! - `add` is the window for a new device, `scan` reads its code with the camera, and both only exist for the hub's own
+//!   smart home.
+//! - `import` is the window for moving here from Home Assistant, and the list of the automations that wait since then.
 //! - `plugins` and `form` are where an administrator adds them, on the page with everything that is connected.
 
+mod add;
+mod alone;
+mod appliance;
+mod arrange;
+mod automations;
 mod controls;
+mod details;
 mod dial;
 mod element;
 mod form;
+mod heating;
+mod history;
+mod import;
 mod page;
 mod plugins;
+mod preview;
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+mod scan;
 mod signs;
 mod state;
 mod tile;
+mod update;
 mod widget;
 
+pub use alone::DeviceWidget;
 pub use element::element;
 use hub_app::{Section, Seen};
 use hub_client::protocol::Audience;
@@ -40,4 +61,5 @@ pub const HOUSE: Section =
         .about("Lights, heating, locks and sensors")
         .also("home assistant, lamps, temperature inside, door lock, smarthus, lys, varme")
         .finds(page::find_everywhere)
+        .opens(page::opens)
         .shows(page::shown);

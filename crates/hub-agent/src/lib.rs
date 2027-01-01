@@ -143,6 +143,7 @@ use hub_protocol::{
     Audience, Device, Era, PersonSummary,
     ai::{Absence, AiChoice, AiMaySee, AiSees, AiTrouble, AiUse, Autonomy},
 };
+use hub_rules::Automations;
 use hub_safe::Safe;
 use hub_screens::Screens;
 use hub_source_code::Source;
@@ -211,6 +212,8 @@ pub struct Setup {
     pub carers: Arc<dyn Carers>,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
+    /// What the house does automatically.
+    pub automations: Automations,
     /// Servers outside of the home that people let their assistant use.
     pub connectors: Connectors,
     /// The homes that are connected with this one, and what they see here.
@@ -299,6 +302,7 @@ pub struct Shared {
     carers: Arc<dyn Carers>,
     atlas: Atlas,
     plugins: Plugins,
+    automations: Automations,
     connectors: Connectors,
     homes: Homes,
     screens: Screens,
@@ -544,6 +548,7 @@ impl Agents {
             people: setup.people,
             carers: setup.carers,
             plugins: setup.plugins,
+            automations: setup.automations,
             connectors: setup.connectors,
             homes: setup.homes,
             screens: setup.screens,

@@ -9,11 +9,17 @@ use std::{
 
 use parking_lot::Mutex;
 
-use crate::{KEEPER, SERVER, Update, file_name, files::remove, no_messages_from_windows, why_not_started};
+use crate::{
+    KEEPER, SERVER, Update, beside::smart_home, file_name, files::remove, no_messages_from_windows, why_not_started,
+};
 
 /// Tells the hub that somebody keeps it running. It then writes its log into files, stops when the keeper is gone, and
 /// can ask for an update.
 pub const KEPT: &str = "--kept";
+
+/// Set for the hub when the smart home runs next to it already, so that the hub doesn't start one. Those who installed
+/// the hub before there was a smart home have a keeper that knows nothing about it until the next update.
+pub const HAS_SMART_HOME: &str = "HOMEHUB_HAS_SMART_HOME";
 
 /// What the hub ends with when a new version is ready.
 pub const UPDATE: i32 = 86;
@@ -21,11 +27,32 @@ pub const UPDATE: i32 = 86;
 /// A hub with many photos on a slow device takes a while to change its databases.
 const PATIENCE: Duration = Duration::from_secs(45 * 60);
 
-/// How long to wait before starting a hub again that has ended by itself. Longer every time, until it has run for a
-/// while.
 const FIRST_BREAK: Duration = Duration::from_secs(2);
 const LONGEST_BREAK: Duration = Duration::from_secs(5 * 60);
 const RAN_WELL: Duration = Duration::from_secs(15 * 60);
+
+/// How long to wait before starting a program again that has ended by itself. Longer every time, until it has run for a
+/// while.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Breaks {
+    first: Duration,
+    /// So many times in a row it has ended.
+    crashes: u32,
+}
+
+impl Default for Breaks {
+    fn default() -> Self {
+        Self { first: FIRST_BREAK, crashes: 0 }
+    }
+}
+
+impl Breaks {
+    /// It has ended after it ran for so long.
+    pub(crate) fn next(&mut self, ran: Duration) -> Duration {
+        self.crashes = if ran > RAN_WELL { 1 } else { self.crashes + 1 };
+        (self.first * 2u32.saturating_pow(self.crashes - 1)).min(LONGEST_BREAK)
+    }
+}
 
 /// So many times in a row a new version may end before the old programs come back.
 const TOO_OFTEN: u32 = 5;
@@ -71,13 +98,13 @@ impl Quit {
     }
 }
 
-/// Runs the hub from this folder until somebody stops it. Starts it again when it ends by itself, and takes care of
-/// updates.
+/// Runs the hub from this folder until somebody stops it, and the smart home next to it. Starts them again when they end
+/// by themselves, and takes care of updates.
 pub fn keep(programs: &Path, arguments: &[String], quit: &Quit) -> io::Result<Asked> {
-    keep_with(programs, arguments, quit, FIRST_BREAK)
+    keep_with(programs, arguments, quit, Breaks::default())
 }
 
-fn keep_with(programs: &Path, arguments: &[String], quit: &Quit, first_break: Duration) -> io::Result<Asked> {
+fn keep_with(programs: &Path, arguments: &[String], quit: &Quit, mut breaks: Breaks) -> io::Result<Asked> {
     let update = Update::of(programs, "hub");
     fs::create_dir_all(update.folder())?;
     // For as long as this runs. The system lets go of it whatever happens.
@@ -90,15 +117,21 @@ fn keep_with(programs: &Path, arguments: &[String], quit: &Quit, first_break: Du
     update.sort_out()?;
     no_messages_from_windows();
 
+    // It goes on while the hub updates. The version that comes with the new hub starts once that works.
+    let smart_home = smart_home(programs, arguments, breaks);
+    let put_back = |reason: &str| {
+        put_back(&update, reason);
+        smart_home.renew();
+    };
     let keeper = file_name(KEEPER);
-    let (mut crashes, mut is_followed) = (0, false);
+    let mut is_followed = false;
     loop {
         if is_asked(&stop, quit) {
             return Ok(Asked::Stop);
         }
         let is_new = update.begin(Some(&keeper)).unwrap_or_else(|error| {
             tracing::error!(%error, "the new version could not be put in place");
-            put_back(&update, "Couldn't install the program files");
+            put_back("Couldn't install the program files");
             false
         });
         // A copy of much data takes a while. What was begun is taken back at the next start.
@@ -106,19 +139,20 @@ fn keep_with(programs: &Path, arguments: &[String], quit: &Quit, first_break: Du
             return Ok(Asked::Stop);
         }
         let since = Instant::now();
-        let ended = match start(programs, arguments) {
+        let ended = match start(&programs.join(file_name(SERVER)), arguments) {
             Ok((mut hub, input)) => {
                 quit.hold(input);
                 let proven = if is_new { update.watch(&mut hub, PATIENCE) } else { Ok(()) };
                 match proven {
                     Err(reason) => {
                         tracing::error!("{reason}. The old version comes back.");
-                        put_back(&update, &reason);
+                        put_back(&reason);
                         continue;
                     }
                     Ok(()) if is_new => {
                         tracing::info!("The new version works");
-                        crashes = 0;
+                        breaks.crashes = 0;
+                        smart_home.renew();
                         // Not now, because the hub runs already and belongs to this one.
                         is_followed = follows(&update, &keeper);
                     }
@@ -129,27 +163,26 @@ fn keep_with(programs: &Path, arguments: &[String], quit: &Quit, first_break: Du
                     Some(0) => return Ok(Asked::Stop),
                     Some(UPDATE) if is_followed => return Ok(Asked::Follow),
                     Some(UPDATE) => {
-                        crashes = 0;
+                        breaks.crashes = 0;
                         continue;
                     }
                     _ => format!("The hub ended: {status}"),
                 }
             }
             Err(error) if is_new => {
-                put_back(&update, &why_not_started(&error));
+                put_back(&why_not_started(&error));
                 continue;
             }
             Err(error) => format!("Couldn't start the hub: {error}"),
         };
-        crashes = if since.elapsed() > RAN_WELL { 1 } else { crashes + 1 };
+        let pause = breaks.next(since.elapsed());
         tracing::error!("{ended}");
-        if crashes >= TOO_OFTEN && update.can_go_back_alone() {
+        if breaks.crashes >= TOO_OFTEN && update.can_go_back_alone() {
             tracing::error!("The old version comes back, because the new one keeps ending");
-            put_back(&update, "The new version kept crashing");
-            (crashes, is_followed) = (0, false);
+            put_back("The new version kept crashing");
+            (breaks.crashes, is_followed) = (0, false);
             continue;
         }
-        let pause = (first_break * 2u32.saturating_pow(crashes - 1)).min(LONGEST_BREAK);
         if wait_or_stop(&stop, quit, pause) {
             return Ok(Asked::Stop);
         }
@@ -196,19 +229,25 @@ fn is_asked(stop: &Path, quit: &Quit) -> bool {
     quit.is_asked() || stop.exists() && remove(stop).is_ok()
 }
 
-/// Whoever starts the hub has to hold on to its input, because waiting for a program closes it as well.
-fn start(programs: &Path, arguments: &[String]) -> io::Result<(Child, Option<ChildStdin>)> {
-    let mut command = Command::new(programs.join(file_name(SERVER)));
-    command.arg(KEPT).args(arguments).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+/// Whoever starts a program has to hold on to its input, because waiting for it closes that as well.
+pub(crate) fn start(program: &Path, arguments: &[String]) -> io::Result<(Child, Option<ChildStdin>)> {
+    let mut command = Command::new(program);
+    command
+        .env(HAS_SMART_HOME, "yes")
+        .arg(KEPT)
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut hub = command.spawn()?;
-    let input = hub.stdin.take();
-    Ok((hub, input))
+    let mut child = command.spawn()?;
+    let input = child.stdin.take();
+    Ok((child, input))
 }
 
 fn lock_file(update: &Update) -> PathBuf {
@@ -256,7 +295,15 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
-    use crate::Step;
+    use crate::{SMART_HOME, Step};
+
+    fn often() -> Breaks {
+        Breaks { first: Duration::from_millis(1), crashes: 0 }
+    }
+
+    fn rarely() -> Breaks {
+        Breaks { first: Duration::from_secs(60), crashes: 0 }
+    }
 
     /// Programs made of a few lines, which say in `log` what they do.
     struct Programs(tempfile::TempDir);
@@ -290,7 +337,7 @@ mod tests {
         }
 
         fn keep(&self) -> Asked {
-            keep_with(self.0.path(), &["--data=x".into()], &Quit::default(), Duration::from_millis(1)).unwrap()
+            keep_with(self.0.path(), &["--data=x".into()], &Quit::default(), often()).unwrap()
         }
 
         fn log(&self) -> String {
@@ -396,7 +443,7 @@ mod tests {
         let programs = Programs::new("echo begun >> log; cat; sleep 0.1; echo ended >> log; exit 0");
         let quit = Quit::default();
         thread::scope(|scope| {
-            let kept = scope.spawn(|| keep_with(programs.0.path(), &[], &quit, Duration::from_secs(60)).unwrap());
+            let kept = scope.spawn(|| keep_with(programs.0.path(), &[], &quit, rarely()).unwrap());
             while programs.log().is_empty() {
                 thread::sleep(Duration::from_millis(20));
             }
@@ -407,11 +454,33 @@ mod tests {
     }
 
     #[test]
+    fn the_smart_home_goes_on_while_the_hub_updates() {
+        let old = "echo old $* >> home; cat; echo old ended >> home";
+        let programs = Programs::new("echo old >> log; exit 0");
+        programs.write(SMART_HOME, old);
+        let seen = "sleep 0.5; cp home before";
+        let update = programs.new_version(&format!("{seen}; {PROVE}; sleep 1; exit 0"));
+        programs.write(&format!("update-hub/new/{SMART_HOME}"), &old.replace("old", "new"));
+        assert_eq!(programs.keep(), Asked::Stop);
+        assert_eq!(update.state().unwrap().step, Step::Proven);
+        let read = |name: &str| fs::read_to_string(programs.0.path().join(name)).unwrap();
+        assert_eq!(read("before"), "old --kept --data=x\n");
+        assert_eq!(read("home"), "old --kept --data=x\nold ended\nnew --kept --data=x\nnew ended\n");
+    }
+
+    #[test]
+    fn a_smart_home_that_falls_over_is_started_again() {
+        let programs = Programs::new("sleep 1; exit 0");
+        programs.write(SMART_HOME, "echo begun >> home; [ $(wc -l < home) -ge 3 ] && cat; exit 1");
+        assert_eq!(programs.keep(), Asked::Stop);
+        assert_eq!(fs::read_to_string(programs.0.path().join("home")).unwrap(), "begun\n".repeat(3));
+    }
+
+    #[test]
     fn there_is_only_one_and_it_can_be_stopped_while_it_waits() {
         let programs = Programs::new("echo old >> log; exit 1");
         thread::scope(|scope| {
-            let first =
-                scope.spawn(|| keep_with(programs.0.path(), &[], &Quit::default(), Duration::from_secs(60)).unwrap());
+            let first = scope.spawn(|| keep_with(programs.0.path(), &[], &Quit::default(), rarely()).unwrap());
             while programs.log().is_empty() {
                 thread::sleep(Duration::from_millis(20));
             }

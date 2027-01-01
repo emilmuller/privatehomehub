@@ -15,7 +15,7 @@ use hub_client::{
         ai::{Answer, NewConversation, WaitsFor},
         in_browser::{Approval, AskForApproval},
         notices::{Does, PressNotice},
-        web_address::AddressFrom,
+        web_address::{AddressFrom, AddressState},
     },
 };
 use hub_crypto::{
@@ -214,6 +214,15 @@ async fn a_browser_on_the_network_at_home_needs_no_web_address() {
     let own = AddressFrom::Own { address: "https://home.example.com".into() };
     emil.choose_web_address(Some(own)).await.unwrap();
     assert!(ask("home.example.com").await.unwrap().status().is_success());
+
+    // Nobody else at home gets to this hub, so a router can't send visitors there either.
+    emil.choose_web_address(Some(AddressFrom::Direct { host: None })).await.unwrap();
+    let setup = until("the hub said why not", async || {
+        let setup = emil.web_address().await.unwrap();
+        matches!(setup.state, AddressState::Broken { .. }).then_some(setup)
+    });
+    let setup = setup.await;
+    assert!(setup.listens_at_home.is_empty() && setup.address.is_none(), "{setup:?}");
 
     emil.choose_web_address(None).await.unwrap();
     emil.set_from_anywhere(NOBODY).await.unwrap();

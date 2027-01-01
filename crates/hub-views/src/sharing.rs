@@ -4,7 +4,8 @@
 use hub_protocol::{
     access::{AboutToShare, Reach},
     homes::{
-        ALBUMS, Access, CALENDARS, CONTACTS, FILES, HomeState, OpenLink, OtherHome, SCREENS, Sharing, THINGS, WIKI,
+        ALBUMS, AUTOMATIONS, Access, CALENDARS, CONTACTS, FILES, HomeState, ONLY_AT_HOME, OpenLink, OtherHome, SCREENS,
+        Sharing, WIKI,
     },
 };
 use jiff::Timestamp;
@@ -77,6 +78,7 @@ pub fn about_to_share<'a>(area: &str, name: &str, items: impl Iterator<Item = &'
         FILES => "file",
         CONTACTS => "person",
         SCREENS | WIKI => "page",
+        AUTOMATIONS => "automation",
         _ => "list",
     };
     AboutToShare {
@@ -92,7 +94,7 @@ pub fn about_to_share<'a>(area: &str, name: &str, items: impl Iterator<Item = &'
 
 /// No other home can have anything of this part of the hub, so nobody is asked about them.
 pub fn stays_at_home(area: &str) -> bool {
-    [CONTACTS, THINGS, WIKI].contains(&area)
+    ONLY_AT_HOME.contains(&area)
 }
 
 /// `Shared by Alice yesterday`. `when` is in words.

@@ -65,6 +65,9 @@ const NOTED: Duration = Duration::from_secs(60 * 60);
 const UNUSED: Duration = Duration::from_secs(20 * 60);
 /// How long somebody can go on in a room that is closed.
 const TO_FINISH: Duration = Duration::from_secs(30);
+/// How long rooms from before stay there after the start. PostgreSQL writes everything to the disk when it deletes a
+/// database, and that is slow while the hub starts.
+const SETTLES: Duration = Duration::from_secs(30);
 /// With more than that, starting again is faster.
 const MOST_CHANGES: i64 = 5000;
 
@@ -126,6 +129,8 @@ struct HubShape {
     shape: Shape,
     /// What they are called.
     tables: Vec<String>,
+    /// Rooms with a lower number are from before the hub started, and nobody is in there.
+    first_room: u32,
 }
 
 /// What one audience can see, for programs that nobody has checked.
@@ -143,8 +148,8 @@ pub struct Room {
     now: Mutex<Option<Now>>,
     /// Once everything that this audience saw is deleted, nobody opens it again.
     is_removed: AtomicBool,
-    /// How many databases it has had.
-    count: AtomicU32,
+    /// The number of its next database.
+    next: AtomicU32,
 }
 
 /// The database that is the room now, and what it knows of.
@@ -212,8 +217,16 @@ impl Rooms {
         // The hub can start without it, and whoever needs a room before it is there waits for it.
         let making = template.clone();
         let making = tokio::spawn(async move {
-            if let Err(error) = making.shape().await {
-                tracing::error!("Nobody can have a room for the programs of their assistant yet: {error}");
+            let first_room = match making.shape().await {
+                Ok(shape) => shape.first_room,
+                Err(error) => {
+                    tracing::error!("Nobody can have a room for the programs of their assistant yet: {error}");
+                    return;
+                }
+            };
+            tokio::time::sleep(SETTLES).await;
+            if let Err(error) = making.clear_before(first_room).await {
+                tracing::warn!("The rooms from before the start are still there: {error}");
             }
         });
         Ok(Self(Arc::new(Building {
@@ -361,6 +374,7 @@ impl Rooms {
             password: password(&login)?,
             login,
             admin: admin.clone(),
+            next: AtomicU32::new(hub_shape.first_room),
             hub_shape,
             hub: Home {
                 pool: self.login(audience).await?,
@@ -370,7 +384,6 @@ impl Rooms {
             owner: owner.clone(),
             now: Mutex::default(),
             is_removed: AtomicBool::default(),
-            count: AtomicU32::default(),
         };
         let home = Home {
             pool: nowhere.clone(),
@@ -452,12 +465,8 @@ impl Template {
 
     async fn make(&self) -> Result<Arc<HubShape>> {
         let administrator = PgPool::connect_with(self.admin.clone()).await?;
-        // Nobody is in a room that is still there from before.
-        let old = "select datname::text from pg_database where datname ~ '^room_[0-9a-f]{14}_[0-9]+$'";
-        let old: Vec<String> = sqlx::query_scalar(old).fetch_all(&administrator).await?;
-        for name in old {
-            drop_database(&mut *administrator.acquire().await?, &name).await?;
-        }
+        let first_room = rooms(&mut *administrator.acquire().await?).await?;
+        let first_room = first_room.iter().map(|(_, number)| number + 1).max().unwrap_or_default();
         // Making it takes hundreds of statements, and after most starts it would only be the same again.
         let made_by = "select shobj_description(oid, 'pg_database') from pg_database where datname = $1";
         let made_by: Option<Option<String>> =
@@ -486,8 +495,25 @@ impl Template {
             run(&mut *administrator.acquire().await?, note).await?;
         }
         administrator.close().await;
-        Ok(Arc::new(HubShape { tables: shape.tables.iter().map(|table| table.name.clone()).collect(), shape }))
+        let tables = shape.tables.iter().map(|table| table.name.clone()).collect();
+        Ok(Arc::new(HubShape { tables, shape, first_room }))
     }
+
+    async fn clear_before(&self, first_room: u32) -> Result<()> {
+        let mut admin = PgConnection::connect_with(&self.admin).await?;
+        for (name, _) in rooms(&mut admin).await?.into_iter().filter(|(_, number)| *number < first_room) {
+            drop_database(&mut admin, &name).await?;
+        }
+        Ok(admin.close().await?)
+    }
+}
+
+/// The databases of all rooms, with their numbers.
+async fn rooms(admin: &mut PgConnection) -> Result<Vec<(String, u32)>> {
+    let names = "select datname::text from pg_database where datname ~ '^room_[0-9a-f]{14}_[0-9]+$'";
+    let names: Vec<String> = sqlx::query_scalar(names).fetch_all(admin).await?;
+    let number = |name: &str| name.rsplit('_').next().and_then(|number| number.parse().ok());
+    Ok(names.into_iter().filter_map(|name| number(&name).map(|number| (name, number))).collect())
 }
 
 fn template(password: &str) -> Database<'_> {
@@ -736,7 +762,7 @@ impl Room {
     /// Makes a new database for it, with everything in it.
     async fn fill(&self) -> Result<Now> {
         let at = Instant::now();
-        let name = format!("{}_{}", self.login, self.count.fetch_add(1, Ordering::Relaxed));
+        let name = format!("{}_{}", self.login, self.next.fetch_add(1, Ordering::Relaxed));
         let mut admin = PgConnection::connect_with(&self.admin).await?;
         drop_database(&mut admin, &name).await?;
         run(&mut admin, format!("create database {} template {TEMPLATE}", quote_name(&name))).await?;

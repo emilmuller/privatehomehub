@@ -1,0 +1,31 @@
+[package]
+name = "hub-thread"
+description = "The hub as a node of a Thread network, through an antenna on a USB port. Works the same on every system"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+critical-section.workspace = true
+embedded-io-async.workspace = true
+hub-primitives.workspace = true
+serde.workspace = true
+serial2.workspace = true
+serialport.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+# OpenThread can't be built with the compiler of Microsoft.
+[target.'cfg(not(target_env = "msvc"))'.dependencies]
+embassy-time.workspace = true
+openthread.workspace = true
+rand_core.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

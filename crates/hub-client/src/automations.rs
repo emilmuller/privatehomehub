@@ -1,0 +1,61 @@
+use hub_protocol::house::{
+    AskPreview, Automation, AutomationInside, CheckAutomation, CheckedAutomation, Preview, RoomHeating, SaveAutomation,
+    SavedAutomation, SetRoomHeating, UseDevice,
+};
+use reqwest::Method;
+use uuid::Uuid;
+
+use crate::{Error, Session, hub::read};
+
+impl Session {
+    /// What the house does automatically. Follow the topics [`AUTOMATIONS`](hub_protocol::house::AUTOMATIONS) and
+    /// [`AUTOMATIONS_NOW`](hub_protocol::house::AUTOMATIONS_NOW).
+    pub async fn automations(&self) -> Result<Vec<Automation>, Error> {
+        self.get("/house/automations").await
+    }
+
+    /// Everything about one of them: its code, what its rules are doing and its earlier versions.
+    pub async fn automation(&self, id: Uuid) -> Result<AutomationInside, Error> {
+        self.get(&format!("/house/automations/{id}")).await
+    }
+
+    /// Lets something do what it can that only a private automation has, see `own` in [`AutomationInside`].
+    pub async fn use_own_device(&self, automation: Uuid, device: Uuid, does: &UseDevice) -> Result<(), Error> {
+        let path = format!("/house/automations/{automation}/devices/{device}/do");
+        self.send(Method::POST, &path, |request| request.json(does)).await.map(drop)
+    }
+
+    /// What would be wrong with this code. It changes nothing.
+    pub async fn check_automation(&self, check: &CheckAutomation) -> Result<CheckedAutomation, Error> {
+        self.post("/house/automations/check", check).await
+    }
+
+    /// What a change would have done in the last days, next to what is there now. It changes nothing.
+    pub async fn preview_automation(&self, ask: &AskPreview) -> Result<Preview, Error> {
+        self.post("/house/automations/preview", ask).await
+    }
+
+    /// What keeps the temperature of each room that has something for it. Follow the same topics as for the automations.
+    pub async fn heating(&self) -> Result<Vec<RoomHeating>, Error> {
+        self.get("/house/heating").await
+    }
+
+    /// Has an automation keep the temperature of a room with these devices. To end that, delete the automation.
+    pub async fn heat_room(&self, room: Uuid, new: &SetRoomHeating) -> Result<RoomHeating, Error> {
+        read(self.send(Method::PUT, &format!("/house/rooms/{room}/heating"), |request| request.json(new)).await?).await
+    }
+
+    /// Saves a new one or a new version of one, if nothing is wrong with it. Otherwise the answer says what.
+    pub async fn save_automation(&self, new: &SaveAutomation) -> Result<SavedAutomation, Error> {
+        self.post("/house/automations", new).await
+    }
+
+    /// Goes back to an earlier version, also of one that was deleted.
+    pub async fn restore_automation(&self, version: Uuid) -> Result<Automation, Error> {
+        self.post(&format!("/house/automations/versions/{version}/restore"), &()).await
+    }
+
+    pub async fn delete_automation(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/house/automations/{id}"), |request| request).await.map(drop)
+    }
+}

@@ -16,6 +16,7 @@
 //! new version that left the data as it was ends again and again, the old programs come back alone.
 
 mod aside;
+mod beside;
 mod files;
 mod keep;
 mod update;
@@ -27,14 +28,18 @@ use std::{
 };
 
 pub use aside::Aside;
+pub use beside::Beside;
 pub use files::{remove, rename};
-pub use keep::{Asked, KEPT, Quit, UPDATE, ask_to_stop, is_kept, keep, wait_until_gone};
+pub use keep::{Asked, HAS_SMART_HOME, KEPT, Quit, UPDATE, ask_to_stop, is_kept, keep, wait_until_gone};
 pub use update::{State, Step, Update, why_not_started};
 
 /// The program that keeps the hub running. It is replaced last, by itself.
 pub const KEEPER: &str = "homehub-background";
 /// The hub.
 pub const SERVER: &str = "homehub-server";
+
+/// The smart home, which runs next to the hub.
+pub const SMART_HOME: &str = "homehub-smart-home";
 
 /// What the keeper starts with when Windows runs it as a service, before everything that is for the hub.
 pub const SERVICE: &str = "--service";
@@ -50,13 +55,14 @@ pub const SITE: &str = "homehub-site.tar";
 pub const FUNNEL: &str = "homehub-funnel";
 
 /// The files of a hub in a folder. Whoever builds the programs has no need for the libraries, so they can be missing. The
-/// hub also does without the last two, and says what does not work then.
+/// hub also does without the last three, and says what does not work then.
 pub fn files_of_hub(folder: &Path) -> io::Result<Vec<String>> {
     let programs = [SERVER, KEEPER].map(file_name);
     if let Some(missing) = programs.iter().find(|program| !folder.join(program).exists()) {
         return Err(io::Error::new(io::ErrorKind::NotFound, format!("{missing} is missing in {}", folder.display())));
     }
-    let others = LIBRARIES.map(str::to_owned).into_iter().chain([SITE.to_owned(), file_name(FUNNEL)]);
+    let others =
+        LIBRARIES.map(str::to_owned).into_iter().chain([SITE.to_owned(), file_name(FUNNEL), file_name(SMART_HOME)]);
     Ok(programs.into_iter().chain(others.filter(|file| folder.join(file).exists())).collect())
 }
 

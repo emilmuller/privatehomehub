@@ -1,12 +1,21 @@
 //! All devices in the house, for every window that shows some of them, the way they are about to be: see [`Wishes`].
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
+use futures::future::join_all;
 use gpui_kit::{App, Context, Entity, SharedString, Window};
-use hub_app::{Account, AskHub, Loaded, failure, keep, online};
-use hub_client::protocol::house::{ChangeDevice, Command, Device, HOUSE};
+use hub_app::{Account, AskHub, Loaded, can_undo, failure, keep, online};
+use hub_client::{
+    Session,
+    protocol::house::{
+        AUTOMATIONS, ChangeDevice, Command, Device, FLOORS, HOUSE, Layout, ROOMS, Room, RoomHeating, UseDevice,
+    },
+};
 use hub_ui::Sure;
-use hub_views::house::{SETTLES, ToSend, Wishes, names_of_rooms, question};
+use hub_views::house::{self, SETTLES, ToSend, Wishes, back, question, with_ids};
 use uuid::Uuid;
 
 /// How long words about something that did not work stay.
@@ -14,16 +23,36 @@ const COMPLAINS: Duration = Duration::from_secs(7);
 
 pub struct House {
     all: Loaded<Vec<Device>>,
+    /// The floors and rooms. A hub before 0.5.0 doesn't have them.
+    layout: Loaded<Layout>,
+    /// The rooms that keep a temperature. An older hub doesn't know of that.
+    heating: Loaded<Vec<RoomHeating>>,
     wishes: Wishes,
     trouble: HashMap<Uuid, SharedString>,
+    /// What only private automations have, and which one it is. Known for as long as somebody looks at it.
+    own: HashMap<Uuid, (Uuid, Device)>,
+    /// What this person has removed. Its windows close by themselves.
+    removed: HashSet<Uuid>,
 }
 
 impl House {
     pub fn of(cx: &mut App) -> Entity<Self> {
         keep(cx, |cx| {
-            let fetch = |session: hub_client::Session| async move { session.house().await };
+            let fetch = |session: hub_client::Session| async move { session.house().await.map(with_ids) };
             Loaded::follow(cx, &[HOUSE], |this: &mut Self| &mut this.all, fetch);
-            Self { all: Loaded::Loading, wishes: Wishes::default(), trouble: HashMap::new() }
+            let layout = |session: hub_client::Session| async move { session.layout().await };
+            Loaded::follow(cx, &[ROOMS, FLOORS, "entities"], |this: &mut Self| &mut this.layout, layout);
+            let heating = |session: hub_client::Session| async move { session.heating().await };
+            Loaded::follow(cx, &[AUTOMATIONS, ROOMS], |this: &mut Self| &mut this.heating, heating);
+            Self {
+                all: Loaded::Loading,
+                layout: Loaded::Loading,
+                heating: Loaded::Loading,
+                wishes: Wishes::default(),
+                trouble: HashMap::new(),
+                own: HashMap::new(),
+                removed: HashSet::new(),
+            }
         })
     }
 
@@ -38,7 +67,26 @@ impl House {
     }
 
     pub fn device(&self, id: Uuid) -> Option<Device> {
+        if let Some((_, own)) = self.own.get(&id) {
+            return self.wishes.shown(std::slice::from_ref(own)).pop();
+        }
         self.devices()?.into_iter().find(|device| device.id == id)
+    }
+
+    /// What a private automation has, as its page has just heard. Nothing if it isn't private.
+    pub fn knows_own(&mut self, automation: Uuid, own: &[Device], cx: &mut Context<Self>) {
+        let known = self.own.values().filter(|(of, _)| *of == automation).count();
+        if known == own.len() && own.iter().all(|one| self.own.get(&one.id).is_some_and(|(_, known)| known == one)) {
+            return;
+        }
+        self.own.retain(|_, (of, _)| *of != automation);
+        self.own.extend(own.iter().map(|one| (one.id, (automation, one.clone()))));
+        cx.notify();
+    }
+
+    /// Whether only a private automation has it. Then its page is the only place for it.
+    pub fn is_own(&self, id: Uuid) -> bool {
+        self.own.contains_key(&id)
     }
 
     /// Why the last thing that somebody wanted from it did not work.
@@ -46,9 +94,61 @@ impl House {
         self.trouble.get(&id).cloned()
     }
 
-    /// The names of all rooms, in the order of the alphabet.
-    pub fn rooms(&self) -> Vec<String> {
-        self.all.ready().map(|all| names_of_rooms(all)).unwrap_or_default()
+    pub fn is_removed_here(&self, id: Uuid) -> bool {
+        self.removed.contains(&id)
+    }
+
+    pub fn has_removed(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.removed.insert(id);
+        cx.notify();
+    }
+
+    /// The floors and rooms, or the rooms that the devices are in as long as nobody knows more.
+    pub fn layout(&self) -> Layout {
+        self.layout.ready().cloned().unwrap_or_else(|| {
+            let (all, none) = (self.all.ready().map(Vec::as_slice).unwrap_or_default(), Layout::default());
+            let rooms = house::rooms(all, &none, true).into_iter();
+            let rooms = rooms.filter_map(|room| Some(Room { id: room.id?, name: room.name?.into(), floor: None }));
+            Layout { rooms: rooms.collect(), floors: Vec::new() }
+        })
+    }
+
+    /// Whether the hub can keep the temperature of a room.
+    pub fn has_heating(&self) -> bool {
+        self.heating.ready().is_some()
+    }
+
+    /// What keeps the temperature of a room.
+    pub fn heating(&self, room: Uuid) -> Option<&RoomHeating> {
+        self.heating.ready()?.iter().find(|heating| heating.room == room)
+    }
+
+    /// The same for all rooms that have something.
+    pub fn heated(&self) -> &[RoomHeating] {
+        self.heating.ready().map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// The room that an automation keeps warm.
+    pub fn heated_by(&self, automation: Uuid) -> Option<Uuid> {
+        self.heating.ready()?.iter().find(|heating| heating.automation == automation).map(|heating| heating.room)
+    }
+
+    /// What people call the room of a device.
+    pub fn room_of(&self, device: &Device) -> Option<String> {
+        let layout = self.layout();
+        let room = device.room_id.and_then(|id| layout.room(id)).map(|room| layout.full_name(room));
+        room.or_else(|| device.room.clone())
+    }
+
+    /// Whether the hub has a list of floors and rooms that people can change.
+    pub fn has_layout(&self) -> bool {
+        self.layout.ready().is_some()
+    }
+
+    /// Shows a change of the floors and rooms before the hub says so.
+    pub fn expects(&mut self, layout: Layout, cx: &mut Context<Self>) {
+        self.layout = Loaded::Ready(layout);
+        cx.notify();
     }
 
     /// Sets the level while somebody drags. What is between two whole percent is not worth telling anybody.
@@ -63,14 +163,20 @@ impl House {
     fn ask(&mut self, id: Uuid, command: Command, confirmed: bool, cx: &mut Context<Self>) {
         self.trouble.remove(&id);
         if let Some(first) = self.wishes.ask(id, command, confirmed) {
-            Self::send(id, first, cx);
+            self.send(id, first, cx);
         }
         cx.notify();
     }
 
-    fn send(id: Uuid, (command, confirmed): ToSend, cx: &mut Context<Self>) {
+    fn send(&self, id: Uuid, (command, confirmed): ToSend, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.use_device(id, &command, confirmed).await });
+        let own = self.own.get(&id).map(|(automation, _)| *automation);
+        let answer = online(cx, async move {
+            match own {
+                Some(automation) => session.use_own_device(automation, id, &UseDevice { command, confirmed }).await,
+                None => session.use_device(id, &command, confirmed).await,
+            }
+        });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let turn = this.update(cx, |this, cx| this.sent(id, answer, cx))?;
@@ -99,23 +205,44 @@ impl House {
         }
         let (turn, next) = self.wishes.sent(id)?;
         if let Some(next) = next {
-            Self::send(id, next, cx);
+            self.send(id, next, cx);
         }
         Some(turn)
     }
 
     /// For everybody at home.
     pub fn change(&mut self, id: Uuid, change: ChangeDevice, cx: &mut Context<Self>) {
+        self.change_all(vec![(id, change)], cx);
+    }
+
+    /// The same for several devices. Ctrl+Z undoes it for all of them at once.
+    pub fn change_all(&mut self, changes: Vec<(Uuid, ChangeDevice)>, cx: &mut Context<Self>) {
+        let all = self.devices().unwrap_or_default();
         let session = Account::session(cx);
-        cx.ask(async move { session.change_device(id, &change).await }, move |this, answer, cx| {
-            if let Err(error) = answer {
-                let words = failure(&error, cx);
-                this.trouble.insert(id, words);
-                cx.notify();
+        let changes = changes.into_iter().map(|(id, change)| {
+            let (session, back) = (session.clone(), back(&all, id, &change));
+            async move { (id, session.change_device(id, &change).await, back) }
+        });
+        cx.ask(join_all(changes.collect::<Vec<_>>()), |this, answers, cx| {
+            let mut undo = Vec::new();
+            for (id, answer, back) in answers {
+                match answer {
+                    Ok(_) => undo.extend(back),
+                    Err(error) => drop(this.trouble.insert(id, failure(&error, cx))),
+                }
             }
+            if !undo.is_empty() {
+                can_undo(async move |session| all_back(&session, undo).await, cx);
+            }
+            cx.notify();
         })
         .detach();
     }
+}
+
+async fn all_back(session: &Session, devices: Vec<(Uuid, ChangeDevice)>) -> Result<(), hub_client::Error> {
+    let back = devices.iter().map(|(id, change)| session.change_device(*id, change));
+    join_all(back).await.into_iter().try_for_each(|answer| answer.map(drop))
 }
 
 /// Lets a device do something, after asking if it has to be on purpose.

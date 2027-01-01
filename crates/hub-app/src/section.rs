@@ -590,6 +590,7 @@ pub const ASSISTANT_MAY: &str = "assistant-mind";
 /// The [`Section::id`] of the page with all AI models, and its [`Part`]s that say which model does what, for everyone at
 /// home and for whoever looks.
 pub const AI_MODELS: &str = "ai-models";
+pub const MODEL_RANKING: &str = "Model ranking";
 pub const MODELS_BY_TASK: &str = "Models by task";
 pub const OWN_MODELS_BY_TASK: &str = "Your models by task";
 

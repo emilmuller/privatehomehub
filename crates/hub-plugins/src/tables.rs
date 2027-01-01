@@ -8,6 +8,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
     time::Duration,
 };
 
@@ -22,6 +23,8 @@ use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, types::Json};
 use tokio::{sync::Mutex, time::Instant};
 use uuid::Uuid;
+
+use crate::{layout, lent::Changes};
 
 /// What programs call the table with the devices.
 pub const DEVICES: &str = "devices";
@@ -99,11 +102,14 @@ impl Kind {
 }
 
 /// The columns of a device that a program fills.
-const OF_A_DEVICE: &[(&str, Kind)] = &[
+pub(crate) const OF_A_DEVICE: &[(&str, Kind)] = &[
     ("name", Kind::Text),
     ("kind", Kind::Text),
     ("what", Kind::Text),
     ("room", Kind::Text),
+    ("floor", Kind::Json),
+    // Only the hub's own automations know it.
+    ("room_id", Kind::Text),
     ("state", Kind::Text),
     ("is_on", Kind::Boolean),
     ("level", Kind::Number),
@@ -148,6 +154,7 @@ pub struct Tables {
     home: Home,
     plugin: Uuid,
     own: BTreeMap<String, TableAbout>,
+    changes: Arc<Changes>,
     state: Mutex<State>,
 }
 
@@ -164,8 +171,8 @@ struct State {
 }
 
 impl Tables {
-    pub fn new(home: Home, plugin: Uuid, own: BTreeMap<String, TableAbout>) -> Self {
-        Self { home, plugin, own, state: Mutex::default() }
+    pub fn new(home: Home, plugin: Uuid, own: BTreeMap<String, TableAbout>, changes: Arc<Changes>) -> Self {
+        Self { home, plugin, own, changes, state: Mutex::default() }
     }
 
     fn columns(&self, table: &str) -> Result<Vec<(&str, Kind)>, TableError> {
@@ -202,6 +209,7 @@ impl Tables {
             return Ok(());
         }
         self.furnish().await?;
+        self.changes.is_unclear();
         for table in self.names() {
             let written = self.read(table).await?;
             let keys = state.truth.get(table).into_iter().chain([&written]).flat_map(BTreeMap::keys).cloned().collect();
@@ -321,6 +329,7 @@ impl Tables {
             .bind(self.plugin)
             .execute(&mut *self.home.connection().await?)
             .await?;
+        self.changes.is_unclear();
         let own: Vec<&str> = self.own.keys().map(String::as_str).collect();
         for name in &own {
             // The AI may have thrown the table out.
@@ -340,7 +349,8 @@ impl Tables {
         // Long enough for somebody who has moved a lamp to another room of Home Assistant, or lent it to a friend.
         sqlx::query(
             "delete from entities where id in (
-                 select id from house_devices where plugin = $1 and missing_since < now() - interval '14 days')",
+                 select id from house_devices where plugin = $1 and missing_since < now() - interval '14 days')
+                 and id not in (select id from house_appliances)",
         )
         .bind(self.plugin)
         .execute(&mut *self.home.connection().await?)
@@ -371,7 +381,7 @@ impl Tables {
     async fn read(&self, table: &str) -> Result<Rows, TableError> {
         let statement = if table == DEVICES {
             "select r.key, to_jsonb(r) - 'key' from (
-                 select key, their_name as name, kind, what, their_room as room, state, is_on, level, value, unit,
+                 select key, their_name as name, kind, what, their_room as room, their_floor as floor, state, is_on, level, value, unit,
                         target, mode, details, can, careful, reachable, minor
                  from house_devices where plugin = $1 and missing_since is null) r"
                 .to_owned()
@@ -436,6 +446,9 @@ impl Tables {
                     state.open.entry(table).or_default().extend(keys);
                     return Err(error);
                 }
+            }
+            if table == DEVICES {
+                self.changes.add(self.plugin, new.iter().map(|(key, _)| key).chain(&gone));
             }
             let written = state.written.entry(table.clone()).or_default();
             gone.iter().for_each(|key| drop(written.remove(key)));
@@ -508,7 +521,8 @@ impl Tables {
         if !gone.is_empty() {
             // It may only be away for a while, and people have connected things with it.
             sqlx::query(
-                "update house_devices set missing_since = now(), reachable = false where plugin = $1 and key = any($2)",
+                "update house_devices set missing_since = now(), reachable = false, silent_since = coalesce(silent_since, now())
+                 where plugin = $1 and key = any($2)",
             )
             .bind(self.plugin)
             .bind(gone)
@@ -525,13 +539,14 @@ impl Tables {
                 .bind(&keys)
                 .fetch_all(&mut *tx)
                 .await?;
-        let new: Vec<&Value> =
-            rows.iter().filter(|row| row["key"].as_str().is_some_and(|key| !known.iter().any(|k| k == key))).collect();
+        // An appliance is there because people have said so, see `appliances`. This one is gone in the meantime.
+        let is_gone = |row: &Value| !row["details"]["made_of"].is_null();
+        let is_new = |row: &&Value| row["key"].as_str().is_some_and(|key| !known.iter().any(|k| k == key));
+        let new: Vec<&Value> = rows.iter().filter(is_new).filter(|row| !is_gone(row)).collect();
         if !new.is_empty() {
             let ids: Vec<Uuid> = new.iter().map(|_| Uuid::now_v7()).collect();
             let names: Vec<&str> = new.iter().map(|row| row["name"].as_str().unwrap_or_default()).collect();
             let keys: Vec<&str> = new.iter().map(|row| row["key"].as_str().unwrap_or_default()).collect();
-            let rooms: Vec<Option<&str>> = new.iter().map(|row| row["room"].as_str()).collect();
             sqlx::query(
                 "insert into entities (id, kind, name) select id, 'device', name from unnest($1::uuid[], $2::text[]) \
                  n (id, name)",
@@ -541,23 +556,23 @@ impl Tables {
             .execute(&mut *tx)
             .await?;
             sqlx::query(
-                "insert into house_devices (id, plugin, key, their_name, room, their_room)
-                 select id, $1, key, name, room, room
-                 from unnest($2::uuid[], $3::text[], $4::text[], $5::text[]) n (id, key, name, room)",
+                "insert into house_devices (id, plugin, key, their_name)
+                 select id, $1, key, name from unnest($2::uuid[], $3::text[], $4::text[]) n (id, key, name)",
             )
             .bind(self.plugin)
             .bind(&ids)
             .bind(&keys)
             .bind(&names)
-            .bind(&rooms)
             .execute(&mut *tx)
             .await?;
         }
-        // What somebody here has called it, or where they have put it, counts more than what it is called there.
+        layout::follow(tx, self.plugin, &rows).await?;
+        // What somebody here has called it counts more than what it is called there.
         sqlx::query(
             "update entities e set name = r.name, updated_at = now()
              from jsonb_to_recordset($2) r (key text, name text) join house_devices d on d.plugin = $1 and d.key = r.key
-             where e.id = d.id and r.name is distinct from d.their_name and e.name is not distinct from d.their_name",
+             where e.id = d.id and r.name is distinct from d.their_name and e.name is not distinct from d.their_name
+                 and d.id not in (select id from house_appliances)",
         )
         .bind(self.plugin)
         .bind(Json(&rows))
@@ -566,16 +581,17 @@ impl Tables {
         sqlx::query(
             "update house_devices d set
                  their_name = r.name,
-                 room = case when d.room is not distinct from d.their_room then r.room else d.room end,
                  their_room = r.room,
+                 their_floor = r.floor,
                  changed_at = case when (d.state, d.is_on, d.mode) is distinct from (r.state, r.is_on, r.mode)
                                    then now() else d.changed_at end,
                  kind = r.kind, what = r.what, state = r.state, is_on = r.is_on, level = r.level, value = r.value,
                  unit = r.unit, target = r.target, mode = r.mode, details = coalesce(r.details, '{}'),
                  can = coalesce(r.can, '{}'), careful = coalesce(r.careful, '{}'),
-                 reachable = coalesce(r.reachable, true), minor = coalesce(r.minor, false), missing_since = null
+                 reachable = coalesce(r.reachable, true),
+                 silent_since = case when not r.reachable then coalesce(d.silent_since, now()) end, minor = coalesce(r.minor, false), missing_since = null
              from jsonb_to_recordset($2) r (
-                 key text, name text, kind text, what text, room text, state text, is_on boolean,
+                 key text, name text, kind text, what text, room text, floor jsonb, state text, is_on boolean,
                  level double precision, value double precision, unit text, target double precision, mode text,
                  details jsonb, can text[], careful text[], reachable boolean, minor boolean)
              where d.plugin = $1 and d.key = r.key",
@@ -588,19 +604,44 @@ impl Tables {
     }
 }
 
-/// Two at the same time would both find that a table is not there and make it.
 /// The table with the devices of all plugins.
 static HOUSE: HubTables = HubTables::new(
     || sqlx::migrate!("./house"),
     "_house_migrations",
-    &[("house_devices", "plugin", "uuid"), ("house_devices", "key", "text")],
+    &[
+        ("house_devices", "plugin", "uuid"),
+        ("house_devices", "key", "text"),
+        ("house_floors", "id", "uuid"),
+        ("house_floors", "rank", "double precision"),
+        ("house_rooms", "floor", "uuid"),
+        ("house_rooms", "rank", "double precision"),
+        ("house_places", "device", "uuid"),
+        ("house_places", "room", "uuid"),
+        ("house_places", "chosen", "boolean"),
+        ("house_appliances", "kind", "text"),
+        ("house_appliances", "what", "text"),
+        ("house_parts", "part", "uuid"),
+        ("house_parts", "appliance", "uuid"),
+        ("house_parts", "rank", "double precision"),
+        ("house_devices", "part_of", "uuid"),
+    ],
 )
-.for_people(&[ForPeople {
-    table: "house_devices",
-    title: "Devices",
-    about: "Lamps, sensors and everything else in your smart home, as it is right now",
-    kind: "device",
-}]);
+.for_people(&[
+    ForPeople {
+        table: "house_devices",
+        title: "Devices",
+        about: "Lamps, sensors and everything else in your smart home, as it is right now",
+        kind: "device",
+    },
+    ForPeople { table: "house_rooms", title: "Rooms", about: "The rooms of your home", kind: "room" },
+    ForPeople { table: "house_floors", title: "Floors", about: "The floors that the rooms are on", kind: "floor" },
+    ForPeople {
+        table: "house_appliances",
+        title: "Lamps and appliances",
+        about: "What isn’t smart itself, but controlled by a smart plug or smart bulbs",
+        kind: "appliance",
+    },
+]);
 
 /// What nobody looks for, and what changes with every click on a lamp.
 const NOT_FOUND: &[&str] = &[
@@ -621,13 +662,24 @@ const NOT_FOUND: &[&str] = &[
     "changed_at",
     "their_name",
     "their_room",
+    "their_floor",
     "missing_since",
+    "silent_since",
+    "from_smart_home",
+    "part_of",
 ];
 
 /// Puts the table with the devices into the hub's database.
 pub async fn furnish(home: &Home) -> Result<(), HomeError> {
     HOUSE.furnish(home).await?;
-    home.leave_out_of_search(&[("house_devices", NOT_FOUND)]).await?;
+    home.leave_out_of_search(&[
+        ("house_devices", NOT_FOUND),
+        ("house_floors", &["rank"]),
+        ("house_rooms", &["rank"]),
+        ("house_places", &["*"]),
+        ("house_parts", &["*"]),
+    ])
+    .await?;
     home.follows_elsewhere(&["house_devices"], &["device"]).await
 }
 
@@ -687,13 +739,22 @@ fn same_row(one: &Row, other: &Row) -> bool {
     one.len() == other.len() && one.iter().all(|(name, value)| other.get(name).is_some_and(|known| same(value, known)))
 }
 
+/// Whether nothing is different but numbers that a device measures all the time.
 fn only_measured(one: &Row, other: &Row) -> bool {
     let without = |row: &Row| {
         let mut row = row.clone();
-        row.remove("value");
+        // Which number it is makes no difference here, but whether there is one does.
+        if let Some(value) = row.get_mut("value") {
+            *value = Value::Null;
+        }
+        if let Some(Value::Object(details)) = row.get_mut("details") {
+            for (_, number) in details.iter_mut().filter(|(name, _)| ["power", "battery"].contains(&name.as_str())) {
+                *number = Value::Null;
+            }
+        }
         row
     };
-    one.contains_key("value") && other.contains_key("value") && same_row(&without(one), &without(other))
+    same_row(&without(one), &without(other))
 }
 
 /// So that a device looks the same whether the program said something obvious or not.

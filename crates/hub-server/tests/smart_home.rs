@@ -1,0 +1,818 @@
+//! The hub and its own smart home, which is a program next to it. Here, a made-up one is on the other end of the line.
+
+mod common;
+
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+use axum::{
+    Json, Router,
+    http::{HeaderMap, StatusCode},
+    routing::get,
+};
+use common::{TestHub, family, hears, refusal};
+use futures::StreamExt;
+use hub_client::{
+    Error, Session,
+    protocol::{
+        Audience, ProblemCode,
+        homes::AUTOMATIONS,
+        house::{
+            AUTOMATIC, AskGraph, AskPreview, AutomationState, ByHand, ChangeAppliance, ChangeDevice, Command, Contact,
+            ContactState, Device, DeviceDetails, DeviceKind, Graph, GraphColumn, HOUSE, InBackup, Inside, Link,
+            Meaning, NewAppliance, OldAutomation, OldKind, OtherSystem, PreviewStep, SaveAutomation, SetRoomHeating,
+            UseDevice, inside_topic,
+        },
+        plugins::{BuildPlugin, Step},
+    },
+};
+use hub_house_line::{
+    Appliance, Ask, Door, FileNow, Floor, Guest, GuestNow, InCode, News, PreviewRow, Rooms, Row, RuleFile, RuleLine,
+    RulesNow, RulesPreview,
+};
+use jiff::{SignedDuration, Timestamp};
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+fn heater(device: Uuid, is_on: bool) -> Row {
+    Row {
+        key: format!("{device}/1"),
+        name: "Heater".into(),
+        kind: DeviceKind::Switch,
+        room: Some("Hall".into()),
+        floor: Some(Floor { name: "Upstairs".into(), level: Some(1.) }),
+        is_on: Some(is_on),
+        details: DeviceDetails { power: is_on.then_some(1200.), inside: Some(device), ..DeviceDetails::default() },
+        can: vec!["on".into(), "off".into()],
+        reachable: true,
+        ..Row::default()
+    }
+}
+
+fn guest_now(id: Uuid, by_hand: Option<ByHand>) -> GuestNow {
+    GuestNow { id, graph: Some("is_on".into()), by_hand }
+}
+
+fn set_by_hand() -> ByHand {
+    ByHand { until: None, automation: Some("evening".into()), wants: Command::new("on") }
+}
+
+/// A smart home with one heater, which says what the hub asks for and does it. It remembers what it's called.
+async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut says: mpsc::UnboundedReceiver<News>) {
+    let mut caller = door.wait().await.unwrap();
+    let news = caller.news();
+    let named = |ask: &Ask| if let Ask::Rename { name, .. } = ask { Some(name.clone()) } else { None };
+    let name = asked.lock().iter().rev().find_map(named);
+    let answer = async {
+        let (mut files, mut by_hand, mut rooms) = (Vec::new(), HashMap::new(), Rooms::default());
+        while let Some((ask, reply)) = caller.next().await {
+            asked.lock().push(ask.clone());
+            let answer = match ask {
+                Ask::Follow => {
+                    let known = heater(device, true);
+                    news(News::All { rows: vec![Row { name: name.clone().unwrap_or(known.name), ..known }] });
+                    Value::Null
+                }
+                Ask::Do { command, .. } if command.name == "off" => {
+                    news(News::Changed { rows: vec![heater(device, false)] });
+                    Value::Null
+                }
+                Ask::Do { command, .. } if command.name == AUTOMATIC => Value::Null,
+                Ask::Do { .. } => {
+                    reply.send(Err("Heater: The device doesn't answer".into()));
+                    continue;
+                }
+                Ask::Rename { name, .. } => {
+                    news(News::Changed { rows: vec![Row { name, ..heater(device, false) }] });
+                    Value::Null
+                }
+                Ask::Look { .. } => {
+                    let contact = Contact {
+                        state: ContactState::Connected,
+                        since: Timestamp::now(),
+                        heard: None,
+                        failed: 0,
+                        problem: None,
+                        way: vec![],
+                    };
+                    json!(Inside {
+                        name: "Heater".into(),
+                        about: vec![],
+                        contact,
+                        values: vec![],
+                        happened: vec![],
+                        firmware: None
+                    })
+                }
+                Ask::Graph { graph, .. } => {
+                    let columns = vec![GraphColumn::default(); graph.columns as usize];
+                    json!(Graph { columns, ..Graph::default() })
+                }
+                Ask::Rules { files: new } => {
+                    news(News::Rules { files: new.iter().map(|file| file.name.clone()).collect() });
+                    files = new;
+                    Value::Null
+                }
+                Ask::RulesNow => json!(does(&files)),
+                Ask::Preview { .. } => {
+                    let step = PreviewStep { is_on: Some(true), ..PreviewStep::default() };
+                    let row = PreviewRow {
+                        key: format!("{device}/1"),
+                        name: "Heater".into(),
+                        after: vec![step],
+                        ..PreviewRow::default()
+                    };
+                    json!(RulesPreview { rows: vec![row], ..RulesPreview::default() })
+                }
+                Ask::Rooms { rooms: new } => {
+                    rooms = new;
+                    Value::Null
+                }
+                // Everything here is called after its name.
+                Ask::InCode if rooms.layout.rooms.iter().any(|room| room.name == "Bedroom") => json!(InCode {
+                    parts: [(format!("{device}/1"), "heater".into()), (format!("{device}/2"), "sensor".into())].into(),
+                    rooms: rooms.layout.rooms.iter().map(|room| (room.id, room.name.to_lowercase())).collect(),
+                    ..InCode::default()
+                }),
+                // The check of the types needs a compiler from the internet.
+                Ask::InCode => {
+                    reply.send(Err("No types here".into()));
+                    continue;
+                }
+                Ask::LookInto { backup } => {
+                    let content = tokio::fs::read(&backup).await.unwrap();
+                    json!(in_backup(&content))
+                }
+                // Now it knows which of its devices the old ones meant.
+                Ask::Import { .. } => {
+                    let mut old = in_backup(&backup()).automations;
+                    let means = |name: &str, part| Meaning {
+                        name: name.into(),
+                        part: Some(format!("{device}/{part}")),
+                        ..Meaning::default()
+                    };
+                    old[1].means = vec![means("switch.heater", 1), means("sensor.bed", 2), means("fan.ceiling", 3)];
+                    json!(old)
+                }
+                Ask::Saved { service, .. } => {
+                    assert_eq!(service, "melcloud", "nothing else has a plugin");
+                    json!([{ "username": "bob@example.com", "token": KEY }])
+                }
+                Ask::Guests { guests, .. } => {
+                    let known = |guest: Guest| guest_now(guest.id, by_hand.get(&guest.id).cloned());
+                    news(News::Guests { guests: guests.into_iter().map(known).collect() });
+                    Value::Null
+                }
+                // All of them are on, whatever they are made of.
+                Ask::Appliances { appliances } => {
+                    let row = |one: Appliance| Row {
+                        key: Appliance::key(one.id),
+                        name: one.name,
+                        kind: one.kind,
+                        what: one.what,
+                        details: DeviceDetails { inside: Some(one.id), ..DeviceDetails::default() },
+                        ..heater(one.id, true)
+                    };
+                    news(News::Changed { rows: appliances.into_iter().map(row).collect() });
+                    Value::Null
+                }
+                // An automation wanted something else.
+                Ask::ByHand { device, .. } => {
+                    by_hand.insert(device, set_by_hand());
+                    news(News::Guests { guests: vec![guest_now(device, Some(set_by_hand()))] });
+                    Value::Null
+                }
+                _ => Value::Null,
+            };
+            reply.send(Ok(answer));
+        }
+    };
+    let more = caller_news(&news, &mut says);
+    tokio::select! {
+        () = answer => {}
+        () = more => {}
+    }
+}
+
+/// A backup is large, so that it comes in several pieces.
+fn backup() -> Vec<u8> {
+    (0..20_000_000_u32).map(|at| (at % 251) as u8).collect()
+}
+
+fn in_backup(content: &[u8]) -> InBackup {
+    assert!(content == backup(), "something was lost on the way");
+    let old = |key: &str, name: &str, kind| OldAutomation {
+        key: key.into(),
+        name: name.into(),
+        kind,
+        is_on: true,
+        code: json!({
+            "platform": "generic_thermostat",
+            "options": { "heater": "switch.heater", "target_sensor": "sensor.bed" },
+            "target": 18,
+        })
+        .to_string(),
+        means: vec![],
+    };
+    InBackup {
+        devices: vec!["Lamp".into()],
+        automations: vec![
+            old("automation.1", "Hall light", OldKind::Automation),
+            old("climate.bed", "Bedroom", OldKind::Thermostat),
+        ],
+        others: vec![
+            OtherSystem { key: "melcloud".into(), name: "MELCloud".into(), devices: 1, link: Link::Unknown },
+            OtherSystem { key: "sonos".into(), name: "Sonos".into(), devices: 2, link: Link::Unknown },
+        ],
+        ..InBackup::default()
+    }
+}
+
+/// What Home Assistant signs in with at MELCloud.
+const KEY: &str = "made-up-key";
+
+/// A made-up MELCloud that lets in whoever has one of the `keys`.
+async fn melcloud(keys: Arc<Mutex<Vec<&'static str>>>) -> String {
+    let list = async move |headers: HeaderMap| {
+        let is_right = headers.get("x-mitscontextkey").is_some_and(|key| keys.lock().iter().any(|right| key == right));
+        let about =
+            json!({ "DeviceType": 0, "Power": true, "OperationMode": 1, "SetTemperature": 21, "RoomTemperature": 20 });
+        let pump = json!({ "DeviceID": 7, "BuildingID": 3, "DeviceName": "Heat pump", "Device": about });
+        let all = json!([{ "Structure": { "Devices": [pump], "Areas": [], "Floors": [] } }]);
+        if is_right { Ok(Json(all)) } else { Err(StatusCode::UNAUTHORIZED) }
+    };
+    let door = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = door.local_addr().unwrap();
+    let service = Router::new().route("/Mitsubishi.Wifi.Client/User/ListDevices", get(list));
+    tokio::spawn(async move { axum::serve(door, service).await.unwrap() });
+    format!("app.melcloud.com=http://{address}")
+}
+
+/// What the hub hears of nowhere else if the file is private.
+fn setting(file: &str) -> Row {
+    Row {
+        key: format!("{file}/guests"),
+        name: "Guests".into(),
+        kind: DeviceKind::Setting,
+        is_on: Some(false),
+        can: vec!["on".into(), "off".into()],
+        reachable: true,
+        ..Row::default()
+    }
+}
+
+/// Each file has one rule, which has just turned the heater off. What runs has no empty lines, so it's the second one there.
+fn does(files: &[RuleFile]) -> RulesNow {
+    let now = |file: &RuleFile| FileNow {
+        file: file.name.clone(),
+        problem: None,
+        rules: vec![json!({ "kind": "whenever", "at": format!("rules/{}:2:1", file.name), "times": 1 })],
+        own: file.is_private.then(|| setting(&file.name)).into_iter().collect(),
+    };
+    let line = |file: &RuleFile| RuleLine {
+        at: Timestamp::now(),
+        file: Some(file.name.clone()),
+        place: Some(format!("rules/{}:2:1", file.name)),
+        command: Some(Command::new("off")),
+        ..RuleLine::default()
+    };
+    RulesNow { files: files.iter().map(now).collect(), lines: files.iter().map(line).collect() }
+}
+
+async fn caller_news(news: &impl Fn(News) -> bool, says: &mut mpsc::UnboundedReceiver<News>) {
+    while let Some(one) = says.recv().await {
+        news(one);
+    }
+}
+
+async fn when(session: &Session, what: &str, is_so: impl Fn(&Device) -> bool) -> Device {
+    for _ in 0..200 {
+        if let Some(device) = session.house().await.unwrap().into_iter().find(&is_so) {
+            return device;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{what} did not happen: {:?}", session.house().await.unwrap());
+}
+
+fn words(error: Error) -> String {
+    match error {
+        Error::Refused(problem) => problem.title,
+        other => panic!("expected words, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hubs_own_devices_are_like_all_others() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    assert!(emil.house().await.unwrap().is_empty());
+
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let door = || async { Door::open(&folder).await.unwrap().unwrap() };
+    let (say, says) = mpsc::unbounded_channel();
+    let runs = tokio::spawn(smart_home(door().await, device, asked.clone(), says));
+
+    let heater = when(&anna, "The heater being there", |device| device.name == "Heater").await;
+    assert_eq!((heater.is_on, heater.details.power, heater.reachable), (Some(true), Some(1200.), true));
+    let layout = anna.layout().await.unwrap();
+    assert_eq!((heater.room.as_deref(), heater.room_id), (Some("Hall"), Some(layout.rooms[0].id)));
+    assert_eq!(layout.floors[0].name, "Upstairs", "where it was before counts until somebody says something else");
+    anna.use_device(heater.id, &Command::new("off"), false).await.unwrap();
+    let off = when(&emil, "The heater going off", |device| device.is_on == Some(false)).await;
+    assert_eq!(off.details.power, None, "what it doesn't say any more isn't known");
+    let refused = anna.use_device(heater.id, &Command::new("on"), false).await.unwrap_err();
+    assert_eq!(words(refused), "Heater: The device doesn't answer");
+
+    // The smart home knows it by its new name as well, so that rules do.
+    let change = ChangeDevice { name: Some("Bathroom".into()), ..ChangeDevice::default() };
+    assert_eq!(anna.change_device(heater.id, &change).await.unwrap().name, "Bathroom");
+    let renamed = Ask::Rename { row: format!("{device}/1"), name: "Bathroom".into() };
+    assert!(asked.lock().contains(&renamed));
+
+    // Whoever has looked at everything it says hears when that is different, and only once.
+    let mut news = Box::pin(emil.changes());
+    news.next().await;
+    assert_eq!(emil.inside_device(heater.id).await.unwrap().contact.state, ContactState::Connected);
+    say.send(News::Said { device }).unwrap();
+    say.send(News::Said { device }).unwrap();
+    assert!(hears(&mut news, &inside_topic(heater.id)).await);
+    assert!(!hears(&mut news, &inside_topic(heater.id)).await);
+    let to = Timestamp::now();
+    let ask = AskGraph { key: "1/144/8".into(), from: to - SignedDuration::from_hours(1), to, columns: 60 };
+    assert_eq!(emil.graph_device(heater.id, &ask).await.unwrap().columns.len(), 60);
+    let gone = emil.inside_device(Uuid::now_v7()).await.unwrap_err();
+    assert_eq!(refusal(gone), ProblemCode::NotFound);
+
+    // Without the smart home, nothing works and nothing pretends to. When it's back, so are its devices.
+    runs.abort();
+    let _ = runs.await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let refused = anna.use_device(heater.id, &Command::new("off"), false).await.unwrap_err();
+    assert_eq!(words(refused), "The smart home isn't running");
+    when(&anna, "The heater being gone", |device| !device.reachable).await;
+    let (_say, says) = mpsc::unbounded_channel();
+    let _runs = tokio::spawn(smart_home(door().await, device, asked, says));
+    let mut news = Box::pin(emil.changes());
+    let back = when(&anna, "The heater being back", |device| device.reachable).await;
+    assert_eq!((back.id, &*back.name), (heater.id, "Bathroom"));
+    drop(hears(&mut news, HOUSE));
+}
+
+/// What measures the air of a bedroom.
+fn sensor(device: Uuid) -> Row {
+    Row {
+        key: format!("{device}/2"),
+        name: "Sensor".into(),
+        kind: DeviceKind::Sensor,
+        what: Some("temperature".into()),
+        room: Some("Bedroom".into()),
+        value: Some(19.),
+        unit: Some("°C".into()),
+        reachable: true,
+        ..Row::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lamp_is_shown_instead_of_its_plug() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (_say, says) = mpsc::unbounded_channel();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
+    let plug = when(&anna, "The plug being there", |device| device.name == "Heater").await;
+
+    // It is where its plug is, and is as the smart home says.
+    let new = |name: &str, kind, parts: &[Uuid]| NewAppliance {
+        name: name.into(),
+        kind,
+        what: Some("Christmas tree".into()),
+        parts: parts.to_vec(),
+        room: None,
+    };
+    let tree = anna.add_appliance(&new("Tree", DeviceKind::Light, &[plug.id])).await.unwrap();
+    assert_eq!((&*tree.name, tree.what.as_deref(), tree.room_id), ("Tree", Some("christmas_tree"), plug.room_id));
+    assert_eq!(tree.parts, Some(vec![plug.id]));
+    let lit = when(&emil, "The tree being on", |one| one.id == tree.id && one.is_on == Some(true)).await;
+    assert!(lit.reachable && lit.can("off") && !lit.is_direct());
+    let told = |parts: Vec<String>| {
+        let (id, name, kind, what) = (tree.id, "Tree".into(), DeviceKind::Light, Some("christmas_tree".into()));
+        Ask::Appliances { appliances: vec![Appliance { id, name, kind, what, parts }] }
+    };
+    assert!(asked.lock().contains(&told(vec![format!("{device}/1")])));
+    when(&emil, "The plug being a part", |one| one.id == plug.id && one.part_of == Some(tree.id)).await;
+    emil.use_device(tree.id, &Command::new("off"), false).await.unwrap();
+    assert!(asked.lock().contains(&Ask::Do { row: Appliance::key(tree.id), command: Command::new("off") }));
+
+    // Only what can be turned on and off can control something, and a lamp is no door.
+    let refused = anna.add_appliance(&new("Two trees", DeviceKind::Light, &[tree.id])).await.unwrap_err();
+    assert_eq!(words(refused), "“Tree” can't control an appliance, because it is an appliance itself");
+    assert!(anna.add_appliance(&new("Door", DeviceKind::Lock, &[])).await.is_err());
+    assert!(anna.add_appliance(&new(" ", DeviceKind::Light, &[])).await.is_err());
+
+    // Without a plug it stays as it is, for another one.
+    let without = ChangeAppliance { parts: Some(vec![]), ..ChangeAppliance::default() };
+    assert_eq!(anna.change_appliance(tree.id, &without).await.unwrap().parts, Some(vec![]));
+    when(&anna, "The smart home knowing it", |_| asked.lock().contains(&told(vec![]))).await;
+    when(&anna, "The plug being on its own", |one| one.id == plug.id && one.part_of.is_none()).await;
+    let with = ChangeAppliance { parts: Some(vec![plug.id]), ..ChangeAppliance::default() };
+    anna.change_appliance(tree.id, &with).await.unwrap();
+
+    // Whoever removes it keeps the plug, and can bring all of it back.
+    let removed = anna.remove_appliance(tree.id).await.unwrap();
+    let left: Vec<_> = emil.house().await.unwrap().into_iter().map(|one| (one.id, one.part_of)).collect();
+    assert_eq!(left, [(plug.id, None)]);
+    anna.undo_change(removed.change).await.unwrap();
+    let back = when(&anna, "The tree being back", |one| one.id == tree.id && one.reachable).await;
+    assert_eq!((back.parts, back.room_id), (Some(vec![plug.id]), plug.room_id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_room_keeps_its_temperature() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (say, says) = mpsc::unbounded_channel();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
+    let heater = when(&emil, "The heater being there", |device| device.name == "Heater").await;
+    say.send(News::Changed { rows: vec![sensor(device)] }).unwrap();
+    let sensor = when(&emil, "The sensor being there", |device| device.name == "Sensor").await;
+    let (hall, bedroom) = (heater.room_id.unwrap(), sensor.room_id.unwrap());
+
+    // The automations know the rooms and what is in them.
+    let is_said =
+        |ask: &Ask| matches!(ask, Ask::Rooms { rooms } if rooms.places.get(&format!("{device}/2")) == Some(&bedroom));
+    for _ in 0..100 {
+        if asked.lock().iter().any(is_said) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(asked.lock().iter().any(is_said));
+
+    assert!(emil.heating().await.unwrap().is_empty());
+    let setup = SetRoomHeating { sensors: vec![sensor.id], heaters: vec![heater.id], target: Some(21.) };
+    let wrong = SetRoomHeating { sensors: vec![heater.id], ..setup.clone() };
+    assert_eq!(words(emil.heat_room(bedroom, &wrong).await.unwrap_err()), "“Heater” doesn't measure the temperature");
+    let made = emil.heat_room(bedroom, &setup).await.unwrap();
+    assert_eq!((made.room, made.setup.as_ref()), (bedroom, Some(&setup)));
+    let [file] = &runs(&asked)[..] else { panic!("one file runs: {:?}", runs(&asked)) };
+    assert_eq!((&*file.name, &file.rooms[..]), ("temperature-in-bedroom", &["bedroom".to_owned()][..]));
+    assert_eq!(anna.heating().await.unwrap(), [made.clone()]);
+    let words_of = anna.heat_room(hall, &setup).await.unwrap_err();
+    assert_eq!(words(words_of), "“Heater” already heats “Bedroom”. Remove it there first");
+
+    // A change is a new version of the same automation.
+    let changed = SetRoomHeating { target: Some(20.), ..setup };
+    assert_eq!(anna.heat_room(bedroom, &changed).await.unwrap().automation, made.automation);
+    assert_eq!(emil.automation(made.automation).await.unwrap().versions.len(), 2);
+
+    // What it makes is in that room, until somebody puts it into another one.
+    let thermostat = || Row {
+        key: "temperature-in-bedroom/roomTemperature".into(),
+        name: "Bedroom".into(),
+        kind: DeviceKind::Climate,
+        room_id: Some(bedroom),
+        target: Some(20.),
+        can: vec!["target".into()],
+        reachable: true,
+        ..Row::default()
+    };
+    say.send(News::Changed { rows: vec![thermostat()] }).unwrap();
+    let is_one = |device: &Device| device.kind == DeviceKind::Climate;
+    let here = when(&anna, "The thermostat being there", is_one).await;
+    assert_eq!(here.room_id, Some(bedroom));
+    let change = ChangeDevice { room_id: Some(hall), ..ChangeDevice::default() };
+    assert_eq!(anna.change_device(here.id, &change).await.unwrap().room_id, Some(hall));
+    say.send(News::Changed { rows: vec![Row { target: Some(22.), ..thermostat() }] }).unwrap();
+    let here = when(&anna, "The thermostat changing", |device| device.target == Some(22.)).await;
+    assert_eq!(here.room_id, Some(hall));
+
+    emil.delete_automation(made.automation).await.unwrap();
+    assert!(emil.heating().await.unwrap().is_empty());
+}
+
+const PRETEND: &str = r#"
+const plugin = { name: 'Pretend', icon: 'plug', about: 'A lamp and a gate.' };
+function keep_up() {
+    if (!rows('devices').length) save('devices', [
+        { key: 'lamp', name: 'Porch lamp', kind: 'light', state: 'off', is_on: false, can: ['on', 'off'] },
+        { key: 'gate', name: 'Gate', kind: 'cover', state: 'closed', is_on: false, can: ['open'], careful: ['open'] },
+    ]);
+    return 600;
+}
+function control({ key }, command) {
+    if (key === 'gate') throw new Error('Nobody may open this');
+    save('devices', { key, is_on: command === 'on', state: command });
+}
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn automations_get_the_devices_of_plugins() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (say, says) = mpsc::unbounded_channel();
+    let _runs = tokio::spawn(smart_home(Door::open(&folder).await.unwrap().unwrap(), device, asked.clone(), says));
+    let until_asked = async |what: &str, is_it: &dyn Fn(&Ask) -> bool| {
+        for _ in 0..200 {
+            if asked.lock().iter().any(is_it) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("Nobody asked for {what}: {:?}", asked.lock());
+    };
+    when(&anna, "The heater being there", |device| device.name == "Heater").await;
+    let build = BuildPlugin { id: None, code: PRETEND.into(), why: "For a test".into() };
+    let Step::Done { plugin } = emil.build_plugin(&build).await.unwrap() else { panic!("not built") };
+
+    // The smart home knows them as well, and says what their graph shows.
+    let lamp = when(&anna, "The lamp being known", |one| one.name == "Porch lamp" && one.details.graph.is_some()).await;
+    assert_eq!((lamp.details.inside, lamp.details.graph.as_deref()), (Some(lamp.id), Some("is_on")));
+    let is_it = |ask: &Ask| {
+        matches!(ask, Ask::Guests { guests, .. } if guests.iter().any(|guest| {
+            guest.id == lamp.id && guest.through == "Pretend" && guest.row.is_on == Some(false) && guest.row.reachable
+                && guest.row.key == Guest::key(lamp.id) && guest.row.details.inside.is_none()
+        }))
+    };
+    until_asked("the lamp", &is_it).await;
+    assert_eq!(anna.inside_device(lamp.id).await.unwrap().contact.state, ContactState::Connected);
+    // It isn't one that the hub talks with itself.
+    assert_eq!(refusal(emil.remove_device(lamp.id).await.unwrap_err()), ProblemCode::NotFound);
+
+    // An automation wants something. What needs care is left to people.
+    let gate = when(&anna, "The gate being there", |one| one.name == "Gate").await;
+    say.send(News::Wish { wish: 1, device: lamp.id, command: Command::new("on") }).unwrap();
+    say.send(News::Wish { wish: 2, device: gate.id, command: Command::new("open") }).unwrap();
+    until_asked("the lamp being on", &|ask| *ask == Ask::Did { wish: 1, problem: None }).await;
+    let refused = |ask: &Ask| matches!(ask, Ask::Did { wish: 2, problem: Some(why) } if why.contains("has to confirm"));
+    until_asked("the gate staying closed", &refused).await;
+    when(&anna, "The lamp going on", |one| one.id == lamp.id && one.is_on == Some(true)).await;
+    let is_on = |guest: &Guest| guest.id == lamp.id && guest.row.is_on == Some(true);
+    let is_it = |ask: &Ask| matches!(ask, Ask::Guests { guests, all: false } if guests.iter().any(is_on));
+    until_asked("the lamp that is on", &is_it).await;
+    assert!(!asked.lock().iter().any(|ask| matches!(ask, Ask::ByHand { .. })), "nobody did it by hand");
+
+    // Somebody sets it by hand, and changes their mind.
+    asked.lock().retain(|ask| !matches!(ask, Ask::Guests { .. }));
+    anna.use_device(lamp.id, &Command::new("off"), false).await.unwrap();
+    let is_off = |guest: &Guest| guest.id == lamp.id && guest.row.is_on == Some(false);
+    let is_it = |ask: &Ask| matches!(ask, Ask::Guests { guests, all: false } if guests.iter().any(is_off));
+    until_asked("the lamp that is off", &is_it).await;
+    assert!(asked.lock().contains(&Ask::ByHand { device: lamp.id, command: Command::new("off") }));
+    let is_so = |one: &Device| one.details.by_hand == Some(set_by_hand()) && one.is_on == Some(false);
+    let by = when(&anna, "The lamp being set by hand", is_so).await;
+    assert!(by.can(AUTOMATIC));
+    anna.use_device(lamp.id, &Command::new(AUTOMATIC), false).await.unwrap();
+    assert!(asked.lock().contains(&Ask::Do { row: Guest::key(lamp.id), command: Command::new(AUTOMATIC) }));
+
+    // They are gone together with their plugin.
+    emil.remove_plugin(plugin.id).await.unwrap();
+    until_asked("nothing", &|ask| *ask == Ask::Guests { guests: vec![], all: true }).await;
+}
+
+/// What the smart home runs now.
+fn runs(asked: &Mutex<Vec<Ask>>) -> Vec<RuleFile> {
+    let asked = asked.lock();
+    asked.iter().rev().find_map(|ask| if let Ask::Rules { files } = ask { Some(files.clone()) } else { None }).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_moves_here_from_home_assistant() {
+    let keys = Arc::new(Mutex::new(vec![KEY]));
+    let service = melcloud(keys.clone()).await;
+    let hub = TestHub::start_with(|config| config.plugin_services = vec![service]).await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (say, says) = mpsc::unbounded_channel();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
+    let heater = when(&emil, "The heater being there", |device| device.name == "Heater").await;
+
+    let (elsewhere, uploads) = (tempfile::tempdir().unwrap(), folder.join("import"));
+    let file = elsewhere.path().join("backup.tar");
+    std::fs::write(&file, backup()).unwrap();
+    let refused = anna.upload_backup(&file, |_, _| {}).await.unwrap_err();
+    assert!(matches!(refusal(refused), ProblemCode::NotAllowed), "it has every password of the home in it");
+
+    // Whoever changes their mind leaves nothing behind.
+    let first = emil.upload_backup(&file, |_, _| {}).await.unwrap();
+    assert_eq!(std::fs::read_dir(&uploads).unwrap().count(), 1);
+    emil.cancel_import(first).await.unwrap();
+    assert!(!uploads.exists());
+    assert!(matches!(refusal(emil.finish_import(first).await.unwrap_err()), ProblemCode::NotFound));
+
+    let mut steps = Vec::new();
+    let id = emil.upload_backup(&file, |id, now| steps.push((id, now.sent))).await.unwrap();
+    assert!(steps.len() > 2 && steps.iter().all(|(of, _)| *of == id), "{steps:?}");
+    assert!(matches!(refusal(anna.look_into_backup(id).await.unwrap_err()), ProblemCode::NotAllowed));
+    let found = emil.look_into_backup(id).await.unwrap();
+    let links = |found: InBackup| found.others.into_iter().map(|other| other.link).collect::<Vec<_>>();
+    assert_eq!((found.devices.len(), links(found)), (1, vec![Link::SignIn, Link::Unknown]));
+    assert!(!asked.lock().iter().any(|ask| matches!(ask, Ask::Import { .. })), "nobody has said yes yet");
+    assert!(emil.waiting_automations().await.unwrap().is_empty());
+    assert!(emil.plugins().await.unwrap().added.is_empty());
+    let now = emil.finish_import(id).await.unwrap();
+    assert!(asked.lock().iter().any(|ask| matches!(ask, Ask::Import { .. })));
+    assert!(!uploads.exists(), "the passwords in it don't stay");
+
+    // The heat pump came along, and nobody had to sign in.
+    assert_eq!(links(now), [Link::Connected, Link::Unknown]);
+    let added = emil.plugins().await.unwrap().added.remove(0);
+    assert_eq!((added.account.as_deref(), &*added.secrets), (Some("bob@example.com"), &["token".to_owned()][..]));
+    when(&anna, "The heat pump", |device| device.name == "Heat pump" && device.value == Some(20.)).await;
+
+    // What it did there waits for somebody to set it up, and what nobody wants doesn't come back.
+    let waiting = anna.waiting_automations().await.unwrap();
+    let names: Vec<&str> = waiting.iter().map(|one| &*one.name).collect();
+    assert_eq!(names, ["Hall light", "Bedroom"]);
+    anna.dismiss_waiting_automation(waiting[0].id).await.unwrap();
+    let again = emil.upload_backup(&file, |_, _| {}).await.unwrap();
+    assert_eq!(links(emil.look_into_backup(again).await.unwrap())[0], Link::Connected);
+    emil.finish_import(again).await.unwrap();
+    let waiting = emil.waiting_automations().await.unwrap();
+    assert_eq!(waiting.iter().map(|one| &*one.name).collect::<Vec<_>>(), ["Bedroom"]);
+    assert_eq!(emil.plugins().await.unwrap().added.len(), 1);
+
+    // Its thermostat is set up like there, once what it measured with is here too.
+    assert_eq!(waiting[0].heating, None);
+    say.send(News::Changed { rows: vec![sensor(device)] }).unwrap();
+    let sensor = when(&emil, "The sensor being there", |device| device.name == "Sensor").await;
+    let waiting = emil.waiting_automations().await.unwrap();
+    let setup = SetRoomHeating { sensors: vec![sensor.id], heaters: vec![heater.id], target: Some(18.) };
+    assert_eq!(waiting[0].heating.as_ref(), Some(&setup));
+    emil.heat_room(sensor.room_id.unwrap(), &setup).await.unwrap();
+    assert!(emil.waiting_automations().await.unwrap().is_empty());
+
+    // If the sign-in from there isn't accepted, the plugin stays, and a backup with one that is makes it work.
+    let import = async || {
+        let id = emil.upload_backup(&file, |_, _| {}).await.unwrap();
+        emil.look_into_backup(id).await.unwrap();
+        links(emil.finish_import(id).await.unwrap()).remove(0)
+    };
+    emil.remove_plugin(added.id).await.unwrap();
+    keys.lock().clear();
+    let refused = Link::Failed { why: "Your MELCloud sign-in has expired. Sign in again".into() };
+    assert_eq!(import().await, refused);
+    assert_eq!(emil.plugins().await.unwrap().added.len(), 1);
+    keys.lock().push(KEY);
+    assert_eq!(import().await, Link::Connected);
+    assert_eq!(emil.plugins().await.unwrap().added.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn automations_are_kept_and_run() {
+    const LIGHTS: &str = "import { time, whenever } from \"home\";\n\nwhenever(() => time.isBetween(\"22:00\", \"06:00\"), () => {}, { label: \"Night\" });\n";
+
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (say, says) = mpsc::unbounded_channel();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
+    when(&emil, "The heater being there", |device| device.name == "Heater").await;
+
+    // What can't run isn't saved, and its line says where to look.
+    let lights = SaveAutomation {
+        name: Some("Night lights".into()),
+        code: Some("const lamp = ;\n".into()),
+        why: "It's dark at night".into(),
+        audience: Some(Audience::Home),
+        ..SaveAutomation::default()
+    };
+    let saved = emil.save_automation(&lights).await.unwrap();
+    assert_eq!((saved.automation, saved.checked.mistakes[0].line), (None, 1));
+    assert!(emil.automations().await.unwrap().is_empty());
+
+    let lights = SaveAutomation { code: Some(LIGHTS.into()), ..lights };
+    let saved = emil.save_automation(&lights).await.unwrap();
+    assert_eq!(saved.checked.unchecked.as_deref(), Some("No types here"), "somebody has to know what wasn't checked");
+    let lights = saved.automation.unwrap();
+    assert_eq!((lights.state, lights.audience), (AutomationState::On, Audience::Home));
+    let [file] = &runs(&asked)[..] else { panic!("one file runs: {:?}", runs(&asked)) };
+    assert_eq!((&*file.name, file.is_private), ("night-lights", false));
+
+    // Everybody at home sees what it does and can pause it, and the version from before comes back.
+    let inside = anna.automation(lights.id).await.unwrap();
+    assert_eq!((inside.rules[0].line, inside.did[0].line), (Some(3), Some(3)));
+    assert_eq!((&*inside.code, &*inside.versions[0].why), (LIGHTS, "It's dark at night"));
+    let pause = SaveAutomation { id: Some(lights.id), is_on: Some(false), ..SaveAutomation::default() };
+    let paused = anna.save_automation(&pause).await.unwrap().automation.unwrap();
+    assert_eq!((paused.state, &*paused.name), (AutomationState::Off, "Night lights"));
+    assert_eq!(runs(&asked), []);
+    let on = emil.restore_automation(inside.versions[0].id).await.unwrap();
+    assert_eq!(on.state, AutomationState::On);
+    assert_eq!(emil.automation(lights.id).await.unwrap().versions.len(), 3);
+
+    // A change can be tried before it counts.
+    let earlier =
+        AskPreview { id: Some(lights.id), code: Some(LIGHTS.replace("22:00", "20:00")), ..AskPreview::default() };
+    let preview = anna.preview_automation(&earlier).await.unwrap();
+    let heater = when(&anna, "The heater", |device| device.name == "Heater").await;
+    assert_eq!((preview.devices[0].id, preview.devices[0].is_different), (Some(heater.id), true));
+    let tried = asked.lock().iter().rev().find(|ask| matches!(ask, Ask::Preview { .. })).cloned();
+    let Some(Ask::Preview { files, about, .. }) = tried else { panic!("nothing was tried") };
+    assert_eq!((files.len(), about), (1, vec!["night-lights".to_owned()]));
+    assert_ne!(files[0].code, runs(&asked)[0].code);
+    let broken = AskPreview { code: Some("const lamp = ;".into()), ..earlier };
+    assert!(anna.preview_automation(&broken).await.unwrap_err().to_string().contains("Line 1"));
+
+    // Nobody else learns of a personal one, not even what it's called.
+    let surprise = SaveAutomation {
+        name: Some("Surprise".into()),
+        code: Some(LIGHTS.into()),
+        audience: Some(Audience::Private),
+        ..SaveAutomation::default()
+    };
+    let surprise = anna.save_automation(&surprise).await.unwrap().automation.unwrap();
+    assert_eq!(emil.automations().await.unwrap().len(), 1);
+    assert_eq!(refusal(emil.automation(surprise.id).await.unwrap_err()), ProblemCode::NotFound);
+    let theirs = AskPreview { id: Some(surprise.id), ..AskPreview::default() };
+    assert_eq!(refusal(emil.preview_automation(&theirs).await.unwrap_err()), ProblemCode::NotFound);
+    let personal = runs(&asked).into_iter().find(|file| file.is_private).unwrap();
+    assert!(personal.name.starts_with("personal-"), "{}", personal.name);
+
+    // What one says reaches whom it is for.
+    let told = News::Message { file: personal.name, whom: "Emil".into(), words: "Look outside".into() };
+    say.send(told).unwrap();
+    let mut told = Vec::new();
+    for _ in 0..100 {
+        told = emil.ai().notifications().await.unwrap();
+        if !told.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!((&*told[0].title, &*told[0].text), ("Someone's personal automation", "Look outside"));
+    assert!(anna.ai().notifications().await.unwrap().is_empty());
+
+    // A deleted one stops at once and can come back.
+    emil.delete_automation(lights.id).await.unwrap();
+    assert!(runs(&asked).iter().all(|file| file.is_private));
+    emil.restore_automation(inside.versions[0].id).await.unwrap();
+    assert_eq!(runs(&asked).len(), 2);
+
+    // Whoever made one chooses who sees it, unless somebody needs it. It moves with all of its versions.
+    let new = |name: &str, code: &str| SaveAutomation {
+        name: Some(name.into()),
+        code: Some(code.into()),
+        audience: Some(Audience::Home),
+        ..SaveAutomation::default()
+    };
+    let guests = "import { observable } from \"home\";\nexport const guests = observable(false);\n";
+    let guests = emil.save_automation(&new("Guests", guests)).await.unwrap().automation.unwrap();
+    let uses = "import { whenever } from \"home\";\nimport { guests } from \"./guests\";\nwhenever(guests, () => {}, { label: \"Guests\" });\n";
+    let uses = anna.save_automation(&new("Coffee", uses)).await.unwrap().automation.unwrap();
+    let hide = async |who: &Session, id: Uuid| who.show_to(AUTOMATIONS, &id.to_string(), Audience::Private).await;
+    let why = hide(&emil, guests.id).await.unwrap_err().to_string();
+    assert!(why.contains("“Coffee” uses it"), "{why}");
+    assert!(hide(&emil, uses.id).await.is_err(), "it's Anna's");
+    // Hers may use what everyone has.
+    hide(&anna, uses.id).await.unwrap();
+    assert_eq!(refusal(emil.automation(uses.id).await.unwrap_err()), ProblemCode::NotFound);
+    let why = hide(&emil, guests.id).await.unwrap_err().to_string();
+    assert!(why.contains("someone else") && !why.contains("Coffee"), "{why}");
+    assert!(runs(&asked).iter().any(|file| file.name == "coffee" && file.is_private));
+    anna.delete_automation(uses.id).await.unwrap();
+    hide(&emil, guests.id).await.unwrap();
+    assert!(anna.automations().await.unwrap().iter().all(|one| one.id != guests.id));
+    // Its settings are only there for whoever sees it.
+    let inside = emil.automation(guests.id).await.unwrap();
+    let [own] = &inside.own[..] else { panic!("{:?}", inside.own) };
+    assert_eq!(inside.automation.makes, [own.id]);
+    assert!(emil.house().await.unwrap().iter().all(|device| device.id != own.id));
+    let on = |name: &str| UseDevice { command: Command::new(name), confirmed: false };
+    assert_eq!(refusal(anna.use_own_device(guests.id, own.id, &on("on")).await.unwrap_err()), ProblemCode::NotFound);
+    assert!(emil.use_own_device(guests.id, own.id, &on("unlock")).await.is_err());
+    let answer = words(emil.use_own_device(guests.id, own.id, &on("on")).await.unwrap_err());
+    assert!(answer.contains("The device doesn't answer"), "the smart home here always says so: {answer}");
+    let last = asked.lock().iter().rev().find_map(|ask| match ask {
+        Ask::Do { row, command } => Some((row.clone(), command.name.clone())),
+        _ => None,
+    });
+    assert_eq!(last, Some(("guests/guests".into(), "on".into())));
+    // Its name stays taken.
+    let again = anna.save_automation(&new("Guests", LIGHTS)).await.unwrap().automation.unwrap();
+    assert_eq!(again.file, "guests-2");
+    let pause = SaveAutomation { id: Some(guests.id), is_on: Some(false), ..SaveAutomation::default() };
+    emil.save_automation(&pause).await.unwrap();
+    emil.show_to(AUTOMATIONS, &guests.id.to_string(), Audience::Home).await.unwrap();
+    assert_eq!(anna.automation(guests.id).await.unwrap().versions.len(), 2);
+}

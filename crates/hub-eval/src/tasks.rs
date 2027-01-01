@@ -80,6 +80,9 @@ pub enum Set {
     /// Questions about the app itself.
     HowTo,
     HeldOutHowTo,
+    /// The smart home, judged by what the devices do.
+    House,
+    HeldOutHouse,
     Designs,
     HeldOutDesigns,
     /// Games, animations and whatever else runs on people's devices.
@@ -130,6 +133,8 @@ pub enum Place {
     Features,
     /// The assistant, asked how something is done in the app.
     HowTo,
+    /// The assistant, with devices that only exist in memory.
+    House,
     /// The assistant, asked for something that it has to design itself.
     Designs,
     /// The assistant, asked for something that moves, sounds or can be played.
@@ -176,6 +181,8 @@ impl Set {
             Self::HeldOutFeatures => place == Place::Features && task.held_out,
             Self::HowTo => place == Place::HowTo && !task.held_out,
             Self::HeldOutHowTo => place == Place::HowTo && task.held_out,
+            Self::House => place == Place::House && !task.held_out,
+            Self::HeldOutHouse => place == Place::House && task.held_out,
             Self::Designs => place == Place::Designs && !task.held_out,
             Self::HeldOutDesigns => place == Place::Designs && task.held_out,
             Self::Programs => place == Place::Programs && !task.held_out,

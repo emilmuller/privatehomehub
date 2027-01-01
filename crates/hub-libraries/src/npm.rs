@@ -104,14 +104,20 @@ pub fn unpack(packed: &[u8], name: &str, folder: &Path) -> Result<()> {
 
 /// One file out of a library.
 pub fn one_file(packed: &[u8], path: &str) -> Result<Option<Vec<u8>>> {
-    let mut files = tar::Archive::new(GzDecoder::new(packed));
-    for file in files.entries()? {
+    Ok(files(packed, |known| known == path)?.pop().map(|(_, content)| content))
+}
+
+/// Those files out of a library that somebody wants, with their whole paths.
+pub fn files(packed: &[u8], is_wanted: impl Fn(&str) -> bool) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut found = Vec::new();
+    for file in tar::Archive::new(GzDecoder::new(packed)).entries()? {
         let mut file = file?;
-        if file.path()?.as_ref() == Path::new(path) {
+        let path = file.path()?.to_string_lossy().into_owned();
+        if is_wanted(&path) {
             let mut content = Vec::with_capacity(file.size() as usize);
             file.read_to_end(&mut content)?;
-            return Ok(Some(content));
+            found.push((path, content));
         }
     }
-    Ok(None)
+    Ok(found)
 }

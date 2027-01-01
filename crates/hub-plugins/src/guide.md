@@ -53,7 +53,8 @@ const actions = { track: ({ number }) => post('/v1/shipments', { number }, { hea
   message') asks for one more setting.
 - keep_up(): runs for as long as the plugin is on. Returns in how many seconds to run it again, or stays inside and
   listens. Ask as rarely as makes sense, and let a service that can report changes do that.
-- control(device, command, to): does something with one of its devices. device has the key and the columns.
+- control(device, command, to): does something with one of its devices. device has the key and the columns. A device gets
+  one command at a time, and of several that set the same thing only the last.
 - The functions in actions get their input and return what you get to see.
 
 ## What it can use
@@ -62,14 +63,18 @@ use rows or keep.
 - get(address, { headers, query, user: [name, password], seconds }) and post(address, value, { … }) return the parsed
   JSON and end the run if the answer is an error. request(address, { method, headers, query, json, form, body }) returns
   { status, ok, headers, text, json() } whatever the answer is.
+- browser(): for services whose app signs in on a web page. browser().open(address, { method, query, form, headers })
+  keeps cookies and follows redirects. It returns { address, status, ok, text } of the last page, or only the address if
+  that is one for an app, such as example://signed-in?code=123. proof() returns { verifier, challenge } for PKCE.
 - socket(address, { headers }): send(value), receive(seconds) returns the next message, parsed if it is JSON, or null if
   none came in time, close().
 - replace(table, rows): these are all there are. save(table, rows): changes the columns given and adds new rows.
   remove(table, keys). rows(table): what the plugin wrote before. Every row needs key, a text that stays the same.
 - keep(name, value) for tokens, also when a service gives out new ones. null forgets it.
 - wait(seconds), today() as '2026-12-31' where the home is, log(…) for you to read later.
-- throw new Error('The door is blocked') is for people to read. The hub tries again later. Every other error counts as
-  a mistake in the program.
+- throw new Error('The door is blocked') is for people to read. The hub tries again soon. try_later(3600, 'Weather Now
+  received too many requests') does the same and says in how many seconds. Every other error counts as a mistake in the
+  program.
 - A secret is only a mark that becomes the real one on its way out. Put it into headers, queries or bodies as it is. It
   cannot be encoded, cut or compared. For a name and password in the header use user.
 
@@ -84,6 +89,8 @@ save('devices', { key: 'lamp-1', name: 'Ceiling', room: 'Kitchen', kind: 'light'
 - what: more exactly, such as garage, temperature, motion. state: one word. is_on. level: 0 to 100. value and unit: what
   it measures. target: what it should reach. mode: one of details.modes. minor: true for what nobody looks for, such as
   the battery of a sensor. reachable: false if it does not answer.
+- room: its name, if the other side knows it. floor: the name of the floor that the room is on, or { name, level } with 0
+  for the ground floor. Both only count until someone at home says something else.
 - details: { least, most, step, modes, color: '#ffb46b', warmth, warmest, coolest (kelvin), title, by }.
 - can: which of these it understands: on, off, open, close, stop, lock, unlock, disarm, play, pause, next, previous,
   run, start, dock, and with a value level, target, mode, warmth, color. careful: those of them that a person has to

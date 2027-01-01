@@ -206,6 +206,7 @@ impl Job for SaveElement {
     const NAME: &'static str = "save_element";
     const ABOUT: &'static str = include_str!("element.md");
     const CHANGES: bool = true;
+    const BUILDS: &[&str] = &["code", "edits"];
     const UNASKED: Option<Area> = Some(Area::Plans);
 
     fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {

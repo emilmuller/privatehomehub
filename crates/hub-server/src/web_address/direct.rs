@@ -4,6 +4,7 @@
 
 use std::{net::IpAddr, time::Duration};
 
+use anyhow::anyhow;
 use hub_certificates::{Authority, Certificate, Error, Proof};
 use hub_protocol::web_address::AddressState;
 use tokio::{
@@ -72,6 +73,14 @@ impl AtAddress {
     /// `seen` is when somebody last got here from the internet.
     async fn come_directly(&self, host: Option<&str>, seen: &mut Option<Instant>) -> Result<String, AddressState> {
         let broken = |error: anyhow::Error| AddressState::Broken { error: format!("{error:#}") };
+        // The router would send visitors to where nobody answers.
+        if self.0.front.is_only_here() {
+            return Err(broken(anyhow!(
+                "Your hub only answers browsers on its own computer. Port forwarding needs the option \
+                 “--web-listen 0.0.0.0:{}”. A tunnel works without it.",
+                self.0.front.port()
+            )));
+        }
         self.0.front.for_address(true).await.map_err(broken)?;
         let way = self.look_for_way().await;
         *self.0.public.lock() = way.public;

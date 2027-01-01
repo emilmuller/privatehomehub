@@ -879,8 +879,14 @@ async fn serve(
             }
             // The AI can reshape these databases, and then this cannot tell.
             let there = sqlx::query_scalar("select id from entities where id = any($1)").bind(&things);
-            let Ok(there) = there.fetch_all(connection).await else { return Ok(seen) };
+            let Ok(there) = there.fetch_all(&mut *connection).await else { return Ok(seen) };
             things.retain(|id: &Uuid| !there.contains(id));
+            let has_automations = sqlx::query_scalar("select to_regclass('house_automations') is not null");
+            if !things.is_empty() && has_automations.fetch_one(&mut *connection).await? {
+                let there = sqlx::query_scalar("select automation from house_automations where automation = any($1)");
+                let there: Vec<Uuid> = there.bind(&things).fetch_all(connection).await?;
+                things.retain(|id| !there.contains(id));
+            }
         }
         seen.missing = things;
     }
@@ -967,14 +973,14 @@ async fn order(house: Option<&Plugins>, input: &str) -> std::result::Result<(Uui
     Ok((id, command))
 }
 
-/// The events, photos, files and devices that are shown by their ids.
+/// The events, photos, files, devices and automations that are shown by their ids.
 fn referred_to(shown: &Value, found: &mut Vec<Uuid>) {
     let id = |value: &Value| value.as_str().and_then(|id| id.parse::<Uuid>().ok());
     match shown {
         Value::Array(all) => all.iter().for_each(|inside| referred_to(inside, found)),
         Value::Object(part) => {
             match part.get("part").and_then(Value::as_str) {
-                Some("event") => found.extend(part.get("id").and_then(id)),
+                Some("event" | "automation") => found.extend(part.get("id").and_then(id)),
                 Some("photos" | "files" | "devices") => {
                     found.extend(part.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(id))
                 }

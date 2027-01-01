@@ -26,7 +26,7 @@ Parts (`{ … }` is optional):
 - message_to("Name", text, { phone, email, subject, send: text => use(…) }): a message for anyone, which people can change. It opens as a text message, even without a number, or as an email. `send` is for a tool that reaches them.
 - form([fields], press, { title, button }), and fields([fields], press) without a button, for what follows each change. field(name, label, { kind: "text" | "long" | "number" | "date" | "time" | "choice" | "switch", value, options, optional })
 - tabs(name, [options]), slider(name, { least, most, value, step, label, unit }): what is picked is state[name]
-- From the home, always up to date: event(id), agenda(from, until), photos([ids]), files([ids]), devices({ room })
+- From the home, always up to date: event(id), agenda(from, until), photos([ids]), files([ids]), devices({ room }), automation(id)
 
 What a press does, with what was filled in:
 - set({ … }) changes the state.

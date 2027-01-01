@@ -1,0 +1,3647 @@
+// node_modules/alien-signals/esm/system.mjs
+function createReactiveSystem({ update, notify, unwatched }) {
+	return {
+		link,
+		unlink,
+		propagate,
+		checkDirty,
+		shallowPropagate
+	};
+	function link(dep, sub, version) {
+		const prevDep = sub.depsTail;
+		if (prevDep !== void 0 && prevDep.dep === dep) return;
+		const nextDep = prevDep !== void 0 ? prevDep.nextDep : sub.deps;
+		if (nextDep !== void 0 && nextDep.dep === dep) {
+			nextDep.version = version;
+			sub.depsTail = nextDep;
+			return;
+		}
+		const prevSub = dep.subsTail;
+		if (prevSub !== void 0 && prevSub.version === version && prevSub.sub === sub) return;
+		const newLink = sub.depsTail = dep.subsTail = {
+			version,
+			dep,
+			sub,
+			prevDep,
+			nextDep,
+			prevSub,
+			nextSub: void 0
+		};
+		if (nextDep !== void 0) nextDep.prevDep = newLink;
+		if (prevDep !== void 0) prevDep.nextDep = newLink;
+		else sub.deps = newLink;
+		if (prevSub !== void 0) prevSub.nextSub = newLink;
+		else dep.subs = newLink;
+	}
+	function unlink(link, sub = link.sub) {
+		const { dep, prevDep, nextDep, nextSub, prevSub } = link;
+		if (nextDep !== void 0) nextDep.prevDep = prevDep;
+		else sub.depsTail = prevDep;
+		if (prevDep !== void 0) prevDep.nextDep = nextDep;
+		else sub.deps = nextDep;
+		if (nextSub !== void 0) nextSub.prevSub = prevSub;
+		else dep.subsTail = prevSub;
+		if (prevSub !== void 0) prevSub.nextSub = nextSub;
+		else if ((dep.subs = nextSub) === void 0) unwatched(dep);
+		return nextDep;
+	}
+	function propagate(link, innerWrite) {
+		let next = link.nextSub;
+		let stack;
+		top: do {
+			const sub = link.sub;
+			let flags = sub.flags;
+			if (!(flags & 60)) {
+				sub.flags = flags | 32;
+				if (innerWrite) sub.flags |= 8;
+			} else if (!(flags & 12)) flags = 0;
+			else if (!(flags & 4)) sub.flags = flags & -9 | 32;
+			else if (!(flags & 48) && isValidLink(link, sub)) {
+				sub.flags = flags | 40;
+				flags &= 1;
+			} else flags = 0;
+			if (flags & 2) notify(sub);
+			if (flags & 1) {
+				const subSubs = sub.subs;
+				if (subSubs !== void 0) {
+					const nextSub = (link = subSubs).nextSub;
+					if (nextSub !== void 0) {
+						stack = {
+							value: next,
+							prev: stack
+						};
+						next = nextSub;
+					}
+					continue;
+				}
+			}
+			if ((link = next) !== void 0) {
+				next = link.nextSub;
+				continue;
+			}
+			while (stack !== void 0) {
+				link = stack.value;
+				stack = stack.prev;
+				if (link !== void 0) {
+					next = link.nextSub;
+					continue top;
+				}
+			}
+			break;
+		} while (true);
+	}
+	function checkDirty(link, sub) {
+		let stack;
+		let checkDepth = 0;
+		let dirty = false;
+		top: do {
+			const dep = link.dep;
+			const flags = dep.flags;
+			if (sub.flags & 16) dirty = true;
+			else if ((flags & 17) === 17) {
+				const subs = dep.subs;
+				if (update(dep)) {
+					if (subs.nextSub !== void 0) shallowPropagate(subs);
+					dirty = true;
+				}
+			} else if ((flags & 33) === 33) {
+				stack = {
+					value: link,
+					prev: stack
+				};
+				link = dep.deps;
+				sub = dep;
+				++checkDepth;
+				continue;
+			}
+			if (!dirty) {
+				const nextDep = link.nextDep;
+				if (nextDep !== void 0) {
+					link = nextDep;
+					continue;
+				}
+			}
+			while (checkDepth--) {
+				link = stack.value;
+				stack = stack.prev;
+				if (dirty) {
+					const subs = sub.subs;
+					if (update(sub)) {
+						if (subs.nextSub !== void 0) shallowPropagate(subs);
+						sub = link.sub;
+						continue;
+					}
+					dirty = false;
+				} else sub.flags &= -33;
+				sub = link.sub;
+				const nextDep = link.nextDep;
+				if (nextDep !== void 0) {
+					link = nextDep;
+					continue top;
+				}
+			}
+			return dirty && !!sub.flags;
+		} while (true);
+	}
+	function shallowPropagate(link) {
+		do {
+			const sub = link.sub;
+			const flags = sub.flags;
+			if ((flags & 48) === 32) {
+				sub.flags = flags | 16;
+				if ((flags & 6) === 2) notify(sub);
+			}
+		} while ((link = link.nextSub) !== void 0);
+	}
+	function isValidLink(checkLink, sub) {
+		let link = sub.depsTail;
+		while (link !== void 0) {
+			if (link === checkLink) return true;
+			link = link.prevDep;
+		}
+		return false;
+	}
+}
+// ../observable/src/errors.ts
+/** Who wants to hear about errors that no code can catch. Without anybody, they go to the console. */
+const onErrors = /* @__PURE__ */ new Set();
+function report(error) {
+	if (!onErrors.size) return console.error(error);
+	for (const listener of [...onErrors]) try {
+		listener(error);
+	} catch (another) {
+		console.error(another);
+	}
+}
+/** What a wait throws after it was cancelled. It has the name that the browsers use, so all code recognizes it. */
+var CancelledError = class extends Error {
+	name = "AbortError";
+	constructor() {
+		super("This was cancelled.");
+	}
+};
+/** Whether an error only says that something was cancelled. */
+function isCancelled(error) {
+	return error?.name === "AbortError";
+}
+// ../observable/src/same.ts
+/** Deeper than this, two objects count as different. It also ends the comparison of objects that contain themselves. */
+const DEEPEST$1 = 50;
+const isPlain = (value) => {
+	const prototype = Object.getPrototypeOf(value);
+	return prototype === Object.prototype || prototype === null;
+};
+const isComparable = (value) => typeof value.equals === "function";
+/**
+* Whether two values say the same. Lists, plain objects and dates are compared by what is in them, and objects of a class by
+* its method `equals`, if it has one.
+*/
+function same(one, other) {
+	if (one === other) return true;
+	if (typeof one !== "object" || typeof other !== "object") return one !== one && other !== other;
+	return sameInside(one, other, 0);
+}
+function sameInside(one, other, depth) {
+	if (Object.is(one, other)) return true;
+	if (typeof one !== "object" || typeof other !== "object" || !one || !other || depth > DEEPEST$1) return false;
+	if (Array.isArray(one)) return Array.isArray(other) && one.length === other.length && one.every((item, index) => sameInside(item, other[index], depth + 1));
+	if (isComparable(one)) return one.constructor === other.constructor && one.equals(other);
+	if (one instanceof Date) return other instanceof Date && one.getTime() === other.getTime();
+	if (Array.isArray(other) || !isPlain(one) || !isPlain(other)) return false;
+	const names = Object.keys(one);
+	return names.length === Object.keys(other).length && names.every((name) => Object.hasOwn(other, name) && sameInside(one[name], other[name], depth + 1));
+}
+/**
+* Makes lists and plain objects read-only. Changing one in place would go unnoticed, so it has to fail where it happens.
+*/
+function freeze(value) {
+	if (typeof value === "object" && value !== null && !Object.isFrozen(value) && (Array.isArray(value) || isPlain(value))) {
+		Object.freeze(value);
+		for (const item of Object.values(value)) freeze(item);
+	}
+	return value;
+}
+// ../observable/src/graph.ts
+const MUTABLE = 1;
+const WATCHING = 2;
+const RUNNING = 4;
+const DIRTY = 16;
+const PENDING = 32;
+/** The content is unknown or a failure. */
+const BAD = 64;
+/** Something watches this computed, directly or through others. */
+const HOT = 128;
+/** A computed that nobody watches, so its flags don't say whether it is up to date. */
+const COLD = 256;
+/** It has read itself, so it doesn't know everything that it depends on. */
+const LOOP = 512;
+/** It depends on the time and nobody watches it, so the content only counts for the moment. */
+const VOLATILE = 1024;
+/** The value of an observable that has none yet, such as a sensor that hasn't reported. */
+const unknown = Symbol("unknown");
+var UnknownValueError = class extends Error {
+	name = "UnknownValueError";
+};
+/** What a computed holds after its function threw. Whoever reads it gets the error. */
+var Failure = class {
+	error;
+	constructor(error) {
+		this.error = error;
+	}
+};
+/** Thrown inside a computed, where nobody reads the text, so one is enough for all. */
+const STILL_UNKNOWN = new UnknownValueError("A value that this depends on is still unknown.");
+const NOTHING_YET = Symbol("nothing yet");
+/** How many computeds can be worked out inside each other. Many more would fill the stack, which is small in some engines. */
+const DEEPEST = 50;
+/** After this many times of going deeper, it isn't a long chain but one without an end. */
+const LONGEST$1 = 1e4;
+const TOO_DEEP = /* @__PURE__ */ new Error("Too many values depend on each other.");
+/** What couldn't be worked out, because it was too deep. */
+let tooDeep;
+let isUnrolling = false;
+/** The computeds that are being worked out, each of them needed for the one before. */
+const running = [];
+/** What each of them, and before that whoever is outside, has asked for last. */
+const asked = [];
+/** What the values that are read now belong to: a computed that is worked out, or something that watches. */
+let tracking;
+/** When the latest of the values that `tracking` has read changed. */
+let newest = 0;
+let round$1 = 0;
+/** Counts how often any source has changed. */
+let version = 0;
+/** The time of the last change. */
+let changedLast = 0;
+let batches = 0;
+let isSettling = false;
+let watchers = [];
+let actions = [];
+/** Counts the changes from outside, so that a reaction can tell how often it ran after the same one. */
+let change = 0;
+const { link, unlink, propagate, checkDirty, shallowPropagate } = createReactiveSystem({
+	update: (node) => node.update(),
+	notify(node) {
+		node.flags &= -3;
+		watchers.push(node);
+	},
+	unwatched(node) {
+		letGo.push(node);
+		if (letGo.length > 1) return;
+		for (let index = 0; index < letGo.length; index++) letGo[index].unwatched();
+		letGo.length = 0;
+	}
+});
+const letGo = [];
+/** Something with a value: a `Source`, which is set, or a `Derived`, which is worked out. */
+var Value = class {
+	flags;
+	subs = void 0;
+	subsTail = void 0;
+	deps = void 0;
+	depsTail = void 0;
+	content;
+	changedAt = 0;
+	label;
+	/** The function that people call for this. */
+	accessor = void 0;
+	constructor(flags, content, label) {
+		this.flags = flags;
+		this.content = content;
+		this.label = label;
+	}
+	get isGood() {
+		return !(this.flags & BAD);
+	}
+	/** Nobody watches this any more. */
+	unwatched() {}
+};
+const goodOrBad = (content) => content === unknown || content instanceof Failure ? BAD : 0;
+var Source = class extends Value {
+	/** The content, also in the middle of a batch. */
+	latest;
+	#latestAt;
+	constructor(content, label) {
+		super(MUTABLE | goodOrBad(content), freeze(content), label);
+		this.latest = content;
+		this.changedAt = this.#latestAt = Date.now();
+	}
+	/** `at` is for a value that has been so for longer than this program knows it. */
+	set(content, at = Date.now()) {
+		if (same(this.latest, content)) return;
+		this.latest = freeze(content);
+		this.#latestAt = changedLast = at;
+		version++;
+		if (this.subs) {
+			this.flags |= DIRTY;
+			propagate(this.subs, false);
+			settle();
+		} else this.update();
+	}
+	update() {
+		this.flags = MUTABLE | goodOrBad(this.latest);
+		if (same(this.content, this.latest)) return false;
+		this.content = this.latest;
+		this.changedAt = this.#latestAt;
+		return true;
+	}
+};
+/**
+* A value that is worked out. It is hot while something watches it, directly or through others: only then the values that it
+* reads know about it. Otherwise it holds on to nothing and nothing holds on to it, and it is worked out when somebody reads
+* it, unless nothing has changed since the last time.
+*/
+var Derived = class extends Value {
+	#work;
+	/** The `version` that the content belongs to while this isn't hot. */
+	#version = -1;
+	constructor(work, label) {
+		super(257, NOTHING_YET, label);
+		this.#work = work;
+	}
+	/** Brings this up to date where the flags of the algorithm alone don't say how. */
+	prepare() {
+		const { flags } = this;
+		if (flags & RUNNING) this.#refuseCircle();
+		if (flags & HOT || tracking && !(tracking.flags & COLD)) {
+			this.flags = 145;
+			refresh(this);
+		} else if (this.#version !== version || flags & VOLATILE && !isUnrolling) this.update();
+	}
+	#refuseCircle() {
+		running.at(-1).flags |= LOOP;
+		const circle = [
+			...running.slice(running.indexOf(this)),
+			...wayTo(this, asked[running.length]),
+			this
+		];
+		throw new Error(`This depends on itself: ${circle.map(describe).join(" → ")}.`);
+	}
+	update() {
+		if (this.flags & RUNNING) this.#refuseCircle();
+		if (running.length >= DEEPEST) {
+			this.#putOff();
+			tooDeep = this;
+			throw TOO_DEEP;
+		}
+		const hasChanged = this.#workOut();
+		if (!tooDeep) return hasChanged;
+		if (running.length || isUnrolling) throw TOO_DEEP;
+		return this.#unroll();
+	}
+	/** Runs the function. If something was too deep, there is no result, even if the function has caught the error. */
+	#workOut() {
+		const depth = running.length;
+		const outer = tracking;
+		const outerNewest = newest;
+		const heat = this.flags & 384;
+		let content = NOTHING_YET;
+		let readNewest = 0;
+		try {
+			running[depth] = this;
+			tracking = this;
+			newest = 0;
+			this.depsTail = void 0;
+			this.flags = 21 | heat;
+			this.#version = version;
+			round$1++;
+			content = usable(this.#work());
+		} catch (error) {
+			content = error instanceof UnknownValueError ? unknown : new Failure(error);
+		} finally {
+			readNewest = newest;
+			newest = outerNewest;
+			tracking = outer;
+			running.length = depth;
+			asked.length = depth + 1;
+			this.flags = MUTABLE | heat | this.flags & 1536;
+			if (content === NOTHING_YET || tooDeep) this.#putOff();
+		}
+		if (heat === HOT) forgetOld(this);
+		if (tooDeep) return false;
+		this.flags |= goodOrBad(content);
+		return this.#keep(content, readNewest);
+	}
+	#keep(content, changedAt) {
+		if (same(this.content, content) || isSameFailure(this.content, content)) return false;
+		this.content = freeze(content);
+		this.changedAt = changedAt;
+		return true;
+	}
+	/** Has it worked out again the next time. */
+	#putOff() {
+		this.#version = -1;
+		if (this.flags & HOT) this.flags |= DIRTY;
+	}
+	/**
+	* Works out a long chain without filling the stack: starts with what was too deep and then goes back up. That is possible
+	* because a computed changes nothing, so its function can be stopped and run again.
+	*/
+	#unroll() {
+		const chain = [this];
+		const inChain = new Set(chain);
+		const watchers = [];
+		isUnrolling = true;
+		version++;
+		try {
+			for (;;) {
+				const deeper = tooDeep;
+				tooDeep = void 0;
+				if (inChain.has(deeper) || chain.length > LONGEST$1) {
+					this.flags = this.flags & 384 | 577;
+					const problem = inChain.has(deeper) ? `This depends on itself: ${describe(deeper)} → … → ${describe(deeper)}.` : `What ${describe(this)} depends on never ends.`;
+					return this.#keep(new Failure(new Error(problem)), changedLast);
+				}
+				chain.push(deeper);
+				inChain.add(deeper);
+				while (!tooDeep) {
+					const next = chain.at(-1);
+					if (next === this) {
+						const hasChanged = this.#workOut();
+						if (!tooDeep) return hasChanged;
+						break;
+					}
+					const watcher = new Watcher$1();
+					watchers.push(watcher);
+					if (this.flags & COLD) watcher.flags |= COLD;
+					try {
+						watcher.track(() => bring(next));
+					} catch (error) {
+						if (error !== TOO_DEEP) throw error;
+					}
+					if (!tooDeep) inChain.delete(chain.pop());
+				}
+			}
+		} finally {
+			tooDeep = void 0;
+			isUnrolling = false;
+			for (const watcher of watchers) watcher.stop();
+		}
+	}
+	unwatched() {
+		this.flags = 257;
+		this.#version = -1;
+		this.depsTail = void 0;
+		forgetOld(this);
+	}
+};
+let ages = 0;
+/** Calls `look` each time that a value has changed. */
+var Watcher$1 = class {
+	/** Whoever was there first hears about a change first. */
+	age = ++ages;
+	flags = WATCHING;
+	deps = void 0;
+	depsTail = void 0;
+	constructor(look) {
+		if (look) this.look = look;
+	}
+	look() {}
+	check() {
+		const { flags } = this;
+		if (!flags) return;
+		const hasChanged = flags & DIRTY || flags & PENDING && checkDirty(this.deps, this);
+		this.flags = WATCHING;
+		if (hasChanged) this.look();
+	}
+	stop() {
+		this.flags = 0;
+		this.depsTail = void 0;
+		forgetOld(this);
+	}
+	/** Runs something and watches every value that it reads right away. */
+	track(work) {
+		const outer = tracking;
+		const outerNewest = newest;
+		tracking = this;
+		this.depsTail = void 0;
+		this.flags = this.flags & COLD | 6;
+		round$1++;
+		try {
+			return work();
+		} finally {
+			tracking = outer;
+			newest = outerNewest;
+			if (this.flags) this.flags = WATCHING;
+			else this.depsTail = void 0;
+			forgetOld(this);
+		}
+	}
+};
+/** Watches a single value. In a batch, `see` may also be called for a value that has changed and then changed back. */
+var ValueWatcher = class extends Watcher$1 {
+	value;
+	constructor(value) {
+		super();
+		this.value = value;
+		const outer = tracking;
+		const outerNewest = newest;
+		tracking = this;
+		round$1++;
+		bring(value);
+		tracking = outer;
+		newest = outerNewest;
+	}
+	look() {
+		bring(this.value);
+		this.see(this.value.content);
+	}
+};
+/** Unlinks what the last run didn't read again. */
+function forgetOld(node) {
+	let old = node.depsTail ? node.depsTail.nextDep : node.deps;
+	while (old) old = unlink(old, node);
+}
+/** The values that `to` was found through, starting with `from`. */
+function wayTo(to, from) {
+	const before = /* @__PURE__ */ new Map();
+	if (from && from !== to) before.set(from, void 0);
+	for (const value of before.keys()) for (let dep = value.deps; dep; dep = dep.nextDep) {
+		const next = dep.dep;
+		if (next === to) {
+			const way = [];
+			for (let step = value; step; step = before.get(step)) way.unshift(step);
+			return way;
+		}
+		if (!before.has(next)) before.set(next, value);
+	}
+	return [];
+}
+function refresh(value) {
+	const { flags } = value;
+	if (flags & DIRTY || flags & PENDING && checkDirty(value.deps, value)) {
+		if (value.update() && value.subs) shallowPropagate(value.subs);
+	} else if (flags & PENDING) value.flags = flags & -33;
+}
+/** Brings a value up to date. Whatever is being worked out depends on it from now on. */
+function bring(value) {
+	const { flags } = value;
+	if (flags !== MUTABLE && flags !== 129) {
+		asked[running.length] = value;
+		if (flags & 772) value.prepare();
+		else if (flags & 48) refresh(value);
+		asked[running.length] = void 0;
+	}
+	if (!tracking) return;
+	if (value.changedAt > newest) newest = value.changedAt;
+	if (!(tracking.flags & COLD)) link(value, tracking, round$1);
+	else if (value.flags & VOLATILE) tracking.flags |= VOLATILE;
+}
+function read(value) {
+	bring(value);
+	return value.flags & BAD ? fail(value) : value.content;
+}
+/** Reads the content as it is, also if it is unknown or a failure. */
+function look(value) {
+	bring(value);
+	return value.content;
+}
+function fail(value) {
+	if (value.content instanceof Failure) throw value.content.error;
+	if (tracking || running.length) throw STILL_UNKNOWN;
+	throw new UnknownValueError(`${describe(value)} is still unknown. Use ifUnknown(…) to say what counts until then.`);
+}
+/** Whether something is being worked out or watched that depends on what is read now. */
+const depends = () => tracking !== void 0;
+/**
+* Whether something is watching what is being worked out. If not, the result only counts for this moment, because nobody
+* would hear about it when the time comes.
+*/
+function isWatched() {
+	if (!tracking) return false;
+	if (!(tracking.flags & COLD)) return true;
+	tracking.flags |= VOLATILE;
+	return false;
+}
+/** Finds what can't be a result, because the function of a computed is easy to get wrong in these two ways. */
+function usable(content) {
+	if (typeof content === "function" && valueOf(content)) throw new TypeError(`The result is ${describe(valueOf(content))} itself. Write () after it to get its value.`);
+	if (typeof content?.then === "function") throw new TypeError("A computed can't wait for something. Use loaded for that.");
+	return content;
+}
+const isSameFailure = (one, other) => one instanceof Failure && other instanceof Failure && String(one.error) === String(other.error);
+/** Where the function that people call keeps the value behind it. */
+const NODE = Symbol("node");
+const valueOf = (accessor) => accessor[NODE];
+const describe = (value) => value.label ? `“${value.label}”` : "a value without a label";
+/** A computed only says what something is. If it could change anything, the result would depend on who asks and when. */
+function refuseInComputed(what) {
+	if (running.length) throw new Error(`${what} can't be used while ${describe(running.at(-1))} is worked out. Use whenever for that.`);
+}
+/** Reads values without depending on them. */
+function untracked(work) {
+	const outer = tracking;
+	tracking = void 0;
+	try {
+		return work();
+	} finally {
+		tracking = outer;
+	}
+}
+/** Changes several values as one step: everything that depends on them sees only the end. */
+function batch(work) {
+	batches++;
+	try {
+		return work();
+	} finally {
+		batches--;
+		settle();
+	}
+}
+/** Whether several changes are being made that count as one. */
+const isInBatch = () => batches > 0;
+/** Lets something run after the current change, one after the other. */
+function enqueue(action) {
+	actions.push(action);
+}
+/**
+* Runs everything that a change leads to: first those who watch find out, in the order in which they started to, and then the
+* actions run one after the other, each of them as one step.
+*/
+function settle() {
+	if (batches || isSettling || running.length || !(watchers.length || actions.length)) return;
+	const outer = tracking;
+	tracking = void 0;
+	isSettling = true;
+	change++;
+	for (let acted = 0; watchers.length || acted < actions.length;) if (watchers.length) {
+		const found = watchers;
+		watchers = [];
+		if (found.length > 1) found.sort((one, other) => one.age - other.age);
+		for (const watcher of found) try {
+			watcher.check();
+		} catch (error) {
+			report(error);
+		}
+	} else try {
+		actions[acted++]();
+	} catch (error) {
+		report(error);
+	}
+	actions = [];
+	isSettling = false;
+	tracking = outer;
+}
+// ../observable/src/time.ts
+const UNITS = {
+	ms: 1,
+	s: 1e3,
+	min: 6e4,
+	h: 36e5,
+	day: 864e5,
+	days: 864e5
+};
+/** The longest time that a timer of JavaScript can take. */
+const LONGEST = 2 ** 31 - 1;
+function milliseconds(time) {
+	const [, amount, unit] = /^(\d+(?:\.\d+)?) (ms|s|min|h|days?)$/.exec(time) ?? [];
+	if (!unit) throw new TypeError(`${JSON.stringify(time)} isn't a time. Write it like "30 s", "5 min", "2 h" or "1 day".`);
+	return Number(amount) * UNITS[unit];
+}
+/** Runs something later, also after more than the 24 days that `setTimeout` can wait. */
+var Timer = class {
+	#run;
+	#timer = void 0;
+	constructor(ms, run) {
+		this.#run = run;
+		this.#wait(ms);
+	}
+	#wait(left) {
+		this.#timer = left > LONGEST ? setTimeout(() => this.#wait(left - LONGEST), LONGEST) : setTimeout(this.#run, left);
+	}
+	stop() {
+		clearTimeout(this.#timer);
+	}
+};
+// ../observable/src/alarm.ts
+/** Changes when a certain time has come. */
+var Alarm = class extends Source {
+	/** When it comes, while somebody waits for it. */
+	at = 1e400;
+	#timer = void 0;
+	constructor() {
+		super(0, void 0);
+	}
+	/** Whether it is this time already. If not, whoever asks is worked out again when it is. */
+	hasCome(at) {
+		const count = read(this);
+		const left = at - Date.now();
+		if (left <= 0) return true;
+		if (isWatched() && this.at !== at) {
+			this.#timer?.stop();
+			this.at = at;
+			this.#timer = new Timer(left, () => {
+				this.at = 1e400;
+				this.set(count + 1, at);
+			});
+		}
+		return false;
+	}
+	unwatched() {
+		this.#timer?.stop();
+		this.at = 1e400;
+	}
+};
+// ../observable/src/events.ts
+/** What is behind every event. */
+var Happening = class {
+	label;
+	constructor(label) {
+		this.label = label;
+	}
+	/** For those that only depend on the time. */
+	nextAt() {}
+	where(test) {
+		return new Where(this, test);
+	}
+};
+var Where = class extends Happening {
+	kind = "where";
+	from;
+	#test;
+	constructor(from, test) {
+		super();
+		this.from = [from];
+		this.#test = test;
+	}
+	listen(listener) {
+		return this.from[0].listen({ hear: (payload, before) => this.#passes(payload[0], before) && listener.hear(payload, before) });
+	}
+	#passes(value, before) {
+		try {
+			return untracked(() => this.#test(value, { before }));
+		} catch (error) {
+			report(error);
+			return false;
+		}
+	}
+};
+var Subscription = class {
+	listener;
+	#all;
+	constructor(all, listener) {
+		this.listener = listener;
+		this.#all = all;
+		all.add(this);
+	}
+	stop() {
+		this.#all.delete(this);
+	}
+};
+var OwnEvent = class extends Happening {
+	kind = "event";
+	from = [];
+	#all = /* @__PURE__ */ new Set();
+	listen(listener) {
+		return new Subscription(this.#all, listener);
+	}
+	fire(...payload) {
+		refuseInComputed("fire");
+		for (const { listener } of [...this.#all]) listener.hear(payload);
+		settle();
+	}
+};
+/** Makes an event that your code fires: `const pressed = event()`, or `event<string>()` if it comes with a value. */
+function event(options) {
+	return new OwnEvent(options?.label);
+}
+var ChangedEvent = class extends Happening {
+	kind = "changed";
+	value;
+	constructor(value) {
+		super();
+		this.value = value;
+	}
+	get from() {
+		return [this.value];
+	}
+	listen(listener) {
+		return new ChangeWatcher(this.value, listener);
+	}
+};
+var ChangeWatcher = class extends ValueWatcher {
+	#listener;
+	#before;
+	constructor(value, listener) {
+		super(value);
+		this.#listener = listener;
+		this.#before = value.isGood ? value.content : unknown;
+	}
+	see(now) {
+		if (now === unknown || now instanceof Failure || same(this.#before, now)) return;
+		const before = this.#before === unknown ? void 0 : this.#before;
+		this.#before = now;
+		this.#listener.hear([now], before);
+	}
+};
+var TruthEvent = class extends Happening {
+	kind = "became true";
+	value;
+	constructor(value) {
+		super();
+		this.value = value;
+	}
+	get from() {
+		return [this.value];
+	}
+	listen(listener) {
+		return new TruthWatcher(this.value, false, listener);
+	}
+};
+/**
+* A condition that is unknown for a while and then still true hasn't become true again. In a batch, only what it is at the
+* end counts.
+*/
+var TruthWatcher = class extends ValueWatcher {
+	#listener;
+	#truth;
+	#wasTrue = false;
+	#isOver = false;
+	constructor(value, isNowEnough, listener, truth) {
+		super(value);
+		this.#listener = listener;
+		this.#truth = truth;
+		if (truth) this.#wasTrue = truth.wasTrue;
+		if (isNowEnough && isInBatch()) enqueue(() => !this.#isOver && this.look());
+		else if (isNowEnough || !value.isGood) this.see(value.content);
+		else this.#wasTrue = Boolean(value.content);
+	}
+	stop() {
+		this.#isOver = true;
+		super.stop();
+	}
+	see(now) {
+		if (now instanceof Failure) return report(now.error);
+		if (now === unknown) return;
+		const isTrue = Boolean(now);
+		const isNew = isTrue && !this.#wasTrue;
+		if (isTrue !== this.#wasTrue) this.#truth?.note(isTrue);
+		this.#wasTrue = isTrue;
+		if (isNew) this.#listener.hear([]);
+	}
+};
+/** A function as a value that can be watched. */
+const conditionOf = (condition) => valueOf(condition) ?? new Derived(condition, void 0);
+/** Happens each time that a condition turns from false to true: `whenever(becameTrue(() => temperature() > 25), …)`. */
+function becameTrue(condition) {
+	return new TruthEvent(conditionOf(condition));
+}
+/** What listens to several events. */
+var Several = class {
+	#parts;
+	constructor(parts) {
+		this.#parts = parts;
+	}
+	stop() {
+		for (const part of this.#parts) part.stop();
+	}
+};
+var AnyEvent = class extends Happening {
+	kind = "any of";
+	from;
+	constructor(from) {
+		super();
+		this.from = from;
+	}
+	listen(listener) {
+		return new Several(this.from.map((event) => listen(event, listener)));
+	}
+	/** Only if all of them know it. */
+	nextAt() {
+		const all = this.from.map((event) => event.nextAt());
+		return all.includes(void 0) ? void 0 : Math.min(...all);
+	}
+};
+/** Happens each time that any of these events happens. */
+function anyOf(...events) {
+	if (!events.every((event) => event instanceof Happening)) throw new TypeError("anyOf only takes events. For conditions, use || in a function: () => isOpen() || isWarm().");
+	return new AnyEvent(events);
+}
+var Ticks = class {
+	#ms;
+	#listener;
+	#next = Date.now();
+	#timer;
+	constructor(ms, listener) {
+		this.#ms = ms;
+		this.#listener = listener;
+		this.#plan();
+	}
+	#plan() {
+		this.#next = Math.max(this.#next + this.#ms, Date.now());
+		this.#timer = new Timer(this.#next - Date.now(), () => {
+			this.#plan();
+			this.#listener.hear([]);
+			settle();
+		});
+	}
+	stop() {
+		this.#timer.stop();
+	}
+};
+var EveryEvent = class extends Happening {
+	kind = "every";
+	from = [];
+	#ms;
+	constructor(time) {
+		super(`Every ${time}`);
+		this.#ms = milliseconds(time);
+		if (!this.#ms) throw new RangeError("Something can't happen every 0 ms.");
+	}
+	listen(listener) {
+		return new Ticks(this.#ms, listener);
+	}
+};
+/** Happens again and again, the first time after this time: `whenever(every("10 min"), …)`. */
+function every(time) {
+	return new EveryEvent(time);
+}
+/** Tells the listener each time that something happens. If it is a condition, one that is true already counts, too. */
+function listen(trigger, listener, truth) {
+	if (trigger instanceof Value) return new TruthWatcher(trigger, true, listener, truth);
+	if (trigger instanceof Happening) return trigger.listen(listener);
+	if (typeof trigger === "function") return new TruthWatcher(conditionOf(trigger), true, listener, truth);
+	throw new TypeError("This needs an event, an observable or a function, such as () => temperature() > 25.");
+}
+// ../observable/src/values.ts
+/** What the function of a computed gives back for a content that it passes on. */
+function pass(content) {
+	if (content instanceof Failure) throw content.error;
+	return content;
+}
+/** A computed that belongs to a value, such as `door.isOpen.hasBeenTrueFor("5 min")`. There is one of each, so asking twice is fine. */
+function own(source, name, make) {
+	let all = owned.get(source);
+	if (!all) owned.set(source, all = /* @__PURE__ */ new Map());
+	let found = all.get(name);
+	if (!found) all.set(name, found = accessor(new Derived(make(), source.label && `${source.label} ${name}`), readable));
+	return found;
+}
+const owned = /* @__PURE__ */ new WeakMap();
+const readable = {
+	__proto__: Function.prototype,
+	get label() {
+		return this[NODE].label;
+	},
+	get changed() {
+		return new ChangedEvent(this[NODE]);
+	},
+	get becameTrue() {
+		return becameTrue(this);
+	},
+	get becameFalse() {
+		const source = this[NODE];
+		return becameTrue(own(source, "is false", () => () => !pass(look(source))));
+	},
+	get isKnown() {
+		const source = this[NODE];
+		return own(source, "is known", () => () => pass(look(source)) !== unknown);
+	},
+	ifUnknown(fallback) {
+		return look(this[NODE]) === unknown ? fallback : this();
+	},
+	hasBeenTrueFor(time) {
+		const source = this[NODE];
+		const ms = milliseconds(time);
+		return own(source, `for ${time}`, () => {
+			const alarm = new Alarm();
+			return () => this() ? alarm.hasCome(source.changedAt + ms) : false;
+		});
+	},
+	hasBeenFalseFor(time) {
+		const source = this[NODE];
+		const ms = milliseconds(time);
+		return own(source, `false for ${time}`, () => {
+			const alarm = new Alarm();
+			return () => this() ? false : alarm.hasCome(source.changedAt + ms);
+		});
+	},
+	debounced(time) {
+		const source = this[NODE];
+		const ms = milliseconds(time);
+		return own(source, `debounced ${time}`, () => {
+			const alarm = new Alarm();
+			let settled = untracked(() => look(source));
+			return () => {
+				const now = look(source);
+				if (!same(now, settled) && alarm.hasCome(source.changedAt + ms)) settled = now;
+				return pass(settled);
+			};
+		});
+	},
+	atMostEvery(time) {
+		const source = this[NODE];
+		const ms = milliseconds(time);
+		return own(source, `at most every ${time}`, () => {
+			const alarm = new Alarm();
+			let shown = untracked(() => look(source));
+			let shownAt = -1e400;
+			return () => {
+				const now = look(source);
+				if (!same(now, shown) && alarm.hasCome(shownAt + ms)) {
+					shown = now;
+					shownAt = Date.now();
+				}
+				return pass(shown);
+			};
+		});
+	},
+	/** `temperature > 25` would compare the function itself, which is always false. */
+	[Symbol.toPrimitive]() {
+		throw new TypeError(`This uses ${describe(this[NODE])} itself. Write () after it to get its value.`);
+	}
+};
+const settable = {
+	__proto__: readable,
+	set(value) {
+		refuseInComputed("set");
+		this[NODE].set(value);
+	},
+	update(change) {
+		refuseInComputed("update");
+		this[NODE].set(change(untracked(this)));
+	},
+	toggle() {
+		refuseInComputed("toggle");
+		this[NODE].set(!untracked(this));
+	}
+};
+function readThis() {
+	return read(this);
+}
+function accessor(value, methods) {
+	const get = readThis.bind(value);
+	get[NODE] = value;
+	value.accessor = get;
+	return Object.setPrototypeOf(get, methods);
+}
+function observable(...[value, options]) {
+	return accessor(new Source(arguments.length ? value : unknown, options?.label), settable);
+}
+/**
+* Makes a value that is worked out from others, and again whenever one of them has changed:
+*
+*     const isDark = computed(() => sun.isDown() && !lamp.isOn());
+*
+* The function only works something out. It can't set or start anything.
+*/
+function computed(work, options) {
+	return accessor(new Derived(work, options?.label), readable);
+}
+/** The time, as a value that changes with each full step: `const now = clock("1 min")`. */
+function clock(step = "1 s") {
+	const ms = milliseconds(step);
+	if (36e5 % ms) throw new RangeError(`An hour can't be divided into steps of ${step}. Use one like "1 s", "5 min" or "1 h".`);
+	let found = clocks.get(ms);
+	if (!found) {
+		const alarm = new Alarm();
+		found = computed(() => {
+			const now = Date.now();
+			const offset = new Date(now).getTimezoneOffset() * 6e4;
+			const begin = Math.floor((now - offset) / ms) * ms + offset;
+			alarm.hasCome(begin + ms);
+			return new Date(begin);
+		}, { label: "Time" });
+		clocks.set(ms, found);
+	}
+	return found;
+}
+const clocks = /* @__PURE__ */ new Map();
+// ../observable/src/runs.ts
+/** Older engines don't have it yet. */
+const DISPOSE = Symbol.dispose ?? Symbol.for("Symbol.dispose");
+/** A single run of a function, with everything that it starts. */
+var Run = class {
+	#holder;
+	/** The run that this was started in. */
+	outer;
+	/** The one that all of this comes from in the end, such as that of the outermost scope. */
+	root;
+	/** Counts the runs of the same holder. */
+	number;
+	/** For a run that is about a change. */
+	before = void 0;
+	startedAt = 0;
+	/** Reactions and scopes that it has started. */
+	#parts = void 0;
+	#waits = void 0;
+	/** Waits that nobody has awaited yet. */
+	#loose = void 0;
+	#hasEnded = false;
+	/** The run was cancelled while it waited for something that the library doesn't know. The next wait throws this. */
+	#owed = void 0;
+	#reason = void 0;
+	#controller = void 0;
+	#isSignalUsed = false;
+	constructor(holder, outer, number = 1) {
+		this.#holder = holder;
+		this.outer = outer;
+		this.root = outer?.root ?? this;
+		this.number = number;
+	}
+	get signal() {
+		this.#controller ??= new AbortController();
+		if (this.isCancelled) this.#controller.abort(this.#reason);
+		return this.#controller.signal;
+	}
+	/** The holder may have let go of this before it was cancelled itself, so nobody has told this about it. */
+	get isCancelled() {
+		if (!this.#reason && !this.#holder.keeps(this)) this.cancel();
+		return this.#reason !== void 0;
+	}
+	get pauses() {
+		return this.#waits?.values() ?? [];
+	}
+	/** Throws in the function where it waits, but only once. So what it does in `finally` can wait for something again. */
+	cancel() {
+		if (this.#reason) return;
+		this.#reason = new CancelledError();
+		if (this.#waits?.size) for (const cancel of [...this.#waits.keys()]) cancel(this.#reason);
+		else this.#owed = this.#reason;
+		this.#controller?.abort(this.#reason);
+		if (this.#parts) for (const part of [...this.#parts]) part.cancel();
+		this.#tellHolder();
+	}
+	/** What the next wait has to throw, because the run was cancelled before it. */
+	takeOwed() {
+		if (!this.isCancelled) return void 0;
+		const owed = this.#owed;
+		this.#owed = void 0;
+		return owed;
+	}
+	add(part) {
+		(this.#parts ??= /* @__PURE__ */ new Set()).add(part);
+		if (this.#hasEnded) this.#holder.hold(this);
+	}
+	remove(part) {
+		if (this.#parts?.delete(part)) this.#tellHolder();
+	}
+	addWait(cancel, pause) {
+		(this.#waits ??= /* @__PURE__ */ new Map()).set(cancel, pause);
+		if (this.#hasEnded) this.#holder.hold(this);
+	}
+	removeWait(cancel) {
+		if (this.#waits?.delete(cancel)) this.#tellHolder();
+	}
+	addLoose(wait) {
+		(this.#loose ??= /* @__PURE__ */ new Set()).add(wait);
+	}
+	removeLoose(wait) {
+		this.#loose?.delete(wait);
+	}
+	/** The function has ended. What it has started goes on, and `isSignalUsed` says whether something may still need the signal. */
+	end(name, error, isSignalUsed) {
+		this.#hasEnded = true;
+		this.#isSignalUsed = isSignalUsed && this.#controller !== void 0;
+		if (error !== void 0) {
+			if (!isCancelled(error)) this.#report(error);
+		} else if (this.#loose?.size) {
+			for (const wait of this.#loose) wait.catch(() => {});
+			this.#report(/* @__PURE__ */ new Error(`Write await in front of untilAsync and delayAsync: ${name} has ended without waiting for it.`));
+		}
+		this.#loose = void 0;
+		if (this.isCancelled) this.#owed = void 0;
+		this.#tellHolder();
+	}
+	/** Whoever hears of it can find out which run it was. */
+	#report(error) {
+		within(this, report, error);
+	}
+	#tellHolder() {
+		if (!this.#hasEnded) return;
+		if (this.#waits?.size || this.#parts?.size || this.#isSignalUsed && !this.#reason) this.#holder.hold(this);
+		else this.#holder.letGo(this);
+	}
+};
+/** For browsers, which can't tell yet. `Wait` says when code goes on after an `await` and which run it belongs to. */
+var Simple = class {
+	#run = void 0;
+	run(run, work, ...given) {
+		const outer = this.#run;
+		this.#run = run;
+		try {
+			return work(...given);
+		} finally {
+			this.#run = outer;
+		}
+	}
+	getStore() {
+		return this.#run;
+	}
+	/**
+	* The code after an `await` runs in a microtask of its own, which `goOn` adds to the queue. So the run is known in between
+	* the two that are added right before and after it, whatever else is in the queue.
+	*/
+	goOn(run, goOn) {
+		queueMicrotask(() => this.#run = run);
+		this.run(run, goOn);
+		queueMicrotask(() => this.#run = void 0);
+	}
+};
+let carrier;
+function findCarrier() {
+	const { AsyncContext, process } = globalThis;
+	if (AsyncContext) {
+		const variable = new AsyncContext.Variable();
+		return {
+			run: (run, work, ...given) => variable.run(run, work, ...given),
+			getStore: () => variable.get()
+		};
+	}
+	const hooks = process?.getBuiltinModule?.("node:async_hooks");
+	return hooks ? new hooks.AsyncLocalStorage() : new Simple();
+}
+/** Runs a function so that everything it starts, also later, belongs to this run. */
+function within(run, work, ...given) {
+	return (carrier ??= findCarrier()).run(run, work, ...given);
+}
+const currentRun = () => carrier?.getStore();
+var OwnScope = class {
+	#outer = currentRun();
+	#run = new Run(this, this.#outer);
+	#isCancelled = false;
+	start(work) {
+		if (this.#outer?.isCancelled) this.#isCancelled = true;
+		let result;
+		try {
+			result = within(this.#run, work);
+		} catch (error) {
+			this.cancel();
+			throw error;
+		}
+		const end = (error) => this.#run.end("a scope", error, false);
+		if (typeof result?.then !== "function") return end();
+		this.hold();
+		result.then(() => end(), (error) => end(error ?? /* @__PURE__ */ new Error("Rejected without an error.")));
+	}
+	hold() {
+		if (!this.#isCancelled) this.#outer?.add(this);
+	}
+	letGo() {
+		this.#outer?.remove(this);
+	}
+	keeps() {
+		return !this.#isCancelled;
+	}
+	run(work) {
+		return within(this.#run, work);
+	}
+	cancel() {
+		this.#isCancelled = true;
+		this.#run.cancel();
+		this.letGo();
+	}
+	[DISPOSE]() {
+		this.cancel();
+	}
+};
+/**
+* Runs a function and keeps everything together that it starts, also later. `cancel()` ends all of it:
+*
+*     const page = scope(() => {
+*       whenever(search.changed, () => list.reload());
+*       once(user.isKnown, () => greet());
+*     });
+*     page.cancel();
+*/
+function scope(work) {
+	const found = new OwnScope();
+	found.start(work);
+	return found;
+}
+/** The promise of a wait. It notices whether somebody awaits it, so that a forgotten `await` doesn't go unnoticed. */
+var Wait = class Wait extends Promise {
+	#run = void 0;
+	static get [Symbol.species]() {
+		return Promise;
+	}
+	belongsTo(run) {
+		this.#run = run;
+		run?.addLoose(this);
+		return this;
+	}
+	/**
+	* For engines that can't tell which run the code after an `await` belongs to, if somebody changes the code beforehand:
+	* `await x` becomes `await carry(x)`.
+	*/
+	static carry(value) {
+		const run = currentRun();
+		if (!run || value instanceof Wait) return value;
+		const wait = new Wait((resolve) => resolve(value));
+		wait.#run = run;
+		return wait;
+	}
+	then(done, failed) {
+		const run = this.#run;
+		if (failed) run?.removeLoose(this);
+		if (!run || !(carrier instanceof Simple)) return super.then(done, failed);
+		const simple = carrier;
+		const inRun = (goOn) => goOn && ((input) => {
+			let result;
+			simple.goOn(run, () => result = goOn(input));
+			return result;
+		});
+		return super.then(inRun(done), inRun(failed));
+	}
+};
+// ../observable/src/activity.ts
+const onActivities = /* @__PURE__ */ new Set();
+function subscribe(all, listener) {
+	const outer = currentRun();
+	const own = (what) => listener(what);
+	const cancel = () => {
+		all.delete(own);
+		outer?.remove(subscription);
+	};
+	const subscription = {
+		cancel,
+		[DISPOSE]: cancel
+	};
+	if (!outer?.isCancelled) {
+		all.add(own);
+		outer?.add(subscription);
+	}
+	return subscription;
+}
+/** Calls the function for everything that `whenever` and `once` do from now on, and for each new one. */
+const onActivity = (listener) => subscribe(onActivities, listener);
+/**
+* Calls the function for errors that no code can catch, such as one in a function that ran because something changed. As
+* long as somebody does this, they don't go to the console.
+*/
+const onError = (listener) => subscribe(onErrors, listener);
+function note(what, reaction, run, error) {
+	if (!onActivities.size) return;
+	const activity = {
+		what,
+		reaction,
+		...run && { run },
+		...error !== void 0 && { error }
+	};
+	for (const listener of [...onActivities]) try {
+		listener(activity);
+	} catch (problem) {
+		report(problem);
+	}
+}
+// ../observable/src/reactions.ts
+/** How often a reaction may run after a single change. More than that means that reactions keep causing each other. */
+const MOST_IN_A_ROW$1 = 1e3;
+/** How many runs of one reaction can go on or wait for their turn. More than that means that they never end. */
+const MOST_AT_ONCE = 1e3;
+/** Those that have run suspiciously often after the current change. */
+let busy = [];
+let isEndless = false;
+function reportEndless() {
+	report(/* @__PURE__ */ new Error(`${busy.join(" and ")} kept causing each other, so they were stopped until the next change.`));
+	isEndless = false;
+}
+let remembers;
+/**
+* For a program that ends and starts again while the world goes on, such as one for a home. The function is asked for each
+* condition of `whenever` and `once` whether it was true at the end.
+*/
+function rememberConditions(remember) {
+	remembers = remember;
+}
+/** What is behind every reaction. */
+var OwnReaction = class {
+	label;
+	trigger;
+	#action;
+	#ifRunning;
+	#rest;
+	#isOnce;
+	/** What this was started in. */
+	#outer;
+	#signal = void 0;
+	#onAbort = void 0;
+	/** What tells this that it has happened, or that it is over. */
+	#parts = [];
+	/** Whose function is still waiting for something. */
+	#runs = void 0;
+	/** Whose function has ended, but what it has started goes on. */
+	#left = void 0;
+	#latest = 0;
+	#queue = void 0;
+	/** What has happened already, but runs only after everything that came before. */
+	#planned = 0;
+	#startedAt = 0;
+	#change = 0;
+	#inARow = 0;
+	#isListening = true;
+	#isCancelled = false;
+	#isFull = false;
+	constructor(trigger, action, options, isOnce) {
+		refuseInComputed(isOnce ? "once" : "whenever");
+		const { label, signal, stopWhen, maxWait, ifRunning = "skip", atMostEvery } = options;
+		this.trigger = typeof trigger === "function" ? conditionOf(trigger) : trigger;
+		this.label = label;
+		this.#action = action;
+		this.#ifRunning = ifRunning;
+		this.#rest = atMostEvery ? milliseconds(atMostEvery) : 0;
+		this.#isOnce = isOnce;
+		this.#outer = currentRun();
+		if (signal?.aborted || this.#outer?.isCancelled) {
+			this.#isListening = false;
+			return;
+		}
+		try {
+			const truth = typeof trigger === "function" ? remembers?.(trigger, action) : void 0;
+			this.#keep(listen(this.trigger, this, truth));
+			if (stopWhen && this.#isListening) this.#keep(listen(stopWhen, { hear: () => this.#stop() }));
+			if (maxWait && this.#isListening) this.#keep(new Timer(milliseconds(maxWait), () => this.#stop()));
+		} catch (error) {
+			this.cancel();
+			throw error;
+		}
+		if (signal) {
+			this.#signal = signal;
+			this.#onAbort = () => this.cancel();
+			signal.addEventListener("abort", this.#onAbort);
+		}
+		this.#outer?.add(this);
+		note("created", this);
+		this.#letGo();
+		settle();
+	}
+	get state() {
+		return this.#runs?.size ? "running" : this.#isListening ? "waiting" : "ended";
+	}
+	get isOnce() {
+		return this.#isOnce;
+	}
+	/** The runs that wait for something in the middle of the function. */
+	get runs() {
+		return this.#runs ?? [];
+	}
+	cancel() {
+		this.#isCancelled = true;
+		this.#queue = void 0;
+		this.#stop();
+		for (const run of [...this.#runs ?? [], ...this.#left ?? []]) run.cancel();
+	}
+	[DISPOSE]() {
+		this.cancel();
+	}
+	get #name() {
+		return this.label ? `“${this.label}”` : "a reaction without a label";
+	}
+	/** Something that was true already may have ended this before the part could be kept. */
+	#keep(part) {
+		if (this.#isListening) this.#parts.push(part);
+		else part.stop();
+	}
+	#stop() {
+		if (!this.#isListening) return;
+		this.#isListening = false;
+		for (const part of this.#parts) part.stop();
+		this.#parts = [];
+		this.#letGo();
+	}
+	/** Once nothing can happen any more, nobody needs to know about this. */
+	#letGo() {
+		if (this.#isListening || this.#planned || this.#runs?.size || this.#left?.size) return;
+		if (this.#onAbort) this.#signal?.removeEventListener("abort", this.#onAbort);
+		this.#onAbort = void 0;
+		this.#outer?.remove(this);
+	}
+	hold(run) {
+		(this.#left ??= /* @__PURE__ */ new Set()).add(run);
+	}
+	letGo(run) {
+		this.#left?.delete(run);
+		this.#letGo();
+	}
+	keeps(run) {
+		return !this.#isCancelled && (this.#ifRunning === "parallel" || run.number === this.#latest);
+	}
+	/** What it has reacted to has happened. */
+	hear(...occasion) {
+		this.#planned++;
+		enqueue(() => {
+			this.#planned--;
+			if (!this.#isCancelled && this.#isWanted(occasion)) this.#start(...occasion);
+			this.#letGo();
+		});
+		if (this.#isOnce) this.#stop();
+	}
+	/** Whether to start now, or not at all, or later. */
+	#isWanted(occasion) {
+		if (this.#change !== change) {
+			this.#change = change;
+			this.#inARow = 0;
+			if (busy.length) busy = [];
+		}
+		this.#inARow++;
+		if (this.#inARow === MOST_IN_A_ROW$1 / 2) busy.push(this.#name);
+		if (this.#inARow > MOST_IN_A_ROW$1) {
+			if (!isEndless) enqueue(reportEndless);
+			isEndless = true;
+			return false;
+		}
+		const isTooSoon = this.#rest !== 0 && this.#isResting();
+		const running = this.#runs?.size ?? 0;
+		if (!isTooSoon && !running) return true;
+		if (isTooSoon || this.#ifRunning === "skip" || this.#isTooMuch(running + (this.#queue?.length ?? 0))) note("skipped", this);
+		else if (this.#ifRunning === "parallel") return true;
+		else if (this.#ifRunning === "queue") (this.#queue ??= []).push(occasion);
+		else {
+			this.#queue = [occasion];
+			for (const run of this.#runs) run.cancel();
+		}
+		return false;
+	}
+	#isResting() {
+		const rested = Date.now() - this.#startedAt;
+		return rested >= 0 && rested < this.#rest;
+	}
+	#isTooMuch(count) {
+		const wasFull = this.#isFull;
+		this.#isFull = count >= MOST_AT_ONCE;
+		if (this.#isFull && !wasFull) report(/* @__PURE__ */ new Error(`${MOST_AT_ONCE} runs of ${this.#name} haven't ended, so it doesn't start any more until one of them has.`));
+		return this.#isFull;
+	}
+	#start(payload, before) {
+		const run = new Run(this, this.#outer, ++this.#latest);
+		run.before = before;
+		if (this.#left?.size && this.#ifRunning !== "parallel") for (const old of [...this.#left]) old.cancel();
+		if (this.#rest) this.#startedAt = Date.now();
+		note("started", this, run);
+		let result;
+		try {
+			result = within(run, this.#action, ...payload, run);
+		} catch (error) {
+			return this.#end(run, error);
+		}
+		if (typeof result?.then !== "function") return this.#end(run, void 0, true);
+		run.startedAt = Date.now();
+		(this.#runs ??= /* @__PURE__ */ new Set()).add(run);
+		if (this.#isCancelled) run.cancel();
+		result.then(() => this.#next(run), (error) => this.#next(run, error ?? /* @__PURE__ */ new Error("Rejected without an error.")));
+	}
+	#end(run, error, wasQuick = false) {
+		run.end(this.#name, error, wasQuick || !(this.#isOnce || this.#ifRunning === "parallel"));
+		note(run.isCancelled ? "cancelled" : error === void 0 ? "finished" : "failed", this, run, error);
+	}
+	#next(run, error) {
+		this.#runs.delete(run);
+		this.#end(run, error);
+		if (this.#queue?.length) {
+			this.#planned++;
+			enqueue(() => {
+				this.#planned--;
+				const occasion = this.#queue?.shift();
+				if (occasion) this.#start(...occasion);
+				this.#letGo();
+			});
+		}
+		this.#letGo();
+		settle();
+	}
+};
+/**
+* Runs the function each time that an event happens or a condition becomes true:
+*
+*     whenever(door.opened, () => light.turnOn());
+*     whenever(() => temperature() > 25, () => fan.start());
+*
+* If the condition is true already, the function runs right away. `isHot.becameTrue` is an event and only happens later.
+*/
+function whenever$1(what, action, options = {}) {
+	return new OwnReaction(what, action, options, false);
+}
+/** Like `whenever`, but only a single time. */
+function once$1(what, action, options = {}) {
+	return new OwnReaction(what, action, options, true);
+}
+// src/host.ts
+let around;
+function connect(host) {
+	around = host;
+}
+function host() {
+	if (!around) throw new Error("This only works in a rule of the hub.");
+	return around;
+}
+// src/clock.ts
+const MINUTE = 6e4;
+const DAY = 1440 * MINUTE;
+const WEEKDAYS = [
+	"Sunday",
+	"Monday",
+	"Tuesday",
+	"Wednesday",
+	"Thursday",
+	"Friday",
+	"Saturday"
+];
+/** In milliseconds after midnight. */
+function sinceMidnight(time) {
+	const [, hours, minutes] = /^(\d\d?):(\d\d)$/.exec(time) ?? [];
+	if (!minutes || Number(hours) > 23 || Number(minutes) > 59) throw new TypeError(`${JSON.stringify(time)} isn't a time of day. Write it like "07:00" or "22:30".`);
+	return (Number(hours) * 60 + Number(minutes)) * MINUTE;
+}
+/** What the clocks at home show, as if they were in Greenwich. So the functions of `Date` that begin with `getUTC` say it. */
+const shownAt = (at) => at + host().offset(at) * MINUTE;
+/** When clocks at home will show this. An hour that is left out in spring counts as the one after it. */
+function whenShown(shown) {
+	const guess = shown - host().offset(shown) * MINUTE;
+	return shown - host().offset(guess) * MINUTE;
+}
+const midnight = (shown) => Math.floor(shown / DAY) * DAY;
+/** The next time that the clocks at home show this time of day. */
+function next(time, after) {
+	const today = midnight(shownAt(after));
+	for (let day = 0;; day++) {
+		const found = whenShown(today + day * DAY + time);
+		if (found > after) return found;
+	}
+}
+/** Something that happens at moments that can be worked out. */
+var Moments = class extends Happening {
+	kind = "every";
+	from = [];
+	#next;
+	#isAboutPlace;
+	constructor(label, next, isAboutPlace = false) {
+		super(label);
+		this.#next = next;
+		this.#isAboutPlace = isAboutPlace;
+	}
+	nextAt() {
+		return this.#next(Date.now());
+	}
+	listen(listener) {
+		let timer;
+		let isOver = false;
+		const plan = (after) => {
+			timer?.stop();
+			const at = this.#next(after);
+			timer = new Timer((at ?? after + DAY) - Date.now(), () => {
+				plan(Math.max(Date.now(), at ?? 0));
+				if (isOver || at === void 0) return;
+				listener.hear([]);
+				settle();
+			});
+		};
+		plan(Date.now());
+		const moved = this.#isAboutPlace ? placeChanged(() => plan(Date.now())) : void 0;
+		return { stop() {
+			isOver = true;
+			timer?.stop();
+			moved?.stop();
+		} };
+	}
+};
+/** Happens every day at this time: `whenever(at("07:00"), …)`. */
+function at(time, { on } = {}) {
+	const ms = sinceMidnight(time);
+	const isWanted = (moment) => !on || on.includes(WEEKDAYS[new Date(shownAt(moment)).getUTCDay()]);
+	if (on && !on.length) throw new TypeError("This needs at least one day.");
+	const find = (after) => {
+		let found = next(ms, after);
+		while (!isWanted(found)) found = next(ms, found);
+		return found;
+	};
+	return new Moments(on ? `${time} on ${on.join(", ")}` : `Every day at ${time}`, find);
+}
+/** One value for each time span that somebody asks for. */
+const spans = /* @__PURE__ */ new Map();
+const time = {
+	/**
+	* Whether it's between these two times of day at home, also over midnight:
+	*
+	*     const isNight = computed(() => time.isBetween("23:00", "06:00"));
+	*/
+	isBetween(from, to) {
+		const key = `${from} ${to}`;
+		let found = spans.get(key);
+		if (!found) {
+			const [begins, ends] = [sinceMidnight(from), sinceMidnight(to)];
+			const alarm = new Alarm();
+			found = computed(() => {
+				const now = Date.now();
+				const [begin, end] = [next(begins, now), next(ends, now)];
+				alarm.hasCome(Math.min(begin, end));
+				return end < begin;
+			}, { label: `Between ${from} and ${to}` });
+			spans.set(key, found);
+		}
+		return found();
+	},
+	/** The day of the week at home. */
+	weekday() {
+		return today();
+	},
+	isWeekend() {
+		return ["Saturday", "Sunday"].includes(today());
+	}
+};
+const dayAlarm = new Alarm();
+const today = computed(() => {
+	const now = Date.now();
+	dayAlarm.hasCome(next(0, now));
+	return WEEKDAYS[new Date(shownAt(now)).getUTCDay()];
+}, { label: "Day of the week" });
+/** Where the home is, if that is known. The host sets it. */
+const place = observable(void 0);
+var PlaceWatcher = class extends ValueWatcher {
+	#moved;
+	constructor(moved) {
+		super(valueOf(place));
+		this.#moved = moved;
+	}
+	see() {
+		this.#moved();
+	}
+};
+const placeChanged = (moved) => new PlaceWatcher(moved);
+const RADIANS = Math.PI / 180;
+/** How many degrees the middle of the sun is over the horizon. Right to a tenth of a degree, which is half a minute. */
+function heightOfSun(at, latitude, longitude) {
+	const days = at / DAY + 2440587.5 - 2451545;
+	const anomaly = (357.529 + .98560028 * days) * RADIANS;
+	const along = (280.459 + .98564736 * days + 1.915 * Math.sin(anomaly) + .02 * Math.sin(2 * anomaly)) * RADIANS;
+	const tilt = (23.439 - 36e-8 * days) * RADIANS;
+	const ascension = Math.atan2(Math.cos(tilt) * Math.sin(along), Math.cos(along));
+	const declination = Math.asin(Math.sin(tilt) * Math.sin(along));
+	const hour = (280.46061837 + 360.98564736629 * days + longitude) * RADIANS - ascension;
+	const wide = latitude * RADIANS;
+	return Math.asin(Math.sin(wide) * Math.sin(declination) + Math.cos(wide) * Math.cos(declination) * Math.cos(hour)) / RADIANS;
+}
+/** When the upper edge of the sun is at the horizon, because the air bends its light and it isn't a point. */
+const HORIZON = -.833;
+const STEP = 5 * MINUTE;
+/** When the sun passes this height next, going up or down. Undefined if it doesn't within a day. */
+function passes(height, after, isRising) {
+	const home = untracked(place);
+	if (!home) return void 0;
+	const isOver = (at) => heightOfSun(at, home.latitude, home.longitude) > height;
+	let was = isOver(after);
+	for (let from = after; from < after + DAY + STEP; from += STEP) {
+		const is = isOver(from + STEP);
+		if (is === was) continue;
+		was = is;
+		if (isRising !== void 0 && isRising !== is) continue;
+		let [before, behind] = [from, from + STEP];
+		while (behind - before > 1e3) {
+			const middle = (before + behind) / 2;
+			if (isOver(middle) === is) behind = middle;
+			else before = middle;
+		}
+		return Math.ceil(behind);
+	}
+}
+const heights = /* @__PURE__ */ new Map();
+function isOver(height) {
+	let found = heights.get(height);
+	if (!found) {
+		const alarm = new Alarm();
+		found = computed(() => {
+			const home = place();
+			if (!home) throw new Error("The hub doesn't know where the home is. Set the address in the settings first.");
+			const now = Date.now();
+			alarm.hasCome(passes(height, now) ?? now + DAY);
+			return heightOfSun(now, home.latitude, home.longitude) > height;
+		}, { label: height === HORIZON ? "The sun is up" : `The sun is above ${height}°` });
+		heights.set(height, found);
+	}
+	return found();
+}
+/** The sun at home. */
+const sun = {
+	isUp: () => isOver(HORIZON),
+	isDown: () => !isOver(HORIZON),
+	/** Whether it's lower than this many degrees. At -6 it's too dark outside to read, and at 0 it has just set. */
+	isBelow: (degrees) => !isOver(degrees),
+	/** Happens each morning when it comes up. */
+	rises: new Moments("Sunrise", (after) => passes(HORIZON, after, true), true),
+	/** Happens each evening when it goes down. */
+	sets: new Moments("Sunset", (after) => passes(HORIZON, after, false), true)
+};
+// src/units.ts
+/** What all amounts can do. Compare them with <, >, <= and >=. */
+var Amount = class Amount {
+	/** In the unit that everything here is kept in. */
+	#number;
+	constructor(number) {
+		if (!Number.isFinite(number)) throw new RangeError(`${number} isn't an amount.`);
+		this.#number = number;
+	}
+	/** Whether this is the same amount. `===` compares two objects and is always false. */
+	equals(other) {
+		return other instanceof Amount && other.constructor === this.constructor && Math.abs(other.#number - this.#number) < 1e-9;
+	}
+	/** So that < and > work. */
+	valueOf() {
+		return this.#number;
+	}
+};
+const round = (number, digits) => String(Number(number.toFixed(digits)));
+/** An amount of something that can be added up. */
+var Quantity = class extends Amount {
+	plus(other) {
+		return this.#of(this.valueOf() + other.valueOf());
+	}
+	minus(other) {
+		return this.#of(this.valueOf() - other.valueOf());
+	}
+	times(factor) {
+		return this.#of(this.valueOf() * factor);
+	}
+	#of(number) {
+		return new this.constructor(number);
+	}
+};
+/** How warm something is: `celsius(20)` or `fahrenheit(68)`. */
+var Temperature = class Temperature extends Amount {
+	get celsius() {
+		return this.valueOf();
+	}
+	get fahrenheit() {
+		return this.valueOf() * 1.8 + 32;
+	}
+	plus(difference) {
+		return new Temperature(this.valueOf() + difference.valueOf());
+	}
+	minus(difference) {
+		return new Temperature(this.valueOf() - difference.valueOf());
+	}
+	/** How much warmer this is: `inside.differenceTo(outside)`. */
+	differenceTo(other) {
+		return new TemperatureDifference(this.valueOf() - other.valueOf());
+	}
+	toString() {
+		return `${round(this.valueOf(), 1)} °C`;
+	}
+};
+/** How much warmer or colder something is: `degrees(0.5)`. */
+var TemperatureDifference = class extends Quantity {
+	toString() {
+		return `${round(this.valueOf(), 1)} °C`;
+	}
+};
+/** How bright, how far open, how loud or how humid: `percent(60)`. */
+var Percent = class extends Quantity {
+	get value() {
+		return this.valueOf();
+	}
+	toString() {
+		return `${round(this.valueOf(), 1)}%`;
+	}
+};
+/** How much electricity something takes right now: `watts(60)`. */
+var Power = class extends Quantity {
+	get watts() {
+		return this.valueOf();
+	}
+	toString() {
+		return `${round(this.valueOf(), 1)} W`;
+	}
+};
+/** How much electricity something has used: `kilowattHours(1.5)`. */
+var Energy = class extends Quantity {
+	get kilowattHours() {
+		return this.valueOf();
+	}
+	toString() {
+		return `${round(this.valueOf(), 2)} kWh`;
+	}
+};
+/** How much light falls on a sensor: `lux(100)`. */
+var Illuminance = class extends Quantity {
+	get lux() {
+		return this.valueOf();
+	}
+	toString() {
+		return `${round(this.valueOf(), 0)} lx`;
+	}
+};
+/** How warm or cool white light is: `kelvin(2700)` is warm, `kelvin(5000)` is cool. */
+var LightTemperature = class extends Amount {
+	get kelvin() {
+		return this.valueOf();
+	}
+	toString() {
+		return `${round(this.valueOf(), 0)} K`;
+	}
+};
+/** A color of light: `color("#ff8800")`. */
+var Color = class Color {
+	hex;
+	constructor(hex) {
+		if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new TypeError(`${JSON.stringify(hex)} isn't a color. Write it like "#ff8800".`);
+		this.hex = hex.toLowerCase();
+	}
+	equals(other) {
+		return other instanceof Color && other.hex === this.hex;
+	}
+	toString() {
+		return this.hex;
+	}
+};
+const celsius = (degrees) => new Temperature(degrees);
+const fahrenheit = (degrees) => new Temperature((degrees - 32) / 1.8);
+/** A difference in degrees Celsius. */
+const degrees = (celsius) => new TemperatureDifference(celsius);
+/** A difference in degrees Fahrenheit. */
+const degreesFahrenheit = (fahrenheit) => new TemperatureDifference(fahrenheit / 1.8);
+const percent = (number) => new Percent(number);
+const watts = (number) => new Power(number);
+const kilowatts = (number) => new Power(number * 1e3);
+const kilowattHours = (number) => new Energy(number);
+const lux = (number) => new Illuminance(number);
+const kelvin = (number) => new LightTemperature(number);
+const color = (hex) => new Color(hex);
+/** How each of them is written down, and what people see behind the number. */
+const WRITTEN = [
+	[
+		"temperature",
+		Temperature,
+		"°C"
+	],
+	[
+		"difference",
+		TemperatureDifference,
+		"°C"
+	],
+	[
+		"percent",
+		Percent,
+		"%"
+	],
+	[
+		"power",
+		Power,
+		"W"
+	],
+	[
+		"energy",
+		Energy,
+		"kWh"
+	],
+	[
+		"illuminance",
+		Illuminance,
+		"lx"
+	],
+	[
+		"lightTemperature",
+		LightTemperature,
+		"K"
+	],
+	[
+		"color",
+		Color,
+		void 0
+	]
+];
+/** The value in a form that JSON can hold. Undefined if there is none. */
+function pack(value) {
+	const known = WRITTEN.find(([, kind]) => value instanceof kind);
+	if (known) return {
+		$: known[0],
+		of: value instanceof Color ? value.hex : Number(value)
+	};
+	return typeof value === "function" || typeof value === "symbol" ? void 0 : value;
+}
+function unpack(packed) {
+	const name = packed?.$;
+	const known = WRITTEN.find(([known]) => known === name);
+	return known ? new known[1](packed.of) : packed;
+}
+/** The unit of an amount, for whoever shows it. */
+const unitOf = (value) => WRITTEN.find(([, kind]) => value instanceof kind)?.[2];
+// src/file.ts
+var Saver = class extends ValueWatcher {
+	#save;
+	constructor(value, save) {
+		super(value);
+		this.#save = save;
+	}
+	see(now) {
+		this.#save(this.value.isGood ? now : void 0);
+	}
+};
+/** What modules of rules are called in the engine. The host gives them these names. */
+const RULES = "rules/";
+/** The first place in the code of whoever uses this, and not in the code around it. */
+function fileAt(stack) {
+	return stack?.split("\n").map((line) => /rules\/[^\s()]+:\d+:\d+/.exec(line)?.[0]).find(Boolean);
+}
+const loaded = /* @__PURE__ */ new Map();
+/** By the run that everything in a file comes from in the end. */
+const byRoot = /* @__PURE__ */ new WeakMap();
+let loading;
+/** Which file and which rule does what is done right now. */
+function origin() {
+	const file = currentFile();
+	if (!file) return void 0;
+	for (let run = currentRun(); run; run = run.outer) {
+		const rule = file.runs.get(run);
+		if (rule) return {
+			file: file.name,
+			...rule.at && { at: rule.at }
+		};
+	}
+	return { file: file.name };
+}
+/** The file that the code belongs to that runs right now. */
+function currentFile() {
+	const root = currentRun()?.root;
+	return (root && byRoot.get(root)) ?? loading;
+}
+var File = class {
+	name;
+	#saved;
+	/** The version of the file. What has no name is only known by its place, and so only as long as nothing is different. */
+	#version;
+	#scope = void 0;
+	#kept = [];
+	#residents = /* @__PURE__ */ new Set();
+	#counts = /* @__PURE__ */ new Map();
+	#rules = /* @__PURE__ */ new Map();
+	#mostRules = 64;
+	/** Which rule a run is of. */
+	runs = /* @__PURE__ */ new WeakMap();
+	/** What was saved and is still in the file. */
+	#used = /* @__PURE__ */ new Set();
+	#savers = [];
+	/** What it gives to others, by name. */
+	exports = {};
+	constructor(name, version, saved) {
+		this.name = name;
+		this.#version = version;
+		this.#saved = saved;
+	}
+	/** Runs the file. Whatever it wants to do at once waits until everything has the value from before. */
+	start(evaluate) {
+		loaded.get(this.name)?.stop();
+		loaded.set(this.name, this);
+		try {
+			this.#scope = scope(() => {
+				const root = currentRun()?.root;
+				if (root) byRoot.set(root, this);
+				batch(() => {
+					loading = this;
+					try {
+						this.exports = evaluate();
+						this.#name();
+					} finally {
+						loading = void 0;
+					}
+				});
+			});
+		} catch (error) {
+			this.stop();
+			throw error;
+		}
+	}
+	/** Ends everything in it. Code that waits goes on with its `finally`, and devices with their `dispose`. */
+	stop() {
+		this.#scope?.cancel();
+		for (const saver of this.#savers) saver.stop();
+		this.#savers = [];
+		for (const resident of [...this.#residents]) resident.leave();
+		if (loaded.get(this.name) === this) loaded.delete(this.name);
+	}
+	follow(reaction, at) {
+		this.#rules.set(reaction, {
+			reaction,
+			at,
+			times: 0,
+			problem: void 0
+		});
+		if (this.#rules.size <= this.#mostRules) return;
+		this.rules();
+		this.#mostRules = Math.max(64, this.#rules.size * 2);
+	}
+	unfollow(reaction) {
+		this.#rules.delete(reaction);
+	}
+	ruleOf(reaction) {
+		return this.#rules.get(reaction);
+	}
+	/** Those that haven't ended. */
+	rules() {
+		for (const reaction of this.#rules.keys()) if ("state" in reaction && reaction.state === "ended") this.#rules.delete(reaction);
+		return [...this.#rules.values()];
+	}
+	/** Whether a condition with this text was true when the file ended. Only for those that are there from the start on. */
+	truthOf(text) {
+		if (loading !== this) return void 0;
+		const name = this.#key(`?${hash(text)}`);
+		this.#used.add(name);
+		return {
+			wasTrue: this.#saved[name] === true,
+			note: (isTrue) => host().save(this.name, name, isTrue || void 0)
+		};
+	}
+	/** An observable that was made while the file started. Later ones are only there for a moment. */
+	keep(kept) {
+		this.#kept?.push(kept);
+	}
+	add(resident) {
+		this.#residents.add(resident);
+		if (!this.#kept) queueMicrotask(() => this.#residents.has(resident) && resident.moveIn(this.#key(resident.ownKey ?? "device")));
+	}
+	remove(resident) {
+		this.#residents.delete(resident);
+	}
+	/** The same key again gets a number. */
+	#key(name) {
+		const count = (this.#counts.get(name) ?? 0) + 1;
+		this.#counts.set(name, count);
+		return count === 1 ? name : `${name} ${count}`;
+	}
+	#name() {
+		const kept = this.#kept ?? [];
+		this.#kept = void 0;
+		const names = /* @__PURE__ */ new Map();
+		const keys = /* @__PURE__ */ new Map();
+		for (const [name, value] of Object.entries(this.exports)) {
+			const resident = residentOf(value);
+			if (resident?.file !== this || keys.has(resident)) continue;
+			this.#residents.add(resident);
+			keys.set(resident, this.#key(name));
+		}
+		for (const resident of this.#residents) {
+			const key = keys.get(resident) ?? this.#key(resident.ownKey ?? "device");
+			keys.set(resident, key);
+			for (const [part, value] of resident.parts()) {
+				const node = kept.find((one) => isAccessorOf(value, one.node))?.node;
+				if (node && !names.has(node)) names.set(node, part ? `${key}.${part}` : key);
+			}
+		}
+		for (const [index, one] of kept.entries()) {
+			const name = names.get(one.node) ?? `#${index} ${this.#version}`;
+			this.#used.add(name);
+			if (Object.hasOwn(this.#saved, name)) this.#restore(one, name);
+			this.#savers.push(new Saver(one.node, (value) => host().save(this.name, name, pack(value))));
+		}
+		for (const [resident, key] of keys) resident.moveIn(key);
+		for (const name of Object.keys(this.#saved)) if (/^[#?]/.test(name) && !this.#used.has(name)) host().save(this.name, name, void 0);
+	}
+	#restore(kept, name) {
+		try {
+			const value = unpack(this.#saved[name]);
+			if (value !== void 0 && isOfSameKind(value, kept.node.content) && kept.fits(value)) kept.set(value);
+		} catch (error) {
+			report(error);
+		}
+	}
+};
+/** Somebody may have made a temperature out of what was a number. */
+function isOfSameKind(value, first) {
+	if (typeof first === "symbol" || first === null || value === null) return true;
+	if (typeof value !== typeof first) return false;
+	return typeof value !== "object" || Object.getPrototypeOf(value) === Object.getPrototypeOf(first);
+}
+/** FNV-1a, which is short and enough to tell the conditions of one file apart. */
+function hash(text) {
+	let hash = 0x811c9dc5;
+	for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 16777619);
+	return (hash >>> 0).toString(36);
+}
+const residents = /* @__PURE__ */ new WeakMap();
+/** Says what the value that people have in their code belongs to. */
+const register = (value, resident) => void residents.set(value, resident);
+const residentOf = (value) => value && (typeof value === "object" || typeof value === "function") ? residents.get(value) : void 0;
+const isAccessorOf = (value, node) => typeof value === "function" && node.accessor === value;
+const files = () => loaded.values();
+// src/state.ts
+/** One state of a real device. */
+var Real$1 = class {
+	said;
+	asked = new Source(void 0, void 0);
+	row;
+	name;
+	order;
+	constructor(row, name, label, order) {
+		this.row = row;
+		this.name = name;
+		this.order = order;
+		this.said = new Source(unknown, label);
+	}
+	sendAsync(value) {
+		refuseInComputed("set");
+		const id = ++orders;
+		this.asked.set({
+			id,
+			value
+		});
+		return new Promise((done, failed) => {
+			waiting.set(id, {
+				real: this,
+				done,
+				failed
+			});
+			host().order(id, this.row, this.order(value), origin());
+		});
+	}
+	hear(id) {
+		if (this.asked.content?.id === id) this.asked.set(void 0);
+	}
+};
+let orders = 0;
+const waiting = /* @__PURE__ */ new Map();
+const reals = /* @__PURE__ */ new WeakMap();
+/** A device has done what it was asked for, or not. */
+function answered(id, problem) {
+	const order = waiting.get(id);
+	if (!order) return;
+	waiting.delete(id);
+	order.real.hear(id);
+	if (problem === void 0) order.done();
+	else order.failed(new Error(problem));
+}
+const realOf = (state) => reals.get(state[NODE]);
+const pending = (real) => accessorOf(real.asked)();
+const accessors = /* @__PURE__ */ new WeakMap();
+/** Reads a source in a way that others can depend on. */
+function accessorOf(source) {
+	let found = accessors.get(source);
+	if (!found) accessors.set(source, found = accessor(source, readable));
+	return found;
+}
+const askable = {
+	__proto__: readable,
+	set(value) {
+		realOf(this).sendAsync(value).catch(() => {});
+	},
+	setAsync(value) {
+		return realOf(this).sendAsync(value);
+	},
+	expected() {
+		const asked = pending(realOf(this));
+		return asked ? asked.value : this();
+	},
+	toggle() {
+		this.set(!untracked(() => this.expected()));
+	}
+};
+/** A state of a real device, which `tell` brings up to date. */
+function realState(row, name, label, order) {
+	const real = new Real$1(row, name, label, order);
+	reals.set(real.said, real);
+	return {
+		state: accessor(real.said, askable),
+		tell: (value, at) => real.said.set(value, at)
+	};
+}
+const rows = /* @__PURE__ */ new WeakMap();
+/** Says which value of which row this is, so that an explanation can lead to the device. */
+function belongsTo(state, row, name) {
+	rows.set(state, {
+		row,
+		state: name
+	});
+}
+const rowOf = (state) => rows.get(state);
+/** What people can set of a virtual device, or a value of the home's own. */
+const offered = /* @__PURE__ */ new WeakMap();
+const offer = (state, claimed) => void offered.set(state[NODE], claimed);
+const isVirtual = (state) => offered.has(state[NODE]);
+/**
+* What the host has to know to keep this state equal to something. A file decides about what it has made itself, and that
+* needs no claim. For all others, a virtual device is like a real one: several can want something, and people come first.
+*/
+function claimOf(state, file) {
+	const node = state[NODE];
+	if (!node) return void 0;
+	const real = reals.get(node);
+	if (real) return {
+		row: real.row,
+		state: real.name,
+		order: real.order
+	};
+	const own = offered.get(node);
+	return own && own.file !== file ? own : void 0;
+}
+// src/keep.ts
+const MOST_IN_A_ROW = 1e3;
+function howLong(byHand) {
+	if (byHand === "next change") return byHand;
+	if (byHand.includes(" ")) return milliseconds(byHand);
+	sinceMidnight(byHand);
+	return byHand;
+}
+let claims = 0;
+var OwnKeep = class {
+	label;
+	/** What it sets. */
+	state;
+	wanted;
+	/** What the host knows it by, if it decides about a real device. */
+	claim;
+	#watcher;
+	#letGo;
+	#outer = currentRun();
+	#file = currentFile();
+	constructor(state, wanted, { label, byHand, priority, failSafe }) {
+		refuseInComputed("keep");
+		this.label = label;
+		this.state = state;
+		this.wanted = valueOf(wanted) ?? new Derived(wanted, label);
+		const claim = claimOf(state, this.#file?.name);
+		const at = fileAt((/* @__PURE__ */ new Error()).stack);
+		let tell;
+		if (priority && !claim) throw new Error("priority is not for what this file makes itself");
+		if (failSafe && (claim?.state !== "isOn" || isVirtual(state))) throw new Error("failSafe is only for the isOn of a device that is not virtual");
+		if (claim) {
+			const id = this.claim = ++claims;
+			const of = {
+				file: this.#file?.name ?? "",
+				...at && { at },
+				row: claim.row,
+				state: claim.state,
+				...byHand && { byHand: howLong(byHand) },
+				...priority && { priority },
+				...failSafe && { failSafe }
+			};
+			tell = (value, isKnown) => host().claim(id, of, !isKnown ? void 0 : value === void 0 ? null : claim.order(value));
+			this.#letGo = () => host().letGo(id);
+		} else {
+			tell = (value) => value !== void 0 && state.set(value);
+			this.#letGo = () => {};
+		}
+		this.#watcher = new Watcher(this.wanted, tell);
+		this.#outer?.add(this);
+		this.#file?.follow(this, at);
+		enqueue(() => this.#watcher.start());
+		settle();
+	}
+	cancel() {
+		this.#watcher.stop();
+		this.#letGo();
+		this.#outer?.remove(this);
+		this.#file?.unfollow(this);
+	}
+	[Symbol.dispose]() {
+		this.cancel();
+	}
+};
+var Watcher = class extends ValueWatcher {
+	#tell;
+	#isOver = false;
+	#change = 0;
+	#inARow = 0;
+	constructor(value, tell) {
+		super(value);
+		this.#tell = tell;
+	}
+	start() {
+		if (!this.#isOver) this.look();
+	}
+	see(now) {
+		if (this.#change !== change) [this.#change, this.#inARow] = [change, 0];
+		if (++this.#inARow > MOST_IN_A_ROW) return report(/* @__PURE__ */ new Error("What is kept changes what it depends on, so it was stopped until the next change."));
+		if (now instanceof Failure) report(now.error);
+		this.#tell(this.value.isGood ? now : void 0, this.value.isGood);
+	}
+	stop() {
+		this.#isOver = true;
+		super.stop();
+	}
+};
+/**
+* Keeps a state of a device equal to something else:
+*
+*     keep(lamp.isOn, () => hall.hasMotion() && sun.isDown());
+*
+* The device is told each time that the result changes. What somebody sets by hand comes first: it stays until the result is
+* the same or `undefined`, or until a time, see `byHand`. While the result is unknown or `undefined`, the device stays as it
+* is. If it wasn't reachable, it's told when it's back.
+*/
+function keep(state, wanted, options = {}) {
+	return new OwnKeep(state, wanted, options);
+}
+// src/words.ts
+/** What people read instead of a name in code, such as `Target temperature` for `targetTemperature`. */
+function wordsOf(name) {
+	const words = name.replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2").replaceAll("_", " ").toLowerCase();
+	return words.charAt(0).toUpperCase() + words.slice(1);
+}
+const camelCase = (words) => {
+	return words.normalize("NFC").split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((part, index) => {
+		const small = part === part.toUpperCase() ? part.toLowerCase() : part;
+		return index ? small.charAt(0).toUpperCase() + small.slice(1) : small.charAt(0).toLowerCase() + small.slice(1);
+	}).join("");
+};
+// src/rooms.ts
+const layout = new Source({
+	floors: [],
+	rooms: [],
+	places: {}
+}, void 0);
+const now$1 = accessor(layout, readable);
+function arrange(next) {
+	layout.set(next);
+}
+/** A room of the home. Rules get it by its name: `import { bedroom } from "rooms"`. */
+var Room = class {
+	#as;
+	/** All devices in it: `bedroom.devices.of(Light)`. */
+	devices;
+	constructor(as) {
+		this.#as = as;
+		this.devices = among((device) => device.room === this);
+	}
+	get #now() {
+		return now$1().rooms.find((room) => room.as === this.#as);
+	}
+	/** What people call it. */
+	get name() {
+		return this.#now?.name ?? wordsOf(this.#as);
+	}
+	/** The floor that it's on, if somebody has said so. */
+	get floor() {
+		const floor = now$1().floors.find(({ id }) => id === this.#now?.floor);
+		return floor && floorAs(floor.as);
+	}
+};
+/** A floor of the home. Rules get it by its name: `import { upstairs } from "floors"`. */
+var Floor = class {
+	#as;
+	/** All devices in its rooms: `upstairs.devices.of(Light)`. */
+	devices;
+	constructor(as) {
+		this.#as = as;
+		this.devices = among((device) => device.room?.floor === this);
+	}
+	/** What people call it. */
+	get name() {
+		return now$1().floors.find(({ as }) => as === this.#as)?.name ?? wordsOf(this.#as);
+	}
+	get rooms() {
+		return now$1().rooms.map(({ as }) => roomAs(as)).filter((room) => room.floor === this);
+	}
+};
+const rooms = /* @__PURE__ */ new Map();
+const floors = /* @__PURE__ */ new Map();
+/** The room with this name in code. One that was removed is there all the same, without any devices. */
+function roomAs(name) {
+	let room = rooms.get(name);
+	if (!room) rooms.set(name, room = new Room(name));
+	return room;
+}
+function floorAs(name) {
+	let floor = floors.get(name);
+	if (!floor) floors.set(name, floor = new Floor(name));
+	return floor;
+}
+/** The keys of the parts that a device object stands for. */
+const keys = /* @__PURE__ */ new WeakMap();
+/** Where the code of a virtual device says that it belongs. */
+const said = /* @__PURE__ */ new WeakMap();
+const hasKeys = (device, its) => void keys.set(device, its);
+const belongsIn = (device, room) => void said.set(device, room);
+/** The id of that room, if it is still there. */
+const saidRoom = (device) => {
+	const room = said.get(device);
+	return room && now$1().rooms.find(({ as }) => roomAs(as) === room)?.id;
+};
+function roomOf(device) {
+	const { rooms, places } = now$1();
+	for (const key of keys.get(device) ?? []) {
+		const room = Object.hasOwn(places, key) && rooms.find(({ id }) => id === places[key]);
+		if (room) return roomAs(room.as);
+	}
+	return said.get(device);
+}
+// src/table.ts
+const property = (property) => property;
+/** Yes or no, with a word for each. */
+const yesOrNo = (yes, no, isTurned = false) => ({
+	from: (row) => row.is_on === void 0 ? void 0 : row.is_on !== isTurned,
+	into(row, value) {
+		row.is_on = value !== isTurned;
+		row.state = value ? yes : no;
+	}
+});
+const isOn = property({
+	...yesOrNo("on", "off"),
+	order: (value) => ({ do: value ? "on" : "off" }),
+	can: ["on", "off"],
+	take: ({ do: name }) => name === "on" ? true : name === "off" ? false : void 0
+});
+const level = property({
+	from: ({ level }) => level === void 0 ? void 0 : percent(level),
+	into(row, value) {
+		row.level = value.value;
+	},
+	order: (value) => ({
+		do: "level",
+		to: value.value
+	}),
+	can: ["level"],
+	take: ({ do: name, to: value }) => name === "level" ? percent(Number(value)) : void 0
+});
+const degreesOf = (number, { unit }) => number === void 0 ? void 0 : unit === "°F" ? fahrenheit(number) : celsius(number);
+const temperature = property({
+	from: (row) => degreesOf(row.value, row),
+	into(row, value) {
+		row.value = value.celsius;
+		row.unit = "°C";
+	}
+});
+const targetTemperature = property({
+	from: (row) => degreesOf(row.target, row),
+	into(row, value) {
+		row.target = value.celsius;
+		row.unit = "°C";
+	},
+	order: (value, row) => ({
+		do: "target",
+		to: row.unit === "°F" ? value.fahrenheit : value.celsius
+	}),
+	can: ["target"],
+	take: ({ do: name, to: value }) => name === "target" ? celsius(Number(value)) : void 0
+});
+/** Which devices do the work right now, by what people call them. */
+const through = property({
+	from: () => void 0,
+	into(row, value) {
+		row.details.through = [...value];
+	}
+});
+const does = (states, idle) => ({
+	from: ({ state }) => state === void 0 ? void 0 : states.includes(state),
+	into(row, value) {
+		row.state = value ? states[0] : idle;
+		row.is_on = true;
+	}
+});
+const power = property({
+	from: ({ details }) => details.power === void 0 ? void 0 : watts(details.power),
+	into(row, value) {
+		row.details.power = value.watts;
+	}
+});
+const battery = property({
+	from: ({ details }) => details.battery === void 0 ? void 0 : percent(details.battery),
+	into(row, value) {
+		row.details.battery = value.value;
+	}
+});
+const whiteness = property({
+	from: ({ details }) => details.warmth === void 0 ? void 0 : kelvin(details.warmth),
+	into(row, value) {
+		row.details.warmth = value.kelvin;
+	},
+	order: (value) => ({
+		do: "warmth",
+		to: value.kelvin
+	}),
+	can: ["warmth"],
+	take: ({ do: name, to: value }) => name === "warmth" ? kelvin(Number(value)) : void 0
+});
+const colorOf = property({
+	from: ({ details }) => details.color === void 0 ? void 0 : color(details.color),
+	into(row, value) {
+		row.details.color = value.hex;
+	},
+	order: (value) => ({
+		do: "color",
+		to: value.hex
+	}),
+	can: ["color"],
+	take: ({ do: name, to: value }) => name === "color" ? color(String(value)) : void 0
+});
+const mode = property({
+	from: ({ mode }) => mode,
+	into(row, value) {
+		row.mode = value;
+	},
+	order: (value) => ({
+		do: "mode",
+		to: value
+	}),
+	can: ["mode"],
+	take: ({ do: name, to: value }) => name === "mode" ? String(value) : void 0
+});
+const amount = (of, unit) => ({
+	from: ({ value }) => value === void 0 ? void 0 : of(value),
+	into(row, value) {
+		row.value = Number(value);
+		row.unit = unit;
+	}
+});
+const number = property({
+	from: ({ value }) => value,
+	into(row, value) {
+		row.value = value;
+	}
+});
+const sensor = (kind, whats, properties) => ({
+	kind,
+	fits: (row) => row.kind === "sensor" && whats.includes(row.what ?? ""),
+	as: {
+		kind: "sensor",
+		what: whats[0]
+	},
+	properties
+});
+const is = (kind, ...can) => (row) => row.kind === kind && can.every((name) => row.can.includes(name));
+function make() {
+	const sensors = [
+		sensor(TemperatureSensor, ["temperature"], { temperature }),
+		sensor(HumiditySensor, ["humidity"], { humidity: amount(percent, "%") }),
+		sensor(MotionSensor, [
+			"motion",
+			"occupancy",
+			"presence"
+		], { hasMotion: yesOrNo("detected", "clear") }),
+		sensor(ContactSensor, [
+			"door",
+			"window",
+			"opening",
+			"garage_door"
+		], { isOpen: yesOrNo("open", "closed") }),
+		sensor(WaterSensor, ["moisture"], { isWet: yesOrNo("wet", "dry") }),
+		sensor(SmokeAlarm, ["smoke"], { hasSmoke: yesOrNo("detected", "clear") }),
+		sensor(RainSensor, ["precipitation"], { isRaining: yesOrNo("raining", "dry") }),
+		sensor(LightSensor, ["illuminance"], { illuminance: amount(lux, "lx") })
+	];
+	const isKnown = (row) => sensors.some((spec) => spec.fits(row));
+	const switches = [
+		"light",
+		"switch",
+		"fan"
+	];
+	return [
+		{
+			kind: ColorLight,
+			fits: is("light", "level", "color"),
+			as: { kind: "light" },
+			properties: {
+				isOn,
+				level,
+				color: colorOf
+			}
+		},
+		{
+			kind: WhiteLight,
+			fits: is("light", "level", "warmth"),
+			as: { kind: "light" },
+			properties: {
+				isOn,
+				level,
+				whiteness
+			}
+		},
+		{
+			kind: DimmableLight,
+			fits: is("light", "level"),
+			as: { kind: "light" },
+			properties: {
+				isOn,
+				level
+			}
+		},
+		{
+			kind: Light,
+			fits: is("light", "on"),
+			as: { kind: "light" },
+			properties: { isOn }
+		},
+		{
+			kind: Fan,
+			fits: is("fan", "on", "level"),
+			as: { kind: "fan" },
+			properties: {
+				isOn,
+				speed: level
+			}
+		},
+		{
+			kind: Plug,
+			fits: (row) => is("switch", "on")(row) && ["outlet", "plug"].includes(row.what ?? ""),
+			as: {
+				kind: "switch",
+				what: "outlet"
+			},
+			properties: { isOn }
+		},
+		{
+			kind: Heater,
+			fits: (row) => is("switch", "on")(row) && row.what === "heater",
+			as: {
+				kind: "switch",
+				what: "heater"
+			},
+			properties: { isOn }
+		},
+		{
+			kind: Switch,
+			fits: (row) => switches.includes(row.kind) && row.can.includes("on"),
+			as: { kind: "switch" },
+			properties: { isOn }
+		},
+		{
+			kind: PowerMeter,
+			fits: (row) => row.details.power !== void 0,
+			properties: { power }
+		},
+		{
+			kind: Thermostat,
+			fits: is("climate", "target"),
+			as: { kind: "climate" },
+			properties: {
+				temperature,
+				targetTemperature,
+				isHeating: does(["heating"], "idle"),
+				heatingWith: through
+			}
+		},
+		{
+			kind: MultiMode,
+			fits: (row) => row.can.includes("mode"),
+			as: { kind: "setting" },
+			properties: { mode }
+		},
+		{
+			kind: AdjustableBlind,
+			fits: (row) => is("cover", "open", "level")(row) && !row.careful.includes("open"),
+			as: {
+				kind: "cover",
+				what: "blind"
+			},
+			properties: {
+				isOpen: yesOrNo("open", "closed"),
+				position: level
+			},
+			acts: {
+				open: "open",
+				close: "close",
+				stop: "stop"
+			}
+		},
+		{
+			kind: Blind,
+			fits: (row) => is("cover", "open")(row) && !row.careful.includes("open"),
+			as: {
+				kind: "cover",
+				what: "blind"
+			},
+			properties: { isOpen: yesOrNo("open", "closed") },
+			acts: {
+				open: "open",
+				close: "close",
+				stop: "stop"
+			}
+		},
+		{
+			kind: Gate,
+			fits: (row) => row.kind === "cover" && row.careful.includes("open"),
+			as: {
+				kind: "cover",
+				what: "gate"
+			},
+			properties: { isOpen: yesOrNo("open", "closed") },
+			acts: {
+				close: "close",
+				stop: "stop"
+			}
+		},
+		{
+			kind: Lock,
+			fits: is("lock", "lock"),
+			as: { kind: "lock" },
+			properties: { isLocked: yesOrNo("locked", "unlocked", true) },
+			acts: { lock: "lock" }
+		},
+		{
+			kind: Valve,
+			fits: is("valve", "open"),
+			as: { kind: "valve" },
+			properties: { isOpen: yesOrNo("open", "closed") },
+			acts: {
+				open: "open",
+				close: "close"
+			}
+		},
+		{
+			kind: MediaPlayer,
+			fits: is("media", "play", "pause"),
+			as: { kind: "media" },
+			properties: { isPlaying: does(["playing"], "paused") },
+			acts: {
+				play: "play",
+				pause: "pause"
+			}
+		},
+		{
+			kind: Vacuum,
+			fits: is("vacuum", "start", "dock"),
+			as: { kind: "vacuum" },
+			properties: { isRunning: yesOrNo("running", "docked") },
+			acts: {
+				start: "start",
+				dock: "dock"
+			}
+		},
+		{
+			kind: Scene,
+			fits: is("scene"),
+			as: { kind: "scene" },
+			properties: {},
+			acts: { start: "run" }
+		},
+		{
+			kind: Appliance,
+			fits: (row) => row.kind === "other" && row.is_on !== void 0,
+			as: { kind: "other" },
+			properties: { isRunning: yesOrNo("running", "stopped") }
+		},
+		{
+			kind: Button,
+			fits: (row) => row.what === "button",
+			as: {
+				kind: "other",
+				what: "button"
+			},
+			properties: {},
+			events: [
+				"pressed",
+				"pressedTwice",
+				"heldDown",
+				"released"
+			]
+		},
+		...sensors,
+		{
+			kind: Sensor,
+			fits: (row) => row.kind === "sensor" && !isKnown(row) && row.unit !== void 0,
+			as: { kind: "sensor" },
+			properties: { value: number }
+		},
+		{
+			kind: YesNoSensor,
+			fits: (row) => row.kind === "sensor" && !isKnown(row) && row.is_on !== void 0,
+			as: { kind: "sensor" },
+			properties: { isTrue: yesOrNo("yes", "no") }
+		},
+		{
+			kind: BatteryPowered,
+			fits: (row) => row.details.battery !== void 0,
+			properties: { battery }
+		}
+	];
+}
+let made;
+/** The most exact kinds come first. */
+const table = () => made ??= make();
+/** Those that say the same as another one, only less exactly. */
+function withoutParents(specs) {
+	const isParent = (one) => specs.some((other) => other !== one && one.kind.prototype.isPrototypeOf(other.kind.prototype));
+	return specs.filter((spec) => !isParent(spec));
+}
+// src/real.ts
+/** Decides what a device is. One with two sockets has two parts, and one that measures two things is both kinds at once. */
+function planOf(rows) {
+	const found = rows.map((row) => ({
+		row,
+		specs: withoutParents(table().filter((spec) => spec.fits(row)))
+	}));
+	const main = (specs) => specs.filter((spec) => spec.as);
+	const count = (spec) => found.filter((one) => one.specs.includes(spec)).length;
+	const whole = {
+		specs: [],
+		from: /* @__PURE__ */ new Map(),
+		rows: []
+	};
+	const parts = [];
+	const numbers = /* @__PURE__ */ new Map();
+	for (const { row, specs } of found) {
+		const isPart = main(specs).some((spec) => count(spec) > 1);
+		let plan = whole;
+		if (isPart) {
+			const name = main(specs)[0].kind.name;
+			const number = (numbers.get(name) ?? 0) + 1;
+			numbers.set(name, number);
+			plan = {
+				part: `${name.charAt(0).toLowerCase()}${name.slice(1)}${number}`,
+				specs: [],
+				from: /* @__PURE__ */ new Map(),
+				rows: []
+			};
+			parts.push(plan);
+		}
+		plan.rows.push(row.key);
+		for (const spec of specs) {
+			const at = spec.kind.name === "BatteryPowered" ? whole : plan;
+			if (at.specs.includes(spec)) continue;
+			at.specs.push(spec);
+			at.from.set(spec, row.key);
+		}
+	}
+	return [whole, ...parts];
+}
+/** The rows of the plugs and bulbs that control this, if it's a lamp or something else that isn't smart itself. */
+const madeOf = (rows) => rows.flatMap((row) => row.details.made_of ?? []);
+var Real = class {
+	id;
+	as;
+	name = new Source(void 0, void 0);
+	/** Says what it is. When that is different, it's another object from then on. */
+	shape;
+	device;
+	/** The device and its parts, each with the rows that its kinds come from. */
+	objects = [];
+	rows = /* @__PURE__ */ new Map();
+	#tell = /* @__PURE__ */ new Map();
+	#events = /* @__PURE__ */ new Map();
+	#isReachable = observable(false);
+	constructor(told) {
+		this.id = told.id;
+		this.as = told.as;
+		this.shape = "";
+		this.device = void 0;
+		this.hear(told);
+	}
+	hear(told) {
+		const plans = planOf(told.rows);
+		const shape = JSON.stringify(plans.map(({ part, specs, rows }) => [
+			part,
+			specs.map((spec) => spec.kind.name),
+			rows
+		]));
+		this.as = told.as;
+		this.rows.clear();
+		for (const row of told.rows) this.rows.set(row.key, row);
+		if (shape !== this.shape) {
+			this.shape = shape;
+			this.#build(told, plans);
+		}
+		this.device.name = told.name;
+		this.#isReachable.set(told.rows.some((row) => row.reachable));
+		for (const row of told.rows) for (const tell of this.#tell.get(row.key) ?? []) tell(row, told.since?.[row.key]);
+	}
+	happened(row, event) {
+		this.#events.get(row)?.[event]?.fire();
+	}
+	#build(told, [whole, ...parts]) {
+		this.#tell = /* @__PURE__ */ new Map();
+		this.#events = /* @__PURE__ */ new Map();
+		this.device = this.#object(told.name, whole);
+		this.objects = [{
+			device: this.device,
+			from: whole.from
+		}];
+		for (const plan of parts) {
+			const row = this.rows.get(plan.rows[0]);
+			const device = this.#object(row.name, plan);
+			Object.defineProperty(this.device, plan.part, {
+				value: device,
+				enumerable: true
+			});
+			this.objects.push({
+				device,
+				from: plan.from
+			});
+		}
+	}
+	#object(name, { specs, from, rows }) {
+		const kinds = specs.length ? specs.map((spec) => spec.kind) : [Device];
+		const device = Object.create(prototypeOf(kinds));
+		setKinds(device, kinds);
+		hasKeys(device, rows.length ? rows : [...this.rows.keys()]);
+		device["name"] = name;
+		device["isReachable"] = computed(() => this.#isReachable());
+		for (const spec of specs) {
+			const key = from.get(spec);
+			for (const [property, how] of Object.entries(spec.properties)) device[property] ??= this.#state(key, `${name}: ${wordsOf(property)}`, property, how);
+			for (const [method, command] of Object.entries(spec.acts ?? {})) device[method] = () => host().order(0, key, { do: command }, origin());
+			if (spec.events) {
+				const events = Object.fromEntries(spec.events.map((event) => [event, new OwnEvent(`${name}: ${wordsOf(event)}`)]));
+				Object.assign(device, events);
+				this.#events.set(key, events);
+			}
+			if (spec.kind.name === "Sensor") device["unit"] = this.rows.get(key).unit;
+		}
+		return device;
+	}
+	#state(key, label, name, property) {
+		let state;
+		let tell;
+		if (property.order) ({state, tell} = realState(key, name, label, (value) => property.order(value, this.rows.get(key))));
+		else {
+			const source = new Source(unknown, label);
+			state = accessor(source, readable);
+			tell = (value, at) => source.set(value, at);
+		}
+		belongsTo(state, key, name);
+		const tellers = this.#tell.get(key) ?? [];
+		tellers.push((row, since) => {
+			const value = row.reachable ? property.from(row) ?? unknown : unknown;
+			tell(value, typeof value === "boolean" ? since : void 0);
+		});
+		this.#tell.set(key, tellers);
+		return state;
+	}
+	/** It was removed, so nobody knows anything about it any more. */
+	leave() {
+		this.#isReachable.set(false);
+		for (const row of this.rows.values()) for (const tell of this.#tell.get(row.key) ?? []) tell({
+			...row,
+			reachable: false
+		});
+	}
+};
+/** One with the methods of several classes. A class can only have a single parent. */
+function prototypeOf(kinds) {
+	if (kinds.length === 1) return kinds[0].prototype;
+	const key = kinds.map((kind) => kind.name).join();
+	let made = prototypes.get(key);
+	if (!made) {
+		prototypes.set(key, made = Object.create(Device.prototype));
+		for (const kind of kinds) for (let one = kind.prototype; one !== Device.prototype; one = Object.getPrototypeOf(one)) {
+			const { constructor: _, ...own } = Object.getOwnPropertyDescriptors(one);
+			for (const [name, how] of Object.entries(own)) if (!Object.hasOwn(made, name)) Object.defineProperty(made, name, how);
+		}
+	}
+	return made;
+}
+const prototypes = /* @__PURE__ */ new Map();
+const known = /* @__PURE__ */ new Map();
+/** Changes when there is another device, or when one is something else. */
+const news = new Source(0, void 0);
+const readNews = accessor(news, readable);
+/** Takes in what the host says about some devices. Returns the names in code that stand for another object from now on. */
+function hear(told) {
+	const isNew = [];
+	const partsOf = (real) => madeOf([...real?.rows.values() ?? []]).join();
+	let hasOtherParts = false;
+	for (const one of told) {
+		const real = known.get(one.id);
+		const [before, name, parts] = [
+			real?.device,
+			real?.as,
+			partsOf(real)
+		];
+		if (real) real.hear(one);
+		else known.set(one.id, new Real(one));
+		if (known.get(one.id).device !== before || name !== one.as) isNew.push(one.as);
+		hasOtherParts ||= partsOf(known.get(one.id)) !== parts;
+	}
+	if (isNew.length || hasOtherParts) news.set(news.latest + 1);
+	return isNew;
+}
+function gone(ids) {
+	for (const id of ids) {
+		known.get(id)?.leave();
+		known.delete(id);
+	}
+	news.set(news.latest + 1);
+}
+/** Such as that a button was pressed. */
+function happened(id, row, event) {
+	known.get(id)?.happened(row, event);
+}
+const virtual = /* @__PURE__ */ new Set();
+function addVirtual(device) {
+	virtual.add(device);
+	news.set(news.latest + 1);
+	return () => {
+		virtual.delete(device);
+		news.set(news.latest + 1);
+	};
+}
+/** With a kind, only those that are one. A plug that controls a lamp is no device on its own, but it may still measure. */
+function* everything(kind = Device) {
+	readNews();
+	const all = [...known.values()];
+	const parts = new Set(all.flatMap(({ rows }) => madeOf([...rows.values()])));
+	for (const { objects } of all) for (const { device, from } of objects) {
+		if (!(device instanceof kind)) continue;
+		const own = [...from].filter(([, row]) => !parts.has(row)).map(([spec]) => spec.kind);
+		if (!from.size || own.some((one) => one === kind || kind.prototype.isPrototypeOf(one.prototype))) yield device;
+	}
+	for (const device of virtual) if (device instanceof kind) yield device;
+}
+/** Those devices for which something is true right now. */
+const among = (fits) => {
+	const all = (kind) => [...everything(kind)].filter(fits);
+	return {
+		[Symbol.iterator]: () => all()[Symbol.iterator](),
+		of: (kind) => all(kind)
+	};
+};
+const devices = among(() => true);
+/** The device with this name in code. One that was removed is there all the same, so that the rest of a file still works. */
+function deviceAs(name) {
+	for (const real of known.values()) if (real.as === name) return real.device;
+	return new Real({
+		id: name,
+		name: wordsOf(name),
+		as: name,
+		rows: []
+	}).device;
+}
+/** A name in code for each new device that no other one has. */
+function namesFor(names, taken) {
+	const all = /* @__PURE__ */ new Set([...taken, ...RESERVED]);
+	return names.map((words) => {
+		const plain = camelCase(words) || "device";
+		const base = /^\p{L}/u.test(plain) ? plain : `device${plain}`;
+		let name = base;
+		for (let number = 2; all.has(name); number++) name = `${base}${number}`;
+		all.add(name);
+		return name;
+	});
+}
+const RESERVED = [
+	"break",
+	"case",
+	"catch",
+	"class",
+	"const",
+	"continue",
+	"debugger",
+	"default",
+	"delete",
+	"do",
+	"else",
+	"enum",
+	"export",
+	"extends",
+	"false",
+	"finally",
+	"for",
+	"function",
+	"if",
+	"import",
+	"in",
+	"instanceof",
+	"new",
+	"null",
+	"return",
+	"super",
+	"switch",
+	"this",
+	"throw",
+	"true",
+	"try",
+	"typeof",
+	"var",
+	"void",
+	"while",
+	"with",
+	"let",
+	"static",
+	"yield",
+	"await",
+	"implements",
+	"interface",
+	"package",
+	"private",
+	"protected",
+	"public",
+	"arguments",
+	"eval",
+	"undefined"
+];
+/** How code gets at each part of these devices, such as `powerStrip.plug1`, by the key of the part. */
+function calledInCode(all) {
+	const parts = all.flatMap(({ as, rows }) => planOf(rows).flatMap(({ part, rows }) => rows.map((key) => [key, part ? `${as}.${part}` : as])));
+	return Object.fromEntries(parts);
+}
+/** What TypeScript has to know about the devices: the module `devices`. */
+function describeDevices(all) {
+	const kinds = /* @__PURE__ */ new Set();
+	const typeOf = ({ specs }) => {
+		const names = specs.length ? specs.map((spec) => spec.kind.name) : ["Device"];
+		names.forEach((name) => kinds.add(name));
+		return names.join(" & ");
+	};
+	const lines = all.map(({ name, as, rows }) => {
+		const [whole, ...parts] = planOf(rows);
+		const own = parts.map((part) => `readonly ${part.part}: ${typeOf(part)}`);
+		const type = [typeOf(whole), ...own.length ? [`{ ${own.join("; ")} }`] : []].join(" & ");
+		return `/** ${name.replaceAll("*/", "* /")} */\nexport declare const ${as}: ${type};`;
+	});
+	return `import type { ${[...kinds].sort().join(", ")} } from "home";\n\n${lines.join("\n")}\n`;
+}
+// src/publish.ts
+const isValue = (value) => typeof value === "function" && NODE in value;
+/** The value of an observable, or undefined while it's unknown or its function fails. */
+function now(value) {
+	try {
+		return value.ifUnknown(void 0);
+	} catch {
+		return;
+	}
+}
+/** In a form that JSON can hold, for the page of the device and the history. */
+function plain(value) {
+	if (value instanceof Amount) return Number(value);
+	if (value instanceof Color) return value.hex;
+	if (Array.isArray(value)) return value.length ? value.map(plain).join(", ") : "None";
+	return value === void 0 || value === unknown || typeof value === "function" ? null : value;
+}
+var Publisher = class extends ValueWatcher {
+	see(now) {
+		if (now instanceof Failure || !Array.isArray(now)) return;
+		const [file, rows, values] = now;
+		host().publish(file, rows, values);
+	}
+};
+/** What takes commands from the app, by the key of the row. */
+const takers = /* @__PURE__ */ new Map();
+/** Somebody wants something from a virtual device or a value. Says whether it knew what to do. */
+const act = (row, command) => takers.get(row)?.(command) ?? false;
+function show(file, keys, see) {
+	const publisher = new Publisher(new Derived(() => [file, ...see()], void 0));
+	publisher.look();
+	return () => {
+		publisher.stop();
+		for (const key of keys) takers.delete(key);
+		host().withdraw(file, [...keys]);
+	};
+}
+const empty = (key, name, kind, what) => ({
+	key,
+	name,
+	kind,
+	...what && { what },
+	details: {},
+	can: [],
+	careful: [],
+	reachable: true
+});
+/** One row for each kind that a virtual device is. What only adds something, such as the power, goes with the first one. */
+function publish(file, key, device) {
+	const kinds = kindsOf(device);
+	const specs = withoutParents(table().filter((spec) => kinds.includes(spec.kind)));
+	const isAlone = (spec) => spec.as && (spec.kind !== MultiMode || specs.filter((one) => one.as).length === 1);
+	const main = specs.filter(isAlone);
+	const aside = specs.filter((spec) => !isAlone(spec));
+	const all = device;
+	const rowKey = (index) => `${file}/${key}${index ? `/${index + 1}` : ""}`;
+	const keys = (main.length ? main : [void 0]).map((_, index) => rowKey(index));
+	hasKeys(device, keys);
+	const fill = (row, { properties, acts }) => {
+		for (const [name, property] of Object.entries(properties)) {
+			const value = all[name];
+			if (!isValue(value)) continue;
+			const is = now(value);
+			const isMeasured = row.value !== void 0;
+			if (is !== void 0) property.into(row, is);
+			if (!row.details.graph || !isMeasured && row.value !== void 0) row.details.graph = name;
+			if ("set" in value) row.can.push(...property.can ?? []);
+			if ("modes" in value) row.details.modes = [...value.modes];
+		}
+		for (const [method, command] of Object.entries(acts ?? {})) if (typeof all[method] === "function") row.can.push(command);
+	};
+	const offerAll = (row, { properties }) => {
+		for (const [name, { order }] of Object.entries(properties)) {
+			const state = all[name];
+			if (order && isValue(state) && "set" in state) offer(state, {
+				file,
+				row,
+				state: name,
+				order: (value) => order(value, { unit: "°C" })
+			});
+		}
+	};
+	main.forEach((spec, index) => offerAll(rowKey(index), spec));
+	if (main.length) aside.forEach((spec) => offerAll(rowKey(0), spec));
+	const values = Object.entries(all).filter((entry) => isValue(entry[1]));
+	main.forEach((spec, index) => {
+		takers.set(rowKey(index), (command) => {
+			const properties = index ? [spec.properties] : [spec, ...aside].map((one) => one.properties);
+			for (const [name, property] of properties.flatMap((all) => Object.entries(all))) {
+				const value = property.take?.(command);
+				const state = all[name];
+				if (value === void 0 || !isValue(state) || !("set" in state)) continue;
+				state.set(value);
+				return true;
+			}
+			const method = Object.entries(spec.acts ?? {}).find(([, name]) => name === command.do)?.[0];
+			if (method) all[method].call(device);
+			return method !== void 0;
+		});
+	});
+	const limits = device instanceof Thermostat ? device.limits : void 0;
+	const leave = untracked(() => addVirtual(device));
+	const stop = show(file, keys, () => {
+		const rows = main.map((spec, index) => {
+			const row = empty(rowKey(index), device.name, spec.as.kind, spec.as.what);
+			if (index) row.name = `${device.name} ${(spec.as.what ?? spec.as.kind).replaceAll("_", " ")}`;
+			fill(row, spec);
+			if (!index) aside.forEach((spec) => fill(row, spec));
+			if (limits && row.target !== void 0) Object.assign(row.details, {
+				least: limits[0].celsius,
+				most: limits[1].celsius,
+				step: .5
+			});
+			row.reachable = device.isReachable.ifUnknown(false);
+			return row;
+		});
+		if (!rows.length) rows.push(empty(rowKey(0), device.name, "other"));
+		const room = saidRoom(device);
+		if (room) for (const row of rows) row.room_id = room;
+		return [rows, values.filter(([name]) => name !== "isReachable").map(([name, value]) => {
+			const is = now(value);
+			return {
+				key: name,
+				name: wordsOf(name),
+				value: plain(is),
+				...unitOf(is) && { unit: unitOf(is) }
+			};
+		})];
+	});
+	return () => {
+		stop();
+		leave();
+	};
+}
+/** How far one press of plus or minus goes, and how far they go altogether. */
+function steps(value) {
+	if (value instanceof Temperature) return { step: .5 };
+	if (value instanceof Percent) return {
+		step: 5,
+		least: 0,
+		most: 100
+	};
+	const size = 10 ** (Math.floor(Math.log10(Math.abs(value) || 1)) - 1);
+	return { step: Number.isInteger(value) ? Math.max(1, size) : size };
+}
+/** Shows a value of the home's own: a switch for yes or no, and otherwise something to choose or to set. */
+function publishValue(file, key, value, options) {
+	const row = `${file}/${key}`;
+	const own = value;
+	const name = own.label ?? wordsOf(key);
+	const set = (next) => {
+		own.set(next);
+		return true;
+	};
+	offer(value, {
+		file,
+		row,
+		state: options ? "mode" : "value",
+		order: (next) => options ? {
+			do: "mode",
+			to: next
+		} : typeof next === "boolean" ? { do: next ? "on" : "off" } : {
+			do: "target",
+			to: Number(next)
+		}
+	});
+	takers.set(row, ({ do: name, to: given }) => {
+		const before = untracked(() => now(value));
+		if (options) return name === "mode" && options.includes(String(given)) && set(String(given));
+		if (name === "on" || name === "off") return set(name === "on");
+		if (name !== "target") return false;
+		const number = Number(given);
+		return set(before instanceof Temperature ? celsius(number) : before instanceof Percent ? percent(number) : number);
+	});
+	return show(file, [row], () => {
+		const is = now(value);
+		const shown = {
+			key,
+			name,
+			value: plain(is),
+			...unitOf(is) && { unit: unitOf(is) }
+		};
+		if (options) return [[{
+			...empty(row, name, "setting", "mode"),
+			details: {
+				modes: [...options],
+				graph: key
+			},
+			can: ["mode"],
+			...is !== void 0 && { mode: String(is) }
+		}], [shown]];
+		if (typeof is === "boolean") return [[{
+			...empty(row, name, "switch", "value"),
+			details: { graph: key },
+			is_on: is,
+			state: is ? "on" : "off",
+			can: ["on", "off"]
+		}], [shown]];
+		if (!(typeof is === "number" || is instanceof Temperature || is instanceof Percent)) return [[], []];
+		const unit = unitOf(is);
+		return [[{
+			...empty(row, name, "setting", "value"),
+			details: {
+				graph: key,
+				...steps(is)
+			},
+			target: Number(is),
+			...unit && { unit },
+			can: ["target"]
+		}], [shown]];
+	});
+}
+// src/when.ts
+/**
+* Runs the function each time that an event happens or a condition becomes true. A condition needs a label, which people
+* read in the app:
+*
+*     whenever(door.opened, () => light.turnOn());
+*     whenever(() => outside.temperature() < celsius(-10), () => tell("everyone", "It's very cold"), { label: "Very cold" });
+*
+* If the condition is true already, the function runs right away. `isCold.becameTrue` is an event and only happens later.
+*/
+function whenever(what, action, ...[options]) {
+	return whenever$1(what, action, options);
+}
+/** Like `whenever`, but only a single time. */
+function once(what, action, ...[options]) {
+	return once$1(what, action, options);
+}
+// src/kinds.ts
+/** What the real devices are. A device can be several things, and a class has only one parent. */
+const real = /* @__PURE__ */ new WeakMap();
+/** What a class is, too, besides what it extends: `class HeatPump extends Thermostat implements PowerMeter`. */
+const also = /* @__PURE__ */ new WeakMap();
+const setKinds = (device, kinds) => void real.set(device, kinds);
+/** The hub adds this to a class that `implements` something. What is only an interface isn't there when this runs. */
+const implement = (made, kinds) => void also.set(made, kinds);
+/** All classes that a device is of, the most exact ones first. */
+function kindsOf(device) {
+	const kinds = [];
+	const add = (kind) => {
+		for (let one = kind; typeof one === "function" && one !== Function.prototype; one = Object.getPrototypeOf(one)) {
+			if (kinds.includes(one)) continue;
+			kinds.push(one);
+			also.get(one)?.().forEach((other) => typeof other === "function" && add(other));
+		}
+	};
+	const known = real.get(device);
+	if (known) known.forEach(add);
+	else add(device.constructor);
+	return kinds;
+}
+/** A device at home. All kinds of devices have what is in here. */
+var Device = class {
+	static [Symbol.hasInstance](it) {
+		return typeof it === "object" && it !== null && kindsOf(it).includes(this);
+	}
+	name;
+	/** Whether it answers. While it doesn't, its values are unknown. */
+	isReachable = computed(() => true);
+	#parts;
+	/** Makes a virtual device, which shows up in the app like any other, and there in this room. */
+	constructor(name, room) {
+		this.name = name;
+		if (room) belongsIn(this, room);
+		this.#parts = new Virtual(this);
+	}
+	/** The room that it's in, if somebody has said so. */
+	get room() {
+		return roomOf(this);
+	}
+	/** Like `whenever`, but ends with this device. */
+	whenever = (what, action, ...options) => this.#parts.scope.run(() => whenever(what, action, ...options));
+	/** Like `once`, but ends with this device. */
+	once = (what, action, ...options) => this.#parts.scope.run(() => once(what, action, ...options));
+	/** Like `keep`, but ends with this device. */
+	keep = (state, wanted, options) => this.#parts.scope.run(() => keep(state, wanted, options));
+	/** Removes a virtual device and ends everything that it does. The hub does this too when nothing has it any more. */
+	dispose() {
+		this.#parts.dispose();
+	}
+	[Symbol.dispose]() {
+		this.dispose();
+	}
+};
+/** What belongs to a virtual device. */
+var Virtual = class {
+	file = currentFile();
+	scope;
+	#device;
+	#stop = void 0;
+	#leaveRun;
+	#isOver = false;
+	constructor(device) {
+		this.#device = device;
+		this.scope = scope(() => {});
+		register(device, this);
+		this.file?.add(this);
+		const run = currentRun();
+		const part = { cancel: () => within(run, () => this.end()) };
+		run?.add(part);
+		this.#leaveRun = () => run?.remove(part);
+	}
+	get ownKey() {
+		return this.#device.name;
+	}
+	moveIn(key) {
+		if (this.file) this.#stop = publish(this.file.name, key, this.#device);
+	}
+	parts() {
+		return Object.entries(this.#device);
+	}
+	leave() {
+		this.#stop?.();
+		this.#stop = void 0;
+	}
+	/** What has made it ends. The class can have more to do then, in a `dispose` of its own. */
+	end() {
+		if (this.#isOver) return;
+		try {
+			this.#device.dispose();
+		} catch (error) {
+			report(error);
+		}
+		this.dispose();
+	}
+	dispose() {
+		this.#isOver = true;
+		this.#leaveRun();
+		this.scope.cancel();
+		this.leave();
+		this.file?.remove(this);
+	}
+};
+/** Something that can be turned on and off: a light, a plug, a fan or a pump. */
+var Switch = class extends Device {
+	turnOn() {
+		this.isOn.set(true);
+	}
+	turnOff() {
+		this.isOn.set(false);
+	}
+	toggle() {
+		this.isOn.toggle();
+	}
+	/** Goes on when it is on, and throws if it doesn't answer. */
+	turnOnAsync() {
+		return this.isOn.setAsync(true);
+	}
+	/** Goes on when it is off, and throws if it doesn't answer. */
+	turnOffAsync() {
+		return this.isOn.setAsync(false);
+	}
+};
+var Light = class extends Switch {};
+var DimmableLight = class extends Light {
+	/** Turns it on with this brightness. */
+	dimTo(level) {
+		this.level.set(level);
+		this.turnOn();
+	}
+};
+/** A light whose white can be warmer or cooler. */
+var WhiteLight = class extends DimmableLight {};
+var ColorLight = class extends DimmableLight {};
+/** A plug that something else is plugged into. */
+var Plug = class extends Switch {};
+/** A heater that can only be turned on and off. */
+var Heater = class extends Switch {};
+var Fan = class extends Switch {};
+/** Something that measures how much electricity goes through it, such as many plugs. */
+var PowerMeter = class extends Device {};
+var BatteryPowered = class extends Device {};
+/** Something that opens and closes with a motor. */
+var Cover = class extends Device {};
+/** A blind, curtain, shutter or awning. */
+var Blind = class extends Cover {};
+/** A blind that can stop anywhere. */
+var AdjustableBlind = class extends Blind {};
+/** A garage door or a gate. Only people can open one, because somebody could stand there. */
+var Gate = class extends Cover {};
+/** A door lock. Rules can lock it, and only people can unlock it. */
+var Lock = class extends Device {};
+/** Something that keeps a temperature. */
+var Thermostat = class extends Device {
+	/** The lowest and the highest target that people can set in the app. */
+	limits;
+};
+/** Something with a few modes to choose from, such as "heat", "cool" and "off". */
+var MultiMode = class extends Device {};
+var Valve = class extends Device {};
+var MediaPlayer = class extends Device {};
+var Vacuum = class extends Device {};
+/** A washing machine, dishwasher, oven or anything else that has something to do for a while. */
+var Appliance = class extends Device {};
+/** Sets several devices at once, such as "Good night". */
+var Scene = class extends Device {};
+var Button = class extends Device {};
+var TemperatureSensor = class extends Device {};
+var HumiditySensor = class extends Device {};
+var MotionSensor = class extends Device {};
+/** A sensor at a door or a window. */
+var ContactSensor = class extends Device {
+	/** Happens each time that it opens. */
+	get opened() {
+		return this.isOpen.becameTrue;
+	}
+	/** Happens each time that it closes. */
+	get closed() {
+		return this.isOpen.becameFalse;
+	}
+};
+var WaterSensor = class extends Device {};
+var SmokeAlarm = class extends Device {};
+var RainSensor = class extends Device {};
+var LightSensor = class extends Device {};
+/** Anything else that measures something. */
+var Sensor = class extends Device {};
+/** Anything else that says yes or no. */
+var YesNoSensor = class extends Device {};
+export { keep as $, event as $t, Vacuum as A, sun as At, publishValue as B, Wait as Bt, RainSensor as C, same as Cn, kilowatts as Ct, Switch as D, watts as Dt, SmokeAlarm as E, unitOf as Et, implement as F, rememberConditions as Ft, gone as G, clock as Gt, describeDevices as H, scope as Ht, once as I, onActivity as It, namesFor as J, readable as Jt, happened as K, computed as Kt, whenever as L, onError as Lt, WaterSensor as M, connect as Mt, WhiteLight as N, host as Nt, TemperatureSensor as O, at as Ot, YesNoSensor as P, OwnReaction as Pt, OwnKeep as Q, becameTrue as Qt, act as R, DISPOSE as Rt, PowerMeter as S, freeze as Sn, kilowattHours as St, Sensor as T, report as Tn, percent as Tt, deviceAs as U, within as Ut, calledInCode as V, currentRun as Vt, devices as W, accessor as Wt, floorAs as X, OwnEvent as Xt, arrange as Y, Happening as Yt, roomAs as Z, anyOf as Zt, Lock as _, refuseInComputed as _n, color as _t, Button as a, Derived as an, fileAt as at, MultiMode as b, untracked as bn, fahrenheit as bt, Cover as c, Source as cn, Color as ct, Fan as d, Watcher$1 as dn, LightTemperature as dt, every as en, answered as et, Gate as f, batch as fn, Percent as ft, LightSensor as g, look as gn, celsius as gt, Light as h, isWatched as hn, TemperatureDifference as ht, Blind as i, milliseconds as in, currentFile as it, Valve as j, time as jt, Thermostat as k, place as kt, Device as l, UnknownValueError as ln, Energy as lt, HumiditySensor as m, enqueue as mn, Temperature as mt, Appliance as n, Alarm as nn, File as nt, ColorLight as o, Failure as on, files as ot, Heater as p, depends as pn, Power as pt, hear as q, observable as qt, BatteryPowered as r, Timer as rn, RULES as rt, ContactSensor as s, NODE as sn, register as st, AdjustableBlind as t, listen as tn, rowOf as tt, DimmableLight as u, Value as un, Illuminance as ut, MediaPlayer as v, settle as vn, degrees as vt, Scene as w, isCancelled as wn, lux as wt, Plug as x, valueOf as xn, kelvin as xt, MotionSensor as y, unknown as yn, degreesFahrenheit as yt, plain as z, Run as zt };

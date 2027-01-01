@@ -84,6 +84,12 @@ pub fn decided(offers: &[Offer], mut wishes: HashMap<String, (Wish, Timestamp)>)
     wishes.filter(|(_, wish)| !wish.is_empty()).collect()
 }
 
+/// Leaves out what is only for people who have asked for it.
+pub fn leave_out_unwanted(offers: &mut Vec<Offer>, wishes: &HashMap<String, Wish>) {
+    let is_wanted = |offer: &Offer| wishes.get(&key(&offer.thing)).is_some_and(|wish| wish.show == Some(true));
+    offers.retain(|offer| !offer.is_only_wanted || is_wanted(offer));
+}
+
 /// What another offer says already is not worth another look, unless it matters. The summary of the day is read first, and
 /// after that what is worth the most.
 pub fn say_once(offers: &mut [Offer], wishes: &HashMap<String, Wish>) {

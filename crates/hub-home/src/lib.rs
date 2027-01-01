@@ -26,6 +26,7 @@ pub mod sql;
 mod tables;
 mod taking;
 pub mod undo;
+mod versions;
 
 pub use activity::{Entry, Journal, there_since};
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
@@ -42,6 +43,7 @@ pub use rooms::Crossing;
 pub use someone::{SOMEONE, Someone, know};
 pub use tables::{ForPeople, Tables, is_nobodys, made_by};
 pub use taking::{bring, rename, take};
+pub use versions::{Step, Steps};
 
 use std::{
     collections::{HashMap, HashSet},

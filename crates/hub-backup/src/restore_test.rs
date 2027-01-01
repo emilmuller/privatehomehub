@@ -9,6 +9,7 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use anyhow::ensure;
@@ -23,7 +24,7 @@ use uuid::Uuid;
 use crate::{
     Backups, TOPIC, disks, problem,
     settings::{Settings, Target},
-    snapshot,
+    smart_home, snapshot,
 };
 
 const DAY: SignedDuration = SignedDuration::from_hours(24);
@@ -146,6 +147,14 @@ impl Backups {
                 test.problem = Some("The databases in the latest backup can't be restored".into());
                 return Ok(Outcome::Tested(test));
             }
+        }
+        let (unpacked, data, key) = (folder.join("hub"), self.0.data.clone(), self.0.key.clone());
+        let made = SystemTime::try_from(name.made)?;
+        let checked = tokio::task::spawn_blocking(move || smart_home::check(&unpacked, &data, made, &key)).await?;
+        if let Err(error) = checked {
+            tracing::error!("The backup from {} in {} has no good smart home: {error:#}", name.made, target.name);
+            test.problem = Some("The smart home in the latest backup can't be restored".into());
+            return Ok(Outcome::Tested(test));
         }
         // Whatever is frozen takes hours to come back, and costs extra.
         if !target.place.is_frozen() {

@@ -279,6 +279,7 @@ impl Job for SaveScreen {
         make the tables with change_data and read open_screen. Nothing is saved if the program does not work, and \
         people can undo what you did.";
     const CHANGES: bool = true;
+    const BUILDS: &[&str] = &["code", "edits"];
     const UNASKED: Option<Area> = Some(Area::Plans);
 
     fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
@@ -398,7 +399,7 @@ impl Job for SaveScreen {
 static DRAFTS: Mutex<Vec<(Uuid, String, String)>> = Mutex::new(Vec::new());
 const MOST_DRAFTS: usize = 30;
 
-fn draft(work: &Work, name: &str) -> Option<String> {
+pub fn draft(work: &Work, name: &str) -> Option<String> {
     let (talk, name) = (work.talk.shown.id, name.trim().to_lowercase());
     DRAFTS.lock().iter().find(|(of, called, _)| *of == talk && *called == name).map(|(.., code)| code.clone())
 }

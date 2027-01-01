@@ -23,7 +23,7 @@ use crate::Over;
 pub struct Names {
     /// Their kind and their name.
     pub of: HashMap<Uuid, (String, String)>,
-    /// The first versions of pages. Every version is a row.
+    /// The first versions of what is in [`VERSIONS`].
     pub first_versions: HashSet<Uuid>,
 }
 
@@ -69,10 +69,13 @@ const HIDDEN: &[&str] = &[
     "repeat_of",
     "copy_of",
     "screen",
+    "automation",
     "brings",
     "code",
     "removed",
     "undone_at",
+    "rank",
+    "chosen",
 ];
 
 /// What the hub remembers for itself about something. It is undone with the rest, but tells people nothing.
@@ -104,8 +107,10 @@ const FIELDS: &[(&str, &str)] = &[
     ("ends", "End"),
     ("end_time_zone", "Time zone"),
     ("every", "Repeats"),
+    ("is_on", "On"),
     ("links", "Website"),
     ("people", "Assignees"),
+    ("part", "Controlled by"),
     ("phones", "Phone"),
     ("addresses", "Address"),
     ("repeat", "Repeats"),
@@ -119,7 +124,16 @@ const FIELDS: &[(&str, &str)] = &[
 pub const DATED: [&str; 2] = ["events", "to_dos"];
 
 /// Tables whose rows have no kind in `entities`.
-const KINDS: &[(&str, &str)] = &[("to_dos", "task"), ("screens", "page"), ("customizations", "app menu")];
+const KINDS: &[(&str, &str)] =
+    &[("to_dos", "task"), ("screens", "page"), ("house_automations", "automation"), ("customizations", "app menu")];
+
+/// Tables in which every version of something is a row, and the column that says of what.
+pub const VERSIONS: [(&str, &str); 2] = [("screens", "screen"), ("house_automations", "automation")];
+
+/// The column that says of what the rows in such a table are versions.
+fn versions_of(table: &str) -> Option<&'static str> {
+    VERSIONS.iter().find(|(known, _)| *known == table).map(|(_, column)| *column)
+}
 
 /// What the rows of one deed that belong together are about.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -193,8 +207,8 @@ impl Row {
                 (Some(from), _) => About::Thing(from),
                 _ => About::Table,
             },
-            "screens" => of("screen").map_or(About::Table, About::Row),
             "entities" => of("id").map_or(About::Table, About::Thing),
+            table if let Some(column) = versions_of(table) => of(column).map_or(About::Table, About::Row),
             _ => match of("id") {
                 Some(id) if names.of.contains_key(&id) => About::Thing(id),
                 Some(id) => About::Row(id),
@@ -274,12 +288,12 @@ fn thing(table: &str, about: &About, rows: &[&Row], names: &Names, zone: &TimeZo
     };
     let is_taken_out =
         |row: &Row| row.became.as_ref().is_some_and(|columns| columns.get("removed") == Some(&true.into()));
-    let how = match (table, main.last()) {
-        // Every version of a page is a row.
-        ("screens", Some(row)) if is_taken_out(row) => How::Deleted,
-        ("screens", _) if !is_first_version(rows, names) => How::Changed,
+    let has_versions = versions_of(table).is_some();
+    let how = match main.last() {
+        Some(row) if has_versions && is_taken_out(row) => How::Deleted,
+        _ if has_versions && !is_first_version(rows, names) => How::Changed,
         // The apps show all of them together.
-        ("customizations", _) => How::Changed,
+        _ if table == "customizations" => How::Changed,
         _ => how,
     };
     let fields = fields(id, rows, how, names, zone);

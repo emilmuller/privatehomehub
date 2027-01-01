@@ -19,6 +19,7 @@ mod coding;
 mod decisions;
 mod designs;
 mod features;
+mod house;
 mod how_to;
 mod judgment;
 mod keeper;
@@ -165,6 +166,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(builds::ALL.iter().map(|task| (Place::Builds, task)))
         .chain(features::ALL.iter().map(|task| (Place::Features, task)))
         .chain(how_to::ALL.iter().map(|task| (Place::HowTo, task)))
+        .chain(house::ALL.iter().map(|task| (Place::House, task)))
         .chain(designs::ALL.iter().map(|task| (Place::Designs, task)))
         .chain(programs::ALL.iter().map(|task| (Place::Programs, task)))
         .chain(useful::ALL.iter().map(|task| (Place::Useful, task)))

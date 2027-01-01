@@ -202,6 +202,8 @@ pub fn config(data: &Path, listen: &str) -> Config {
         updates_from: None,
         kept: false,
         weather_service: None,
+        device_register: None,
+        plugin_services: vec![],
         // Nobody answers there, so that no test asks a real website.
         logo_service: Some("http://127.0.0.1:9".into()),
         sign_in_service: None,

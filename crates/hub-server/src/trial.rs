@@ -85,6 +85,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-plugins", &["/house", "/plugins"]),
     ("hub-posts", &["/posts"]),
     ("hub-projects", &["/ai/projects"]),
+    ("hub-rules", &["/house/automations"]),
     ("hub-screens", &["/screens", "/arrangement", "/customizations"]),
     ("hub-sources", &["/sources"]),
     // Its tasks are on the page To-do, which belongs to the screens, and the mail shows them as well.

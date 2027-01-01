@@ -505,16 +505,26 @@ pub enum Part {
         #[serde(default)]
         title: Option<String>,
     },
-    /// Devices in the house, with everything to use them: these, or all in a room, of a kind or both.
+    /// Devices in the house, with everything to use them: these, or all in a room, on a floor, of a kind or all of that.
     Devices {
         #[serde(default)]
         ids: Vec<Uuid>,
         #[serde(default)]
         room: Option<String>,
+        /// Apps before 0.5.0 don't know it, and show those of all floors.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        floor: Option<String>,
         #[serde(default)]
         kind: Option<DeviceKind>,
         #[serde(default)]
         title: Option<String>,
+    },
+    /// Something that the house does by itself, as it is now: what it is for, what each rule is doing, and its code.
+    Automation {
+        id: Uuid,
+        /// Whether the code is there from the start. Otherwise people unfold it.
+        #[serde(default)]
+        code: bool,
     },
     /// A picture made of lines and shapes, for what no other part can show.
     Drawing {

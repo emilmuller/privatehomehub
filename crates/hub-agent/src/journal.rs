@@ -119,6 +119,7 @@ pub fn made(
         requests: Some(1),
         costs: costs(model, request, usage),
         instead: None,
+        work: None,
     }
 }
 

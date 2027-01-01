@@ -13,6 +13,7 @@ use std::{
 
 use anyhow::{Context, bail, ensure};
 use hub_blobs::{Catalogue, Error, Key, Trouble};
+use hub_house_line::FROM_BACKUP;
 use hub_postgres::{Contents, Engine};
 use hub_protocol::{PlaceConfig, RestoreTest, Restored};
 use jiff::Timestamp;
@@ -207,8 +208,11 @@ pub fn finish(data: &Path) -> anyhow::Result<bool> {
         for entry in fs::read_dir(&from)? {
             let name = entry?.file_name();
             if !MIXED.iter().any(|mixed| name == *mixed) {
-                remove(&to.join(&name))?;
-                fs::rename(from.join(&name), to.join(&name))?;
+                // The one that is there now may be running, see `smart_home`.
+                let place =
+                    to.join(if name == hub_house_line::FOLDER { FROM_BACKUP.as_ref() } else { name.as_os_str() });
+                remove(&place)?;
+                fs::rename(from.join(&name), place)?;
             }
         }
     }
@@ -217,7 +221,7 @@ pub fn finish(data: &Path) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-fn remove(path: &Path) -> anyhow::Result<()> {
+pub(crate) fn remove(path: &Path) -> anyhow::Result<()> {
     let removed = match fs::symlink_metadata(path) {
         Ok(it) if it.is_dir() => fs::remove_dir_all(path),
         Ok(_) => fs::remove_file(path),

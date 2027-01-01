@@ -52,6 +52,7 @@ async fn furnish(home: Home) -> anyhow::Result<()> {
     hub_front::furnish(&home).await?;
     hub_day::furnish(&home).await?;
     hub_plugins::furnish(&home).await?;
+    hub_rules::furnish(&home).await?;
     hub_files::furnish(&home).await?;
     Ok(hub_posts::furnish(&home).await?)
 }
