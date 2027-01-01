@@ -54,6 +54,7 @@ fn main() -> Result<()> {
                 PieceKind::Outer(out) => ("outer", Some(out)),
                 PieceKind::Inner => ("inner", None),
                 PieceKind::High => ("high", None),
+                PieceKind::Hanging => ("hanging", None),
                 PieceKind::Roof => ("roof", None),
                 PieceKind::Ground => ("ground", None),
             };

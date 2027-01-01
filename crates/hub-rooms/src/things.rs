@@ -14,7 +14,7 @@ const HIGH: f32 = 1.3;
 
 /// Where something is, and what is right, behind and above for it.
 #[derive(Debug, Clone, Copy)]
-struct Frame {
+pub(crate) struct Frame {
     at: Vec3,
     turn: Quat,
 }
@@ -63,7 +63,7 @@ fn block(model: &mut Model, frame: Frame, size: Vec3, look: Look, cut: bool) {
 /// Something round: radius and height of its outline, from the bottom to the top.
 fn turned(model: &mut Model, frame: Frame, outline: &[Vec2], look: Look) {
     let widest = outline.iter().map(|point| point.x).fold(0., f32::max);
-    let steps = ((widest * 90.).sqrt() * 5.).clamp(8., 48.) as usize;
+    let steps = ((widest * 90.).sqrt() * 9.).clamp(8., 72.) as usize;
     let mut far = vec![0.];
     for two in outline.windows(2) {
         far.push(far[far.len() - 1] + two[0].distance(two[1]));
@@ -171,7 +171,8 @@ pub(crate) fn opening(
         if opening.kind == OpeningKind::Door {
             let handle = Look::new("handle", piece);
             for side in [-1., 1.] {
-                let from = frame.moved(size.x / 2. - 0.06, side * 0.06, 1.02 - (inside[0] - low));
+                let high = (1.02 - (inside[0] - low)).min(size.z * 0.55);
+                let from = frame.moved(size.x / 2. - 0.06, side * 0.06, high);
                 rod(model, from.at, from.point(-0.11, 0., 0.), 0.009, handle);
             }
         }
@@ -214,36 +215,75 @@ pub(crate) struct Place<'a> {
     pub floor: usize,
     pub level: f32,
     pub rest: u16,
-    pub hangs_on: &'a dyn Fn(Vec3) -> Option<u16>,
+    /// The wall next to a point, as how far away it is and its piece.
+    pub hangs_on: &'a dyn Fn(Vec3) -> Option<(f64, u16)>,
+    /// The ceiling above a point, as `[a, b, c]` for a height of `a * x + b * y + c`.
+    pub ceiling: &'a dyn Fn(Vec2) -> Option<Vec3>,
+    /// The high things that stand here, with their size and piece. An oven is cut off together with its cupboard.
+    pub standing: Vec<(Frame, Vec3, u16)>,
+}
+
+/// Whether something is above the floor, and so has to be on something else.
+pub(crate) fn hangs(thing: &Thing) -> bool {
+    thing.at.z > 0.25
 }
 
 impl Place<'_> {
-    pub fn thing(&self, model: &mut Model, thing: &Thing) {
-        let frame = Frame::new(thing.at + Vec3::Z * self.level, thing.turned);
-        let hangs = thing.at.z > 0.25;
-        // High things are cut off like walls, so that they don't hide what is behind them.
-        let piece = |model: &mut Model, height: f32| {
-            let wall = if hangs { (self.hangs_on)(frame.at) } else { None };
-            if let Some(wall) = wall {
-                (wall, true)
-            } else if thing.at.z > 1.6 || !hangs && height > HIGH {
-                (model.piece(self.floor, PieceKind::High, frame.at.truncate()), true)
-            } else {
-                (self.rest, false)
+    fn ceiling_at(&self, at: Vec3) -> Option<f32> {
+        (self.ceiling)(at.truncate()).map(|plane| plane.x * at.x + plane.y * at.y + plane.z)
+    }
+
+    /// The piece that a thing disappears with, and whether that can be cut.
+    fn piece(&mut self, model: &mut Model, thing: &Thing, frame: Frame, size: Vec3) -> (u16, bool) {
+        let high = |model: &mut Model| model.piece(self.floor, PieceKind::High, frame.at.truncate());
+        if !hangs(thing) {
+            if size.z <= HIGH {
+                return (self.rest, false);
             }
+            // Sliding doors in an opening are a part of that wall.
+            if let Some((_, wall)) = (self.hangs_on)(frame.at).filter(|(far, _)| *far <= 0.) {
+                return (wall, true);
+            }
+            let piece = high(model);
+            self.standing.push((frame, size, piece));
+            return (piece, true);
+        }
+        // A beam is a part of the ceiling, also where there is a wall below it.
+        if self.ceiling_at(frame.at).is_some_and(|ceiling| frame.at.z + size.z > ceiling) {
+            return (model.piece(self.floor, PieceKind::Hanging, frame.at.truncate()), true);
+        }
+        let touches = |(other, size, _): &&(Frame, Vec3, u16)| {
+            let at = other.turn.inverse() * (frame.at - other.at);
+            let far = (at.truncate().abs() - size.truncate() / 2.).max_element();
+            far < 0.1 && at.z < size.z - 0.05
         };
+        if let Some((.., piece)) = self.standing.iter().find(touches) {
+            (*piece, true)
+        } else if let Some((_, wall)) = (self.hangs_on)(frame.at) {
+            (wall, true)
+        } else if thing.at.z > 1.6 {
+            (high(model), true)
+        } else {
+            (self.rest, false)
+        }
+    }
+
+    pub fn thing(&mut self, model: &mut Model, thing: &Thing) {
+        let frame = Frame::new(thing.at + Vec3::Z * self.level, thing.turned);
+        let hangs = hangs(thing);
         match &thing.shape {
             Shape::Box { size, paint } => {
-                let (piece, cut) = piece(model, size.z);
+                let (piece, cut) = self.piece(model, thing, frame, *size);
                 block(model, frame, *size, Look::new(paint, piece), cut);
             }
             Shape::Turned { outline, paint } => {
-                let height = outline.iter().map(|point| point.y).fold(0., f32::max);
-                let (piece, _) = piece(model, height);
+                let widest = outline.iter().copied().fold(Vec2::ZERO, Vec2::max);
+                let size = Vec3::new(widest.x * 2., widest.x * 2., widest.y);
+                let (piece, _) = self.piece(model, thing, frame, size);
                 turned(model, frame, outline, Look::new(paint, piece));
             }
             Shape::Rod { along, thick, paint } => {
-                let (piece, _) = piece(model, 0.);
+                let (piece, _) = self.piece(model, thing, frame, Vec3::ZERO);
                 let point = |at: &Vec3| frame.point(at.x, at.y, at.z);
                 for two in along.windows(2) {
                     rod(model, point(&two[0]), point(&two[1]), thick / 2., Look::new(paint, piece));
@@ -253,17 +293,21 @@ impl Place<'_> {
                 let look = Look::new(paint, self.rest);
                 stairs(model, [*from, *to].map(|at| frame.point(at.x, at.y, at.z)), *wide, *steps, *open, look);
             }
-            Shape::Railing { along, high, bars, paint } => {
+            Shape::Railing { along, high, bars, paint, until } => {
                 let along = along.iter().map(|at| frame.point(at.x, at.y, at.z)).collect::<Vec<_>>();
-                railing(model, &along, *high, *bars, Look::new(paint, self.rest));
+                let until = until.map(|until| frame.at.z + until);
+                railing(model, &along, *high, until, *bars, Look::new(paint, self.rest));
             }
             Shape::Cupboards { size, columns, paint, top, base } => {
-                let (piece, cut) = piece(model, size.z);
+                // Its back is at its place, so its middle is in front of that.
+                let middle = frame.moved(0., -size.y / 2., 0.);
+                let (piece, cut) = self.piece(model, thing, if hangs { frame } else { middle }, *size);
                 cupboards(model, frame, *size, columns, *base, Look::new(paint, piece), top.as_deref(), cut);
             }
             Shape::Toilet { paint } => toilet(model, frame, Look::new(paint, self.rest)),
             Shape::Pane { size, paint } => {
-                let (piece, _) = piece(model, if hangs { size.y } else { 0. });
+                let high = if hangs { size.y } else { 0. };
+                let (piece, _) = self.piece(model, thing, frame, Vec3::new(size.x, 0., high));
                 let (x, z) = (size.x / 2., size.y);
                 let face = |y: f32| {
                     [frame.point(-x, y, 0.), frame.point(x, y, 0.), frame.point(x, y, z), frame.point(-x, y, z)]
@@ -275,7 +319,7 @@ impl Place<'_> {
                 }
             }
             Shape::Disc { radius, paint } => {
-                let (piece, _) = piece(model, 0.);
+                let (piece, _) = self.piece(model, thing, frame, Vec3::ZERO);
                 let frame = Frame { at: frame.at, turn: frame.turn * Quat::from_rotation_x(TAU / 4.) };
                 let outline = [Vec2::ZERO, Vec2::new(*radius, 0.), Vec2::new(*radius, 0.03), Vec2::new(0., 0.03)];
                 turned(model, frame, &outline, Look::new(paint, piece));
@@ -289,14 +333,22 @@ impl Place<'_> {
         let lift = Vec3::Z * self.level;
         let mut bulbs = Vec::new();
         for at in &lamp.at {
-            let at = *at + lift;
+            let mut at = *at + lift;
+            let plane = (self.ceiling)(at.truncate());
+            let on_ceiling = matches!(lamp.kind, LampKind::Ceiling | LampKind::Spot);
+            if let Some(ceiling) = self.ceiling_at(at).filter(|_| on_ceiling) {
+                at.z = ceiling - 0.001;
+            }
             let on_wall = matches!(lamp.kind, LampKind::Wall | LampKind::Ring);
-            let piece = if on_wall { (self.hangs_on)(at).unwrap_or(self.rest) } else { self.rest };
+            let piece = if on_wall { (self.hangs_on)(at).map_or(self.rest, |(_, wall)| wall) } else { self.rest };
             let look = Look::new(&lamp.paint, piece);
             let shines = Look { shines: Some(id), ..Look::new("bulb", piece) };
             let radius = size / 2.;
             let lathe = |points: &[(f32, f32)]| points.iter().map(|&(x, y)| Vec2::new(x, y)).collect::<Vec<_>>();
-            let frame = Frame::new(at, 0.);
+            let mut frame = Frame::new(at, 0.);
+            if let Some(plane) = plane.filter(|_| on_ceiling) {
+                frame.turn = Quat::from_rotation_arc(Vec3::Z, Vec3::new(-plane.x, -plane.y, 1.).normalize());
+            }
             match lamp.kind {
                 LampKind::Ceiling => {
                     let dome = (0..=8).map(|step| (step as f32 / 8. * TAU / 4.).sin_cos());
@@ -307,8 +359,9 @@ impl Place<'_> {
                 }
                 LampKind::Spot => {
                     turned(model, frame, &lathe(&[(0., -0.004), (0.035, -0.004)]), shines);
-                    turned(model, frame, &lathe(&[(0.035, -0.006), (0.048, -0.006), (0.048, 0.)]), look);
-                    bulbs.push(at - Vec3::Z * 0.01);
+                    // Without a side one doesn't see it from above, when the ceiling is gone.
+                    turned(model, frame, &lathe(&[(0.035, -0.006), (0.048, -0.006)]), look);
+                    bulbs.push(frame.point(0., 0., -0.01));
                 }
                 LampKind::Shade => {
                     // A dome that is open below, and white inside.
@@ -390,13 +443,16 @@ impl Place<'_> {
     }
 
     fn cord(&self, model: &mut Model, from: Vec3, piece: u16) {
-        rod(model, from, from + Vec3::Z * 0.7, 0.004, Look::new("cord", piece));
+        let long = self.ceiling_at(from).map(|ceiling| ceiling - from.z).filter(|long| *long > 0.02).unwrap_or(0.7);
+        let look = Look::new("cord", piece);
+        rod(model, from, from + Vec3::Z * long, 0.004, look);
     }
 }
 
 fn ball(model: &mut Model, frame: Frame, radius: f32, look: Look) {
-    let outline = (0..=12)
-        .map(|step| (step as f32 / 12. * TAU / 2.).sin_cos())
+    let steps = if radius > 0.1 { 24 } else { 12 };
+    let outline = (0..=steps)
+        .map(|step| (step as f32 / steps as f32 * TAU / 2.).sin_cos())
         .map(|(sin, cos)| Vec2::new(radius * sin, -radius * cos));
     turned(model, frame, &outline.collect::<Vec<_>>(), look);
 }
@@ -423,7 +479,7 @@ fn stairs(model: &mut Model, [from, to]: [Vec3; 2], wide: f32, steps: u32, open:
     }
 }
 
-fn railing(model: &mut Model, along: &[Vec3], high: f32, bars: Bars, look: Look) {
+fn railing(model: &mut Model, along: &[Vec3], high: f32, until: Option<f32>, bars: Bars, look: Look) {
     for two in along.windows(2) {
         let (from, to) = (two[0], two[1]);
         let long = from.distance(to);
@@ -441,17 +497,29 @@ fn railing(model: &mut Model, along: &[Vec3], high: f32, bars: Bars, look: Look)
                 (0..=count as usize).map(|index| long * index as f32 / count).collect()
             }
         };
+        // How high it is at a point. Below a ceiling it has no handrail of its own, and may get lower and lower.
+        let high_at = |at: Vec3| until.map_or(high, |until| (until - at.z).max(0.));
         for far in posts {
-            block(model, Frame::new(share(far), turned), Vec3::new(0.06, 0.06, high), look, false);
+            let at = share(far);
+            block(model, Frame::new(at, turned), Vec3::new(0.06, 0.06, high_at(at).max(0.02)), look, false);
         }
-        bar(model, from + up, to + up, 0.08, 0.04, look);
+        match until {
+            Some(until) => {
+                let level = |at: Vec3| at.truncate().extend(until - 0.02);
+                bar(model, level(from), level(to), 0.06, 0.04, look);
+            }
+            None => bar(model, from + up, to + up, 0.08, 0.04, look),
+        }
         match bars {
             Bars::Upright => {
                 bar(model, from + Vec3::Z * 0.08, to + Vec3::Z * 0.08, 0.04, 0.04, look);
                 let count = (long / 0.115).round().max(1.);
                 for index in 1..count as usize {
                     let at = share(long * index as f32 / count) + Vec3::Z * 0.08;
-                    block(model, Frame::new(at, turned), Vec3::new(0.022, 0.03, high - 0.1), look, false);
+                    let size = Vec3::new(0.022, 0.03, high_at(at) - if until.is_some() { 0.02 } else { 0.1 });
+                    if size.z > 0.02 {
+                        block(model, Frame::new(at, turned), size, look, false);
+                    }
                 }
             }
             Bars::Boards | Bars::Closed => {
@@ -509,7 +577,7 @@ fn cupboards(
         let at = frame.moved(0., -0.01, size.z - plate);
         block(model, at, Vec3::new(size.x, size.y + 0.02, plate), Look { paint: top, ..look }, cut);
     } else {
-        block(model, frame.moved(0., 0., size.z), Vec3::new(size.x, size.y, 0.002), look, cut);
+        block(model, frame.moved(0., 0., size.z), Vec3::new(size.x + 0.004, size.y + 0.002, 0.003), look, cut);
     }
 }
 

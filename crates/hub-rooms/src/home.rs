@@ -168,6 +168,9 @@ pub enum Shape {
         high: f32,
         bars: Bars,
         paint: String,
+        /// Its bars end at this height instead, such as below a ceiling. Then it has no handrail.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<f32>,
     },
     /// Cupboards with fronts, their back against a wall: `rows` of drawers or doors above each other in every column.
     Cupboards {

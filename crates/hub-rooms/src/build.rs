@@ -20,7 +20,12 @@ pub(crate) fn home(model: &mut Model, home: &Home) {
     let outlines = home.floors.iter().map(|floor| Area::new(&floor.outlines)).collect::<Vec<_>>();
     for (index, floor) in home.floors.iter().enumerate() {
         let next = home.floors.get(index + 1).map(|next| (next, &outlines[index + 1]));
-        Level::new(home, index, floor, &outlines[index], next).build(model);
+        let rest = Level::new(home, index, floor, &outlines[index], next).build(model);
+        // One sees a floor from below where it reaches further out than the one below it.
+        if let Some(below) = index.checked_sub(1).map(|below| &outlines[below]) {
+            let look = Look::new(&floor.facade, rest).grain(0.08);
+            model.flat(&outlines[index].without(below), Sheet::ceiling(floor.level), look);
+        }
     }
     let covered = outlines.iter().fold(Area::default(), |all, outline| all.or(outline));
     roofs(model, home, &covered);
@@ -245,7 +250,8 @@ impl<'a> Level<'a> {
         })
     }
 
-    fn build(&self, model: &mut Model) {
+    /// Gives back the piece of its floor.
+    fn build(&self, model: &mut Model) -> u16 {
         let rest = model.piece(self.index, PieceKind::Rest, Vec2::ZERO);
         self.floors(model, rest);
         let mut walls = Vec::new();
@@ -260,15 +266,30 @@ impl<'a> Level<'a> {
                 if area.contains(point) { 0. } else { all.fold(f64::MAX, f64::min) }
             };
             let closest = walls.iter().map(|(piece, area)| (far(area), *piece)).min_by(|a, b| a.0.total_cmp(&b.0));
-            closest.filter(|(far, _)| *far < 0.2).map(|(_, piece)| piece)
+            closest.filter(|(far, _)| *far < 0.2)
         };
-        let place = crate::things::Place { floor: self.index, level: self.floor.level, rest, hangs_on: &hangs_on };
-        for thing in &self.floor.things {
-            place.thing(model, thing);
+        let ceiling = |at: Vec2| {
+            let plane = self.ceiling.at([f64::from(at.x), f64::from(at.y)])?;
+            Some(Vec3::from(plane.map(|part| part as f32)))
+        };
+        let mut place = crate::things::Place {
+            floor: self.index,
+            level: self.floor.level,
+            rest,
+            hangs_on: &hangs_on,
+            ceiling: &ceiling,
+            standing: Vec::new(),
+        };
+        // What stands comes first, because something else may hang on it.
+        for hangs in [false, true] {
+            for thing in self.floor.things.iter().filter(|thing| crate::things::hangs(thing) == hangs) {
+                place.thing(model, thing);
+            }
         }
         for lamp in &self.floor.lamps {
             place.lamp(model, lamp);
         }
+        rest
     }
 
     fn floors(&self, model: &mut Model, rest: u16) {
@@ -421,12 +442,14 @@ impl<'a> Level<'a> {
             let low = if self.index == 0 { level - 0.4 } else { level };
             (paint, FaceKind::Plain, low, self.facade.edge(a, b, [-out[0], -out[1]]))
         };
-        // It overlaps a little with its neighbours, because otherwise one sees the sky between them.
+        // It overlaps a little with its neighbours, because otherwise one sees the sky between them. What is inside a
+        // wall must not look out of its corners though.
+        let more = if kind == FaceKind::Joint { -0.003 } else { 0.0015 };
         let wider = |far: f64| {
             if far < 1e-6 {
-                -0.0015
+                -more
             } else if far > length - 1e-6 {
-                length + 0.0015
+                length + more
             } else {
                 far
             }

@@ -102,3 +102,34 @@ fn a_lamp_lights_its_own_room() -> Result<()> {
     assert!(bright("oak").is_none_or(|bright| bright < 30), "{:?}", bright("oak"));
     Ok(())
 }
+
+#[test]
+fn what_is_on_something_goes_away_with_it() -> Result<()> {
+    let [_, mut flat] = homes()?;
+    let paint = flat.paints["oak"].clone();
+    for name in ["cupboard", "oven", "beam"] {
+        flat.paints.insert(name.into(), paint.clone());
+    }
+    let middle =
+        flat.floors[0].rooms[0].corners.iter().sum::<glam::Vec2>() / flat.floors[0].rooms[0].corners.len() as f32;
+    let thing = |paint: &str, at: [f32; 2], size: [f32; 3]| {
+        let at = [middle.x, middle.y + at[0], at[1]];
+        serde_json::from_value(serde_json::json!({ "is": "box", "at": at, "size": size, "paint": paint }))
+    };
+    let high = flat.floors[0].height;
+    flat.floors[0].things = vec![
+        // The order doesn't matter.
+        thing("oven", [-0.32, 1.2], [0.5, 0.02, 0.5])?,
+        thing("cupboard", [0., 0.], [0.6, 0.6, 2.2])?,
+        thing("beam", [1.5, high - 0.3], [2., 0.2, 0.5])?,
+    ];
+    let model = Model::new(&flat);
+    let piece = |paint: &str| {
+        let face = model.faces.iter().find(|face| model.paints[usize::from(face.paint)] == paint);
+        face.map(|face| (face.piece, model.pieces[usize::from(face.piece)].kind))
+    };
+    assert!(piece("cupboard").is_some_and(|(_, kind)| kind == PieceKind::High));
+    assert_eq!(piece("oven"), piece("cupboard"));
+    assert!(piece("beam").is_some_and(|(_, kind)| kind == PieceKind::Hanging));
+    Ok(())
+}
