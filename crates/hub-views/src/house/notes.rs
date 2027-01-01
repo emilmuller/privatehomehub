@@ -30,8 +30,18 @@ pub struct Note {
     pub devices: Vec<Uuid>,
     /// What somebody may want to do about it: what to press, and what every one of the devices does then.
     pub act: Option<(&'static str, Command)>,
-    /// There is new software for them.
-    pub is_update: bool,
+    pub opens: Opens,
+}
+
+/// Where somebody finds more about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opens {
+    /// The controls of the devices that it is about.
+    Devices,
+    /// The new software for them.
+    Updates,
+    /// The page with everything that the hub is connected with.
+    Connections,
 }
 
 /// Such as `Kitchen window`. Many homes have more than one thing called “Window”.
@@ -77,7 +87,7 @@ pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
         words,
         devices: ids(devices),
         act: None,
-        is_update: false,
+        opens: Opens::Devices,
     };
     let mut notes = Vec::new();
 
@@ -129,7 +139,7 @@ pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
         };
         notes.push(note(Weight::Mind, "battery", words, &low));
     }
-    // Only those that the hub talks with itself: a plugin that is offline says so on its own.
+    // Only those that the hub talks with itself. For the others, see `of_plugins`.
     let is_news = |device: &Device| Timestamp::now().duration_since(device.changed_at) < OLD_NEWS;
     let is_gone = |device: &&Device| {
         !device.reachable && !device.hidden && !device.details.is_updating && !is_offline_with_appliance(device, all)
@@ -181,7 +191,7 @@ pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
             [one] => format!("Update available for {}", one.name),
             all => format!("{} available", many(all.len(), "device update", "device updates")),
         };
-        notes.push(Note { is_update: true, ..note(Weight::Fine, "download", words, &new) });
+        notes.push(Note { opens: Opens::Updates, ..note(Weight::Fine, "download", words, &new) });
     }
     notes
 }

@@ -11,10 +11,14 @@ use hub_app::{
     AccessChip, Account, CONNECTIONS, Go, Hit, Loaded, ModelPicker, Reference, could_not_load, go_to, go_to_and,
     keep_in, kept, words::since,
 };
-use hub_client::protocol::{
-    ai::AiUse,
-    house::{self as house_model, APPLIANCE, Device, DeviceKind, Floor, Layout},
-    search::Named,
+use hub_client::{
+    Session,
+    protocol::{
+        ai::AiUse,
+        house::{self as house_model, APPLIANCE, Device, DeviceKind, Floor, Layout},
+        plugins::{PLUGINS, Plugins},
+        search::Named,
+    },
 };
 use hub_instructions_ui::{ABOUT_AUTOMATIONS, Instructions};
 use hub_ui::{
@@ -24,7 +28,7 @@ use hub_ui::{
     side_icon, side_item, side_title, smooth, wide, with_list, with_title_sign,
 };
 use hub_views::{
-    house::{self, Note, Room, Weight, notes, rooms},
+    house::{self, Note, Opens, Room, Weight, notes, notes_of_plugins, rooms},
     models,
 };
 use uuid::Uuid;
@@ -71,6 +75,8 @@ enum Place {
 
 pub struct HousePage {
     house: Entity<House>,
+    /// Only administrators see them, and only they can do something about one that isn't connected.
+    plugins: Loaded<Plugins>,
     /// In place of the others, everything about one of them.
     details: Option<Entity<Details>>,
     /// Instead of the devices, what the house does by itself.
@@ -120,10 +126,15 @@ impl HousePage {
             cx.observe(&has_network, |_, _, cx| cx.notify()).detach();
             let waiting = import::Waiting::of(cx);
             cx.observe(&waiting, |_, _, cx| cx.notify()).detach();
+            if cx.global::<Account>().me.role.is_in_charge() {
+                let plugins = |session: Session| async move { session.plugins().await };
+                Loaded::follow(cx, &[PLUGINS], |this: &mut Self| &mut this.plugins, plugins);
+            }
             let keys = ListKeys::new("Rooms", cx);
             keys.focus(window, cx);
             Self {
                 house,
+                plugins: Loaded::Loading,
                 details: None,
                 with_automations: false,
                 automation: None,
@@ -582,7 +593,7 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
     }
     let chips = notes.into_iter().enumerate().map(|(index, note)| {
         let devices: Vec<Device> = all.iter().filter(|device| note.devices.contains(&device.id)).cloned().collect();
-        let listed = if note.is_update { Vec::new() } else { devices.clone() };
+        let listed = if note.opens == Opens::Devices { devices.clone() } else { Vec::new() };
         let act_on = note.act.map(|(label, command)| {
             Button::new(("do", index), label).kind(Kind::Subtle).on_click(move |_, window, cx| {
                 cx.stop_propagation();
@@ -591,10 +602,11 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
                 }
             })
         });
-        let act_on = act_on.or(note.is_update.then(|| {
-            Button::new(("do", index), "Show").kind(Kind::Subtle).on_click(|_, window, cx| {
+        let opens = note.opens;
+        let act_on = act_on.or((opens != Opens::Devices).then(|| {
+            Button::new(("do", index), "Show").kind(Kind::Subtle).on_click(move |_, window, cx| {
                 cx.stop_propagation();
-                update::open(window, cx);
+                if opens == Opens::Connections { go_to(CONNECTIONS, cx) } else { update::open(window, cx) }
             })
         }));
         let has_button = act_on.is_some();
@@ -953,7 +965,12 @@ impl HousePage {
             let whole = div().flex().flex_col().gap(px(26.)).children(lines);
             sections.push(div().flex().flex_col().gap(px(12.)).children(floor).child(whole).into_any_element());
         }
-        let known = known(notes(&here_now, region()), &all, cx);
+        let mut notes = notes(&here_now, region());
+        if let (Place::Everywhere, Some(plugins)) = (seen.place, self.plugins.ready()) {
+            let after = notes.iter().take_while(|note| note.weight != Weight::Fine).count();
+            notes.splice(after..after, notes_of_plugins(&plugins.added));
+        }
+        let known = known(notes, &all, cx);
         div()
             .flex()
             .flex_col()

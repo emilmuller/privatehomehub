@@ -29,6 +29,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - An automation shows when it runs next, such as “Next run: Today at 23:00”.
 - Automations also work with devices that come from plugins, such as the heat pump or everything in Home Assistant, together with the Matter devices of your home.
 - Heat pumps from Mitsubishi Electric: add the plugin MELCloud in Settings, or MELCloud Home if your heat pump has one of the newer Wi-Fi adapters. You control temperature, mode, fan and airflow in Smart home, and see the outdoor temperature.
+- If a connection such as MELCloud needs you to sign in again, administrators see it at the top of Smart home.
 - See what a change of an automation means before you rely on it: the hub replays the last 7 days with the history of your devices, and shows for each day when a lamp or the heating would have been on, before and after the change. You can compare every earlier version with the current one, and the assistant checks its own changes the same way.
 - Pages of the wiki can show an automation as it is right now, with its rules and its code. The page explains why you have it, and what it does is always up to date.
 - When you turn on a lamp or set the heating yourself, automations leave it alone for a while. The device shows until when, and you can resume the automation sooner. It works the same at the switch on the wall.

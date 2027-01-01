@@ -3,6 +3,8 @@
 use hub_protocol::plugins::{Plugin, PluginState};
 use hub_words::{capital, many};
 
+use super::{Note, Opens, Weight};
+
 /// What a plugin is up to, in one line.
 pub fn how_it_is(plugin: &Plugin) -> String {
     let devices = (plugin.devices > 0).then(|| many(plugin.devices as usize, "device", "devices"));
@@ -22,6 +24,29 @@ pub fn how_it_is(plugin: &Plugin) -> String {
             format!("{why}{end} {then}")
         }
     }
+}
+
+/// What the page with all devices says of plugins. One that has never worked has no device there that could say it.
+pub fn notes_of_plugins(added: &[Plugin]) -> Vec<Note> {
+    let note = |plugin: &Plugin| {
+        let name = &plugin.about.name;
+        let words = match &plugin.state {
+            _ if plugin.paused => return None,
+            PluginState::Starting | PluginState::Working => return None,
+            PluginState::Unfinished => format!("{name} isn't set up"),
+            PluginState::Trouble { broken: true, .. } => format!("{name} has an error"),
+            PluginState::Trouble { broken: false, .. } => format!("{name} isn't connected"),
+        };
+        Some(Note {
+            weight: Weight::Mind,
+            icon: "unlink",
+            words,
+            devices: Vec::new(),
+            act: None,
+            opens: Opens::Connections,
+        })
+    };
+    added.iter().filter_map(note).collect()
 }
 
 #[cfg(test)]
@@ -52,9 +77,15 @@ mod tests {
             secrets: Vec::new(),
         };
         assert_eq!(how_it_is(&plugin), "Our house · 3 devices");
+        let notes = |plugin: &Plugin| -> Vec<String> {
+            notes_of_plugins(std::slice::from_ref(plugin)).into_iter().map(|note| note.words).collect()
+        };
+        assert!(notes(&plugin).is_empty());
         plugin.state = PluginState::Trouble { why: "it does not answer".into(), broken: false };
         assert_eq!(how_it_is(&plugin), "It does not answer. The hub will try again");
+        assert_eq!(notes(&plugin), ["Lamps isn't connected"]);
         plugin.paused = true;
         assert_eq!(how_it_is(&plugin), "Paused");
+        assert!(notes(&plugin).is_empty(), "somebody wanted that");
     }
 }
