@@ -1,6 +1,7 @@
 //! The devices at home: what they do, which room they are in, and what is worth knowing about all of them.
 
 mod adding;
+mod appliances;
 pub mod automations;
 mod firmware;
 mod graph;
@@ -18,6 +19,7 @@ use hub_protocol::house::{AUTOMATIC, Command, Device, DeviceKind, Layout, is_sam
 use uuid::Uuid;
 
 pub use adding::{AddStep, CodeKind, StepState, add_steps, grouped, kind_of_code, new_device};
+pub use appliances::{TYPES, Type, effect, made_of, noun};
 pub use firmware::{about_update, how_far, share_done};
 pub use graph::{Mark, Range, Span, exactly, in_their_unit, levels, marks, yes_or_no};
 pub use notes::{AtHome, Note, Weight, at_home, notes, warmth, warmth_inside};

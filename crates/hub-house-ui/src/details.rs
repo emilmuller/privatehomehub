@@ -13,7 +13,7 @@ use hub_views::house::exactly;
 use uuid::Uuid;
 
 use crate::{
-    controls,
+    appliance, controls,
     history::{History, Place},
     state::House,
     update::{self, Updates},
@@ -258,6 +258,7 @@ impl Render for Details {
         let banner = inside.firmware.as_ref().and_then(|firmware| update::banner(self.id, firmware, cx));
         let device = House::of(cx).read(cx).device(self.id);
         let by_hand = device.as_ref().and_then(|device| controls::by_hand(device, cx));
+        let belongs = device.as_ref().and_then(|device| appliance::belongs(device, false, cx));
         let automations = device.and_then(|device| controls::automations(&device, false, cx));
         let history = self.history.clone().map(|history| Card::new().child(history));
         let values = self.values(&inside, cx);
@@ -268,6 +269,7 @@ impl Render for Details {
             .flex()
             .flex_col()
             .gap(px(14.))
+            .children(belongs)
             .children(automations.map(|automations| Card::new().child(automations)))
             .children(self.events(&inside, cx))
             .children(inside.firmware.as_ref().map(|firmware| update::software(firmware, cx)))

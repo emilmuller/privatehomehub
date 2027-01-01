@@ -1698,7 +1698,8 @@ pub static DEEDS: &[Deed] = &[
          relay, or all smart bulbs in it. It becomes a device of its own with its own name, room and history, and its parts \
          are no longer listed on their own. Automations for all lights include a lamp on a plug then. kind is switch for \
          everything that is no lamp or fan, and what says more exactly what it is, such as ceiling_lamp, pendant_lamp, \
-         floor_lamp, table_lamp, wall_lamp, string_lights, christmas_tree or heater. Without a room, it is where its first \
+         floor_lamp, table_lamp, wall_lamp, string_lights, christmas_tree, heater, coffee_maker, humidifier, tv, computer \
+         or washing_machine. Without a room, it is where its first \
          part is. Offer this when you notice that a plug is called like a lamp, or when several bulbs are in one lamp. Undo \
          it with changes.undo.",
     )

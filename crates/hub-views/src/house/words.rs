@@ -3,8 +3,13 @@
 use hub_protocol::house::{Command, Device, DeviceKind};
 use hub_words::{Region, capital, count};
 
+use super::Type;
+
 /// The name of its icon in `hub-icons`. Plugins say what it is, so there may be none with that name.
 pub fn icon(device: &Device) -> &str {
+    if let Some(one) = Type::of(device.kind, device.what.as_deref()) {
+        return one.icon;
+    }
     let what = device.what.as_deref().unwrap_or_default();
     match (device.kind, what) {
         (DeviceKind::Light, _) => "idea",

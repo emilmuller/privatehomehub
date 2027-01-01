@@ -91,6 +91,7 @@ pub fn tint(device: &Device, style: &Style) -> Hsla {
     let c = &style.colors;
     match (device.kind, device.state.as_deref()) {
         (DeviceKind::Light, _) => glow(device),
+        (DeviceKind::Switch, _) if device.what.as_deref() == Some("heater") => warm(),
         (DeviceKind::Climate, Some("heating" | "preheating")) => warm(),
         (DeviceKind::Climate, Some("cooling")) => cool(),
         (DeviceKind::Climate, _) => match device.mode.as_deref() {

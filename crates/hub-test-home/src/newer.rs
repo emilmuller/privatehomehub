@@ -76,6 +76,7 @@ pub async fn automate(hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
     if house::has_smart_home(&family.bob).await && lacks(data, AUTOMATIONS)? {
         house::arrange(&family.bob).await?;
         house::automate(&family).await?;
+        house::add_lamps(&family.bob).await?;
     }
     Ok(family.leave().await?)
 }

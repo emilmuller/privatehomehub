@@ -39,9 +39,15 @@ pub struct DeviceWidget {
     history: Option<Entity<History>>,
 }
 
+/// The device, or the lamp that it controls since somebody has put it there.
+fn now(id: Uuid, house: &House) -> Option<Device> {
+    let device = house.device(id)?;
+    Some(device.part_of.and_then(|id| house.device(id)).unwrap_or(device))
+}
+
 /// Its name, as long as it is known.
 fn find<T>(id: Uuid, cx: &mut App, what: impl Fn(&Device) -> T) -> Option<T> {
-    House::of(cx).read(cx).device(id).as_ref().map(what)
+    now(id, House::of(cx).read(cx)).as_ref().map(what)
 }
 
 impl DeviceWidget {
@@ -65,8 +71,7 @@ impl DeviceWidget {
     /// The same for a list, where several can have the same name.
     pub fn full_name(id: Uuid, cx: &mut App) -> Option<SharedString> {
         let all = House::of(cx).read(cx).devices()?;
-        let device = all.iter().find(|device| device.id == id)?;
-        Some(house::full_name(device, &all).into())
+        Some(house::full_name(house::whole(&all, id)?, &all).into())
     }
 
     pub fn icon(id: Uuid, cx: &mut App) -> Icon {
@@ -75,7 +80,7 @@ impl DeviceWidget {
 
     /// Whether it can fill a large widget.
     pub fn has_more(id: Uuid, cx: &App) -> bool {
-        let device = hub_app::kept::<House>(cx).and_then(|house| house.read(cx).device(id));
+        let device = hub_app::kept::<House>(cx).and_then(|house| now(id, house.read(cx)));
         device.is_some_and(|device| device.details.graph.is_some())
     }
 
@@ -94,7 +99,7 @@ impl DeviceWidget {
     /// What there is to do with it, for the menu of its widget.
     pub fn offers(this: &Entity<Self>, cx: &App) -> (Vec<Picked>, Rc<dyn Fn(usize, &mut App)>) {
         let house = hub_app::kept::<House>(cx);
-        let device = house.and_then(|house| house.read(cx).device(this.read(cx).id));
+        let device = house.and_then(|house| now(this.read(cx).id, house.read(cx)));
         match device.filter(|device| device.details.inside.is_some()) {
             Some(device) => {
                 let details = Picked::from("Details").icon(Icon::Info);
@@ -111,7 +116,7 @@ impl DeviceWidget {
     fn graph(&mut self, device: &Device, high: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         let key = device.details.graph.as_ref()?;
         let place = Place::Pane(high);
-        let make = || cx.new(|cx| History::new(self.id, key.clone(), place, cx));
+        let make = || cx.new(|cx| History::new(device.id, key.clone(), place, cx));
         let history = self.history.get_or_insert_with(make).clone();
         history.update(cx, |history, cx| {
             history.show(key, cx);
@@ -193,13 +198,13 @@ impl Render for DeviceWidget {
         let (style, id) = (cx.style(), self.id);
         let key = SharedString::from(format!("widget of {id}"));
         let house = House::of(cx);
-        let Some(device) = house.read(cx).device(id) else {
+        let Some(device) = now(id, house.read(cx)) else {
             let words = div().text_caption(&style).child("This device no longer exists");
             let open = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(HOUSE.id, cx);
             let tile = HomeTile::new(key, "This device no longer exists", open);
             return div().size_full().child(tile.justified().child(tile_name("Device", None, cx)).child(words));
         };
-        let trouble = house.read(cx).trouble(id);
+        let trouble = house.read(cx).trouble(device.id);
         let inside = HomeTile::inside(self.room);
         let head = head(&device, trouble, cx);
 
