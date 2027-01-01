@@ -100,6 +100,7 @@ const keys = new WeakMap<object, readonly string[]>();
 const said = new WeakMap<object, Room>();
 
 export const hasKeys = (device: object, its: readonly string[]): void => void keys.set(device, its);
+export const keysOf = (device: object): readonly string[] => keys.get(device) ?? [];
 export const belongsIn = (device: object, room: Room): void => void said.set(device, room);
 /** The id of that room, if it is still there. */
 export const saidRoom = (device: object): string | undefined => {

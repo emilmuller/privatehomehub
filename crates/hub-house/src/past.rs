@@ -10,12 +10,12 @@ use std::{
 };
 
 use hub_automations::{
-    Past, Played, RuleFile, Then, Told,
+    Past, Played, RuleFile, TestHome, Then, Told,
     appliance::{made_of, see},
-    play,
+    play, try_out,
 };
 use hub_history::{History, HistoryError, Kind, Moment, Reading, Series};
-use hub_house_line::{PreviewRow, Row, RulesPreview};
+use hub_house_line::{PreviewRow, Row, RulesPreview, RulesTried};
 use hub_matter::{Attribute, Said, Value};
 use hub_protocol::house::{COMMANDS, Command, DeviceKind, PreviewMessage, Takes};
 use jiff::{SignedDuration, Timestamp};
@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use crate::{
     SmartHome, SmartHomeError,
-    automations::{APP, in_words, offset, reading, told},
+    automations::{APP, PLAN, in_words, offset, reading, told},
     guests::{Visitor, put, says, series},
     home::{CONNECTED, Device, part_of, refused, written},
     matter::{self, Values},
@@ -113,6 +113,23 @@ impl SmartHome {
         Ok(compare((from, to), before, after, is_about, is_seen))
     }
 
+    /// Starts these files in a home with the same devices that doesn't exist, and runs the tests of those that it's about.
+    pub async fn try_out(&self, files: Vec<RuleFile>, about: Vec<String>) -> Result<RulesTried, SmartHomeError> {
+        let _only_one = self.0.rules.previews.lock().await;
+        let rules = &self.0.rules;
+        let zone = rules.zone();
+        let home = TestHome {
+            devices: self.0.devices.lock().values().filter_map(told).chain(self.0.guests.told()).collect(),
+            place: rules.place(),
+            layout: rules.layout.read().clone(),
+            offset: Arc::new(move |at| offset(&zone, at)),
+        };
+        let (done, tried) = oneshot::channel();
+        let work = move || drop(done.send(try_out(&home, &files, &about, LONGEST)));
+        std::thread::Builder::new().name("tests".into()).stack_size(STACK).spawn(work)?;
+        tried.await.or_else(|_| refused("The tests didn't run"))
+    }
+
     /// The last days of all devices, the way the rules would have seen them.
     fn past(&self, days: u32) -> Result<Past, HistoryError> {
         let to = Timestamp::now();
@@ -161,6 +178,7 @@ impl SmartHome {
             since,
             then,
             place: rules.place(),
+            weather: self.past_weather(from, to)?,
             layout: rules.layout.read().clone(),
             offset: Arc::new(move |at| offset(&zone, at)),
             saved,
@@ -267,7 +285,7 @@ impl SmartHome {
                 *place = first.unwrap_or_else(|| place.clone());
             }
             for moment in history.moments(&series("0/command", Kind::Happens), from, to, MOST_VALUES)? {
-                let command = wanted(&moment.reading, |by| by == APP).filter(|command| {
+                let command = wanted(&moment.reading, |by| [APP, PLAN].contains(&by)).filter(|command| {
                     COMMANDS
                         .iter()
                         .any(|(name, takes)| *name == command.name && matches!(takes, Takes::Nothing | Takes::Mode))

@@ -1,4 +1,4 @@
-import { $ as keep, $t as event, A as Vacuum, At as sun, B as publishValue, Bt as Wait, C as RainSensor, Cn as same, Ct as kilowatts, D as Switch, Dt as watts, E as SmokeAlarm, F as implement, Gt as clock, Ht as scope, I as once, Jt as readable, Kt as computed, L as whenever, M as WaterSensor, N as WhiteLight, Nt as host, O as TemperatureSensor, Ot as at, P as YesNoSensor, Qt as becameTrue, Rt as DISPOSE, S as PowerMeter, Sn as freeze, St as kilowattHours, T as Sensor, Tn as report, Tt as percent, Ut as within, Vt as currentRun, W as devices, Wt as accessor, Xt as OwnEvent, Zt as anyOf, _ as Lock, _n as refuseInComputed, _t as color, a as Button, b as MultiMode, bn as untracked, bt as fahrenheit, c as Cover, cn as Source, ct as Color, d as Fan, dn as Watcher, dt as LightTemperature, en as every, f as Gate, fn as batch, ft as Percent, g as LightSensor, gn as look, gt as celsius, h as Light, hn as isWatched, ht as TemperatureDifference, i as Blind, in as milliseconds, it as currentFile, j as Valve, jt as time, k as Thermostat, l as Device, ln as UnknownValueError, lt as Energy, m as HumiditySensor, mn as enqueue, mt as Temperature, n as Appliance, o as ColorLight, on as Failure, p as Heater, pn as depends, pt as Power, qt as observable$1, r as BatteryPowered, rn as Timer, s as ContactSensor, sn as NODE, st as register, t as AdjustableBlind, tn as listen, u as DimmableLight, ut as Illuminance, v as MediaPlayer, vn as settle, vt as degrees, w as Scene, wn as isCancelled, wt as lux, x as Plug, xt as kelvin, y as MotionSensor, yn as unknown, yt as degreesFahrenheit, zt as Run } from "./shared.js";
+import { $n as same, $t as percent, A as PowerMeter, An as every, At as Color, B as WaterSensor, Bt as celsius, C as Light, Cn as observable$1, D as MotionSensor, Dn as anyOf, E as MediaPlayer, En as OwnEvent, Et as currentFile, F as Switch, Fn as Derived, Ft as Power, G as whenever, Gn as isWatched, Gt as kelvin, H as YesNoSensor, Hn as batch, Ht as degrees, I as TemperatureSensor, In as Failure, It as Precipitation, Jn as settle, Jt as kilowatts, Kn as look, Kt as kilometersPerHour, L as Thermostat, Ln as NODE, Lt as Speed, M as Scene, Mt as Illuminance, N as Sensor, Nn as Timer, Nt as LightTemperature, O as MultiMode, On as becameTrue, P as SmokeAlarm, Pn as milliseconds, Pt as Percent, Qn as freeze, R as Vacuum, Rn as Source, Rt as Temperature, S as HumiditySensor, Sn as computed, T as Lock, U as implement, Un as depends, Ut as degreesFahrenheit, V as WhiteLight, Vn as Watcher, Vt as color, W as once, Wn as enqueue, Wt as fahrenheit, Xn as untracked, Xt as metersPerSecond, Yn as unknown, Yt as lux, Z as publishValue, Zt as millimeters, _ as Device, _n as currentRun, _t as laterOf, b as Gate, bn as accessor, c as weather, d as BatteryPowered, dt as EarlyStart, er as isCancelled, f as Blind, g as Cover, gn as Wait, gt as goOn, h as ContactSensor, hn as Run, ht as keep, i as test, in as nextTime, j as RainSensor, jn as listen, jt as Energy, k as Plug, kn as event, kt as register, l as AdjustableBlind, ln as host, m as ColorLight, mn as DISPOSE, n as noteMessage, nn as watts, nt as devices, on as sun, p as Button, pt as startsEarly, qn as refuseInComputed, qt as kilowattHours, rn as at, sn as time, t as expect, tr as report, u as Appliance, v as DimmableLight, vn as scope, vt as looksAhead, w as LightSensor, wn as readable, x as Heater, xn as clock, y as Fan, yn as within, z as Valve, zn as UnknownValueError, zt as TemperatureDifference } from "./shared.js";
 // ../observable/src/collections.ts
 const MISSING = Symbol("missing");
 /** Knows who depends on which key of a map or set. A key takes up space here only while something depends on it. */
@@ -386,15 +386,34 @@ function observable(...given) {
 function make(first, options, choices) {
 	const value = observable$1(first, options);
 	const own = value;
+	const node = own[NODE];
+	looksAhead(node);
 	Object.assign(value, {
 		expected: () => value(),
-		setAsync: async (next) => value.set(next)
+		setAsync: async (next) => value.set(next),
+		setAt(when, next) {
+			refuseInComputed("setAt");
+			const at = typeof when === "string" ? nextTime(when) : when.getTime();
+			if (!Number.isFinite(at)) throw new TypeError("This needs a time, such as “18:00” or a Date.");
+			laterOf(node).add({
+				at,
+				value: next
+			});
+		},
+		planned() {
+			return accessor(laterOf(node).plans, readable)().map(({ at, value }) => ({
+				at: new Date(at),
+				value
+			}));
+		},
+		cancelPlans: () => laterOf(node).cancel()
 	});
 	const fits = (next) => !choices || choices.includes(next);
 	currentFile()?.keep({
-		node: own[NODE],
+		node,
 		set: (next) => value.set(next),
-		fits
+		fits,
+		plan: (saved, save) => goOn(node, saved, fits, save)
 	});
 	register(own, new Own(own, choices));
 	return own;
@@ -407,12 +426,19 @@ var OwnMode = class {
 	constructor(name, all) {
 		if (!all.length) throw new TypeError(`The mode “${name}” needs something to choose from.`);
 		const value = make(all[0], { label: name }, all);
-		const set = value.set;
+		const { set, setAt } = value;
+		const check = (next) => {
+			if (!all.includes(next)) throw new RangeError(`“${next}” isn't a mode of “${name}”. There are: ${all.join(", ")}.`);
+		};
 		Object.assign(value, {
 			modes: Object.freeze([...all]),
 			set(next) {
-				if (!all.includes(next)) throw new RangeError(`“${next}” isn't a mode of “${name}”. There are: ${all.join(", ")}.`);
+				check(next);
 				set.call(value, next);
+			},
+			setAt(when, next) {
+				check(next);
+				setAt(when, next);
 			}
 		});
 		modes.add(value);
@@ -429,6 +455,7 @@ const Mode = OwnMode;
 /** Sends a message to somebody at home, or to everyone: `tell("everyone", "The washing is done")`. */
 function tell(whom, words) {
 	refuseInComputed("tell");
+	noteMessage(whom, words);
 	host().tell(currentFile()?.name ?? "", whom, words);
 }
 // src/room.ts
@@ -456,6 +483,8 @@ const CANNOT = {
 		"fan_only"
 	]
 };
+/** A computed with a function that keeps something from one time to the next. */
+const remembering = (work) => accessor(new Derived(work, void 0, true), readable);
 /**
 * Keeps one temperature in a room. People set it in the app, like at a thermostat:
 *
@@ -463,10 +492,16 @@ const CANNOT = {
 *     export const temperature = new RoomThermostat(bedroom, { sensors: [bedroomSensor], heatWith: [heatPump, bedroomHeater] });
 *
 * It's in that room in the app, and has its name. Without rooms, give it a name instead.
+* For a schedule, keep the target equal to something with the time of day. The room begins early enough to be warm then:
+*
+*     keep(temperature.targetTemperature, () => time.isBetween("06:30", "22:30") ? celsius(21) : celsius(18));
+*
 * A heat pump that several rooms share belongs to only one of them. If no sensor answers for 15 minutes, switches go off.
 */
 var RoomThermostat = class extends Thermostat {
 	targetTemperature;
+	/** What the room works towards right now: the target, or already the next one while it gets ready for that. */
+	activeTarget;
 	/** "heat" or "cool", if there is something for it, and "off". */
 	mode;
 	temperature;
@@ -477,7 +512,7 @@ var RoomThermostat = class extends Thermostat {
 	/** The names of those that cool right now. */
 	coolingWith;
 	limits = LIMITS;
-	constructor(room, { sensors = [], heatWith = [], coolWith = [], target = celsius(20) }) {
+	constructor(room, { sensors = [], heatWith = [], coolWith = [], target = celsius(20), earlyStart = true }) {
 		const name = typeof room === "string" ? room : room.name;
 		super(name, typeof room === "string" ? void 0 : room);
 		if (typeof room !== "string") Object.defineProperty(this, "name", {
@@ -499,8 +534,19 @@ var RoomThermostat = class extends Thermostat {
 		const at = (work, devices) => computed(() => this.mode() === work ? devices.filter((device) => does(device, work).ifUnknown(false)).map((device) => device.name) : []);
 		[this.heatingWith, this.coolingWith] = [at("heat", heatWith), at("cool", coolWith)];
 		[this.isHeating, this.isCooling] = [computed(() => this.heatingWith().length > 0), computed(() => this.coolingWith().length > 0)];
-		const wanted = computed(() => {
-			const wanted = this.targetTemperature();
+		const work = () => {
+			const mode = this.mode();
+			return mode === "off" ? void 0 : mode;
+		};
+		const early = earlyStart ? new EarlyStart({
+			work,
+			temperature: this.temperature,
+			target: this.targetTemperature
+		}) : void 0;
+		if (early) startsEarly(this, early);
+		const wanted = this.activeTarget = computed(() => {
+			const next = early?.next();
+			const wanted = next?.hasBegun ? next.target : this.targetTemperature();
 			return wanted < LIMITS[0] ? LIMITS[0] : wanted > LIMITS[1] ? LIMITS[1] : wanted;
 		});
 		const efforts = {
@@ -551,13 +597,13 @@ var Effort = class {
 		];
 		const missing = computed(() => Math.round((target().celsius - now().celsius) * (work === "heat" ? 100 : -100)) / 100);
 		let wanted = false;
-		this.#wants = computed(() => wanted = missing() > BAND || wanted && missing() > -.3);
+		this.#wants = remembering(() => wanted = missing() > BAND || wanted && missing() > -.3);
 		const isTooFar = computed(() => missing() > TOO_FAR);
 		this.#needed = devices.map((_, index) => {
 			const before = devices.slice(0, index);
 			const hasWaited = isTooFar.hasBeenTrueFor(`${Math.max(1, index) * MINUTES_TO_HELP} min`);
 			let helped = false;
-			return computed(() => {
+			return remembering(() => {
 				const [has, wants] = [hasWaited(), this.#wants()];
 				helped = has || helped && wants;
 				return helped || !before.some((device) => can(device, work));
@@ -588,4 +634,4 @@ function can(device, work) {
 	if (!device.isReachable()) return false;
 	return !(device instanceof MultiMode) || !CANNOT[work].includes(device.mode.ifUnknown(""));
 }
-export { AdjustableBlind, Appliance, BatteryPowered, Blind, Button, Color, ColorLight, ContactSensor, Cover, Device, DimmableLight, Energy, Fan, Gate, Heater, HumiditySensor, Illuminance, Light, LightSensor, LightTemperature, Lock, MediaPlayer, Mode, MotionSensor, MultiMode, Percent, Plug, Power, PowerMeter, RainSensor, RoomThermostat, Scene, Sensor, SmokeAlarm, Switch, Temperature, TemperatureDifference, TemperatureSensor, Thermostat, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor, anyOf, at, batch, becameTrue, celsius, clock, color, computed, degrees, degreesFahrenheit, delayAsync, devices, event, every, fahrenheit, isCancelled, keep, kelvin, kilowattHours, kilowatts, loaded, lux, observable, observableMap, observableSet, once, percent, scope, sun, tell, time, unknown, untilAsync, untracked, watts, whenever };
+export { AdjustableBlind, Appliance, BatteryPowered, Blind, Button, Color, ColorLight, ContactSensor, Cover, Device, DimmableLight, Energy, Fan, Gate, Heater, HumiditySensor, Illuminance, Light, LightSensor, LightTemperature, Lock, MediaPlayer, Mode, MotionSensor, MultiMode, Percent, Plug, Power, PowerMeter, Precipitation, RainSensor, RoomThermostat, Scene, Sensor, SmokeAlarm, Speed, Switch, Temperature, TemperatureDifference, TemperatureSensor, Thermostat, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor, anyOf, at, batch, becameTrue, celsius, clock, color, computed, degrees, degreesFahrenheit, delayAsync, devices, event, every, expect, fahrenheit, isCancelled, keep, kelvin, kilometersPerHour, kilowattHours, kilowatts, loaded, lux, metersPerSecond, millimeters, observable, observableMap, observableSet, once, percent, scope, sun, tell, test, time, unknown, untilAsync, untracked, watts, weather, whenever };

@@ -13,14 +13,14 @@ use std::{
 use futures::future::join_all;
 use hub_automations::{Told, appliance};
 use hub_house_line::{Appliance, Guest, News, Row};
-use hub_protocol::house::{Command, Contact, ContactState, DeviceKind, Fact, Role, roles};
+use hub_protocol::house::{Command, Contact, ContactState, DeviceKind, Fact, LATER, Role, roles};
 use jiff::Timestamp;
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
 use crate::{
     SmartHome, SmartHomeError,
-    automations::{APP, told},
+    automations::told,
     guests::{Known, Visitor, says},
     home::{Device, part_of, refused},
 };
@@ -195,13 +195,17 @@ impl SmartHome {
     }
 
     /// Looks how an appliance is now, and says so if that is different.
-    fn see_appliance(&self, visitor: &mut Visitor, at: Timestamp) -> bool {
+    pub(crate) fn see_appliance(&self, visitor: &mut Visitor, at: Timestamp) -> bool {
         let Some(one) = &visitor.known.appliance else { return false };
         let (id, blank, parts) = (one.id, blank(one), &visitor.parts);
         let made_of = appliance::made_of(&blank, |key| parts.get(key));
         let has_power = !appliance::is_without_power(&blank, &made_of);
         let mut row = appliance::see(&blank, &made_of);
         row.details.graph = says(&row).first().map(|one| one.key.to_owned());
+        if !row.can.is_empty() {
+            row.can.push(LATER.into());
+            row.details.later.clone_from(&visitor.later);
+        }
         visitor.power_since = match visitor.has_power {
             false if has_power => Some(Instant::now()),
             _ => visitor.power_since.filter(|_| has_power),
@@ -282,7 +286,12 @@ impl SmartHome {
     }
 
     /// Somebody wants something from an appliance. None if this is the row of something else.
-    pub(crate) async fn order_appliance(&self, row: &str, command: &Command) -> Option<Result<(), SmartHomeError>> {
+    pub(crate) async fn order_appliance(
+        &self,
+        row: &str,
+        command: &Command,
+        by: &'static str,
+    ) -> Option<Result<(), SmartHomeError>> {
         let (now, later) = {
             let guests = self.0.guests.all.lock();
             let visitor =
@@ -297,21 +306,21 @@ impl SmartHome {
         // A plug before the bulbs behind it, which aren't there yet.
         let mut done: Vec<Result<(), SmartHomeError>> = Vec::new();
         if later.is_empty() {
-            done.extend(join_all(now.iter().map(|(part, command)| self.order_by(part, command, false, None))).await);
+            done.extend(join_all(now.iter().map(|(part, command)| self.order_by(part, command, false, by))).await);
         } else {
             for (part, command) in &now {
-                done.push(self.order_by(part, command, false, None).await);
+                done.push(self.order_by(part, command, false, by).await);
             }
             if done.iter().all(Result::is_ok) {
                 let home = self.clone();
                 tokio::spawn(async move {
-                    join_all(later.iter().map(|(part, command)| home.order_by(part, command, false, None))).await
+                    join_all(later.iter().map(|(part, command)| home.order_by(part, command, false, by))).await
                 });
             }
         }
         let is_done = done.is_empty() || done.iter().any(Result::is_ok);
         let done = if is_done { Ok(()) } else { done.into_iter().next().unwrap_or(Ok(())) };
-        self.remember(row, command, APP, done.as_ref().err().map(ToString::to_string).as_deref());
+        self.remember(row, command, by, done.as_ref().err().map(ToString::to_string).as_deref());
         if done.is_ok() {
             self.0.rules.by_hand(row, command);
         }

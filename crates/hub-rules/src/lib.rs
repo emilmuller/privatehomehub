@@ -14,6 +14,8 @@ mod old;
 mod routes;
 mod sharing;
 mod store;
+mod trying;
+mod weather;
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -35,7 +37,7 @@ use hub_protocol::{
         SaveAutomation, UseDevice,
     },
 };
-use hub_typescript::{Checker, Compiled, OfHome, Problem, compile};
+use hub_typescript::{Checker, Compiled, OfHome, Problem, Rules, compile};
 use hub_vault::Vault;
 use parking_lot::RwLock;
 use serde_json::Value;
@@ -47,6 +49,7 @@ use now::Now;
 pub use routes::router;
 use store::Row;
 pub use store::furnish;
+pub use weather::Forecast;
 
 /// What the assistant reads before it writes one.
 const GUIDE: &str = include_str!("guide.md");
@@ -291,11 +294,24 @@ impl Automations {
     pub async fn check(&self, who: &Who, check: &CheckAutomation) -> Result<CheckedAutomation> {
         let all = self.all(who).await?;
         let known = check.id.map(|id| all.iter().find(|kept| kept.row.automation == id).ok_or(RulesError::NotFound));
-        let (file, audience) = match known.transpose()? {
-            Some(known) => (known.row.file.as_str(), known.audience),
-            None => (NEW, check.audience),
+        let (row, audience) = match known.transpose()? {
+            Some(known) => (known.row.clone(), known.audience),
+            None => (Row::new(Uuid::now_v7(), NEW.into(), String::new()), check.audience),
         };
-        self.mistakes(&all, audience, file, &check.code).await
+        self.checked(who, &all, audience, &Row { code: check.code.clone(), ..row }).await
+    }
+
+    /// What is wrong with this version of an automation: in its code, and then in what it does.
+    async fn checked(&self, who: &Who, all: &[Kept], audience: Audience, row: &Row) -> Result<CheckedAutomation> {
+        let mut checked = self.mistakes(all, audience, &row.file, &row.code).await?;
+        if checked.mistakes.is_empty() {
+            match self.try_out(who, audience, row).await {
+                Ok(tried) => (checked.mistakes, checked.tests) = (tried.mistakes, tried.tests),
+                Err(error) if checked.unchecked.is_none() => checked.unchecked = Some(error.to_string()),
+                Err(_) => {}
+            }
+        }
+        Ok(checked)
     }
 
     /// What is wrong with this code as the content of a file, for whoever may see `all`.
@@ -307,7 +323,7 @@ impl Automations {
         let before = files.insert(file, code);
         let found = |mistakes: Vec<Problem>| mistakes.into_iter().map(mistake).collect();
         if let Err(mistakes) = compile(code, |name| name != file && files.contains_key(name)) {
-            return Ok(CheckedAutomation { mistakes: found(mistakes), unchecked: None });
+            return Ok(CheckedAutomation { mistakes: found(mistakes), ..CheckedAutomation::default() });
         }
         let mut checked = CheckedAutomation::default();
         let here = match self.of_home().await {
@@ -319,15 +335,13 @@ impl Automations {
             Err(why) => return Ok(CheckedAutomation { unchecked: Some(why), ..checked }),
         };
         // Those that it uses, and those that use it: a change can be fine here and break something there.
-        let uses: HashMap<&str, Vec<String>> = files
-            .iter()
-            .map(|(name, code)| (*name, compile(code, |_| true).map(|compiled| compiled.imports).unwrap_or_default()))
-            .collect();
+        let uses: HashMap<&str, Compiled> =
+            files.iter().map(|(name, code)| (*name, compile(code, |_| true).unwrap_or_default())).collect();
         let mut needed: BTreeSet<&str> = [file].into();
         let mut last = 0;
         while last != needed.len() {
             last = needed.len();
-            for (name, imports) in &uses {
+            for (name, Compiled { imports, .. }) in &uses {
                 let is_used = |other: &String| needed.contains(other.as_str());
                 if imports.iter().any(is_used) {
                     needed.insert(name);
@@ -339,9 +353,16 @@ impl Automations {
                 }
             }
         }
+        // One for everyone runs apart from those that only some people can see, and gives them less.
+        let lends = |name: &str| {
+            let of_everyone = |kept: &Kept| kept.audience == Audience::Home && kept.row.file == name;
+            audience != Audience::Home && name != file && all.iter().any(of_everyone)
+        };
         let check = async |files: &HashMap<&str, &str>| {
             let some = needed.iter().filter_map(|name| Some((*name, *files.get(name)?)));
-            checker.check(some, &here).await
+            let (lenders, own): (Vec<_>, Vec<_>) = some.partition(|(name, _)| lends(name));
+            let lender = |(name, code)| (name, code, uses.get(name).map(|its| its.exports.clone()).unwrap_or_default());
+            checker.check(Rules { files: own, lenders: lenders.into_iter().map(lender).collect() }, &here).await
         };
         match check(&files).await {
             Ok(found) => {
@@ -444,7 +465,11 @@ impl Automations {
         let mut checked = CheckedAutomation::default();
         // Turning off one that doesn't work must always be possible.
         if has_types && (row.code != before.code || (row.is_on && !before.is_on)) {
-            checked = self.mistakes(&all, audience, &row.file, &row.code).await?;
+            checked = match row.code == before.code {
+                // It was tried when somebody saved it.
+                true => self.mistakes(&all, audience, &row.file, &row.code).await?,
+                false => self.checked(who, &all, audience, &row).await?,
+            };
             let can_run = || compile(&row.code, |_| true).is_ok();
             if !checked.mistakes.is_empty() && !(anyway && can_run()) {
                 return Ok(Saved { version: None, automation: None, checked });
@@ -511,8 +536,12 @@ impl Automations {
         let mut own = now.own(&kept.row.file).into_iter();
         let (row, device) = own.find(|(_, own)| own.id == device).ok_or(RulesError::NotFound)?;
         let command = does.command.check(&device).map_err(RulesError::Refused)?;
-        if device.needs_care(&command.name) && !does.confirmed {
-            return Err(RulesError::Refused(format!("Someone has to confirm “{}” for {}", command.name, device.name)));
+        if device.needs_care(&command) && !does.confirmed {
+            return Err(RulesError::Refused(format!(
+                "Someone has to confirm “{}” for {}",
+                command.does(),
+                device.name
+            )));
         }
         self.0.plugins.ask_smart_home::<Value>(&Ask::Do { row: row.into(), command }).await?;
         Ok(())
@@ -622,6 +651,22 @@ impl Automations {
         }
     }
 
+    /// All that there are, as they would be with this version of one of them.
+    async fn with(&self, who: &Who, audience: Audience, row: Row) -> Result<Vec<(Option<Uuid>, Row)>> {
+        let mut all = self.everything().await?;
+        match all.iter_mut().find(|(_, known)| known.automation == row.automation) {
+            Some((_, known)) => *known = row,
+            None => {
+                let owner = self.owner(who, audience).await?;
+                // Those of one owner are in the order in which they were made, and this is the last one.
+                let last = all.iter().rposition(|(its, _)| *its == owner);
+                let end = last.map_or(if owner.is_none() { 0 } else { all.len() }, |last| last + 1);
+                all.insert(end, (owner, row));
+            }
+        }
+        Ok(all)
+    }
+
     /// What a change would have done in the last days, next to what the automations do now. It changes nothing.
     pub async fn preview(&self, who: &Who, ask: &AskPreview) -> Result<Preview> {
         const DAYS: u32 = 7;
@@ -638,17 +683,8 @@ impl Automations {
             let first = mistakes.into_iter().next().map(|mistake| format!("Line {}: {}", mistake.line, mistake.words));
             return Err(RulesError::Refused(first.unwrap_or_else(|| "This isn't TypeScript".into())));
         }
-        let (about, mut all) = (row.file.clone(), self.everything().await?);
-        match all.iter_mut().find(|(_, known)| known.automation == row.automation) {
-            Some((_, known)) => *known = row,
-            None => {
-                let owner = self.owner(who, audience).await?;
-                // Those of one owner are in the order in which they were made, and this is the last one.
-                let last = all.iter().rposition(|(its, _)| *its == owner);
-                let end = last.map_or(if owner.is_none() { 0 } else { all.len() }, |last| last + 1);
-                all.insert(end, (owner, row));
-            }
-        }
+        let about = row.file.clone();
+        let all = self.with(who, audience, row).await?;
         let days = ask.days.unwrap_or(DAYS);
         let ask = Ask::Preview { files: files(&compiled(all)), about: vec![about], days };
         let RulesPreview { from, to, stopped_at, rows, messages, problems } =
@@ -810,7 +846,7 @@ fn compiled(mut all: Vec<(Option<Uuid>, Row)>) -> Vec<Running> {
 /// Those that can run, for the smart home.
 fn files(running: &[Running]) -> Vec<RuleFile> {
     let file = |Running { owner, row, compiled }: &Running| {
-        let Compiled { code, imports, devices, rooms, floors, .. } = compiled.as_ref().ok()?;
+        let Compiled { code, imports, devices, rooms, floors, exports, .. } = compiled.as_ref().ok()?;
         Some(RuleFile {
             name: row.file.clone(),
             version: blake3::hash(row.code.as_bytes()).to_hex()[..16].to_owned(),
@@ -820,6 +856,8 @@ fn files(running: &[Running]) -> Vec<RuleFile> {
             rooms: rooms.clone(),
             floors: floors.clone(),
             is_private: owner.is_some(),
+            seen_by: owner.map(|owner| owner.to_string()),
+            exports: exports.clone(),
         })
     };
     running.iter().filter_map(file).collect()
@@ -885,7 +923,7 @@ mod tests {
 
     #[test]
     fn the_examples_in_the_guide_can_run() {
-        assert_eq!(examples().len(), 5);
+        assert_eq!(examples().len(), 7);
         for code in examples() {
             compile(code, |_| false).unwrap_or_else(|mistakes| panic!("{mistakes:?} in\n{code}"));
         }

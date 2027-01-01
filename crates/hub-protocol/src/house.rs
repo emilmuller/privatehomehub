@@ -3,9 +3,9 @@
 //! Where a device comes from does not matter here. Every plugin that knows devices fills the same table, so the page with
 //! the house, the AI and the screens it builds work with all of them.
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 mod adding;
@@ -120,8 +120,13 @@ impl Device {
         self.can.iter().any(|known| known == command)
     }
 
-    pub fn needs_care(&self, command: &str) -> bool {
+    pub fn is_careful(&self, command: &str) -> bool {
         self.careful.iter().any(|known| known == command)
+    }
+
+    /// Whether somebody has to confirm this first, also if it's only planned for later.
+    pub fn needs_care(&self, command: &Command) -> bool {
+        self.is_careful(command.does())
     }
 
     /// What it warns of right now. A device that does not answer says nothing, because nobody knows whether it is still so.
@@ -280,6 +285,12 @@ pub struct DeviceDetails {
     /// Somebody set it by hand while an automation wants something else. The command `automatic` ends that.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by_hand: Option<ByHand>,
+    /// What it will be, in the order of the time: the next change of a schedule in an automation, and what is planned.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub later: Vec<Later>,
+    /// For a room with a thermostat: how fast it gets warmer, or colder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pace: Option<Pace>,
     /// Whatever else the plugin keeps for itself.
     #[serde(flatten)]
     pub more: Map<String, Value>,
@@ -295,6 +306,71 @@ pub struct ByHand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automation: Option<String>,
     pub wants: Command,
+}
+
+/// How fast a room gets warmer, or colder if it's cooled, while everything in it that can works as much as it can. The hub
+/// learns that from the history, for the weather of the next hours.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pace {
+    /// `heat` or `cool`.
+    pub work: String,
+    /// In °C.
+    pub per_hour: f64,
+    /// The warmest that it gets in this weather, or the coldest if it's cooled. In °C.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub most: Option<f64>,
+    /// Otherwise it's an assumption, until the room was heated a few times.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_learned: bool,
+}
+
+/// What a device will be told at a later time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Later {
+    pub at: Timestamp,
+    #[serde(flatten)]
+    pub command: Command,
+    /// Somebody has planned it, and can cancel it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_planned: bool,
+    /// Only in the command [`LATER`]: what was planned for this time doesn't happen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancel: bool,
+    /// When a room begins to get warmer or colder for it, if it has to begin before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starts: Option<Timestamp>,
+}
+
+impl Later {
+    /// The command that cancels it.
+    pub fn cancels(&self) -> Command {
+        let plan = Self { is_planned: false, starts: None, cancel: true, ..self.clone() };
+        Command::to(LATER, json!(plan))
+    }
+
+    /// Whether only one of them can happen, as with on and off at the same time.
+    fn is_instead_of(&self, other: &Self) -> bool {
+        const MOVES: [&str; 5] = ["on", "off", "level", "open", "close"];
+        let (this, that) = (&*self.command.name, &*other.command.name);
+        self.at == other.at && (this == that || MOVES.contains(&this) && MOVES.contains(&that))
+    }
+
+    /// Changes what is planned, earliest first, the way the command [`LATER`] says. Nothing else changes it.
+    pub fn change(plans: &mut Vec<Self>, command: &Command) {
+        if command.name != LATER {
+            return;
+        }
+        if command.to.is_null() {
+            return plans.retain(|plan| !plan.is_planned);
+        }
+        let Ok(new) = Self::deserialize(&command.to) else { return };
+        plans.retain(|plan| !plan.is_planned || !plan.is_instead_of(&new));
+        if !new.cancel {
+            plans.push(Self { is_planned: true, starts: None, ..new });
+            plans.sort_by_key(|plan| plan.at);
+        }
+    }
 }
 
 /// Something for a device to do.
@@ -330,6 +406,8 @@ pub enum Takes {
     Color,
     /// One of the modes of the device.
     Mode,
+    /// Another command, and at which time, see [`Command::later`]. Nothing cancels what is planned.
+    Plan,
 }
 
 /// All there are. A plugin says which of them a device understands.
@@ -356,9 +434,15 @@ pub const COMMANDS: &[(&str, Takes)] = &[
     ("dock", Takes::Nothing),
     // The automations decide again about what somebody set by hand.
     (AUTOMATIC, Takes::Nothing),
+    (LATER, Takes::Plan),
 ];
 
 pub const AUTOMATIC: &str = "automatic";
+///
+/// What it takes is a [`Later`], and without anything, it cancels all plans for this part of the device.
+pub const LATER: &str = "later";
+/// A plan for later than this is a mistake.
+const LATEST: SignedDuration = SignedDuration::from_hours(24 * 366);
 
 impl Command {
     pub fn new(name: &str) -> Self {
@@ -367,6 +451,24 @@ impl Command {
 
     pub fn to(name: &str, to: impl Into<Value>) -> Self {
         Self { name: name.into(), to: to.into() }
+    }
+
+    /// The same at this time.
+    pub fn later(self, at: Timestamp) -> Self {
+        Self::to(LATER, json!(Later { at, command: self, is_planned: false, cancel: false, starts: None }))
+    }
+
+    /// What it plans, if it's for later. Nothing if it only cancels something.
+    pub fn plans(&self) -> Option<Later> {
+        let plan = (self.name == LATER).then(|| Later::deserialize(&self.to).ok()).flatten();
+        plan.filter(|plan| !plan.cancel)
+    }
+
+    /// The name of what it does in the end, now or later.
+    pub fn does(&self) -> &str {
+        let is_cancelled = self.to.get("cancel").and_then(Value::as_bool).unwrap_or_default();
+        let planned = self.to.get("do").and_then(Value::as_str).filter(|_| self.name == LATER && !is_cancelled);
+        planned.unwrap_or(&self.name)
     }
 
     /// Why this device cannot do it, in words for people. What it takes is brought into the form that plugins expect.
@@ -404,6 +506,21 @@ impl Command {
                 }
                 color.into()
             }
+            Takes::Plan if self.to.is_null() => Value::Null,
+            Takes::Plan => {
+                let Later { at, command, cancel, .. } = Later::deserialize(&self.to)
+                    .map_err(|_| format!("{} needs the time and what it should do then", device.name))?;
+                if cancel {
+                    return Ok(self);
+                }
+                if !(Timestamp::now()..Timestamp::now() + LATEST).contains(&at) {
+                    return Err("The time of a plan has to be in the coming year".into());
+                }
+                if command.name == LATER {
+                    return Err("A plan can't be planned".into());
+                }
+                command.check(device)?.later(at).to
+            }
             Takes::Mode => {
                 let mode = self.to.as_str().unwrap_or_default();
                 let known = details.modes.iter().find(|known| known.eq_ignore_ascii_case(mode.trim()));
@@ -436,8 +553,6 @@ pub struct ChangeDevice {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     fn heater() -> Device {
@@ -461,6 +576,44 @@ mod tests {
         // Nothing gets through with a command that takes nothing.
         assert_eq!(check("off", json!("a secret")), Ok(Value::Null));
         assert!(check("unlock", Value::Null).unwrap_err().contains("It can: target, mode"));
+    }
+
+    #[test]
+    fn a_command_can_be_planned() {
+        let mut heater = heater();
+        let tomorrow = Timestamp::now() + SignedDuration::from_hours(24);
+        let plan = Command::to("mode", "heat").later(tomorrow);
+        assert!(plan.clone().check(&heater).unwrap_err().contains("cannot do “later”"));
+        heater.can.push(LATER.into());
+        let planned: Later = serde_json::from_value(plan.clone().check(&heater).unwrap().to).unwrap();
+        assert_eq!((planned.at, planned.command), (tomorrow, Command::to("mode", "Heat")));
+        assert_eq!(Command::new(LATER).check(&heater), Ok(Command::new(LATER)));
+        let refused = |command: Command| command.check(&heater).unwrap_err();
+        assert!(refused(Command::to("target", 80).later(tomorrow)).contains("from 5 to 30"));
+        assert!(refused(Command::to("mode", "heat").later(Timestamp::UNIX_EPOCH)).contains("coming year"));
+        assert!(refused(plan.later(tomorrow)).contains("can't be planned"));
+        assert!(refused(Command::to(LATER, "tomorrow")).contains("needs the time"));
+        // What needs care also needs it if it's for later, and nothing has to be careful to cancel it.
+        heater.careful.push("mode".into());
+        let plan = Command::to("mode", "heat").later(tomorrow);
+        assert!(heater.needs_care(&plan) && plan.plans().is_some());
+        let mut cancels = plan;
+        cancels.to["cancel"] = true.into();
+        assert!(!heater.needs_care(&cancels) && cancels.plans().is_none());
+        assert_eq!(cancels.clone().check(&heater), Ok(cancels));
+
+        let (mut plans, later) = (Vec::new(), tomorrow + SignedDuration::from_hours(1));
+        let plan = |plans: &mut Vec<Later>, command: Command| {
+            Later::change(plans, &command);
+            plans.iter().map(|plan| plan.command.name.clone()).collect::<Vec<_>>()
+        };
+        plan(&mut plans, Command::new("off").later(later));
+        plan(&mut plans, Command::to("target", 20).later(tomorrow));
+        assert_eq!(plan(&mut plans, Command::new("on").later(tomorrow)), ["target", "on", "off"]);
+        assert_eq!(plan(&mut plans, Command::new("on").later(later)), ["target", "on", "on"], "instead of the other");
+        let cancels = plans[1].cancels();
+        assert_eq!(plan(&mut plans, cancels), ["target", "on"]);
+        assert_eq!(plan(&mut plans, Command::new(LATER)), [""; 0]);
     }
 
     #[test]

@@ -7,6 +7,7 @@ mod firmware;
 mod graph;
 pub mod heating;
 pub mod importing;
+pub mod later;
 pub mod network;
 mod notes;
 mod plugins;
@@ -17,7 +18,7 @@ mod words;
 
 use std::collections::HashSet;
 
-use hub_protocol::house::{AUTOMATIC, Command, Device, DeviceKind, Layout, is_same};
+use hub_protocol::house::{AUTOMATIC, Command, Device, DeviceKind, LATER, Later, Layout, is_same};
 use uuid::Uuid;
 
 pub use adding::{AddStep, CodeKind, StepState, add_steps, grouped, kind_of_code, new_device};
@@ -126,6 +127,7 @@ pub fn expect(device: &mut Device, command: &Command) {
         "unlock" => state(device, "unlocking"),
         "play" => state(device, "playing"),
         "pause" => state(device, "paused"),
+        LATER => Later::change(&mut device.details.later, command),
         AUTOMATIC => {
             if let Some(by_hand) = device.details.by_hand.take() {
                 expect(device, &by_hand.wants);

@@ -98,7 +98,7 @@ pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
             [one] => format!("{} is unlocked", one.name),
             all => format!("{} are unlocked", many(all.len(), "door", "doors")),
         };
-        let can = unlocked.iter().all(|device| device.can("lock") && !device.needs_care("lock"));
+        let can = unlocked.iter().all(|device| device.can("lock") && !device.is_careful("lock"));
         let act = can.then(|| ("Lock", Command::new("lock")));
         notes.push(Note { act, ..note(Weight::Mind, "unlock", words, &unlocked) });
     }

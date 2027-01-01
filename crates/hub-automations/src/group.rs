@@ -30,6 +30,8 @@ const MOST_ORDERS: usize = 1000;
 const STACK: usize = 512 * 1024;
 /// What modules of rules are called in the engine. The same name is in `packages/home/src/file.ts`.
 const RULES: &str = "rules/";
+/// What those are called that stand for a file that runs in another engine, see [`Lender`].
+const OTHERS: &str = "others/";
 /// The library, see `packages/home`. `npm run make` there makes these files.
 const LIBRARY: [(&str, &str); 5] = [
     ("shared", include_str!("made/shared.js")),
@@ -134,9 +136,34 @@ struct Shared {
     others: RefCell<Option<BTreeMap<String, Rc<News>>>>,
 }
 
+/// Files that run in one engine, because they use each other. All of them are for the same people: in one engine, each file
+/// could look into the others.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Together {
+    pub files: Vec<RuleFile>,
+    /// What these use that is for everyone.
+    pub lenders: Vec<Lender>,
+}
+
+/// A file for everyone that is used by files that only some people can see. Those only get its devices and its values, from
+/// one engine to the other, see `packages/home/src/others.ts`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Lender {
+    pub name: String,
+    /// The files that use it start again with another one.
+    pub version: String,
+    pub exports: Vec<String>,
+}
+
+/// What a file gives right now, by name, for the module [`OTHERS`]. None if it doesn't run.
+pub(crate) type Lent = Option<Map<String, Value>>;
+
 pub(crate) struct Group {
     pub id: u64,
     pub files: Vec<RuleFile>,
+    pub lenders: Vec<Lender>,
+    /// The devices that those give to these files, by id.
+    borrowed: BTreeSet<String>,
     /// Why a file didn't start, by its name.
     pub problems: BTreeMap<String, String>,
     /// The ids of the devices that it has heard of by name.
@@ -165,13 +192,17 @@ impl Resolver for Files {
         _: Option<rquickjs::loader::ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
         let found = match name.strip_prefix("./") {
-            Some(name) if base.starts_with(RULES) => format!("{RULES}{name}"),
+            Some(name) if base.starts_with(RULES) => {
+                let own = format!("{RULES}{name}");
+                if self.0.contains_key(&own) { own } else { format!("{OTHERS}{name}") }
+            }
             Some(name) => name.trim_end_matches(".js").to_owned(),
             None => name.to_owned(),
         };
-        // What the library uses inside is none of the business of a rule.
-        let is_inside = matches!(found.as_str(), "inside" | "shared") && base.starts_with(RULES);
-        if self.0.contains_key(&found) && !is_inside {
+        // What the library uses inside is none of the business of a rule, also if that comes from nowhere, as with `eval`.
+        let is_inside = matches!(found.as_str(), "inside" | "shared");
+        let is_of_rule = base.starts_with(RULES) || !self.0.contains_key(base);
+        if self.0.contains_key(&found) && !(is_inside && is_of_rule) {
             Ok(found)
         } else {
             Err(rquickjs::Error::new_resolving(base, name))
@@ -194,9 +225,13 @@ impl Loader for Files {
 /// What has to be there before the files start.
 pub(crate) struct Before<'a> {
     pub place: &'a Value,
+    /// A list, see `weather.ts`.
+    pub weather: &'a Value,
     pub layout: &'a Layout,
     /// All devices that aren't made in this group.
     pub devices: &'a [Rc<News>],
+    /// What each of the lenders gives, by its name.
+    pub lent: &'a BTreeMap<String, Lent>,
     pub offset: Rc<dyn Fn(i64) -> i32>,
     pub saved: &'a dyn Fn(&str) -> Map<String, Value>,
     pub time: &'a Time,
@@ -204,7 +239,7 @@ pub(crate) struct Before<'a> {
 
 impl Group {
     /// Starts an engine with these files, each of which only uses those before it.
-    pub fn start(id: u64, files: Vec<RuleFile>, before: &Before<'_>) -> Result<Self, Broken> {
+    pub fn start(id: u64, Together { files, lenders }: Together, before: &Before<'_>) -> Result<Self, Broken> {
         let broken = |error: rquickjs::Error| Broken(error.to_string());
         let shared = Rc::new(Shared {
             did: RefCell::default(),
@@ -247,6 +282,9 @@ impl Group {
         for file in &files {
             sources.insert(format!("{RULES}{}", file.name), file.code.clone());
         }
+        for lender in &lenders {
+            sources.insert(format!("{OTHERS}{}", lender.name), lender.module());
+        }
         runtime.set_loader(Files(sources.clone()), Files(sources));
         let context = Context::full(&runtime).map_err(broken)?;
         let offset = before.offset.clone();
@@ -268,6 +306,8 @@ impl Group {
         let mut group = Self {
             id,
             files,
+            lenders,
+            borrowed: BTreeSet::new(),
             problems: BTreeMap::new(),
             told: BTreeSet::new(),
             shared,
@@ -277,7 +317,11 @@ impl Group {
             _runtime: runtime,
         };
         group.take::<Value>("place", &json!([before.place]))?;
+        group.take::<Value>("weather", &json!([before.weather]))?;
         group.take::<Value>("arrange", &json!([before.layout]))?;
+        for (file, lent) in before.lent {
+            group.borrow(file, lent)?;
+        }
         group.hear(before.devices)?;
         for file in group.files.clone() {
             if let Err(problem) = group.start_file(&file, before)? {
@@ -292,18 +336,23 @@ impl Group {
         let saved = |_: &str| Map::new();
         let before = Before {
             place: &Value::Null,
+            weather: &json!([]),
             layout: &Layout::default(),
             devices: &[],
+            lent: &BTreeMap::new(),
             offset: Rc::new(|_| 0),
             saved: &saved,
             time: &Time::default(),
         };
-        Self::start(0, Vec::new(), &before)
+        Self::start(0, Together::default(), &before)
     }
 
     fn start_file(&mut self, file: &RuleFile, before: &Before<'_>) -> Result<Result<(), String>, Broken> {
         if let Some(missing) = file.imports.iter().find(|name| self.problems.contains_key(*name)) {
             return Ok(Err(format!("“{missing}”, which this uses, didn't start.")));
+        }
+        if let Some(missing) = file.imports.iter().find(|name| matches!(before.lent.get(*name), Some(None))) {
+            return Ok(Err(format!("“{missing}”, which this uses, isn't running.")));
         }
         let saved = json!((before.saved)(&file.name)).to_string();
         self.begin();
@@ -325,7 +374,10 @@ impl Group {
     /// Tells the code about devices that are new or have changed, if it wants to know. Returns whether a file uses one that is
     /// something else now.
     pub fn hear(&mut self, news: &[Rc<News>]) -> Result<bool, Broken> {
-        let uses = |one: &News| self.files.iter().any(|file| file.devices.contains(&one.told.known_as));
+        let uses = |one: &News| {
+            self.borrowed.contains(&one.told.id)
+                || self.files.iter().any(|file| file.devices.contains(&one.told.known_as))
+        };
         let told: Vec<&Rc<News>> = {
             let mut others = self.shared.others.borrow_mut();
             let mut is_told = |one: &&Rc<News>| {
@@ -344,7 +396,28 @@ impl Group {
         }
         self.told.extend(told.iter().map(|one| one.told.id.clone()));
         let changed: Vec<String> = self.take_json("hear", format!("[{}]", list(told)))?;
-        Ok(self.files.iter().flat_map(|file| &file.devices).any(|name| changed.contains(name)))
+        Ok(self.files.iter().flat_map(|file| &file.devices).chain(&self.borrowed).any(|name| changed.contains(name)))
+    }
+
+    /// What one of its files gives to others, if it runs. From now on, this says when something of that changes.
+    pub fn lend(&mut self, lender: &Lender) -> Result<Lent, Broken> {
+        self.take("lend", &json!([lender.name, lender.exports]))
+    }
+
+    /// What one of the lenders gives now.
+    pub fn borrow(&mut self, file: &str, lent: &Lent) -> Result<(), Broken> {
+        let Some(lent) = lent else { return Ok(()) };
+        self.borrowed.extend(lent.values().filter_map(|one| Some(one.get("device")?.as_str()?.to_owned())));
+        self.take::<Value>("borrow", &json!([file, lent])).map(drop)
+    }
+
+    pub fn borrows_from(&self, file: &str) -> Option<&Lender> {
+        self.lenders.iter().find(|lender| lender.name == file)
+    }
+
+    /// The files of this group, to start them again.
+    pub fn together(&self) -> Together {
+        Together { files: self.files.clone(), lenders: self.lenders.clone() }
     }
 
     /// These devices don't exist any more.
@@ -508,6 +581,19 @@ fn names_module<'a>(names: impl Iterator<Item = &'a String>, made_by: &str) -> S
     let names: BTreeSet<&String> = names.filter(|name| is_name(name)).collect();
     let lines = names.iter().map(|name| format!("export const {name} = {made_by}({name:?});\n"));
     format!("import {{ {made_by} }} from \"inside\";\n{}", lines.collect::<String>())
+}
+
+impl Lender {
+    pub fn of(file: &RuleFile) -> Self {
+        Self { name: file.name.clone(), version: file.version.clone(), exports: file.exports.clone() }
+    }
+
+    /// The module that stands for it.
+    fn module(&self) -> String {
+        let names = self.exports.iter().filter(|name| is_name(name));
+        let lines = names.map(|name| format!("export const {name} = borrowed({:?}, {name:?});\n", self.name));
+        format!("import {{ borrowed }} from \"inside\";\n{}", lines.collect::<String>())
+    }
 }
 
 /// Nothing else gets into code from here.

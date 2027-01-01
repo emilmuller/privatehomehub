@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use hub_home::Home;
 use hub_house_line::{Guest, GuestNow, Row};
-use hub_protocol::house::{AUTOMATIC, ChangeDevice, Device, OWN};
+use hub_protocol::house::{AUTOMATIC, ChangeDevice, Device, LATER, OWN};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, types::Json};
 use uuid::Uuid;
@@ -20,7 +20,8 @@ const DEVICES: &str = "select jsonb_build_object(
         'what', d.what, 'room', r.name, 'room_id', r.id, 'state', d.state, 'is_on', d.is_on, 'level', d.level,
         'value', d.value, 'unit', d.unit, 'target', d.target, 'mode', d.mode,
         'details', d.details || coalesce(d.from_smart_home, '{}'),
-        'can', case when d.from_smart_home ? 'by_hand' then d.can || $3 else d.can end, 'careful', d.careful,
+        'can', d.can || case when d.from_smart_home ? 'by_hand' then $3 else '{}'::text[] end
+            || case when d.from_smart_home ? 'later' then $4 else '{}'::text[] end, 'careful', d.careful,
         'reachable', d.reachable, 'minor', d.minor, 'hidden', d.hidden, 'changed_at', d.changed_at,
         'silent_since', d.silent_since, 'part_of', a.appliance,
         'parts', case when d.id in (select id from house_appliances) then
@@ -50,7 +51,7 @@ async fn rows(home: &Home, which: Which<'_>) -> Result<Vec<Value>> {
         ),
     };
     let query = format!("{DEVICES} {condition} order by e.name, d.id");
-    let query = sqlx::query_scalar(AssertSqlSafe(query)).bind(some.0).bind(some.1).bind([AUTOMATIC]);
+    let query = sqlx::query_scalar(AssertSqlSafe(query)).bind(some.0).bind(some.1).bind([AUTOMATIC]).bind([LATER]);
     Ok(query.fetch_all(&mut *home.connection().await?).await?.into_iter().map(|Json(row)| row).collect())
 }
 
@@ -67,7 +68,7 @@ pub async fn all(home: &Home) -> Result<Vec<Device>> {
 pub async fn guests(home: &Home, some: Option<&Keys>, name: impl Fn(Uuid) -> Option<String>) -> Result<Vec<Guest>> {
     let as_guest = |device: Device| {
         let mut details = device.details;
-        (details.inside, details.graph, details.by_hand) = (None, None, None);
+        (details.inside, details.graph, details.by_hand, details.later) = (None, None, None, Vec::new());
         let row = Row {
             key: Guest::key(device.id),
             name: device.name,
@@ -84,7 +85,7 @@ pub async fn guests(home: &Home, some: Option<&Keys>, name: impl Fn(Uuid) -> Opt
             target: device.target,
             mode: device.mode,
             details,
-            can: device.can.into_iter().filter(|command| command != AUTOMATIC).collect(),
+            can: device.can.into_iter().filter(|command| command != AUTOMATIC && command != LATER).collect(),
             careful: device.careful,
             reachable: device.reachable,
         };
@@ -97,10 +98,11 @@ pub async fn guests(home: &Home, some: Option<&Keys>, name: impl Fn(Uuid) -> Opt
 pub async fn keep(home: &Home, guests: &[GuestNow]) -> Result<()> {
     let (ids, known): (Vec<_>, Vec<_>) = guests
         .iter()
-        .map(|GuestNow { id, graph, by_hand }| {
+        .map(|GuestNow { id, graph, by_hand, later }| {
             let mut known = json!({ "inside": id });
             graph.iter().for_each(|graph| known["graph"] = json!(graph));
             by_hand.iter().for_each(|by_hand| known["by_hand"] = json!(by_hand));
+            later.iter().for_each(|later| known["later"] = json!(later));
             (*id, Json(known))
         })
         .unzip();

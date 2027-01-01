@@ -3,13 +3,15 @@ import { afterEach, test } from "node:test";
 
 import {
   celsius, computed, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
-  Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Switch, watts, type Temperature, type TemperatureSensor,
-  type BatteryPowered, Device, tell,
+  Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Switch, watts, Temperature, type TemperatureSensor,
+  type BatteryPowered, type Borrowed, type ContactSensor, Device, expect, tell, test as aTest, time, weather,
 } from "../src/index.ts";
 import {
-  act, answer, arrange, claims, describeDevices, deviceAs, floorAs, gone, happened, hear, logged, namesFor, ordered, overview, published, roomAs, row, run, saved, stopFile,
-  told, unheard, values,
+  act, answer, arrange, borrow, borrowed, claims, describeDevices, deviceAs, due, floorAs, gone, happened, hear, learned, lend, lent, lentNow, logged, namesFor, ordered, overview, published, roomAs, row, run, saved, stopFile,
+  stepped, steps, tested, testsOf, told, tryTest, unheard, values,
 } from "./pretend.ts";
+import type { Row } from "../src/host.ts";
+import { setWeather } from "../src/weather.ts";
 
 afterEach(() => {
   for (const { file } of overview()) stopFile(file);
@@ -223,7 +225,7 @@ test("a virtual thermostat is a thermostat like any other", () => {
   assert.ok(bathroom instanceof Thermostat && bathroom instanceof Device);
   assert.ok(!((bathroom as unknown) instanceof Light));
   const shown = () => published.get("bathroom/bathroom")!;
-  assert.deepEqual([shown().kind, shown().target, shown().value, shown().can], ["climate", 21, undefined, ["target"]]);
+  assert.deepEqual([shown().kind, shown().target, shown().value, shown().can], ["climate", 21, undefined, ["target", "later"]]);
   assert.equal([...claims.values()][0]?.wanted, undefined, "nobody knows how warm it is, so the heater stays as it is");
   bathroom.temperature.set(celsius(18));
   assert.deepEqual([shown().value, shown().state, shown().unit], [18, "heating", "°C"]);
@@ -265,7 +267,7 @@ test("a room reaches its temperature with what heats it", (context) => {
   assert.deepEqual(wanted(), ["plug/1 isOn undefined"], "nobody knows it, so the plug goes off after a while");
   hear([sensor(19.6)]);
   const shown = () => published.get("small/small")!;
-  assert.deepEqual([shown().kind, shown().mode, shown().details.modes, shown().can], ["climate", "heat", ["heat", "off"], ["target", "mode"]]);
+  assert.deepEqual([shown().kind, shown().mode, shown().details.modes, shown().can], ["climate", "heat", ["heat", "off"], ["target", "mode", "later"]]);
   assert.deepEqual([...published.keys()].filter((key) => key.startsWith("small")), ["small/small"], "it is one device");
   assert.ok(act("small/small", { do: "mode", to: "off" }));
   assert.deepEqual(wanted(), ["plug/1 isOn off"]);
@@ -352,6 +354,136 @@ test("a room is heated or cooled, and never both", (context) => {
   attic.dispose();
 });
 
+test("somebody plans a change, and what comes next is known before", (context) => {
+  // It's 01:00 at home.
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  const at = (hours: number) => new Date((hours - 1) * 3_600_000);
+  const comes = (row: string) => (published.get(row)?.details.later ?? []).map(({ at: when, do: name, to, is_planned }) =>
+    `${(Date.parse(when) / 3_600_000) + 1}: ${name} ${String(to)}${is_planned ? ", planned" : ""}`);
+  const house = () => {
+    const mode = new Mode("House", ["Home", "Vacation"]);
+    const warm = observable(celsius(18), { label: "Warm" });
+    keep(warm, () => (mode() === "Vacation" ? celsius(14) : time.isBetween("06:00", "22:00") ? celsius(21) : celsius(18)));
+    return { mode, warm };
+  };
+  const before = run("house", house);
+  assert.deepEqual([before.warm().celsius, comes("house/warm")], [18, ["6: target 21"]]);
+  assert.deepEqual([comes("house/mode"), published.get("house/mode")?.can], [[], ["mode", "later"]]);
+
+  act("house/mode", { do: "mode", to: "Vacation" });
+  assert.deepEqual([before.warm().celsius, comes("house/warm")], [14, []]);
+  assert.ok(act("house/mode", { do: "later", to: { at: at(20).toISOString(), do: "mode", to: "Home" } }));
+  assert.deepEqual([comes("house/mode"), comes("house/warm")], [["20: mode Home, planned"], ["20: target 21"]]);
+  assert.deepEqual(before.warm.ahead("24 h")().map(({ at, value }) => [at / 3_600_000 + 1, value.celsius]), [[20, 21], [22, 18]]);
+  // What somebody sets by hand holds until the rule wants something else.
+  act("house/warm", { do: "target", to: 16 });
+  assert.deepEqual([before.warm().celsius, comes("house/warm")], [16, ["20: target 21"]]);
+
+  // A plan is still there after a restart, and can be cancelled.
+  stopFile("house");
+  const after = run("house", house);
+  assert.deepEqual([after.mode(), after.mode.planned(), comes("house/mode")], ["Vacation", [{ at: at(20), value: "Home" }], ["20: mode Home, planned"]]);
+  // There can be several, and each can be cancelled.
+  const plan = (hours: number, to: string, cancel?: true) => act("house/mode", { do: "later", to: { at: at(hours).toISOString(), do: "mode", to, cancel } });
+  plan(40, "Home");
+  plan(30, "Vacation");
+  plan(30, "Home", true);
+  plan(35, "Vacation");
+  assert.deepEqual(comes("house/mode"), ["20: mode Home, planned", "35: mode Vacation, planned", "40: mode Home, planned"]);
+  act("house/mode", { do: "later" });
+  assert.deepEqual([after.mode.planned(), comes("house/mode"), Object.keys(saved.get("house")!)], [[], [], ["mode", "warm"]]);
+  assert.equal(act("house/mode", { do: "later", to: { at: at(20).toISOString(), do: "mode", to: "Party" } }), false);
+
+  after.mode.setAt("03:30", "Home");
+  assert.throws(() => after.mode.setAt("03:30", "Party" as "Home"), /isn't a mode/);
+  context.mock.timers.tick(2.5 * 3_600_000 - 1);
+  assert.equal(after.mode(), "Vacation");
+  due.length = 0;
+  context.mock.timers.tick(1);
+  assert.deepEqual([after.mode(), after.warm().celsius, after.mode.planned()], ["Home", 18, []]);
+  assert.deepEqual(due, [["house/mode", { do: "mode", to: "Home" }]], "the hub counts it as by hand");
+
+  // What was due while the hub was off happens at the start.
+  after.warm.setAt(at(5), celsius(23));
+  after.warm.setAt(at(4.5), celsius(25));
+  stopFile("house");
+  context.mock.timers.setTime(5 * 3_600_000);
+  const late = run("house", house);
+  context.mock.timers.tick(1);
+  assert.deepEqual([late.warm().celsius, late.warm.planned()], [23, []]);
+});
+
+test("a room begins to heat early enough to be warm in time", (context) => {
+  const HOUR = 3_600_000;
+  // It's 01:00 at home.
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  const clock = () => new Date(Date.now() + HOUR).toISOString().slice(11, 16);
+  const until = (time: string) => {
+    while (clock() !== time) context.mock.timers.tick(60_000);
+  };
+  const sensor = (value: number) => hear([{ id: "sensor", name: "Sensor", as: "sensor", rows: [row("sensor/1", "Sensor", "sensor", { what: "temperature", value, unit: "°C" })] }]);
+  hear([{ id: "plug", name: "Heater", as: "heater", rows: [row("plug/1", "Heater", "switch", { what: "heater", is_on: false, can: ["on", "off"] })] }]);
+  sensor(18);
+  const at = (name: string) => deviceAs(name) as never;
+  const { bedroom } = run("heating", () => {
+    const bedroom = new RoomThermostat("Bedroom", { sensors: [at("sensor")], heatWith: [at("heater")], target: celsius(18) });
+    keep(bedroom.targetTemperature, () => (time.isBetween("06:30", "08:00") || time.isBetween("16:00", "22:00") ? celsius(21) : celsius(18)));
+    return { bedroom };
+  });
+  const isOn = () => [...claims.values()][0]?.wanted?.do === "on";
+  const comes = () => published.get("heating/bedroom")?.details.later?.map(({ at, to, starts }) =>
+    [at, starts].map((at) => at && new Date(Date.parse(at) + HOUR).toISOString().slice(11, 16)).join(` ${String(to)} `));
+
+  // Nothing is known about the room yet: 3 hours for 3 degrees.
+  assert.deepEqual([isOn(), comes()], [false, ["06:30 21 03:30"]]);
+  // It loses more when it's cold outside.
+  learned("heating/bedroom", { heat: { gain: 3, loss: 0.05 }, outside: -10 });
+  assert.deepEqual(comes(), ["06:30 21 04:31"]);
+  learned("heating/bedroom", { heat: { gain: 1, loss: 0.05 }, outside: 20 });
+  until("03:33");
+  assert.equal(isOn(), false);
+  until("03:40");
+  assert.deepEqual([isOn(), comes()], [true, ["06:30 21 03:34"]]);
+  assert.equal(bedroom.targetTemperature().celsius, 18, "people see what counts now");
+  sensor(19.5);
+  learned("heating/bedroom", null);
+  until("04:00");
+  assert.equal(isOn(), true, "it goes on, although it would also be enough later");
+  sensor(21.4);
+  assert.equal(isOn(), false);
+  until("06:30");
+  assert.deepEqual([bedroom.targetTemperature().celsius, comes()], [21, ["08:00 18 "]]);
+
+  // Whoever sets it by hand in the meantime doesn't want that.
+  until("08:00");
+  sensor(17.9);
+  until("13:00");
+  assert.equal(isOn(), true);
+  act("heating/bedroom", { do: "target", to: 17 });
+  assert.equal(isOn(), false);
+  until("15:59");
+  assert.equal(isOn(), false);
+  until("16:00");
+  assert.deepEqual([isOn(), bedroom.targetTemperature().celsius], [true, 21]);
+
+  // A plan counts like a schedule, and a room that never gets so warm begins early.
+  until("23:00");
+  sensor(18.4);
+  sensor(18);
+  act("heating/bedroom", { do: "later", to: { at: new Date(20 * HOUR + 24 * HOUR).toISOString(), do: "target", to: 23 } });
+  const pace = () => published.get("heating/bedroom")?.details.pace;
+  assert.deepEqual(pace(), { work: "heat", per_hour: 1 });
+  learned("heating/bedroom", { heat: { gain: 1, loss: 0.1 }, outside: 5 });
+  assert.deepEqual([isOn(), pace()], [false, { work: "heat", per_hour: 0, most: 14.5, is_learned: true }]);
+  // It takes a whole night to get there.
+  learned("heating/bedroom", { heat: { gain: 1, loss: 0.05 }, outside: 2 });
+  assert.deepEqual([isOn(), pace()], [true, { work: "heat", per_hour: 0.2, most: 21.5, is_learned: true }]);
+  assert.equal(published.get("heating/bedroom")?.details.later?.find(({ to }) => to === 23)?.is_planned, true);
+  act("heating/bedroom", { do: "mode", to: "off" });
+  assert.equal(isOn(), false);
+  gone(["sensor", "plug"]);
+});
+
 test("rules know the rooms, and a room knows its devices", () => {
   const sofa = lamp(false);
   const plug = { id: "plug", name: "Heater", as: "heater", rows: [row("plug/1", "Heater", "switch", { what: "outlet", is_on: false, can: ["on", "off"] })] };
@@ -405,4 +537,114 @@ test("mistakes are said where they are, and what works goes on", () => {
   assert.deepEqual([rule.label, rule.times, rule.problem], ["Broken one", 1, "Nobody thought of this"]);
   assert.throws(() => run("worse", () => { keep(it.isOn, () => true); throw new Error("Stops in the middle"); }), /Stops in the middle/);
   assert.equal(claims.size, 0);
+});
+
+test("a file elsewhere gets the devices and values of another file, and nothing more", () => {
+  hear([
+    { id: "plug", name: "Plug", as: "plug", rows: [row("plug/1", "Plug", "switch", { is_on: false, can: ["on", "off"] })] },
+    { id: "sensor", name: "Sensor", as: "sensor", rows: [row("sensor/1", "Sensor", "sensor", { what: "temperature", value: 20, unit: "°C" })] },
+  ]);
+  const [plug, sensor] = [deviceAs("plug") as Switch, deviceAs("sensor") as TemperatureSensor];
+  const house = run("house", () => {
+    const mode = new Mode("House", ["Normal", "Vacation"]);
+    const warm = observable(celsius(21), { label: "Warm enough" });
+    const isAway = computed(() => mode() === "Vacation", { label: "Away" });
+    const limits = observable([celsius(5), celsius(25)]);
+    return { mode, warm, isAway, limits, heating: new RoomThermostat(roomAs("bedroom"), { sensors: [sensor], heatWith: [plug], target: celsius(18) }), help: () => 1, number: 1 };
+  });
+  const given = JSON.parse(JSON.stringify(lend("house", Object.keys(house)))) as ReturnType<typeof lend>;
+  assert.deepEqual(Object.keys(given!), ["mode", "warm", "isAway", "limits", "heating"]);
+  assert.equal(lend("nobody", ["mode"]), undefined);
+  borrow("house", given!);
+  const at = (name: string) => borrowed("house", name);
+  const mode = at("mode") as Borrowed<typeof house.mode>;
+  const warm = at("warm") as Borrowed<typeof house.warm>;
+  const isAway = at("isAway") as Borrowed<typeof house.isAway>;
+  assert.deepEqual([mode(), [...mode.modes], isAway(), Number(warm())], ["Normal", ["Normal", "Vacation"], false, 21]);
+  assert.ok((at("limits") as Borrowed<typeof house.limits>)()[1]! > warm());
+  assert.ok(warm() instanceof Temperature);
+  assert.equal("set" in (isAway as object), false);
+  assert.equal(at("help"), undefined);
+  const heating = at("heating") as Borrowed<typeof house.heating>;
+  hear([{ id: "house/heating", name: "Bedroom", as: "", rows: [published.get("house/heating")!] }]);
+  assert.ok(at("heating") instanceof Thermostat);
+  assert.notEqual(at("heating"), house.heating);
+  assert.ok(heating);
+
+  // It asks for what it wants, and hears what has come of it.
+  mode.set("Vacation");
+  assert.deepEqual([ordered.at(-1)!.row, ordered.at(-1)!.command, mode(), mode.expected()], ["house/mode", { do: "mode", to: "Vacation" }, "Normal", "Vacation"]);
+  lent.length = 0;
+  act("house/mode", { do: "mode", to: "Vacation" });
+  assert.deepEqual(lent.map(([name, value]) => `${name}: ${value}`), ["house/mode: Vacation", "house/isAway: true"]);
+  for (const [name, value] of lent) lentNow("house", name.split("/")[1]!, { value });
+  answer();
+  assert.deepEqual([mode(), mode.expected(), isAway()], ["Vacation", "Vacation", true]);
+  lentNow("house", "mode", {});
+  assert.equal(mode.ifUnknown("Normal"), "Normal", "nobody says so any more");
+  stopFile("house");
+  lent.length = 0;
+  house.warm.set(celsius(3));
+  assert.deepEqual(lent, [], "it has ended");
+});
+
+test("a test says what it wants from the home that it runs in, one step after the other", async () => {
+  hear([lamp(false), { id: "door", name: "Front door", as: "frontDoor", rows: [row("door/1", "Front door", "sensor", { what: "door", is_on: false, state: "closed" })] }]);
+  const it = deviceAs("sofaLamp") as DimmableLight;
+  const door = deviceAs("frontDoor") as unknown as ContactSensor;
+  run("evening", () => {
+    aTest("The lamp turns on", async (home) => {
+      await home.setAsync(door.isOpen, true);
+      expect(door.isOpen());
+      await home.setAsync(it.level, percent(20));
+      tell("Anna", "Hello");
+      assert.deepEqual(home.messages, [{ to: "Anna", words: "Hello" }]);
+      expect(it.isOn());
+    });
+    aTest("It checks nothing", async () => {}, { on: "2026-12-24" });
+    return {};
+  });
+  assert.deepEqual(testsOf("evening")!.map(({ words, on }) => [words, on]), [["The lamp turns on", undefined], ["It checks nothing", "2026-12-24"]]);
+  assert.throws(() => expect(true), /while a test runs/);
+  const moment = () => new Promise((done) => setTimeout(done));
+
+  tryTest("evening", 0);
+  await moment();
+  const [open] = steps.splice(0);
+  assert.deepEqual([open!.words, (open!.what as { row: Row }).row.state], ["Front door: Is open = yes", "open"]);
+  hear([{ id: "door", name: "Front door", as: "frontDoor", rows: [(open!.what as { row: Row }).row] }]);
+  stepped(open!.id);
+  await moment();
+  const [dim] = steps.splice(0);
+  assert.deepEqual([dim!.words, (dim!.what as { command: unknown }).command], ["Sofa lamp: Level = 20%", { do: "level", to: 20 }]);
+  assert.equal(tested.length, 0);
+  stepped(dim!.id);
+  await moment();
+  assert.equal(tested.splice(0)[0]?.words, "This isn't true");
+
+  tryTest("evening", 1);
+  await moment();
+  assert.match(tested.splice(0)[0]!.words, /checks nothing/);
+  told.length = 0;
+});
+
+test("automations know the weather, and what the forecast says", (context) => {
+  const HOUR = 3_600_000;
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  const { needsNoWater, temperatures } = run("garden", () => ({
+    needsNoWater: computed(() => weather.isWet.ifUnknown(false) || weather.isWet.ahead("6 h").ifUnknown([]).length > 0),
+    temperatures: weather.temperature.ahead("24 h"),
+  }));
+  assert.equal(needsNoWater(), false);
+  assert.throws(() => weather.temperature(), /Temperature outside” is still unknown/);
+  const hour = (from: number, temperature: number, precipitation = 0) =>
+    ({ from: from * HOUR, until: (from + 1) * HOUR, temperature, precipitation, wind: 3, clouds: 40 });
+  setWeather([hour(0, 10), hour(1, 12), hour(2, 12), hour(3, 11.5, 0.4)]);
+  assert.deepEqual([needsNoWater(), weather.temperature().celsius, `${weather.gusts()}`], [true, 10, "3 m/s"]);
+  assert.deepEqual(temperatures().map(({ at, value }) => [at / HOUR, value.celsius]), [[1, 12], [3, 11.5]]);
+  context.mock.timers.tick(3 * HOUR);
+  assert.deepEqual([weather.isWet(), `${weather.precipitation()}`], [true, "0.4 mm"]);
+  context.mock.timers.tick(HOUR);
+  assert.equal(weather.isWet.ifUnknown("unknown"), "unknown");
+  setWeather([]);
 });

@@ -1,7 +1,7 @@
 //! Everything that a device of the hub's own smart home says, and what it said before. It is how the assistant finds out
 //! why something doesn't work.
 
-use hub_protocol::house::{AskGraph, ContactState, Device, Firmware, Graph, GraphKind, Inside, UpdateStage};
+use hub_protocol::house::{AskGraph, ContactState, Device, Firmware, Graph, GraphKind, Inside, Pace, UpdateStage};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -112,6 +112,8 @@ fn everything(device: &Device, inside: &Inside, zone: &TimeZone) -> String {
     lines.extend(contact.problem.as_ref().map(|problem| format!("Last problem: {problem}")));
     lines.extend(contact.way.iter().chain(&inside.about).map(|fact| format!("{}: {}", fact.name, fact.value)));
     lines.extend(inside.firmware.as_ref().map(|firmware| software(firmware, zone)));
+    lines.extend(super::house::coming(device, zone));
+    lines.extend(device.details.pace.as_ref().map(warming));
     if contact.state != ContactState::Connected {
         lines.push("The values below are the last ones that it said.".into());
     }
@@ -128,6 +130,14 @@ fn everything(device: &Device, inside: &Inside, zone: &TimeZone) -> String {
         }));
     }
     lines.join("\n")
+}
+
+/// How fast the room gets warm, and why it may not get as warm as somebody wants.
+fn warming(pace: &Pace) -> String {
+    let (way, end) = if pace.work == "cool" { ("colder", "coldest") } else { ("warmer", "warmest") };
+    let how = if pace.is_learned { "learned from its history" } else { "assumed until it's learned" };
+    let most = pace.most.map(|most| format!(", {most:.1}° at the {end} in this weather")).unwrap_or_default();
+    format!("The room gets {:.1}° {way} per hour ({how}){most}", pace.per_hour)
 }
 
 /// Which software it has, and whether there is newer software from its maker.

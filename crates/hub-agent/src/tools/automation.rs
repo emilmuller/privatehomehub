@@ -8,8 +8,8 @@ use hub_protocol::{
     changes::{ChangedThing, How},
     children::ChildArea,
     house::{
-        AskPreview, Automation, AutomationInside, AutomationState, CheckAutomation, CheckedAutomation, Mistake,
-        OldAutomation, Preview, Reason, RuleKind, RuleNow, SaveAutomation, WaitingAutomation,
+        AskPreview, Automation, AutomationInside, AutomationState, AutomationTest, CheckAutomation, CheckedAutomation,
+        Mistake, OldAutomation, Preview, Reason, RuleKind, RuleNow, SaveAutomation, WaitingAutomation,
     },
 };
 use hub_rules::{Saved, Who};
@@ -236,6 +236,22 @@ fn mistakes(code: &str, all: &[Mistake]) -> String {
     all.iter().map(one).collect::<Vec<_>>().join("\n")
 }
 
+/// Its tests and whether they pass. Nothing if it has none.
+fn tests(all: &[AutomationTest]) -> String {
+    if all.is_empty() {
+        return String::new();
+    }
+    let one = |test: &AutomationTest| match &test.problem {
+        None => format!("- passes: {}", test.words),
+        Some(problem) => {
+            let at = if problem.clock.is_empty() { String::new() } else { format!(" at {}", problem.clock) };
+            let line = problem.line.map(|line| format!(" in line {line}")).unwrap_or_default();
+            format!("- fails{at}{line}: {}. {}", test.words, problem.words)
+        }
+    };
+    format!("\n\n## Its tests\n{}", all.iter().map(one).collect::<Vec<_>>().join("\n"))
+}
+
 fn unchecked(checked: &CheckedAutomation) -> String {
     let why = checked.unchecked.as_ref();
     why.map(|why| format!("\nThe hub couldn't check whether it uses the devices correctly: {why}")).unwrap_or_default()
@@ -404,6 +420,10 @@ impl Job for OpenAutomations {
             doing(&inside, &zone),
             versions.collect::<Vec<_>>().join("\n")
         );
+        text.push_str(&match automations.tests(&who, one.id).await {
+            Ok(all) => tests(&all),
+            Err(error) => format!("\n\n## Its tests\nThey couldn't run: {error}"),
+        });
         if !inside.mistakes.is_empty() {
             text.push_str(&format!("\n\n## What is wrong in the code\n{}", mistakes(&inside.code, &inside.mistakes)));
         }
@@ -496,8 +516,8 @@ impl Job for SaveAutomationJob {
     const NAME: &'static str = "save_automation";
     const ABOUT: &'static str = "Makes or changes something that the house does by itself, or turns it off and on. It runs \
         from then on without you and without the internet. Use it when something should happen again and again or as soon as \
-        something else happens in the house. Read open_automations first. The hub checks the code before it saves it, and \
-        you get the mistakes with their lines to correct them. Afterwards you see what each rule is doing now, and \
+        something else happens in the house. Read open_automations first. The hub checks the code and runs its tests before \
+        it saves it, and you get the mistakes with their lines to correct them. Afterwards you see what each rule is doing now, and \
         what it would have done in the last days. Compare that with what the person wants, and correct it if it isn't the \
         same. People can undo it.";
     const CHANGES: bool = true;
@@ -589,6 +609,7 @@ impl Job for SaveAutomationJob {
         let name = input.rename_to.clone().or_else(|| known.is_none().then(|| input.name.clone()));
         let zone = at_home(account).await?;
         let id = known.as_ref().map(|known| known.id);
+        let mut tried = String::new();
         if input.only_try {
             let new = code.clone().or_else(|| Some(before.as_ref()?.code.clone())).unwrap_or_default();
             keep_draft(work, &draft_name(&input.name), Some(new.clone()));
@@ -596,6 +617,7 @@ impl Job for SaveAutomationJob {
             if !checked.mistakes.is_empty() {
                 return Err(Failure(format!("This has mistakes:\n{}", mistakes(&new, &checked.mistakes))));
             }
+            tried = tests(&checked.tests);
         }
         // Afterwards nobody knows any more what it would have done before.
         let replayed = match code.is_some() || input.is_on.is_some() || input.only_try {
@@ -609,7 +631,7 @@ impl Job for SaveAutomationJob {
             let preview = replayed.transpose()?.unwrap_or_default();
             return Ok(Output::new(
                 format!(
-                    "Nothing was saved yet. To save it, leave out code and edits.\n\n{}",
+                    "Nothing was saved yet. To save it, leave out code and edits.{tried}\n\n{}",
                     previewed(&preview, &zone)
                 ),
                 place,
@@ -646,7 +668,8 @@ impl Job for SaveAutomationJob {
         let now = doing(&automations.look(&who, automation.id).await?, &zone);
         let replayed = replayed.and_then(Result::ok).map(|preview| format!("\n\n{}", previewed(&preview, &zone)));
         let (id, replayed) = (automation.id, replayed.unwrap_or_default());
-        Ok(Output::new(format!("Saved. Its id is {id}.{}\n\n{now}{replayed}", unchecked(&checked)), place))
+        let (unchecked, tests) = (unchecked(&checked), tests(&checked.tests));
+        Ok(Output::new(format!("Saved. Its id is {id}.{unchecked}\n\n{now}{tests}{replayed}"), place))
     }
 }
 

@@ -27,7 +27,7 @@ impl Device {
         match self.kind {
             DeviceKind::Climate => self.what.is_none() && self.can("target"),
             // A lamp is none, and neither is something that people have to confirm.
-            DeviceKind::Switch => self.can("on") && self.can("off") && !self.needs_care("on"),
+            DeviceKind::Switch => self.can("on") && self.can("off") && !self.is_careful("on"),
             _ => false,
         }
     }

@@ -86,12 +86,28 @@ keep(bathroomHeating.targetTemperature, () => (house() === "Vacation" ? celsius(
 whenever(() => house() === "Vacation", () => tell("everyone", "The home is in vacation mode"), { label: "Vacation begins" });
 "#;
 
-const FRONT_DOOR: &str = r#"import { delayAsync, tell, whenever } from "home";
+const FRONT_DOOR: &str = r#"import { delayAsync, expect, tell, test, whenever } from "home";
 import { frontDoor } from "devices";
 
 whenever(frontDoor.opened, async () => {
   await delayAsync("10 min");
   if (frontDoor.isOpen()) tell("Bob", "The front door has been open for 10 minutes");
+});
+
+test("When the front door has been open for 10 minutes, Bob gets a notification", async (home) => {
+  await home.setAsync(frontDoor.isOpen, true);
+  await home.waitAsync("9 min");
+  expect(home.messages.length === 0);
+  await home.waitAsync("1 min");
+  expect(home.messages.length === 1);
+});
+
+test("When somebody closes it before that, nobody gets one", async (home) => {
+  await home.setAsync(frontDoor.isOpen, true);
+  await home.waitAsync("5 min");
+  await home.setAsync(frontDoor.isOpen, false);
+  await home.waitAsync("1 h");
+  expect(home.messages.length === 0);
 });
 "#;
 

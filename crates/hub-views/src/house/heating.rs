@@ -2,6 +2,7 @@
 
 use hub_protocol::house::{Device, DeviceKind, Layout, RoomHeating, SetRoomHeating, USUAL_TARGET};
 use hub_words::{Region, capital};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::words::measure;
@@ -120,12 +121,22 @@ pub fn explained(setup: &SetRoomHeating, target: f64, all: &[Device], region: &R
         let turn = if switches.len() > 1 { "turn" } else { "turns" };
         says.push(format!("If {silent} for 15 minutes, {} {turn} off.", quoted(&switches)));
     }
+    let (work, warm) = if setup.heaters.is_empty() { ("cooling", "cool") } else { ("heating", "warm") };
+    if !at_work.is_empty() {
+        says.push(format!("Before a scheduled change, {work} starts early, so that the room is {warm} in time."));
+    }
     says
 }
 
 /// What a room does about its temperature right now, and why, such as `19.2°, heating to 21° with “Heater”`. `setup` is
 /// there if people have set it up in the app.
-pub fn heating_now(thermostat: &Device, setup: Option<&SetRoomHeating>, all: &[Device], region: &Region) -> String {
+pub fn heating_now(
+    thermostat: &Device,
+    setup: Option<&SetRoomHeating>,
+    all: &[Device],
+    now: Timestamp,
+    region: &Region,
+) -> String {
     let unit = thermostat.unit.as_deref().or(Some("°C"));
     let warmth = thermostat.value.map(|value| measure(value, unit, region));
     let say = |words: String| match &warmth {
@@ -160,6 +171,12 @@ pub fn heating_now(thermostat: &Device, setup: Option<&SetRoomHeating>, all: &[D
     let with = &thermostat.details.through;
     if !with.is_empty() {
         let does = if cools { "cooling" } else { "heating" };
+        // It may be on its way to what the room is set to later.
+        let early = thermostat.details.later.iter().find(|later| later.starts.is_some_and(|starts| starts <= now));
+        if let Some(target) = early.and_then(|later| later.command.to.as_f64()) {
+            let to = measure(target, unit, region);
+            return say(format!("{does} early to {to} with {}", names(with.iter().map(String::as_str))));
+        }
         return say(format!("{does} to {to} with {}", names(with.iter().map(String::as_str))));
     }
     if if cools { value <= target + BAND } else { value >= target - BAND } {
@@ -297,7 +314,8 @@ mod tests {
             say(setup(&[13], &[11])),
             [
                 "“Heater” turns on below 20.7° and off above 21.3°.",
-                "If “Air” doesn't answer for 15 minutes, “Heater” turns off."
+                "If “Air” doesn't answer for 15 minutes, “Heater” turns off.",
+                "Before a scheduled change, heating starts early, so that the room is warm in time.",
             ]
         );
         assert_eq!(
@@ -306,6 +324,7 @@ mod tests {
                 "“Pump” measures the temperature itself.",
                 "“Pump” is set to the target temperature of the room.",
                 "“Heater” helps when the room is more than 1° too cold for 30 minutes, or when “Pump” can't heat.",
+                "Before a scheduled change, heating starts early, so that the room is warm in time.",
             ]
         );
         assert_eq!(say(setup(&[13, 14], &[12]))[0], "The temperature of the room is the average of “Air” and “Floor”.");
@@ -320,6 +339,7 @@ mod tests {
                 "When cooling, “Fan” helps when the room is more than 1° too warm for 30 minutes, or when “Pump” can't cool.",
                 "You choose in the room whether it is heated or cooled. It never does both.",
                 "If “Air” doesn't answer for 15 minutes, “Fan” turns off.",
+                "Before a scheduled change, heating starts early, so that the room is warm in time.",
             ]
         );
         let only_fan = SetRoomHeating { heaters: vec![], coolers: vec![Uuid::from_u128(20)], ..both };
@@ -345,10 +365,14 @@ mod tests {
             all[2].reachable = is_measured;
             let mut thermostat = json!({ "name": "Here", "kind": "climate", "target": 21, "is_on": true });
             thermostat.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-            heating_now(&device(thermostat), Some(&setup(&[13], &[11])), &all, &region)
+            heating_now(&device(thermostat), Some(&setup(&[13], &[11])), &all, Timestamp::UNIX_EPOCH, &region)
         };
         let heats = json!({ "value": 19.2, "details": { "through": ["Heater"] } });
         assert_eq!(says(heats, json!({}), true), "19.2°, heating to 21° with “Heater”");
+        let later =
+            json!([{ "at": "1970-01-01T01:00:00Z", "do": "target", "to": 23, "starts": "1970-01-01T00:00:00Z" }]);
+        let early = json!({ "value": 21.1, "details": { "through": ["Heater"], "later": later } });
+        assert_eq!(says(early, json!({}), true), "21.1°, heating early to 23° with “Heater”");
         assert_eq!(says(json!({ "value": 21.1 }), json!({}), true), "21.1°, set to 21°");
         assert_eq!(says(json!({ "value": 19.2, "is_on": false }), json!({}), true), "19.2°, heating is off");
         assert_eq!(says(json!({}), json!({}), false), "“Air” is offline, so “Heater” is off");

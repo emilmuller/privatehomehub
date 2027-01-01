@@ -4,14 +4,14 @@
 use std::collections::HashMap;
 
 use hub_house_line::{Ask, FileNow, InCode, Row, RuleLine, RulesNow};
-use hub_protocol::house::{Device, DeviceDetails, OWN, Reason, RuleDid, RuleKind, RuleNow};
+use hub_protocol::house::{Device, DeviceDetails, Next, OWN, Reason, RuleDid, RuleKind, RuleNow};
 use hub_typescript::Places;
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{Automations, Running};
+use crate::{Automations, Running, trying::line_of};
 
 /// How everything is at one moment.
 #[derive(Default)]
@@ -35,12 +35,20 @@ struct SaidRule {
     at: Option<String>,
     state: String,
     keeps: Option<SaidReason>,
+    next: Option<SaidNext>,
     decided_by: Option<String>,
     times: u32,
     started_at: Option<f64>,
     ended_at: Option<f64>,
     problem: Option<String>,
     because: Vec<SaidReason>,
+}
+
+#[derive(Deserialize)]
+struct SaidNext {
+    at: f64,
+    value: Value,
+    unit: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -159,10 +167,7 @@ impl Now {
 
     /// The line in the code that somebody wrote, for a place such as `rules/evening:12:3`.
     fn line(&self, place: &str) -> Option<u32> {
-        let mut parts = place.rsplitn(3, ':');
-        let (column, line) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
-        let file = parts.next()?.strip_prefix("rules/")?;
-        self.places.get(file)?.written(line, column).map(|(line, _)| line)
+        line_of(place, &self.places)
     }
 
     /// What the hub calls a part of a device.
@@ -207,6 +212,7 @@ impl Now {
             line: said.at.and_then(|at| self.line(&at)),
             is_running: said.state == "running",
             keeps: said.keeps.map(|keeps| self.reason(keeps)),
+            next: said.next.and_then(|SaidNext { at, value, unit }| Some(Next { at: time(Some(at))?, value, unit })),
             decided_by: said.decided_by.map(|file| name(&file).unwrap_or_default()),
             times: said.times,
             started_at: time(said.started_at),

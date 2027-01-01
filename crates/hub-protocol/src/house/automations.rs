@@ -123,6 +123,8 @@ pub struct RuleNow {
     pub is_running: bool,
     /// What a rule that keeps something wants it to be right now.
     pub keeps: Option<Reason>,
+    /// When it will want something else in the coming day, if nothing happens but that the time goes on, and what.
+    pub next: Option<Next>,
     /// Another automation wants something else for the same device and comes first. This is its name, or nothing in it if
     /// this person can't see that one.
     pub decided_by: Option<String>,
@@ -145,6 +147,14 @@ pub enum RuleKind {
     #[default]
     #[serde(other)]
     Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Next {
+    pub at: Timestamp,
+    pub value: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
 }
 
 /// Something that a rule depends on, and what that comes from.
@@ -204,6 +214,32 @@ pub struct CheckedAutomation {
     pub mistakes: Vec<Mistake>,
     /// Why the types couldn't be checked, such as that the smart home isn't running.
     pub unchecked: Option<String>,
+    /// The tests in the code. What is wrong with one that fails is in `mistakes`, too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<AutomationTest>,
+}
+
+/// A test in the code of an automation. It runs in a home that only exists for it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutomationTest {
+    /// The sentence that says what should happen.
+    pub words: String,
+    pub line: Option<u32>,
+    /// Why it fails. None if it passes.
+    pub problem: Option<FailedTest>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FailedTest {
+    pub words: String,
+    /// Where in the code it is.
+    pub line: Option<u32>,
+    /// What the clocks in the test showed then, such as `21:05`.
+    pub clock: String,
+    /// What had happened until then, such as `21:00: Hall lamp: on`.
+    pub happened: Vec<String>,
 }
 
 /// A new automation, or a new version of one. What isn't said stays as it is.

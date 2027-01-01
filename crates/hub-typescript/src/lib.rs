@@ -10,7 +10,7 @@ mod check;
 mod compile;
 mod lines;
 
-pub use check::{CheckError, Checker, OfHome};
+pub use check::{CheckError, Checker, OfHome, Rules};
 pub use compile::{Compiled, compile};
 pub use lines::Places;
 

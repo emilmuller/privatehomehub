@@ -5,7 +5,7 @@ import { accessor, OwnEvent, readable, Source, type Accessor } from "../../obser
 import { origin } from "./file.ts";
 import { host, type Row, type Told } from "./host.ts";
 import { Device, setKinds, type Kind } from "./kinds.ts";
-import { hasKeys } from "./rooms.ts";
+import { hasKeys, keysOf } from "./rooms.ts";
 import { belongsTo, realState } from "./state.ts";
 import { table, traitsOf, withoutParents, type Property, type Spec } from "./table.ts";
 import { camelCase, wordsOf } from "./words.ts";
@@ -143,6 +143,7 @@ class Real {
       }
       if (spec.events) {
         const events = Object.fromEntries(spec.events.map((event) => [event, new OwnEvent(`${name}: ${wordsOf(event)}`)]));
+        for (const [event, own] of Object.entries(events)) happenings.set(own, { row: key, event });
         Object.assign(device, events);
         this.#events.set(key, events);
       }
@@ -196,12 +197,19 @@ function prototypeOf(kinds: readonly Kind[]): object {
 }
 const prototypes = new Map<string, object>();
 
+/** Where each event of a real device comes from. */
+const happenings = new WeakMap<object, { row: string; event: string }>();
+export const whereItHappens = (event: object): { row: string; event: string } | undefined => happenings.get(event);
+
 const known = new Map<string, Real>();
 /** Changes when there is another device, or when one is something else. */
 const news = new Source(0, undefined);
 const readNews = accessor(news, readable);
 
-/** Takes in what the host says about some devices. Returns the names in code that stand for another object from now on. */
+/**
+ * Takes in what the host says about some devices. Returns the names in code that stand for another object from now on, and
+ * the id for those without a name.
+ */
 export function hear(told: readonly Told[]): string[] {
   const isNew: string[] = [];
   let hasOtherParts = false;
@@ -210,7 +218,7 @@ export function hear(told: readonly Told[]): string[] {
     const [before, name, parts] = [real?.device, real?.as, real?.madeOf ?? ""];
     if (real) real.hear(one);
     else known.set(one.id, (real = new Real(one)));
-    if (real.device !== before || name !== one.as) isNew.push(one.as);
+    if (real.device !== before || name !== one.as) isNew.push(one.as || one.id);
     hasOtherParts ||= real.madeOf !== parts;
   }
   if (isNew.length || hasOtherParts) news.set((news.latest as number) + 1);
@@ -225,6 +233,12 @@ export function gone(ids: readonly string[]): void {
   news.set((news.latest as number) + 1);
 }
 
+/** How a part of a real device is, by its key. */
+export function rowNow(key: string): Row | undefined {
+  for (const { rows } of known.values()) if (rows.has(key)) return rows.get(key);
+  return undefined;
+}
+
 /** Such as that a button was pressed. */
 export function happened(id: string, row: string, event: string): void {
   known.get(id)?.happened(row, event);
@@ -237,6 +251,7 @@ export interface Devices extends Iterable<Device> {
 }
 
 const virtual = new Set<Device>();
+export const isVirtualDevice = (device: Device): boolean => virtual.has(device);
 export function addVirtual(device: Device): () => void {
   virtual.add(device);
   news.set((news.latest as number) + 1);
@@ -286,6 +301,19 @@ export const devices: Devices = among(() => true);
 export function deviceAs(name: string): Device {
   for (const real of known.values()) if (real.as === name) return real.device;
   return new Real({ id: name, name: wordsOf(name), as: name, rows: [] }).device;
+}
+
+/** The device with this id, also if it isn't there yet. */
+export function deviceWith(id: string): Device {
+  let real = known.get(id);
+  if (!real) known.set(id, (real = new Real({ id, name: "", as: "", rows: [] })));
+  return real.device;
+}
+
+/** What others know a device by, a real or a virtual one. */
+export function idOf(device: Device): string | undefined {
+  for (const real of known.values()) if (real.device === device) return real.id;
+  return keysOf(device)[0];
 }
 
 /** A name in code for each new device that no other one has. */

@@ -23,7 +23,10 @@ replace_with() {
     chmod 755 "$now"
     find "$programs" -maxdepth 1 -type f -name 'homehub-*' -exec cp -p {} "$now" \;
     say "Replacing $(version_in "$now") with $(version_in "$1")"
-    "$1/homehub-server" install
+    # Until the hub has an owner, this also says the link that makes somebody the owner. It belongs to nobody who reads
+    # along here, or in what a script has written down.
+    { "$1/homehub-server" install && touch "$now/it-works"; } | sed -u '/homehub:/d'
+    rm "$now/it-works" 2> /dev/null || exit 1
     rm -rf "$before"
     mv "$now" "$before"
     say "The hub runs $(version_in "$programs"). To go back to $(version_in "$before"), use 'back'."

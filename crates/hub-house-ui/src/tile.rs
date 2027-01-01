@@ -109,7 +109,7 @@ impl Render for Slides {
 
 /// Whether somebody can move it without being asked every time.
 fn slides(device: &Device) -> bool {
-    device.reachable && device.can("level") && !device.needs_care("level")
+    device.reachable && device.can("level") && !device.is_careful("level")
 }
 
 impl RenderOnce for DeviceTile {
@@ -141,7 +141,7 @@ impl RenderOnce for DeviceTile {
             // higher than what stands there otherwise.
             true => this
                 .h(style.metrics.body.line + style.metrics.caption.line)
-                .child(name.line_clamp(2).text_ellipsis()),
+                .child(name.flex_none().line_clamp(2).text_ellipsis()),
             false => this.child(name.truncate()).child(
                 div().text_caption(&style).truncate().child(said.clone()).text_color(match &trouble {
                     Some(_) => c.critical,

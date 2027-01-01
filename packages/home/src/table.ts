@@ -83,19 +83,20 @@ const level = property<Percent>({
 const degreesOf = (number: number | undefined, { unit }: Row): Temperature | undefined =>
   number === undefined ? undefined : unit === "°F" ? fahrenheit(number) : celsius(number);
 
+/** A virtual device says it in °C, and a real one in what it has always said it in. */
+const inUnitOf = (row: Row, value: Temperature): number => ((row.unit ??= "°C") === "°F" ? value.fahrenheit : value.celsius);
+
 const temperature = property<Temperature>({
   from: (row) => degreesOf(row.value, row),
   into(row, value) {
-    row.value = value.celsius;
-    row.unit = "°C";
+    row.value = inUnitOf(row, value);
   },
 });
 
 const targetTemperature = property<Temperature>({
   from: (row) => degreesOf(row.target, row),
   into(row, value) {
-    row.target = value.celsius;
-    row.unit = "°C";
+    row.target = inUnitOf(row, value);
   },
   order: (value, row) => ({ do: "target", to: row.unit === "°F" ? value.fahrenheit : value.celsius }),
   can: ["target"],

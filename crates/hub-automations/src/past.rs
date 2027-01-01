@@ -5,7 +5,7 @@
 //! rules want and not who was faster. Nothing here reaches a device or anybody's phone.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -20,8 +20,9 @@ use crate::{
     Around, Layout, Order,
     appliance::{is_appliance, made_of, see},
     claims::{Aspect, ByHand, are_same},
-    engine::{Do, Engine, OF_ALL, Shown, Told, effect_of},
+    engine::{Do, Engine, OF_ALL, Shown, Told, WeatherHour, effect_of},
     time::Time,
+    trial::OfTest,
 };
 
 /// How many minutes the clocks at home are ahead of UTC, at a moment in milliseconds since 1970.
@@ -40,6 +41,8 @@ pub struct Past {
     pub then: Vec<(i64, Then)>,
     /// Where the home is: latitude and longitude.
     pub place: Option<(f64, f64)>,
+    /// How the weather was, in the order of the time.
+    pub weather: Vec<WeatherHour>,
     /// The rooms as they are today.
     pub layout: Layout,
     pub offset: Offset,
@@ -97,15 +100,16 @@ pub struct PlayedMessage {
 
 /// What the rules want from the devices that only exist here.
 #[derive(Default)]
-struct Wanted {
+pub(crate) struct Wanted {
     orders: Vec<Order>,
     made: BTreeMap<String, (String, Row)>,
     messages: Vec<(String, String, String)>,
-    problems: Vec<(Option<String>, String)>,
+    pub problems: Vec<(Option<String>, String)>,
+    pub of_test: VecDeque<OfTest>,
     saved: BTreeMap<String, Map<String, Value>>,
 }
 
-struct Stage {
+pub(crate) struct Stage {
     wanted: Arc<Mutex<Wanted>>,
     offset: Offset,
 }
@@ -133,6 +137,9 @@ impl Around for Stage {
     fn by_hand(&self, _: &str, _: Option<ByHand>) {}
     fn tell(&self, file: &str, whom: &str, words: &str) {
         self.wanted.lock().messages.push((file.into(), whom.into(), words.into()));
+    }
+    fn of_test(&self, of_test: OfTest) {
+        self.wanted.lock().of_test.push_back(of_test);
     }
     fn log(&self, file: Option<&str>, is_error: bool, words: &str) {
         let mut wanted = self.wanted.lock();
@@ -164,20 +171,21 @@ pub fn play(past: &Past, files: Vec<RuleFile>, longest: Duration) -> Played {
     played
 }
 
-struct Play {
-    time: Time,
-    engine: Engine<Stage>,
-    wanted: Arc<Mutex<Wanted>>,
+/// A home that only exists here, while rules run in it.
+pub(crate) struct Play {
+    pub time: Time,
+    pub engine: Engine<Stage>,
+    pub wanted: Arc<Mutex<Wanted>>,
     /// How the devices are here, and how they really were.
-    here: BTreeMap<String, Told>,
+    pub here: BTreeMap<String, Told>,
     recorded: BTreeMap<String, Told>,
     /// When a rule told a part of a device something in the real past.
     ordered: HashMap<(String, Aspect), i64>,
-    played: Played,
+    pub played: Played,
 }
 
 impl Play {
-    fn begin(past: &Past, files: Vec<RuleFile>) -> Self {
+    pub fn begin(past: &Past, files: Vec<RuleFile>) -> Self {
         let time = Time::played(past.from);
         let mut saved = past.saved.clone();
         // What the devices were told last, and what no name stands for, is as it is today and not as it was.
@@ -189,6 +197,7 @@ impl Play {
         let recorded = here.clone();
         see_appliances(&mut here);
         engine.take(Do::Place(past.place));
+        engine.take(Do::Weather(past.weather.clone()));
         engine.take(Do::Arrange(past.layout.clone()));
         engine.take(Do::Hear(here.values().cloned().collect()));
         let mut since = past.since.clone();
@@ -206,7 +215,7 @@ impl Play {
     }
 
     /// Does what the rules want at some time until then.
-    fn go_on_until(&mut self, until: i64, may_go_on: impl Fn() -> bool) {
+    pub fn go_on_until(&mut self, until: i64, may_go_on: impl Fn() -> bool) {
         while let Some(next) = self.engine.next().map(|next| self.time.clock_at(next)).filter(|next| *next <= until) {
             if !may_go_on() {
                 return;
@@ -218,7 +227,7 @@ impl Play {
         self.time.jump(until);
     }
 
-    fn take(&mut self, then: &Then) {
+    pub fn take(&mut self, then: &Then) {
         match then {
             Then::Said(told) => {
                 let now = self.merged(told);
@@ -226,9 +235,7 @@ impl Play {
                 if self.here.get(&told.id) == Some(&now) {
                     return;
                 }
-                self.here.insert(told.id.clone(), now.clone());
-                let changed = [vec![now], see_appliances(&mut self.here)].concat();
-                self.engine.take(Do::Hear(changed));
+                self.is_now(now);
             }
             Then::Happened { device, row, event } => {
                 self.engine.take(Do::Happened { device: device.clone(), row: row.clone(), event: event.clone() });
@@ -245,6 +252,13 @@ impl Play {
         }
         self.engine.go_on();
         self.obey();
+    }
+
+    /// The rules hear that a device is like this.
+    pub fn is_now(&mut self, told: Told) {
+        self.here.insert(told.id.clone(), told.clone());
+        let changed = [vec![told], see_appliances(&mut self.here)].concat();
+        self.engine.take(Do::Hear(changed));
     }
 
     /// How a device is here after it was recorded like this: what it measures is new, and what can be set only is if
@@ -280,7 +294,7 @@ impl Play {
     }
 
     /// Has the devices do what the rules want, which may start other rules.
-    fn obey(&mut self) {
+    pub fn obey(&mut self) {
         const ROUNDS: usize = 50;
         for _ in 0..ROUNDS {
             let orders = std::mem::take(&mut self.wanted.lock().orders);
@@ -369,7 +383,7 @@ fn step(row: &Row, clock: i64) -> PreviewStep {
 }
 
 /// Has a part of a device be the way that a rule wants it. See [`Order::stays_off`] for the last one.
-fn obey(row: &mut Row, command: &Command, stays_off: bool) {
+pub(crate) fn obey(row: &mut Row, command: &Command, stays_off: bool) {
     let number = command.to.as_f64();
     let power = |row: &mut Row, is_on: bool| {
         if stays_off {

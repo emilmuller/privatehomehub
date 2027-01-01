@@ -46,7 +46,7 @@ use hub_live::{Live, To};
 use hub_protocol::{
     house::{
         AUTOMATIC, AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice, Command, Device,
-        Graph, Inside, Invitation, Layout, Link, NewAppliance, OWN, OldAppliance, Removed, ThreadNetwork,
+        Graph, Inside, Invitation, LATER, Layout, Link, NewAppliance, OWN, OldAppliance, Removed, ThreadNetwork,
     },
     plugins::{
         About, ActionAbout, BuildPlugin, ChangePlugin, Given, NewPlugin, Offer, PLUGINS, Plugin, PluginProgram,
@@ -786,13 +786,13 @@ impl Plugins {
     pub async fn use_device(&self, id: Uuid, command: Command, confirmed: bool) -> Result<()> {
         let (device, seen) = house::one(&self.0.home, id).await?;
         let command = command.check(&device).map_err(PluginsError::Refused)?;
-        if device.needs_care(&command.name) && !confirmed {
-            let (does, name) = (&command.name, &device.name);
+        if device.needs_care(&command) && !confirmed {
+            let (does, name) = (command.does(), &device.name);
             return Err(PluginsError::Refused(format!("Someone has to confirm “{does}” for {name}")));
         }
         if device.plugin == OWN {
             self.0.own.ask::<Value>(&Ask::Do { row: key(&seen), command }).await?;
-        } else if command.name == AUTOMATIC {
+        } else if [AUTOMATIC, LATER].contains(&&*command.name) {
             self.0.own.ask::<Value>(&Ask::Do { row: Guest::key(id), command }).await?;
         } else {
             self.control(&device, seen, &command).await?;
@@ -917,7 +917,7 @@ impl Plugins {
     pub async fn check(&self, id: Uuid, command: &Command) -> Result<bool> {
         let (device, _) = house::one(&self.0.home, id).await?;
         let command = command.clone().check(&device).map_err(PluginsError::Refused)?;
-        Ok(device.needs_care(&command.name))
+        Ok(device.needs_care(&command))
     }
 
     /// What plugins can do for the AI besides devices, without those that are off.

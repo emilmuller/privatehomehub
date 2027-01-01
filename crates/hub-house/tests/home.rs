@@ -112,7 +112,7 @@ async fn a_plug_is_switched_recorded_and_remembered() {
     let plug = home.add(7, model);
     let row = home.until("Heater", |row| row.reachable).await;
     assert_eq!(row.details.connecting_until, None);
-    assert_eq!((row.is_on, row.can.join(" ")), (Some(false), "on off".into()));
+    assert_eq!((row.is_on, row.can.join(" ")), (Some(false), "on off later".into()));
     let begun = Timestamp::now();
     // The history counts in milliseconds, and the plug answers sooner than that.
     tokio::time::sleep(Duration::from_millis(5)).await;
@@ -153,7 +153,7 @@ async fn a_plug_is_switched_recorded_and_remembered() {
     drop(plug);
     let home = Home::open(folder.path(), &[]);
     let row = home.until("Heater", |_| true).await;
-    assert_eq!((row.is_on, row.reachable, row.can.join(" ")), (Some(false), false, "on off".into()));
+    assert_eq!((row.is_on, row.reachable, row.can.join(" ")), (Some(false), false, "on off later".into()));
     assert_eq!(home.home.look(id(&row)).unwrap().happened, look.happened);
     assert_eq!(home.home.nodes().len(), 1);
     let node = &home.home.nodes()[0];
@@ -794,7 +794,7 @@ keep(windowPlug.isOn, () => true);"#;
     home.home.set_appliances(vec![floor_lamp("Floor lamp", &[&plug.key])]).unwrap();
     let lamp = home.until("Floor lamp", |_| true).await;
     assert_eq!((lamp.key.as_str(), lamp.kind), (Appliance::key(Uuid::from_u128(9)).as_str(), DeviceKind::Light));
-    assert_eq!((lamp.reachable, lamp.is_on, lamp.can.join(" ")), (true, Some(true), "on off".into()));
+    assert_eq!((lamp.reachable, lamp.is_on, lamp.can.join(" ")), (true, Some(true), "on off later".into()));
     assert_eq!(lamp.details.made_of, Some(vec![plug.key.clone()]));
     let names = home.home.in_code().await.unwrap().names;
     assert_eq!((names[&id(&lamp)].as_str(), names[&id(&plug)].as_str()), ("windowPlug", "windowPlug2"));

@@ -1,4 +1,4 @@
-import { Bt as Wait, Et as unitOf, F as implement, Ft as rememberConditions, G as gone, H as describeDevices, It as onActivity, J as namesFor, K as happened, Lt as onError, Mt as connect$1, Nt as host, Pt as OwnReaction, Q as OwnKeep, R as act, U as deviceAs, V as calledInCode, X as floorAs, Y as arrange, Yt as Happening, Z as roomAs, an as Derived, at as fileAt, dn as Watcher, et as answered, gn as look, it as currentFile, kt as place, nn as Alarm, nt as File, on as Failure, ot as files, q as hear, rt as RULES, sn as NODE, tt as rowOf, un as Value, xn as valueOf, z as plain } from "./shared.js";
+import { $ as describeDevices, Bn as Value, Ct as rowOf, Dt as fileAt, Et as currentFile, Fn as Derived, In as Failure, J as now, K as act, Kn as look, Ln as NODE, Mn as Alarm, Ot as files, Q as calledInCode, Qt as pack, Rn as Source, St as realState, Tn as Happening, Tt as RULES, U as implement, Vn as Watcher, X as plain, Y as orderOf, Yn as unknown, Zn as valueOf$1, _ as Device, a as testsOf, an as place, at as hear, bn as accessor, bt as belongsTo, cn as connect$1, ct as arrange, dn as rememberConditions, en as unitOf, et as deviceAs, fn as onActivity, ft as learned, gn as Wait, it as happened, ln as host, lt as floorAs, mt as OwnKeep, o as tryTest, ot as idOf, pn as onError, q as isValue, r as stepped, rt as gone, s as setWeather, st as namesFor, tn as unpack, tt as deviceWith, un as OwnReaction, ut as roomAs, wn as readable, wt as File, xt as offeredAs, yt as answered } from "./shared.js";
 // ../observable/src/explain.ts
 /**
 * Says what something comes from, down to the values that your code sets. An app can show it as a picture:
@@ -14,7 +14,7 @@ function explain(what) {
 		for (const watcher of watchers) watcher.stop();
 	}
 	function describe(thing) {
-		const value = thing instanceof Value ? thing : valueOf(thing);
+		const value = thing instanceof Value ? thing : valueOf$1(thing);
 		const key = value ?? thing;
 		let found = known.get(key);
 		if (!found) known.set(key, found = value ? ofValue(value) : ofOther(thing));
@@ -208,9 +208,15 @@ function ruleNow({ reaction, at, times, startedAt, endedAt, problem }) {
 		const { label, state, wanted, claim } = reaction;
 		const { value, unit, problem, because = [], since } = reasonOf(explain(wanted));
 		const target = reasonOf(explain(state));
+		const [next] = accessor(wanted, readable).ahead("24 h").ifUnknown([]);
 		return {
 			...all,
 			kind: "keep",
+			...next?.value !== void 0 && { next: {
+				at: next.at,
+				value: plain(next.value),
+				...unitOf(next.value) && { unit: unitOf(next.value) }
+			} },
 			...label && { label },
 			...claim && { claim },
 			state: "waiting",
@@ -256,6 +262,68 @@ function reasonOf({ kind, label, of, value, error, since, changesAt, because }) 
 		...causes.length && { because: causes.map(reasonOf) }
 	};
 }
+// src/others.ts
+const valueOf = (it) => {
+	const value = pack(it);
+	return value === void 0 ? {} : { value };
+};
+/** What a file gives under these names. From now on, the host hears of each change. Undefined if the file doesn't run. */
+function lend(name, names) {
+	const file = [...files()].find((file) => file.name === name);
+	if (!file) return void 0;
+	const all = {};
+	for (const name of names) {
+		const it = file.exports[name];
+		if (it instanceof Device) {
+			const device = idOf(it);
+			if (device) all[name] = { device };
+		} else if (isValue(it)) {
+			file.lend(name, it[NODE], (value) => host().lend(file.name, name, valueOf(value)));
+			const { label } = it[NODE];
+			const { modes } = it;
+			all[name] = {
+				...valueOf(now(it)),
+				...label && { label },
+				...offeredAs(it),
+				...modes && { modes }
+			};
+		}
+	}
+	return all;
+}
+const given = /* @__PURE__ */ new Map();
+const tellers = /* @__PURE__ */ new Map();
+/** What a file of an engine elsewhere gives to the files here. Comes again when that file has started again. */
+function borrow(file, all) {
+	given.set(file, all);
+	for (const [name, lent] of Object.entries(all)) if (!("device" in lent)) lentNow(file, name, lent);
+}
+/** One of its values is another one now. */
+function lentNow(file, name, value) {
+	tellers.get(`${file}/${name}`)?.(value);
+}
+/** What a file here gets when it imports this. */
+function borrowed(file, name) {
+	const lent = given.get(file)?.[name];
+	if (!lent) return void 0;
+	if ("device" in lent) return deviceWith(lent.device);
+	const { label, row, state: part, modes } = lent;
+	let state;
+	let tell;
+	if (row && part) {
+		({state, tell} = realState(row, part, label ?? name, orderOf(modes)));
+		belongsTo(state, row, part);
+	} else {
+		const source = new Source(unknown, label);
+		state = accessor(source, readable);
+		tell = (value) => source.set(value);
+	}
+	if (modes) Object.assign(state, { modes });
+	const hear = ({ value }) => tell(value === void 0 ? unknown : unpack(value));
+	hear(lent);
+	tellers.set(`${file}/${name}`, hear);
+	return state;
+}
 // src/inside.ts
 const TELLS = [
 	"order",
@@ -263,8 +331,12 @@ const TELLS = [
 	"letGo",
 	"publish",
 	"withdraw",
+	"lend",
+	"due",
 	"save",
 	"tell",
+	"step",
+	"tested",
 	"log",
 	"wait",
 	"unwait",
@@ -285,19 +357,27 @@ const does = {
 	act: (row, command) => act(row, command),
 	answered: (order, problem) => answered(order, problem ?? void 0),
 	arrange,
+	borrow,
 	calledInCode,
 	describeDevices,
 	gone,
 	happened,
 	hear,
+	learned,
+	lend,
+	lentNow,
 	namesFor,
 	overview,
+	stepped,
 	stopFiles,
+	testsOf,
+	tryTest,
 	wake,
+	weather: setWeather,
 	place: (to) => place.set(to ?? void 0)
 };
 /** All that comes in comes through here, as JSON. */
 function take(what, given) {
 	return JSON.stringify(does[what](...JSON.parse(given))) ?? "null";
 }
-export { RULES, Wait, act, answered, arrange, calledInCode, connect, connectTo, describeDevices, deviceAs, floorAs, gone, happened, hear, implement, namesFor, overview, place, roomAs, startFile, stopFile, take, wake };
+export { RULES, Wait, act, answered, arrange, borrow, borrowed, calledInCode, connect, connectTo, describeDevices, deviceAs, floorAs, gone, happened, hear, implement, learned, lend, lentNow, namesFor, overview, place, roomAs, setWeather, startFile, stepped, stopFile, take, testsOf, tryTest, wake };

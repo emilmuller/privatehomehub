@@ -12,6 +12,7 @@ export {
   Light, LightSensor, Lock, MediaPlayer, MotionSensor, MultiMode, Plug, PowerMeter, RainSensor, Scene, Sensor, SmokeAlarm, Switch,
   TemperatureSensor, Thermostat, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor, type Kind,
 } from "./kinds.ts";
+export type { Borrowed, OnlyItsDevicesAndValuesCanBeUsedHere } from "./others.ts";
 export { Mode, observable, type Observable, type ValueOptions } from "./own.ts";
 export { tell, type People } from "./people.ts";
 export { devices, type Devices } from "./real.ts";
@@ -19,7 +20,9 @@ export { RoomThermostat, type RoomClimate } from "./room.ts";
 export type { Floor, Room } from "./rooms.ts";
 export { once, whenever } from "./when.ts";
 export type { State } from "./state.ts";
+export { expect, test, type Message, type TestHome, type TestOptions, type TestWeather } from "./tests.ts";
 export {
-  celsius, Color, color, degrees, degreesFahrenheit, Energy, fahrenheit, Illuminance, kelvin, kilowattHours, kilowatts, LightTemperature, lux,
-  Percent, percent, Power, Temperature, TemperatureDifference, watts,
+  celsius, Color, color, degrees, degreesFahrenheit, Energy, fahrenheit, Illuminance, kelvin, kilometersPerHour, kilowattHours, kilowatts,
+  LightTemperature, lux, metersPerSecond, millimeters, Percent, percent, Power, Precipitation, Speed, Temperature, TemperatureDifference, watts,
 } from "./units.ts";
+export { weather } from "./weather.ts";

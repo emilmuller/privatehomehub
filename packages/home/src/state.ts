@@ -125,6 +125,19 @@ interface Claimed {
 const offered = new WeakMap<Value, Claimed & { readonly file: string }>();
 export const offer = (state: Accessor, claimed: Claimed & { readonly file: string }): void => void offered.set(state[NODE], claimed);
 
+/** Sets this value in the way that people do it, if they can. */
+export function setByHand(value: Value, to: unknown): boolean {
+  const own = offered.get(value);
+  if (own) host().due(own.row, own.order(to));
+  return own !== undefined;
+}
+
+/** Where others set this value. */
+export function offeredAs(state: Accessor): { row: string; state: string } | undefined {
+  const own = offered.get(state[NODE]);
+  return own && { row: own.row, state: own.state };
+}
+
 export const isVirtual = (state: unknown): boolean => offered.has((state as Accessor)[NODE]);
 
 /**

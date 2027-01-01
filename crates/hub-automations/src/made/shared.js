@@ -261,7 +261,7 @@ const TOO_DEEP = /* @__PURE__ */ new Error("Too many values depend on each other
 let tooDeep;
 let isUnrolling = false;
 /** The computeds that are being worked out, each of them needed for the one before. */
-const running = [];
+const running$1 = [];
 /** What each of them, and before that whoever is outside, has asked for last. */
 const asked = [];
 /** What the values that are read now belong to: a computed that is worked out, or something that watches. */
@@ -327,6 +327,8 @@ var Source = class extends Value {
 		this.changedAt = this.#latestAt = Date.now();
 	}
 	/** `at` is for a value that has been so for longer than this program knows it. */
+	/** What somebody knows about later, such as a plan: gives back the content at the time of this look into the future. */
+	ahead = void 0;
 	set(content, at = Date.now()) {
 		if (same(this.latest, content)) return;
 		this.latest = freeze(content);
@@ -353,11 +355,29 @@ var Source = class extends Value {
 */
 var Derived = class extends Value {
 	#work;
+	/** Its function keeps something from one time to the next, so it must not run for a time that isn't there yet. */
+	remembers;
 	/** The `version` that the content belongs to while this isn't hot. */
 	#version = -1;
-	constructor(work, label) {
+	constructor(work, label, remembers = false) {
 		super(257, NOTHING_YET, label);
 		this.#work = work;
+		this.remembers = remembers;
+	}
+	/** What the function gives back in a look into the future, where nothing of it is kept. */
+	foresee() {
+		if (running$1.includes(this)) throw new Error(`This depends on itself: ${[...running$1.slice(running$1.indexOf(this)), this].map(describe).join(" → ")}.`);
+		if (running$1.length >= DEEPEST) throw TOO_DEEP;
+		const depth = running$1.length;
+		running$1[depth] = this;
+		try {
+			return usable(this.#work());
+		} catch (error) {
+			return error instanceof UnknownValueError ? unknown : new Failure(error);
+		} finally {
+			running$1.length = depth;
+			asked.length = depth + 1;
+		}
 	}
 	/** Brings this up to date where the flags of the algorithm alone don't say how. */
 	prepare() {
@@ -369,36 +389,36 @@ var Derived = class extends Value {
 		} else if (this.#version !== version || flags & VOLATILE && !isUnrolling) this.update();
 	}
 	#refuseCircle() {
-		running.at(-1).flags |= LOOP;
+		running$1.at(-1).flags |= LOOP;
 		const circle = [
-			...running.slice(running.indexOf(this)),
-			...wayTo(this, asked[running.length]),
+			...running$1.slice(running$1.indexOf(this)),
+			...wayTo(this, asked[running$1.length]),
 			this
 		];
 		throw new Error(`This depends on itself: ${circle.map(describe).join(" → ")}.`);
 	}
 	update() {
 		if (this.flags & RUNNING) this.#refuseCircle();
-		if (running.length >= DEEPEST) {
+		if (running$1.length >= DEEPEST) {
 			this.#putOff();
 			tooDeep = this;
 			throw TOO_DEEP;
 		}
 		const hasChanged = this.#workOut();
 		if (!tooDeep) return hasChanged;
-		if (running.length || isUnrolling) throw TOO_DEEP;
+		if (running$1.length || isUnrolling) throw TOO_DEEP;
 		return this.#unroll();
 	}
 	/** Runs the function. If something was too deep, there is no result, even if the function has caught the error. */
 	#workOut() {
-		const depth = running.length;
+		const depth = running$1.length;
 		const outer = tracking;
 		const outerNewest = newest;
 		const heat = this.flags & 384;
 		let content = NOTHING_YET;
 		let readNewest = 0;
 		try {
-			running[depth] = this;
+			running$1[depth] = this;
 			tracking = this;
 			newest = 0;
 			this.depsTail = void 0;
@@ -412,7 +432,7 @@ var Derived = class extends Value {
 			readNewest = newest;
 			newest = outerNewest;
 			tracking = outer;
-			running.length = depth;
+			running$1.length = depth;
 			asked.length = depth + 1;
 			this.flags = MUTABLE | heat | this.flags & 1536;
 			if (content === NOTHING_YET || tooDeep) this.#putOff();
@@ -485,6 +505,97 @@ var Derived = class extends Value {
 		forgetOld(this);
 	}
 };
+/**
+* What values will be if nothing happens but that the time goes on. It reads them at one moment after the other, and each
+* time it finds out which one is the next where something may be different.
+*/
+var Foresight = class {
+	/** The moment that it looks at. */
+	at;
+	/** The next one that is worth a look. */
+	#next = 1e400;
+	#now = /* @__PURE__ */ new Map();
+	/** What each value was at the last of the moments before that it was needed for. */
+	#last = /* @__PURE__ */ new Map();
+	#changedAt = /* @__PURE__ */ new Map();
+	constructor(at) {
+		this.at = at;
+	}
+	goOn() {
+		for (const [value, content] of this.#now) this.#last.set(value, {
+			content,
+			at: this.at
+		});
+		[this.at, this.#next, this.#now] = [
+			this.#next,
+			1e400,
+			/* @__PURE__ */ new Map()
+		];
+		return this.at;
+	}
+	last(value) {
+		return this.#last.get(value);
+	}
+	/** Something may be different from this moment on, if it isn't over yet. Says whether it is. */
+	comes(at) {
+		if (at <= this.at) return true;
+		this.#next = Math.min(this.#next, at);
+		return false;
+	}
+	look(value) {
+		if (this.#now.has(value)) return this.#now.get(value);
+		const content = value instanceof Derived && !value.remembers ? value.foresee() : this.#really(value);
+		this.#now.set(value, content);
+		const last = this.#last.get(value);
+		if (last && !same(last.content, content)) this.#changedAt.set(value, this.at);
+		return content;
+	}
+	/** As it is now. Whoever looks into the future hears when that changes. */
+	#really(value) {
+		const content = lookReally(value);
+		return value instanceof Source && value.ahead ? value.ahead(content, this) : content;
+	}
+	changedAt(value) {
+		return this.#changedAt.get(value) ?? (lookReally(value), value.changedAt);
+	}
+};
+let foresight;
+function lookReally(value) {
+	const outer = foresight;
+	foresight = void 0;
+	try {
+		bring(value);
+		return value.content;
+	} finally {
+		foresight = outer;
+	}
+}
+/**
+* Looks at a value at each moment until then where it may be different, but not at more than `most`. Gives back the first
+* one after the beginning.
+*/
+function foresee(from, until, most, value, see) {
+	const outer = foresight;
+	const ahead = new Foresight(from);
+	foresight = ahead;
+	let first = 1e400;
+	try {
+		for (let count = 0; count < most && ahead.at <= until; count++) {
+			see(ahead.look(value), ahead.at);
+			const next = ahead.goOn();
+			if (!count) first = next;
+		}
+	} finally {
+		foresight = outer;
+	}
+	return first;
+}
+/** This moment, or in a look into the future the one that it's about. */
+const now$3 = () => foresight?.at ?? Date.now();
+/** See `Foresight.comes`. Undefined if this isn't a look into the future. */
+const comes$1 = (at) => foresight?.comes(at);
+/** When a value has become what it is. Whoever asks has read it. */
+const changedAt = (value) => foresight?.changedAt(value) ?? value.changedAt;
 let ages = 0;
 /** Calls `look` each time that a value has changed. */
 var Watcher$1 = class {
@@ -577,10 +688,10 @@ function refresh(value) {
 function bring(value) {
 	const { flags } = value;
 	if (flags !== MUTABLE && flags !== 129) {
-		asked[running.length] = value;
+		asked[running$1.length] = value;
 		if (flags & 772) value.prepare();
 		else if (flags & 48) refresh(value);
-		asked[running.length] = void 0;
+		asked[running$1.length] = void 0;
 	}
 	if (!tracking) return;
 	if (value.changedAt > newest) newest = value.changedAt;
@@ -588,17 +699,24 @@ function bring(value) {
 	else if (value.flags & VOLATILE) tracking.flags |= VOLATILE;
 }
 function read(value) {
+	if (foresight) {
+		const content = foresight.look(value);
+		if (content instanceof Failure) throw content.error;
+		if (content === unknown) throw STILL_UNKNOWN;
+		return content;
+	}
 	bring(value);
 	return value.flags & BAD ? fail(value) : value.content;
 }
 /** Reads the content as it is, also if it is unknown or a failure. */
 function look(value) {
+	if (foresight) return foresight.look(value);
 	bring(value);
 	return value.content;
 }
 function fail(value) {
 	if (value.content instanceof Failure) throw value.content.error;
-	if (tracking || running.length) throw STILL_UNKNOWN;
+	if (tracking || running$1.length) throw STILL_UNKNOWN;
 	throw new UnknownValueError(`${describe(value)} is still unknown. Use ifUnknown(…) to say what counts until then.`);
 }
 /** Whether something is being worked out or watched that depends on what is read now. */
@@ -626,7 +744,7 @@ const valueOf = (accessor) => accessor[NODE];
 const describe = (value) => value.label ? `“${value.label}”` : "a value without a label";
 /** A computed only says what something is. If it could change anything, the result would depend on who asks and when. */
 function refuseInComputed(what) {
-	if (running.length) throw new Error(`${what} can't be used while ${describe(running.at(-1))} is worked out. Use whenever for that.`);
+	if (running$1.length) throw new Error(`${what} can't be used while ${describe(running$1.at(-1))} is worked out. Use whenever for that.`);
 }
 /** Reads values without depending on them. */
 function untracked(work) {
@@ -659,7 +777,7 @@ function enqueue(action) {
 * actions run one after the other, each of them as one step.
 */
 function settle() {
-	if (batches || isSettling || running.length || !(watchers.length || actions.length)) return;
+	if (batches || isSettling || running$1.length || !(watchers.length || actions.length)) return;
 	const outer = tracking;
 	tracking = void 0;
 	isSettling = true;
@@ -724,6 +842,8 @@ var Alarm = class extends Source {
 	}
 	/** Whether it is this time already. If not, whoever asks is worked out again when it is. */
 	hasCome(at) {
+		const isOver = comes$1(at);
+		if (isOver !== void 0) return isOver;
 		const count = read(this);
 		const left = at - Date.now();
 		if (left <= 0) return true;
@@ -742,6 +862,26 @@ var Alarm = class extends Source {
 		this.at = 1e400;
 	}
 };
+// ../observable/src/foresight.ts
+/** So many moments are looked at, which is enough for a day of everything but a clock that shows the seconds. */
+const MOST$2 = 500;
+/** Each change of a value in this time, if nothing happens but that the time goes on. */
+function changesOf(value, within) {
+	const alarm = new Alarm();
+	return () => {
+		const found = [];
+		const begin = now$3();
+		const first = foresee(begin, begin + within, MOST$2, value, (content, at) => {
+			if (content === unknown || content instanceof Failure) return;
+			if (!found.length || !same(found.at(-1).value, content)) found.push({
+				at,
+				value: content
+			});
+		});
+		alarm.hasCome(Math.min(first, begin + within / 4));
+		return found.filter(({ at }) => at > begin);
+	};
+}
 // ../observable/src/events.ts
 /** What is behind every event. */
 var Happening = class {
@@ -970,11 +1110,11 @@ function pass(content) {
 	return content;
 }
 /** A computed that belongs to a value, such as `door.isOpen.hasBeenTrueFor("5 min")`. There is one of each, so asking twice is fine. */
-function own(source, name, make) {
+function own(source, name, make, remembers = false) {
 	let all = owned.get(source);
 	if (!all) owned.set(source, all = /* @__PURE__ */ new Map());
 	let found = all.get(name);
-	if (!found) all.set(name, found = accessor(new Derived(make(), source.label && `${source.label} ${name}`), readable));
+	if (!found) all.set(name, found = accessor(new Derived(make(), source.label && `${source.label} ${name}`, remembers), readable));
 	return found;
 }
 const owned = /* @__PURE__ */ new WeakMap();
@@ -1005,7 +1145,7 @@ const readable = {
 		const ms = milliseconds(time);
 		return own(source, `for ${time}`, () => {
 			const alarm = new Alarm();
-			return () => this() ? alarm.hasCome(source.changedAt + ms) : false;
+			return () => this() ? alarm.hasCome(changedAt(source) + ms) : false;
 		});
 	},
 	hasBeenFalseFor(time) {
@@ -1013,7 +1153,7 @@ const readable = {
 		const ms = milliseconds(time);
 		return own(source, `false for ${time}`, () => {
 			const alarm = new Alarm();
-			return () => this() ? false : alarm.hasCome(source.changedAt + ms);
+			return () => this() ? false : alarm.hasCome(changedAt(source) + ms);
 		});
 	},
 	debounced(time) {
@@ -1027,7 +1167,7 @@ const readable = {
 				if (!same(now, settled) && alarm.hasCome(source.changedAt + ms)) settled = now;
 				return pass(settled);
 			};
-		});
+		}, true);
 	},
 	atMostEvery(time) {
 		const source = this[NODE];
@@ -1044,7 +1184,11 @@ const readable = {
 				}
 				return pass(shown);
 			};
-		});
+		}, true);
+	},
+	ahead(time) {
+		const source = this[NODE];
+		return own(source, `ahead for ${time}`, () => changesOf(source, milliseconds(time)), true);
 	},
 	/** `temperature > 25` would compare the function itself, which is always false. */
 	[Symbol.toPrimitive]() {
@@ -1096,9 +1240,9 @@ function clock(step = "1 s") {
 	if (!found) {
 		const alarm = new Alarm();
 		found = computed(() => {
-			const now = Date.now();
-			const offset = new Date(now).getTimezoneOffset() * 6e4;
-			const begin = Math.floor((now - offset) / ms) * ms + offset;
+			const at = now$3();
+			const offset = new Date(at).getTimezoneOffset() * 6e4;
+			const begin = Math.floor((at - offset) / ms) * ms + offset;
 			alarm.hasCome(begin + ms);
 			return new Date(begin);
 		}, { label: "Time" });
@@ -1658,6 +1802,8 @@ function next(time, after) {
 		if (found > after) return found;
 	}
 }
+/** The next time that the clocks at home show this. */
+const nextTime = (time) => next(sinceMidnight(time), Date.now());
 /** Something that happens at moments that can be worked out. */
 var Moments = class extends Happening {
 	kind = "every";
@@ -1721,8 +1867,8 @@ const time = {
 			const [begins, ends] = [sinceMidnight(from), sinceMidnight(to)];
 			const alarm = new Alarm();
 			found = computed(() => {
-				const now = Date.now();
-				const [begin, end] = [next(begins, now), next(ends, now)];
+				const at = now$3();
+				const [begin, end] = [next(begins, at), next(ends, at)];
 				alarm.hasCome(Math.min(begin, end));
 				return end < begin;
 			}, { label: `Between ${from} and ${to}` });
@@ -1740,9 +1886,9 @@ const time = {
 };
 const dayAlarm = new Alarm();
 const today = computed(() => {
-	const now = Date.now();
-	dayAlarm.hasCome(next(0, now));
-	return WEEKDAYS[new Date(shownAt(now)).getUTCDay()];
+	const at = now$3();
+	dayAlarm.hasCome(next(0, at));
+	return WEEKDAYS[new Date(shownAt(at)).getUTCDay()];
 }, { label: "Day of the week" });
 /** Where the home is, if that is known. The host sets it. */
 const place = observable(void 0);
@@ -1801,9 +1947,9 @@ function isOver(height) {
 		found = computed(() => {
 			const home = place();
 			if (!home) throw new Error("The hub doesn't know where the home is. Set the address in the settings first.");
-			const now = Date.now();
-			alarm.hasCome(passes(height, now) ?? now + DAY);
-			return heightOfSun(now, home.latitude, home.longitude) > height;
+			const at = now$3();
+			alarm.hasCome(passes(height, at) ?? at + DAY);
+			return heightOfSun(at, home.latitude, home.longitude) > height;
 		}, { label: height === HORIZON ? "The sun is up" : `The sun is above ${height}°` });
 		heights.set(height, found);
 	}
@@ -1918,6 +2064,27 @@ var Illuminance = class extends Quantity {
 		return `${round(this.valueOf(), 0)} lx`;
 	}
 };
+/** How fast something is, such as the wind: `metersPerSecond(10)` or `kilometersPerHour(36)`. */
+var Speed = class extends Quantity {
+	get metersPerSecond() {
+		return this.valueOf();
+	}
+	get kilometersPerHour() {
+		return this.valueOf() * 3.6;
+	}
+	toString() {
+		return `${round(this.valueOf(), 1)} m/s`;
+	}
+};
+/** How much rain or snow falls, as the height of the water: `millimeters(2)`. */
+var Precipitation = class extends Quantity {
+	get millimeters() {
+		return this.valueOf();
+	}
+	toString() {
+		return `${round(this.valueOf(), 1)} mm`;
+	}
+};
 /** How warm or cool white light is: `kelvin(2700)` is warm, `kelvin(5000)` is cool. */
 var LightTemperature = class extends Amount {
 	get kelvin() {
@@ -1952,6 +2119,9 @@ const watts = (number) => new Power(number);
 const kilowatts = (number) => new Power(number * 1e3);
 const kilowattHours = (number) => new Energy(number);
 const lux = (number) => new Illuminance(number);
+const metersPerSecond = (number) => new Speed(number);
+const kilometersPerHour = (number) => new Speed(number / 3.6);
+const millimeters = (number) => new Precipitation(number);
 const kelvin = (number) => new LightTemperature(number);
 const color = (hex) => new Color(hex);
 /** How each of them is written down, and what people see behind the number. */
@@ -1987,6 +2157,16 @@ const WRITTEN = [
 		"lx"
 	],
 	[
+		"speed",
+		Speed,
+		"m/s"
+	],
+	[
+		"precipitation",
+		Precipitation,
+		"mm"
+	],
+	[
 		"lightTemperature",
 		LightTemperature,
 		"K"
@@ -2004,12 +2184,19 @@ function pack(value) {
 		$: known[0],
 		of: value instanceof Color ? value.hex : Number(value)
 	};
-	return typeof value === "function" || typeof value === "symbol" ? void 0 : value;
+	if (typeof value === "function" || typeof value === "symbol") return void 0;
+	return inEach(value, pack);
 }
 function unpack(packed) {
 	const name = packed?.$;
 	const known = WRITTEN.find(([known]) => known === name);
-	return known ? new known[1](packed.of) : packed;
+	return known ? new known[1](packed.of) : inEach(packed, unpack);
+}
+/** Lists and plain objects can have such values in them. */
+function inEach(value, change) {
+	if (Array.isArray(value)) return value.map(change);
+	if (typeof value !== "object" || value === null || Object.getPrototypeOf(value) !== Object.prototype) return value;
+	return Object.fromEntries(Object.entries(value).map(([name, one]) => [name, change(one)]));
 }
 /** The unit of an amount, for whoever shows it. */
 const unitOf = (value) => WRITTEN.find(([, kind]) => value instanceof kind)?.[2];
@@ -2052,6 +2239,11 @@ function currentFile() {
 	const root = currentRun()?.root;
 	return (root && byRoot.get(root)) ?? loading;
 }
+/** A file says what it should do when it starts, and not later. */
+function addTest(test) {
+	if (!loading) throw new Error("A test has to be directly in the file, and not inside of a function.");
+	loading.tests.push(test);
+}
 var File = class {
 	name;
 	#saved;
@@ -2068,6 +2260,12 @@ var File = class {
 	/** What was saved and is still in the file. */
 	#used = /* @__PURE__ */ new Set();
 	#savers = [];
+	/** What files elsewhere use of it. */
+	#lent = /* @__PURE__ */ new Set();
+	/** What ends with it. */
+	#ends = [];
+	/** What it brings along to try itself out. */
+	tests = [];
 	/** What it gives to others, by name. */
 	exports = {};
 	constructor(name, version, saved) {
@@ -2104,6 +2302,7 @@ var File = class {
 		for (const saver of this.#savers) saver.stop();
 		this.#savers = [];
 		for (const resident of [...this.#residents]) resident.leave();
+		for (const one of this.#ends.splice(0)) one.stop();
 		if (loaded.get(this.name) === this) loaded.delete(this.name);
 	}
 	follow(reaction, at) {
@@ -2142,6 +2341,12 @@ var File = class {
 	keep(kept) {
 		this.#kept?.push(kept);
 	}
+	/** Tells of each change of something that it exports, until it ends. */
+	lend(name, value, tell) {
+		if (this.#lent.has(name)) return;
+		this.#lent.add(name);
+		this.#savers.push(new Saver(value, tell));
+	}
 	add(resident) {
 		this.#residents.add(resident);
 		if (!this.#kept) queueMicrotask(() => this.#residents.has(resident) && resident.moveIn(this.#key(resident.ownKey ?? "device")));
@@ -2178,6 +2383,9 @@ var File = class {
 			const name = names.get(one.node) ?? `#${index} ${this.#version}`;
 			this.#used.add(name);
 			if (Object.hasOwn(this.#saved, name)) this.#restore(one, name);
+			const plan = `${name} later`;
+			this.#used.add(plan);
+			this.#ends.push(one.plan(this.#saved[plan], (saved) => host().save(this.name, plan, saved)));
 			this.#savers.push(new Saver(one.node, (value) => host().save(this.name, name, pack(value))));
 		}
 		for (const [resident, key] of keys) resident.moveIn(key);
@@ -2302,6 +2510,20 @@ const rowOf = (state) => rows.get(state);
 /** What people can set of a virtual device, or a value of the home's own. */
 const offered = /* @__PURE__ */ new WeakMap();
 const offer = (state, claimed) => void offered.set(state[NODE], claimed);
+/** Sets this value in the way that people do it, if they can. */
+function setByHand(value, to) {
+	const own = offered.get(value);
+	if (own) host().due(own.row, own.order(to));
+	return own !== void 0;
+}
+/** Where others set this value. */
+function offeredAs(state) {
+	const own = offered.get(state[NODE]);
+	return own && {
+		row: own.row,
+		state: own.state
+	};
+}
 const isVirtual = (state) => offered.has(state[NODE]);
 /**
 * What the host has to know to keep this state equal to something. A file decides about what it has made itself, and that
@@ -2318,6 +2540,107 @@ function claimOf(state, file) {
 	};
 	const own = offered.get(node);
 	return own && own.file !== file ? own : void 0;
+}
+// src/later.ts
+const RANKS = [
+	"high",
+	void 0,
+	"low"
+];
+const isSomething = (wish) => wish !== void 0 && wish !== unknown && !(wish instanceof Failure);
+/** Nobody plans more than this for one value, so this many are a mistake in the code. */
+const MOST$1 = 100;
+/** What is known about the future of one value. */
+var Later = class {
+	#value;
+	/** In the order of the time. */
+	#plans = new Source([], void 0);
+	#keepers = new Source([], void 0);
+	/** What the first of them wants that wants something. */
+	#wish = new Derived(() => look(this.#keepers).map(({ wanted }) => look(wanted)).find(isSomething), void 0);
+	#timer;
+	constructor(value) {
+		this.#value = value;
+	}
+	/** As a value that others can depend on. */
+	get plans() {
+		return this.#plans;
+	}
+	get #known() {
+		return this.#plans.latest;
+	}
+	/** At the same time, the newer one counts. */
+	add(plan) {
+		const others = this.#known.filter(({ at }) => at !== plan.at);
+		if (others.length >= MOST$1) throw new RangeError(`There are ${MOST$1} plans for this already. Cancel them before you plan more.`);
+		this.set([...others, plan].sort((one, other) => one.at - other.at));
+	}
+	/** The one at this time, or all. */
+	cancel(at) {
+		this.set(at === void 0 ? [] : this.#known.filter((plan) => plan.at !== at));
+	}
+	set(plans) {
+		this.#timer?.stop();
+		this.#timer = void 0;
+		this.#plans.set(plans);
+		savers.get(this.#value)?.(plans.length ? plans.map(({ at, value }) => ({
+			at,
+			value: pack(value)
+		})) : void 0);
+		const [first] = plans;
+		if (!first) return;
+		this.#timer = new Timer(Math.max(0, first.at - Date.now()), () => {
+			enqueue(() => {
+				const due = this.#known.filter(({ at }) => at <= Math.max(Date.now(), first.at)).at(-1);
+				this.set(this.#known.filter(({ at }) => at > due.at));
+				if (!setByHand(this.#value, due.value)) this.#value.set(due.value);
+			});
+			settle();
+		});
+	}
+	keptBy(keeper) {
+		const change = (keepers) => this.#keepers.set([...keepers].sort((one, other) => RANKS.indexOf(one.priority) - RANKS.indexOf(other.priority)));
+		change([...this.#keepers.latest, keeper]);
+		return { stop: () => change(this.#keepers.latest.filter((one) => one !== keeper)) };
+	}
+	/**
+	* What is now stays until a plan is due or a rule wants something else. Until then, it may be what somebody has set by
+	* hand, which also holds until the next change.
+	*/
+	ahead(content, foresight) {
+		const due = foresight.look(this.#plans).filter(({ at }) => foresight.comes(at)).at(-1);
+		const wish = foresight.look(this.#wish);
+		const [last, lastWish] = [foresight.last(this.#value), foresight.last(this.#wish)];
+		if (!last) return due ? due.value : content;
+		if (due && last.at < due.at) return due.value;
+		return isSomething(wish) && lastWish && !same(wish, lastWish.content) ? wish : last.content;
+	}
+	stop() {
+		this.#timer?.stop();
+	}
+};
+const laters = /* @__PURE__ */ new WeakMap();
+const savers = /* @__PURE__ */ new WeakMap();
+/** Everything about the future of this value, which begins to be known with this. */
+function laterOf(value) {
+	let found = laters.get(value);
+	if (!found) laters.set(value, found = new Later(value));
+	return found;
+}
+/** Whoever looks ahead at this value counts with what is known, and hears of plans and rules that come later. */
+function looksAhead(value) {
+	value.ahead = (content, foresight) => laterOf(value).ahead(content, foresight);
+}
+/** Goes on with what was planned before the last restart, and keeps what is planned from now on over the next one. */
+function goOn(value, was, fits, save) {
+	savers.set(value, save);
+	const fitting = (Array.isArray(was) ? was : []).map(({ at, value }) => ({
+		at,
+		value: unpack(value)
+	})).filter(({ value }) => value !== void 0 && fits(value));
+	if (fitting.length) laterOf(value).set(fitting);
+	else if (was !== void 0) save(void 0);
+	return { stop: () => laters.get(value)?.stop() };
 }
 // src/keep.ts
 const MOST_IN_A_ROW = 1e3;
@@ -2337,12 +2660,16 @@ var OwnKeep = class {
 	claim;
 	#watcher;
 	#letGo;
+	/** Others who look ahead count with this. */
+	#ahead;
+	priority;
 	#outer = currentRun();
 	#file = currentFile();
 	constructor(state, wanted, { label, byHand, priority, failSafe }) {
 		refuseInComputed("keep");
 		this.label = label;
 		this.state = state;
+		this.priority = priority;
 		this.wanted = valueOf(wanted) ?? new Derived(wanted, label);
 		const claim = claimOf(state, this.#file?.name);
 		const at = fileAt((/* @__PURE__ */ new Error()).stack);
@@ -2367,6 +2694,8 @@ var OwnKeep = class {
 			this.#letGo = () => {};
 		}
 		this.#watcher = new Watcher(this.wanted, tell);
+		const node = valueOf(state);
+		if ("setAt" in state && node instanceof Source) this.#ahead = laterOf(node).keptBy(this);
 		this.#outer?.add(this);
 		this.#file?.follow(this, at);
 		enqueue(() => this.#watcher.start());
@@ -2374,6 +2703,7 @@ var OwnKeep = class {
 	}
 	cancel() {
 		this.#watcher.stop();
+		this.#ahead?.stop();
 		this.#letGo();
 		this.#outer?.remove(this);
 		this.#file?.unfollow(this);
@@ -2417,6 +2747,126 @@ var Watcher = class extends ValueWatcher {
 function keep(state, wanted, options = {}) {
 	return new OwnKeep(state, wanted, options);
 }
+// src/early.ts
+/** Nothing is learned yet. Most rooms are faster than that. */
+const CAREFUL = {
+	gain: 1,
+	loss: 0
+};
+const HOUR = 36e5;
+/** Never earlier than this, also if a room can't get so warm. */
+const MOST = 12 * HOUR;
+/** So close a room gets to the temperature that it would have in the end, if it isn't enough. */
+const CLOSE = .5;
+const signOf = (work) => work === "heat" ? 1 : -1;
+/** How warm a room gets in the end if everything works as much as it can. Undefined if nobody knows. */
+const endOf = (work, { gain, loss }, outside) => outside === void 0 || loss <= 0 ? void 0 : outside + signOf(work) * gain / loss;
+/** In how many hours a room gets from one temperature to the other, or as close as it can. */
+function hours$1(work, from, to, speed, outside) {
+	const sign = signOf(work);
+	const missing = (to - from) * sign;
+	if (missing <= 0) return 0;
+	const end = endOf(work, speed, outside);
+	const careful = missing / CAREFUL.gain;
+	if (end === void 0) return speed.gain > 0 ? missing / speed.gain : careful;
+	const inHours = (to) => Math.log((end - from) / (end - to)) / speed.loss;
+	const near = end - sign * CLOSE;
+	if ((near - to) * sign >= 0) return inHours(to);
+	return (near - from) * sign > 0 ? Math.max(careful, inHours(near)) : careful;
+}
+/** Looks at what a room should be later, and begins in time. */
+var EarlyStart = class {
+	#learned = new Source({}, void 0);
+	/** What the room gets ready for next. */
+	next;
+	/** Undefined while nothing is heated or cooled. */
+	pace;
+	constructor({ work, temperature, target }) {
+		const alarm = new Alarm();
+		const ahead = target.ahead("24 h");
+		const learned = accessor(this.#learned, readable);
+		/** What it is doing, and what the target was when it began. */
+		let begun;
+		/** Somebody has set another target by hand in the meantime, so they don't want it. */
+		let refused;
+		let before = [];
+		const next = () => {
+			const [does, is, wanted] = [
+				work(),
+				temperature.ifUnknown(void 0),
+				target.ifUnknown(void 0)
+			];
+			const changes = ahead();
+			if (begun && (!changes.some(({ at }) => at === begun.at) || !does)) begun = void 0;
+			if (begun && wanted && !wanted.equals(begun.target)) {
+				if (before.some(({ at, value }) => at <= now$3() && value.equals(wanted))) begun.target = wanted;
+				else [refused, begun] = [begun.at, void 0];
+			}
+			before = changes;
+			if (!does || !is || !wanted) return void 0;
+			const { [does]: speed = CAREFUL, outside } = learned();
+			const sign = signOf(does);
+			let first;
+			let wakes = 1e400;
+			for (const [index, { at, value }] of changes.entries()) {
+				if (at === refused || (value.celsius - wanted.celsius) * sign <= 0) continue;
+				const starts = begun?.at === at ? begun.starts : at - Math.min(MOST, hours$1(does, is.celsius, value.celsius, speed, outside) * HOUR);
+				if (starts <= now$3()) {
+					begun ??= {
+						at,
+						starts,
+						target: wanted
+					};
+					return {
+						at,
+						target: value,
+						starts,
+						hasBegun: true
+					};
+				}
+				wakes = Math.min(wakes, starts);
+				if (!index) first = {
+					at,
+					target: value,
+					starts,
+					hasBegun: false
+				};
+			}
+			if (wakes < 1e400) alarm.hasCome(wakes);
+			return first;
+		};
+		this.next = accessor(new Derived(next, void 0, true), readable);
+		this.pace = () => {
+			const [does, is] = [work(), temperature.ifUnknown(void 0)];
+			if (!does || !is) return void 0;
+			const { [does]: speed = CAREFUL, outside } = learned();
+			const sign = signOf(does);
+			const perHour = Math.max(0, speed.gain - (outside === void 0 ? 0 : speed.loss * (is.celsius - outside) * sign));
+			const end = endOf(does, speed, outside);
+			return {
+				work: does,
+				perHour,
+				...end !== void 0 && { most: end - sign * CLOSE },
+				isLearned: speed !== CAREFUL
+			};
+		};
+	}
+	learn(what) {
+		this.#learned.set(what ?? {});
+	}
+};
+const all = /* @__PURE__ */ new WeakMap();
+const byRow = /* @__PURE__ */ new Map();
+const startsEarly = (device, early) => void all.set(device, early);
+const earlyOf = (device) => all.get(device);
+/** The hub knows a device by its row, until that is withdrawn. */
+function hasRow(device, row) {
+	const early = all.get(device);
+	if (early) byRow.set(row, early);
+	return () => void byRow.delete(row);
+}
+/** The hub has learned something about a room. */
+const learned = (row, what) => byRow.get(row)?.learn(what ?? void 0);
 // src/words.ts
 /** What people read instead of a name in code, such as `Target temperature` for `targetTemperature`. */
 function wordsOf(name) {
@@ -2435,7 +2885,7 @@ const layout = new Source({
 	rooms: [],
 	places: {}
 }, void 0);
-const now$1 = accessor(layout, readable);
+const now$2 = accessor(layout, readable);
 function arrange(next) {
 	layout.set(next);
 }
@@ -2449,7 +2899,7 @@ var Room = class {
 		this.devices = among((device) => device.room === this);
 	}
 	get #now() {
-		return now$1().rooms.find((room) => room.as === this.#as);
+		return now$2().rooms.find((room) => room.as === this.#as);
 	}
 	/** What people call it. */
 	get name() {
@@ -2457,7 +2907,7 @@ var Room = class {
 	}
 	/** The floor that it's on, if somebody has said so. */
 	get floor() {
-		const floor = now$1().floors.find(({ id }) => id === this.#now?.floor);
+		const floor = now$2().floors.find(({ id }) => id === this.#now?.floor);
 		return floor && floorAs(floor.as);
 	}
 };
@@ -2472,10 +2922,10 @@ var Floor = class {
 	}
 	/** What people call it. */
 	get name() {
-		return now$1().floors.find(({ as }) => as === this.#as)?.name ?? wordsOf(this.#as);
+		return now$2().floors.find(({ as }) => as === this.#as)?.name ?? wordsOf(this.#as);
 	}
 	get rooms() {
-		return now$1().rooms.map(({ as }) => roomAs(as)).filter((room) => room.floor === this);
+		return now$2().rooms.map(({ as }) => roomAs(as)).filter((room) => room.floor === this);
 	}
 };
 const rooms = /* @__PURE__ */ new Map();
@@ -2496,14 +2946,15 @@ const keys = /* @__PURE__ */ new WeakMap();
 /** Where the code of a virtual device says that it belongs. */
 const said = /* @__PURE__ */ new WeakMap();
 const hasKeys = (device, its) => void keys.set(device, its);
+const keysOf = (device) => keys.get(device) ?? [];
 const belongsIn = (device, room) => void said.set(device, room);
 /** The id of that room, if it is still there. */
 const saidRoom = (device) => {
 	const room = said.get(device);
-	return room && now$1().rooms.find(({ as }) => roomAs(as) === room)?.id;
+	return room && now$2().rooms.find(({ as }) => roomAs(as) === room)?.id;
 };
 function roomOf(device) {
-	const { rooms, places } = now$1();
+	const { rooms, places } = now$2();
 	for (const key of keys.get(device) ?? []) {
 		const room = Object.hasOwn(places, key) && rooms.find(({ id }) => id === places[key]);
 		if (room) return roomAs(room.as);
@@ -2549,18 +3000,18 @@ const level = property({
 	take: ({ do: name, to: value }) => name === "level" ? percent(Number(value)) : void 0
 });
 const degreesOf = (number, { unit }) => number === void 0 ? void 0 : unit === "°F" ? fahrenheit(number) : celsius(number);
+/** A virtual device says it in °C, and a real one in what it has always said it in. */
+const inUnitOf = (row, value) => (row.unit ??= "°C") === "°F" ? value.fahrenheit : value.celsius;
 const temperature = property({
 	from: (row) => degreesOf(row.value, row),
 	into(row, value) {
-		row.value = value.celsius;
-		row.unit = "°C";
+		row.value = inUnitOf(row, value);
 	}
 });
 const targetTemperature = property({
 	from: (row) => degreesOf(row.target, row),
 	into(row, value) {
-		row.target = value.celsius;
-		row.unit = "°C";
+		row.target = inUnitOf(row, value);
 	},
 	order: (value, row) => ({
 		do: "target",
@@ -3047,6 +3498,10 @@ var Real = class {
 			for (const [method, command] of Object.entries(spec.acts ?? {})) device[method] = () => host().order(0, key, { do: command }, origin());
 			if (spec.events) {
 				const events = Object.fromEntries(spec.events.map((event) => [event, new OwnEvent(`${name}: ${wordsOf(event)}`)]));
+				for (const [event, own] of Object.entries(events)) happenings.set(own, {
+					row: key,
+					event
+				});
 				Object.assign(device, events);
 				this.#events.set(key, events);
 			}
@@ -3096,11 +3551,17 @@ function prototypeOf(kinds) {
 	return made;
 }
 const prototypes = /* @__PURE__ */ new Map();
+/** Where each event of a real device comes from. */
+const happenings = /* @__PURE__ */ new WeakMap();
+const whereItHappens = (event) => happenings.get(event);
 const known = /* @__PURE__ */ new Map();
 /** Changes when there is another device, or when one is something else. */
 const news = new Source(0, void 0);
 const readNews = accessor(news, readable);
-/** Takes in what the host says about some devices. Returns the names in code that stand for another object from now on. */
+/**
+* Takes in what the host says about some devices. Returns the names in code that stand for another object from now on, and
+* the id for those without a name.
+*/
 function hear(told) {
 	const isNew = [];
 	let hasOtherParts = false;
@@ -3113,7 +3574,7 @@ function hear(told) {
 		];
 		if (real) real.hear(one);
 		else known.set(one.id, real = new Real(one));
-		if (real.device !== before || name !== one.as) isNew.push(one.as);
+		if (real.device !== before || name !== one.as) isNew.push(one.as || one.id);
 		hasOtherParts ||= real.madeOf !== parts;
 	}
 	if (isNew.length || hasOtherParts) news.set(news.latest + 1);
@@ -3126,11 +3587,16 @@ function gone(ids) {
 	}
 	news.set(news.latest + 1);
 }
+/** How a part of a real device is, by its key. */
+function rowNow(key) {
+	for (const { rows } of known.values()) if (rows.has(key)) return rows.get(key);
+}
 /** Such as that a button was pressed. */
 function happened(id, row, event) {
 	known.get(id)?.happened(row, event);
 }
 const virtual = /* @__PURE__ */ new Set();
+const isVirtualDevice = (device) => virtual.has(device);
 function addVirtual(device) {
 	virtual.add(device);
 	news.set(news.latest + 1);
@@ -3177,6 +3643,22 @@ function deviceAs(name) {
 		as: name,
 		rows: []
 	}).device;
+}
+/** The device with this id, also if it isn't there yet. */
+function deviceWith(id) {
+	let real = known.get(id);
+	if (!real) known.set(id, real = new Real({
+		id,
+		name: "",
+		as: "",
+		rows: []
+	}));
+	return real.device;
+}
+/** What others know a device by, a real or a virtual one. */
+function idOf(device) {
+	for (const real of known.values()) if (real.device === device) return real.id;
+	return keysOf(device)[0];
 }
 /** A name in code for each new device that no other one has. */
 function namesFor(names, taken) {
@@ -3265,7 +3747,7 @@ function describeDevices(all) {
 // src/publish.ts
 const isValue = (value) => typeof value === "function" && NODE in value;
 /** The value of an observable, or undefined while it's unknown or its function fails. */
-function now(value) {
+function now$1(value) {
 	try {
 		return value.ifUnknown(void 0);
 	} catch {
@@ -3286,10 +3768,47 @@ var Publisher = class extends ValueWatcher {
 		host().publish(file, rows, values);
 	}
 };
-/** What takes commands from the app, by the key of the row. */
+const canWait = (state) => "setAt" in state;
 const takers = /* @__PURE__ */ new Map();
-/** Somebody wants something from a virtual device or a value. Says whether it knew what to do. */
-const act = (row, command) => takers.get(row)?.(command) ?? false;
+/** Somebody wants something from a virtual device or a value, now or later. Says whether it knew what to do. */
+function act(row, command) {
+	const taker = takers.get(row);
+	if (!taker) return false;
+	if (command.do !== LATER) {
+		const taken = taker.take(command);
+		if (typeof taken === "function") taken();
+		else taken?.state.set(taken.to);
+		return taken !== void 0;
+	}
+	if (!command.to) {
+		for (const state of taker.states) if (canWait(state)) state.cancelPlans();
+		return true;
+	}
+	const { at, cancel, ...then } = command.to;
+	const taken = taker.take(then);
+	if (!taken || typeof taken === "function" || !canWait(taken.state)) return false;
+	if (cancel) laterOf(taken.state[NODE]).cancel(Date.parse(at));
+	else taken.state.setAt(new Date(at), taken.to);
+	return true;
+}
+/** Something that is set at a later time. */
+const LATER = "later";
+/** What comes next by itself, in the coming day, and what people have planned, also for later. */
+function comes(state, order) {
+	if (!canWait(state)) return [];
+	const at = (at, to) => ({
+		at: new Date(at).toISOString(),
+		...order(to)
+	});
+	const plans = state.planned();
+	const planned = plans.map(({ at: when, value }) => ({
+		...at(when.getTime(), value),
+		is_planned: true
+	}));
+	const [next] = state.ahead("24 h").ifUnknown([]);
+	if (!next || plans.some(({ at }) => at.getTime() === next.at)) return planned;
+	return [at(next.at, next.value), ...planned].sort((one, other) => one.at.localeCompare(other.at));
+}
 function show(file, keys, see) {
 	const publisher = new Publisher(new Derived(() => [file, ...see()], void 0));
 	publisher.look();
@@ -3324,7 +3843,7 @@ function publish(file, key, device) {
 		for (const [name, property] of Object.entries(properties)) {
 			const value = all[name];
 			if (!isValue(value)) continue;
-			const is = now(value);
+			const is = now$1(value);
 			const isMeasured = row.value !== void 0;
 			if (is !== void 0) property.into(row, is);
 			if (!row.details.graph || !isMeasured && row.value !== void 0) row.details.graph = name;
@@ -3347,22 +3866,30 @@ function publish(file, key, device) {
 	main.forEach((spec, index) => offerAll(rowKey(index), spec));
 	if (main.length) aside.forEach((spec) => offerAll(rowKey(0), spec));
 	const values = Object.entries(all).filter((entry) => isValue(entry[1]));
+	/** What can be set in this row, with what turns a value into the command for it. */
+	const settable = (index) => (index ? [main[index]] : [...main.slice(0, 1), ...aside]).flatMap(({ properties }) => Object.entries(properties).map(([name, property]) => ({
+		property,
+		state: all[name]
+	}))).filter(({ state }) => isValue(state) && "set" in state);
 	main.forEach((spec, index) => {
-		takers.set(rowKey(index), (command) => {
-			const properties = index ? [spec.properties] : [spec, ...aside].map((one) => one.properties);
-			for (const [name, property] of properties.flatMap((all) => Object.entries(all))) {
-				const value = property.take?.(command);
-				const state = all[name];
-				if (value === void 0 || !isValue(state) || !("set" in state)) continue;
-				state.set(value);
-				return true;
+		const own = settable(index);
+		takers.set(rowKey(index), {
+			states: own.map(({ state }) => state),
+			take(command) {
+				for (const { property, state } of own) {
+					const to = property.take?.(command);
+					if (to !== void 0) return {
+						state,
+						to
+					};
+				}
+				const method = Object.entries(spec.acts ?? {}).find(([, name]) => name === command.do)?.[0];
+				return method === void 0 ? void 0 : () => all[method].call(device);
 			}
-			const method = Object.entries(spec.acts ?? {}).find(([, name]) => name === command.do)?.[0];
-			if (method) all[method].call(device);
-			return method !== void 0;
 		});
 	});
 	const limits = device instanceof Thermostat ? device.limits : void 0;
+	const isGone = hasRow(device, rowKey(0));
 	const leave = untracked(() => addVirtual(device));
 	const stop = show(file, keys, () => {
 		const rows = main.map((spec, index) => {
@@ -3370,6 +3897,21 @@ function publish(file, key, device) {
 			if (index) row.name = `${device.name} ${(spec.as.what ?? spec.as.kind).replaceAll("_", " ")}`;
 			fill(row, spec);
 			if (!index) aside.forEach((spec) => fill(row, spec));
+			const later = settable(index).flatMap(({ property: { order }, state }) => order ? comes(state, (value) => order(value, { unit: "°C" })) : []);
+			if (settable(index).some(({ property, state }) => property.order && canWait(state))) row.can.push(LATER);
+			const [early, pace] = index ? [] : [earlyOf(device)?.next(), earlyOf(device)?.pace()];
+			const ready = early && later.find(({ at, do: name }) => name === "target" && Date.parse(at) === early.at);
+			if (ready) ready.starts = new Date(early.starts).toISOString();
+			if (pace) {
+				const tenths = (number) => Math.round(number * 10) / 10;
+				row.details.pace = {
+					work: pace.work,
+					per_hour: tenths(pace.perHour),
+					...pace.most !== void 0 && { most: tenths(pace.most) },
+					...pace.isLearned && { is_learned: true }
+				};
+			}
+			if (later.length) row.details.later = later.sort((one, other) => one.at.localeCompare(other.at));
 			if (limits && row.target !== void 0) Object.assign(row.details, {
 				least: limits[0].celsius,
 				most: limits[1].celsius,
@@ -3382,7 +3924,7 @@ function publish(file, key, device) {
 		const room = saidRoom(device);
 		if (room) for (const row of rows) row.room_id = room;
 		return [rows, values.filter(([name]) => name !== "isReachable").map(([name, value]) => {
-			const is = now(value);
+			const is = now$1(value);
 			return {
 				key: name,
 				name: wordsOf(name),
@@ -3394,10 +3936,11 @@ function publish(file, key, device) {
 	return () => {
 		stop();
 		leave();
+		isGone();
 	};
 }
 /** How far one press of plus or minus goes, and how far they go altogether. */
-function steps(value) {
+function steps$1(value) {
 	if (value instanceof Temperature) return { step: .5 };
 	if (value instanceof Percent) return {
 		step: 5,
@@ -3407,37 +3950,50 @@ function steps(value) {
 	const size = 10 ** (Math.floor(Math.log10(Math.abs(value) || 1)) - 1);
 	return { step: Number.isInteger(value) ? Math.max(1, size) : size };
 }
+/** How people and other files set a value of the home's own. */
+const orderOf = (options) => (next) => options ? {
+	do: "mode",
+	to: next
+} : typeof next === "boolean" ? { do: next ? "on" : "off" } : {
+	do: "target",
+	to: Number(next)
+};
 /** Shows a value of the home's own: a switch for yes or no, and otherwise something to choose or to set. */
 function publishValue(file, key, value, options) {
 	const row = `${file}/${key}`;
-	const own = value;
-	const name = own.label ?? wordsOf(key);
-	const set = (next) => {
-		own.set(next);
-		return true;
-	};
+	const name = value.label ?? wordsOf(key);
+	const order = orderOf(options);
 	offer(value, {
 		file,
 		row,
 		state: options ? "mode" : "value",
-		order: (next) => options ? {
-			do: "mode",
-			to: next
-		} : typeof next === "boolean" ? { do: next ? "on" : "off" } : {
-			do: "target",
-			to: Number(next)
+		order
+	});
+	const state = value;
+	const to = ({ do: name, to: given }) => {
+		const before = untracked(() => now$1(value));
+		if (options) return name === "mode" && options.includes(String(given)) ? String(given) : void 0;
+		if (name === "on" || name === "off") return name === "on";
+		if (name !== "target") return void 0;
+		const number = Number(given);
+		return before instanceof Temperature ? celsius(number) : before instanceof Percent ? percent(number) : number;
+	};
+	takers.set(row, {
+		states: [state],
+		take(command) {
+			const wanted = to(command);
+			return wanted === void 0 ? void 0 : {
+				state,
+				to: wanted
+			};
 		}
 	});
-	takers.set(row, ({ do: name, to: given }) => {
-		const before = untracked(() => now(value));
-		if (options) return name === "mode" && options.includes(String(given)) && set(String(given));
-		if (name === "on" || name === "off") return set(name === "on");
-		if (name !== "target") return false;
-		const number = Number(given);
-		return set(before instanceof Temperature ? celsius(number) : before instanceof Percent ? percent(number) : number);
-	});
+	const more = () => {
+		const later = comes(state, order);
+		return later.length ? { later } : {};
+	};
 	return show(file, [row], () => {
-		const is = now(value);
+		const is = now$1(value);
 		const shown = {
 			key,
 			name,
@@ -3448,17 +4004,25 @@ function publishValue(file, key, value, options) {
 			...empty(row, name, "setting", "mode"),
 			details: {
 				modes: [...options],
-				graph: key
+				graph: key,
+				...more()
 			},
-			can: ["mode"],
+			can: ["mode", LATER],
 			...is !== void 0 && { mode: String(is) }
 		}], [shown]];
 		if (typeof is === "boolean") return [[{
 			...empty(row, name, "switch", "value"),
-			details: { graph: key },
+			details: {
+				graph: key,
+				...more()
+			},
 			is_on: is,
 			state: is ? "on" : "off",
-			can: ["on", "off"]
+			can: [
+				"on",
+				"off",
+				LATER
+			]
 		}], [shown]];
 		if (!(typeof is === "number" || is instanceof Temperature || is instanceof Percent)) return [[], []];
 		const unit = unitOf(is);
@@ -3466,11 +4030,12 @@ function publishValue(file, key, value, options) {
 			...empty(row, name, "setting", "value"),
 			details: {
 				graph: key,
-				...steps(is)
+				...steps$1(is),
+				...more()
 			},
 			target: Number(is),
 			...unit && { unit },
-			can: ["target"]
+			can: ["target", LATER]
 		}], [shown]];
 	});
 }
@@ -3684,4 +4249,222 @@ var LightSensor = class extends Device {};
 var Sensor = class extends Device {};
 /** Anything else that says yes or no. */
 var YesNoSensor = class extends Device {};
-export { keep as $, event as $t, Vacuum as A, sun as At, publishValue as B, Wait as Bt, RainSensor as C, same as Cn, kilowatts as Ct, Switch as D, watts as Dt, SmokeAlarm as E, unitOf as Et, implement as F, rememberConditions as Ft, gone as G, clock as Gt, describeDevices as H, scope as Ht, once as I, onActivity as It, namesFor as J, readable as Jt, happened as K, computed as Kt, whenever as L, onError as Lt, WaterSensor as M, connect as Mt, WhiteLight as N, host as Nt, TemperatureSensor as O, at as Ot, YesNoSensor as P, OwnReaction as Pt, OwnKeep as Q, becameTrue as Qt, act as R, DISPOSE as Rt, PowerMeter as S, freeze as Sn, kilowattHours as St, Sensor as T, report as Tn, percent as Tt, deviceAs as U, within as Ut, calledInCode as V, currentRun as Vt, devices as W, accessor as Wt, floorAs as X, OwnEvent as Xt, arrange as Y, Happening as Yt, roomAs as Z, anyOf as Zt, Lock as _, refuseInComputed as _n, color as _t, Button as a, Derived as an, fileAt as at, MultiMode as b, untracked as bn, fahrenheit as bt, Cover as c, Source as cn, Color as ct, Fan as d, Watcher$1 as dn, LightTemperature as dt, every as en, answered as et, Gate as f, batch as fn, Percent as ft, LightSensor as g, look as gn, celsius as gt, Light as h, isWatched as hn, TemperatureDifference as ht, Blind as i, milliseconds as in, currentFile as it, Valve as j, time as jt, Thermostat as k, place as kt, Device as l, UnknownValueError as ln, Energy as lt, HumiditySensor as m, enqueue as mn, Temperature as mt, Appliance as n, Alarm as nn, File as nt, ColorLight as o, Failure as on, files as ot, Heater as p, depends as pn, Power as pt, hear as q, observable as qt, BatteryPowered as r, Timer as rn, RULES as rt, ContactSensor as s, NODE as sn, register as st, AdjustableBlind as t, listen as tn, rowOf as tt, DimmableLight as u, Value as un, Illuminance as ut, MediaPlayer as v, settle as vn, degrees as vt, Scene as w, isCancelled as wn, lux as wt, Plug as x, valueOf as xn, kelvin as xt, MotionSensor as y, unknown as yn, degreesFahrenheit as yt, plain as z, Run as zt };
+// src/weather.ts
+/** What the hub knows about the weather, in the order of the time. */
+const hours = observable([]);
+const setWeather = (to) => hours.set(to);
+/** One alarm for all values, because all of them change at the same time. */
+const alarm = new Alarm();
+/** Unknown while the hub doesn't know the weather, such as without the address of the home. */
+const value = (label, of) => {
+	const find = () => {
+		const at = now$3();
+		const hour = hours().find(({ until }) => at < until);
+		if (!hour) return unknown;
+		const isNow = hour.from <= at;
+		alarm.hasCome(isNow ? hour.until : hour.from);
+		return isNow ? of(hour) : unknown;
+	};
+	return computed(find, { label });
+};
+/**
+* The weather at home. It comes from the forecast that the hub also shows on Home, hour by hour. What it will be is known for
+* some days, too:
+*
+*     const staysDry = computed(() => !weather.isWet() && weather.isWet.ahead("3 h")().length === 0);
+*/
+const weather = {
+	temperature: value("Temperature outside", ({ temperature }) => celsius(temperature)),
+	/** Whether it rains or snows. */
+	isWet: value("Rain or snow", ({ precipitation }) => precipitation > 0),
+	/** How much rain or snow falls in an hour. */
+	precipitation: value("Rain or snow in an hour", ({ precipitation }) => millimeters(precipitation)),
+	wind: value("Wind", ({ wind }) => metersPerSecond(wind)),
+	/** The strongest wind in between. */
+	gusts: value("Gusts", ({ wind, gusts }) => metersPerSecond(gusts ?? wind)),
+	/** How much of the sky is covered. */
+	clouds: value("Clouds", ({ clouds }) => percent(clouds))
+};
+// src/tests.ts
+/**
+* Says what this file should do, as a sentence that people read in the app, and tries it out. The hub runs it before each
+* change is saved, in a home where nothing is real:
+*
+*     test("When someone comes home in the dark, the hall lamp turns on", async (home) => {
+*       await home.waitUntilAsync("21:00");
+*       await home.setAsync(frontDoor.isOpen, true);
+*       expect(hallLamp.isOn());
+*     });
+*/
+function test(words, run, { on } = {}) {
+	if (!words.trim()) throw new TypeError("A test needs a sentence that says what should happen.");
+	if (on !== void 0 && !/^\d{4}-\d\d-\d\d$/.test(on)) throw new TypeError(`${JSON.stringify(on)} isn't a day. Write it like "2026-12-24".`);
+	addTest({
+		words,
+		run,
+		on,
+		at: fileAt((/* @__PURE__ */ new Error()).stack)
+	});
+}
+let running;
+let steps = 0;
+function now() {
+	if (!running) throw new Error("This only works while a test runs.");
+	if (running.step) throw new Error("The step before this needs an `await`.");
+	return running;
+}
+/** Says what has to be true at this moment of a test: `expect(!hallLamp.isOn())`. */
+function expect(condition) {
+	now().checks++;
+	if (condition !== true) throw new Error("This isn't true");
+}
+/** Has the host do something with the home. It answers with {@link stepped}. */
+function stepAsync(what, words = "") {
+	const test = now();
+	return new Promise((done) => {
+		test.step = {
+			id: ++steps,
+			done
+		};
+		host().step(test.step.id, what, words);
+	});
+}
+/** Everything that follows from a step has happened. */
+function stepped(id) {
+	const step = running?.step;
+	if (step?.id !== id) return;
+	running.step = void 0;
+	step.done();
+}
+function inWords(value) {
+	if (typeof value === "boolean") return value ? "yes" : "no";
+	const unit = unitOf(value);
+	return `${plain(value)}${unit ? unit === "%" ? unit : ` ${unit}` : ""}`;
+}
+/** How a device says a value of it. */
+function propertyOf(row, name) {
+	const known = rowNow(row);
+	return (known ? table().filter((spec) => spec.fits(traitsOf(known))) : []).map((spec) => spec.properties[name]).find(Boolean);
+}
+const home = {
+	waitAsync: (time) => stepAsync({ until: Date.now() + milliseconds(time) }),
+	waitUntilAsync: (time) => stepAsync({ until: nextTime(time) }),
+	setAsync(what, to) {
+		const state = what;
+		const words = `${state[NODE]?.label ?? "A value"} = ${inWords(to)}`;
+		const command = claimOf(state, void 0)?.order(to);
+		const of = rowOf(state) ?? offeredAs(state);
+		const property = of && propertyOf(of.row, of.state);
+		if (property) {
+			const row = JSON.parse(JSON.stringify(rowNow(of.row)));
+			property.into(row, to);
+			return stepAsync({
+				row,
+				...command && { command }
+			}, words);
+		}
+		if (of && command) return stepAsync({
+			of: of.row,
+			command
+		}, words);
+		if (!("set" in state)) throw new TypeError("This follows from something else, so set that instead.");
+		now();
+		untracked(() => state.set(to));
+		return stepAsync({}, words);
+	},
+	happensAsync(event) {
+		const words = event.label ?? "";
+		const where = whereItHappens(event);
+		if (where) return stepAsync({
+			of: where.row,
+			event: where.event
+		}, words);
+		if (!("fire" in event)) throw new TypeError("This happens when something else does. Set that, or wait until then.");
+		now();
+		event.fire();
+		return stepAsync({}, words);
+	},
+	disconnectAsync: (device) => connectedAsync(device, false),
+	reconnectAsync: (device) => connectedAsync(device, true),
+	setWeatherAsync(...weather) {
+		now();
+		let from = Date.now();
+		const hours = weather.map((one, index) => {
+			if (one.for === void 0 && index < weather.length - 1) throw new TypeError("Only the last weather can stay until the end. Say how long with `for`.");
+			const until = one.for === void 0 ? from + FOREVER : from + milliseconds(one.for);
+			const hour = {
+				...MILD,
+				...inNumbers(one),
+				from,
+				until
+			};
+			from = until;
+			return hour;
+		});
+		setWeather(hours);
+		return stepAsync({}, weather.map(inShort).join(", then "));
+	},
+	get messages() {
+		return now().messages;
+	}
+};
+/** Longer than any test. */
+const FOREVER = milliseconds("30 days");
+/** How the weather is in every test until it says something else. The host begins with the same. */
+const MILD = {
+	temperature: 10,
+	precipitation: 0,
+	wind: 2,
+	clouds: 50
+};
+const inNumbers = ({ temperature, precipitation, wind, gusts, clouds }) => ({
+	...temperature && { temperature: temperature.celsius },
+	...precipitation && { precipitation: precipitation.millimeters },
+	...wind && { wind: wind.metersPerSecond },
+	...gusts && { gusts: gusts.metersPerSecond },
+	...clouds && { clouds: clouds.value }
+});
+const inShort = ({ for: time, ...weather }) => {
+	return `Weather: ${Object.entries(weather).map(([name, value]) => `${name} ${inWords(value)}`).join(", ") || "mild and dry"}${time === void 0 ? "" : ` for ${time}`}`;
+};
+function connectedAsync(device, isConnected) {
+	if (isVirtualDevice(device)) throw new TypeError("This device is virtual, so it can't lose its connection.");
+	return stepAsync({
+		rows: keysOf(device),
+		connected: isConnected
+	}, `${device.name}: ${isConnected ? "connected" : "offline"}`);
+}
+/** Keeps a message that would be sent now. */
+const noteMessage = (to, words) => void running?.messages.push({
+	to,
+	words
+});
+/** The tests of a file, in the order in which they are in it. None if it doesn't run. */
+function testsOf(name) {
+	return [...files()].find((file) => file.name === name)?.tests.map(({ words, on, at }) => ({
+		words,
+		on,
+		at
+	}));
+}
+/** Runs one of them. How it went goes to the host. */
+function tryTest(name, index) {
+	const test = [...files()].find((file) => file.name === name)?.tests[index];
+	if (!test) return host().tested({ words: "This test isn't there any more" });
+	const now = running = {
+		checks: 0,
+		step: void 0,
+		messages: []
+	};
+	const end = (problem, at = test.at) => {
+		running = void 0;
+		host().tested(problem === void 0 ? void 0 : {
+			words: problem,
+			...at && { at }
+		});
+	};
+	const wentWell = () => end(now.step ? "The last step needs an `await`." : now.checks ? void 0 : "This test has no `expect`, so it checks nothing.");
+	const failed = (error) => end(String(error?.message ?? error), fileAt(error?.stack) ?? test.at);
+	Promise.resolve().then(() => test.run(home)).then(wentWell, failed);
+}
+export { describeDevices as $, same as $n, percent as $t, PowerMeter as A, every as An, Color as At, WaterSensor as B, Value as Bn, celsius as Bt, Light as C, observable as Cn, rowOf as Ct, MotionSensor as D, anyOf as Dn, fileAt as Dt, MediaPlayer as E, OwnEvent as En, currentFile as Et, Switch as F, Derived as Fn, Power as Ft, whenever as G, isWatched as Gn, kelvin as Gt, YesNoSensor as H, batch as Hn, degrees as Ht, TemperatureSensor as I, Failure as In, Precipitation as It, now$1 as J, settle as Jn, kilowatts as Jt, act as K, look as Kn, kilometersPerHour as Kt, Thermostat as L, NODE as Ln, Speed as Lt, Scene as M, Alarm as Mn, Illuminance as Mt, Sensor as N, Timer as Nn, LightTemperature as Nt, MultiMode as O, becameTrue as On, files as Ot, SmokeAlarm as P, milliseconds as Pn, Percent as Pt, calledInCode as Q, freeze as Qn, pack as Qt, Vacuum as R, Source as Rn, Temperature as Rt, HumiditySensor as S, computed as Sn, realState as St, Lock as T, Happening as Tn, RULES as Tt, implement as U, depends as Un, degreesFahrenheit as Ut, WhiteLight as V, Watcher$1 as Vn, color as Vt, once as W, enqueue as Wn, fahrenheit as Wt, plain as X, untracked as Xn, metersPerSecond as Xt, orderOf as Y, unknown as Yn, lux as Yt, publishValue as Z, valueOf as Zn, millimeters as Zt, Device as _, currentRun as _n, laterOf as _t, testsOf as a, place as an, hear as at, Gate as b, accessor as bn, belongsTo as bt, weather as c, connect as cn, arrange as ct, BatteryPowered as d, rememberConditions as dn, EarlyStart as dt, unitOf as en, isCancelled as er, deviceAs as et, Blind as f, onActivity as fn, learned as ft, Cover as g, Wait as gn, goOn as gt, ContactSensor as h, Run as hn, keep as ht, test as i, nextTime as in, happened as it, RainSensor as j, listen as jn, Energy as jt, Plug as k, event as kn, register as kt, AdjustableBlind as l, host as ln, floorAs as lt, ColorLight as m, DISPOSE as mn, OwnKeep as mt, noteMessage as n, watts as nn, devices as nt, tryTest as o, sun as on, idOf as ot, Button as p, onError as pn, startsEarly as pt, isValue as q, refuseInComputed as qn, kilowattHours as qt, stepped as r, at as rn, gone as rt, setWeather as s, time as sn, namesFor as st, expect as t, unpack as tn, report as tr, deviceWith as tt, Appliance as u, OwnReaction as un, roomAs as ut, DimmableLight as v, scope as vn, looksAhead as vt, LightSensor as w, readable as wn, File as wt, Heater as x, clock as xn, offeredAs as xt, Fan as y, within as yn, answered as yt, Valve as z, UnknownValueError as zn, TemperatureDifference as zt };

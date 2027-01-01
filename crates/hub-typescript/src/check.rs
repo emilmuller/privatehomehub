@@ -50,6 +50,31 @@ pub struct OfHome {
     pub floors: String,
 }
 
+/// Rules to check, each with its name.
+#[derive(Debug, Clone, Default)]
+pub struct Rules<'a> {
+    pub files: Vec<(&'a str, &'a str)>,
+    /// Those for everyone that the others use while only some people can see them, with the names of what they export. In the
+    /// engine, only devices and values get across, and so it's the same here: each has a module that stands for it.
+    pub lenders: Vec<(&'a str, &'a str, Vec<String>)>,
+}
+
+impl<'a, F: IntoIterator<Item = (&'a str, &'a str)>> From<F> for Rules<'a> {
+    fn from(files: F) -> Self {
+        Self { files: files.into_iter().collect(), lenders: Vec::new() }
+    }
+}
+
+/// The module that stands for a file for everyone. Types stay what they are.
+fn stands_for(name: &str, exports: &[String]) -> String {
+    let lines = exports.iter().map(|one| format!("export declare const {one}: Borrowed<typeof its.{one}>;\n"));
+    format!(
+        "import type {{ Borrowed }} from \"home\";\nimport type * as its from \"../everyone/{name}\";\n\
+         export type * from \"../everyone/{name}\";\n{}",
+        lines.collect::<String>()
+    )
+}
+
 /// The compiler of TypeScript, see `typescript` in `hub-libraries`.
 #[derive(Debug, Clone)]
 pub struct Checker {
@@ -61,12 +86,13 @@ impl Checker {
         Self { program }
     }
 
-    /// Checks rules, each with its name, together with what they know about this home. Says what is wrong in which one.
+    /// Checks rules together with what they know about this home. Says what is wrong in which one.
     pub async fn check<'a>(
         &self,
-        files: impl IntoIterator<Item = (&'a str, &'a str)>,
+        rules: impl Into<Rules<'a>>,
         home: &OfHome,
     ) -> Result<Vec<(String, Problem)>, CheckError> {
+        let Rules { files, lenders } = rules.into();
         let folder = tempfile::tempdir()?;
         let at = |name: &str| folder.path().join(name);
         std::fs::create_dir(at("rules"))?;
@@ -80,8 +106,13 @@ impl Checker {
         ] {
             std::fs::write(at(name), text)?;
         }
+        std::fs::create_dir(at("everyone"))?;
         for (name, code) in files {
             std::fs::write(at("rules").join(format!("{name}.ts")), code)?;
+        }
+        for (name, code, exports) in lenders {
+            std::fs::write(at("everyone").join(format!("{name}.ts")), code)?;
+            std::fs::write(at("rules").join(format!("{name}.ts")), stands_for(name, &exports))?;
         }
         let mut command = Command::new(&self.program);
         command.args(["--project", "tsconfig.json", "--pretty", "false"]).current_dir(folder.path());
@@ -91,7 +122,8 @@ impl Checker {
         let done = tokio::time::timeout(PATIENCE, command.output()).await.map_err(|_| CheckError::Slow)??;
         let said = String::from_utf8_lossy(&done.stdout);
         let found = problems(&said);
-        if found.is_empty() && !done.status.success() {
+        // What is wrong in one for everyone is said where somebody changes that.
+        if found.is_empty() && !done.status.success() && !said.contains("everyone/") {
             return Err(CheckError::Unclear(format!("{said}{}", String::from_utf8_lossy(&done.stderr))));
         }
         Ok(found)
@@ -137,6 +169,45 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!((found[0].0.as_str(), found[0].1.line, found[0].1.column), ("a", 3, 7));
         assert_eq!(found[0].1.words, "Type 'number' is not assignable.\n  Because: it is one.");
+    }
+
+    /// As the engine does it, see `packages/home/src/others.ts`.
+    #[tokio::test]
+    async fn only_devices_and_values_of_a_file_for_everyone_get_across() {
+        let Some(checker) = checker() else { return };
+        let house = "import { celsius, computed, event, Mode, observable, percent, RoomThermostat, Switch, type DimmableLight } from \"home\";\n\
+                     import { sofaLamp, heater, bathroom } from \"devices\"; import { bedroom } from \"rooms\";\nimport { more } from \"./more\";\n\
+                     export interface Guest { name: string }\n\
+                     export const mode = new Mode(\"House\", [\"Normal\", \"Vacation\"]);\n\
+                     export const isAway = computed(() => mode() === \"Vacation\");\n\
+                     export const warm = observable(celsius(21));\nexport const guests = observable<Guest[]>([]);\n\
+                     export const heating = new RoomThermostat(bedroom, { sensors: [bathroom], heatWith: [heater], target: celsius(20) });\n\
+                     export const sofa: DimmableLight = sofaLamp;\n\
+                     class Siren extends Switch { isOn = observable(false); times = 3; }\nexport const siren = new Siren(\"Siren\");\n\
+                     export function help() { return more; }\nexport const level = percent(40);\nexport const arrived = event();";
+        let good = "import { celsius, keep, percent, whenever, Thermostat, type Temperature } from \"home\";\n\
+                    import { guests, heating, isAway, mode, siren, sofa, warm, type Guest } from \"./house\";\n\
+                    whenever(isAway.becameTrue, () => heating.targetTemperature.set(celsius(16)));\n\
+                    keep(siren.isOn, () => mode() === \"Vacation\" && sofa.isOn() && sofa.level() > percent(10));\n\
+                    whenever(mode.changed, (now: \"Normal\" | \"Vacation\") => mode.set(now));\n\
+                    const first: Guest | undefined = guests()[0]; const names: readonly string[] = mode.modes;\n\
+                    const there: Thermostat = heating; const at: Temperature = warm(); warm.set(celsius(19));\n\
+                    console.log(first?.name, names, there.name, at);";
+        let bad = "import { arrived, help, isAway, level, mode, siren } from \"./house\";\n\
+                   help();\nmode.set(\"Party\");\nsiren.times;\nisAway.set(true);\nlevel.valueOf().toFixed();\narrived.fire();";
+        let names = ["mode", "isAway", "warm", "guests", "heating", "sofa", "siren", "help", "level", "arrived"];
+        let more = "export const more = 1;\nconst wrong: string = 1;";
+        let rules = Rules {
+            files: vec![("good", good), ("bad", bad)],
+            lenders: vec![("house", house, names.map(Into::into).into()), ("more", more, vec!["more".into()])],
+        };
+        let rooms = "export declare const bedroom: import(\"home\").Room;".into();
+        let here = OfHome { devices: DEVICES.into(), rooms, floors: "export {};".into() };
+        let found = checker.check(rules, &here).await.unwrap();
+        assert!(found.iter().all(|(file, _)| file == "bad"), "{found:#?}");
+        let lines: Vec<u32> = found.iter().map(|(_, problem)| problem.line).collect();
+        assert_eq!(lines, [2, 3, 4, 5, 6, 7], "{found:#?}");
+        assert!(found[0].1.words.contains("OnlyItsDevicesAndValuesCanBeUsedHere"), "{found:#?}");
     }
 
     /// The one that `npm install` in `packages/home` gets, if somebody did that here.

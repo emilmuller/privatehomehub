@@ -136,6 +136,36 @@ export class Illuminance extends Quantity {
   }
 }
 
+/** How fast something is, such as the wind: `metersPerSecond(10)` or `kilometersPerHour(36)`. */
+export class Speed extends Quantity {
+  declare private readonly isSpeed: true;
+
+  get metersPerSecond(): number {
+    return this.valueOf();
+  }
+
+  get kilometersPerHour(): number {
+    return this.valueOf() * 3.6;
+  }
+
+  override toString(): string {
+    return `${round(this.valueOf(), 1)} m/s`;
+  }
+}
+
+/** How much rain or snow falls, as the height of the water: `millimeters(2)`. */
+export class Precipitation extends Quantity {
+  declare private readonly isPrecipitation: true;
+
+  get millimeters(): number {
+    return this.valueOf();
+  }
+
+  override toString(): string {
+    return `${round(this.valueOf(), 1)} mm`;
+  }
+}
+
 /** How warm or cool white light is: `kelvin(2700)` is warm, `kelvin(5000)` is cool. */
 export class LightTemperature extends Amount {
   declare private readonly isLightTemperature: true;
@@ -178,6 +208,9 @@ export const watts = (number: number): Power => new Power(number);
 export const kilowatts = (number: number): Power => new Power(number * 1000);
 export const kilowattHours = (number: number): Energy => new Energy(number);
 export const lux = (number: number): Illuminance => new Illuminance(number);
+export const metersPerSecond = (number: number): Speed => new Speed(number);
+export const kilometersPerHour = (number: number): Speed => new Speed(number / 3.6);
+export const millimeters = (number: number): Precipitation => new Precipitation(number);
 export const kelvin = (number: number): LightTemperature => new LightTemperature(number);
 export const color = (hex: string): Color => new Color(hex);
 
@@ -189,6 +222,8 @@ const WRITTEN: readonly (readonly [name: string, kind: new (number: never) => ob
   ["power", Power, "W"],
   ["energy", Energy, "kWh"],
   ["illuminance", Illuminance, "lx"],
+  ["speed", Speed, "m/s"],
+  ["precipitation", Precipitation, "mm"],
   ["lightTemperature", LightTemperature, "K"],
   ["color", Color, undefined],
 ];
@@ -197,13 +232,21 @@ const WRITTEN: readonly (readonly [name: string, kind: new (number: never) => ob
 export function pack(value: unknown): unknown {
   const known = WRITTEN.find(([, kind]) => value instanceof kind);
   if (known) return { $: known[0], of: value instanceof Color ? value.hex : Number(value) };
-  return typeof value === "function" || typeof value === "symbol" ? undefined : value;
+  if (typeof value === "function" || typeof value === "symbol") return undefined;
+  return inEach(value, pack);
 }
 
 export function unpack(packed: unknown): unknown {
   const name = (packed as { $?: unknown } | null)?.$;
   const known = WRITTEN.find(([known]) => known === name);
-  return known ? new known[1]((packed as { of: never }).of) : packed;
+  return known ? new known[1]((packed as { of: never }).of) : inEach(packed, unpack);
+}
+
+/** Lists and plain objects can have such values in them. */
+function inEach(value: unknown, change: (value: unknown) => unknown): unknown {
+  if (Array.isArray(value)) return value.map(change);
+  if (typeof value !== "object" || value === null || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  return Object.fromEntries(Object.entries(value).map(([name, one]) => [name, change(one)]));
 }
 
 /** The unit of an amount, for whoever shows it. */

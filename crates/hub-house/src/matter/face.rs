@@ -835,6 +835,7 @@ mod tests {
                         Takes::Warmth => json!(device.details.warmest),
                         Takes::Color => json!("#ffb46b"),
                         Takes::Mode => json!(device.details.modes.first()),
+                        Takes::Plan => unreachable!("a real device keeps no plans"),
                     };
                     let command = Command { name: name.clone(), to }.check(&device).unwrap();
                     assert!(!tell(&values, command).is_empty(), "{} can't {name}", kind.name);

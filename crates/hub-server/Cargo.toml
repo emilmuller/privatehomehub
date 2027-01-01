@@ -131,6 +131,7 @@ hub-browser.workspace = true
 hub-call-in.workspace = true
 hub-calls.workspace = true
 hub-export.workspace = true
+hub-automations.workspace = true
 hub-house-line.workspace = true
 hub-http.workspace = true
 hub-import.workspace = true

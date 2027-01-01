@@ -102,7 +102,7 @@ pub fn tint(device: &Device, style: &Style) -> Hsla {
         (DeviceKind::Alarm, Some("triggered")) => c.critical,
         // An open door is something to know about.
         (DeviceKind::Lock, _) => c.waiting,
-        (DeviceKind::Cover, _) if device.needs_care("open") => c.waiting,
+        (DeviceKind::Cover, _) if device.is_careful("open") => c.waiting,
         _ => c.accent,
     }
 }

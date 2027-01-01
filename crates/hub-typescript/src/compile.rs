@@ -48,6 +48,8 @@ pub struct Compiled {
     /// The rooms and floors that it uses, in the same way.
     pub rooms: Vec<String>,
     pub floors: Vec<String>,
+    /// What it gives to other files, except types.
+    pub exports: Vec<String>,
     pub places: Places,
 }
 
@@ -136,6 +138,7 @@ pub fn compile(code: &str, is_there: impl Fn(&str) -> bool) -> Result<Compiled, 
         return Err(of_edited(&errors));
     }
     let Uses { files, home: [devices, rooms, floors] } = uses(&program);
+    let exports = exports(&program);
     let all = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>();
     let made = Codegen::new()
         .with_options(CodegenOptions { source_map_path: Some(path.into()), ..CodegenOptions::default() })
@@ -154,6 +157,7 @@ pub fn compile(code: &str, is_there: impl Fn(&str) -> bool) -> Result<Compiled, 
         devices: all(devices),
         rooms: all(rooms),
         floors: all(floors),
+        exports: all(exports),
         places: Places(places),
     })
 }
@@ -426,6 +430,32 @@ fn uses(program: &Program<'_>) -> Uses {
     uses
 }
 
+/// The names under which others can import something. What is passed on with a star isn't among them.
+fn exports(program: &Program<'_>) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for statement in &program.body {
+        match statement {
+            Statement::ExportDeclaration(it) => match &it.declaration {
+                Declaration::VariableDeclaration(all) => {
+                    let made = all.declarations.iter().flat_map(|one| one.id.get_binding_identifiers());
+                    names.extend(made.map(|name| name.name.to_string()));
+                }
+                Declaration::FunctionDeclaration(it) => names.extend(it.id.iter().map(|name| name.name.to_string())),
+                Declaration::ClassDeclaration(it) => names.extend(it.id.iter().map(|name| name.name.to_string())),
+                _ => {}
+            },
+            Statement::ExportNamedDeclaration(it) => {
+                names.extend(it.specifiers.iter().map(|one| one.exported.name().to_string()));
+            }
+            Statement::ExportFromDeclaration(it) => {
+                names.extend(it.specifiers.iter().map(|one| one.exported.name().to_string()));
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -523,5 +553,6 @@ mod tests {
         let made =
             made("import { guests } from \"./guests\";\nexport { lamp } from \"devices\";\nconsole.log(guests);");
         assert_eq!((made.imports, made.devices), (vec!["guests".to_owned()], vec!["lamp".to_owned()]));
+        assert_eq!(made.exports, ["lamp"]);
     }
 }
