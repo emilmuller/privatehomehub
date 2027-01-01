@@ -115,6 +115,10 @@ export const roomTemperature = new RoomThermostat("Bedroom", {
 });
 ```
 
+What cools the room goes into `coolWith` in the same way, such as a heat pump or a fan. Its mode is then "heat", "cool" or
+"off", and people choose it in the app. It never heats and cools at the same time, and only changes between the two if
+somebody or an automation sets `roomTemperature.mode`. There is one target for both, so set a warmer one for cooling.
+
 If the room is in `"rooms"`, give it `bedroom` instead of its name. Then it's in that room in the app. Colder at night or
 while everybody is away is another automation, which uses the thermostat of the room like any device:
 `keep(roomTemperature.targetTemperature, () => (time.isBetween("22:00", "06:00") ? celsius(18) : undefined))` with

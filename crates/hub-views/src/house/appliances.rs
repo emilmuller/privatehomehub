@@ -1,6 +1,6 @@
 //! Lamps, heaters and everything else that a plug or bulbs control, in the words and pictures that people have for them.
 
-use hub_protocol::house::{ChangeAppliance, Device, DeviceKind, HEATER, Role, guess_appliance, roles};
+use hub_protocol::house::{AIR_CONDITIONER, ChangeAppliance, Device, DeviceKind, HEATER, Role, guess_appliance, roles};
 use hub_words::listed;
 use uuid::Uuid;
 
@@ -20,7 +20,7 @@ const fn new(name: &'static str, kind: DeviceKind, what: Option<&'static str>, i
 }
 
 /// All there are to choose from: first the lamps, and then everything else. The last one of each is for all others.
-pub const TYPES: [Type; 16] = {
+pub const TYPES: [Type; 17] = {
     use DeviceKind::{Fan, Light, Switch};
     [
         new("Ceiling lamp", Light, Some("ceiling_lamp"), "ceiling-lamp"),
@@ -33,6 +33,7 @@ pub const TYPES: [Type; 16] = {
         new("Other lamp", Light, None, "idea"),
         new("Fan", Fan, None, "fan"),
         new("Heater", Switch, Some(HEATER), "heater"),
+        new("Air conditioner", Switch, Some(AIR_CONDITIONER), "snow"),
         new("Coffee maker", Switch, Some("coffee_maker"), "coffee"),
         new("Humidifier", Switch, Some("humidifier"), "water"),
         new("TV", Switch, Some("tv"), "tv"),

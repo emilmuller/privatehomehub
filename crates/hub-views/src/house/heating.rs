@@ -8,7 +8,7 @@ use super::words::measure;
 
 /// What a room does with its heaters, like `RoomThermostat` in `packages/home/src/room.ts`.
 const BAND: f64 = 0.3;
-const TOO_COLD: f64 = 1.;
+const TOO_FAR: f64 = 1.;
 const MINUTES_TO_HELP: usize = 30;
 
 /// The devices that fit, first those in this room and in none, and then the ones in other rooms.
@@ -36,13 +36,13 @@ pub fn suggested(all: &[Device], room: Uuid) -> SetRoomHeating {
     SetRoomHeating {
         sensors: of(&|device| device.kind == DeviceKind::Sensor && device.measures_warmth()),
         heaters: of(&|device| device.is_heater() && device.can_heat()),
-        target: None,
+        ..SetRoomHeating::default()
     }
 }
 
 /// The best first: a heat pump costs less than a heater on a plug, and a thermostat knows more.
 pub fn best_first(heaters: &mut [Uuid], all: &[Device]) {
-    heaters.sort_by_key(|id| all.iter().any(|device| device.id == *id && device.kind == DeviceKind::Switch));
+    heaters.sort_by_key(|id| all.iter().any(|device| device.id == *id && is_switch(device)));
 }
 
 fn quoted(devices: &[&Device]) -> String {
@@ -61,38 +61,57 @@ fn found<'a>(ids: &[Uuid], all: &'a [Device]) -> Vec<&'a Device> {
     ids.iter().filter_map(|id| all.iter().find(|device| device.id == *id)).collect()
 }
 
+/// Whether it only goes on and off, and isn't set to a temperature.
+fn is_switch(device: &Device) -> bool {
+    device.kind != DeviceKind::Climate
+}
+
 /// What will happen with these, in a sentence for each thing. `target` is in °C.
 pub fn explained(setup: &SetRoomHeating, target: f64, all: &[Device], region: &Region) -> Vec<String> {
     let at = |value: f64| measure(value, Some("°C"), region);
-    let (sensors, heaters) = (found(&setup.sensors, all), found(&setup.heaters, all));
-    let is_switch = |device: &&&Device| device.kind == DeviceKind::Switch;
+    let sensors = found(&setup.sensors, all);
+    let at_work = found(&setup.at_work().collect::<Vec<_>>(), all);
     let mut says = Vec::new();
     if sensors.len() > 1 {
         says.push(format!("The temperature of the room is the average of {}.", quoted(&sensors)));
     }
     if sensors.is_empty()
-        && let Some(first) = heaters.iter().find(|heater| heater.measures_warmth())
+        && let Some(first) = at_work.iter().find(|device| device.measures_warmth())
     {
         says.push(format!("{} measures the temperature itself.", quoted(&[first])));
     }
-    for (index, heater) in heaters.iter().enumerate() {
-        let name = quoted(&[heater]);
-        says.push(match index {
-            0 if is_switch(&heater) => {
-                format!("{name} turns on below {} and off above {}.", at(target - BAND), at(target + BAND))
+    for (ids, cools) in [(&setup.heaters, false), (&setup.coolers, true)] {
+        let devices = found(ids, all);
+        for (index, device) in devices.iter().enumerate() {
+            let name = quoted(&[device]);
+            // The same is said about it already if it also heats.
+            if cools && index == 0 && !is_switch(device) && setup.heaters.first() == Some(&device.id) {
+                continue;
             }
-            0 => format!("{name} is set to the target temperature of the room."),
-            _ => {
-                let degrees = if region.counts_in_fahrenheit() { TOO_COLD * 1.8 } else { TOO_COLD };
-                let (degrees, minutes) = (measure(degrees, Some("°"), region), index * MINUTES_TO_HELP);
-                let before = quoted(&heaters[..index]);
-                format!(
-                    "{name} helps when the room is more than {degrees} too cold for {minutes} minutes, or when {before} can't heat."
-                )
-            }
-        });
+            let does = match index {
+                0 if is_switch(device) => {
+                    let (on, off) = if cools { ("above", "below") } else { ("below", "above") };
+                    let (first, last) = if cools { (BAND, -BAND) } else { (-BAND, BAND) };
+                    format!("{name} turns on {on} {} and off {off} {}.", at(target + first), at(target + last))
+                }
+                0 => format!("{name} is set to the target temperature of the room."),
+                _ => {
+                    let degrees = if region.counts_in_fahrenheit() { TOO_FAR * 1.8 } else { TOO_FAR };
+                    let (degrees, minutes) = (measure(degrees, Some("°"), region), index * MINUTES_TO_HELP);
+                    let before = quoted(&devices[..index]);
+                    let (too, does) = if cools { ("warm", "cool") } else { ("cold", "heat") };
+                    format!(
+                        "{name} helps when the room is more than {degrees} too {too} for {minutes} minutes, or when {before} can't {does}."
+                    )
+                }
+            };
+            says.push(if cools { format!("When cooling, {does}") } else { does });
+        }
     }
-    let switches: Vec<&Device> = heaters.iter().filter(is_switch).copied().collect();
+    if !setup.heaters.is_empty() && !setup.coolers.is_empty() {
+        says.push("You choose in the room whether it is heated or cooled. It never does both.".into());
+    }
+    let switches: Vec<&Device> = at_work.iter().filter(|device| is_switch(device)).copied().collect();
     if !switches.is_empty() && !sensors.is_empty() {
         let silent = match &sensors[..] {
             [one] => format!("{} doesn't answer", quoted(&[one])),
@@ -117,13 +136,16 @@ pub fn heating_now(thermostat: &Device, setup: Option<&SetRoomHeating>, all: &[D
         return "Nothing controls the heating, because its automation isn't running".into();
     }
     if thermostat.is_on == Some(false) || thermostat.mode.as_deref() == Some("off") {
-        return say("heating is off".into());
+        let can_cool = thermostat.details.modes.iter().any(|mode| mode == "cool");
+        return say(if can_cool { "heating and cooling are off" } else { "heating is off" }.into());
     }
-    let (sensors, heaters) =
-        setup.map(|setup| (found(&setup.sensors, all), found(&setup.heaters, all))).unwrap_or_default();
+    let cools = thermostat.mode.as_deref() == Some("cool");
+    let (sensors, heaters) = setup
+        .map(|setup| (found(&setup.sensors, all), found(if cools { &setup.coolers } else { &setup.heaters }, all)))
+        .unwrap_or_default();
     let Some(value) = thermostat.value else {
         let silent: Vec<&Device> = sensors.into_iter().filter(|device| !device.reachable).collect();
-        let switches: Vec<&Device> = heaters.into_iter().filter(|heater| heater.kind == DeviceKind::Switch).collect();
+        let switches: Vec<&Device> = heaters.into_iter().filter(|heater| is_switch(heater)).collect();
         let is = |devices: &[&Device]| if devices.len() > 1 { "are" } else { "is" };
         return match (&silent[..], &switches[..]) {
             ([], _) => "The temperature is unknown".into(),
@@ -137,9 +159,10 @@ pub fn heating_now(thermostat: &Device, setup: Option<&SetRoomHeating>, all: &[D
     let to = measure(target, unit, region);
     let with = &thermostat.details.through;
     if !with.is_empty() {
-        return say(format!("heating to {to} with {}", names(with.iter().map(String::as_str))));
+        let does = if cools { "cooling" } else { "heating" };
+        return say(format!("{does} to {to} with {}", names(with.iter().map(String::as_str))));
     }
-    if value >= target - BAND {
+    if if cools { value <= target + BAND } else { value >= target - BAND } {
         return say(format!("set to {to}"));
     }
     let offline: Vec<&Device> = heaters.iter().filter(|heater| !heater.reachable).copied().collect();
@@ -158,7 +181,7 @@ pub fn target_of(setup: &SetRoomHeating, thermostat: Option<&Device>, all: &[Dev
         Some("°F") => device.target.map(|target| ((target - 32.) / 1.8 * 2.).round() / 2.),
         _ => device.target,
     };
-    let heater = || found(&setup.heaters, all).into_iter().find_map(of);
+    let heater = || found(&setup.at_work().collect::<Vec<_>>(), all).into_iter().find_map(of);
     thermostat.and_then(of).or(setup.target).or_else(heater).unwrap_or(USUAL_TARGET)
 }
 
@@ -166,10 +189,10 @@ pub fn target_of(setup: &SetRoomHeating, thermostat: Option<&Device>, all: &[Dev
 /// there, and that thermostat doesn't need the name of the room in it.
 pub fn in_rooms(mut all: Vec<Device>, heated: &[(RoomHeating, Option<Uuid>)], layout: &Layout) -> Vec<Device> {
     for (RoomHeating { room, setup, .. }, thermostat) in heated {
-        let heaters = setup.as_ref().map(|setup| &setup.heaters[..]).unwrap_or_default();
+        let at_work: Vec<Uuid> = setup.iter().flat_map(SetRoomHeating::at_work).collect();
         let name = layout.room(*room).map(|room| room.name.as_str());
         for device in all.iter_mut().filter(|device| device.room_id == Some(*room)) {
-            if thermostat.is_some() && heaters.contains(&device.id) {
+            if thermostat.is_some() && at_work.contains(&device.id) {
                 device.minor = true;
             }
             if *thermostat == Some(device.id) && Some(device.name.as_str()) == name {
@@ -210,7 +233,7 @@ mod tests {
 
     fn setup(sensors: &[u128], heaters: &[u128]) -> SetRoomHeating {
         let ids = |all: &[u128]| all.iter().map(|id| Uuid::from_u128(*id)).collect();
-        SetRoomHeating { sensors: ids(sensors), heaters: ids(heaters), target: None }
+        SetRoomHeating { sensors: ids(sensors), heaters: ids(heaters), ..SetRoomHeating::default() }
     }
 
     #[test]
@@ -287,6 +310,23 @@ mod tests {
         );
         assert_eq!(say(setup(&[13, 14], &[12]))[0], "The temperature of the room is the average of “Air” and “Floor”.");
         assert!(say(setup(&[13], &[])).is_empty());
+        let coolers = [12, 20].map(Uuid::from_u128).to_vec();
+        let both = SetRoomHeating { coolers, ..setup(&[13], &[12]) };
+        let all = [home(), vec![one(20, json!({ "name": "Fan", "kind": "fan", "can": ["on", "off"] }))]].concat();
+        assert_eq!(
+            explained(&both, 21., &all, &region),
+            [
+                "“Pump” is set to the target temperature of the room.",
+                "When cooling, “Fan” helps when the room is more than 1° too warm for 30 minutes, or when “Pump” can't cool.",
+                "You choose in the room whether it is heated or cooled. It never does both.",
+                "If “Air” doesn't answer for 15 minutes, “Fan” turns off.",
+            ]
+        );
+        let only_fan = SetRoomHeating { heaters: vec![], coolers: vec![Uuid::from_u128(20)], ..both };
+        assert_eq!(
+            explained(&only_fan, 24., &all, &region)[0],
+            "When cooling, “Fan” turns on above 24.3° and off below 23.7°."
+        );
         let american = Region::from_locale("en-US");
         assert_eq!(
             explained(&setup(&[13], &[11]), 21., &all, &american)[0],
@@ -316,6 +356,11 @@ mod tests {
             says(json!({ "value": 19 }), json!({ "reachable": false }), true),
             "19°, should be 21°, but “Heater” is offline"
         );
+        let cools = json!({ "value": 26, "mode": "cool", "details": { "through": ["Fan"] } });
+        assert_eq!(says(cools, json!({}), true), "26°, cooling to 21° with “Fan”");
+        assert_eq!(says(json!({ "value": 20, "mode": "cool" }), json!({}), true), "20°, set to 21°");
+        let off = json!({ "value": 20, "mode": "off", "details": { "modes": ["heat", "cool", "off"] } });
+        assert_eq!(says(off, json!({}), true), "20°, heating and cooling are off");
         let by_hand = json!({ "by_hand": { "wants": { "do": "on" } } });
         assert_eq!(says(json!({ "value": 19 }), by_hand, true), "19°, should be 21°, but “Heater” was set manually");
     }

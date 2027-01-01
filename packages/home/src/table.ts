@@ -87,7 +87,7 @@ const targetTemperature = property<Temperature>({
 const through = property<readonly string[]>({
   from: () => undefined,
   into(row, value) {
-    row.details.through = [...value];
+    row.details.through = [...(row.details.through ?? []), ...value];
   },
 });
 
@@ -98,6 +98,14 @@ const does = (states: readonly string[], idle: string): Property<boolean> => ({
     row.is_on = true;
   },
 });
+
+/** One that does neither is only idle. */
+const isCooling: Property<boolean> = {
+  ...does(["cooling"], "idle"),
+  into(row, value) {
+    if (value) row.state = "cooling";
+  },
+};
 
 const power = property<Power>({
   from: ({ details }) => (details.power === undefined ? undefined : watts(details.power)),
@@ -194,7 +202,7 @@ function make(): readonly Spec[] {
       kind: kinds.Thermostat,
       fits: is("climate", "target"),
       as: { kind: "climate" },
-      properties: { temperature, targetTemperature, isHeating: does(["heating"], "idle"), heatingWith: through },
+      properties: { temperature, targetTemperature, isHeating: does(["heating"], "idle"), isCooling, heatingWith: through, coolingWith: through },
     },
     { kind: kinds.MultiMode, fits: (row) => row.can.includes("mode"), as: { kind: "setting" }, properties: { mode } },
     {

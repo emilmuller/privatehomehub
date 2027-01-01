@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Device, DeviceKind, HEATER};
+use super::{AIR_CONDITIONER, Device, DeviceKind, HEATER};
 
 /// What a room should be as long as nobody has said it, in °C.
 pub const USUAL_TARGET: f64 = 20.;
@@ -32,6 +32,16 @@ impl Device {
         }
     }
 
+    /// Whether it can cool a room. What is behind a plug, only people know, such as an air conditioner.
+    pub fn can_cool(&self) -> bool {
+        match self.kind {
+            DeviceKind::Climate => self.can_heat() && self.details.modes.iter().any(|mode| mode == "cool"),
+            DeviceKind::Fan => self.part_of.is_none() && self.can("on") && self.can("off"),
+            _ if self.what.as_deref() == Some(AIR_CONDITIONER) => self.can("on") && self.can("off"),
+            _ => self.can_heat() && !self.is_heater(),
+        }
+    }
+
     /// Whether it is surely one.
     pub fn is_heater(&self) -> bool {
         match self.kind {
@@ -41,7 +51,7 @@ impl Device {
     }
 }
 
-/// What keeps the temperature of a room.
+/// What keeps the temperature of a room, by heating or cooling it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoomHeating {
     pub room: Uuid,
@@ -60,7 +70,18 @@ pub struct SetRoomHeating {
     pub sensors: Vec<Uuid>,
     /// What heats the room, the best first. The others only help.
     pub heaters: Vec<Uuid>,
+    /// What cools it in the same way. People choose at the thermostat whether the room is heated or cooled. An older hub
+    /// doesn't know this.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub coolers: Vec<Uuid>,
     /// The temperature in °C to begin with, until somebody sets another one at the thermostat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<f64>,
+}
+
+impl SetRoomHeating {
+    /// What changes the temperature of the room, each only once.
+    pub fn at_work(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.heaters.iter().chain(self.coolers.iter().filter(|cooler| !self.heaters.contains(cooler))).copied()
+    }
 }

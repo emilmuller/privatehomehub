@@ -287,6 +287,57 @@ test("a room reaches its temperature with what heats it", (context) => {
   assert.deepEqual([ordered.map(({ row, command }) => `${row} ${command.do} ${command.to}`), wanted()], [["pump/1 mode off"], ["pump/1 targetTemperature null", "plug/1 isOn off"]]);
   living.dispose();
   assert.throws(() => run("none", () => ({ it: new RoomThermostat("None", { heatWith: [heater] }) })), /needs a sensor/);
+  assert.throws(() => run("none", () => ({ it: new RoomThermostat("None", { sensors }) })), /needs something in heatWith or coolWith/);
+});
+
+test("a room is heated or cooled, and never both", (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
+  const climate = (id: string, as: string, can: string[], more: object) => ({
+    id, name: as, as, rows: [row(`${id}/1`, as, "climate", { value: 24, target: 21, unit: "°C", state: "idle", is_on: true, can, ...more })],
+  });
+  const pump = (mode: string, state = "idle") => climate("pump", "heatPump", ["target", "mode"], { mode, state, details: { modes: ["heat", "cool", "auto", "off"] } });
+  const plug = (id: string, as: string) => ({ id, name: as, as, rows: [row(`${id}/1`, as, "switch", { what: "outlet", is_on: false, can: ["on", "off"] })] });
+  const sensor = (value: number, reachable = true) => ({ id: "sensor", name: "Sensor", as: "sensor", rows: [row("sensor/1", "Sensor", "sensor", { what: "temperature", value, unit: "°C", reachable })] });
+  hear([pump("heat"), climate("warm", "warmFloor", ["target"], {}), plug("plug", "heater"), plug("fan", "fan"), sensor(24)]);
+  const wanted = () => Object.fromEntries([...claims.values()].map(({ row, wanted }) => [row.split("/")[0], wanted?.to ?? wanted?.do ?? wanted]));
+  const modes = () => ordered.splice(0).filter(({ command }) => command.do === "mode").map(({ row, command }) => `${row} ${command.to}`);
+  const [heatPump, floor] = [deviceAs("heatPump") as Thermostat, deviceAs("warmFloor") as Thermostat];
+  const [heater, fan] = [deviceAs("heater") as Switch, deviceAs("fan") as Switch];
+  const sensors = [deviceAs("sensor") as TemperatureSensor];
+  const { living } = run("living", () => ({
+    living: new RoomThermostat("Living room", { sensors, heatWith: [heatPump, floor, heater], coolWith: [heatPump, fan], target: celsius(21) }),
+  }));
+  const shown = () => published.get("living/living")!;
+  assert.deepEqual([shown().mode, shown().details.modes], ["heat", ["heat", "cool", "off"]]);
+  assert.deepEqual(wanted(), { pump: 21, warm: 20, plug: "off", fan: "off" }, "it is warm enough, and nothing cools");
+  modes();
+
+  living.mode.set("cool");
+  assert.deepEqual(modes(), ["pump/1 cool"]);
+  hear([pump("cool", "cooling")]);
+  assert.deepEqual(wanted(), { pump: 21, warm: 5, plug: "off", fan: "off" }, "what only heats is turned down");
+  assert.deepEqual([shown().state, shown().details.through], ["cooling", ["heatPump"]]);
+  context.mock.timers.tick(30 * 60_000);
+  assert.equal(wanted().fan, "on", "the fan helps when that isn't enough");
+  hear([sensor(20.9)]);
+  assert.equal(wanted().fan, "on", "it goes on until it is a bit colder");
+  hear([sensor(20.7)]);
+  assert.equal(wanted().fan, "off");
+  hear([sensor(23), { ...pump("cool"), rows: pump("cool").rows.map((row) => ({ ...row, reachable: false })) }]);
+  assert.equal(wanted().fan, "on", "it does it alone when the heat pump is gone");
+  hear([sensor(23, false)]);
+  assert.equal(wanted().fan, undefined, "nobody knows it, so the fan goes off after a while");
+  hear([sensor(23), pump("auto")]);
+
+  modes();
+  living.mode.set("heat");
+  assert.deepEqual(modes(), [], "a heat pump that decides itself can do both");
+  living.mode.set("off");
+  assert.deepEqual([modes(), wanted()], [["pump/1 off"], { pump: null, warm: 5, plug: "off", fan: "off" }]);
+  living.dispose();
+  const { attic } = run("attic", () => ({ attic: new RoomThermostat("Attic", { sensors, coolWith: [fan] }) }));
+  assert.deepEqual([attic.mode(), attic.mode.modes, wanted()], ["cool", ["cool", "off"], { fan: "on" }]);
+  attic.dispose();
 });
 
 test("rules know the rooms, and a room knows its devices", () => {

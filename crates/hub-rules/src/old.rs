@@ -57,11 +57,11 @@ impl Row {
         names
     }
 
-    /// What a thermostat was made of, if all of it is here. One that cools is something else.
+    /// What a thermostat was made of, if all of it is here.
     fn heating(&self, parts: &Parts) -> Option<SetRoomHeating> {
         let code: Value = serde_json::from_str(&self.code).ok().filter(|_| self.kind.0 == OldKind::Thermostat)?;
         let options = &code["options"];
-        if code["platform"] != "generic_thermostat" || options["ac_mode"] == true {
+        if code["platform"] != "generic_thermostat" {
             return None;
         }
         let device = |name: &Value| {
@@ -71,9 +71,12 @@ impl Row {
         // Nobody heats a room to 45 °C.
         let celsius = |target: f64| if target > 45. { (target - 32.) / 1.8 } else { target };
         let target = code["target"].as_f64().map(|target| (celsius(target) * 2.).round() / 2.);
+        // Home Assistant calls it a heater there, too, when it cools.
+        let (heater, cools) = (device(&options["heater"])?, options["ac_mode"] == true);
         Some(SetRoomHeating {
             sensors: vec![device(&options["target_sensor"])?],
-            heaters: vec![device(&options["heater"])?],
+            heaters: if cools { vec![] } else { vec![heater] },
+            coolers: if cools { vec![heater] } else { vec![] },
             target: target.filter(|target| TARGETS.contains(target)),
         })
     }
@@ -110,9 +113,12 @@ impl Automations {
     }
 
     /// Those thermostats are done whose heaters an automation here controls now.
-    pub(crate) async fn heats_now(&self, who: &Who, heaters: &[Uuid], automation: Uuid) -> Result<()> {
+    pub(crate) async fn heats_now(&self, who: &Who, now: &SetRoomHeating, automation: Uuid) -> Result<()> {
         for waiting in self.waiting(who).await? {
-            let is_it = |old: &SetRoomHeating| old.heaters.iter().all(|heater| heaters.contains(heater));
+            let is_it = |old: &SetRoomHeating| {
+                old.heaters.iter().all(|it| now.heaters.contains(it))
+                    && old.coolers.iter().all(|it| now.coolers.contains(it))
+            };
             if waiting.heating.as_ref().is_some_and(is_it) {
                 self.is_done(who, waiting.id, Some(automation)).await?;
             }
@@ -236,13 +242,15 @@ mod tests {
             row.heating(&parts)
         };
         let usual = json!({ "heater": "switch.heater", "target_sensor": "sensor.air", "ac_mode": false });
-        let setup = |target| Some(SetRoomHeating { sensors: vec![sensor], heaters: vec![heater], target });
+        let setup =
+            |target| Some(SetRoomHeating { sensors: vec![sensor], heaters: vec![heater], coolers: vec![], target });
         assert_eq!(of(usual.clone(), json!(18.5)), setup(Some(18.5)));
         assert_eq!(of(usual.clone(), json!(68)), setup(Some(20.)), "in °F");
         assert_eq!(of(usual, json!(35)), setup(None), "too warm for a room");
         assert_eq!(of(json!({ "heater": "fan.a", "target_sensor": "sensor.air" }), json!(20)), None, "not here");
         let cools = json!({ "heater": "switch.heater", "target_sensor": "sensor.air", "ac_mode": true });
-        assert_eq!(of(cools, json!(20)), None);
+        let cooled = SetRoomHeating { heaters: vec![], coolers: vec![heater], ..setup(Some(24.)).unwrap() };
+        assert_eq!(of(cools, json!(24)), Some(cooled));
     }
 
     #[test]

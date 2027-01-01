@@ -2563,7 +2563,7 @@ const targetTemperature = property({
 const through = property({
 	from: () => void 0,
 	into(row, value) {
-		row.details.through = [...value];
+		row.details.through = [...row.details.through ?? [], ...value];
 	}
 });
 const does = (states, idle) => ({
@@ -2573,6 +2573,13 @@ const does = (states, idle) => ({
 		row.is_on = true;
 	}
 });
+/** One that does neither is only idle. */
+const isCooling = {
+	...does(["cooling"], "idle"),
+	into(row, value) {
+		if (value) row.state = "cooling";
+	}
+};
 const power = property({
 	from: ({ details }) => details.power === void 0 ? void 0 : watts(details.power),
 	into(row, value) {
@@ -2752,7 +2759,9 @@ function make() {
 				temperature,
 				targetTemperature,
 				isHeating: does(["heating"], "idle"),
-				heatingWith: through
+				isCooling,
+				heatingWith: through,
+				coolingWith: through
 			}
 		},
 		{
@@ -3609,6 +3618,8 @@ var Gate = class extends Cover {};
 var Lock = class extends Device {};
 /** Something that keeps a temperature. */
 var Thermostat = class extends Device {
+	/** Whether it cools right now, for one that can. */
+	isCooling;
 	/** The lowest and the highest target that people can set in the app. */
 	limits;
 };

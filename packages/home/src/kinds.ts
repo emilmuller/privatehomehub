@@ -241,6 +241,8 @@ export abstract class Thermostat extends Device {
   abstract readonly targetTemperature: State<Temperature>;
   /** Whether it heats right now. */
   abstract readonly isHeating: Readable<boolean>;
+  /** Whether it cools right now, for one that can. */
+  readonly isCooling?: Readable<boolean>;
   /** The lowest and the highest target that people can set in the app. */
   readonly limits?: readonly [Temperature, Temperature];
 }

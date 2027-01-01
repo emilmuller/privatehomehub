@@ -20,6 +20,8 @@ pub const APPLIANCE: &str = "appliance";
 
 /// The `what` of one that heats a room.
 pub const HEATER: &str = "heater";
+/// And of one that cools it.
+pub const AIR_CONDITIONER: &str = "air_conditioner";
 
 impl Device {
     pub fn is_appliance(&self) -> bool {
@@ -71,7 +73,7 @@ pub const KINDS_OF_APPLIANCES: [DeviceKind; 3] = [DeviceKind::Light, DeviceKind:
 
 /// What people call each of them, in the languages that the hub knows. What a lamp is more exactly stands before the words
 /// for all of them. A short one has to be a whole word.
-const WORDS: [(DeviceKind, Option<&str>, &[&str]); 15] = {
+const WORDS: [(DeviceKind, Option<&str>, &[&str]); 16] = {
     use DeviceKind::{Fan, Light, Switch};
     [
         (Light, Some("ceiling_lamp"), &["ceiling", "taklampe"]),
@@ -84,6 +86,7 @@ const WORDS: [(DeviceKind, Option<&str>, &[&str]); 15] = {
         (Light, None, &["lamp", "light", "lys"]),
         (Fan, None, &["fan", "ventilator", "vifte"]),
         (Switch, Some(HEATER), &["heater", "radiator", "panelovn", "ovn"]),
+        (Switch, Some(AIR_CONDITIONER), &["air condition", "aircondition", "aircon", "ac", "klimaanlegg"]),
         (Switch, Some("coffee_maker"), &["coffee", "espresso", "kaffe"]),
         (Switch, Some("humidifier"), &["humidifier", "luftfukter"]),
         (Switch, Some("tv"), &["tv", "television"]),

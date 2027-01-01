@@ -479,7 +479,12 @@ async fn a_room_keeps_its_temperature() {
     assert!(asked.lock().iter().any(is_said));
 
     assert!(emil.heating().await.unwrap().is_empty());
-    let setup = SetRoomHeating { sensors: vec![sensor.id], heaters: vec![heater.id], target: Some(21.) };
+    let setup = SetRoomHeating {
+        sensors: vec![sensor.id],
+        heaters: vec![heater.id],
+        target: Some(21.),
+        ..SetRoomHeating::default()
+    };
     let wrong = SetRoomHeating { sensors: vec![heater.id], ..setup.clone() };
     assert_eq!(words(emil.heat_room(bedroom, &wrong).await.unwrap_err()), "“Heater” doesn't measure the temperature");
     let made = emil.heat_room(bedroom, &setup).await.unwrap();
@@ -488,7 +493,7 @@ async fn a_room_keeps_its_temperature() {
     assert_eq!((&*file.name, &file.rooms[..]), ("temperature-in-bedroom", &["bedroom".to_owned()][..]));
     assert_eq!(anna.heating().await.unwrap(), [made.clone()]);
     let words_of = anna.heat_room(hall, &setup).await.unwrap_err();
-    assert_eq!(words(words_of), "“Heater” already heats “Bedroom”. Remove it there first");
+    assert_eq!(words(words_of), "“Heater” is already used in “Bedroom”. Remove it there first");
 
     // A change is a new version of the same automation.
     let changed = SetRoomHeating { target: Some(20.), ..setup };
@@ -673,7 +678,12 @@ async fn a_home_moves_here_from_home_assistant() {
     say.send(News::Changed { rows: vec![sensor(device)] }).unwrap();
     let sensor = when(&emil, "The sensor being there", |device| device.name == "Sensor").await;
     let waiting = emil.waiting_automations().await.unwrap();
-    let setup = SetRoomHeating { sensors: vec![sensor.id], heaters: vec![heater.id], target: Some(18.) };
+    let setup = SetRoomHeating {
+        sensors: vec![sensor.id],
+        heaters: vec![heater.id],
+        target: Some(18.),
+        ..SetRoomHeating::default()
+    };
     assert_eq!(waiting[0].heating.as_ref(), Some(&setup));
     emil.heat_room(sensor.room_id.unwrap(), &setup).await.unwrap();
     assert!(emil.waiting_automations().await.unwrap().is_empty());

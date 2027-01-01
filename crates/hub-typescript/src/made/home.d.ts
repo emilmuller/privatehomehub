@@ -560,6 +560,8 @@ export declare abstract class Thermostat extends Device {
   abstract readonly targetTemperature: State<Temperature>;
   /** Whether it heats right now. */
   abstract readonly isHeating: Readable<boolean>;
+  /** Whether it cools right now, for one that can. */
+  readonly isCooling?: Readable<boolean>;
   /** The lowest and the highest target that people can set in the app. */
   readonly limits?: readonly [Temperature, Temperature];
 }
@@ -674,7 +676,8 @@ interface People {}
 type Person = keyof People extends never ? string : keyof People;
 /** Sends a message to somebody at home, or to everyone: `tell("everyone", "The washing is done")`. */
 export declare function tell(whom: Person | "everyone", words: string): void;
-interface RoomHeating {
+type Work = "heat" | "cool";
+interface RoomClimate {
   /** What measures the temperature of the room. With several, it's the average. A thermostat also knows it itself. */
   sensors?: readonly TemperatureSensor[];
   /**
@@ -682,7 +685,12 @@ interface RoomHeating {
    * gets the target. All but the first only help when the room stays more than 1° too cold for half an hour, or when those
    * before can't heat.
    */
-  heatWith: readonly (Switch | Thermostat)[];
+  heatWith?: readonly (Switch | Thermostat)[];
+  /**
+   * What cools the room in the same way, such as a heat pump or a fan. People then choose in the app whether the room is
+   * heated or cooled. It never does both, and doesn't change between the two by itself.
+   */
+  coolWith?: readonly (Switch | Thermostat)[];
   /** The temperature to begin with, until somebody sets another one. Without this, it's 20°. */
   target?: Temperature;
 }
@@ -698,12 +706,16 @@ interface RoomHeating {
 export declare class RoomThermostat extends Thermostat implements MultiMode {
   #private;
   readonly targetTemperature: Observable<Temperature>;
-  readonly mode: Mode<"heat" | "off">;
+  /** "heat" or "cool", if there is something for it, and "off". */
+  readonly mode: Mode<Work | "off">;
   readonly temperature: Readable<Temperature>;
   readonly isHeating: Readable<boolean>;
+  readonly isCooling: Readable<boolean>;
   /** The names of those that heat right now. */
   readonly heatingWith: Readable<readonly string[]>;
+  /** The names of those that cool right now. */
+  readonly coolingWith: Readable<readonly string[]>;
   readonly limits: readonly [Temperature, Temperature];
-  constructor(room: Room | string, { sensors, heatWith, target }: RoomHeating);
+  constructor(room: Room | string, { sensors, heatWith, coolWith, target }: RoomClimate);
 }
-export type { AtOptions, Changed, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Observable, ObservableMap, ObservableSet, OnceOptions, People, Reaction, Readable, Room, RoomHeating, RunContext, Scope, State, Subscription, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };
+export type { AtOptions, Changed, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Observable, ObservableMap, ObservableSet, OnceOptions, People, Reaction, Readable, Room, RoomClimate, RunContext, Scope, State, Subscription, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };

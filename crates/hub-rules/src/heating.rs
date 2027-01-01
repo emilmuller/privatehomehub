@@ -26,6 +26,7 @@ struct Written {
     room: String,
     sensors: Vec<String>,
     heaters: Vec<String>,
+    coolers: Vec<String>,
     target: Option<f64>,
 }
 
@@ -37,7 +38,8 @@ impl Written {
             true => format!("{name}Device"),
             false => name.to_owned(),
         };
-        let devices: BTreeSet<String> = self.sensors.iter().chain(&self.heaters).map(|name| root(name)).collect();
+        let devices: BTreeSet<String> =
+            self.sensors.iter().chain(&self.heaters).chain(&self.coolers).map(|name| root(name)).collect();
         let import = |name: &String| match local(name) {
             other if other != *name => format!("{name} as {other}"),
             _ => name.clone(),
@@ -54,10 +56,10 @@ impl Written {
         let room = &self.room;
         code += &format!("import {{ {devices} }} from \"devices\";\nimport {{ {room} }} from \"rooms\";\n\n");
         code += &format!("export const roomTemperature = {MADE}{room}, {{\n");
-        if !self.sensors.is_empty() {
-            code += &format!("  sensors: [{}],\n", all(&self.sensors));
+        let lists = [("sensors", &self.sensors), ("heatWith", &self.heaters), ("coolWith", &self.coolers)];
+        for (name, devices) in lists.into_iter().filter(|(_, devices)| !devices.is_empty()) {
+            code += &format!("  {name}: [{}],\n", all(devices));
         }
-        code += &format!("  heatWith: [{}],\n", all(&self.heaters));
         if let Some(target) = self.target {
             code += &format!("  target: celsius({target}),\n");
         }
@@ -86,6 +88,7 @@ impl Written {
             room: room_in(code)?.to_owned(),
             sensors: list("  sensors: ["),
             heaters: list("  heatWith: ["),
+            coolers: list("  coolWith: ["),
             target: between("  target: celsius(", ")").and_then(|target| target.parse().ok()),
         };
         (read.write() == code).then_some(read)
@@ -137,6 +140,7 @@ impl Automations {
             let setup = Written::read(&kept.row.code).map(|written| SetRoomHeating {
                 sensors: names.devices(&written.sensors),
                 heaters: names.devices(&written.heaters),
+                coolers: names.devices(&written.coolers),
                 target: written.target,
             });
             Some(RoomHeating { room: names.room(room_in(&kept.row.code)?)?, automation: kept.row.automation, setup })
@@ -152,20 +156,23 @@ impl Automations {
         // It may have been added just now.
         self.say_rooms(false).await?;
         let (names, devices) = (self.names_in_code().await?, self.0.plugins.devices().await?);
-        let SetRoomHeating { sensors, heaters, target } = new;
-        if heaters.is_empty() {
+        let SetRoomHeating { sensors, heaters, coolers, target } = &new;
+        if heaters.is_empty() && coolers.is_empty() {
             return refused("Choose what heats the room".into());
         }
         let find = |id: &Uuid| devices.iter().find(|device| device.id == *id).ok_or(RulesError::NotFound);
         let find = |ids: &[Uuid]| ids.iter().map(find).collect::<Result<Vec<&Device>>>();
-        let (measuring, heating) = (find(&sensors)?, find(&heaters)?);
+        let (measuring, heating, cooling) = (find(sensors)?, find(heaters)?, find(coolers)?);
         if let Some(other) = measuring.iter().find(|device| !device.measures_warmth()) {
             return refused(format!("“{}” doesn't measure the temperature", other.name));
         }
         if let Some(other) = heating.iter().find(|device| !device.can_heat()) {
             return refused(format!("“{}” can't heat a room", other.name));
         }
-        if measuring.is_empty() && !heating.iter().any(|device| device.measures_warmth()) {
+        if let Some(other) = cooling.iter().find(|device| !device.can_cool()) {
+            return refused(format!("“{}” can't cool a room", other.name));
+        }
+        if measuring.is_empty() && !heating.iter().chain(&cooling).any(|device| device.measures_warmth()) {
             return refused("Choose what measures the temperature".into());
         }
         if target.is_some_and(|target| !TARGETS.contains(&target)) {
@@ -190,18 +197,23 @@ impl Automations {
         };
         let known = self.heating(who).await?;
         // A heater that two rooms turn on and off would follow neither of them.
-        for device in &heating {
-            let other = known
-                .iter()
-                .filter(|other| other.room != room)
-                .find(|other| other.setup.as_ref().is_some_and(|setup| setup.heaters.contains(&device.id)));
+        for device in heating.iter().chain(&cooling) {
+            let uses = |setup: &SetRoomHeating| setup.at_work().any(|id| id == device.id);
+            let mut others = known.iter().filter(|other| other.room != room);
+            let other = others.find(|other| other.setup.as_ref().is_some_and(uses));
             if let Some(other) = other.and_then(|other| layout.room(other.room)) {
                 let other = layout.full_name(other);
-                return refused(format!("“{}” already heats “{other}”. Remove it there first", device.name));
+                return refused(format!("“{}” is already used in “{other}”. Remove it there first", device.name));
             }
         }
         let in_code = names.rooms.get(&room).cloned().ok_or(RulesError::NotFound)?;
-        let written = Written { room: in_code, sensors: called(&measuring)?, heaters: called(&heating)?, target };
+        let written = Written {
+            room: in_code,
+            sensors: called(&measuring)?,
+            heaters: called(&heating)?,
+            coolers: called(&cooling)?,
+            target: *target,
+        };
         let known = known.into_iter().find(|known| known.room == room);
         let save = SaveAutomation {
             id: known.as_ref().map(|known| known.automation),
@@ -215,12 +227,8 @@ impl Automations {
         let Saved { automation, checked, .. } = self.save_as(who, save, false).await?;
         match automation {
             Some(automation) => {
-                self.heats_now(who, &heaters, automation.id).await?;
-                Ok(RoomHeating {
-                    room,
-                    automation: automation.id,
-                    setup: Some(SetRoomHeating { sensors, heaters, target }),
-                })
+                self.heats_now(who, &new, automation.id).await?;
+                Ok(RoomHeating { room, automation: automation.id, setup: Some(new) })
             }
             None => refused(checked.mistakes.into_iter().next().map(|mistake| mistake.words).unwrap_or_default()),
         }
@@ -243,6 +251,7 @@ mod tests {
             room: "bedroom".into(),
             sensors: all(&["bedroomSensor"]),
             heaters: all(&["heatPump", "powerStrip.plug2"]),
+            coolers: vec![],
             target: Some(20.5),
         };
         let code = simple.write();
@@ -252,10 +261,12 @@ mod tests {
             room: "heater".into(),
             sensors: all(&["celsius"]),
             heaters: all(&["heater.plug1", "heater.plug2"]),
+            coolers: all(&["heater.plug2", "fan"]),
             target: None,
         };
         let alone = Written { sensors: vec![], ..simple.clone() };
-        for written in [simple, same, alone] {
+        let only_cools = Written { heaters: vec![], coolers: all(&["heatPump"]), ..simple.clone() };
+        for written in [simple, same, alone, only_cools] {
             let code = written.write();
             let compiled = compile(&code, |_| false).unwrap_or_else(|mistakes| panic!("{mistakes:?} in\n{code}"));
             assert_eq!(compiled.rooms, [written.room.clone()]);
@@ -265,7 +276,9 @@ mod tests {
 
     #[test]
     fn code_that_does_more_is_left_alone() {
-        let code = Written { room: "attic".into(), sensors: vec![], heaters: all(&["pump"]), target: None }.write();
+        let code =
+            Written { room: "attic".into(), sensors: vec![], heaters: all(&["pump"]), coolers: vec![], target: None }
+                .write();
         let more = format!("{code}\nkeep(roomTemperature.mode, () => \"off\");\n");
         assert_eq!((Written::read(&more), room_in(&more)), (None, Some("attic")));
         assert_eq!(room_in("new RoomThermostat(\"Attic\", { heatWith: [pump] })"), None);

@@ -1,4 +1,4 @@
-// The temperature of a room: one target, and whatever heats the room reaches it.
+// The temperature of a room: one target, and whatever heats or cools the room reaches it.
 
 import { computed, type Readable } from "../../observable/src/index.ts";
 import { implement, MultiMode, Switch, Thermostat, type Device, type TemperatureSensor } from "./kinds.ts";
@@ -6,17 +6,22 @@ import { Mode, observable, type Observable } from "./own.ts";
 import type { Room } from "./rooms.ts";
 import { celsius, degrees, type Temperature } from "./units.ts";
 
-/** So far it may be from the target before a heater goes on or off. Otherwise it would do so every minute. */
-const BAND = degrees(0.3);
-/** With so much less than the target, one heater isn't enough, if that lasts. */
-const TOO_COLD = degrees(1);
+/** So far it may be from the target before something goes on or off, in °C. Otherwise it would do so every minute. */
+const BAND = 0.3;
+/** With so much missing, one heater isn't enough, if that lasts. */
+const TOO_FAR = 1;
 const MINUTES_TO_HELP = 30;
 /** Nobody wants a room to be colder or warmer, and a mistake must not heat it to 60°. */
 const LIMITS = [celsius(5), celsius(30)] as const;
-/** Modes in which a heat pump doesn't heat. */
-const NO_HEAT = ["off", "cool", "dry", "fan", "fan_only"];
 
-export interface RoomHeating {
+type Work = "heat" | "cool";
+/** Modes in which a heat pump doesn't do it. */
+const CANNOT: Readonly<Record<Work, readonly string[]>> = {
+  heat: ["off", "cool", "dry", "fan", "fan_only"],
+  cool: ["off", "heat", "dry", "fan", "fan_only"],
+};
+
+export interface RoomClimate {
   /** What measures the temperature of the room. With several, it's the average. A thermostat also knows it itself. */
   sensors?: readonly TemperatureSensor[];
   /**
@@ -24,7 +29,12 @@ export interface RoomHeating {
    * gets the target. All but the first only help when the room stays more than 1° too cold for half an hour, or when those
    * before can't heat.
    */
-  heatWith: readonly (Switch | Thermostat)[];
+  heatWith?: readonly (Switch | Thermostat)[];
+  /**
+   * What cools the room in the same way, such as a heat pump or a fan. People then choose in the app whether the room is
+   * heated or cooled. It never does both, and doesn't change between the two by itself.
+   */
+  coolWith?: readonly (Switch | Thermostat)[];
   /** The temperature to begin with, until somebody sets another one. Without this, it's 20°. */
   target?: Temperature;
 }
@@ -40,69 +50,66 @@ export interface RoomHeating {
  */
 export class RoomThermostat extends Thermostat implements MultiMode {
   readonly targetTemperature: Observable<Temperature>;
-  readonly mode = new Mode("Mode", ["heat", "off"]);
+  /** "heat" or "cool", if there is something for it, and "off". */
+  readonly mode: Mode<Work | "off">;
   readonly temperature: Readable<Temperature>;
   readonly isHeating: Readable<boolean>;
+  override readonly isCooling: Readable<boolean>;
   /** The names of those that heat right now. */
   readonly heatingWith: Readable<readonly string[]>;
+  /** The names of those that cool right now. */
+  readonly coolingWith: Readable<readonly string[]>;
   override readonly limits = LIMITS;
 
-  constructor(room: Room | string, { sensors = [], heatWith, target = celsius(20) }: RoomHeating) {
+  constructor(room: Room | string, { sensors = [], heatWith = [], coolWith = [], target = celsius(20) }: RoomClimate) {
     const name = typeof room === "string" ? room : room.name;
     super(name, typeof room === "string" ? undefined : room);
     // It is called like its room, also when that gets another name.
     if (typeof room !== "string") Object.defineProperty(this, "name", { get: () => room.name, enumerable: true });
     this.targetTemperature = observable(target);
-    const measured = [...sensors, ...(sensors.length ? [] : heatWith.filter((heater) => heater instanceof Thermostat))];
-    if (!heatWith.length) throw new TypeError(`“${name}” needs something in heatWith.`);
+    const devices = [...new Set([...heatWith, ...coolWith])];
+    const measured = [...sensors, ...(sensors.length ? [] : devices.filter((device) => device instanceof Thermostat))];
+    if (!devices.length) throw new TypeError(`“${name}” needs something in heatWith or coolWith.`);
     if (!measured.length) throw new TypeError(`“${name}” needs a sensor for the temperature.`);
+    const works = ([["heat", heatWith], ["cool", coolWith]] as const).filter(([, devices]) => devices.length).map(([work]) => work);
+    this.mode = new Mode<Work | "off">("Mode", [works[0]!, ...works.slice(1), "off"]);
     this.temperature = computed(() => average(measured));
-    this.heatingWith = computed(() => heatWith.filter((heater) => heats(heater).ifUnknown(false)).map((heater) => heater.name));
-    this.isHeating = computed(() => this.mode() === "heat" && this.heatingWith().length > 0);
+    const at = (work: Work, devices: readonly (Switch | Thermostat)[]) =>
+      computed(() => (this.mode() === work ? devices.filter((device) => does(device, work).ifUnknown(false)).map((device) => device.name) : []));
+    [this.heatingWith, this.coolingWith] = [at("heat", heatWith), at("cool", coolWith)];
+    [this.isHeating, this.isCooling] = [computed(() => this.heatingWith().length > 0), computed(() => this.coolingWith().length > 0)];
 
-    const isOn = computed(() => this.mode() === "heat");
-    const wantedTemperature = computed(() => {
+    const wanted = computed(() => {
       const wanted = this.targetTemperature();
       return wanted < LIMITS[0] ? LIMITS[0] : wanted > LIMITS[1] ? LIMITS[1] : wanted;
     });
-    let wanted = false;
-    const wantsHeat = computed(() => {
-      const [now, target] = [this.temperature(), wantedTemperature()];
-      wanted = now < target.minus(BAND) || (wanted && now < target.plus(BAND));
-      return wanted;
-    });
-    const isTooCold = computed(() => this.temperature() < wantedTemperature().minus(TOO_COLD));
-
-    heatWith.forEach((heater, index) => {
-      const before = heatWith.slice(0, index);
-      const hasWaited = isTooCold.hasBeenTrueFor(`${Math.max(1, index) * MINUTES_TO_HELP} min`);
-      let helped = false;
-      // These two remember something, so each of them is worked out every time.
-      const isNeeded = computed(() => {
-        const [has, wants] = [hasWaited(), wantsHeat()];
-        helped = has || (helped && wants);
-        return helped || !before.some(canHeat);
-      });
-      if (heater instanceof Thermostat) {
-        this.keep(heater.targetTemperature, () => {
-          if (!isOn()) return undefined;
-          return isNeeded.ifUnknown(false) ? wantedTemperature() : wantedTemperature().minus(TOO_COLD);
+    const efforts = { heat: new Effort("heat", heatWith, this.temperature, wanted), cool: new Effort("cool", coolWith, this.temperature, wanted) };
+    /** What the room wants right now from those that can do it. */
+    const effortOf = (device: Switch | Thermostat): Effort | undefined => {
+      const mode = this.mode();
+      return mode !== "off" && efforts[mode].devices.includes(device) ? efforts[mode] : undefined;
+    };
+    for (const device of devices) {
+      if (device instanceof Thermostat) {
+        this.keep(device.targetTemperature, () => {
+          const effort = effortOf(device);
+          // One without modes can't be turned off.
+          if (!effort) return device instanceof MultiMode ? undefined : LIMITS[0];
+          return effort.targetOf(device);
         });
-        if (heater instanceof MultiMode) this.#follow(heater);
+        if (device instanceof MultiMode) this.#follow(device, effortOf);
       } else {
-        this.keep(heater.isOn, () => {
-          const [wants, needed] = [wantsHeat(), isNeeded()];
-          return isOn() && wants && needed;
-        }, { failSafe: "off" });
+        this.keep(device.isOn, () => effortOf(device)?.needs(device) ?? false, { failSafe: "off" });
       }
-    });
+    }
   }
 
-  /** Turns it off and on together with the room. Which mode it has in between is up to people. */
-  #follow(heater: MultiMode): void {
+  /** Changes its mode together with the one of the room. Which mode it has in between is up to people. */
+  #follow(device: Thermostat & MultiMode, effortOf: (device: Thermostat) => Effort | undefined): void {
     this.whenever(this.mode.changed, () => {
-      if (this.mode() === "off") heater.mode.set("off");
-      else if (heater.mode.ifUnknown("") === "off") heater.mode.set("heat");
+      const work = effortOf(device)?.work;
+      if (!work) device.mode.set("off");
+      else if (CANNOT[work].includes(device.mode.ifUnknown(""))) device.mode.set(work);
     });
   }
 }
@@ -115,9 +122,59 @@ function average(all: readonly { readonly temperature: Readable<Temperature> }[]
   return celsius(known.reduce((sum, one) => sum + one.celsius, 0) / known.length);
 }
 
-const heats = (heater: Switch | Thermostat): Readable<boolean> => (heater instanceof Thermostat ? heater.isHeating : heater.isOn);
+/** How a room gets warmer, or colder. */
+class Effort {
+  readonly work: Work;
+  readonly devices: readonly (Switch | Thermostat)[];
+  readonly #target: Readable<Temperature>;
+  readonly #wants: Readable<boolean>;
+  readonly #needed: Readable<boolean>[];
 
-function canHeat(heater: Device): boolean {
-  if (!heater.isReachable()) return false;
-  return !(heater instanceof MultiMode) || !NO_HEAT.includes(heater.mode.ifUnknown(""));
+  constructor(work: Work, devices: readonly (Switch | Thermostat)[], now: Readable<Temperature>, target: Readable<Temperature>) {
+    [this.work, this.devices, this.#target] = [work, devices, target];
+    // How much warmer or colder it has to get, without the errors of fractions.
+    const missing = computed(() => Math.round((target().celsius - now().celsius) * (work === "heat" ? 100 : -100)) / 100);
+    let wanted = false;
+    this.#wants = computed(() => (wanted = missing() > BAND || (wanted && missing() > -BAND)));
+    const isTooFar = computed(() => missing() > TOO_FAR);
+    this.#needed = devices.map((_, index) => {
+      const before = devices.slice(0, index);
+      const hasWaited = isTooFar.hasBeenTrueFor(`${Math.max(1, index) * MINUTES_TO_HELP} min`);
+      let helped = false;
+      // Both remember something, so each of them is worked out every time.
+      return computed(() => {
+        const [has, wants] = [hasWaited(), this.#wants()];
+        helped = has || (helped && wants);
+        return helped || !before.some((device) => can(device, work));
+      });
+    });
+  }
+
+  #isNeeded(device: Switch | Thermostat): Readable<boolean> {
+    return this.#needed[this.devices.indexOf(device)]!;
+  }
+
+  /** Whether something that only goes on and off has to be on. */
+  needs(device: Switch): boolean {
+    const [wants, isNeeded] = [this.#wants(), this.#isNeeded(device)()];
+    return wants && isNeeded;
+  }
+
+  /** What a thermostat is set to. One that isn't needed yet waits a bit further away. */
+  targetOf(device: Thermostat): Temperature {
+    if (this.#isNeeded(device).ifUnknown(false)) return this.#target();
+    return this.work === "heat" ? this.#target().minus(degrees(TOO_FAR)) : this.#target().plus(degrees(TOO_FAR));
+  }
+}
+
+/** Whether a device does this right now. */
+function does(device: Switch | Thermostat, work: Work): Readable<boolean> {
+  if (!(device instanceof Thermostat)) return device.isOn;
+  return work === "heat" ? device.isHeating : (device.isCooling ?? NEVER);
+}
+const NEVER = computed(() => false);
+
+function can(device: Device, work: Work): boolean {
+  if (!device.isReachable()) return false;
+  return !(device instanceof MultiMode) || !CANNOT[work].includes(device.mode.ifUnknown(""));
 }

@@ -42,6 +42,7 @@ const EITHER: &[(&str, &str, &str)] = &[
     ("hasMotion", "Motion", "No motion"),
     ("isReachable", "Online", "Offline"),
     ("isHeating", "Heating", "Not heating"),
+    ("isCooling", "Cooling", "Not cooling"),
     ("isRunning", "Running", "Not running"),
     ("isPlaying", "Playing", "Not playing"),
     ("isWet", "Wet", "Dry"),
