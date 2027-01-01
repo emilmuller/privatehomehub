@@ -1,0 +1,35 @@
+--- errors
+line 84 of 454
+[2m2027-01-01T04:24:59.439726Z[0m [33m WARN[0m The model didn't respond: there is no response: error sending request: client error (Connect) [3mmodel[0m[2m=[0m"Claude Sonnet 5.6"
+[2m2027-01-01T04:25:00.009110Z[0m [33m WARN[0m screens has nothing for Home: it took too long
+[2m2027-01-01T04:25:01.108923Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"few words" [3mmodel[0m[2m=[0m"claude-haiku-5-5" [3mtools[0m[2m=[0m0 [3mmessages[0m[2m=[0m1 [3minstructions[0m[2m=[0m2392 [3mtools_size[0m[2m=[0m0 [3mmessages_size[0m[2m=[0m2712 [3mread[0m[2m=[0m0 [3mremembered[0m[2m=[0m0 [3mwritten[0m[2m=[0m0 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 [3mbits[0m[2m=[0m0 [3mall_ms[0m[2m=[0m0 [3mhas_ended[0m[2m=[0mtrue
+[2m2027-01-01T04:25:07.447651Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"chat" [3mmodel[0m[2m=[0m"claude-sonnet-5-6" [3mtools[0m[2m=[0m28 [3mmessages[0m[2m=[0m2 [3minstructions[0m[2m=[0m6075 [3mtools_size[0m[2m=[0m11266 [3mmessages_size[0m[2m=[0m393 [3mread[0m[2m=[0m0 [3mremembered[0m[2m=[0m0 [3mwritten[0m[2m=[0m0 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 [3mbits[0m[2m=[0m0 [3mall_ms[0m[2m=[0m0 [3mhas_ended[0m[2m=[0mtrue
+[2m2027-01-01T04:25:07.447973Z[0m [33m WARN[0m The model didn't respond: there is no response: error sending request: client error (Connect) [3mmodel[0m[2m=[0m"Claude Sonnet 5.6"
+[2m2027-01-01T04:25:23.454011Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"chat" [3mmodel[0m[2m=[0m"claude-sonnet-5-6" [3mtools[0m[2m=[0m28 [3mmessages[0m[2m=[0m2 [3minstructions[0m[2m=[0m6075 [3mtools_size[0m[2m=[0m11266 [3mmessages_size[0m[2m=[0m393 [3mread[0m[2m=[0m0 [3mremembered[0m[2m=[0m0 [3mwritten[0m[2m=[0m0 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 [3mbits[0m[2m=[0m0 [3mall_ms[0m[2m=[0m0 [3mhas_ended[0m[2m=[0mtrue
+[2m2027-01-01T04:25:23.454214Z[0m [33m WARN[0m The model didn't respond: there is no response: error sending request: client error (Connect) [3mmodel[0m[2m=[0m"Claude Sonnet 5.6"
+[2m2027-01-01T04:25:55.462384Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"chat" [3mmodel[0m[2m=[0m"claude-sonnet-5-6" [3mtools[0m[2m=[0m28 [3mmessages[0m[2m=[0m2 [3minstructions[0m[2m=[0m6075 [3mtools_size[0m[2m=[0m11266 [3mmessages_size[0m[2m=[0m393 [3mread[0m[2m=[0m0 [3mremembered[0m[2m=[0m0 [3mwritten[0m[2m=[0m0 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 [3mbits[0m[2m=[0m0 [3mall_ms[0m[2m=[0m0 [3mhas_ended[0m[2m=[0mtrue
+[2m2027-01-01T04:25:55.462706Z[0m [33m WARN[0m The model didn't respond: there is no response: error sending request: client error (Connect) [3mmodel[0m[2m=[0m"Claude Sonnet 5.6"
+[2m2027-01-01T04:26:15.859762Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"what is worth keeping" [3mmodel[0m[2m=[0m"claude-haiku-5-5" [3mtools[0m[2m=[0m0 [3mmessages[0m[2m=[0m1 [3minstructions[0m[2m=[0m2027 [3mtools_size[0m[2m=[0m0 [3mmessages_size[0m[2m=[0m243 [3mread[0m[2m=[0m0 [3mremembered[0m[2m=[0m0 [3mwritten[0m[2m=[0m0 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 [3mbits[0m[2m=[0m0 [3mall_ms[0m[2m=[0m0 [3mhas_ended[0m[2m=[0mtrue
+[2m2027-01-01T04:26:15.860883Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"what people have to do" [3mmodel[0m[2m=[0m"claude-haiku-5-5" [3mtools[0m[2m=[0m0 [3mmessages[0m[2m=[0m1 [3minstructions[0m[2m=[0m2047 [3mtools_size[0m[2m=[0m0 [3mmessages_size[0m[2m=[0m360 [3mread[0m[2m=[0m0 [3mremembered[0m[2m=[0m0 [3mwritten[0m[2m=[0m0 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 [3mbits[0m[2m=[0m0 [3mall_ms[0m[2m=[0m0 [3mhas_ended[0m[2m=[0mtrue
+[2m2027-01-01T04:26:15.863587Z[0m [33m WARN[0m Nobody looked at whether something that was said is worth keeping: there is no response: error sending request: client error (Connect)
+[2m2027-01-01T04:26:17.286276Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"what is worth keeping" [3mmodel[0m[2m=[0m"pretend" [3mtools[0m[2m=[0m0 [3mmessages[0m[2m=[0m1 [3minstructions[0m[2m=[0m2007 [3mtools_size[0m[2m=[0m0 [3mmessages_size[0m[2m=[0m378 [3mread[0m[2m=[0m589 [3mremembered[0m[2m=[0m294 [3mwritten[0m[2m=[0m1 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 [3mfirst_word_ms[0m[2m=[0m0 [3mbits[0m[2m=[0m1 [3mall_ms[0m[2m=[0m0 [3mhas_ended[0m[2m=[0mtrue
+[2m2027-01-01T04:26:17.288250Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"what people have to do" [3mmodel[0m[2m=[0m"pretend" [3mtools[0m[2m=[0m0 [3mmessages[0m[2m=[0m1 [3minstructions[0m[2m=[0m2027 [3mtools_size[0m[2m=[0m0 [3mmessages_size[0m[2m=[0m492 [3mread[0m[2m=[0m623 [3mremembered[0m[2m=[0m311 [3mwritten[0m[2m=[0m1 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 [3mfirst_word_ms[0m[2m=[0m0 [3mbits[0m[2m=[0m1 [3mall_ms[0m[2m=[0m0 [3mhas_ended[0m[2m=[0mtrue
+Error: the chats do not get on: Some(
+    ChatView {
+        id: 031b8c9c-d31b-8b9e-81ad-ec07af274099,
+        kind: Group,
+        title: "Weekend at the cabin",
+        emblem: Emoji(
+            "ðŸ”\u{fe0f}",
+        ),
+        group: Some(
+            GroupView {
+                id: 01a2cf7e-38a1-7369-8e76-33829a02e442,
+                missing: [],
+                waiting: [],
+            },
+
+  TCP    0.0.0.0:47001          0.0.0.0:0              LISTENING       4
+  TCP    [::]:47001             [::]:0                 LISTENING       4
+
+
