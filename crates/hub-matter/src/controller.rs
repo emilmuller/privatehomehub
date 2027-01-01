@@ -510,9 +510,9 @@ pub(crate) struct Home<'a, C> {
 
 impl<C: Crypto> Home<'_, C> {
     async fn run(self, out: Out, from: In, jobs: mpsc::UnboundedReceiver<Job>) {
-        if let Some(answer) = self.work(out, from, jobs).await {
+        if let Some((answer, connections)) = self.work(out, from, jobs).await {
             // Nothing is sent any more, which would count as another message.
-            let _ = answer.send(memory::write_connections(self.connections()));
+            let _ = answer.send(memory::write_connections(connections));
         }
     }
 
@@ -529,8 +529,13 @@ impl<C: Crypto> Home<'_, C> {
         all.collect()
     }
 
-    /// Until nobody needs it any longer. Returns where to say that, if somebody wants to know.
-    async fn work(&self, out: Out, from: In, mut jobs: mpsc::UnboundedReceiver<Job>) -> Option<Rested> {
+    /// Until nobody needs it any longer. Returns where to say that, if somebody wants to know, and the connections.
+    async fn work(
+        &self,
+        out: Out,
+        from: In,
+        mut jobs: mpsc::UnboundedReceiver<Job>,
+    ) -> Option<(Rested, Vec<KeptSession>)> {
         let home = self;
         let mut transport = pin!(home.matter.run(&home.crypto, out, from, NoNetwork));
         let mut working: FuturesUnordered<LocalBoxFuture<'_, ()>> = FuturesUnordered::new();
@@ -549,7 +554,8 @@ impl<C: Crypto> Home<'_, C> {
                 Some(()) = working.next() => {}
                 job = jobs.recv() => {
                     if let Some(answer) = home.begin(job?, &mut |work| working.push(work)) {
-                        return Some(answer);
+                        // Whatever still waits for an answer closes its connection when it ends, so this comes first.
+                        return Some((answer, home.connections()));
                     }
                 }
             }
@@ -564,6 +570,12 @@ impl<C: Crypto> Home<'_, C> {
                 device.last_event.set(device.last_event.get().max(after));
                 if !device.is_followed.replace(true) {
                     device.versions.replace(known.into());
+                    // Before anything else is said about it, or it would look for a moment as if it was gone.
+                    if device.goes_on.get() {
+                        // The values are right, because it would have said a change until somebody hears it.
+                        device.is_subscribing.set(true);
+                        self.contact(&device, |contact| contact.state = State::Connected);
+                    }
                     work(self.follow(device).boxed_local());
                 }
             }
@@ -847,11 +859,6 @@ impl<C: Crypto> Home<'_, C> {
     /// Keeps in touch with a device for as long as somebody wants that.
     async fn follow(&self, device: Rc<Device>) {
         let mut failed = 0_u32;
-        if device.goes_on.get() {
-            // The values are right, because it would have said a change until somebody hears it.
-            device.is_subscribing.set(true);
-            self.contact(&device, |contact| contact.state = State::Connected);
-        }
         while device.is_followed.get() {
             let Some(place) = *device.place.borrow() else {
                 if device.goes_on.get() && timeout(UNTIL_IN_NETWORK, device.news.notified()).await.is_ok() {
