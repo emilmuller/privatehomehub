@@ -9,7 +9,7 @@ use i_triangle::float::triangulatable::Triangulatable;
 pub(crate) type Point = [f64; 2];
 
 /// Shapes that don't overlap. The first line of each goes around it against the clock, the others around its holes.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Area(pub Vec<Vec<Vec<Point>>>);
 
 impl Area {
@@ -68,6 +68,15 @@ impl Area {
 
     pub fn contains(&self, point: Point) -> bool {
         self.lines().flat_map(|line| edges(line)).filter(|(a, b)| crosses(*a, *b, point)).count() % 2 == 1
+    }
+
+    /// How far a point is from it, or 0 inside.
+    pub fn far(&self, point: Point) -> f64 {
+        if self.contains(point) {
+            return 0.;
+        }
+        let sides = self.lines().flat_map(|line| edges(line));
+        sides.map(|(a, b)| distance(point, a, b)).fold(f64::MAX, f64::min)
     }
 
     pub fn convex(&self) -> Vec<Self> {

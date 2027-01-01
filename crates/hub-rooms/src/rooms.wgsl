@@ -10,7 +10,7 @@ struct View {
     // Where the sun is, and how strong.
     sun: vec4f,
     sun_colour: vec4f,
-    // The light of the sky, and how much of it is left in the rooms.
+    // The light of the sky, and how much one is inside, from 0 to 1. There the day only comes in through the windows.
     sky: vec4f,
     // The light on what is cut.
     cut: vec4f,
@@ -20,6 +20,10 @@ struct View {
     // How high each piece reaches.
     heights: array<vec4f, 128>,
     lamps: array<vec4f, 32>,
+    // The plane of the mirror that one looks into.
+    mirror: vec4f,
+    // 1 while drawing what it shows, and 2 when `mirrored` has that. Then how large one point of it is.
+    glass: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -33,6 +37,9 @@ struct View {
 @group(0) @binding(6) var smooth_light: sampler;
 @group(0) @binding(7) var sun_depth: texture_depth_2d;
 @group(0) @binding(8) var sun_sampler: sampler_comparison;
+@group(0) @binding(9) var room_light: texture_2d<f32>;
+// What the mirror shows, drawn from behind it, so that each point is where one sees it.
+@group(0) @binding(10) var mirrored: texture_2d<f32>;
 
 const MOST: f32 = 3.0;
 const PLAIN: i32 = 0;
@@ -78,6 +85,10 @@ fn point(@location(0) at: vec3f, @location(1) normal: vec4f, @location(2) light:
         if kind == LINTEL && height < gap.y {
             here.z = min(height, gap.x - 0.01);
         }
+    }
+    // A pane that is in a room mirrors what is around it instead of the sky.
+    if kind == CLEAR && face_part(face, 1).x > 0.5 {
+        cut = 1;
     }
     let lamps = face_part(face, 2);
     let more = face_part(face, 3);
@@ -261,23 +272,30 @@ fn shade(in: Point) -> @location(0) vec4f {
         discard;
     }
     let kind = in.look.y;
+    let before = dot(vec4f(in.at, 1.0), view.mirror);
+    if view.glass.x == 1.0 && before < 0.001 {
+        discard;
+    }
     let look = normalize(view.eye.xyz - in.at);
     let paper = view.behind.rgb;
-    if kind == CLEAR {
-        let normal = normalize(in.normal);
-        let facing = abs(dot(normal, look));
-        let mirrored = 0.05 + 0.95 * pow(1.0 - facing, 5.0);
-        let sky = sky_towards(reflect(-look, select(-normal, normal, dot(normal, look) > 0.0)));
-        return vec4f(developed(sky), clamp(0.08 + mirrored, 0.0, 0.85));
-    }
     let paint = surface(in, in.look.x);
+    let is_mirror = paint.shine > 0.99 && in.look.w == 0;
+    if is_mirror && view.glass.x > 0.5 && abs(before) < 0.06 && dot(normalize(in.normal), view.mirror.xyz) > 0.9 {
+        if view.glass.x < 1.5 {
+            discard;
+        }
+        return vec4f(textureSampleLevel(mirrored, smooth_light, in.clip.xy * view.glass.yz, 0.0).rgb * vec3f(0.94, 0.96, 0.955), 1.0);
+    }
+    let bare = kind == LINTEL || kind == JOINT || kind == CAP && in.look.x == 0 || kind == CLEAR && in.look.w == 0;
     var light = view.cut.rgb;
     let size = vec2f(textureDimensions(day_light));
-    let day = textureSampleLevel(day_light, smooth_light, in.light / size, 0.0).rgb;
+    let above = textureSampleLevel(day_light, smooth_light, in.light / size, 0.0).rgb;
+    let room = textureSampleLevel(room_light, smooth_light, in.light / size, 0.0).rgb;
+    let day = mix(above, room, view.sky.w);
     let one = textureSampleLevel(lamps_one, smooth_light, in.light / size, 0.0).rgb;
     let two = textureSampleLevel(lamps_two, smooth_light, in.light / size, 0.0).rgb;
     var gloss = 0.0;
-    if kind != CAP && kind != LINTEL && kind != JOINT {
+    if !bare {
         let bright_one = one * one * MOST;
         let bright_two = two * two * MOST;
         light = day * day * MOST * view.sky.rgb;
@@ -295,6 +313,16 @@ fn shade(in: Point) -> @location(0) vec4f {
         }
     } else if in.look.w == 0 && kind == CAP {
         light = view.cut.rgb * 0.9;
+    }
+    if kind == CLEAR {
+        let normal = normalize(in.normal);
+        let facing = abs(dot(normal, look));
+        let mirrored = 0.05 + 0.95 * pow(1.0 - facing, 5.0);
+        if in.look.w == 1 {
+            return vec4f(developed(light * vec3f(0.62, 0.68, 0.68)), clamp(0.02 + mirrored, 0.0, 0.6));
+        }
+        let sky = sky_towards(reflect(-look, select(-normal, normal, dot(normal, look) > 0.0)));
+        return vec4f(developed(sky), clamp(0.08 + mirrored, 0.0, 0.85));
     }
     var colour = paint.colour * light;
     if in.look.z >= 0 {

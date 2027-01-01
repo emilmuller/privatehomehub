@@ -133,3 +133,64 @@ fn what_is_on_something_goes_away_with_it() -> Result<()> {
     assert!(piece("beam").is_some_and(|(_, kind)| kind == PieceKind::Hanging));
     Ok(())
 }
+
+#[test]
+fn a_sink_leaves_a_hole_in_the_worktop() -> Result<()> {
+    let [_, mut flat] = homes()?;
+    let paint = flat.paints["oak"].clone();
+    for name in ["worktop", "sink"] {
+        flat.paints.insert(name.into(), paint.clone());
+    }
+    flat.floors[0].things = serde_json::from_value(serde_json::json!([
+        { "is": "basin", "at": [2, 2, 0.9], "size": [0.5, 0.4, 0.2], "round": 0.05, "paint": "sink", "drain": "sink" },
+        { "is": "box", "at": [2, 2, 0], "size": [2, 0.6, 0.9], "paint": "worktop" },
+    ]))?;
+    let model = Model::new(&flat);
+    let top = |paint: &str| {
+        let up = painted(&model, paint).filter(|(at, area)| area.z > 0. && at.iter().all(|at| at.z > 0.89));
+        up.map(|(_, area)| area.z).sum::<f32>()
+    };
+    let hole = 0.5 * 0.4;
+    assert!((top("worktop") - (2. * 0.6 - hole)).abs() < 0.01, "{}", top("worktop"));
+    let bottom = painted(&model, "sink").filter(|(at, area)| area.z > 0. && at.iter().all(|at| at.z < 0.75));
+    assert!(bottom.map(|(_, area)| area.z).sum::<f32>() > hole * 0.6);
+    Ok(())
+}
+
+#[test]
+fn railings_that_meet_share_a_post() -> Result<()> {
+    let [_, mut flat] = homes()?;
+    flat.paints.insert("rail".into(), flat.paints["oak"].clone());
+    let rail = |along: serde_json::Value| serde_json::json!({ "is": "railing", "at": [0, 0, 0], "along": along, "high": 1, "bars": "upright", "paint": "rail" });
+    flat.floors[0].things = serde_json::from_value(serde_json::json!([
+        rail(serde_json::json!([[1, 1, 0], [3, 1, 0]])),
+        rail(serde_json::json!([[3, 1, 0], [3, 3, 0], [1, 3, 0]])),
+    ]))?;
+    let model = Model::new(&flat);
+    // Each post ends above the handrails, with two triangles.
+    let tops = painted(&model, "rail").filter(|(at, _)| at.iter().all(|at| at.z > 1.03)).count();
+    assert_eq!(tops, 4 * 2);
+    Ok(())
+}
+
+#[test]
+fn nothing_is_above_a_low_wall_beside_stairs() -> Result<()> {
+    let room = |x: [f32; 2]| serde_json::json!({ "name": "Room", "corners": [[x[0], 0.3], [x[1], 0.3], [x[1], 3], [x[0], 3]], "floor": "oak", "walls": "oak" });
+    let outline = [[0., 0.], [8.3, 0.], [8.3, 3.3], [0., 3.3]];
+    let home: Home = serde_json::from_value(serde_json::json!({
+        "floors": [
+            { "name": "Below", "level": 0, "height": 2.4, "outlines": [outline], "facade": "oak", "rooms": [room([0.3, 4.]), room([4.1, 8.])],
+              "openings": [{ "kind": "gap", "at": [4.05, 1.65], "wide": 2.7, "from": 1, "to": 2.4 }] },
+            { "name": "Above", "level": 2.7, "height": 2.4, "outlines": [outline], "facade": "oak", "rooms": [room([0.3, 8.])],
+              "holes": [[[2, 0.3], [6, 0.3], [6, 3], [2, 3]]] },
+        ],
+        "paints": { "oak": { "colour": "#a08050" } },
+    }))?;
+    let model = Model::new(&home);
+    let in_the_way = model.triangles.iter().filter(|triangle| {
+        let middle = triangle.iter().map(|&index| model.corners[index as usize].at).sum::<Vec3>() / 3.;
+        (3.9..4.2).contains(&middle.x) && (0.4..2.9).contains(&middle.y) && (1.05..2.65).contains(&middle.z)
+    });
+    assert_eq!(in_the_way.count(), 0);
+    Ok(())
+}

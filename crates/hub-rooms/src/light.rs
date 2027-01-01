@@ -3,12 +3,14 @@
 //! Each face has small points on it, and for each of them we look into many directions. The day comes in through windows, and
 //! softly from above as well, as if there were no ceiling, because that is how one looks into the rooms. What light does
 //! after it hit something is only followed once more, which is enough to colour a white wall next to a green one.
+//!
+//! Somebody who stands in a room sees its ceiling, and there the day only comes in through the windows. So that is worked out
+//! a second time, and followed until it has reached the last corner.
 
 use glam::{Vec2, Vec3, Vec3A};
 use rayon::prelude::*;
 
 use crate::{
-    area::Area,
     home::Home,
     model::{FaceKind, LAMPS, Light, Model, PieceKind},
     rays::Rays,
@@ -19,6 +21,12 @@ const MOST: f32 = 3.;
 /// How bright the sky is through a window, and through the ceiling that isn't there.
 const WINDOW: f32 = 1.9;
 const ABOVE: f32 = 1.5;
+/// How bright the ground outside is for somebody inside, in relation to the sky. The sun shines on it.
+const GROUND: f32 = 1.7;
+/// Eyes get used to the dark. So a room far away from its windows looks less dark than it is, and no room is ever black.
+const USED: f32 = 0.5;
+const BRIGHT: f32 = 4.2;
+const LEAST: f32 = 0.85;
 /// How bright an ordinary lamp is.
 const LAMP: f32 = 2.6;
 
@@ -36,30 +44,35 @@ impl Care {
 }
 
 /// Light on all faces, each as a root to keep the dark parts fine: three pictures with red, green and blue. The first is the
-/// day, the others are the lamps of each face in their order.
+/// day as one sees it from above, the next two are the lamps of each face in their order, and the last is the day for somebody
+/// who is inside.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Picture {
     pub size: [u32; 2],
-    pub layers: [Vec<[u8; 3]>; 3],
+    pub layers: [Vec<[u8; 3]>; 4],
 }
 
 #[derive(Clone, Copy)]
 struct Spot {
     at: Vec3A,
     normal: Vec3A,
+    /// Whether it is in a room.
+    inside: bool,
+    /// How far it is to the next point.
+    grain: f32,
 }
 
 /// The points of one face, with the ones around it.
 struct Sheet {
     wide: usize,
-    /// Whether it is in a room.
-    inside: bool,
     spots: Vec<Option<Spot>>,
 }
 
 #[derive(Clone, Copy, Default)]
 struct Lit {
     day: Vec3A,
+    /// The day for somebody who is inside.
+    room: Vec3A,
     lamps: [f32; LAMPS],
 }
 
@@ -102,12 +115,10 @@ impl Model {
         let corner = |index: u32| Vec3A::from(self.corners[index as usize].at);
         let solid = (0..self.clear_from).filter(|&index| {
             let face = &self.faces[self.corners[self.triangles[index][0] as usize].face as usize];
-            // What is very narrow, such as the edge of a spotlight, would only leave a spot where it touches something.
-            let wide = face.size.min_element() > 0.02;
-            wide && face.shines.is_none() && !matches!(face.kind, FaceKind::Joint | FaceKind::Lintel { .. })
+            face.blocks && face.shines.is_none() && !matches!(face.kind, FaceKind::Joint | FaceKind::Lintel { .. })
         });
         let rays = Rays::new(&solid.map(|index| (self.triangles[index].map(corner), index as u32)).collect::<Vec<_>>());
-        let sheets = self.sheets(home);
+        let sheets = self.sheets(&rays);
         let lamps = {
             let scene = Scene { model: self, rays, paints, sheets };
             let lamps = (0..self.faces.len()).into_par_iter().map(|face| scene.strongest(face)).collect::<Vec<_>>();
@@ -118,11 +129,21 @@ impl Model {
             face.lamps = lamps;
         }
         let scene = Scene { model: self, rays, paints, sheets };
-        let all = |lit: &(dyn Fn(usize, usize, &Spot) -> Option<Lit> + Sync)| -> Vec<Vec<Lit>> {
-            (0..self.faces.len()).into_par_iter().map(|face| scene.face(face, lit)).collect()
+        let all = |steps: &[(isize, f32)], lit: &(dyn Fn(usize, u32, &Spot) -> Lit + Sync)| -> Vec<Vec<Lit>> {
+            (0..self.faces.len()).into_par_iter().map(|face| scene.face(face, steps, lit)).collect()
         };
-        let first = all(&|face, seed, spot| scene.straight(face, seed as u32, spot, care));
-        let second = all(&|face, seed, spot| Some(scene.again(&first, face, seed as u32, spot, care)));
+        let first = all(&[(1, 8.), (1, 60.)], &|face, seed, spot| scene.straight(face, seed, spot, care));
+        // Light that was thrown back is soft, so that it can be smoothed a lot.
+        let soft = [1, 2, 4, 2, 1].map(|step| (step, 60.));
+        let second = all(&soft, &|face, seed, spot| scene.again(&first, face, seed, spot, care.again));
+        let mut rooms = second.clone();
+        let mut last = second.clone();
+        for turn in 1..4 {
+            last = all(&soft, &|face, seed, spot| scene.again(&last, face, seed ^ turn, spot, care.again / 2));
+            for (sum, more) in rooms.iter_mut().flatten().zip(last.iter().flatten()) {
+                sum.room += more.room;
+            }
+        }
         let mut picture = Picture { size: self.picture, ..Picture::default() };
         let count = (self.picture[0] * self.picture[1]) as usize;
         picture.layers = std::array::from_fn(|_| vec![[0; 3]; count]);
@@ -133,27 +154,28 @@ impl Model {
                 let (x, y) = (point % wide, point / wide);
                 let at = (face.spot[1] as usize - 1 + y) * self.picture[0] as usize + face.spot[0] as usize - 1 + x;
                 let day = one.day + two.day;
-                picture.layers[0][at] = [day.x, day.y, day.z].map(packed);
+                picture.layers[0][at] = day.to_array().map(packed);
                 let lamp = |index: usize| packed(one.lamps[index] + two.lamps[index]);
                 picture.layers[1][at] = [lamp(0), lamp(1), lamp(2)];
                 picture.layers[2][at] = [lamp(3), lamp(4), lamp(5)];
+                let inside =
+                    scene.sheets[index].spots[point].as_ref().map_or(one.room != Vec3A::ZERO, |spot| spot.inside);
+                let room = if inside { used(one.room + rooms[index][point].room, day) } else { day };
+                picture.layers[3][at] = room.to_array().map(packed);
             }
         }
         picture
     }
 
     /// Where the points of each face are, and which way it looks there.
-    fn sheets(&self, home: &Home) -> Vec<Sheet> {
-        let rooms =
-            |floor: &crate::Floor| Area::new(floor.rooms.iter().filter(|room| !room.outside).map(|room| &room.corners));
-        let rooms = home.floors.iter().map(rooms).collect::<Vec<_>>();
+    fn sheets(&self, rays: &Rays) -> Vec<Sheet> {
         let mut triangles = vec![Vec::new(); self.faces.len()];
         for triangle in &self.triangles {
             triangles[self.corners[triangle[0] as usize].face as usize].push(*triangle);
         }
         let sheet = |(face, triangles): (&crate::Face, Vec<[u32; 3]>)| {
             if face.points[0] == 0 {
-                return Sheet { wide: 0, inside: false, spots: Vec::new() };
+                return Sheet { wide: 0, spots: Vec::new() };
             }
             let [wide, tall] = face.points.map(|points| points as usize + 2);
             let mut found = vec![(f32::MAX, None); wide * tall];
@@ -180,29 +202,63 @@ impl Model {
                             Vec3::new(x, y, z)
                         });
                         let at = mix(corners.map(|corner| corner.at));
-                        // A little away from the edges, so that rays don't slip into the wall beside them.
-                        let middle = Vec3A::from(corners.iter().map(|corner| corner.at).sum::<Vec3>() / 3.);
-                        let at = at + (middle - at).normalize_or_zero() * (middle - at).length().min(0.002);
-                        let normal = mix(normals).normalize_or(Vec3A::Z);
-                        found[y * wide + x] = (far, Some(Spot { at: at + normal * 0.001, normal }));
+                        found[y * wide + x] = (far, Some((at, mix(normals).normalize_or(Vec3A::Z))));
                     }
                 }
             }
-            let spots = found.into_iter().map(|(_, spot)| spot).collect::<Vec<_>>();
             let piece = &self.pieces[usize::from(face.piece)];
-            let known = spots.iter().flatten().collect::<Vec<_>>();
-            let inside = !matches!(piece.kind, PieceKind::Ground | PieceKind::Roof)
-                && known.get(known.len() / 2).is_some_and(|spot| {
-                    // A sliding door or the frame of a window is within the wall, a little away from the room it looks at.
-                    [0.02, 0.12, 0.3].iter().any(|far| {
-                        let at = spot.at + spot.normal * *far;
-                        rooms[piece.floor].contains([f64::from(at.x), f64::from(at.y)])
-                    })
-                });
-            Sheet { wide, inside, spots }
+            let house = !matches!(piece.kind, PieceKind::Ground | PieceKind::Roof);
+            let spot = |(_, spot): (f32, Option<(Vec3A, Vec3A)>)| {
+                let (at, normal) = spot?;
+                let at = free(rays, at + normal * 0.001, normal);
+                // A sliding door is within the wall, a little away from the room it looks at.
+                let inside = house
+                    && [0.01, 0.12, 0.3].iter().any(|far| {
+                        let at = at + normal * *far;
+                        self.inside[piece.floor].contains([f64::from(at.x), f64::from(at.y)])
+                    });
+                Some(Spot { at, normal, inside, grain: face.grain }).filter(|spot| !buried(rays, spot))
+            };
+            Sheet { wide, spots: found.into_iter().map(spot).collect() }
         };
         self.faces.par_iter().zip(triangles).map(sheet).collect()
     }
+}
+
+/// A point at the edge of a face may be in the wall beside it, or so close to it that it only sees that. So it moves away.
+fn free(rays: &Rays, mut at: Vec3A, normal: Vec3A) -> Vec3A {
+    const AWAY: f32 = 0.006;
+    for side in beside(normal).into_iter().flat_map(|side| [side, -side]) {
+        if let Some(hit) = rays.hit(at, side, AWAY) {
+            at += side * if hit.front { hit.far - AWAY } else { hit.far + AWAY };
+        }
+    }
+    at
+}
+
+/// Whether most of what is around a point is the inside of something. Then nobody ever sees it, or only when something else
+/// was cut off.
+fn buried(rays: &Rays, spot: &Spot) -> bool {
+    const TRIES: u32 = 32;
+    let hidden = (0..TRIES).filter(|&ray| {
+        let hit = rays.hit(spot.at, upwards(spot.normal, spread(1, ray)), 60.);
+        hit.is_some_and(|hit| !hit.front)
+    });
+    hidden.count() as u32 * 5 > TRIES * 2
+}
+
+/// A colour with less colour in it.
+fn grey(colour: Vec3A, share: f32) -> Vec3A {
+    colour.lerp(Vec3A::splat(colour.element_sum() / 3.), share)
+}
+
+/// What eyes make of the light in a room.
+fn used(room: Vec3A, above: Vec3A) -> Vec3A {
+    let strength = |light: Vec3A| light.dot(Vec3A::splat(1. / 3.)).max(1e-6);
+    let (bright, least) = (strength(room).powf(USED) * BRIGHT, strength(above).min(1.5) * LEAST);
+    let most = (bright.powi(3) + least.powi(3)).cbrt();
+    let colour = room / strength(room) * bright + above / strength(above) * least;
+    colour * (most / (bright + least))
 }
 
 /// The point of a triangle that is closest to another one, as shares of its corners, and how far away that is.
@@ -245,8 +301,10 @@ impl Scene<'_> {
     /// What one lamp gives to a point, by a few of the ways to it.
     fn lamp(&self, light: &Light, spot: &Spot, seed: u32, tries: u32) -> f32 {
         let count = light.bulbs.len() as u32;
+        let [aside, over] = beside(spot.normal);
         let sum = (0..tries).map(|index| {
-            let bulb = Vec3A::from(light.bulbs[(index % count) as usize]);
+            let which = if tries < count { index * count / tries } else { index % count };
+            let bulb = Vec3A::from(light.bulbs[which as usize]);
             let to = bulb - spot.at;
             let far = to.length();
             if far > 9. || to.dot(spot.normal) < -light.radius {
@@ -256,13 +314,18 @@ impl Scene<'_> {
             let [right, up] = beside(to / far);
             let (sin, cos) = (a * std::f32::consts::TAU).sin_cos();
             let on_it = bulb + (right * cos + up * sin) * (b.sqrt() * light.radius);
-            let to = on_it - spot.at;
+            // From everywhere around the point, so that the edge of a shadow isn't jagged.
+            let [x, y] = spread(seed ^ 0x5bd1, index).map(|share| (share - 0.5) * spot.grain * 1.6);
+            let (way, long) = (aside * x + over * y, x.hypot(y));
+            let free = long < 1e-4 || !self.rays.blocked(spot.at, way / long, long + 0.004);
+            let at = if free { spot.at + way } else { spot.at };
+            let to = on_it - at;
             let far = to.length();
             let direction = to / far;
             let flat = direction.dot(spot.normal);
             // A spotlight shines in a cone, all others evenly to all sides.
             let shape = if light.down { direction.z.max(0.).powi(3) * 5. } else { 1. };
-            if flat <= 0. || shape < 0.001 || self.rays.blocked(spot.at, direction, far - 0.012) {
+            if flat <= 0. || shape < 0.001 || self.rays.blocked(at, direction, far - 0.012) {
                 return 0.;
             }
             flat * shape / (far * far).max(0.02)
@@ -287,7 +350,8 @@ impl Scene<'_> {
                 let corners = self.model.triangles[hit.id as usize]
                     .map(|index| Vec3A::from(self.model.corners[index as usize].at));
                 let normal = (corners[1] - corners[0]).cross(corners[2] - corners[0]).normalize_or(Vec3A::Z);
-                let there = Spot { at: spot.at + direction * hit.far + normal * 0.002, normal };
+                let there =
+                    Spot { at: spot.at + direction * hit.far + normal * 0.002, normal, inside: true, grain: 0. };
                 for (light, sum) in self.model.lights.iter().zip(&mut sums) {
                     *sum = sum.max(self.lamp(light, &there, ray, 2) * 0.12);
                 }
@@ -298,18 +362,18 @@ impl Scene<'_> {
         std::array::from_fn(|index| order.get(index).map(|lamp| *lamp as u8))
     }
 
-    /// Works something out for all points of a face, fills in those that are inside something else, and smooths the rest.
-    fn face(&self, face: usize, lit: &(dyn Fn(usize, usize, &Spot) -> Option<Lit> + Sync)) -> Vec<Lit> {
+    /// Works something out for all points of a face, fills in those that are inside something else, and smooths the rest:
+    /// how far away the points for that are, and how much a point that is very different is left out.
+    fn face(&self, face: usize, steps: &[(isize, f32)], lit: &(dyn Fn(usize, u32, &Spot) -> Lit + Sync)) -> Vec<Lit> {
         let sheet = &self.sheets[face];
         let seed = face.wrapping_mul(7919);
-        let point =
-            |(index, spot): (usize, &Option<Spot>)| spot.as_ref().and_then(|spot| lit(face, seed + index, spot));
+        let point = |(index, spot): (usize, &Option<Spot>)| Some(lit(face, (seed + index) as u32, spot.as_ref()?));
         let mut found = sheet.spots.par_iter().enumerate().with_min_len(256).map(point).collect::<Vec<_>>();
         let wide = sheet.wide;
         // From their edges to their middle, as one may see them after all when what is in front of them is cut off.
         let mut open = (0..found.len()).filter(|&index| found[index].is_none()).collect::<Vec<_>>();
         while !open.is_empty() {
-            let filled = open.iter().filter_map(|&index| Some((index, average(&found, wide, index, |_| 1.)?)));
+            let filled = open.iter().filter_map(|&index| Some((index, average(&found, wide, index, 1, |_| 1.)?)));
             let filled = filled.collect::<Vec<_>>();
             if filled.is_empty() {
                 break;
@@ -319,29 +383,31 @@ impl Scene<'_> {
             }
             open.retain(|&index| found[index].is_none());
         }
-        for _ in 0..2 {
+        for (step, apart) in steps {
             let before = found.clone();
             for index in 0..found.len() {
                 let Some(here) = before[index] else { continue };
                 // Points that are very different belong to the other side of a shadow.
                 let weight = |there: &Lit| {
                     let lamps = here.lamps.iter().zip(there.lamps).map(|(a, b)| (a - b).abs()).fold(0., f32::max);
-                    let far = (here.day - there.day).abs().max_element().max(lamps);
-                    (-far * far * 60.).exp()
+                    let day = (here.day - there.day).abs().max_element();
+                    let room = (here.room - there.room).abs().max_element() * 2.;
+                    let far = day.max(lamps).max(room);
+                    (-far * far * apart).exp()
                 };
-                found[index] = average(&before, wide, index, weight);
+                found[index] = average(&before, wide, index, *step, weight);
             }
         }
-        found.into_iter().map(Option::unwrap_or_default).collect()
+        // What touches something else all over is only seen when that is gone.
+        let hidden = Lit { day: Vec3A::splat(0.5), ..Lit::default() };
+        found.into_iter().map(|lit| lit.unwrap_or(hidden)).collect()
     }
 
     /// The light that comes to a point without touching anything before.
-    fn straight(&self, face: usize, seed: u32, spot: &Spot, care: Care) -> Option<Lit> {
+    fn straight(&self, face: usize, seed: u32, spot: &Spot, care: Care) -> Lit {
         let mut lit = Lit::default();
-        let mut hidden = 0;
         // Outside there is so much more of the sky that it has to be darker.
-        let inside = self.sheets[face].inside;
-        let open = if inside { WINDOW } else { 1.05 };
+        let open = if spot.inside { WINDOW } else { 1.05 };
         let floor = self.model.pieces[usize::from(self.model.faces[face].piece)].floor;
         for ray in 0..care.sky {
             let direction = upwards(spot.normal, spread(seed, ray));
@@ -350,23 +416,69 @@ impl Scene<'_> {
                 None if direction.z > -0.05 => lit.day += Vec3A::new(0.97, 0.99, 1.03) * (sky * open),
                 None => lit.day += Vec3A::new(0.9, 1., 0.8) * 0.25,
                 // One looks into a room from above, when there is nothing left of the floors above it.
-                Some(hit) if inside && self.is_above(hit.id, hit.front, floor) => lit.day += Vec3A::splat(sky * ABOVE),
-                Some(hit) if !hit.front => hidden += 1,
+                Some(hit) if spot.inside && self.is_above(hit.id, hit.front, floor) => {
+                    lit.day += Vec3A::splat(sky * ABOVE);
+                }
                 Some(_) => {}
             }
         }
-        // Most of what is around it is the inside of something, or there is no way out to any light.
-        let closed = lit.day == Vec3A::ZERO && hidden * 10 > care.sky;
-        if closed || hidden * 5 > care.sky * 2 {
-            return None;
-        }
         lit.day /= care.sky as f32;
+        if spot.inside {
+            lit.room = self.windows(spot, seed, (care.sky as f32 / 10.).sqrt().round() as u32);
+        }
         for (index, lamp) in self.model.faces[face].lamps.iter().enumerate() {
             if let Some(lamp) = lamp {
                 lit.lamps[index] = self.lamp(&self.model.lights[usize::from(*lamp)], spot, seed, care.lamps);
             }
         }
-        Some(lit)
+        lit
+    }
+
+    /// What comes in through all panes, by looking at `tries` times `tries` points of each of them.
+    fn windows(&self, spot: &Spot, seed: u32, tries: u32) -> Vec3A {
+        let mut sum = Vec3A::ZERO;
+        for (index, [corner, right, up]) in self.model.panes.iter().enumerate() {
+            let [corner, right, up] = [*corner, *right, *up].map(Vec3A::from);
+            let out = right.cross(up);
+            let size = out.length();
+            let middle = corner + (right + up) / 2. - spot.at;
+            // It looks away from the point, or is so far away or small that it doesn't matter.
+            let reach = (right + up).length() / 2.;
+            if middle.dot(out) * size.recip() < -reach
+                || middle.dot(spot.normal) < -reach
+                || size / middle.length_squared() < 0.002
+            {
+                continue;
+            }
+            // Right at a pane, light comes from so many directions that it takes more of them.
+            let tries = (tries as f32 * (size / middle.length_squared()).sqrt().clamp(1., 3.)).ceil() as u32;
+            let mut pane = Vec3A::ZERO;
+            for try_ in 0..tries * tries {
+                let [a, b] = spread(seed.wrapping_add(index as u32 * 131), try_);
+                let share = |cell: u32, inner: f32| (cell as f32 + inner) / tries as f32;
+                let at = corner + right * share(try_ % tries, a) + up * share(try_ / tries, b);
+                let to = at - spot.at;
+                let far = to.length().max(0.02);
+                let direction = to / far;
+                let (here, there) = (direction.dot(spot.normal), direction.dot(out) / size);
+                if here <= 0. || there <= 0. {
+                    continue;
+                }
+                let light = match self.rays.hit(spot.at, direction, 60.) {
+                    Some(hit) if hit.far < far - 0.01 => continue,
+                    Some(hit) => {
+                        let face = self.model.corners[self.model.triangles[hit.id as usize][0] as usize].face as usize;
+                        grey(self.paints[usize::from(self.model.faces[face].paint)], 0.75) * GROUND
+                    }
+                    None if direction.z > -0.05 => Vec3A::new(0.97, 0.99, 1.03) * (0.75 + 0.25 * direction.z.max(0.)),
+                    None => Vec3A::new(0.27, 0.3, 0.2) * GROUND,
+                };
+                pane += light * (here * there / (far * far).max(0.01));
+            }
+            sum += pane * (size / (tries * tries) as f32 / std::f32::consts::PI);
+        }
+        // Right at a pane it can't be more than all of the sky.
+        sum.min(Vec3A::splat(1.2))
     }
 
     fn is_above(&self, triangle: u32, front: bool, floor: usize) -> bool {
@@ -378,10 +490,10 @@ impl Scene<'_> {
     }
 
     /// The light that something else throws back to a point.
-    fn again(&self, before: &[Vec<Lit>], face: usize, seed: u32, spot: &Spot, care: Care) -> Lit {
+    fn again(&self, before: &[Vec<Lit>], face: usize, seed: u32, spot: &Spot, tries: u32) -> Lit {
         let mut lit = Lit::default();
         let lamps = &self.model.faces[face].lamps;
-        for ray in 0..care.again {
+        for ray in 0..tries {
             let direction = upwards(spot.normal, spread(seed ^ 0x5bd1_e995, ray));
             let Some(hit) = self.rays.hit(spot.at, direction, 60.).filter(|hit| hit.front) else { continue };
             let corners = self.model.triangles[hit.id as usize].map(|index| self.model.corners[index as usize]);
@@ -391,9 +503,9 @@ impl Scene<'_> {
                 continue;
             }
             let colour = self.paints[usize::from(known.paint)];
-            let grey = (colour.x + colour.y + colour.z) / 3.;
             // After it bounced off several things, light has less of the colour of each of them.
-            let colour = colour.lerp(Vec3A::splat(grey), 0.6);
+            let colour = grey(colour, 0.6);
+            let strength = colour.element_sum() / 3.;
             let share = [1. - hit.share[0] - hit.share[1], hit.share[0], hit.share[1]];
             let place = |axis: usize| {
                 let light =
@@ -403,39 +515,49 @@ impl Scene<'_> {
             };
             let source = before[there][place(1) * (known.points[0] as usize + 2) + place(0)];
             lit.day += source.day * colour;
+            lit.room += source.room * colour;
             for (index, lamp) in lamps.iter().enumerate().filter(|(_, lamp)| lamp.is_some()) {
                 if let Some(same) = known.lamps.iter().position(|other| other == lamp) {
                     // Right next to a bulb it is so bright that a single way there would leave a white dot.
-                    lit.lamps[index] += source.lamps[same].min(1.5) * grey;
+                    lit.lamps[index] += source.lamps[same].min(1.5) * strength;
                 }
             }
         }
         // What bounces more often is about as much as the first time again, only weaker.
         // A ceiling only gets light that way, and there it goes back and forth between it and the floor.
         let more = if self.model.faces[face].kind == FaceKind::Ceiling { 1.8 } else { 1. };
-        let part = 1.45 * more / care.again as f32;
+        let part = 1.45 * more / tries as f32;
         lit.day *= part;
+        lit.room /= tries as f32;
         lit.lamps = lit.lamps.map(|lamp| lamp * part);
         lit
     }
 }
 
-fn average(points: &[Option<Lit>], wide: usize, index: usize, weight: impl Fn(&Lit) -> f32) -> Option<Lit> {
+/// Of the points around one, `step` points away from it.
+fn average(
+    points: &[Option<Lit>],
+    wide: usize,
+    index: usize,
+    step: isize,
+    weight: impl Fn(&Lit) -> f32,
+) -> Option<Lit> {
     let (x, y) = ((index % wide) as isize, (index / wide) as isize);
     let mut sum = Lit::default();
     let mut all = 0.;
     for (dx, dy) in (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy))) {
-        let (x, y) = (x + dx, y + dy);
+        let (x, y) = (x + dx * step, y + dy * step);
         if x < 0 || y < 0 || x >= wide as isize {
             continue;
         }
         let Some(there) = points.get(y as usize * wide + x as usize).copied().flatten() else { continue };
         let weight = weight(&there) * if dx == 0 && dy == 0 { 2. } else { 1. };
         sum.day += there.day * weight;
+        sum.room += there.room * weight;
         for (sum, lamp) in sum.lamps.iter_mut().zip(there.lamps) {
             *sum += lamp * weight;
         }
         all += weight;
     }
-    (all > 0.).then(|| Lit { day: sum.day / all, lamps: sum.lamps.map(|lamp| lamp / all) })
+    (all > 0.).then(|| Lit { day: sum.day / all, room: sum.room / all, lamps: sum.lamps.map(|lamp| lamp / all) })
 }
