@@ -110,6 +110,17 @@ pub fn open(room: Uuid, setup: Option<SetRoomHeating>, window: &mut Window, cx: 
     open_dialog(title, px(WIDTH), move |_, cx| cx.new(|cx| Heating::new(room, setup, cx)), window, cx);
 }
 
+/// The same with what a thermostat of Home Assistant was made of, in the room where its devices are. If nobody has put
+/// them into one, `ask` has the assistant do it.
+pub fn take_over(setup: SetRoomHeating, ask: String, window: &mut Window, cx: &mut App) {
+    let house = House::of(cx);
+    let (house, mut devices) = (house.read(cx), setup.sensors.iter().chain(&setup.heaters));
+    match devices.find_map(|id| house.device(*id)?.room_id) {
+        Some(room) => open(room, Some(setup), window, cx),
+        None => hub_chat_ui::ask(ask, cx),
+    }
+}
+
 struct Heating {
     house: Entity<House>,
     room: Room,

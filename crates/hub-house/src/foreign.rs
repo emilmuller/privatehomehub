@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hub_protocol::house::{Link, Meaning, OldAutomation, OldKind, OtherSystem};
 use serde_json::{Value as Json, json};
 
+use crate::Entity;
+
 /// They come with Home Assistant, or are no devices.
 const NOT_ONE: &[&str] = &[
     "matter",
@@ -136,8 +138,8 @@ impl Files {
     }
 
     /// Everything that did something, in the order in which it was there.
-    pub fn automations(&self) -> Vec<OldAutomation> {
-        let names = Names::new(self);
+    pub fn automations(&self, part: impl Fn(u64, u16) -> Option<String>) -> Vec<OldAutomation> {
+        let names = Names::new(self, part);
         let is_off = self.turned_off();
         let mut all = Vec::new();
         for (text, kind) in
@@ -169,7 +171,14 @@ impl Files {
             if !THERMOSTATS.contains(&text(entry, "domain")) || !entry["disabled_by"].is_null() {
                 continue;
             }
-            let code = json!({ "platform": entry["domain"], "name": entry["title"], "options": entry["options"] });
+            let mut code = json!({ "platform": entry["domain"], "name": entry["title"], "options": entry["options"] });
+            // The target that it had last.
+            let entity = list(&self.entities, "entities").find(|one| one["config_entry_id"] == entry["entry_id"]);
+            let states = self.states["data"].as_array().into_iter().flatten().map(|one| &one["state"]);
+            let last = entity.and_then(|one| states.into_iter().find(|state| state["entity_id"] == one["entity_id"]));
+            if let Some(target) = last.and_then(|last| last["attributes"]["temperature"].as_f64()) {
+                code["target"] = target.into();
+            }
             let code = serde_json::to_string_pretty(&code).unwrap_or_default();
             all.push(OldAutomation {
                 key: format!("{} {}", said(OldKind::Thermostat), text(entry, "entry_id")),
@@ -330,18 +339,20 @@ struct Names<'a> {
 #[derive(Clone)]
 struct Named<'a> {
     what: String,
+    /// The part of a device that it is here.
+    part: Option<String>,
     /// How it works, for a helper.
     how: Option<&'a Json>,
 }
 
 impl<'a> Names<'a> {
-    fn new(files: &'a Files) -> Self {
+    fn new(files: &'a Files, part_of: impl Fn(u64, u16) -> Option<String>) -> Self {
         let mut all = HashMap::new();
         let mut called = HashMap::new();
         for device in list(&files.devices, "devices") {
             let name = device["name_by_user"].as_str().or(device["name"].as_str()).unwrap_or_default();
             called.insert(text(device, "id"), name);
-            all.insert(text(device, "id"), Named { what: format!("the device “{name}”"), how: None });
+            all.insert(text(device, "id"), Named { what: format!("the device “{name}”"), part: None, how: None });
         }
         for entity in list(&files.entities, "entities") {
             let (id, from) = (text(entity, "entity_id"), text(entity, "platform"));
@@ -363,7 +374,10 @@ impl<'a> Names<'a> {
                     .and_then(|file| list(file, "items").find(|item| item["id"] == entity["unique_id"])),
                 _ => None,
             };
-            let named = Named { what: format!("{what}, from {}", name_of(from)), how };
+            let matter = Some(text(entity, "unique_id")).filter(|_| from == "matter");
+            let part = matter.and_then(|unique| Entity::read(id, unique));
+            let part = part.and_then(|one| part_of(one.node, one.attribute.endpoint));
+            let named = Named { what: format!("{what}, from {}", name_of(from)), part, how };
             // An automation that was made in the app names the entity by its id.
             all.insert(text(entity, "id"), named.clone());
             all.insert(id, named);
@@ -387,7 +401,7 @@ impl<'a> Names<'a> {
                     Some(how) => format!("{}: {how}", named.what),
                     None => named.what.clone(),
                 };
-                found.push(Meaning { name: name.to_owned(), what });
+                found.push(Meaning { name: name.to_owned(), what, part: named.part.clone() });
                 texts.extend(how);
             }
         }
@@ -429,6 +443,7 @@ mod tests {
         take("data/.storage/core.config_entries", entries.to_string());
         let states = json!({ "data": [
             { "state": { "entity_id": "automation.door_back", "state": "off", "attributes": { "id": "1700000000002" } } },
+            { "state": { "entity_id": "climate.bedroom", "state": "heat", "attributes": { "temperature": 18.5 } } },
         ] });
         take("data/.storage/core.restore_state", states.to_string());
         let values = json!({ "data": { "items": [{ "id": "guests", "name": "Guests" }] } });
@@ -438,22 +453,29 @@ mod tests {
             device("d1d1", "Hall", "x"), device("d2", "Lamp", "z"), device("d3", "Switch", "z"), device("d4", "Pump", "m"),
         ] } });
         let entity = |id: &str, uuid: &str, name: &str, device: Json, from: &str| {
+            let unique = match id {
+                "switch.heater" => "AA-000000000000000F-MatterNodeDevice-1-Plug-6-0",
+                "sensor.bedroom" => "AA-0000000000000010-MatterNodeDevice-2-TemperatureSensor-1026-0",
+                _ => "guests",
+            };
             json!({ "entity_id": id, "id": uuid, "name": null, "original_name": name, "device_id": device, "platform": from,
-                "unique_id": "guests" })
+                "unique_id": unique, "config_entry_id": if from == "generic_thermostat" { "t" } else { "x" } })
         };
         files.entities = json!({ "data": { "entities": [
             entity("binary_sensor.hall", "e1", "Occupancy", json!("d1d1"), "matter"),
             entity("light.hall", "e2", "", json!("d2"), "zha"),
             entity("binary_sensor.back_door", "e3e3", "Door", json!("d1d1"), "matter"),
             entity("input_boolean.guests", "e4", "Guests", Json::Null, "input_boolean"),
-            entity("switch.heater", "e5", "", json!("d3"), "zha"),
+            entity("switch.heater", "e5", "", json!("d3"), "matter"),
+            entity("sensor.bedroom", "e6", "Temperature", Json::Null, "matter"),
+            entity("climate.bedroom", "e7", "Bedroom", Json::Null, "generic_thermostat"),
         ] } });
         files
     }
 
     #[test]
     fn everything_that_did_something_is_found() {
-        let all = files().automations();
+        let all = files().automations(|node, endpoint| (node == 15).then(|| format!("here/{endpoint}")));
         let names: Vec<_> = all.iter().map(|one| (one.name.as_str(), one.kind, one.is_on)).collect();
         assert_eq!(
             names,
@@ -488,7 +510,13 @@ mod tests {
                 r#"input_boolean.guests is “Guests”, from Input boolean: {"id":"guests","name":"Guests"}"#
             ]
         );
-        assert_eq!(means(3), ["switch.heater is the device “Switch”, from Zigbee"]);
+        assert_eq!(
+            means(3),
+            ["sensor.bedroom is “Temperature”, from Matter", "switch.heater is the device “Switch”, from Matter"]
+        );
+        // One of the two is here.
+        assert_eq!(all[3].means.iter().map(|one| one.part.as_deref()).collect::<Vec<_>>(), [None, Some("here/1")]);
+        assert_eq!(serde_json::from_str::<Json>(&all[3].code).unwrap()["target"], 18.5);
     }
 
     #[test]

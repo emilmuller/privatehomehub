@@ -304,6 +304,11 @@ impl SmartHome {
         Ok(all.len())
     }
 
+    /// The device that has this number in the network.
+    pub(crate) fn with_number(&self, node: u64) -> Option<Uuid> {
+        self.0.devices.lock().values().find(|device| device.known.node == node).map(|device| device.known.id)
+    }
+
     /// Adds what Home Assistant has recorded about these devices to their history. Says how many values that were.
     pub fn take_over_recorded(&self, file: &Path, entities: &[Entity]) -> Result<usize, RecordedError> {
         let known = |device: &Device| (device.known.node, device.known.id.to_string());

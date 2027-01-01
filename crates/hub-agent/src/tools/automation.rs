@@ -14,7 +14,7 @@ use hub_protocol::{
 };
 use hub_rules::{Saved, Who};
 use hub_views::house::{
-    importing::waiting_kind,
+    importing::about_waiting,
     preview::{Stretch, days, sum},
 };
 use hub_words::Region;
@@ -290,7 +290,7 @@ fn waiting(all: &[WaitingAutomation]) -> String {
         return String::new();
     }
     let list =
-        all.iter().map(|one| format!("- “{}” ({}, id {})", one.name, waiting_kind(one), one.id)).collect::<Vec<_>>();
+        all.iter().map(|one| format!("- “{}” ({}, id {})", one.name, about_waiting(one), one.id)).collect::<Vec<_>>();
     format!(
         "\n\n# Waiting since the import from Home Assistant\nThese don't run here. Set them up when someone asks for it: \
          open one by its name to see what it did there.\n{}",

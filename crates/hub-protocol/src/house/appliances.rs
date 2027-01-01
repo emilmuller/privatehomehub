@@ -18,6 +18,9 @@ pub const PARTS: &str = "house_parts";
 /// What one is called in `entities`.
 pub const APPLIANCE: &str = "appliance";
 
+/// The `what` of one that heats a room.
+pub const HEATER: &str = "heater";
+
 impl Device {
     pub fn is_appliance(&self) -> bool {
         self.parts.is_some()

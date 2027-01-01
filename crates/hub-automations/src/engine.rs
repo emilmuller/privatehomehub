@@ -1685,7 +1685,7 @@ mod tests {
         evening.engine.take(Do::Gone(vec!["heater".into()]));
         evening.engine.go_on();
         let words = "warm! plug is off to be safe, because this automation doesn't control it anymore";
-        assert_eq!(evening.until(40), [words, "off"]);
+        assert_eq!(evening.until(35), [words, "off"]);
         assert!(hear(&mut evening, vec![switch("plug", false, true)]).is_empty());
         assert!(evening.until(90).is_empty());
     }

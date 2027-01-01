@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Device, DeviceKind};
+use super::{Device, DeviceKind, HEATER};
 
 /// What a room should be as long as nobody has said it, in °C.
 pub const USUAL_TARGET: f64 = 20.;
@@ -18,13 +18,25 @@ impl Device {
         }
     }
 
-    /// Whether it can be a heater in a room. What is behind a plug, only people know.
+    /// Whether it can be a heater in a room. What is behind a plug, only people know. When they have said it, that counts
+    /// instead of the plug.
     pub fn can_heat(&self) -> bool {
+        if self.part_of.is_some() || (self.is_appliance() && self.what.is_some() && !self.is_heater()) {
+            return false;
+        }
         match self.kind {
             DeviceKind::Climate => self.what.is_none() && self.can("target"),
             // A lamp is none, and neither is something that people have to confirm.
             DeviceKind::Switch => self.can("on") && self.can("off") && !self.needs_care("on"),
             _ => false,
+        }
+    }
+
+    /// Whether it is surely one.
+    pub fn is_heater(&self) -> bool {
+        match self.kind {
+            DeviceKind::Climate => self.what.is_none() && self.can("target"),
+            kind => kind == DeviceKind::Switch && self.what.as_deref() == Some(HEATER),
         }
     }
 }

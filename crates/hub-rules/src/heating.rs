@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{Automations, Kept, Result, RulesError, Saved, Who};
 
 /// Nothing else makes sense in a room, in °C.
-const TARGETS: std::ops::RangeInclusive<f64> = 5. ..=30.;
+pub(crate) const TARGETS: std::ops::RangeInclusive<f64> = 5. ..=30.;
 
 const MADE: &str = "new RoomThermostat(";
 /// What the code calls things itself. A device with such a name gets another one there.
@@ -214,11 +214,14 @@ impl Automations {
         // The devices were looked at here, so the types are right.
         let Saved { automation, checked, .. } = self.save_as(who, save, false).await?;
         match automation {
-            Some(automation) => Ok(RoomHeating {
-                room,
-                automation: automation.id,
-                setup: Some(SetRoomHeating { sensors, heaters, target }),
-            }),
+            Some(automation) => {
+                self.heats_now(who, &heaters, automation.id).await?;
+                Ok(RoomHeating {
+                    room,
+                    automation: automation.id,
+                    setup: Some(SetRoomHeating { sensors, heaters, target }),
+                })
+            }
             None => refused(checked.mistakes.into_iter().next().map(|mistake| mistake.words).unwrap_or_default()),
         }
     }

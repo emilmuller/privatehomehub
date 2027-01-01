@@ -19,8 +19,8 @@ use hub_client::{
         house::{
             AUTOMATIC, AskGraph, AskPreview, AutomationState, ByHand, ChangeAppliance, ChangeDevice, Command, Contact,
             ContactState, Device, DeviceDetails, DeviceKind, Graph, GraphColumn, HOUSE, InBackup, Inside, Link,
-            NewAppliance, OldAutomation, OldKind, OtherSystem, PreviewStep, SaveAutomation, SetRoomHeating, UseDevice,
-            inside_topic,
+            Meaning, NewAppliance, OldAutomation, OldKind, OtherSystem, PreviewStep, SaveAutomation, SetRoomHeating,
+            UseDevice, inside_topic,
         },
         plugins::{BuildPlugin, Step},
     },
@@ -144,6 +144,17 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                     let content = tokio::fs::read(&backup).await.unwrap();
                     json!(in_backup(&content))
                 }
+                // Now it knows which of its devices the old ones meant.
+                Ask::Import { .. } => {
+                    let mut old = in_backup(&backup()).automations;
+                    let means = |name: &str, part| Meaning {
+                        name: name.into(),
+                        part: Some(format!("{device}/{part}")),
+                        ..Meaning::default()
+                    };
+                    old[1].means = vec![means("switch.heater", 1), means("sensor.bed", 2), means("fan.ceiling", 3)];
+                    json!(old)
+                }
                 Ask::Saved { service, .. } => {
                     assert_eq!(service, "melcloud", "nothing else has a plugin");
                     json!([{ "username": "bob@example.com", "token": KEY }])
@@ -196,7 +207,12 @@ fn in_backup(content: &[u8]) -> InBackup {
         name: name.into(),
         kind,
         is_on: true,
-        code: "triggers: []".into(),
+        code: json!({
+            "platform": "generic_thermostat",
+            "options": { "heater": "switch.heater", "target_sensor": "sensor.bed" },
+            "target": 18,
+        })
+        .to_string(),
         means: vec![],
     };
     InBackup {
@@ -346,6 +362,21 @@ async fn the_hubs_own_devices_are_like_all_others() {
     drop(hears(&mut news, HOUSE));
 }
 
+/// What measures the air of a bedroom.
+fn sensor(device: Uuid) -> Row {
+    Row {
+        key: format!("{device}/2"),
+        name: "Sensor".into(),
+        kind: DeviceKind::Sensor,
+        what: Some("temperature".into()),
+        room: Some("Bedroom".into()),
+        value: Some(19.),
+        unit: Some("°C".into()),
+        reachable: true,
+        ..Row::default()
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lamp_is_shown_instead_of_its_plug() {
     let hub = TestHub::start().await;
@@ -414,18 +445,7 @@ async fn a_room_keeps_its_temperature() {
     let door = Door::open(&folder).await.unwrap().unwrap();
     let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
     let heater = when(&emil, "The heater being there", |device| device.name == "Heater").await;
-    let sensor = Row {
-        key: format!("{device}/2"),
-        name: "Sensor".into(),
-        kind: DeviceKind::Sensor,
-        what: Some("temperature".into()),
-        room: Some("Bedroom".into()),
-        value: Some(19.),
-        unit: Some("°C".into()),
-        reachable: true,
-        ..Row::default()
-    };
-    say.send(News::Changed { rows: vec![sensor] }).unwrap();
+    say.send(News::Changed { rows: vec![sensor(device)] }).unwrap();
     let sensor = when(&emil, "The sensor being there", |device| device.name == "Sensor").await;
     let (hall, bedroom) = (heater.room_id.unwrap(), sensor.room_id.unwrap());
 
@@ -579,10 +599,10 @@ async fn a_home_moves_here_from_home_assistant() {
     let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
     let folder = hub.folder.path().join("smart-home");
     std::fs::create_dir_all(&folder).unwrap();
-    let (_say, says) = mpsc::unbounded_channel();
+    let (say, says) = mpsc::unbounded_channel();
     let door = Door::open(&folder).await.unwrap().unwrap();
     let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
-    when(&emil, "The heater being there", |device| device.name == "Heater").await;
+    let heater = when(&emil, "The heater being there", |device| device.name == "Heater").await;
 
     let (elsewhere, uploads) = (tempfile::tempdir().unwrap(), folder.join("import"));
     let file = elsewhere.path().join("backup.tar");
@@ -628,6 +648,16 @@ async fn a_home_moves_here_from_home_assistant() {
     let waiting = emil.waiting_automations().await.unwrap();
     assert_eq!(waiting.iter().map(|one| &*one.name).collect::<Vec<_>>(), ["Bedroom"]);
     assert_eq!(emil.plugins().await.unwrap().added.len(), 1);
+
+    // Its thermostat is set up like there, once what it measured with is here too.
+    assert_eq!(waiting[0].heating, None);
+    say.send(News::Changed { rows: vec![sensor(device)] }).unwrap();
+    let sensor = when(&emil, "The sensor being there", |device| device.name == "Sensor").await;
+    let waiting = emil.waiting_automations().await.unwrap();
+    let setup = SetRoomHeating { sensors: vec![sensor.id], heaters: vec![heater.id], target: Some(18.) };
+    assert_eq!(waiting[0].heating.as_ref(), Some(&setup));
+    emil.heat_room(sensor.room_id.unwrap(), &setup).await.unwrap();
+    assert!(emil.waiting_automations().await.unwrap().is_empty());
 
     // If the sign-in from there isn't accepted, the plugin stays, and a backup with one that is makes it work.
     let import = async || {

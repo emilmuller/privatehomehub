@@ -95,7 +95,8 @@ pub enum Ask {
     /// for each connection. Only the hub itself may see that.
     Saved { backup: PathBuf, service: String },
     /// Takes over the devices, the network and the history out of it. The file isn't needed any longer after the answer,
-    /// which is empty and comes before all of the history is there.
+    /// which comes before all of the history is there. It has every [`OldAutomation`](hub_protocol::house::OldAutomation)
+    /// again, now with the devices that are here.
     Import { backup: PathBuf },
     /// For a backup: a copy of the files that the smart home has open, which nobody else can read then, in this empty
     /// folder. They have the same names there. The answer is empty.

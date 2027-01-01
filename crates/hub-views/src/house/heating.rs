@@ -35,7 +35,7 @@ pub fn suggested(all: &[Device], room: Uuid) -> SetRoomHeating {
     };
     SetRoomHeating {
         sensors: of(&|device| device.kind == DeviceKind::Sensor && device.measures_warmth()),
-        heaters: of(&|device| device.kind == DeviceKind::Climate && device.can_heat()),
+        heaters: of(&|device| device.is_heater() && device.can_heat()),
         target: None,
     }
 }
@@ -49,7 +49,7 @@ fn quoted(devices: &[&Device]) -> String {
     names(devices.iter().map(|device| device.name.as_str()))
 }
 
-fn names<'a>(names: impl Iterator<Item = &'a str>) -> String {
+pub(super) fn names<'a>(names: impl Iterator<Item = &'a str>) -> String {
     let mut all: Vec<String> = names.map(|name| format!("“{name}”")).collect();
     match all.pop() {
         Some(last) if !all.is_empty() => format!("{} and {last}", all.join(", ")),
@@ -228,6 +228,19 @@ mod tests {
         let mut heaters = setup(&[], &[16, 12, 11]).heaters;
         best_first(&mut heaters, &all);
         assert_eq!(heaters, setup(&[], &[12, 16, 11]).heaters);
+
+        // Once people have said what is on a plug, that counts.
+        let on_a_plug = |id, name: &str, what: &str| {
+            let (can, parts) = (["on", "off"], [Uuid::from_u128(11)]);
+            one(
+                id,
+                json!({ "name": name, "kind": "switch", "what": what, "room_id": ROOM, "can": can, "parts": parts }),
+            )
+        };
+        let mut all = [all, vec![on_a_plug(18, "Oven", "heater"), on_a_plug(19, "Coffee", "coffee_maker")]].concat();
+        all[0].part_of = Some(Uuid::from_u128(18));
+        assert_eq!(names(choices(&all, ROOM, Device::can_heat).0), ["Pump", "Oven", "Old heater"]);
+        assert_eq!(suggested(&all, ROOM), setup(&[13], &[12, 18]));
     }
 
     #[test]

@@ -364,7 +364,7 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
         }
         Ask::LookInto { backup } => written(serde_json::to_value(home.look_into(backup).await?)),
         Ask::Saved { backup, service } => written(serde_json::to_value(home.saved_for(backup, &service).await?)),
-        Ask::Import { backup } => home.import(backup).await.map(|()| Value::Null),
+        Ask::Import { backup } => written(serde_json::to_value(home.import(backup).await?)),
         Ask::Copy { to } => {
             let home = home.clone();
             let copied = tokio::task::spawn_blocking(move || home.copy_to(&to)).await;
