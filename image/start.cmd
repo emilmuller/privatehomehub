@@ -1,6 +1,11 @@
 # For a U-Boot that isn't ours, such as the one that came with the computer. It doesn't know how to start systemd-boot,
 # but it starts Linux, and our U-Boot looks like Linux to it. So nothing has to be replaced that the computer needs to
 # start at all.
-if load ${devtype} ${devnum}:${distro_bootpart} @PLACE@ u-boot.img; then
-    booti @PLACE@ - ${fdtcontroladdr}
-fi
+#
+# A disk can take too long to answer once. Nobody is there to turn the computer off and on, so it tries again.
+for turn in 1 2 3 4 5; do
+    if load ${devtype} ${devnum}:${distro_bootpart} @PLACE@ u-boot.img; then
+        booti @PLACE@ - ${fdtcontroladdr}
+    fi
+    sleep 2
+done
