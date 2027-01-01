@@ -126,6 +126,9 @@ const PROP_MAC_ENERGY_SCAN_RESULT: u32 = 0x39;
 const PROP_RADIO_CAPS: u32 = 0x120b;
 const PROP_PHY_CHAN: u32 = 0x21;
 const PROP_PHY_TX_POWER: u32 = 0x25;
+/// The transmit power of a frame that has none of its own
+/// (`OT_RADIO_POWER_INVALID`): the RCP takes the one from `PROP_PHY_TX_POWER`.
+const TX_POWER_AS_SET: u8 = 127;
 /// `SPINEL_PROP_PHY_CCA_THRESHOLD` — the RCP's CCA energy-detect threshold, in dBm (int8).
 const PROP_PHY_CCA_THRESHOLD: u32 = 0x24;
 /// `SPINEL_PROP_PHY_RX_SENSITIVITY` — the RCP's receive sensitivity in dBm.
@@ -441,6 +444,10 @@ pub struct SpinelRadio<'a, T> {
     /// The RCP's own defaults for the transmit power and the CCA threshold,
     /// read once during the handshake and reported through [`RadioCaps`].
     default_cca_threshold: i8,
+    /// The transmit power the RCP was last told (`PROP_PHY_TX_POWER`), and
+    /// whether `default_tx_power` was chosen with [`Self::with_tx_power`].
+    tx_power: Option<i8>,
+    chosen_tx_power: bool,
     /// The receive sensitivity read from the RCP's `PHY_RX_SENSITIVITY`
     /// during the handshake; the crate-wide default until then (and for RCP
     /// firmwares that do not implement the property).
@@ -513,6 +520,8 @@ where
             cca_threshold: RadioCaps::DEFAULT_CCA_THRESHOLD,
             default_tx_power: RadioCaps::DEFAULT_TX_POWER,
             default_cca_threshold: RadioCaps::DEFAULT_CCA_THRESHOLD,
+            tx_power: None,
+            chosen_tx_power: false,
             sensitivity: RadioCaps::DEFAULT_RECEIVE_SENSITIVITY,
             src_match_dirty: false,
             rx_enabled: false,
@@ -547,6 +556,15 @@ where
     #[must_use]
     pub fn with_bus_latency(mut self, latency_us: u32) -> Self {
         self.bus_latency_us = latency_us;
+        self
+    }
+
+    /// Choose the transmit power in dBm. Without it the radio sends with
+    /// whatever its firmware was built with, which is 0 dBm for most.
+    #[must_use]
+    pub fn with_tx_power(mut self, dbm: i8) -> Self {
+        self.default_tx_power = dbm;
+        self.chosen_tx_power = true;
         self
     }
 
@@ -1187,7 +1205,13 @@ where
             })
             .await
         {
-            Ok(Some(power)) => self.default_tx_power = power,
+            Ok(Some(power)) => {
+                info!("The RCP reports a transmit power of {} dBm", power);
+                if !self.chosen_tx_power {
+                    self.default_tx_power = power;
+                    self.tx_power = Some(power);
+                }
+            }
             _ => info!(
                 "RCP does not report PHY_TX_POWER; using the default {} dBm",
                 self.default_tx_power
@@ -1235,6 +1259,10 @@ where
 
         // Enable the PHY.
         self.set_prop(PROP_PHY_ENABLED, &[1]).await?;
+
+        if self.chosen_tx_power {
+            self.ensure_tx_power(self.default_tx_power).await;
+        }
 
         Ok(())
     }
@@ -1342,6 +1370,18 @@ where
         }
 
         Ok(())
+    }
+
+    /// Push a transmit power (dBm) to the RCP. One that refuses it keeps its
+    /// own and isn't asked again.
+    async fn ensure_tx_power(&mut self, power: i8) {
+        if self.tx_power != Some(power) {
+            self.tx_power = Some(power);
+            match self.set_prop(PROP_PHY_TX_POWER, &[power as u8]).await {
+                Ok(()) => info!("The RCP sends with {} dBm now", power),
+                Err(_) => warn!("The RCP doesn't take a transmit power of {} dBm", power),
+            }
+        }
     }
 
     /// Push a CCA threshold (dBm) to the RCP.
@@ -1635,7 +1675,7 @@ where
             self.ensure_cca_threshold(threshold).await?;
         }
 
-        let tx_power = power;
+        self.ensure_tx_power(power).await;
 
         let secured = psdu.first().is_some_and(|fcf| fcf & 0x08 != 0);
 
@@ -1723,7 +1763,7 @@ where
         n += 4;
         payload[n] = self.channel; // rxChannelAfterTxDone
         n += 1;
-        payload[n] = tx_power as u8;
+        payload[n] = TX_POWER_AS_SET;
         n += 1;
 
         // Send STREAM_RAW and take the matched transmit-done response. Use the

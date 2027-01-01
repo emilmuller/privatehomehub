@@ -57,6 +57,10 @@ impl TryRng for Random {
 
 impl TryCryptoRng for Random {}
 
+/// How strongly the antenna sends, in dBm. Most come with 0, which devices two rooms away hear badly. Home Assistant uses 6 as
+/// well, and up to 10 is allowed everywhere.
+const POWER: i8 = 6;
+
 pub async fn run(
     port: Port,
     join: Join,
@@ -69,7 +73,10 @@ pub async fn run(
     let mut frames = Box::new(SpinelRadioResources::<32>::new());
     let transport = UartSpinelTransport::new(port, &mut line);
     // USB asks the antenna for news every millisecond. Eight of ten bits on the line are content.
-    let mut radio = SpinelRadio::new(transport, &mut frames).with_bus_speed(SPEED / 10 * 8).with_bus_latency(1000);
+    let mut radio = SpinelRadio::new(transport, &mut frames)
+        .with_bus_speed(SPEED / 10 * 8)
+        .with_bus_latency(1000)
+        .with_tx_power(POWER);
     let Ok(Ok(can)) = timeout(ANSWER, radio.init()).await else {
         let _ = starts.send(Err(ThreadError::Silent));
         return Err(ThreadError::Silent);
