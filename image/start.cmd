@@ -2,8 +2,8 @@
 # but it starts Linux, and our U-Boot looks like Linux to it. So nothing has to be replaced that the computer needs to
 # start at all.
 #
-# A disk can take too long to answer once, and then it doesn't answer at all until it has been started again. Nobody is
-# there to turn the computer off and on, so this does it.
+# Nobody is there to turn the computer off and on when a disk doesn't answer, so this starts the disk again and tries
+# once more.
 for turn in 1 2 3 4 5; do
     if load ${devtype} ${devnum}:${distro_bootpart} @PLACE@ u-boot.img; then
         booti @PLACE@ - ${fdtcontroladdr}
