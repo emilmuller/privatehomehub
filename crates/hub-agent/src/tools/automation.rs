@@ -102,6 +102,14 @@ fn state(automation: &Automation) -> String {
     automation.problem.as_ref().map_or_else(|| state.into(), |problem| format!("{state}. Problem: {problem}"))
 }
 
+/// The automations mean the time at home, wherever the person is.
+async fn at_home(account: &Account) -> Result<TimeZone, Failure> {
+    Ok(clock::zone(&match account.home_time_zone().await {
+        Some(zone) => zone,
+        None => account.time_zone().await?,
+    }))
+}
+
 fn at(moment: Timestamp, zone: &TimeZone) -> String {
     clock::written(moment, zone)
 }
@@ -367,7 +375,7 @@ impl Job for OpenAutomations {
         }
         let one = there(&all, &name)?;
         let inside = automations.look(&who, one.id).await?;
-        let zone = clock::zone(&account.time_zone().await?);
+        let zone = at_home(account).await?;
         let versions = inside.versions.iter().map(|version| {
             let by = if version.by_assistant { "you" } else { "a person or the hub" };
             let on = if version.is_on { "" } else { ", turned off" };
@@ -561,7 +569,7 @@ impl Job for SaveAutomationJob {
         }
         let code = code(work, &input, before.as_ref()).await?;
         let name = input.rename_to.clone().or_else(|| known.is_none().then(|| input.name.clone()));
-        let zone = clock::zone(&account.time_zone().await?);
+        let zone = at_home(account).await?;
         let id = known.as_ref().map(|known| known.id);
         if input.only_try {
             let new = code.clone().or_else(|| Some(before.as_ref()?.code.clone())).unwrap_or_default();

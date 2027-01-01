@@ -3,11 +3,10 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Hsla, SharedString, div, px, relative};
-use hub_app::words;
+use hub_app::words::ClockAt;
 use hub_client::protocol::house::{Preview, PreviewDevice};
 use hub_ui::{ActiveStyle, Notice, StyledText, Tone, region};
 use hub_views::house::preview::{Day, Stretch, days, sum};
-use jiff::tz::TimeZone;
 
 /// The names of the days are in here.
 const NAMES: f32 = 72.;
@@ -44,6 +43,7 @@ pub fn draw(preview: &Preview, names: Option<Names>, cx: &App) -> Div {
             .child(swatch(before, names.before))
             .child(swatch(after, names.after))
     });
+    let clock = ClockAt::zone(preview.time_zone.as_deref());
     let messages: Vec<_> = preview
         .messages
         .iter()
@@ -54,7 +54,7 @@ pub fn draw(preview: &Preview, names: Option<Names>, cx: &App) -> Div {
                 (false, true) => "New",
                 _ => "Sent",
             };
-            let line = format!("{} to {}, {}", what, message.to, words::when(message.at));
+            let line = format!("{} to {}, {}", what, message.to, clock.when(message.at));
             div()
                 .child(div().text_body(&style).child(message.words.clone()))
                 .child(div().text_caption(&style).child(line))
@@ -83,8 +83,8 @@ pub fn draw(preview: &Preview, names: Option<Names>, cx: &App) -> Div {
 
 fn device(device: &PreviewDevice, preview: &Preview, is_compared: bool, cx: &App) -> AnyElement {
     let style = cx.style();
-    let zone = TimeZone::system();
-    let days = days(device, preview, &zone, region());
+    let clock = ClockAt::zone(preview.time_zone.as_deref());
+    let days = days(device, preview, clock.time_zone(), region());
     let has_labels = days.iter().flat_map(|day| day.before.iter().chain(&day.after)).any(|one| one.label.is_some());
     let lines = days.iter().map(|day| line(day, is_compared, has_labels, cx));
     div()

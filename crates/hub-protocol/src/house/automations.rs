@@ -81,6 +81,9 @@ pub struct AutomationInside {
     /// The newest first. The first one is what counts now.
     #[serde(default)]
     pub versions: Vec<AutomationVersion>,
+    /// Of the home. The times in the rules mean this one, wherever the person is who looks at them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
 }
 
 /// Something in the code that is wrong. Lines and columns begin with 1.
@@ -254,6 +257,9 @@ pub struct Preview {
     pub messages: Vec<PreviewMessage>,
     /// What went wrong in the changed ones.
     pub problems: Vec<String>,
+    /// Of the home.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -284,6 +284,7 @@ impl Automations {
             own: now.own(&row.file).into_iter().map(|(_, device)| device).collect(),
             did: now.did(&row.file),
             versions: versions.collect(),
+            time_zone: self.0.family.time_zone().await?,
         })
     }
 
@@ -663,7 +664,7 @@ impl Automations {
         };
         let mut devices: Vec<PreviewDevice> = rows.into_iter().map(device).collect();
         devices.sort_by_key(|device| !device.is_different);
-        Ok(Preview { from, to, devices, messages, problems })
+        Ok(Preview { from, to, devices, messages, problems, time_zone: self.0.family.time_zone().await? })
     }
 
     /// Tells the smart home about the rooms if they are different now, or if it has just come.

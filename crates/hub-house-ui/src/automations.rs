@@ -10,7 +10,10 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, Role, SharedString, Task, Window, div, px};
-use hub_app::{Account, AskHub, HomePeople, Loaded, could_not_load, failure, keep, on_change_of, seen_by, words};
+use hub_app::{
+    Account, AskHub, HomePeople, Loaded, could_not_load, failure, keep, on_change_of, seen_by,
+    words::{self, ClockAt},
+};
 use hub_client::protocol::{
     Audience, Role as InTheHome,
     house::{
@@ -23,6 +26,7 @@ use hub_ui::{
     motion::Appears, on_off, progress_ring, region, section, section_with, smooth, wide,
 };
 use hub_views::house::automations as told;
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{import::Waiting, preview, state::House, tile::Tiles};
@@ -375,6 +379,10 @@ impl AutomationPage {
         let trouble = all.read(cx).trouble.as_ref().filter(|(id, _)| *id == self.id).map(|(_, words)| words.clone());
         let changed = by(one.changed_by, one.by_assistant, cx);
         let line = format!("Changed {} by {changed}", words::ago(one.changed_at));
+        let clock = ClockAt::zone(inside.time_zone.as_deref());
+        let elsewhere = clock
+            .is_other()
+            .then(|| format!("Times are in the home's time zone. It's {} there now.", clock.time(Timestamp::now())));
         let problem = trouble.or(self.trouble.clone()).or(one.problem.clone().map(Into::into)).map(|problem| {
             let ask = format!("The automation “{}” has a problem: {problem} Find out why and fix it.", one.name);
             let fix = Button::new("fix", "Fix with AI").icon(Icon::Assistant).kind(Kind::Subtle);
@@ -411,7 +419,8 @@ impl AutomationPage {
                                 true => one.name.clone(),
                                 false => one.about.clone(),
                             }))
-                            .child(div().text_caption(&style).child(line)),
+                            .child(div().text_caption(&style).child(line))
+                            .children(elsewhere.map(|words| div().text_caption(&style).child(words))),
                     )
                     .child(div().flex_none().text_body(&style).text_color(c.text_secondary).child(state))
                     .children(switch(one, cx))]),
@@ -429,12 +438,14 @@ impl AutomationPage {
 
     /// What each rule is doing, and why.
     fn rules(&self, inside: &AutomationInside, cx: &mut Context<Self>) -> Option<Div> {
-        let rows: Vec<_> = inside.rules.iter().enumerate().map(|(index, rule)| self.rule(index, rule, cx)).collect();
+        let clock = ClockAt::zone(inside.time_zone.as_deref());
+        let rows: Vec<_> =
+            inside.rules.iter().enumerate().map(|(index, rule)| self.rule(index, rule, &clock, cx)).collect();
         let card = Card::new().flush().children([div().p(px(4.)).flex().flex_col().children(rows)]);
         (!inside.rules.is_empty()).then(|| section("Rules", "", cx).child(card))
     }
 
-    fn rule(&self, index: usize, rule: &RuleNow, cx: &mut Context<Self>) -> AnyElement {
+    fn rule(&self, index: usize, rule: &RuleNow, clock: &ClockAt, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let reasons: Vec<&Reason> =
@@ -442,24 +453,24 @@ impl AutomationPage {
         let is_open = self.unfolded.contains(&index);
         let ran = match (rule.times, rule.started_at) {
             (0, _) => None,
-            (_, Some(at)) => Some(format!("Last run {}", words::ago(at))),
+            (_, Some(at)) => Some(format!("Last run {}", clock.ago(at))),
             (_, None) => None,
         };
         let since = rule.keeps.as_ref().and_then(|keeps| keeps.since);
-        let since = since.map(|since| format!("Since {}", words::since(since)));
+        let since = since.map(|since| format!("Since {}", clock.since(since)));
         let next = rule.keeps.as_ref().and_then(|keeps| keeps.changes_at);
-        let next = next.map(|next| format!("Next change: {}", words::when(next)));
-        let next = next.or_else(|| Some(format!("Next run: {}", words::when(told::next_run(rule)?))));
+        let next = next.map(|next| format!("Next change: {}", clock.when(next)));
+        let next = next.or_else(|| Some(format!("Next run: {}", clock.when(told::next_run(rule)?))));
         let line = [ran, since, next].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let device = rule.keeps.as_ref().and_then(|keeps| House::of(cx).read(cx).device(keeps.device?));
         let by_hand = device.and_then(|device| {
             let by_hand = device.details.by_hand.filter(|by_hand| told::is_about(rule, by_hand))?;
-            let until = by_hand.until.map_or_else(|| "the next change".into(), words::time);
+            let until = by_hand.until.map_or_else(|| "the next change".into(), |until| clock.time(until));
             Some(format!("{} is set manually until {until}", device.name))
         });
         let mut lines = Vec::new();
         if is_open {
-            because(&reasons, 0, &mut lines, cx);
+            because(&reasons, 0, clock, &mut lines, cx);
         }
         let has_reasons = !reasons.is_empty();
         div()
@@ -503,7 +514,7 @@ impl AutomationPage {
     }
 
     fn did(&self, inside: &AutomationInside, cx: &mut Context<Self>) -> Option<Div> {
-        let style = cx.style();
+        let (style, clock) = (cx.style(), ClockAt::zone(inside.time_zone.as_deref()));
         let rows = inside.did.iter().take(LAST).map(|did| {
             let (what, says) = told::did(did, region());
             div()
@@ -515,7 +526,7 @@ impl AutomationPage {
                         .items_baseline()
                         .gap(px(10.))
                         .child(div().flex_1().min_w_0().truncate().text_body(&style).child(what))
-                        .child(div().flex_none().text_caption(&style).child(words::when(did.at))),
+                        .child(div().flex_none().text_caption(&style).child(clock.when(did.at))),
                 )
                 .child(
                     div()
@@ -630,7 +641,7 @@ impl AutomationPage {
     }
 
     fn versions(&self, inside: &AutomationInside, cx: &mut Context<Self>) -> Option<Div> {
-        let style = cx.style();
+        let (style, clock) = (cx.style(), ClockAt::zone(inside.time_zone.as_deref()));
         let is_free = may_change(&inside.automation, cx);
         let row = |(index, version): (usize, &AutomationVersion)| {
             let id = version.id;
@@ -654,7 +665,7 @@ impl AutomationPage {
             let names = preview::Names { before: "Now", after: "With this version" };
             let compared = self.previewed(shown, Some(names), cx).map(|shown| div().pt(px(8.)).pb(px(6.)).child(shown));
             let why = if version.why.is_empty() { "Changed".into() } else { version.why.clone() };
-            let when = format!("{} by {who}", words::when(version.at));
+            let when = format!("{} by {who}", clock.when(version.at));
             let line = div().child(div().text_body(&style).child(why)).child(div().text_caption(&style).child(when));
             let buttons = (compare.is_some() || restore.is_some())
                 .then(|| div().ml(px(-10.)).pt(px(2.)).flex().gap(px(4.)).children(compare).children(restore));
@@ -813,11 +824,11 @@ fn by(person: Option<Uuid>, is_assistant: bool, cx: &App) -> String {
 }
 
 /// Why something is so, each reason below what it is for.
-fn because(reasons: &[&Reason], deep: usize, lines: &mut Vec<AnyElement>, cx: &App) {
+fn because(reasons: &[&Reason], deep: usize, clock: &ClockAt, lines: &mut Vec<AnyElement>, cx: &App) {
     let style = cx.style();
     for reason in reasons.iter().flat_map(|reason| told::named(reason)) {
         let (what, says) = told::reason(reason, region());
-        let since = reason.since.map(|since| format!(" since {}", words::since(since))).unwrap_or_default();
+        let since = reason.since.map(|since| format!(" since {}", clock.since(since))).unwrap_or_default();
         let line = div()
             .pl(px(10. + 14. * deep as f32))
             .flex()
@@ -832,7 +843,7 @@ fn because(reasons: &[&Reason], deep: usize, lines: &mut Vec<AnyElement>, cx: &A
             line.child(problem.clone()).into_any_element()
         }));
         if deep + 1 < DEEPEST {
-            because(&reason.because.iter().collect::<Vec<_>>(), deep + 1, lines, cx);
+            because(&reason.because.iter().collect::<Vec<_>>(), deep + 1, clock, lines, cx);
         }
     }
 }

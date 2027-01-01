@@ -728,7 +728,10 @@ async fn automations_are_kept_and_run() {
     let [file] = &runs(&asked)[..] else { panic!("one file runs: {:?}", runs(&asked)) };
     assert_eq!((&*file.name, file.is_private), ("night-lights", false));
 
-    // Everybody at home sees what it does and can pause it, and the version from before comes back.
+    // Everybody at home sees what it does and can pause it, and the version from before comes back. The times are those
+    // at home, wherever the person is who looks.
+    let tokyo = json!({ "address": "Tokyo", "latitude": 35.68, "longitude": 139.69, "country": "JP" });
+    emil.set_location(&serde_json::from_value(tokyo).unwrap()).await.unwrap();
     let inside = anna.automation(lights.id).await.unwrap();
     assert_eq!((inside.rules[0].line, inside.did[0].line), (Some(3), Some(3)));
     assert_eq!((&*inside.code, &*inside.versions[0].why), (LIGHTS, "It's dark at night"));
@@ -750,6 +753,7 @@ async fn automations_are_kept_and_run() {
     let Some(Ask::Preview { files, about, .. }) = tried else { panic!("nothing was tried") };
     assert_eq!((files.len(), about), (1, vec!["night-lights".to_owned()]));
     assert_ne!(files[0].code, runs(&asked)[0].code);
+    assert_eq!([preview.time_zone, inside.time_zone], [Some("Asia/Tokyo".into()), Some("Asia/Tokyo".into())]);
     let broken = AskPreview { code: Some("const lamp = ;".into()), ..earlier };
     assert!(anna.preview_automation(&broken).await.unwrap_err().to_string().contains("Line 1"));
 

@@ -716,11 +716,15 @@ impl Account {
         if let Some(reported) = self.books.time_zone().await? {
             return Ok(reported);
         }
-        let home = self.home.home.time_zone().await.unwrap_or_else(|error| {
+        Ok(self.home_time_zone().await.unwrap_or_else(|| "UTC".into()))
+    }
+
+    /// Where the home is, if anybody has said so. What the home does by itself follows that clock.
+    pub async fn home_time_zone(&self) -> Option<String> {
+        self.home.home.time_zone().await.unwrap_or_else(|error| {
             tracing::warn!("The AI does not know what time it is at home: {error}");
             None
-        });
-        Ok(home.unwrap_or_else(|| "UTC".into()))
+        })
     }
 
     pub fn schedules_changed(&self) {

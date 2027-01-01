@@ -32,6 +32,8 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
 - **`whenever` does something each time.** With an event, such as `button.pressed` or `at("07:00")`, or with a condition
   that becomes true. A condition that is true already runs right away, also after a restart. Use `.becameTrue` for only the
   next time.
+- **Times of day are those at home,** also if the person who asks is somewhere else. If they name a time from there, ask
+  which one they mean, or convert it and say so.
 - **All devices of a kind** are in `devices` from `"home"`, not from `"devices"`, and it also has those that come later:
   `for (const light of devices.of(Light)) light.turnOff();`
 - **A lamp, fan or heater on a plug** is a device of its own, as `Light`, `Fan` or `Heater`. Use it and not its plug: it stays
