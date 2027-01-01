@@ -133,6 +133,17 @@ pub fn next_run(rule: &RuleNow) -> Option<Timestamp> {
     rule.because.iter().filter(|reason| reason.is_event).filter_map(|reason| reason.changes_at).min()
 }
 
+/// What a rule will want next, and when, such as `Next change: Today at 22:00, Off`.
+pub fn next_change(rule: &RuleNow, region: &Region, when: impl Fn(Timestamp) -> String) -> Option<String> {
+    let keeps = rule.keeps.as_ref()?;
+    let Some(next) = &rule.next else {
+        return keeps.changes_at.map(|at| format!("Next change: {}", when(at)));
+    };
+    let then = Reason { value: next.value.clone(), unit: next.unit.clone(), because: Vec::new(), ..keeps.clone() };
+    let becomes = if next.value.is_null() { "Leaves it as it is".into() } else { reason(&then, region).1 };
+    Some(format!("Next change: {}, {becomes}", when(next.at)))
+}
+
 /// What a command takes, such as `40%`.
 fn amount(Command { name, to }: &Command, region: &Region) -> String {
     match (to, &**name) {
@@ -210,7 +221,7 @@ pub fn did(did: &RuleDid, region: &Region) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::house::Command;
+    use hub_protocol::house::{Command, Next};
     use serde_json::json;
 
     use super::*;
@@ -248,6 +259,16 @@ mod tests {
         let event = |changes_at| Reason { is_event: true, changes_at, ..Reason::default() };
         let because = vec![event(at(9)), event(at(5)), event(None), Reason { changes_at: at(1), ..Reason::default() }];
         assert_eq!(next_run(&RuleNow { because, ..RuleNow::default() }), at(5));
+    }
+
+    #[test]
+    fn a_rule_says_what_it_wants_next() {
+        let (region, now) = (Region::from_locale("en-GB"), |_| "Today at 22:00".into());
+        let keeps = Reason { changes_at: Some(Timestamp::UNIX_EPOCH), ..of(Some("Hall lamp"), "isOn", json!(true)) };
+        let mut rule = RuleNow { keeps: Some(keeps), ..RuleNow::default() };
+        assert_eq!(next_change(&rule, &region, now).as_deref(), Some("Next change: Today at 22:00"));
+        rule.next = Some(Next { at: Timestamp::UNIX_EPOCH, value: json!(false), unit: None });
+        assert_eq!(next_change(&rule, &region, now).as_deref(), Some("Next change: Today at 22:00, Off"));
     }
 
     #[test]

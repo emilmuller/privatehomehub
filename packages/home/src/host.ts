@@ -40,6 +40,10 @@ export interface Details {
   through?: string[];
   /** The value that says most about it over time. */
   graph?: string;
+  /** What it will be, as far as that is known, in the order of the time. */
+  later?: Coming[];
+  /** How fast a room gets warmer, or colder if it's cooled. */
+  pace?: { work: "heat" | "cool"; per_hour: number; most?: number; is_learned?: true };
   [name: string]: unknown;
 }
 
@@ -59,6 +63,18 @@ export interface Command {
   do: string;
   /** What the ones that take something take. */
   to?: unknown;
+}
+
+/** A command that comes at a later time: because of the time of day in an automation, or because somebody has planned it. */
+export interface Coming extends Command {
+  /** As in `Date.toISOString()`. */
+  at: string;
+  /** Somebody can cancel it. */
+  is_planned?: true;
+  /** With this, a command cancels what is planned for this time. */
+  cancel?: true;
+  /** When the heating begins for it. */
+  starts?: string;
 }
 
 /** A value of a virtual device, for its page and its history. */
@@ -98,6 +114,8 @@ export interface Host {
   withdraw(file: string, keys: string[]): void;
   /** A value that `lend` in `others.ts` gave to files elsewhere has changed. */
   lend(file: string, name: string, lent: { value?: unknown }): void;
+  /** What somebody has planned for a virtual device is due, which is as if they set it by hand now. Ends in `act`. */
+  due(row: string, command: Command): void;
   /** Keeps a value over a restart. */
   save(file: string, name: string, value: unknown): void;
   tell(file: string, whom: string, words: string): void;

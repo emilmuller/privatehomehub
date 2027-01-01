@@ -1,8 +1,10 @@
 // Values of the home's own, which people, rules and the assistant set: "We have guests", or the mode of the house.
 
 import { observable as settable, unknown, type Observable as Settable, type Unknown } from "../../observable/src/index.ts";
-import { NODE, type Accessor } from "../../observable/src/inside.ts";
+import { accessor, NODE, readable, refuseInComputed, type Accessor, type Source } from "../../observable/src/inside.ts";
+import { nextTime, type TimeOfDay } from "./clock.ts";
 import { currentFile, register, type File, type Resident } from "./file.ts";
+import { goOn, laterOf, looksAhead, type Plan, type Planned } from "./later.ts";
 import { publishValue } from "./publish.ts";
 
 /** A value of the home's own. With `export`, people see it in the app and can set it. It keeps its value over a restart. */
@@ -10,6 +12,16 @@ export interface Observable<T> extends Settable<T> {
   setAsync(value: T): Promise<void>;
   /** The same as the value, because nothing has to answer first. */
   expected(): T;
+  /**
+   * Plans to set this at a later time, such as `houseMode.setAt("18:00", "Home")`. A time of day is the next one. There can
+   * be several plans. They hold over a restart, and people see them in the app and can cancel them. Heating for a
+   * `RoomThermostat` starts early enough before it.
+   */
+  setAt(when: Date | TimeOfDay, value: T): void;
+  /** What is planned, the next one first. */
+  planned(): readonly Planned<T>[];
+  /** Cancels all that is planned for it. */
+  cancelPlans(): void;
 }
 
 export interface ValueOptions {
@@ -59,9 +71,25 @@ export function observable(...given: [value?: unknown, options?: ValueOptions]):
 function make(first: unknown, options: ValueOptions | undefined, choices?: readonly string[]): Accessor {
   const value = settable<unknown>(first, options);
   const own = value as unknown as Accessor;
-  Object.assign(value, { expected: () => value(), setAsync: async (next: unknown) => value.set(next) });
+  const node = own[NODE] as Source;
+  looksAhead(node);
+  Object.assign(value, {
+    expected: () => value(),
+    setAsync: async (next: unknown) => value.set(next),
+    setAt(when: Date | TimeOfDay, next: unknown) {
+      refuseInComputed("setAt");
+      const at = typeof when === "string" ? nextTime(when) : when.getTime();
+      if (!Number.isFinite(at)) throw new TypeError("This needs a time, such as “18:00” or a Date.");
+      laterOf(node).add({ at, value: next });
+    },
+    planned() {
+      const plans = (accessor(laterOf(node).plans, readable) as () => readonly Plan[])();
+      return plans.map(({ at, value }) => ({ at: new Date(at), value }));
+    },
+    cancelPlans: () => laterOf(node).cancel(),
+  });
   const fits = (next: unknown) => !choices || choices.includes(next as string);
-  currentFile()?.keep({ node: own[NODE], set: (next) => value.set(next), fits });
+  currentFile()?.keep({ node, set: (next) => value.set(next), fits, plan: (saved, save) => goOn(node, saved, fits, save) });
   register(own, new Own(own, choices));
   return own;
 }
@@ -69,6 +97,7 @@ function make(first: unknown, options: ValueOptions | undefined, choices?: reado
 /** One of a few modes, such as how the house is used. */
 export interface Mode<T extends string> extends Observable<T> {
   set(value: T): void;
+  setAt(when: Date | TimeOfDay, value: T): void;
   /** All that there are. */
   readonly modes: readonly T[];
 }
@@ -83,12 +112,19 @@ class OwnMode {
   constructor(name: string, all: readonly string[]) {
     if (!all.length) throw new TypeError(`The mode “${name}” needs something to choose from.`);
     const value = make(all[0], { label: name }, all);
-    const set = (value as unknown as Settable<string>).set;
+    const { set, setAt } = value as unknown as Observable<string>;
+    const check = (next: string) => {
+      if (!all.includes(next)) throw new RangeError(`“${next}” isn't a mode of “${name}”. There are: ${all.join(", ")}.`);
+    };
     Object.assign(value, {
       modes: Object.freeze([...all]),
       set(next: string) {
-        if (!all.includes(next)) throw new RangeError(`“${next}” isn't a mode of “${name}”. There are: ${all.join(", ")}.`);
+        check(next);
         set.call(value as never, next);
+      },
+      setAt(when: Date | TimeOfDay, next: string) {
+        check(next);
+        setAt(when, next);
       },
     });
     modes.add(value);

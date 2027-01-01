@@ -20,7 +20,7 @@ use hub_client::{
         house::{
             AUTOMATIC, AskGraph, AskPreview, AutomationState, ByHand, ChangeAppliance, ChangeDevice, Command, Contact,
             ContactState, Device, DeviceDetails, DeviceKind, FinishImport, Graph, GraphColumn, HOUSE, InBackup, Inside,
-            Link, Meaning, NewAppliance, OldAppliance, OldAutomation, OldKind, OtherSystem, PreviewStep,
+            LATER, Later, Link, Meaning, NewAppliance, OldAppliance, OldAutomation, OldKind, OtherSystem, PreviewStep,
             SaveAutomation, SetRoomHeating, UseDevice, inside_topic,
         },
         plugins::{BuildPlugin, Step},
@@ -52,7 +52,7 @@ fn heater(device: Uuid, is_on: bool) -> Row {
 }
 
 fn guest_now(id: Uuid, by_hand: Option<ByHand>) -> GuestNow {
-    GuestNow { id, graph: Some("is_on".into()), by_hand }
+    GuestNow { id, graph: Some("is_on".into()), by_hand, later: Some(Vec::new()) }
 }
 
 fn set_by_hand() -> ByHand {
@@ -87,6 +87,15 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                     Value::Null
                 }
                 Ask::Do { command, .. } if command.name == AUTOMATIC => Value::Null,
+                Ask::Do { row, command } if command.name == LATER => {
+                    let mut later = Vec::new();
+                    Later::change(&mut later, &command);
+                    if let Some(id) = row.rsplit('/').nth(1).and_then(|id| id.parse().ok()) {
+                        let guest = GuestNow { later: Some(later), ..guest_now(id, None) };
+                        news(News::Guests { guests: vec![guest] });
+                    }
+                    Value::Null
+                }
                 Ask::Do { .. } => {
                     reply.send(Err("Heater: The device doesn't answer".into()));
                     continue;
@@ -610,6 +619,20 @@ async fn automations_get_the_devices_of_plugins() {
     assert!(by.can(AUTOMATIC));
     anna.use_device(lamp.id, &Command::new(AUTOMATIC), false).await.unwrap();
     assert!(asked.lock().contains(&Ask::Do { row: Guest::key(lamp.id), command: Command::new(AUTOMATIC) }));
+
+    // Somebody plans something. Nobody gets around a confirmation that way.
+    let tomorrow = Timestamp::now() + SignedDuration::from_hours(24);
+    let plans = |one: &Device| one.details.later.iter().map(|plan| plan.command.name.clone()).collect::<Vec<_>>();
+    anna.use_device(lamp.id, &Command::new("on").later(tomorrow), false).await.unwrap();
+    let planned = when(&anna, "The plan", |one| one.id == lamp.id && plans(one) == ["on"]).await;
+    assert!(planned.details.later[0].is_planned);
+    let cancels = planned.details.later[0].cancels();
+    anna.use_device(lamp.id, &cancels, false).await.unwrap();
+    when(&anna, "No plan", |one| one.id == lamp.id && one.can(LATER) && plans(one).is_empty()).await;
+    let opens = Command::new("open").later(tomorrow);
+    assert!(anna.use_device(gate.id, &opens, false).await.is_err());
+    anna.use_device(gate.id, &opens, true).await.unwrap();
+    when(&anna, "The gate opening tomorrow", |one| one.id == gate.id && plans(one) == ["open"]).await;
 
     // They are gone together with their plugin.
     emil.remove_plugin(plugin.id).await.unwrap();

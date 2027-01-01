@@ -156,7 +156,7 @@ pub fn how_beside(device: &Device, region: &Region) -> String {
 /// What to ask before a command that has to be on purpose, and what to press then.
 pub fn question(device: &Device, command: &Command) -> (String, &'static str) {
     let name = &device.name;
-    match command.name.as_str() {
+    match command.does() {
         "unlock" => (format!("Unlock {name}?"), "Unlock"),
         "open" => (format!("Open {name}?"), "Open"),
         "level" => (format!("Move {name}?"), "Move"),

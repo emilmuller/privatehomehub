@@ -11,9 +11,12 @@ mod line;
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use hub_protocol::house::{
-    AddDevice, Adding, AirReport, AskGraph, ByHand, Command, DeviceDetails, DeviceKind, Layout, NewFirmware,
-    OldAppliance, OldAutomation, PreviewMessage, PreviewStep,
+use hub_protocol::{
+    house::{
+        AddDevice, Adding, AirReport, AskGraph, ByHand, Command, DeviceDetails, DeviceKind, Later, Layout, NewFirmware,
+        OldAppliance, OldAutomation, PreviewMessage, PreviewStep,
+    },
+    weather::WeatherHour,
 };
 use jiff::Timestamp;
 pub use line::{Caller, Door, Line, LineError, Reply, call};
@@ -87,6 +90,9 @@ pub enum Ask {
     InCode,
     /// Where the home is and what time it is there, for the rules. The answer is empty.
     Place { place: Place },
+    /// How the weather is at home, and the forecast, in the order of the time. Without hours, nobody knows. The answer is
+    /// empty.
+    Weather { hours: Vec<WeatherHour> },
     /// The rooms of the home and what is in them, for the rules. The answer is empty.
     Rooms { rooms: Rooms },
     /// How devices are that the hub reaches in another way, such as through a plugin. If they are `all`, the others are
@@ -298,6 +304,9 @@ pub struct GuestNow {
     /// Somebody set it by hand while an automation wants something else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by_hand: Option<ByHand>,
+    /// What somebody has planned for it. None if nothing can be, because it does nothing or the smart home is older.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub later: Option<Vec<Later>>,
 }
 
 /// A file with rules, as the smart home runs it. The hub has checked it and made JavaScript of it.

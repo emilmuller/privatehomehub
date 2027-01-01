@@ -7,13 +7,12 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use hub_automations::Origin;
 use hub_history::{History, HistoryError, Kind, Moment, Reading, Series};
 use hub_house_line::{News, OPEN_FILES, Row};
 use hub_matter::{Clock, Contact, Controller, Happened as Event, Heard, MatterError, Said, State, Value, Versions};
 use hub_protocol::house::{
     AUTOMATIC, AskGraph, ByHand, Command, Contact as ContactNow, ContactState, Fact, Graph, GraphColumn, GraphKind,
-    GraphMoment, Happened, Inside, MOST_COLUMNS, RESTART_IT,
+    GraphMoment, Happened, Inside, LATER, Later, MOST_COLUMNS, RESTART_IT,
 };
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::{Mutex, RwLock};
@@ -35,6 +34,7 @@ use crate::{
     importing::Import,
     matter::{self, Order, Values},
     network::{Drops, InThread, Looks},
+    plans::Plans,
     recorded::take_over,
     store::{Known, Last, Moves, Store, StoreError},
     unsaid::Unsaid,
@@ -95,6 +95,7 @@ pub(crate) struct Inner {
     pub desk: Desk,
     pub shelf: Shelf,
     pub rules: Rules,
+    pub plans: Plans,
     pub guests: Guests,
     /// Somebody adds a device that may need the Thread network.
     pub wants_thread: Notify,
@@ -133,6 +134,8 @@ pub(crate) struct Device {
     update: ForOne,
     /// The parts that somebody set by hand, by their rows.
     by_hand: BTreeMap<String, ByHand>,
+    /// What somebody has planned for a part, by its row.
+    later: BTreeMap<String, Vec<Later>>,
     /// When the device was started, if it says so.
     started: Option<Timestamp>,
     /// Since when this looks for it.
@@ -162,6 +165,7 @@ impl Device {
             rows: Vec::new(),
             update: ForOne::default(),
             by_hand: BTreeMap::new(),
+            later: BTreeMap::new(),
             started: None,
             begun: Timestamp::now(),
             is_new: false,
@@ -189,6 +193,10 @@ impl Device {
             row.details.by_hand = self.by_hand.get(&row.key).cloned();
             if row.details.by_hand.is_some() {
                 row.can.push(AUTOMATIC.into());
+            }
+            if !row.can.is_empty() {
+                row.can.push(LATER.into());
+                row.details.later = self.later.get(&row.key).cloned().unwrap_or_default();
             }
         }
         rows
@@ -284,6 +292,7 @@ impl SmartHome {
             desk: Desk::default(),
             shelf: Shelf::default(),
             rules: Rules::default(),
+            plans: Plans::default(),
             guests,
             wants_thread: Notify::new(),
             looks: Notify::new(),
@@ -754,16 +763,25 @@ impl SmartHome {
 
     /// Has a part of a device do something for somebody. Returns when the device has said that it does it.
     pub async fn order(&self, row: &str, command: &Command) -> Result<(), SmartHomeError> {
+        self.order_as(row, command, APP).await
+    }
+
+    /// The same, with what the history says about who started it.
+    pub(crate) async fn order_as(&self, row: &str, command: &Command, by: &'static str) -> Result<(), SmartHomeError> {
         if command.name == AUTOMATIC {
-            return self.0.rules.automatic(row, || self.remember(row, command, APP, None));
+            return self.0.rules.automatic(row, || self.remember(row, command, by, None));
         }
-        if let Some(done) = self.order_appliance(row, command).await {
-            return done;
-        }
+        // What an automation makes has its own plans.
         if let Some(done) = self.act(row, command).await {
             return done;
         }
-        self.order_by(row, command, false, None).await?;
+        if command.name == LATER {
+            return self.plan(row, command);
+        }
+        if let Some(done) = self.order_appliance(row, command, by).await {
+            return done;
+        }
+        self.order_by(row, command, false, by).await?;
         self.0.rules.by_hand(row, command);
         Ok(())
     }
@@ -780,20 +798,30 @@ impl SmartHome {
         self.show(device);
     }
 
+    /// Shows what is planned now for a part of a device.
+    pub(crate) fn has_plans(&self, row: &str) {
+        let Some((id, _)) = part_of(row) else { return };
+        let later = self.0.plans.of(row);
+        let mut devices = self.0.devices.lock();
+        let Some(device) = devices.get_mut(&id) else { return self.guest_has_plans(id, later) };
+        device.later.insert(row.into(), later);
+        self.show(device);
+    }
+
     /// The same for a rule, or for somebody if it's none. It goes into the history of the device, with how it went.
     pub(crate) async fn order_by(
         &self,
         row: &str,
         command: &Command,
         stays_off: bool,
-        by: Option<&Origin>,
+        by: &str,
     ) -> Result<(), SmartHomeError> {
         let done = self.order_now(row, command, stays_off).await;
         if done.is_err() {
             self.settle(Some(row));
         }
         let problem = done.as_ref().err().map(ToString::to_string);
-        self.remember(row, command, &self.0.rules.started_by(by), problem.as_deref());
+        self.remember(row, command, by, problem.as_deref());
         done
     }
 

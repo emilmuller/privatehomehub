@@ -131,6 +131,9 @@ export class Source extends Value {
   }
 
   /** `at` is for a value that has been so for longer than this program knows it. */
+  /** What somebody knows about later, such as a plan: gives back the content at the time of this look into the future. */
+  ahead: ((content: unknown, foresight: Foresight) => unknown) | undefined = undefined;
+
   set(content: unknown, at = Date.now()): void {
     if (same(this.latest, content)) return;
     this.latest = freeze(content);
@@ -161,12 +164,31 @@ export class Source extends Value {
  */
 export class Derived extends Value {
   readonly #work: () => unknown;
+  /** Its function keeps something from one time to the next, so it must not run for a time that isn't there yet. */
+  readonly remembers: boolean;
   /** The `version` that the content belongs to while this isn't hot. */
   #version = -1;
 
-  constructor(work: () => unknown, label: string | undefined) {
+  constructor(work: () => unknown, label: string | undefined, remembers = false) {
     super(MUTABLE | COLD, NOTHING_YET, label);
     this.#work = work;
+    this.remembers = remembers;
+  }
+
+  /** What the function gives back in a look into the future, where nothing of it is kept. */
+  foresee(): unknown {
+    if (running.includes(this)) throw new Error(`This depends on itself: ${[...running.slice(running.indexOf(this)), this].map(describe).join(" → ")}.`);
+    if (running.length >= DEEPEST) throw TOO_DEEP;
+    const depth = running.length;
+    running[depth] = this;
+    try {
+      return usable(this.#work());
+    } catch (error) {
+      return error instanceof UnknownValueError ? unknown : new Failure(error);
+    } finally {
+      running.length = depth;
+      asked.length = depth + 1;
+    }
   }
 
   /** Brings this up to date where the flags of the algorithm alone don't say how. */
@@ -305,6 +327,101 @@ export class Derived extends Value {
   }
 }
 
+/**
+ * What values will be if nothing happens but that the time goes on. It reads them at one moment after the other, and each
+ * time it finds out which one is the next where something may be different.
+ */
+export class Foresight {
+  /** The moment that it looks at. */
+  at: number;
+  /** The next one that is worth a look. */
+  #next = Infinity;
+  #now = new Map<Value, unknown>();
+  /** What each value was at the last of the moments before that it was needed for. */
+  readonly #last = new Map<Value, { readonly content: unknown; readonly at: number }>();
+  readonly #changedAt = new Map<Value, number>();
+
+  constructor(at: number) {
+    this.at = at;
+  }
+
+  goOn(): number {
+    for (const [value, content] of this.#now) this.#last.set(value, { content, at: this.at });
+    [this.at, this.#next, this.#now] = [this.#next, Infinity, new Map()];
+    return this.at;
+  }
+
+  last(value: Value): { readonly content: unknown; readonly at: number } | undefined {
+    return this.#last.get(value);
+  }
+
+  /** Something may be different from this moment on, if it isn't over yet. Says whether it is. */
+  comes(at: number): boolean {
+    if (at <= this.at) return true;
+    this.#next = Math.min(this.#next, at);
+    return false;
+  }
+
+  look(value: Value): unknown {
+    if (this.#now.has(value)) return this.#now.get(value);
+    const content = value instanceof Derived && !value.remembers ? value.foresee() : this.#really(value);
+    this.#now.set(value, content);
+    const last = this.#last.get(value);
+    if (last && !same(last.content, content)) this.#changedAt.set(value, this.at);
+    return content;
+  }
+
+  /** As it is now. Whoever looks into the future hears when that changes. */
+  #really(value: Value): unknown {
+    const content = lookReally(value);
+    return value instanceof Source && value.ahead ? value.ahead(content, this) : content;
+  }
+
+  changedAt(value: Value): number {
+    return this.#changedAt.get(value) ?? (lookReally(value), value.changedAt);
+  }
+}
+let foresight: Foresight | undefined;
+
+function lookReally(value: Value): unknown {
+  const outer = foresight;
+  foresight = undefined;
+  try {
+    bring(value);
+    return value.content;
+  } finally {
+    foresight = outer;
+  }
+}
+
+/**
+ * Looks at a value at each moment until then where it may be different, but not at more than `most`. Gives back the first
+ * one after the beginning.
+ */
+export function foresee(from: number, until: number, most: number, value: Value, see: (content: unknown, at: number) => void): number {
+  const outer = foresight;
+  const ahead = new Foresight(from);
+  foresight = ahead;
+  let first = Infinity;
+  try {
+    for (let count = 0; count < most && ahead.at <= until; count++) {
+      see(ahead.look(value), ahead.at);
+      const next = ahead.goOn();
+      if (!count) first = next;
+    }
+  } finally {
+    foresight = outer;
+  }
+  return first;
+}
+
+/** This moment, or in a look into the future the one that it's about. */
+export const now = (): number => foresight?.at ?? Date.now();
+/** See `Foresight.comes`. Undefined if this isn't a look into the future. */
+export const comes = (at: number): boolean | undefined => foresight?.comes(at);
+/** When a value has become what it is. Whoever asks has read it. */
+export const changedAt = (value: Value): number => foresight?.changedAt(value) ?? value.changedAt;
+
 let ages = 0;
 
 /** Calls `look` each time that a value has changed. */
@@ -429,12 +546,19 @@ function bring(value: Value): void {
 }
 
 export function read(value: Value): unknown {
+  if (foresight) {
+    const content = foresight.look(value);
+    if (content instanceof Failure) throw content.error;
+    if (content === unknown) throw STILL_UNKNOWN;
+    return content;
+  }
   bring(value);
   return value.flags & BAD ? fail(value) : value.content;
 }
 
 /** Reads the content as it is, also if it is unknown or a failure. */
 export function look(value: Value): unknown {
+  if (foresight) return foresight.look(value);
   bring(value);
   return value.content;
 }

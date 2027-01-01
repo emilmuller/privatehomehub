@@ -86,6 +86,23 @@ pub struct Origin {
     pub at: Option<String>,
 }
 
+/// The weather from one moment until another, in the units of the hub. See `weather.ts` in `packages/home`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct WeatherHour {
+    /// In milliseconds since 1970.
+    pub from: i64,
+    pub until: i64,
+    pub temperature: f64,
+    /// In millimetres per hour.
+    pub precipitation: f64,
+    /// In metres per second.
+    pub wind: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gusts: Option<f64>,
+    /// In percent.
+    pub clouds: f64,
+}
+
 pub(crate) enum Do {
     Files(Vec<RuleFile>),
     Hear(Vec<Told>),
@@ -94,7 +111,9 @@ pub(crate) enum Do {
     Happened { device: String, row: String, event: String },
     Answered { order: u64, problem: Option<String> },
     Place(Option<(f64, f64)>),
+    Weather(Vec<WeatherHour>),
     Arrange(Layout),
+    Learned(BTreeMap<String, Value>),
     Act { row: String, command: Command, done: Answer<bool> },
     ByHand { row: String, command: Command },
     Automatic { row: String },
@@ -168,6 +187,16 @@ impl Automations {
     /// The rooms and floors of the home from now on, and what is in them.
     pub fn arrange(&self, layout: Layout) {
         self.send(Do::Arrange(layout));
+    }
+
+    /// The weather at home, in the order of the time: how it is, and the forecast. Empty if nobody knows.
+    pub fn weather(&self, hours: Vec<WeatherHour>) {
+        self.send(Do::Weather(hours));
+    }
+
+    /// What the history says about virtual devices, by the keys of their rows. See `Learned` in `packages/home`.
+    pub fn learned(&self, all: BTreeMap<String, Value>) {
+        self.send(Do::Learned(all));
     }
 
     /// Somebody wants something from a virtual device. Answers whether it knew what to do.
@@ -354,6 +383,7 @@ pub(crate) struct Engine<A> {
     /// Somebody has said what should run.
     is_told: bool,
     place: Value,
+    weather: Value,
     layout: Layout,
     claims: Claims,
     /// What is wanted from appliances.
@@ -373,6 +403,8 @@ pub(crate) struct Engine<A> {
     hands: Vec<Hand>,
     /// As the app shows them.
     by_hand: BTreeMap<String, ByHand>,
+    /// What the history says about virtual devices, by the keys of their rows.
+    learned: BTreeMap<String, Value>,
     last_order: u64,
     /// What the devices are told at the end of this round.
     to_tell: Vec<ToSend>,
@@ -416,6 +448,7 @@ impl<A: Around> Engine<A> {
             saved_virtuals,
             is_told: false,
             place: Value::Null,
+            weather: json!([]),
             layout: Layout::default(),
             shared: HashMap::new(),
             shares: HashMap::new(),
@@ -426,6 +459,7 @@ impl<A: Around> Engine<A> {
             since,
             hands,
             by_hand: BTreeMap::new(),
+            learned: BTreeMap::new(),
             last_order: 0,
             to_tell: Vec::new(),
             watched: BTreeMap::new(),
@@ -694,6 +728,14 @@ impl<A: Around> Engine<A> {
                 let place = self.place.clone();
                 self.each(|group| group.take::<Value>("place", &json!([place])).map(drop));
             }
+            Do::Weather(hours) => {
+                let weather = json!(hours);
+                if self.weather != weather {
+                    self.weather = weather;
+                    let weather = json!([self.weather]);
+                    self.each(|group| group.take::<Value>("weather", &weather).map(drop));
+                }
+            }
             Do::Arrange(layout) => {
                 if self.layout != layout {
                     self.layout = layout;
@@ -701,11 +743,15 @@ impl<A: Around> Engine<A> {
                     self.each(|group| group.take::<Value>("arrange", &layout).map(drop));
                 }
             }
+            Do::Learned(all) => {
+                let before = std::mem::replace(&mut self.learned, all);
+                let all: BTreeSet<&String> = before.keys().chain(self.learned.keys()).collect();
+                let is_news = |row: &&&String| before.get(**row) != self.learned.get(**row);
+                let news: Vec<String> = all.iter().filter(is_news).map(|row| (*row).clone()).collect();
+                news.iter().for_each(|row| self.tell_learned(row));
+            }
             Do::Act { row, command, done } => {
-                let does = self.act(&row, &command);
-                if does {
-                    self.by_hand(&row, &command);
-                }
+                let does = self.act_by_hand(&row, &command);
                 if let Some(power) = self.power_of_lamp(&row, &command)
                     && self.act(&row, &power)
                 {
@@ -996,6 +1042,7 @@ impl<A: Around> Engine<A> {
         let saved = move |file: &str| store.saved(file);
         let before = Before {
             place: &self.place,
+            weather: &self.weather,
             layout: &self.layout,
             devices: &devices,
             lent: &lent,
@@ -1218,6 +1265,21 @@ impl<A: Around> Engine<A> {
             .flatten()
             .and_then(|group| self.with(group, |group| group.take("act", &json!([row, command]))))
             .unwrap_or(false)
+    }
+
+    fn act_by_hand(&mut self, row: &str, command: &Command) -> bool {
+        let does = self.act(row, command);
+        if does {
+            self.by_hand(row, command);
+        }
+        does
+    }
+
+    fn tell_learned(&mut self, row: &str) {
+        let what = self.learned.get(row).cloned().unwrap_or_default();
+        if let Some(group) = self.maker(row).flatten() {
+            self.with(group, |group| group.take::<Value>("learned", &json!([row, what])).map(drop));
+        }
     }
 
     /// Whether a `keep` wants something of this part of a device right now.
@@ -1448,6 +1510,9 @@ impl<A: Around> Engine<A> {
                 }
                 let made_by = self.files.iter().find(|known| known.name == file);
                 let seen_by = made_by.map_or(SeenBy::Unknown, SeenBy::of);
+                if before.is_none_or(|known| known.group != Some(group)) && self.learned.contains_key(&told.id) {
+                    later.push_back(Later::Learned { row: told.id.clone() });
+                }
                 let now = Virtual { group: Some(group), told: told.clone(), seen_by: seen_by.clone() };
                 self.virtuals.insert(told.id.clone(), now);
                 if is_news {
@@ -1468,6 +1533,11 @@ impl<A: Around> Engine<A> {
             "lend" => {
                 let (file, name, lent) = (text(next()), next(), next());
                 later.push_back(Later::Lend { now: json!([file, name, lent]), file });
+            }
+            "due" => {
+                let (row, command) = (text(next()), next());
+                let Some(command) = read(command) else { return };
+                later.push_back(Later::Due { row, command });
             }
             "save" => {
                 let (file, name, value) = (text(next()), text(next()), next());
@@ -1494,6 +1564,12 @@ impl<A: Around> Engine<A> {
     fn do_later(&mut self, later: Later) {
         match later {
             Later::Tell { group, seen_by, told } => self.tell_groups(Some(group), &seen_by, &[told]),
+            Later::Due { row, command } => {
+                if self.act_by_hand(&row, &command) {
+                    self.around.was_due(&row, &command);
+                }
+            }
+            Later::Learned { row } => self.tell_learned(&row),
             Later::Lend { file, now } => self.tell_borrowers(&file, &[now]),
             Later::Forget { id, seen_by } => self.is_gone(&id, |files| seen_by.has(files)),
             Later::Order { group, number, row, command, origin } => {
@@ -1628,6 +1704,14 @@ enum Later {
     Forget {
         id: String,
         seen_by: SeenBy,
+    },
+    /// What somebody has planned for a virtual device.
+    Due {
+        row: String,
+        command: Command,
+    },
+    Learned {
+        row: String,
     },
     /// A value that files of other engines use from this one.
     Lend {

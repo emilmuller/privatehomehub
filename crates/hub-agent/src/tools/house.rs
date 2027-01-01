@@ -7,14 +7,15 @@ use hub_protocol::{
     ai::Area,
     changes::{ChangedThing, How, Said},
     children::ChildArea,
-    house::{Command, Device, Floor, Layout, Room, is_same},
+    house::{Command, Device, Floor, LATER, Later, Layout, Room, is_same},
 };
+use jiff::tz::TimeZone;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::{Failure, Job, Output, Request, Sent, Work, capital};
-use crate::{account::Account, backs::Back};
+use crate::{account::Account, backs::Back, clock};
 
 pub const USE_DEVICES: &str = "use_devices";
 const AT_ONCE: usize = 8;
@@ -47,6 +48,13 @@ struct Order {
     /// #ffb46b, for mode one of its modes.
     #[serde(default)]
     to: Option<To>,
+    /// Only for what should happen later, once: when, such as 2026-12-24T08:00. The hub then does it automatically, also if
+    /// nobody is there. One plan per time, so a stay away from Friday to Sunday is two orders.
+    #[serde(default)]
+    at: Option<String>,
+    /// True to cancel what is planned. do and at say which plan, and without at it's every plan of that kind.
+    #[serde(default)]
+    cancel: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -111,7 +119,7 @@ fn called<'a, T>(
 }
 
 /// Which devices should do what. Fails if one of them is not there or cannot do it, before anything happens.
-fn plan(all: &[Device], layout: &Layout, orders: &[Order]) -> Result<Vec<(Device, Command)>, Failure> {
+fn plan(all: &[Device], layout: &Layout, orders: &[Order], zone: &TimeZone) -> Result<Vec<(Device, Command)>, Failure> {
     let mut plan: Vec<(Device, Command)> = Vec::new();
     for order in orders {
         let to = match &order.to {
@@ -119,6 +127,7 @@ fn plan(all: &[Device], layout: &Layout, orders: &[Order]) -> Result<Vec<(Device
             Some(To::Number(number)) => (*number).into(),
             Some(To::Text(text)) => text.as_str().into(),
         };
+        let at = order.at.as_ref().map(|at| clock::read(at, zone)).transpose().map_err(Failure)?;
         let names = |room: &Room| vec![room.name.clone(), layout.full_name(room)];
         let rooms = order.room.as_ref().map(|name| called(&layout.rooms, names, "room", name)).transpose()?;
         let names = |floor: &Floor| vec![floor.name.clone()];
@@ -149,6 +158,27 @@ fn plan(all: &[Device], layout: &Layout, orders: &[Order]) -> Result<Vec<(Device
         }
         for device in found {
             let command = Command { name: order.does.trim().to_lowercase(), to: to.clone() };
+            if order.cancel {
+                let is_meant = |plan: &&Later| {
+                    plan.is_planned && plan.command.name == command.name && at.is_none_or(|at| at == plan.at)
+                };
+                let cancelled: Vec<_> = device.details.later.iter().filter(is_meant).map(Later::cancels).collect();
+                // For a whole room, most of them have no plan.
+                if cancelled.is_empty() && !order.devices.is_empty() {
+                    let planned = coming(device, zone).unwrap_or_else(|| "Nothing is planned".into());
+                    let what = format!("There is no such plan for {}", device.name);
+                    return Err(Failure(format!("{what}. {planned}")));
+                }
+                plan.extend(cancelled.into_iter().map(|command| (device.clone(), command)));
+                continue;
+            }
+            let command = match at {
+                Some(_) if !device.can(LATER) => {
+                    return Err(Failure(format!("Nothing can be planned for {}. Use create_schedule", device.name)));
+                }
+                Some(at) => command.later(at),
+                None => command,
+            };
             plan.push((device.clone(), command.check(device).map_err(Failure)?));
         }
     }
@@ -171,26 +201,67 @@ fn way_back(device: &Device, command: &Command) -> Option<Vec<Command>> {
         "warmth" => to("warmth", device.details.warmth)?,
         "color" => vec![Command::to("color", device.details.color.clone()?)],
         "mode" => vec![Command::to("mode", device.mode.clone()?)],
+        LATER => return Some(plans_back(device, command)),
         _ => return None,
     };
-    let is_possible = |command: &Command| device.can(&command.name) && !device.needs_care(&command.name);
+    let is_possible = |command: &Command| device.can(&command.name) && !device.needs_care(command);
     old.iter().all(is_possible).then_some(old)
 }
 
+/// What brings the plans of a device back to what they are now.
+fn plans_back(device: &Device, command: &Command) -> Vec<Command> {
+    let planned = |plans: &[Later]| plans.iter().filter(|plan| plan.is_planned).cloned().collect::<Vec<_>>();
+    let (old, mut new) = (planned(&device.details.later), device.details.later.clone());
+    Later::change(&mut new, command);
+    let new = planned(&new);
+    let gone = new.iter().filter(|plan| !old.contains(plan)).map(Later::cancels);
+    let back = old.iter().filter(|plan| !new.contains(plan)).map(|plan| plan.command.clone().later(plan.at));
+    gone.chain(back).collect()
+}
+
 /// Such as "On" or "Level 40", for people.
-fn in_words(command: &Command) -> Said {
+fn in_words(command: &Command) -> String {
     let name = capital(&command.name.replace('_', " "));
     match &command.to {
-        Value::Null => name.into(),
-        Value::String(value) => format!("{name} {value}").into(),
-        value => format!("{name} {value}").into(),
+        Value::Null => name,
+        Value::String(value) => format!("{name} {value}"),
+        value => format!("{name} {value}"),
     }
+}
+
+/// How a device was and how it is after the command, or the same about its plans.
+fn change_of(device: &Device, command: &Command, back: &[Command], zone: &TimeZone) -> ChangedThing {
+    let told = ChangedThing::new(How::Changed, "device", device.id, &*device.name);
+    if command.name != LATER {
+        return told.with("State", back.first().map(|back| in_words(back).into()), Said::from(in_words(command)));
+    }
+    let said = |commands: &[Command]| {
+        let plans: Vec<String> = commands.iter().filter_map(Command::plans).map(|plan| in_plan(&plan, zone)).collect();
+        (!plans.is_empty()).then(|| Said::from(plans.join(", ")))
+    };
+    told.with("Scheduled", said(back), said(std::slice::from_ref(command)))
+}
+
+/// Such as "Target 21 at 2026-12-24 08:00".
+fn in_plan(plan: &Later, zone: &TimeZone) -> String {
+    format!("{} at {}", in_words(&plan.command), zone.to_datetime(plan.at).strftime("%Y-%m-%d %H:%M"))
+}
+
+/// What is going to happen with a device, as far as anybody knows.
+pub(super) fn coming(device: &Device, zone: &TimeZone) -> Option<String> {
+    let one = |plan: &Later| {
+        let why = if plan.is_planned { "planned" } else { "by an automation" };
+        let starts = plan.starts.map(|at| format!(", starts at {}", zone.to_datetime(at).strftime("%Y-%m-%d %H:%M")));
+        format!("{} ({why}{})", in_plan(plan, zone), starts.unwrap_or_default())
+    };
+    let all: Vec<String> = device.details.later.iter().map(one).collect();
+    (!all.is_empty()).then(|| format!("Coming: {}", all.join(", ")))
 }
 
 async fn planned(work: &Work, input: &UseInput) -> Result<Vec<(Device, Command)>, Failure> {
     let plugins = &work.account.hub.plugins;
     let (devices, layout) = (plugins.devices().await?, plugins.layout().await?);
-    plan(&devices, &layout, &input.orders)
+    plan(&devices, &layout, &input.orders, &clock::zone(&work.account.time_zone().await?))
 }
 
 pub struct UseDevices;
@@ -199,11 +270,15 @@ impl Job for UseDevices {
     type Input = UseInput;
     const NAME: &'static str = USE_DEVICES;
     const ABOUT: &'static str = "Does something with devices in the house, as many as you like in one call: lamps, \
-        heating, blinds, locks, speakers, scenes. What there is and how it is now is in house_devices in home, together \
-        with entities, and its column can has the commands each one understands. Just do it when someone asks. The hub asks them automatically for what needs care, such as opening a lock. It answers with how the devices are \
-        afterwards. For what should happen again and again, or as soon as something else happens in the house, write an \
-        automation with save_automation if you have it, because it runs without you. Plan everything else that is for \
-        later with create_schedule.";
+        heating, blinds, locks, speakers, scenes. What there is and how it is now is in house_devices in home, \
+        together with entities, and its column can has the commands each one understands. Just do it when someone \
+        asks. The hub asks them automatically for what needs care, such as opening a lock. It answers with how the \
+        devices are afterwards. Something for later, once, is an order with at: closing the blinds tonight at ten, \
+        or the mode of the house for when they come home. Rooms with a thermostat start heating before that, so that \
+        they are warm in time, and you don't have to work out when. Set the mode or the target for the time when \
+        they want it. For what should happen again and again, or as soon as something else happens in the house, \
+        write an automation with save_automation if you have it, because it runs without you. What you have to think \
+        about at that time is for create_schedule.";
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Devices);
     const CARE: Option<ChildArea> = Some(ChildArea::Devices);
@@ -214,14 +289,20 @@ impl Job for UseDevices {
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let plan = planned(work, input).await?;
-        let careful: Vec<_> = plan.iter().filter(|(device, command)| device.needs_care(&command.name)).collect();
+        let careful: Vec<_> = plan.iter().filter(|(device, command)| device.needs_care(command)).collect();
         if careful.is_empty() {
             return Ok(None);
         }
-        let key = careful.iter().map(|(device, command)| format!("{}={}", device.id, command.name));
+        let zone = clock::zone(&work.account.time_zone().await?);
+        // Whoever always allows something now hasn't said that it may happen when nobody is there.
+        let key = careful.iter().map(|(device, command)| match command.plans() {
+            Some(_) => format!("{}={LATER} {}", device.id, command.does()),
+            None => format!("{}={}", device.id, command.name),
+        });
         let lines = careful.iter().map(|(device, command)| {
             let room = device.room.as_deref().map(|room| format!(" ({room})")).unwrap_or_default();
-            format!("{}{room}: {}", device.name, command.name)
+            let what = command.plans().map_or_else(|| command.name.clone(), |plan| in_plan(&plan, &zone));
+            format!("{}{room}: {what}", device.name)
         });
         Ok(Some(Request {
             keys: vec![format!("house:{}", key.collect::<Vec<_>>().join(","))],
@@ -237,7 +318,7 @@ impl Job for UseDevices {
         let plan = planned(work, input).await?;
         let sent = plan.iter().filter_map(|(device, command)| {
             let ability = abilities.iter().find(|ability| ability.plugin == device.plugin)?;
-            let what = format!("{}: {}", device.name, command.name);
+            let what = format!("{}: {}", device.name, command.does());
             (!ability.reaches.is_empty()).then(|| Sent { to: ability.reaches.join(", "), what })
         });
         Ok(sent.collect())
@@ -246,12 +327,11 @@ impl Job for UseDevices {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let plugins = &work.account.hub.plugins;
         let plan = planned(work, &input).await?;
+        let zone = clock::zone(&work.account.time_zone().await?);
         for (device, command) in &plan {
             match way_back(device, command) {
                 Some(commands) => {
-                    let (was, now) = (commands.first().map(in_words), in_words(command));
-                    let told =
-                        ChangedThing::new(How::Changed, "device", device.id, &*device.name).with("State", was, now);
+                    let told = change_of(device, command, &commands, &zone);
                     work.can_go_back(Back::Device { id: device.id, commands }, vec![told]).await?;
                 }
                 None if work.is_unasked() => {
@@ -278,7 +358,10 @@ impl Job for UseDevices {
         let now = plugins.devices().await?;
         let lines = done.iter().map(|(device, done)| match done {
             Err(why) => format!("{}: failed: {why}", device.name),
-            Ok(()) => describe(now.iter().find(|known| known.id == device.id).unwrap_or(device)),
+            Ok(()) => {
+                let device = now.iter().find(|known| known.id == device.id).unwrap_or(device);
+                [Some(describe(device)), coming(device, &zone)].into_iter().flatten().collect::<Vec<_>>().join(". ")
+            }
         });
         Ok(lines.collect::<Vec<_>>().join("\n").into())
     }
@@ -400,7 +483,7 @@ mod tests {
     fn orders_reach_the_right_devices() {
         let order = |order: Value| {
             let orders = [Order::deserialize(order).unwrap()];
-            let plan = plan(&house(), &home(), &orders).map_err(|failure| failure.0)?;
+            let plan = plan(&house(), &home(), &orders, &TimeZone::UTC).map_err(|failure| failure.0)?;
             Ok::<_, String>(plan.iter().map(|(device, _)| device.id.as_u128()).collect::<Vec<_>>())
         };
         assert_eq!(order(json!({ "kind": "light", "do": "off" })), Ok(vec![1, 2, 4, 5]));
@@ -427,13 +510,46 @@ mod tests {
         house.push(plug);
         (house[4].parts, house[4].what) = (Some(vec![id(6)]), Some("string_lights".into()));
         let order = |order: Value| {
-            let plan = plan(&house, &home(), &[Order::deserialize(order).unwrap()]).map_err(|failure| failure.0)?;
+            let orders = [Order::deserialize(order).unwrap()];
+            let plan = plan(&house, &home(), &orders, &TimeZone::UTC).map_err(|failure| failure.0)?;
             Ok::<_, String>(plan.iter().map(|(device, _)| device.id.as_u128()).collect::<Vec<_>>())
         };
         assert_eq!(order(json!({ "kind": "light", "do": "off" })), Ok(vec![1, 2, 4, 5]));
         assert_eq!(order(json!({ "devices": ["porch"], "do": "off" })), Ok(vec![5]));
         assert_eq!(order(json!({ "devices": [id(6)], "do": "off" })), Ok(vec![6]), "who says so means it");
         assert!(all_by_room(&house, &home()).unwrap().ends_with("- No room: Porch (light, string_lights)"));
+    }
+
+    #[test]
+    fn what_is_planned_can_be_cancelled_and_undone() {
+        let (mut house, zone) = (house(), TimeZone::UTC);
+        house[2].can.push(LATER.into());
+        let order = |house: &[Device], order: Value| {
+            let orders = [Order::deserialize(order).unwrap()];
+            plan(house, &home(), &orders, &zone).map(|mut plan| plan.remove(0).1).map_err(|failure| failure.0)
+        };
+        let day = zone.to_datetime(jiff::Timestamp::now()).date().tomorrow().unwrap();
+        let (evening, morning) = (format!("{day}T22:00"), format!("{day}T08:00"));
+        let close = order(&house, json!({ "devices": ["Blinds"], "do": "close", "at": evening })).unwrap();
+        assert_eq!((close.does(), plans_back(&house[2], &close)[0].plans()), ("close", None));
+        Later::change(&mut house[2].details.later, &close);
+        assert_eq!(coming(&house[2], &zone), Some(format!("Coming: Close at {day} 22:00 (planned)")));
+
+        // Another one at the same time is instead of it, and going back brings it again.
+        let open = order(&house, json!({ "devices": ["Blinds"], "do": "open", "at": evening })).unwrap();
+        let back = way_back(&house[2], &open).unwrap();
+        assert_eq!(back.iter().map(|command| command.plans().is_some()).collect::<Vec<_>>(), [false, true]);
+        let told = change_of(&house[2], &open, &back, &zone);
+        assert!(format!("{told:?}").contains(&format!("Close at {day} 22:00")));
+
+        let cancel = |at: Option<&str>, does: &str| {
+            order(&house, json!({ "devices": ["Blinds"], "do": does, "at": at, "cancel": true }))
+        };
+        assert_eq!(cancel(None, "close").unwrap(), house[2].details.later[0].cancels());
+        assert!(cancel(Some(&*morning), "close").unwrap_err().contains("22:00 (planned)"));
+        assert!(cancel(None, "open").is_err());
+        let porch = order(&house, json!({ "devices": ["Porch"], "do": "off", "at": evening }));
+        assert!(porch.unwrap_err().contains("create_schedule"));
     }
 
     #[test]

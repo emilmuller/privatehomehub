@@ -35,6 +35,14 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
   next time.
 - **Times of day are those at home,** also if the person who asks is somewhere else. If they name a time from there, ask
   which one they mean, or convert it and say so.
+- **Something for once,** such as "I'm back tomorrow at ten" or "vacation until Sunday", needs no automation. Use
+  `use_devices` with `at`, which sets the `Mode` of the house, a target or any other device at that time. Rules know what is
+  planned, so a room is warm in time.
+- **What comes next** can be read as well: `value.ahead("6 h")` has each change that is known by now, as `{ at, value }`. It
+  knows `time`, `sun`, what people have planned and the forecast, but nothing that comes from `Date.now()`.
+- **The weather at home** is in `weather` from `"home"`: `temperature`, `isWet`, `precipitation`, `wind`, `gusts` and `clouds`,
+  each with what the forecast says: `weather.temperature.ahead("24 h")`. It's unknown if the home has no address yet or the
+  hub has been offline for days, so say with `ifUnknown` what should happen then.
 - **All devices of a kind** are in `devices` from `"home"`, not from `"devices"`, and it also has those that come later:
   `for (const light of devices.of(Light)) light.turnOff();`
 - **A lamp, fan or heater on a plug** is a device of its own, as `Light`, `Fan` or `Heater`. Use it and not its plug: it stays
@@ -101,6 +109,26 @@ whenever(waterButton.pressed, async () => {
 });
 ```
 
+The forecast decides about something:
+
+```ts
+import { at, computed, delayAsync, weather, whenever } from "home";
+import { gardenValve } from "devices";
+
+const coming = weather.isWet.ahead("12 h");
+const staysDry = computed(() => !weather.isWet() && !coming().some((change) => change.value), { label: "No rain today" });
+
+whenever(at("06:00"), async () => {
+  if (!staysDry.ifUnknown(true)) return;
+  gardenValve.open();
+  try {
+    await delayAsync("20 min");
+  } finally {
+    gardenValve.close();
+  }
+}, { label: "Water the garden" });
+```
+
 **Tests say what it should do** and try it out. The hub runs them in a home where nothing is real, before it saves this
 automation or another one that it uses, so a later change can't break what the person has asked for. People read the
 sentences in the app, so write them in their words, one for each thing that they said, also for the exceptions. Write some when
@@ -125,10 +153,11 @@ test("When someone walks through the hall in the dark, the lamp turns on, and of
 
 Each test begins at midnight, on a Wednesday in March when the sun is up from about 6 to 18, or with `{ on: "2026-12-24" }`
 after the function on another day. Everything is at rest then: lights, plugs and heaters are off, doors are closed, nobody
-moves, it's 20 °C, and settings are as the code says. `home.setAsync` is what a device measures or what somebody sets, which
-counts as by hand for a lamp. `home.happensAsync(button.pressed)` is for events, and `home.messages` has what `tell` has sent.
-If a test fails, you read what had happened in it until then. Correct the rule, and a test only if the person wants something
-else now.
+moves, it's 20 °C inside and 10 °C outside, dry with a light wind, and settings are as the code says. `home.setAsync` is
+what a device measures or what somebody sets, which counts as by hand for a lamp. `home.happensAsync(button.pressed)` is for
+events, and `home.messages` has what `tell` has sent. `home.setWeatherAsync({ for: "3 h" }, { precipitation: millimeters(2)
+})` is the weather from now on, and the forecast. If a test fails, you read what had happened in it until then. Correct the
+rule, and a test only if the person wants something else now.
 
 **The temperature of a room** is a `RoomThermostat`. It shows up in the app as a thermostat with one target, and whatever
 heats the room reaches it: a heater on a plug, a real thermostat or a heat pump, the best first. Don't write these rules
@@ -144,6 +173,10 @@ export const roomTemperature = new RoomThermostat("Bedroom", {
   target: celsius(21),
 });
 ```
+
+The room starts to heat early enough to be warm in time. It looks ahead at what its target will be, through a mode of the
+house or a time of day, and the hub learns from the history how fast this room gets warm in which weather. So write down when
+it should be warm, never when it should start. `earlyStart: false` turns that off. In a test, it takes about an hour for 1°.
 
 What cools the room goes into `coolWith` in the same way, such as a heat pump or a fan. Its mode is then "heat", "cool" or
 "off", and people choose it in the app. It never heats and cools at the same time, and only changes between the two if

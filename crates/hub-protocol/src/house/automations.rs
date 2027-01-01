@@ -123,6 +123,8 @@ pub struct RuleNow {
     pub is_running: bool,
     /// What a rule that keeps something wants it to be right now.
     pub keeps: Option<Reason>,
+    /// When it will want something else in the coming day, if nothing happens but that the time goes on, and what.
+    pub next: Option<Next>,
     /// Another automation wants something else for the same device and comes first. This is its name, or nothing in it if
     /// this person can't see that one.
     pub decided_by: Option<String>,
@@ -145,6 +147,14 @@ pub enum RuleKind {
     #[default]
     #[serde(other)]
     Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Next {
+    pub at: Timestamp,
+    pub value: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
 }
 
 /// Something that a rule depends on, and what that comes from.

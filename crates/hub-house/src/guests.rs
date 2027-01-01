@@ -12,7 +12,9 @@ use std::{
 use hub_automations::Told;
 use hub_history::{Kind, Reading, Series};
 use hub_house_line::{Appliance, Guest, GuestNow, News, Row};
-use hub_protocol::house::{ByHand, Command, Contact, ContactState, DeviceKind, Fact, Happened, Inside, ValueNow};
+use hub_protocol::house::{
+    ByHand, Command, Contact, ContactState, DeviceKind, Fact, Happened, Inside, LATER, Later, ValueNow,
+};
 use jiff::Timestamp;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -58,6 +60,7 @@ pub(crate) struct Visitor {
     values: BTreeMap<&'static str, Timestamp>,
     happened: VecDeque<Happened>,
     by_hand: Option<ByHand>,
+    pub later: Vec<Later>,
     /// Something is not in the store yet.
     pub is_new: bool,
     /// Something was not told yet.
@@ -166,6 +169,7 @@ impl Visitor {
             values,
             happened: VecDeque::new(),
             by_hand: None,
+            later: Vec::new(),
             is_new: false,
             is_untold: false,
             parts: BTreeMap::new(),
@@ -179,6 +183,10 @@ impl Visitor {
     pub fn row(&self) -> Row {
         let mut row = self.known.guest.row.clone();
         row.details.by_hand = self.by_hand.clone().or(row.details.by_hand);
+        if let Some(later) = self.later() {
+            row.details.later = later;
+            row.can.push(LATER.into());
+        }
         row
     }
 
@@ -192,9 +200,15 @@ impl Visitor {
         })
     }
 
+    /// What is planned for it, if it does something at all. The row of an appliance has that already.
+    fn later(&self) -> Option<Vec<Later>> {
+        let does = self.known.appliance.is_none() && !self.known.guest.row.can.is_empty();
+        does.then(|| self.later.clone())
+    }
+
     fn now(&self) -> GuestNow {
         let graph = says(&self.known.guest.row).first().map(|one| one.key.to_owned());
-        GuestNow { id: self.known.guest.id, graph, by_hand: self.by_hand.clone() }
+        GuestNow { id: self.known.guest.id, graph, by_hand: self.by_hand.clone(), later: self.later() }
     }
 
     fn look(&self) -> Inside {
@@ -295,6 +309,7 @@ impl SmartHome {
                 guest.row.reachable = false;
                 let mut visitor = Visitor::new(Known { guest, added_at: at, in_code: None, appliance: None }, at);
                 visitor.is_new = true;
+                visitor.later = self.0.plans.of(&Guest::key(visitor.known.guest.id));
                 visitor
             });
             if visitor.known.guest != guest {
@@ -390,9 +405,21 @@ impl SmartHome {
     }
 
     pub(crate) fn guest_is_by_hand(&self, id: Uuid, by_hand: Option<ByHand>) {
+        self.change_guest(id, |visitor| visitor.by_hand = by_hand);
+    }
+
+    pub(crate) fn guest_has_plans(&self, id: Uuid, later: Vec<Later>) {
+        self.change_guest(id, |visitor| visitor.later = later);
+    }
+
+    fn change_guest(&self, id: Uuid, change: impl FnOnce(&mut Visitor)) {
         let mut all = self.0.guests.all.lock();
         let Some(visitor) = all.get_mut(&id) else { return };
-        visitor.by_hand = by_hand;
+        change(visitor);
+        if visitor.known.appliance.is_some() {
+            self.see_appliance(visitor, Timestamp::now());
+            return;
+        }
         self.tell(News::Guests { guests: vec![visitor.now()] });
         let row = visitor.row();
         let heard = self.parts_are_now(&mut all, &[row], &[], Timestamp::now());

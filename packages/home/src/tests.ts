@@ -12,7 +12,8 @@ import { isVirtualDevice, rowNow, whereItHappens } from "./real.ts";
 import { keysOf } from "./rooms.ts";
 import { claimOf, offeredAs, rowOf } from "./state.ts";
 import { table, traitsOf, type Property } from "./table.ts";
-import { unitOf } from "./units.ts";
+import { unitOf, type Percent, type Precipitation, type Speed, type Temperature } from "./units.ts";
+import { setWeather } from "./weather.ts";
 
 /** A message that an automation has sent during a test. */
 export interface Message {
@@ -38,8 +39,25 @@ export interface TestHome {
   disconnectAsync(device: Device): Promise<void>;
   /** It is back, the way it was. */
   reconnectAsync(device: Device): Promise<void>;
+  /**
+   * The weather from now on, one after the other, which is also the forecast. This is dry for three hours, and then it rains:
+   * `await home.setWeatherAsync({ for: "3 h" }, { precipitation: millimeters(2) })`.
+   */
+  setWeatherAsync(...weather: readonly TestWeather[]): Promise<void>;
   /** All messages so far, the newest last. None of them reaches anybody. */
   readonly messages: readonly Message[];
+}
+
+/** Some weather in a test. What is left out is as it was at the start: 10 °C outside, dry, a light wind and some clouds. */
+export interface TestWeather {
+  /** How long it stays like that. The last one stays until the end. */
+  readonly for?: Time;
+  readonly temperature?: Temperature;
+  /** In an hour. */
+  readonly precipitation?: Precipitation;
+  readonly wind?: Speed;
+  readonly gusts?: Speed;
+  readonly clouds?: Percent;
 }
 
 export interface TestOptions {
@@ -160,9 +178,41 @@ const home: TestHome = {
   disconnectAsync: (device) => connectedAsync(device, false),
   reconnectAsync: (device) => connectedAsync(device, true),
 
+  setWeatherAsync(...weather) {
+    now();
+    let from = Date.now();
+    const hours = weather.map((one, index) => {
+      if (one.for === undefined && index < weather.length - 1) throw new TypeError("Only the last weather can stay until the end. Say how long with `for`.");
+      const until = one.for === undefined ? from + FOREVER : from + milliseconds(one.for);
+      const hour = { ...MILD, ...inNumbers(one), from, until };
+      from = until;
+      return hour;
+    });
+    setWeather(hours);
+    return stepAsync({}, weather.map(inShort).join(", then "));
+  },
+
   get messages() {
     return now().messages;
   },
+};
+
+/** Longer than any test. */
+const FOREVER = milliseconds("30 days");
+/** How the weather is in every test until it says something else. The host begins with the same. */
+const MILD = { temperature: 10, precipitation: 0, wind: 2, clouds: 50 };
+
+const inNumbers = ({ temperature, precipitation, wind, gusts, clouds }: TestWeather) => ({
+  ...(temperature && { temperature: temperature.celsius }),
+  ...(precipitation && { precipitation: precipitation.millimeters }),
+  ...(wind && { wind: wind.metersPerSecond }),
+  ...(gusts && { gusts: gusts.metersPerSecond }),
+  ...(clouds && { clouds: clouds.value }),
+});
+
+const inShort = ({ for: time, ...weather }: TestWeather): string => {
+  const words = Object.entries(weather).map(([name, value]) => `${name} ${inWords(value)}`).join(", ") || "mild and dry";
+  return `Weather: ${words}${time === undefined ? "" : ` for ${time}`}`;
 };
 
 function connectedAsync(device: Device, isConnected: boolean): Promise<void> {
@@ -170,7 +220,7 @@ function connectedAsync(device: Device, isConnected: boolean): Promise<void> {
   return stepAsync({ rows: keysOf(device), connected: isConnected }, `${device.name}: ${isConnected ? "connected" : "offline"}`);
 }
 
-/** Somebody would get this now. */
+/** Keeps a message that would be sent now. */
 export const noteMessage = (to: string, words: string): void => void running?.messages.push({ to, words });
 
 /** The tests of a file, in the order in which they are in it. None if it doesn't run. */

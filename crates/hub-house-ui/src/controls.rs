@@ -23,6 +23,7 @@ use crate::{
     page, signs,
     state::{House, act},
     tile::{MenuOn, maker, menu},
+    upcoming::upcoming,
 };
 
 /// Colors that lamps look good in.
@@ -81,7 +82,7 @@ fn sends(device: &Device, command: impl Fn(f32) -> Command + 'static) -> impl Fn
 
 /// How bright, how loud or how far open. None for what somebody has to say yes to at every step, which is no way to drag.
 pub fn level(device: &Device, style: &Style) -> Option<Slider> {
-    if !device.can("level") || device.needs_care("level") {
+    if !device.can("level") || device.is_careful("level") {
         return None;
     }
     let share = device.level.filter(|_| device.is_on == Some(true) || device.kind == DeviceKind::Media).unwrap_or(0.);
@@ -405,8 +406,10 @@ impl Render for Controls {
             .children(lamp)
             .children(target(&device, cx))
             .children(modes(&device))
-            .children(heats)
+            .children(heating::thermostat_says(&device, cx))
             .children(deeds)
+            .children(upcoming(&device, Place::Beside, cx))
+            .children(heats)
             .children(self.history.clone())
             .children(appliance::belongs(&device, true, cx))
             .children(automations(&device, true, cx))

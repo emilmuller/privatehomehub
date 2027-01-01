@@ -1,9 +1,12 @@
 // Shows what a file has made to the rest of the hub, which sees no difference to other devices.
 
-import { unknown, untracked } from "../../observable/src/index.ts";
-import { Derived, Failure, NODE, ValueWatcher, type Accessor } from "../../observable/src/inside.ts";
-import { host, type Command, type Details, type Row, type Shown } from "./host.ts";
+import { unknown, untracked, type Readable } from "../../observable/src/index.ts";
+import { Derived, Failure, NODE, ValueWatcher, type Accessor, type Source } from "../../observable/src/inside.ts";
+import { earlyOf, hasRow } from "./early.ts";
+import { host, type Coming, type Command, type Details, type Row, type Shown } from "./host.ts";
 import { kindsOf, MultiMode, Thermostat, type Device } from "./kinds.ts";
+import { laterOf } from "./later.ts";
+import type { Observable } from "./own.ts";
 import { addVirtual } from "./real.ts";
 import { hasKeys, saidRoom } from "./rooms.ts";
 import { offer } from "./state.ts";
@@ -38,11 +41,51 @@ class Publisher extends ValueWatcher {
   }
 }
 
-/** What takes commands from the app, by the key of the row. */
-const takers = new Map<string, (command: Command) => boolean>();
+/** What people can set in one row: each value that a command would set, and to what. Something to do only says that it is. */
+interface Taker {
+  take(command: Command): { state: Settable; to: unknown } | (() => void) | undefined;
+  readonly states: readonly Settable[];
+}
+type Settable = Accessor & { set(value: unknown): void } & Partial<Pick<Observable<unknown>, "setAt" | "planned" | "cancelPlans">>;
+const canWait = (state: Settable): state is Settable & Observable<unknown> => "setAt" in state;
 
-/** Somebody wants something from a virtual device or a value. Says whether it knew what to do. */
-export const act = (row: string, command: Command): boolean => takers.get(row)?.(command) ?? false;
+const takers = new Map<string, Taker>();
+
+/** Somebody wants something from a virtual device or a value, now or later. Says whether it knew what to do. */
+export function act(row: string, command: Command): boolean {
+  const taker = takers.get(row);
+  if (!taker) return false;
+  if (command.do !== LATER) {
+    const taken = taker.take(command);
+    if (typeof taken === "function") taken();
+    else taken?.state.set(taken.to);
+    return taken !== undefined;
+  }
+  if (!command.to) {
+    for (const state of taker.states) if (canWait(state)) state.cancelPlans();
+    return true;
+  }
+  const { at, cancel, ...then } = command.to as Coming;
+  const taken = taker.take(then);
+  if (!taken || typeof taken === "function" || !canWait(taken.state)) return false;
+  if (cancel) laterOf(taken.state[NODE] as Source).cancel(Date.parse(at));
+  else taken.state.setAt(new Date(at), taken.to);
+  return true;
+}
+
+/** Something that is set at a later time. */
+const LATER = "later";
+
+/** What comes next by itself, in the coming day, and what people have planned, also for later. */
+function comes(state: Settable, order: (value: unknown) => Command): Coming[] {
+  if (!canWait(state)) return [];
+  const at = (at: number, to: unknown) => ({ at: new Date(at).toISOString(), ...order(to) });
+  const plans = state.planned();
+  const planned: Coming[] = plans.map(({ at: when, value }) => ({ ...at(when.getTime(), value), is_planned: true }));
+  const [next] = (state as unknown as Readable<unknown>).ahead("24 h").ifUnknown([]);
+  if (!next || plans.some(({ at }) => at.getTime() === next.at)) return planned;
+  return [at(next.at, next.value), ...planned].sort((one, other) => one.at.localeCompare(other.at));
+}
 
 function show(file: string, keys: readonly string[], see: () => [Row[], Shown[]]): () => void {
   const publisher = new Publisher(new Derived(() => [file, ...see()], undefined));
@@ -95,24 +138,27 @@ export function publish(file: string, key: string, device: Device): () => void {
   main.forEach((spec, index) => offerAll(rowKey(index), spec));
   if (main.length) aside.forEach((spec) => offerAll(rowKey(0), spec));
   const values = Object.entries(all).filter((entry): entry is [string, Accessor] => isValue(entry[1]));
+  /** What can be set in this row, with what turns a value into the command for it. */
+  const settable = (index: number) => (index ? [main[index]!] : [...main.slice(0, 1), ...aside]).flatMap(({ properties }) =>
+    Object.entries(properties).map(([name, property]) => ({ property, state: all[name] as Settable }))).filter(({ state }) => isValue(state) && "set" in state);
 
   main.forEach((spec, index) => {
-    takers.set(rowKey(index), (command) => {
-      const properties = index ? [spec.properties] : [spec, ...aside].map((one) => one.properties);
-      for (const [name, property] of properties.flatMap((all) => Object.entries(all))) {
-        const value = property.take?.(command);
-        const state = all[name];
-        if (value === undefined || !isValue(state) || !("set" in state)) continue;
-        (state as unknown as { set(value: unknown): void }).set(value);
-        return true;
-      }
-      const method = Object.entries(spec.acts ?? {}).find(([, name]) => name === command.do)?.[0];
-      if (method) (all[method] as () => void).call(device);
-      return method !== undefined;
+    const own = settable(index);
+    takers.set(rowKey(index), {
+      states: own.map(({ state }) => state),
+      take(command) {
+        for (const { property, state } of own) {
+          const to = property.take?.(command);
+          if (to !== undefined) return { state, to };
+        }
+        const method = Object.entries(spec.acts ?? {}).find(([, name]) => name === command.do)?.[0];
+        return method === undefined ? undefined : () => (all[method] as () => void).call(device);
+      },
     });
   });
 
   const limits = device instanceof Thermostat ? device.limits : undefined;
+  const isGone = hasRow(device, rowKey(0));
   const leave = untracked(() => addVirtual(device));
   const stop = show(file, keys, () => {
     const rows = main.map((spec, index) => {
@@ -120,6 +166,18 @@ export function publish(file: string, key: string, device: Device): () => void {
       if (index) row.name = `${device.name} ${(spec.as!.what ?? spec.as!.kind).replaceAll("_", " ")}`;
       fill(row, spec);
       if (!index) aside.forEach((spec) => fill(row, spec));
+      const later = settable(index).flatMap(({ property: { order }, state }) => (order ? comes(state, (value) => order(value as never, { unit: "°C" } as Row)) : []));
+      if (settable(index).some(({ property, state }) => property.order && canWait(state))) row.can.push(LATER);
+      const [early, pace] = index ? [] : [earlyOf(device)?.next(), earlyOf(device)?.pace()];
+      const ready = early && later.find(({ at, do: name }) => name === "target" && Date.parse(at) === early.at);
+      if (ready) ready.starts = new Date(early.starts).toISOString();
+      if (pace) {
+        const tenths = (number: number) => Math.round(number * 10) / 10;
+        row.details.pace = {
+          work: pace.work, per_hour: tenths(pace.perHour), ...(pace.most !== undefined && { most: tenths(pace.most) }), ...(pace.isLearned && { is_learned: true }),
+        };
+      }
+      if (later.length) row.details.later = later.sort((one, other) => one.at.localeCompare(other.at));
       if (limits && row.target !== undefined) Object.assign(row.details, { least: limits[0].celsius, most: limits[1].celsius, step: 0.5 });
       row.reachable = device.isReachable.ifUnknown(false);
       return row;
@@ -136,6 +194,7 @@ export function publish(file: string, key: string, device: Device): () => void {
   return () => {
     stop();
     leave();
+    isGone();
   };
 }
 
@@ -155,34 +214,40 @@ export const orderOf = (options: readonly string[] | undefined) => (next: unknow
 /** Shows a value of the home's own: a switch for yes or no, and otherwise something to choose or to set. */
 export function publishValue(file: string, key: string, value: Accessor, options: readonly string[] | undefined): () => void {
   const row = `${file}/${key}`;
-  const own = value as unknown as { label: string | undefined; set(value: unknown): void };
-  const name = own.label ?? wordsOf(key);
-  const set = (next: unknown) => {
-    own.set(next);
-    return true;
-  };
-  offer(value, {
-    file, row, state: options ? "mode" : "value", order: orderOf(options),
-  });
-  takers.set(row, ({ do: name, to: given }) => {
+  const name = (value as unknown as { label: string | undefined }).label ?? wordsOf(key);
+  const order = orderOf(options);
+  offer(value, { file, row, state: options ? "mode" : "value", order });
+  const state = value as Settable;
+  const to = ({ do: name, to: given }: Command): unknown => {
     const before = untracked(() => now(value));
-    if (options) return name === "mode" && options.includes(String(given)) && set(String(given));
-    if (name === "on" || name === "off") return set(name === "on");
-    if (name !== "target") return false;
+    if (options) return name === "mode" && options.includes(String(given)) ? String(given) : undefined;
+    if (name === "on" || name === "off") return name === "on";
+    if (name !== "target") return undefined;
     const number = Number(given);
-    return set(before instanceof Temperature ? celsius(number) : before instanceof Percent ? percent(number) : number);
+    return before instanceof Temperature ? celsius(number) : before instanceof Percent ? percent(number) : number;
+  };
+  takers.set(row, {
+    states: [state],
+    take(command) {
+      const wanted = to(command);
+      return wanted === undefined ? undefined : { state, to: wanted };
+    },
   });
+  const more = () => {
+    const later = comes(state, order);
+    return later.length ? { later } : {};
+  };
   return show(file, [row], () => {
     const is = now(value);
     const shown = { key, name, value: plain(is), ...(unitOf(is) && { unit: unitOf(is)! }) };
     if (options) {
-      const made = { ...empty(row, name, "setting", "mode"), details: { modes: [...options], graph: key }, can: ["mode"] };
+      const made = { ...empty(row, name, "setting", "mode"), details: { modes: [...options], graph: key, ...more() }, can: ["mode", LATER] };
       return [[{ ...made, ...(is !== undefined && { mode: String(is) }) }], [shown]];
     }
-    if (typeof is === "boolean") return [[{ ...empty(row, name, "switch", "value"), details: { graph: key }, is_on: is, state: is ? "on" : "off", can: ["on", "off"] }], [shown]];
+    if (typeof is === "boolean") return [[{ ...empty(row, name, "switch", "value"), details: { graph: key, ...more() }, is_on: is, state: is ? "on" : "off", can: ["on", "off", LATER] }], [shown]];
     // What people can't set in the app, such as a list, is only for other files.
     if (!(typeof is === "number" || is instanceof Temperature || is instanceof Percent)) return [[], []];
     const unit = unitOf(is);
-    return [[{ ...empty(row, name, "setting", "value"), details: { graph: key, ...steps(is) }, target: Number(is), ...(unit && { unit }), can: ["target"] }], [shown]];
+    return [[{ ...empty(row, name, "setting", "value"), details: { graph: key, ...steps(is), ...more() }, target: Number(is), ...(unit && { unit }), can: ["target", LATER] }], [shown]];
   });
 }

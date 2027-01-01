@@ -15,7 +15,7 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
 
 use crate::{
-    Layout, Offset, Past, Then, Told,
+    Layout, Offset, Past, Then, Told, WeatherHour,
     appliance::{is_appliance, made_of, split_now},
     past::{Play, PlayedRow, obey},
 };
@@ -132,11 +132,18 @@ impl TestHome {
             devices,
             then: Vec::new(),
             place: self.place,
+            weather: vec![mild(day)],
             layout: self.layout.clone(),
             offset: self.offset.clone(),
             saved: BTreeMap::new(),
         }
     }
+}
+
+/// The weather until a test says something else. `MILD` in `tests.ts` is the same.
+fn mild(from: i64) -> WeatherHour {
+    let until = from + 30 * 24 * 60 * 60 * 1000;
+    WeatherHour { from, until, temperature: 10., precipitation: 0., wind: 2., gusts: None, clouds: 50. }
 }
 
 /// How a part of a device is when nobody does anything with it.

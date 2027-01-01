@@ -109,7 +109,7 @@ impl Render for Slides {
 
 /// Whether somebody can move it without being asked every time.
 fn slides(device: &Device) -> bool {
-    device.reachable && device.can("level") && !device.needs_care("level")
+    device.reachable && device.can("level") && !device.is_careful("level")
 }
 
 impl RenderOnce for DeviceTile {

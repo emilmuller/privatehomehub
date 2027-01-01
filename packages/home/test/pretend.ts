@@ -14,6 +14,8 @@ export const lent: [name: string, value: unknown][] = [];
 export const logged: string[] = [];
 /** What a test wants from the home that it runs in, and how each test went. */
 export const steps: { id: number; what: Step; words: string }[] = [];
+/** What was planned and is due. */
+export const due: [row: string, command: Command][] = [];
 export const tested: ({ words: string; at?: string } | undefined)[] = [];
 
 const host: Host = {
@@ -27,6 +29,7 @@ const host: Host = {
     for (const row of rows) published.set(row.key, structuredClone(row));
     if (rows[0]) values.set(rows[0].key, structuredClone(shown));
   },
+  due: (row, command) => void (due.push([row, command]), home.act(row, command)),
   lend: (file, name, { value }) => void lent.push([`${file}/${name}`, value]),
   withdraw: (_file, keys) => keys.forEach((key) => published.delete(key)),
   save(file, name, value) {

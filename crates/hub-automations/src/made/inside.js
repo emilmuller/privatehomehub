@@ -1,4 +1,4 @@
-import { $ as deviceWith, $t as onError, Cn as NODE, Dn as Watcher, En as Value, Fn as unknown, G as isValue, Gt as place, Ht as unpack, J as plain, Jt as connect$1, K as now, Ln as valueOf$1, Mn as look, Q as deviceAs, Qt as onActivity, Sn as Failure, V as implement, Vt as unitOf, W as act, X as calledInCode, Xt as OwnReaction, Yt as host, Z as describeDevices, Zt as rememberConditions, _t as RULES, a as testsOf, at as namesFor, bt as files, ct as roomAs, dn as Happening, dt as answered, ft as belongsTo, gt as File, h as Device, ht as rowOf, it as idOf, lt as OwnKeep, mt as realState, nn as Wait, nt as happened, o as tryTest, on as accessor, ot as arrange, pt as offeredAs, q as orderOf, r as stepped, rt as hear, st as floorAs, tt as gone, un as readable, vn as Alarm, vt as currentFile, wn as Source, xn as Derived, yt as fileAt, zt as pack } from "./shared.js";
+import { $ as describeDevices, Bn as Value, Ct as rowOf, Dt as fileAt, Et as currentFile, Fn as Derived, In as Failure, J as now, K as act, Kn as look, Ln as NODE, Mn as Alarm, Ot as files, Q as calledInCode, Qt as pack, Rn as Source, St as realState, Tn as Happening, Tt as RULES, U as implement, Vn as Watcher, X as plain, Y as orderOf, Yn as unknown, Zn as valueOf$1, _ as Device, a as testsOf, an as place, at as hear, bn as accessor, bt as belongsTo, cn as connect$1, ct as arrange, dn as rememberConditions, en as unitOf, et as deviceAs, fn as onActivity, ft as learned, gn as Wait, it as happened, ln as host, lt as floorAs, mt as OwnKeep, o as tryTest, ot as idOf, pn as onError, q as isValue, r as stepped, rt as gone, s as setWeather, st as namesFor, tn as unpack, tt as deviceWith, un as OwnReaction, ut as roomAs, wn as readable, wt as File, xt as offeredAs, yt as answered } from "./shared.js";
 // ../observable/src/explain.ts
 /**
 * Says what something comes from, down to the values that your code sets. An app can show it as a picture:
@@ -208,9 +208,15 @@ function ruleNow({ reaction, at, times, startedAt, endedAt, problem }) {
 		const { label, state, wanted, claim } = reaction;
 		const { value, unit, problem, because = [], since } = reasonOf(explain(wanted));
 		const target = reasonOf(explain(state));
+		const [next] = accessor(wanted, readable).ahead("24 h").ifUnknown([]);
 		return {
 			...all,
 			kind: "keep",
+			...next?.value !== void 0 && { next: {
+				at: next.at,
+				value: plain(next.value),
+				...unitOf(next.value) && { unit: unitOf(next.value) }
+			} },
 			...label && { label },
 			...claim && { claim },
 			state: "waiting",
@@ -326,6 +332,7 @@ const TELLS = [
 	"publish",
 	"withdraw",
 	"lend",
+	"due",
 	"save",
 	"tell",
 	"step",
@@ -356,6 +363,7 @@ const does = {
 	gone,
 	happened,
 	hear,
+	learned,
 	lend,
 	lentNow,
 	namesFor,
@@ -365,10 +373,11 @@ const does = {
 	testsOf,
 	tryTest,
 	wake,
+	weather: setWeather,
 	place: (to) => place.set(to ?? void 0)
 };
 /** All that comes in comes through here, as JSON. */
 function take(what, given) {
 	return JSON.stringify(does[what](...JSON.parse(given))) ?? "null";
 }
-export { RULES, Wait, act, answered, arrange, borrow, borrowed, calledInCode, connect, connectTo, describeDevices, deviceAs, floorAs, gone, happened, hear, implement, lend, lentNow, namesFor, overview, place, roomAs, startFile, stepped, stopFile, take, testsOf, tryTest, wake };
+export { RULES, Wait, act, answered, arrange, borrow, borrowed, calledInCode, connect, connectTo, describeDevices, deviceAs, floorAs, gone, happened, hear, implement, learned, lend, lentNow, namesFor, overview, place, roomAs, setWeather, startFile, stepped, stopFile, take, testsOf, tryTest, wake };

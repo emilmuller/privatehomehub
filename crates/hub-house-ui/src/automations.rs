@@ -467,8 +467,7 @@ impl AutomationPage {
         };
         let since = rule.keeps.as_ref().and_then(|keeps| keeps.since);
         let since = since.map(|since| format!("Since {}", clock.since(since)));
-        let next = rule.keeps.as_ref().and_then(|keeps| keeps.changes_at);
-        let next = next.map(|next| format!("Next change: {}", clock.when(next)));
+        let next = told::next_change(rule, region(), |at| clock.when(at));
         let next = next.or_else(|| Some(format!("Next run: {}", clock.when(told::next_run(rule)?))));
         let line = [ran, since, next].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let device = rule.keeps.as_ref().and_then(|keeps| House::of(cx).read(cx).device(keeps.device?));

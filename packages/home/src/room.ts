@@ -1,6 +1,8 @@
 // The temperature of a room: one target, and whatever heats or cools the room reaches it.
 
 import { computed, type Readable } from "../../observable/src/index.ts";
+import { accessor, Derived, readable } from "../../observable/src/inside.ts";
+import { EarlyStart, startsEarly, type Work } from "./early.ts";
 import { implement, MultiMode, Switch, Thermostat, type Device, type TemperatureSensor } from "./kinds.ts";
 import { Mode, observable, type Observable } from "./own.ts";
 import type { Room } from "./rooms.ts";
@@ -14,7 +16,6 @@ const MINUTES_TO_HELP = 30;
 /** Nobody wants a room to be colder or warmer, and a mistake must not heat it to 60°. */
 const LIMITS = [celsius(5), celsius(30)] as const;
 
-type Work = "heat" | "cool";
 /** Modes in which a heat pump doesn't do it. */
 const CANNOT: Readonly<Record<Work, readonly string[]>> = {
   heat: ["off", "cool", "dry", "fan", "fan_only"],
@@ -37,7 +38,16 @@ export interface RoomClimate {
   coolWith?: readonly (Switch | Thermostat)[];
   /** The temperature to begin with, until somebody sets another one. Without this, it's 20°. */
   target?: Temperature;
+  /**
+   * Usually the room begins to get warmer before a higher target counts, so that it's as warm as it should be in time. The
+   * hub learns how long that takes. It knows the target of later from a `keep` with the time of day, and from `setAt`. With
+   * `false`, the room begins when the target changes.
+   */
+  earlyStart?: boolean;
 }
+
+/** A computed with a function that keeps something from one time to the next. */
+const remembering = <T>(work: () => T): Readable<T> => accessor(new Derived(work, undefined, true), readable) as unknown as Readable<T>;
 
 /**
  * Keeps one temperature in a room. People set it in the app, like at a thermostat:
@@ -46,10 +56,16 @@ export interface RoomClimate {
  *     export const temperature = new RoomThermostat(bedroom, { sensors: [bedroomSensor], heatWith: [heatPump, bedroomHeater] });
  *
  * It's in that room in the app, and has its name. Without rooms, give it a name instead.
+ * For a schedule, keep the target equal to something with the time of day. The room begins early enough to be warm then:
+ *
+ *     keep(temperature.targetTemperature, () => time.isBetween("06:30", "22:30") ? celsius(21) : celsius(18));
+ *
  * A heat pump that several rooms share belongs to only one of them. If no sensor answers for 15 minutes, switches go off.
  */
 export class RoomThermostat extends Thermostat implements MultiMode {
   readonly targetTemperature: Observable<Temperature>;
+  /** What the room works towards right now: the target, or already the next one while it gets ready for that. */
+  readonly activeTarget: Readable<Temperature>;
   /** "heat" or "cool", if there is something for it, and "off". */
   readonly mode: Mode<Work | "off">;
   readonly temperature: Readable<Temperature>;
@@ -61,7 +77,7 @@ export class RoomThermostat extends Thermostat implements MultiMode {
   readonly coolingWith: Readable<readonly string[]>;
   override readonly limits = LIMITS;
 
-  constructor(room: Room | string, { sensors = [], heatWith = [], coolWith = [], target = celsius(20) }: RoomClimate) {
+  constructor(room: Room | string, { sensors = [], heatWith = [], coolWith = [], target = celsius(20), earlyStart = true }: RoomClimate) {
     const name = typeof room === "string" ? room : room.name;
     super(name, typeof room === "string" ? undefined : room);
     // It is called like its room, also when that gets another name.
@@ -79,10 +95,17 @@ export class RoomThermostat extends Thermostat implements MultiMode {
     [this.heatingWith, this.coolingWith] = [at("heat", heatWith), at("cool", coolWith)];
     [this.isHeating, this.isCooling] = [computed(() => this.heatingWith().length > 0), computed(() => this.coolingWith().length > 0)];
 
-    const wanted = computed(() => {
-      const wanted = this.targetTemperature();
+    const work = () => {
+      const mode = this.mode();
+      return mode === "off" ? undefined : mode;
+    };
+    const early = earlyStart ? new EarlyStart({ work, temperature: this.temperature, target: this.targetTemperature }) : undefined;
+    if (early) startsEarly(this, early);
+    const wanted = (this.activeTarget = computed(() => {
+      const next = early?.next();
+      const wanted = next?.hasBegun ? next.target : this.targetTemperature();
       return wanted < LIMITS[0] ? LIMITS[0] : wanted > LIMITS[1] ? LIMITS[1] : wanted;
-    });
+    }));
     const efforts = { heat: new Effort("heat", heatWith, this.temperature, wanted), cool: new Effort("cool", coolWith, this.temperature, wanted) };
     /** What the room wants right now from those that can do it. */
     const effortOf = (device: Switch | Thermostat): Effort | undefined => {
@@ -135,14 +158,14 @@ class Effort {
     // How much warmer or colder it has to get, without the errors of fractions.
     const missing = computed(() => Math.round((target().celsius - now().celsius) * (work === "heat" ? 100 : -100)) / 100);
     let wanted = false;
-    this.#wants = computed(() => (wanted = missing() > BAND || (wanted && missing() > -BAND)));
+    this.#wants = remembering(() => (wanted = missing() > BAND || (wanted && missing() > -BAND)));
     const isTooFar = computed(() => missing() > TOO_FAR);
     this.#needed = devices.map((_, index) => {
       const before = devices.slice(0, index);
       const hasWaited = isTooFar.hasBeenTrueFor(`${Math.max(1, index) * MINUTES_TO_HELP} min`);
       let helped = false;
       // Both remember something, so each of them is worked out every time.
-      return computed(() => {
+      return remembering(() => {
         const [has, wants] = [hasWaited(), this.#wants()];
         helped = has || (helped && wants);
         return helped || !before.some((device) => can(device, work));

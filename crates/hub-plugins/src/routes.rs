@@ -266,9 +266,9 @@ async fn use_device(
     Path(id): Path<Uuid>,
     Body(does): Body<UseDevice>,
 ) -> Result<StatusCode, ApiError> {
-    let command = does.command.name.clone();
+    let command = does.command.does().to_owned();
     let careful = match me.role {
-        Role::Child => plugins.devices().await?.into_iter().find(|one| one.id == id && one.needs_care(&command)),
+        Role::Child => plugins.devices().await?.into_iter().find(|one| one.id == id && one.needs_care(&does.command)),
         _ => None,
     };
     let Some(device) = careful else {

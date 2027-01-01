@@ -98,7 +98,8 @@ fn file(name: &str, code: &str) -> RuleFile {
         name: name.into(),
         version: "1".into(),
         code: format!(
-            "import {{ at, celsius, expect, keep, observable, Mode, percent, sun, tell, test, whenever }} from \"home\";\n\
+            "import {{ at, celsius, computed, expect, keep, millimeters, observable, Mode, percent, sun, tell, test, \
+             weather, whenever }} from \"home\";\n\
              import {{ {uses} }} from \"devices\";\n{code}"
         ),
         devices,
@@ -231,6 +232,29 @@ test("Everything", async (home) => {
 });
 "#;
     assert_eq!(problem(code), None);
+}
+
+#[test]
+fn a_test_can_choose_the_weather() {
+    let code = r#"
+const coming = weather.isWet.ahead("6 h");
+const staysDry = computed(() => !weather.isWet() && !coming().some((change) => change.value));
+keep(hallLamp.isOn, () => staysDry() && weather.temperature() > celsius(5));
+test("The lamp is on while it's mild and dry, and off before it rains or when it's cold", async (home) => {
+  await home.waitAsync("1 min");
+  expect(hallLamp.isOn());
+  await home.setWeatherAsync({ for: "8 h" }, { precipitation: millimeters(2), for: "1 h" }, { temperature: celsius(6) });
+  expect(hallLamp.isOn());
+  await home.waitAsync("3 h");
+  expect(!hallLamp.isOn());
+  await home.waitAsync("6 h");
+  expect(hallLamp.isOn());
+  await home.setWeatherAsync({ temperature: celsius(-3) });
+  expect(!hallLamp.isOn());
+});
+"#;
+    let tried = run(&[file("hall", code)]);
+    assert_eq!((tried.broken, tried.tests[0].problem.clone()), (Vec::new(), None));
 }
 
 #[test]

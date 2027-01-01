@@ -2,12 +2,13 @@
 
 import type { Subscription, Time, Unknown } from "../../observable/src/index.ts";
 import {
-  change, currentRun, Derived, enqueue, Failure, refuseInComputed, report, settle, ValueWatcher, valueOf, type Cancellable, type Value,
+  change, currentRun, Derived, enqueue, Failure, refuseInComputed, report, settle, Source, ValueWatcher, valueOf, type Cancellable, type Stoppable, type Value,
 } from "../../observable/src/inside.ts";
 import { milliseconds } from "../../observable/src/time.ts";
 import { sinceMidnight, type TimeOfDay } from "./clock.ts";
 import { currentFile, fileAt } from "./file.ts";
 import { host } from "./host.ts";
+import { laterOf } from "./later.ts";
 import { claimOf, isVirtual } from "./state.ts";
 
 const MOST_IN_A_ROW = 1000;
@@ -65,6 +66,9 @@ export class OwnKeep implements Keep, Cancellable {
   readonly claim: number | undefined;
   readonly #watcher: Watcher;
   readonly #letGo: () => void;
+  /** Others who look ahead count with this. */
+  readonly #ahead: Stoppable | undefined;
+  readonly priority: KeepOptions["priority"];
   readonly #outer = currentRun();
   readonly #file = currentFile();
 
@@ -72,6 +76,7 @@ export class OwnKeep implements Keep, Cancellable {
     refuseInComputed("keep");
     this.label = label;
     this.state = state;
+    this.priority = priority;
     this.wanted = valueOf(wanted) ?? new Derived(wanted, label);
     const claim = claimOf(state, this.#file?.name);
     const at = fileAt(new Error().stack);
@@ -88,6 +93,8 @@ export class OwnKeep implements Keep, Cancellable {
       this.#letGo = () => {};
     }
     this.#watcher = new Watcher(this.wanted, tell);
+    const node = valueOf(state);
+    if ("setAt" in state && node instanceof Source) this.#ahead = laterOf(node).keptBy(this);
     this.#outer?.add(this);
     this.#file?.follow(this, at);
     // Not before everything around it is there.
@@ -97,6 +104,7 @@ export class OwnKeep implements Keep, Cancellable {
 
   cancel(): void {
     this.#watcher.stop();
+    this.#ahead?.stop();
     this.#letGo();
     this.#outer?.remove(this);
     this.#file?.unfollow(this);

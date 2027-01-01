@@ -50,6 +50,7 @@ fn past(days: i64, devices: Vec<Told>, then: Vec<(i64, Then)>) -> Past {
         devices,
         then,
         place: Some((59.9, 10.7)),
+        weather: Vec::new(),
         layout: Layout::default(),
         offset,
         saved: BTreeMap::new(),

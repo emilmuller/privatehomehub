@@ -225,6 +225,8 @@ impl Loader for Files {
 /// What has to be there before the files start.
 pub(crate) struct Before<'a> {
     pub place: &'a Value,
+    /// A list, see `weather.ts`.
+    pub weather: &'a Value,
     pub layout: &'a Layout,
     /// All devices that aren't made in this group.
     pub devices: &'a [Rc<News>],
@@ -315,6 +317,7 @@ impl Group {
             _runtime: runtime,
         };
         group.take::<Value>("place", &json!([before.place]))?;
+        group.take::<Value>("weather", &json!([before.weather]))?;
         group.take::<Value>("arrange", &json!([before.layout]))?;
         for (file, lent) in before.lent {
             group.borrow(file, lent)?;
@@ -333,6 +336,7 @@ impl Group {
         let saved = |_: &str| Map::new();
         let before = Before {
             place: &Value::Null,
+            weather: &json!([]),
             layout: &Layout::default(),
             devices: &[],
             lent: &BTreeMap::new(),

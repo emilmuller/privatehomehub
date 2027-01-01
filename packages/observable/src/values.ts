@@ -1,7 +1,8 @@
 import { Alarm } from "./alarm.ts";
+import { changesOf, type Ahead } from "./foresight.ts";
 import { becameTrue, ChangedEvent, type Changed, type Event } from "./events.ts";
 import {
-  describe, Derived, Failure, look, NODE, read, refuseInComputed, Source, unknown, untracked, type Unknown, type Value,
+  changedAt, describe, Derived, Failure, look, NODE, now, read, refuseInComputed, Source, unknown, untracked, type Unknown, type Value,
 } from "./graph.ts";
 import { same } from "./same.ts";
 import { milliseconds, type Time } from "./time.ts";
@@ -36,6 +37,11 @@ export interface Readable<T> {
   debounced(time: Time): Computed<T>;
   /** Follows this value, but changes at most once in this time. */
   atMostEvery(time: Time): Computed<T>;
+  /**
+   * Each change of this in the coming time, if nothing happens but that the time goes on: `heating.ahead("24 h")`. What
+   * isn't known until then is left out.
+   */
+  ahead(time: Time): Computed<readonly Ahead<T>[]>;
   readonly label: string | undefined;
 }
 
@@ -60,11 +66,11 @@ function pass(content: unknown): unknown {
 }
 
 /** A computed that belongs to a value, such as `door.isOpen.hasBeenTrueFor("5 min")`. There is one of each, so asking twice is fine. */
-function own(source: Value, name: string, make: () => () => unknown): Accessor {
+function own(source: Value, name: string, make: () => () => unknown, remembers = false): Accessor {
   let all = owned.get(source);
   if (!all) owned.set(source, (all = new Map()));
   let found = all.get(name);
-  if (!found) all.set(name, (found = accessor(new Derived(make(), source.label && `${source.label} ${name}`), readable)));
+  if (!found) all.set(name, (found = accessor(new Derived(make(), source.label && `${source.label} ${name}`, remembers), readable)));
   return found;
 }
 const owned = new WeakMap<Value, Map<string, Accessor>>();
@@ -103,7 +109,7 @@ export const readable = {
     const ms = milliseconds(time);
     return own(source, `for ${time}`, () => {
       const alarm = new Alarm();
-      return () => (this() ? alarm.hasCome(source.changedAt + ms) : false);
+      return () => (this() ? alarm.hasCome(changedAt(source) + ms) : false);
     });
   },
 
@@ -112,7 +118,7 @@ export const readable = {
     const ms = milliseconds(time);
     return own(source, `false for ${time}`, () => {
       const alarm = new Alarm();
-      return () => (this() ? false : alarm.hasCome(source.changedAt + ms));
+      return () => (this() ? false : alarm.hasCome(changedAt(source) + ms));
     });
   },
 
@@ -127,7 +133,7 @@ export const readable = {
         if (!same(now, settled) && alarm.hasCome(source.changedAt + ms)) settled = now;
         return pass(settled);
       };
-    });
+    }, true);
   },
 
   atMostEvery(this: Accessor, time: Time) {
@@ -145,7 +151,12 @@ export const readable = {
         }
         return pass(shown);
       };
-    });
+    }, true);
+  },
+
+  ahead(this: Accessor, time: Time) {
+    const source = this[NODE];
+    return own(source, `ahead for ${time}`, () => changesOf(source, milliseconds(time)), true);
   },
 
   /** `temperature > 25` would compare the function itself, which is always false. */
@@ -223,10 +234,10 @@ export function clock(step: Time = "1 s"): Computed<Date> {
   if (!found) {
     const alarm = new Alarm();
     found = computed(() => {
-      const now = Date.now();
+      const at = now();
       // In some countries an hour doesn't begin when it does elsewhere.
-      const offset = new Date(now).getTimezoneOffset() * 60_000;
-      const begin = Math.floor((now - offset) / ms) * ms + offset;
+      const offset = new Date(at).getTimezoneOffset() * 60_000;
+      const begin = Math.floor((at - offset) / ms) * ms + offset;
       alarm.hasCome(begin + ms);
       return new Date(begin) as Usable<Date>;
     }, { label: "Time" });

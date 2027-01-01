@@ -1,7 +1,7 @@
 // The time of day at home, and the sun.
 
 import { computed, observable, untracked, type Event } from "../../observable/src/index.ts";
-import { Alarm, Happening, settle, Timer, valueOf, ValueWatcher, type Listener, type Stoppable } from "../../observable/src/inside.ts";
+import { Alarm, Happening, now, settle, Timer, valueOf, ValueWatcher, type Listener, type Stoppable } from "../../observable/src/inside.ts";
 import { host } from "./host.ts";
 
 const MINUTE = 60_000;
@@ -120,8 +120,8 @@ export const time = {
       const [begins, ends] = [sinceMidnight(from), sinceMidnight(to)];
       const alarm = new Alarm();
       found = computed(() => {
-        const now = Date.now();
-        const [begin, end] = [next(begins, now), next(ends, now)];
+        const at = now();
+        const [begin, end] = [next(begins, at), next(ends, at)];
         alarm.hasCome(Math.min(begin, end));
         return end < begin;
       }, { label: `Between ${from} and ${to}` });
@@ -142,9 +142,9 @@ export const time = {
 
 const dayAlarm = new Alarm();
 const today = computed(() => {
-  const now = Date.now();
-  dayAlarm.hasCome(next(0, now));
-  return WEEKDAYS[new Date(shownAt(now)).getUTCDay()]!;
+  const at = now();
+  dayAlarm.hasCome(next(0, at));
+  return WEEKDAYS[new Date(shownAt(at)).getUTCDay()]!;
 }, { label: "Day of the week" });
 
 /** Where the home is, if that is known. The host sets it. */
@@ -216,9 +216,9 @@ function isOver(height: number): boolean {
     found = computed(() => {
       const home = place();
       if (!home) throw new Error("The hub doesn't know where the home is. Set the address in the settings first.");
-      const now = Date.now();
-      alarm.hasCome(passes(height, now) ?? now + DAY);
-      return heightOfSun(now, home.latitude, home.longitude) > height;
+      const at = now();
+      alarm.hasCome(passes(height, at) ?? at + DAY);
+      return heightOfSun(at, home.latitude, home.longitude) > height;
     }, { label: height === HORIZON ? "The sun is up" : `The sun is above ${height}°` });
     heights.set(height, found);
   }

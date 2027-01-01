@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use crate::{
     SmartHome, SmartHomeError,
-    automations::{APP, in_words, offset, reading, told},
+    automations::{APP, PLAN, in_words, offset, reading, told},
     guests::{Visitor, put, says, series},
     home::{CONNECTED, Device, part_of, refused, written},
     matter::{self, Values},
@@ -178,6 +178,7 @@ impl SmartHome {
             since,
             then,
             place: rules.place(),
+            weather: self.past_weather(from, to)?,
             layout: rules.layout.read().clone(),
             offset: Arc::new(move |at| offset(&zone, at)),
             saved,
@@ -284,7 +285,7 @@ impl SmartHome {
                 *place = first.unwrap_or_else(|| place.clone());
             }
             for moment in history.moments(&series("0/command", Kind::Happens), from, to, MOST_VALUES)? {
-                let command = wanted(&moment.reading, |by| by == APP).filter(|command| {
+                let command = wanted(&moment.reading, |by| [APP, PLAN].contains(&by)).filter(|command| {
                     COMMANDS
                         .iter()
                         .any(|(name, takes)| *name == command.name && matches!(takes, Takes::Nothing | Takes::Mode))

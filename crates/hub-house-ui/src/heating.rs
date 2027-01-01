@@ -10,6 +10,7 @@ use hub_ui::{
     close_dialog_then, dialog_buttons, dialog_content, form_words, open_dialog, region,
 };
 use hub_views::house::heating::{self, best_first, choices, explained, suggested, target_of};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{add, arrange::named, automations::AllAutomations, controls, page, signs, state::House};
@@ -38,7 +39,7 @@ pub fn of_room(room: Uuid, cx: &mut App) -> Option<(RoomHeating, Option<Device>)
 pub fn says(room: Uuid, cx: &mut App) -> Option<String> {
     let (heating, thermostat) = of_room(room, cx)?;
     let all = House::of(cx).read(cx).devices().unwrap_or_default();
-    Some(heating::heating_now(&thermostat?, heating.setup.as_ref(), &all, region()))
+    Some(heating::heating_now(&thermostat?, heating.setup.as_ref(), &all, Timestamp::now(), region()))
 }
 
 /// The devices as people see them in their rooms, where one thermostat stands for all that it uses.
@@ -54,11 +55,17 @@ pub fn in_rooms(all: Vec<Device>, cx: &mut App) -> Vec<Device> {
     heating::in_rooms(all, &heated, &house.read(cx).layout())
 }
 
-/// What the thermostat of a room is doing, with the way to everything that it uses. Nothing for any other device.
+/// What the thermostat of a room is doing. Nothing for any other device.
+pub fn thermostat_says(device: &Device, cx: &mut App) -> Option<AnyElement> {
+    let style = cx.style();
+    let room = room_of(device, cx)?;
+    Some(div().text_body(&style).text_center().child(says(room, cx)?).into_any_element())
+}
+
+/// Everything that the thermostat of a room uses, and the way to change that. Nothing for any other device.
 pub fn in_thermostat(device: &Device, cx: &mut App) -> Option<AnyElement> {
     let style = cx.style();
     let room = room_of(device, cx)?;
-    let says = says(room, cx)?;
     let house = House::of(cx);
     let setup = house.read(cx).heating(room).and_then(|heating| heating.setup.clone()).unwrap_or_default();
     let links = |words: &'static str, ids: &[Uuid], cx: &mut App| {
@@ -80,11 +87,10 @@ pub fn in_thermostat(device: &Device, cx: &mut App) -> Option<AnyElement> {
         let edit = edit.on_click(move |_, window, cx| {
             close_dialog_then(window, cx, move |window, cx| open(room, None, window, cx));
         });
-        div().flex().justify_center().child(edit)
+        div().flex().child(edit)
     });
-    let says = div().flex().flex_col().gap(px(10.)).child(div().text_body(&style).text_center().child(says));
-    let around = div().flex().flex_col().gap(px(18.)).child(says.children(edit));
-    Some(around.children(used.into_iter().flatten()).into_any_element())
+    let used = div().flex().flex_col().gap(px(18.)).children(used.into_iter().flatten());
+    Some(used.children(edit).into_any_element())
 }
 
 /// The room that this thermostat is there for.

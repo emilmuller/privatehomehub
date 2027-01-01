@@ -5,6 +5,12 @@ type Unknown = typeof unknown;
 export declare function untracked<T>(work: () => T): T;
 /** Changes several values as one step: everything that depends on them sees only the end. */
 export declare function batch<T>(work: () => T): T;
+/** What a value will be from a moment on. */
+interface Ahead<T> {
+  /** As in `Date.now()`. */
+  readonly at: number;
+  readonly value: T;
+}
 /** A length of time, such as `"30 s"`, `"5 min"` or `"2 h"`. */
 type Time = `${number} ${"ms" | "s" | "min" | "h" | "day" | "days"}`;
 /** Something that happens, such as a button being pressed. */
@@ -64,6 +70,11 @@ interface Readable<T> {
   debounced(time: Time): Computed<T>;
   /** Follows this value, but changes at most once in this time. */
   atMostEvery(time: Time): Computed<T>;
+  /**
+   * Each change of this in the coming time, if nothing happens but that the time goes on: `heating.ahead("24 h")`. What
+   * isn't known until then is left out.
+   */
+  ahead(time: Time): Computed<readonly Ahead<T>[]>;
   readonly label: string | undefined;
 }
 /** A value that is worked out from others. */
@@ -441,6 +452,19 @@ export declare class Illuminance extends Quantity {
   get lux(): number;
   toString(): string;
 }
+/** How fast something is, such as the wind: `metersPerSecond(10)` or `kilometersPerHour(36)`. */
+export declare class Speed extends Quantity {
+  private readonly isSpeed;
+  get metersPerSecond(): number;
+  get kilometersPerHour(): number;
+  toString(): string;
+}
+/** How much rain or snow falls, as the height of the water: `millimeters(2)`. */
+export declare class Precipitation extends Quantity {
+  private readonly isPrecipitation;
+  get millimeters(): number;
+  toString(): string;
+}
 /** How warm or cool white light is: `kelvin(2700)` is warm, `kelvin(5000)` is cool. */
 export declare class LightTemperature extends Amount {
   private readonly isLightTemperature;
@@ -465,6 +489,9 @@ export declare const watts: (number: number) => Power;
 export declare const kilowatts: (number: number) => Power;
 export declare const kilowattHours: (number: number) => Energy;
 export declare const lux: (number: number) => Illuminance;
+export declare const metersPerSecond: (number: number) => Speed;
+export declare const kilometersPerHour: (number: number) => Speed;
+export declare const millimeters: (number: number) => Precipitation;
 export declare const kelvin: (number: number) => LightTemperature;
 export declare const color: (hex: string) => Color;
 /** A class that says what a device is. */
@@ -640,11 +667,26 @@ export declare abstract class Sensor extends Device {
 export declare abstract class YesNoSensor extends Device {
   abstract readonly isTrue: Readable<boolean>;
 }
+/** A value that is set at a later time. */
+interface Planned<T> {
+  readonly at: Date;
+  readonly value: T;
+}
 /** A value of the home's own. With `export`, people see it in the app and can set it. It keeps its value over a restart. */
 interface Observable<T> extends Observable$1<T> {
   setAsync(value: T): Promise<void>;
   /** The same as the value, because nothing has to answer first. */
   expected(): T;
+  /**
+   * Plans to set this at a later time, such as `houseMode.setAt("18:00", "Home")`. A time of day is the next one. There can
+   * be several plans. They hold over a restart, and people see them in the app and can cancel them. Heating for a
+   * `RoomThermostat` starts early enough before it.
+   */
+  setAt(when: Date | TimeOfDay, value: T): void;
+  /** What is planned, the next one first. */
+  planned(): readonly Planned<T>[];
+  /** Cancels all that is planned for it. */
+  cancelPlans(): void;
 }
 interface ValueOptions {
   /** What people see for this in the app. Without it, they see its name in words. */
@@ -662,6 +704,7 @@ export declare function observable<T>(): Observable<T>;
 /** One of a few modes, such as how the house is used. */
 export interface Mode<T extends string> extends Observable<T> {
   set(value: T): void;
+  setAt(when: Date | TimeOfDay, value: T): void;
   /** All that there are. */
   readonly modes: readonly T[];
 }
@@ -703,6 +746,12 @@ interface RoomClimate {
   coolWith?: readonly (Switch | Thermostat)[];
   /** The temperature to begin with, until somebody sets another one. Without this, it's 20°. */
   target?: Temperature;
+  /**
+   * Usually the room begins to get warmer before a higher target counts, so that it's as warm as it should be in time. The
+   * hub learns how long that takes. It knows the target of later from a `keep` with the time of day, and from `setAt`. With
+   * `false`, the room begins when the target changes.
+   */
+  earlyStart?: boolean;
 }
 /**
  * Keeps one temperature in a room. People set it in the app, like at a thermostat:
@@ -711,11 +760,17 @@ interface RoomClimate {
  *     export const temperature = new RoomThermostat(bedroom, { sensors: [bedroomSensor], heatWith: [heatPump, bedroomHeater] });
  *
  * It's in that room in the app, and has its name. Without rooms, give it a name instead.
+ * For a schedule, keep the target equal to something with the time of day. The room begins early enough to be warm then:
+ *
+ *     keep(temperature.targetTemperature, () => time.isBetween("06:30", "22:30") ? celsius(21) : celsius(18));
+ *
  * A heat pump that several rooms share belongs to only one of them. If no sensor answers for 15 minutes, switches go off.
  */
 export declare class RoomThermostat extends Thermostat implements MultiMode {
   #private;
   readonly targetTemperature: Observable<Temperature>;
+  /** What the room works towards right now: the target, or already the next one while it gets ready for that. */
+  readonly activeTarget: Readable<Temperature>;
   /** "heat" or "cool", if there is something for it, and "off". */
   readonly mode: Mode<Work | "off">;
   readonly temperature: Readable<Temperature>;
@@ -726,7 +781,7 @@ export declare class RoomThermostat extends Thermostat implements MultiMode {
   /** The names of those that cool right now. */
   readonly coolingWith: Readable<readonly string[]>;
   readonly limits: readonly [Temperature, Temperature];
-  constructor(room: Room | string, { sensors, heatWith, coolWith, target }: RoomClimate);
+  constructor(room: Room | string, { sensors, heatWith, coolWith, target, earlyStart }: RoomClimate);
 }
 /** A message that an automation has sent during a test. */
 interface Message {
@@ -751,8 +806,24 @@ interface TestHome {
   disconnectAsync(device: Device): Promise<void>;
   /** It is back, the way it was. */
   reconnectAsync(device: Device): Promise<void>;
+  /**
+   * The weather from now on, one after the other, which is also the forecast. This is dry for three hours, and then it rains:
+   * `await home.setWeatherAsync({ for: "3 h" }, { precipitation: millimeters(2) })`.
+   */
+  setWeatherAsync(...weather: readonly TestWeather[]): Promise<void>;
   /** All messages so far, the newest last. None of them reaches anybody. */
   readonly messages: readonly Message[];
+}
+/** Some weather in a test. What is left out is as it was at the start: 10 °C outside, dry, a light wind and some clouds. */
+interface TestWeather {
+  /** How long it stays like that. The last one stays until the end. */
+  readonly for?: Time;
+  readonly temperature?: Temperature;
+  /** In an hour. */
+  readonly precipitation?: Precipitation;
+  readonly wind?: Speed;
+  readonly gusts?: Speed;
+  readonly clouds?: Percent;
 }
 interface TestOptions {
   /** The day on which it begins, at midnight, such as `"2026-12-24"`. Otherwise it's a Wednesday in March. */
@@ -771,4 +842,22 @@ interface TestOptions {
 export declare function test(words: string, run: (home: TestHome) => Promise<void>, { on }?: TestOptions): void;
 /** Says what has to be true at this moment of a test: `expect(!hallLamp.isOn())`. */
 export declare function expect(condition: boolean): void;
-export type { AtOptions, Borrowed, Changed, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Message, Observable, ObservableMap, ObservableSet, OnceOptions, OnlyItsDevicesAndValuesCanBeUsedHere, People, Reaction, Readable, Room, RoomClimate, RunContext, Scope, State, Subscription, TestHome, TestOptions, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };
+/**
+ * The weather at home. It comes from the forecast that the hub also shows on Home, hour by hour. What it will be is known for
+ * some days, too:
+ *
+ *     const staysDry = computed(() => !weather.isWet() && weather.isWet.ahead("3 h")().length === 0);
+ */
+export declare const weather: {
+  temperature: Readable<Temperature>;
+  /** Whether it rains or snows. */
+  isWet: Readable<boolean>;
+  /** How much rain or snow falls in an hour. */
+  precipitation: Readable<Precipitation>;
+  wind: Readable<Speed>;
+  /** The strongest wind in between. */
+  gusts: Readable<Speed>;
+  /** How much of the sky is covered. */
+  clouds: Readable<Percent>;
+};
+export type { AtOptions, Borrowed, Changed, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Message, Observable, ObservableMap, ObservableSet, OnceOptions, OnlyItsDevicesAndValuesCanBeUsedHere, People, Reaction, Readable, Room, RoomClimate, RunContext, Scope, State, Subscription, TestHome, TestOptions, TestWeather, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };

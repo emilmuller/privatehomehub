@@ -5,7 +5,7 @@
 //! because the bulb can't be reached without power.
 
 use hub_house_line::Row;
-use hub_protocol::house::{AUTOMATIC, ByHand, Command, DeviceKind, Role, roles};
+use hub_protocol::house::{AUTOMATIC, ByHand, Command, DeviceKind, LATER, Role, roles};
 use serde_json::Value;
 
 use crate::claims::Aspect;
@@ -63,7 +63,9 @@ pub fn see(appliance: &Row, parts: &[&Row]) -> Row {
     let mut careful: Vec<String> = Vec::new();
     for part in &main {
         let may = |name: &&String| {
-            ["on", "off"].contains(&name.as_str()) || part.kind == appliance.kind && name.as_str() != AUTOMATIC
+            // It has its own plans, and theirs say nothing about it.
+            let is_own = [AUTOMATIC, LATER].contains(&name.as_str());
+            ["on", "off"].contains(&name.as_str()) || part.kind == appliance.kind && !is_own
         };
         for (from, to) in [(&part.can, &mut can), (&part.careful, &mut careful)] {
             for name in from.iter().filter(may) {

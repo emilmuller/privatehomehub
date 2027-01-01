@@ -13,12 +13,17 @@ use std::{
 };
 
 use futures::{StreamExt, stream::FuturesUnordered};
-use hub_automations::{Around, Automations, Described, Layout, Order, Origin, RuleFile, Shown, Spot, Told};
+use hub_automations::{
+    Around, Automations, Described, Layout, Order, Origin, RuleFile, Shown, Spot, Told, WeatherHour,
+};
 use hub_history::{Kind, Reading, Series};
 use hub_house_line::{InCode, News, Place, Rooms, Row, RuleLine, RulesNow};
-use hub_protocol::house::{AUTOMATIC, ByHand, Command, Contact, ContactState, Fact, Happened, Inside, ValueNow};
+use hub_protocol::house::{
+    AUTOMATIC, ByHand, Command, Contact, ContactState, Fact, Happened, Inside, LATER, Later, ValueNow,
+};
 use jiff::{Timestamp, tz::TimeZone};
 use parking_lot::{Mutex, RwLock};
+use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 use tokio::{
     runtime::Handle,
@@ -30,6 +35,7 @@ use uuid::Uuid;
 use crate::{
     SmartHome, SmartHomeError, happened,
     home::{CONNECTED, Device, Inner, NEW, NO_LONGER, capitalized, part_of, refused},
+    weather::{self, WEATHER},
 };
 
 /// So many of the last things that the rules of a file did are kept.
@@ -40,6 +46,8 @@ const MESSAGES: usize = 50;
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// What started something that a person or the assistant did.
 pub(crate) const APP: &str = "App";
+/// For what somebody has planned in the app, when it's time.
+pub(crate) const PLAN: &str = "Schedule";
 const FILES: &str = "files";
 const PLACE: &str = "place";
 const ROOMS: &str = "rooms";
@@ -51,6 +59,8 @@ pub(crate) struct Rules {
     zone: RwLock<Option<TimeZone>>,
     /// Latitude and longitude of the home.
     at: RwLock<Option<(f64, f64)>>,
+    /// The weather at home, for as long as the forecast says it.
+    pub weather: RwLock<Vec<WeatherHour>>,
     pub layout: RwLock<Layout>,
     /// Somebody looks at what a change would do. One after the other, because each takes a processor for some seconds.
     pub previews: tokio::sync::Mutex<()>,
@@ -213,6 +223,12 @@ impl Around for Doors {
 
     fn stay_on(&self, file: &str, row: &str, time: Duration) {
         let _ = self.orders.send(Errand::StayOn { file: file.into(), row: row.into(), time });
+    }
+
+    fn was_due(&self, row: &str, command: &Command) {
+        if let Some(home) = self.home() {
+            home.has_acted(row, command, PLAN, None);
+        }
     }
 
     fn publish(&self, file: &str, rows: Vec<Row>, values: Vec<Shown>) {
@@ -460,6 +476,9 @@ impl SmartHome {
         let (orders, wishes) = mpsc::unbounded_channel();
         let run = Automations::start(Doors { home: Arc::downgrade(&self.0), orders })?;
         run.place(place.at);
+        let weather = weather::hours(&store.rules::<Vec<_>>(WEATHER)?.unwrap_or_default());
+        run.weather(weather.clone());
+        *rules.weather.write() = weather;
         let layout: Layout = store.rules(ROOMS)?.unwrap_or_default();
         run.arrange(layout.clone());
         *rules.layout.write() = layout;
@@ -472,6 +491,7 @@ impl SmartHome {
             *rules.run.write() = Some(run);
             self.name_in_code(&devices);
         }
+        self.load_plans()?;
         Handle::current().spawn(follow_orders(Arc::downgrade(&self.0), wishes));
         Ok(())
     }
@@ -484,7 +504,7 @@ impl SmartHome {
         self.keep_saved();
     }
 
-    fn run(&self) -> Result<Automations, SmartHomeError> {
+    pub(crate) fn run(&self) -> Result<Automations, SmartHomeError> {
         self.0.rules.run.read().clone().map_or_else(|| refused("The smart home is still starting"), Ok)
     }
 
@@ -595,12 +615,28 @@ impl SmartHome {
         Ok(InCode { names, parts, types, rooms: called(&layout.rooms), floors: called(&layout.floors) })
     }
 
+    /// A plan as something that people can read, such as `Schedule: Mode Home on 2027-01-03 at 18:00`. Everything else stays
+    /// the same.
+    pub(crate) fn readable(&self, command: &Command) -> Command {
+        if command.name != LATER {
+            return command.clone();
+        }
+        let words = match Later::deserialize(&command.to) {
+            Ok(Later { at, command, cancel, .. }) => {
+                let at = at.to_zoned_datetime(self.0.rules.zone()).strftime("%Y-%m-%d at %H:%M");
+                let what = if cancel { "Cancel schedule" } else { "Schedule" };
+                format!("{what}: {} on {at}", in_words(&command))
+            }
+            Err(_) => "Cancel all schedules".into(),
+        };
+        Command::new(&words)
+    }
+
     /// Somebody wants something from a device that a rule makes. None if there is none with this row.
     pub(crate) async fn act(&self, row: &str, command: &Command) -> Option<Result<(), SmartHomeError>> {
-        let (name, id) = {
+        let name = {
             let made = self.0.rules.made.lock();
-            let made = made.values().find(|made| made.rows.iter().any(|one| one.key == row))?;
-            (made.name().to_owned(), made.id)
+            made.values().find(|made| made.rows.iter().any(|one| one.key == row))?.name().to_owned()
         };
         let (done, did) = oneshot::channel();
         match self.run() {
@@ -611,15 +647,19 @@ impl SmartHome {
         }
         let is_done = did.await.unwrap_or(false);
         let problem = (!is_done).then(|| format!("{name} can't do this"));
-        let at = Timestamp::now();
-        let (series, happened) =
-            Wanted { command, by: APP, problem: problem.as_deref() }.happened(&id.to_string(), 0, at);
-        self.0.history.record(&series, at, Reading::Parts(happened.value.to_string().into()));
-        if let Some(made) = self.0.rules.made.lock().values_mut().find(|made| made.id == id) {
-            happened::add(&mut made.happened, happened);
-            made.is_untold = true;
-        }
+        self.has_acted(row, &self.readable(command), APP, problem.as_deref());
         Some(problem.map_or(Ok(()), refused))
+    }
+
+    /// Writes into the history of a device that a rule makes what it was told to do.
+    fn has_acted(&self, row: &str, command: &Command, by: &str, problem: Option<&str>) {
+        let mut all = self.0.rules.made.lock();
+        let Some(made) = all.values_mut().find(|made| made.rows.iter().any(|one| one.key == row)) else { return };
+        let at = Timestamp::now();
+        let (series, happened) = Wanted { command, by, problem }.happened(&made.id.to_string(), 0, at);
+        self.0.history.record(&series, at, Reading::Parts(happened.value.to_string().into()));
+        happened::add(&mut made.happened, happened);
+        made.is_untold = true;
     }
 
     /// The same as [`SmartHome::is_by_hand`] for what a rule makes.
@@ -871,7 +911,7 @@ impl SmartHome {
     }
 
     async fn fulfil(self, Order { id, row, command, stays_off, origin, appliance, is_repeated }: Order) {
-        let done = self.order_by(&row, &command, stays_off, origin.as_ref()).await;
+        let done = self.order_by(&row, &command, stays_off, &self.0.rules.started_by(origin.as_ref())).await;
         let problem = done.err().map(|error| error.to_string());
         // Three bulbs of a lamp do something, and people read once that the lamp does.
         if !is_repeated || problem.is_some() {

@@ -82,6 +82,9 @@ pub async fn begin(
     jobs.keep("Smart home", (app.automations.clone(), app.agents.clone()), |(automations, agents)| {
         automations.keep_up(messages_to(agents))
     });
+    jobs.keep("Smart home", (app.automations.clone(), app.weather.clone()), |(automations, weather)| {
+        automations.say_weather(forecast_of(weather))
+    });
     jobs.keep("Mail", app.mail.clone(), Mail::work);
     jobs.keep("Posts", app.posts.clone(), Posts::work);
     jobs.keep("Photos", app.sources.clone(), Sources::work);
@@ -111,6 +114,14 @@ fn messages_to(agents: Agents) -> hub_rules::Tell {
                 tracing::warn!("A message of an automation isn't delivered: {error:#}");
             }
         })
+    })
+}
+
+/// The same forecast that people see.
+fn forecast_of(weather: WeatherService) -> hub_rules::Forecast {
+    Arc::new(move |latitude, longitude| {
+        let weather = weather.clone();
+        Box::pin(async move { weather.at(latitude, longitude).await.map(|all| all.hours).unwrap_or_default() })
     })
 }
 

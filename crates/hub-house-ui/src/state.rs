@@ -7,7 +7,7 @@ use std::{
 
 use futures::future::join_all;
 use gpui_kit::{App, Context, Entity, SharedString, Window};
-use hub_app::{Account, AskHub, Loaded, can_undo, failure, keep, online};
+use hub_app::{Account, AskHub, Loaded, can_undo, failure, keep, moments::until, online};
 use hub_client::{
     Session,
     protocol::house::{
@@ -248,14 +248,19 @@ async fn all_back(session: &Session, devices: Vec<(Uuid, ChangeDevice)>) -> Resu
 /// Lets a device do something, after asking if it has to be on purpose.
 pub fn act(device: &Device, command: Command, window: &mut Window, cx: &mut App) {
     let id = device.id;
-    if !device.needs_care(&command.name) {
+    if !device.needs_care(&command) {
         return House::of(cx).update(cx, |house, cx| house.ask(id, command, false, cx));
     }
     let (title, yes) = question(device, &command);
+    let confirmed = command.clone();
     let act = move |cx: &mut App| {
-        House::of(cx).update(cx, |house, cx| house.ask(id, command.clone(), true, cx));
+        House::of(cx).update(cx, |house, cx| house.ask(id, confirmed.clone(), true, cx));
     };
-    Sure::ask(title, "This happens immediately, even if someone is there.", yes, "Cancel", act, window, cx);
+    let words = match command.plans() {
+        Some(plan) => format!("This happens automatically {}, even if no one is there.", until(plan.at)),
+        None => "This happens immediately, even if someone is there.".into(),
+    };
+    Sure::ask(title, words, yes, "Cancel", act, window, cx);
 }
 
 /// Draws a view again whenever something in the house changes.

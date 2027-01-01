@@ -159,7 +159,7 @@ impl Plugins {
             let done = async {
                 let (device, seen) = house::one(&plugins.0.home, id).await?;
                 let command = command.check(&device).map_err(PluginsError::Refused)?;
-                if device.needs_care(&command.name) {
+                if device.needs_care(&command) {
                     let (does, name) = (&command.name, &device.name);
                     return Err(PluginsError::Refused(format!("Someone has to confirm “{does}” for {name}")));
                 }

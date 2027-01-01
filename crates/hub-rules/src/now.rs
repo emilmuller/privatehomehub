@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use hub_house_line::{Ask, FileNow, InCode, Row, RuleLine, RulesNow};
-use hub_protocol::house::{Device, DeviceDetails, OWN, Reason, RuleDid, RuleKind, RuleNow};
+use hub_protocol::house::{Device, DeviceDetails, Next, OWN, Reason, RuleDid, RuleKind, RuleNow};
 use hub_typescript::Places;
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -35,12 +35,20 @@ struct SaidRule {
     at: Option<String>,
     state: String,
     keeps: Option<SaidReason>,
+    next: Option<SaidNext>,
     decided_by: Option<String>,
     times: u32,
     started_at: Option<f64>,
     ended_at: Option<f64>,
     problem: Option<String>,
     because: Vec<SaidReason>,
+}
+
+#[derive(Deserialize)]
+struct SaidNext {
+    at: f64,
+    value: Value,
+    unit: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -204,6 +212,7 @@ impl Now {
             line: said.at.and_then(|at| self.line(&at)),
             is_running: said.state == "running",
             keeps: said.keeps.map(|keeps| self.reason(keeps)),
+            next: said.next.and_then(|SaidNext { at, value, unit }| Some(Next { at: time(Some(at))?, value, unit })),
             decided_by: said.decided_by.map(|file| name(&file).unwrap_or_default()),
             times: said.times,
             started_at: time(said.started_at),

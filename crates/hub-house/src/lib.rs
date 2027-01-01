@@ -31,14 +31,17 @@ mod house;
 mod importing;
 mod lamps;
 mod lan;
+mod learning;
 mod matter;
 mod network;
 mod past;
+mod plans;
 mod program;
 mod recorded;
 mod secrets;
 mod store;
 mod unsaid;
+mod weather;
 
 pub use backup::{Backup, BackupError};
 pub use home::{Matter, SmartHome, SmartHomeError};

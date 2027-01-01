@@ -2,7 +2,7 @@
 // restart as before.
 
 import { batch, scope, type Reaction, type Scope } from "../../observable/src/index.ts";
-import { currentRun, report, ValueWatcher, type Truth, type Value } from "../../observable/src/inside.ts";
+import { currentRun, report, ValueWatcher, type Stoppable, type Truth, type Value } from "../../observable/src/inside.ts";
 import { host } from "./host.ts";
 import type { Test } from "./tests.ts";
 import { pack, unpack } from "./units.ts";
@@ -13,6 +13,8 @@ export interface Kept {
   set(value: unknown): void;
   /** Whether the value can be one of this, such as one of the options of a mode. */
   fits(value: unknown): boolean;
+  /** What is planned for it goes on with what was saved, and is saved from now on. */
+  plan(saved: unknown, save: (plan: unknown) => void): Stoppable;
 }
 
 /** Something that a file has made and that has a name at home: a virtual device, or a value that people can set. */
@@ -112,6 +114,8 @@ export class File {
   #savers: Saver[] = [];
   /** What files elsewhere use of it. */
   readonly #lent = new Set<string>();
+  /** What ends with it. */
+  readonly #ends: Stoppable[] = [];
   /** What it brings along to try itself out. */
   readonly tests: Test[] = [];
   /** What it gives to others, by name. */
@@ -153,6 +157,7 @@ export class File {
     for (const saver of this.#savers) saver.stop();
     this.#savers = [];
     for (const resident of [...this.#residents]) resident.leave();
+    for (const one of this.#ends.splice(0)) one.stop();
     if (loaded.get(this.name) === this) loaded.delete(this.name);
   }
 
@@ -239,6 +244,9 @@ export class File {
       const name = names.get(one.node) ?? `#${index} ${this.#version}`;
       this.#used.add(name);
       if (Object.hasOwn(this.#saved, name)) this.#restore(one, name);
+      const plan = `${name} later`;
+      this.#used.add(plan);
+      this.#ends.push(one.plan(this.#saved[plan], (saved) => host().save(this.name, plan, saved)));
       this.#savers.push(new Saver(one.node, (value) => host().save(this.name, name, pack(value))));
     }
     for (const [resident, key] of keys) resident.moveIn(key);

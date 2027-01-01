@@ -5,7 +5,7 @@
 
 use std::{collections::HashMap, time::Duration};
 
-use hub_protocol::house::{Command, Device};
+use hub_protocol::house::{Command, Device, LATER};
 use uuid::Uuid;
 
 use super::expect;
@@ -34,9 +34,11 @@ impl Wishes {
     pub fn ask(&mut self, device: Uuid, command: Command, confirmed: bool) -> Option<ToSend> {
         let wish = self.0.entry(device).or_default();
         wish.turn += 1;
-        wish.shown.retain(|before| before.name != command.name);
+        // Each plan is for another time.
+        let stays = |before: &Command| before.name != command.name || command.name == LATER;
+        wish.shown.retain(stays);
         wish.shown.push(command.clone());
-        wish.waiting.retain(|(before, _)| before.name != command.name);
+        wish.waiting.retain(|(before, _)| stays(before));
         wish.waiting.push((command, confirmed));
         if wish.is_sending { None } else { wish.next() }
     }

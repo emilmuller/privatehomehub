@@ -24,6 +24,7 @@ struct Inner {
     problems: Vec<String>,
     notes: Vec<String>,
     by_hand: BTreeMap<String, ByHand>,
+    due: Vec<(String, Command)>,
 }
 
 impl Around for Home {
@@ -34,6 +35,9 @@ impl Around for Home {
     }
     fn stay_on(&self, _: &str, row: &str, time: Duration) {
         self.0.lock().unwrap().notes.push(format!("{row} for {} min", time.as_secs() / 60));
+    }
+    fn was_due(&self, row: &str, command: &Command) {
+        self.0.lock().unwrap().due.push((row.into(), command.clone()));
     }
     fn publish(&self, _: &str, rows: Vec<Row>, _: Vec<Shown>) {
         self.0.lock().unwrap().published.extend(rows.into_iter().map(|row| (row.key.clone(), row)));
@@ -619,4 +623,96 @@ whenever(hallMotion.hasMotion, async () => { await floorLamp.turnOnAsync(); cons
     // Without anything that controls it, it can't do that.
     rules.hear([floor_lamp(&[]), vec![motion(false)]].concat());
     home.after(&rules);
+}
+
+/// Cold, with a heater that is off.
+fn cold_room() -> Vec<Told> {
+    let sensor = device("sensor", "atticSensor", DeviceKind::Sensor, Some("temperature"), false, &[]);
+    let warm = Row { value: Some(18.0), unit: Some("°C".into()), is_on: None, ..sensor.rows[0].clone() };
+    vec![
+        Told { rows: vec![warm], ..sensor },
+        device("heater", "atticHeater", DeviceKind::Switch, None, false, &["on", "off"]),
+    ]
+}
+
+const ATTIC: &str = r#"
+import { celsius, RoomThermostat } from "home";
+import { atticSensor, atticHeater } from "devices";
+export const attic = new RoomThermostat("Attic", { sensors: [atticSensor], heatWith: [atticHeater], target: celsius(18) });
+"#;
+
+#[test]
+fn what_is_planned_for_a_virtual_device_happens_as_if_by_hand() {
+    // The target is what an automation wants, until the plan is due.
+    const KEPT: &str = r#"
+import { celsius, keep } from "home";
+import { attic } from "./attic";
+keep(attic.targetTemperature, () => celsius(17), { label: "Nobody is up there" });
+"#;
+    let home = Home::default();
+    let rules = home.start();
+    rules.hear(cold_room());
+    let files =
+        || vec![file("attic", &[], &["atticSensor", "atticHeater"], ATTIC), file("kept", &["attic"], &[], KEPT)];
+    rules.files(files());
+    home.after(&rules);
+    let attic = || home.0.lock().unwrap().published.values().next().cloned().unwrap();
+    assert_eq!((home.problems(), attic().target), (String::new(), Some(17.0)));
+    let plan = |at: jiff::Timestamp| Command::to("later", json!({ "at": at.to_string(), "do": "target", "to": 21 }));
+    let act = |rules: &Automations, command: Command| {
+        let (done, did) = mpsc::channel();
+        rules.act(attic().key, command, move |does| {
+            let _ = done.send(does);
+        });
+        did.recv_timeout(Duration::from_secs(20)).unwrap()
+    };
+    let soon = jiff::Timestamp::now() + Duration::from_secs(2);
+    assert!(act(&rules, plan(soon)));
+    home.after(&rules);
+    assert_eq!(attic().details.later.len(), 1, "{:?}", attic().details);
+    assert!(attic().details.later[0].is_planned);
+    // It holds over a start, and isn't by hand before its time.
+    drop(rules);
+    assert!(home.0.lock().unwrap().by_hand.is_empty());
+    let rules = home.start();
+    rules.hear(cold_room());
+    rules.files(files());
+    home.after(&rules);
+    assert_eq!((attic().details.later.len(), attic().target), (1, Some(17.0)));
+    home.wait_for(|inner| !inner.due.is_empty());
+    home.after(&rules);
+    assert_eq!((attic().target, attic().details.later.len()), (Some(21.0), 0));
+    let (key, due) = (attic().key, std::mem::take(&mut home.0.lock().unwrap().due));
+    assert_eq!(due, [(key.clone(), Command::to("target", 21))]);
+    assert_eq!(home.0.lock().unwrap().by_hand[&key].file, "kept");
+    assert_eq!(home.problems(), "");
+}
+
+#[test]
+fn a_room_goes_by_what_the_hub_has_learned() {
+    let home = Home::default();
+    let rules = home.start();
+    rules.hear(cold_room());
+    rules.files(vec![file("attic", &[], &["atticSensor", "atticHeater"], ATTIC)]);
+    home.after(&rules);
+    let attic = || home.0.lock().unwrap().published.values().next().cloned().unwrap();
+    let at = jiff::Timestamp::now() + Duration::from_secs(10 * 3600);
+    let plan = Command::to("later", json!({ "at": at.to_string(), "do": "target", "to": 21 }));
+    rules.act(attic().key, plan, |_| ());
+    home.after(&rules);
+    // In hours before the time. Without anything learned, it's 1 °C in an hour.
+    let early = || (at - attic().details.later[0].starts.unwrap()).as_secs_f64() / 3600.0;
+    assert!((early() - 3.0).abs() < 0.01, "{}", early());
+    let learned = |gain: f64| BTreeMap::from([(attic().key, json!({ "heat": { "gain": gain, "loss": 0 } }))]);
+    rules.learned(learned(2.0));
+    home.after(&rules);
+    assert!((early() - 1.5).abs() < 0.01, "{}", early());
+    // Another version of its file knows it from the beginning.
+    rules.files(vec![file("attic", &[], &["atticSensor", "atticHeater"], &format!("{ATTIC}\n"))]);
+    home.after(&rules);
+    assert!((early() - 1.5).abs() < 0.01, "{}", early());
+    rules.learned(BTreeMap::new());
+    home.after(&rules);
+    assert!((early() - 3.0).abs() < 0.01, "{}", early());
+    assert_eq!((home.problems(), home.ordered()), (String::new(), vec!["heater/1 off".into()]));
 }

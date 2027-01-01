@@ -5,6 +5,7 @@
 //! - `signs` has the icons and colors of devices. What they say, and what is worth knowing about all of them, is in
 //!   `hub_views::house`.
 //! - `tile` shows a device among others, `controls` everything that it can do, and `dial` a temperature to turn.
+//! - `upcoming` shows what is going to happen with a device, and has the window where somebody schedules a change.
 //! - `details` has everything about one device of the hub's own smart home, and `history` draws what a value was over time.
 //! - `network` shows the Thread network: who passes messages on for whom, and whether it is healthy.
 //! - `automations` has what the house does by itself, and why. `preview` draws what a change of one would do.
@@ -39,6 +40,7 @@ mod scan;
 mod signs;
 mod state;
 mod tile;
+mod upcoming;
 mod update;
 mod widget;
 

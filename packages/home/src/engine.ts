@@ -1,7 +1,7 @@
 // Runs the files, and says what is going on in them.
 
-import { explain, onActivity, onError, type Activity, type Explanation, type Reaction } from "../../observable/src/index.ts";
-import { NODE, rememberConditions, type Accessor } from "../../observable/src/inside.ts";
+import { explain, onActivity, onError, type Activity, type Explanation, type Reaction, type Readable } from "../../observable/src/index.ts";
+import { accessor, NODE, readable, rememberConditions, type Accessor } from "../../observable/src/inside.ts";
 import { place } from "./clock.ts";
 import { currentFile, File, fileAt, files, RULES, type Saved } from "./file.ts";
 import { connect as connectHost, host, type Host } from "./host.ts";
@@ -86,6 +86,8 @@ export interface RuleNow {
   readonly state: "waiting" | "running";
   /** What a `keep` sets, and what it wants it to be. */
   readonly keeps?: Reason;
+  /** When it will want something else in the coming day, and what. */
+  readonly next?: { readonly at: number; readonly value: unknown; readonly unit?: string };
   /** What the host knows a `keep` of a real device by. */
   readonly claim?: number;
   readonly times: number;
@@ -124,8 +126,9 @@ function ruleNow({ reaction, at, times, startedAt, endedAt, problem }: ReturnTyp
     const why = reasonOf(explain(wanted as never));
     const { value, unit, problem, because = [], since } = why;
     const target = reasonOf(explain(state as never));
+    const [next] = (accessor(wanted, readable) as unknown as Readable<unknown>).ahead("24 h").ifUnknown([]);
     return {
-      ...all, kind: "keep", ...(label && { label }), ...(claim && { claim }), state: "waiting", because,
+      ...all, kind: "keep", ...(next?.value !== undefined && { next: { at: next.at, value: plain(next.value), ...(unitOf(next.value) && { unit: unitOf(next.value)! }) } }), ...(label && { label }), ...(claim && { claim }), state: "waiting", because,
       keeps: { kind: target.kind, ...(target.label && { label: target.label }), ...(target.row && { row: target.row, state: target.state! }), ...(value !== undefined && { value }), ...(unit && { unit }), ...(problem && { problem }), ...(since && { since }) },
     };
   }

@@ -15,6 +15,7 @@ mod routes;
 mod sharing;
 mod store;
 mod trying;
+mod weather;
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -48,6 +49,7 @@ use now::Now;
 pub use routes::router;
 use store::Row;
 pub use store::furnish;
+pub use weather::Forecast;
 
 /// What the assistant reads before it writes one.
 const GUIDE: &str = include_str!("guide.md");
@@ -534,8 +536,12 @@ impl Automations {
         let mut own = now.own(&kept.row.file).into_iter();
         let (row, device) = own.find(|(_, own)| own.id == device).ok_or(RulesError::NotFound)?;
         let command = does.command.check(&device).map_err(RulesError::Refused)?;
-        if device.needs_care(&command.name) && !does.confirmed {
-            return Err(RulesError::Refused(format!("Someone has to confirm “{}” for {}", command.name, device.name)));
+        if device.needs_care(&command) && !does.confirmed {
+            return Err(RulesError::Refused(format!(
+                "Someone has to confirm “{}” for {}",
+                command.does(),
+                device.name
+            )));
         }
         self.0.plugins.ask_smart_home::<Value>(&Ask::Do { row: row.into(), command }).await?;
         Ok(())
@@ -917,7 +923,7 @@ mod tests {
 
     #[test]
     fn the_examples_in_the_guide_can_run() {
-        assert_eq!(examples().len(), 6);
+        assert_eq!(examples().len(), 7);
         for code in examples() {
             compile(code, |_| false).unwrap_or_else(|mistakes| panic!("{mistakes:?} in\n{code}"));
         }
