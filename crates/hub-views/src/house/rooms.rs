@@ -108,6 +108,27 @@ pub fn things(all: &[Device]) -> Vec<&Device> {
     things
 }
 
+/// What a real device is called: what the names of its parts begin with, such as “Balcony” for “Balcony temperature” and
+/// “Balcony humidity”.
+pub fn name_of_thing<'a>(device: &'a Device, all: &[Device]) -> &'a str {
+    let Some(inside) = device.details.inside else { return &device.name };
+    let is_part = |other: &&Device| other.details.inside == Some(inside) && !other.minor && !other.hidden;
+    let begins = all.iter().filter(is_part).fold(device.name.as_str(), |name, part| {
+        let mut end = 0;
+        for (word, other) in name.split_inclusive(' ').zip(part.name.split(' ')) {
+            if word.trim_end() != other {
+                break;
+            }
+            end += word.len();
+        }
+        &name[..end]
+    });
+    match begins.trim_end() {
+        "" => &device.name,
+        name => name,
+    }
+}
+
 /// Rooms that most homes have, without those that are there already.
 pub fn ideas(layout: &Layout) -> Vec<&'static str> {
     const USUAL: [&str; 8] =
@@ -342,6 +363,11 @@ mod tests {
             of("Lamp", json!({ "can": ["on"] })),
         ];
         assert_eq!(things(&all).iter().map(|one| one.name.as_str()).collect::<Vec<_>>(), ["Air", "Lamp", "Oven"]);
+        let part = |name: &str| of(name, json!({ "kind": "sensor", "details": { "inside": id(7) } }));
+        let all = [part("Big balcony temperature"), part("Big balcony humidity"), of("Big oven", json!({}))];
+        assert_eq!([0, 2].map(|index| name_of_thing(&all[index], &all)), ["Big balcony", "Big oven"]);
+        let all = [part("Left"), part("Right")];
+        assert_eq!(name_of_thing(&all[0], &all), "Left");
         assert_eq!(ideas(&home())[..3], ["Living room", "Hallway", "Office"]);
     }
 }

@@ -427,9 +427,10 @@ impl Waiting {
             // For a thermostat there is a window, and nobody has to write anything.
             let is_open = one.kind == OldKind::Thermostat && !one.waits_for.is_empty();
             let set_up = set_up.needs(is_open.then(|| told::turn_on_first(one)));
-            let set_up = match one.heating.clone().filter(|_| heating::may_set(cx)) {
-                Some(setup) => set_up.icon(Icon::Named("thermostat")).on_click(move |_, window, cx| {
-                    heating::take_over(setup.clone(), ask.clone(), window, cx);
+            let heats = one.heating.clone().and_then(|setup| Some((heating::room_for(&setup, cx)?, setup)));
+            let set_up = match heats {
+                Some((room, setup)) => set_up.icon(Icon::Named("thermostat")).on_click(move |_, window, cx| {
+                    heating::open(room, Some(setup.clone()), window, cx);
                 }),
                 None => set_up.icon(Icon::Assistant).on_click(move |_, _, cx| hub_chat_ui::ask(ask.clone(), cx)),
             };
@@ -437,14 +438,8 @@ impl Waiting {
                 .kind(Kind::Subtle)
                 .on_click(move |_, _, cx| waiting.update(cx, |this, cx| this.dismiss(id, cx)));
             let actions = vec![dismiss.into_any_element(), set_up.into_any_element()];
-            row(
-                row_icon(Icon::Named(AUTOMATION), cx),
-                one.name.clone(),
-                told::about_waiting(one),
-                actions,
-                index == 0,
-                cx,
-            )
+            let icon = if one.kind == OldKind::Thermostat { "thermostat" } else { AUTOMATION };
+            row(row_icon(Icon::Named(icon), cx), one.name.clone(), told::about_waiting(one), actions, index == 0, cx)
         });
         let rows: Vec<_> = rows.collect();
         let words = match all.iter().any(|one| one.kind == OldKind::Thermostat) {
