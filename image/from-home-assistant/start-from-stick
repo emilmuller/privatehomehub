@@ -44,7 +44,9 @@ fi
 put() { cp "$1" "$start/homehub.new" && sync && mv "$start/homehub.new" "$start/$2" && sync; }
 
 if [ -n "$undo" ]; then
-    rm -f "$start/homehub-once" "$start/homehub-direct"
+    # Our U-Boot remembers things in the first place for that which it finds, and that is here. The one of Home Assistant
+    # doesn't read it.
+    rm -f "$start/homehub-once" "$start/homehub-direct" "$start/ubootefi.var"
     [ ! -f "$start/boot-ha.scr" ] || mv "$start/boot-ha.scr" "$start/boot.scr"
     sync
     exit

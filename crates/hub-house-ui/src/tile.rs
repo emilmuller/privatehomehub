@@ -137,11 +137,11 @@ impl RenderOnce for DeviceTile {
         let tools = div().h(px(30.)).flex().items_center().gap(px(2.)).children(tools(&device, cx));
         let name = div().text_strong(&style).child(device.name.clone());
         let text = div().relative().flex().flex_col().map(|this| match said.is_empty() {
-            // Then the name can have both lines. All names begin at the same height.
-            true => {
-                let high = style.metrics.body.line + style.metrics.caption.line;
-                this.h(high).child(name.line_height(high / 2.).line_clamp(2).text_ellipsis())
-            }
+            // Then the name can have both lines. All names begin at the same height, and a second line of a name is a little
+            // higher than what stands there otherwise.
+            true => this
+                .h(style.metrics.body.line + style.metrics.caption.line)
+                .child(name.line_clamp(2).text_ellipsis()),
             false => this.child(name.truncate()).child(
                 div().text_caption(&style).truncate().child(said.clone()).text_color(match &trouble {
                     Some(_) => c.critical,
