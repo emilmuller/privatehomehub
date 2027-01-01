@@ -1,7 +1,11 @@
 . .\look\tools.ps1
 # The same pretend models with the names of real ones, so that the ranking looks like at home.
 taskkill /F /IM homehub.exe; taskkill /F /IM homehub-test-home.exe; taskkill /F /IM postgres.exe; Wait 4
-Get-ChildItem D:\home1 -Recurse -Filter ai.json -ErrorAction SilentlyContinue | % { $_.FullName; Copy-Item .\look\ai.json $_.FullName -Force }
+Get-ChildItem D:\home1 -Recurse -Filter ai.json -ErrorAction SilentlyContinue | % {
+  $was = [IO.File]::ReadAllText($_.FullName)
+  if ($was -match '127\.0\.0\.1:(\d+)') { $port = $matches[1]; "$($_.FullName) $port"
+    [IO.File]::WriteAllText($_.FullName, [IO.File]::ReadAllText("$PWD\look\ai.json").Replace('47640', $port)) }
+}
 $env:HOMEHUB_SIGN_IN = 'bob:123'; $env:HOMEHUB_APP_DATA = 'D:\appdata'; $env:RUST_LOG = 'info'
 Start-Process -WindowStyle Hidden -FilePath .\target\debug\homehub-test-home.exe -ArgumentList '--friends','--pretend-weather','--data','D:\home1','--no-photo-search','--no-photo-reading' -RedirectStandardOutput D:\home1b.txt -RedirectStandardError D:\home1b-errors.txt
 Wait 25
