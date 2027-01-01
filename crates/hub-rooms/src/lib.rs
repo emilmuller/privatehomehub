@@ -13,11 +13,13 @@ mod home;
 mod light;
 mod model;
 mod rays;
+mod spaces;
 mod things;
 
 pub use home::{
-    Bars, Floor, Ground, Home, Lamp, LampKind, Opening, OpeningKind, Outline, Paint, Pattern, Roof, Room, Shape, Side,
-    Thing,
+    Bars, Floor, Ground, Home, Lamp, LampKind, Material, Opening, OpeningKind, Outline, Paint, Pattern, Roof, Room,
+    Shape, Side, Thing,
 };
 pub use light::{Care, Picture};
 pub use model::{Corner, Face, FaceKind, LAMPS, Light, Model, Piece, PieceKind};
+pub use spaces::Space;

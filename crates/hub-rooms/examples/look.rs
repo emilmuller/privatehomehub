@@ -1,9 +1,9 @@
-//! Writes a home as files that a page in a browser can draw: `look home.json folder [good]`.
+//! Writes a home as files that a page in a browser can draw: `look home.json folder [good | unlit]`.
 
 use std::{fs, path::Path, time::Instant};
 
 use anyhow::{Context, Result};
-use hub_rooms::{Care, FaceKind, Home, Model, Pattern, PieceKind};
+use hub_rooms::{Care, FaceKind, Home, Material, Model, Pattern, PieceKind};
 use naga::{ShaderStage, back::glsl, proc::BoundsCheckPolicies, valid};
 use serde_json::{Value, json};
 
@@ -11,7 +11,12 @@ fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let home = args.next().context("which home?")?;
     let folder = args.next().context("which folder?")?;
-    let care = if args.next().as_deref() == Some("good") { Care::GOOD } else { Care::QUICK };
+    let care = match args.next().as_deref() {
+        Some("good") => Some(Care::GOOD),
+        // Only what the light doesn't depend on.
+        Some("unlit") => None,
+        _ => Some(Care::QUICK),
+    };
     let folder = Path::new(&folder);
     fs::create_dir_all(folder)?;
     let home: Home = serde_json::from_str(&fs::read_to_string(home)?)?;
@@ -25,13 +30,14 @@ fn main() -> Result<()> {
         model.picture
     );
     println!("built after {:.2?}", start.elapsed());
-    let picture = model.shine(&home, care);
-    println!("lit after {:.2?}", start.elapsed());
-
-    for (layer, name) in picture.layers.iter().zip(["day", "lamps1", "lamps2", "room"]) {
-        let [wide, high] = picture.size;
-        let image = image::RgbImage::from_raw(wide, high, layer.concat()).context("too few points")?;
-        image.save(folder.join(format!("{name}.png")))?;
+    if let Some(care) = care {
+        let picture = model.shine(&home, care);
+        println!("lit after {:.2?}", start.elapsed());
+        for (layer, name) in picture.layers.iter().zip(["day", "lamps1", "lamps2", "room"]) {
+            let [wide, high] = picture.size;
+            let image = image::RgbImage::from_raw(wide, high, layer.concat()).context("too few points")?;
+            image.save(folder.join(format!("{name}.png")))?;
+        }
     }
     fs::write(folder.join("corners.bin"), bytemuck::cast_slice(&model.corners))?;
     fs::write(folder.join("triangles.bin"), bytemuck::cast_slice(&model.triangles))?;
@@ -66,6 +72,10 @@ fn main() -> Result<()> {
             "rooms": floor.rooms.iter().map(|room| json!({ "name": room.name, "corners": room.corners, "outside": room.outside, "dark": dark(floor, room) })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "ground": home.ground.iter().map(|ground| ground.corners.iter().map(|corner| corner.z).fold(f32::MIN, f32::max)).collect::<Vec<_>>(),
+        "north": home.north,
+        "names": model.paints,
+        "spaces": model.spaces.iter().map(|space| json!([space.low, space.high, space.at, space.open])).collect::<Vec<_>>(),
+        "materials": Material::PHOTOGRAPHED,
         "shader": shader,
     });
     fs::write(folder.join("about.json"), serde_json::to_string(&about)?)?;
@@ -95,8 +105,16 @@ fn faces(model: &Model) -> Vec<f32> {
             FaceKind::Joint => (4, [0.; 2]),
             FaceKind::Clear => (5, [if face.points[0] > 0 { 1. } else { 0. }, 0.]),
         };
-        let mut row =
-            vec![f32::from(face.paint), f32::from(face.piece), kind as f32, lamp(face.shines), gap[0], gap[1], 0., 0.];
+        let mut row = vec![
+            f32::from(face.paint),
+            f32::from(face.piece),
+            kind as f32,
+            lamp(face.shines),
+            gap[0],
+            gap[1],
+            f32::from(face.space),
+            0.,
+        ];
         row.extend(face.lamps.map(lamp));
         row.extend([0.; 2]);
         row
@@ -134,6 +152,10 @@ fn paints(model: &Model, home: &Home) -> Vec<f32> {
         row.extend(linear(paint.second.as_deref().unwrap_or(&paint.colour)));
         row.extend([pattern, paint.size.x, paint.size.y, paint.turned.to_radians(), paint.clear]);
         row.extend([paint.from.x, paint.from.y, 0., 0.]);
+        let material = paint.material();
+        let layer = Material::PHOTOGRAPHED.iter().position(|&one| one == material).map(|layer| layer as f32 + 1.);
+        row.push(layer.unwrap_or(if material == Material::Metal { -1. } else { 0. }));
+        row.extend(material.looks());
         row
     };
     model.paints.iter().flat_map(paint).collect()

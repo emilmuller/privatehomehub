@@ -396,6 +396,9 @@ pub struct Paint {
     pub turned: f32,
     /// From 0 for cloth to 1 for a mirror.
     pub shine: f32,
+    /// What it is made of. Without it, that is what its pattern is usually made of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub material: Option<Material>,
     /// How much one sees through it.
     pub clear: f32,
 }
@@ -419,6 +422,85 @@ pub enum Pattern {
     Stone,
     /// Hedges, bushes and wild meadows. The size is how large the parts are that are lighter or darker.
     Leaves,
+}
+
+/// What something is made of. Most of them are photographed, and say how the colours of a paint differ from place to place,
+/// how rough it is and which bumps it has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Material {
+    /// Even everywhere, such as porcelain, glass and lacquer.
+    #[default]
+    Smooth,
+    /// Just as even, and only has the colour of what it mirrors.
+    Metal,
+    Oak,
+    /// Oak with a calm grain.
+    PaleOak,
+    /// Wood that is outside in all weathers.
+    RoughWood,
+    /// A wall that was painted with a roller.
+    Plaster,
+    /// Tiles that look like cloudy stone.
+    Stone,
+    Concrete,
+    /// Blocks that were broken out of a rock.
+    Granite,
+    Grass,
+    Meadow,
+    /// Chips of bark around plants.
+    Bark,
+    /// Hedges and bushes.
+    Leaves,
+}
+
+impl Material {
+    /// The photographed ones, in the order of the layers that the drawing reads them from.
+    pub const PHOTOGRAPHED: [Self; 11] = [
+        Self::Oak,
+        Self::PaleOak,
+        Self::RoughWood,
+        Self::Plaster,
+        Self::Stone,
+        Self::Concrete,
+        Self::Granite,
+        Self::Grass,
+        Self::Meadow,
+        Self::Bark,
+        Self::Leaves,
+    ];
+
+    /// How many metres its picture shows, how deep its bumps are, and how much its colour differs.
+    pub fn looks(self) -> [f32; 3] {
+        match self {
+            Self::Smooth | Self::Metal => [1., 0., 0.],
+            Self::Oak => [1.2, 0.03, 0.2],
+            Self::PaleOak => [1.2, 0.04, 0.11],
+            Self::RoughWood => [0.9, 0.12, 0.1],
+            Self::Plaster => [0.9, 0.035, 0.006],
+            Self::Stone => [1.9, 0.02, 0.24],
+            Self::Concrete => [1.6, 0.03, 0.07],
+            Self::Granite => [1.1, 0.25, 0.16],
+            Self::Grass => [1.3, 0.3, 0.3],
+            Self::Meadow => [1.6, 0.4, 0.28],
+            Self::Bark => [0.9, 0.5, 0.36],
+            Self::Leaves => [1.3, 0.5, 0.35],
+        }
+    }
+}
+
+impl Paint {
+    /// What it is made of.
+    pub fn material(&self) -> Material {
+        self.material.unwrap_or(match self.pattern {
+            Pattern::Plain | Pattern::Leaves => Material::Smooth,
+            Pattern::Wood => Material::Oak,
+            Pattern::Boards | Pattern::Panels => Material::RoughWood,
+            Pattern::Tiles | Pattern::RoofTiles | Pattern::Concrete => Material::Concrete,
+            Pattern::Grass => Material::Grass,
+            Pattern::Stone => Material::Stone,
+        })
+    }
 }
 
 fn right() -> Hand {
