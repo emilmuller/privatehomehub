@@ -281,7 +281,7 @@ fn waiting(all: &[WaitingAutomation]) -> String {
     }
     let list = all.iter().map(|one| format!("- “{}” ({}, id {})", one.name, waiting_kind(one), one.id)).collect::<Vec<_>>();
     format!(
-        "\n\n# Waiting since the import from Home Assistant\nThese don't run here. Set them up when somebody asks for it: \
+        "\n\n# Waiting since the import from Home Assistant\nThese don't run here. Set them up when someone asks for it: \
          open one by its name to see what it did there.\n{}",
         list.join("\n")
     )
