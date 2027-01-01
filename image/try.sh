@@ -255,7 +255,7 @@ on grep -q homehub: /run/issue.d/homehub.issue || fail "the screen doesn't show 
 
 link=$(on 'cat "$(find /var/lib /opt -name setup-link.txt | head -1)"' | sed 's|.*homehub://join/||' | tr -d '\r\n')
 # The code has no padding, which basenc complains about after it has written everything.
-(basenc --base64url -d <<< "$link" 2> /dev/null || true) | grep -qF "$secret" || fail "the hub doesn't use the secret of the app"
+(basenc --base64url -d <<< "$link" 2> /dev/null || true) | grep -qFe "$secret" || fail "the hub doesn't use the secret of the app"
 on 'ls /media/setup; test -s /media/setup/installed.txt && ! test -e /media/setup/owner.txt' || fail "the card doesn't say that there is a hub on it"
 
 key() { on cat /var/lib/private-home-hub/data/hub-key.txt; }
