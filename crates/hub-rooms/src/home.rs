@@ -397,6 +397,8 @@ pub enum LampKind {
     Ball,
     /// On a wall, and shines up and down.
     Wall,
+    /// On a wall, a box of glass with the bulb inside.
+    Lantern,
     /// A ring that shines, such as around a mirror. `at` is its middle.
     Ring,
     /// A strip that shines, such as above a mirror. `at` is its middle.
@@ -510,7 +512,7 @@ impl Material {
             Self::Plaster => [0.9, 0.035, 0.006],
             Self::Stone => [1.9, 0.02, 0.24],
             Self::Concrete => [1.6, 0.03, 0.07],
-            Self::Granite => [1.1, 0.25, 0.16],
+            Self::Granite => [1.2, 0.5, 0.06],
             Self::Grass => [1.3, 0.3, 0.3],
             Self::Meadow => [1.6, 0.4, 0.28],
             Self::Bark => [0.9, 0.5, 0.36],

@@ -295,19 +295,20 @@ fn surface(in: Point, paint: i32) -> Surface {
         let round = pow(abs(side), 7.0) * sign(side) * 0.35 * clamp(1.0 - edge * 4.0, 0.0, 1.0);
         bend = select(vec2f(round, 0.0), vec2f(0.0, round), lying);
     } else if pattern == 5 {
-        let row = at.y / size.y;
         let along = at.x / size.x;
+        let wave = sin(along * 6.2832);
+        // The lower edge of a tile follows its wave.
+        let row = at.y / size.y + 0.07 * wave;
         let tile = vec2f(floor(along), floor(row));
         let tone = random(tile + 0.5);
-        let wave = sin(along * 6.2832);
         let edge = sharp / size;
         let far = clamp(1.0 - max(edge.x, edge.y) * 1.2, 0.0, 1.0);
         grain = photo(at + vec2f(tone * 7.0, random(tile + 8.5) * 9.0), dx, dy, made_of);
         out.colour = mix(one.rgb, second, tone * 0.22 + 0.25 * noise(at * 1.3)) * (1.0 + grain.bright * made_of.w);
         // The edge of a row throws a shadow on the one below it.
         let shade = smoothstep(0.02, 0.3, fract(row));
-        out.colour *= mix(0.86, mix(0.36, 1.0, shade), far) * mix(0.9, 0.8 + 0.2 * wave, far);
-        bend = vec2f(cos(along * 6.2832) * 0.32, 0.2 - 0.3 * fract(row)) * far;
+        out.colour *= mix(0.86, mix(0.36, 1.0, shade), far) * mix(0.84, 0.72 + 0.28 * wave, far);
+        bend = vec2f(cos(along * 6.2832) * 0.5, 0.2 - 0.3 * fract(row)) * far;
     } else if pattern == 6 {
         grain = photo(at, dx, dy, made_of);
         out.colour = mix(second, one.rgb, 0.62 + grain.bright * made_of.w);

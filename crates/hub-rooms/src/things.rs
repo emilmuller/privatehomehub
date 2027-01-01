@@ -581,7 +581,7 @@ impl Place<'_> {
             if let Some(ceiling) = snaps {
                 at.z = ceiling - 0.001;
             }
-            let on_wall = matches!(lamp.kind, LampKind::Wall | LampKind::Ring | LampKind::Strip);
+            let on_wall = matches!(lamp.kind, LampKind::Wall | LampKind::Lantern | LampKind::Ring | LampKind::Strip);
             let piece = if on_wall { (self.hangs_on)(at).map_or(self.rest, |(_, wall)| wall) } else { self.rest };
             let look = Look::new(&lamp.paint, piece);
             let shines = Look { shines: Some(id), ..Look::new("bulb", piece) };
@@ -653,6 +653,25 @@ impl Place<'_> {
                         bulbs.push(at + Vec3::Z * (z + side * 0.05));
                     }
                 }
+                LampKind::Lantern => {
+                    // A box of bars around a lit bulb: as deep as it is wide, with a plate at the wall, above and below.
+                    let (half, high, bar) = (size * 0.25, size, 0.007);
+                    let mut part = |x: f32, y: f32, z: f32, wide: Vec3| {
+                        block(model, frame.moved(x, y, z), wide, look, false);
+                    };
+                    for z in [0., high - 0.02] {
+                        part(0., 0., z, Vec3::new(half * 2., half * 2., 0.02));
+                    }
+                    part(0., half, 0., Vec3::new(half * 2., 0.008, high));
+                    for (x, y) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
+                        let out = half - bar / 2.;
+                        part(x * out, y * out, 0., Vec3::new(bar, bar, high));
+                    }
+                    rod(model, frame.point(0., 0., 0.02), frame.point(0., 0., high * 0.36), 0.012, look);
+                    let bulb = frame.moved(0., 0., high * 0.48);
+                    ball(model, bulb, size * 0.075, 1.5, shines);
+                    bulbs.push(bulb.at);
+                }
                 LampKind::Standing => {
                     let (low, high) = (1.3, 1.3 + size * 0.7);
                     turned(
@@ -709,7 +728,7 @@ impl Place<'_> {
             LampKind::Spot | LampKind::Bar => 0.03,
             LampKind::Shade => size * 0.11,
             LampKind::Ring | LampKind::Strip => 0.04,
-            LampKind::Wall => 0.03,
+            LampKind::Wall | LampKind::Lantern => 0.03,
             LampKind::Standing => 0.05,
             LampKind::Ceiling => size * 0.35,
             LampKind::Ball => size * 0.4,
