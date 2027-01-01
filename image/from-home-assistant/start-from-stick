@@ -26,8 +26,9 @@ else
     systemctl start mnt-boot.mount
     # What starts the computer is in front of this partition. An old one may not know how to read a stick, or how to
     # note that it has tried.
-    loader=/tmp/homehub-loader
-    dd if=/dev/mmcblk0 of=$loader bs=1M count=16 2> /dev/null
+    # Home Assistant OS has less than that much space in /tmp.
+    loader=/run/homehub-loader
+    dd if=/dev/mmcblk0 of=$loader bs=1M count=16 2> /run/homehub-error || fail "$(cat /run/homehub-error)"
     for needs in usb_mass_storage fatrm booti; do
         grep -q $needs $loader || fail "Update Home Assistant OS first, because what starts this computer is too old"
     done
