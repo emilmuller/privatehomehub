@@ -19,8 +19,16 @@ computer=
 trap '[ -z "$computer" ] || kill "$computer" 2> /dev/null; rm -rf "$work"' EXIT
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 
+sign_in=(-q -i "$work/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5
+    -o ServerAliveInterval=10 -o ServerAliveCountMax=6 root@127.0.0.1)
+
 say() { printf '\n== %s ==\n' "$*"; }
-fail() { echo "FAILED: $*" >&2; tail -c 3000 "$logs/console.log" >&2; exit 1; }
+fail() {
+    echo "FAILED: $*" >&2
+    tail -c 3000 "$logs/console.log" >&2
+    [ -z "$computer" ] || timeout 60 ssh "${sign_in[@]}" journalctl -b --no-pager -n 300 >&2 || true
+    exit 1
+}
 
 say "Getting what runs it"
 apt-get update -q
@@ -116,10 +124,7 @@ turn_on() { # [without the card]
 turn_off() { kill "$computer"; wait "$computer" || true; }
 
 # A computer that restarts doesn't always say goodbye.
-on() {
-    ssh -q -i "$work/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 \
-        -o ServerAliveInterval=10 -o ServerAliveCountMax=6 root@127.0.0.1 "$@"
-}
+on() { ssh "${sign_in[@]}" "$@"; }
 # A simulated computer is many times slower than a real one.
 wait_for() { # <seconds> <what> <command>...
     local since=$SECONDS
@@ -197,7 +202,7 @@ say "Starting it for the first time"
 turn_on
 if [ "$way" = stick ]; then
     say "The power goes while the hub installs itself"
-    is_copying() { on '[ "$(df --output=used -BM /run/move-in/new | tail -1 | tr -dc 0-9)" -gt 300 ] && findmnt /run/move-in/new'; }
+    is_copying() { on 'findmnt /run/move-in/new && [ "$(df --output=used -BM /run/move-in/new | tail -1 | tr -dc 0-9)" -gt 300 ]'; }
     wait_for 1200 "copy" is_copying
     turn_off
     turn_on
@@ -221,9 +226,11 @@ nothing_has_failed
 # The smart home runs next to the hub, and is started again when it ends. Linux only keeps the beginning of its name.
 keeps_running() { on '[ "$(ps -C homehub-smart-h -o etimes= | tr -dc 0-9)" -gt 60 ]'; }
 wait_for 300 "smart home that keeps running" keeps_running
+on test -d /var/lib/private-home-hub/data/smart-home || fail "the smart home doesn't use the data of the hub"
 # When there isn't enough memory, the hub goes first.
 goes_first() { on '[ "$(cat "/proc/$(pgrep -o homehub-server)/oom_score_adj")" -gt "$(cat "/proc/$(pgrep -o homehub-smart-h)/oom_score_adj")" ]'; }
-goes_first || fail "the smart home could end before the hub when there isn't enough memory"
+# Programs from an earlier run may not say so yet.
+! on grep -q OOMScoreAdjust /etc/systemd/system/private-home-hub.service || goes_first || fail "the smart home could end before the hub when there isn't enough memory"
 on 'free -m; uptime; ps -eo rss,times,comm --sort=-rss | awk "{ count[\$3]++; size[\$3] += \$1; time[\$3] += \$2 }
     END { for (name in size) if (size[name] > 20000) print int(size[name] / 1024) \" MB\", time[name] \" s\", count[name], name }" | sort -rn'
 on resolvectl mdns | grep -q ': yes' || fail "nobody finds it as homehub.local"

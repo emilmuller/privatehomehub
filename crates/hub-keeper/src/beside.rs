@@ -144,6 +144,25 @@ fn wait(child: &mut Child, wanted: &Mutex<Wanted>) -> io::Result<std::process::E
 
 /// The smart home of the programs in this folder, with the data of the hub that is started with these arguments.
 pub(crate) fn smart_home(programs: &Path, arguments: &[String], breaks: Breaks) -> Beside {
-    let data = arguments.iter().filter(|argument| argument.starts_with("--data=")).cloned().collect();
-    Beside::keep_with(programs.join(file_name(crate::SMART_HOME)), data, Environment::new(), breaks)
+    Beside::keep_with(programs.join(file_name(crate::SMART_HOME)), data(arguments), Environment::new(), breaks)
+}
+
+/// What says where the data is, in either of the two ways to write it.
+fn data(arguments: &[String]) -> Vec<String> {
+    let words = arguments.iter().position(|argument| argument == "--data").map(|at| &arguments[at..]);
+    let one = arguments.iter().find(|argument| argument.starts_with("--data=")).map(std::slice::from_ref);
+    one.or(words.map(|words| &words[..words.len().min(2)])).unwrap_or_default().to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_smart_home_gets_the_folder_of_the_hub() {
+        let data = |words: &str| data(&words.split(' ').map(str::to_owned).collect::<Vec<_>>()).join(" ");
+        assert_eq!(data("--unlisted --data=/srv/hub --homes-only-here"), "--data=/srv/hub");
+        assert_eq!(data("--unlisted --data /srv/hub --homes-only-here"), "--data /srv/hub");
+        assert_eq!(data("--unlisted"), "");
+    }
 }

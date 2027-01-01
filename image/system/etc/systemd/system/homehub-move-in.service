@@ -1,6 +1,5 @@
 [Unit]
 Description=Install on the computer's own storage instead of the card, if the app has asked for it
-ConditionPathExists=/media/setup/own-storage.txt
 ConditionPathExists=/usr/lib/homehub/programs
 # Somebody only wants to look at what is wrong, see direct.cmd.
 ConditionKernelCommandLine=!homehub.stay
@@ -8,6 +7,8 @@ Before=homehub-first-start.service
 
 [Service]
 Type=oneshot
+# Not a condition above, because systemd itself can't look into what is only mounted once somebody looks.
+ExecCondition=/usr/bin/test -e /media/setup/own-storage.txt
 ExecStart=/usr/lib/homehub/move-in --first
 TimeoutStartSec=infinity
 
