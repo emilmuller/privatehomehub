@@ -427,8 +427,8 @@ fn remember(before: &mut Vec<Registered>, there: &[Registered]) {
 }
 
 /// Adds the devices that were in this network before and aren't registered now. When this node starts, it knows of nobody,
-/// and some only register again after minutes. Others can't for hours, because they have lost the key with which they did
-/// it the last time. But they are where they were.
+/// and some only register again after minutes. Others can't for hours, because they come with another key than the last
+/// time, see `serve_names` in `hub-thread`. But they are where they were.
 fn add_still_there(there: &mut Vec<Registered>, before: &[Registered], state: &ThreadState) {
     let is_in = |place: Place| matches!(place.address.ip(), IpAddr::V6(ip) if is_near(ip, state));
     for one in before.iter().filter(|one| one.place.is_some_and(is_in)) {
