@@ -89,6 +89,9 @@ pub struct Opening {
     pub open: Option<Vec2>,
     /// The paint of the door itself, if it isn't made of glass.
     pub leaf: Option<String>,
+    /// The paint of the board on its lower side that reaches a little into the room.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sill: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,17 +142,26 @@ pub enum Shape {
     Box {
         size: Vec3,
         paint: String,
+        /// How round its upright corners are, such as those of a water heater.
+        #[serde(default)]
+        round: f32,
     },
     /// Something round, such as a stove: radius and height of its outline, from the bottom to the top.
     Turned {
         outline: Vec<Vec2>,
         paint: String,
+        /// Only a part of the way around, from one angle to another in degrees, such as the curved window of a stove.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<[f32; 2]>,
     },
     /// Tubes and pipes through these points.
     Rod {
         along: Vec<Vec3>,
         thick: f32,
         paint: String,
+        /// How wide its bends are.
+        #[serde(default)]
+        bend: f32,
     },
     /// Stairs from their lowest to their highest edge, in straight pieces. `at` counts for all points.
     Stairs {
@@ -182,25 +194,63 @@ pub enum Shape {
         /// How high it stands above the floor, with a dark base below it.
         #[serde(default)]
         base: f32,
+        /// The paint of the handles, if it has any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handles: Option<String>,
     },
-    Toilet {
+    /// It hangs on the wall at its place.
+    Toilet { paint: String },
+    /// A kitchen sink, a washbasin or a bath: how wide, long and deep its bowl is. Its place is the middle of its upper side.
+    /// It is let into what is there, such as a worktop. Without anything there, one sees it from outside too.
+    Basin {
+        size: Vec3,
+        /// How round its corners are.
+        #[serde(default)]
+        round: f32,
+        /// How wide its rim is. Without one, it is below the edge of the worktop.
+        #[serde(default)]
+        rim: f32,
+        paint: String,
+        drain: String,
+    },
+    /// A tap at the back of a sink. A high one is bent like the neck of a swan.
+    Tap {
+        high: f32,
+        /// How far its water is in front of it.
+        reach: f32,
+        #[serde(default)]
+        square: bool,
         paint: String,
     },
-    /// A pane, such as that of a shower or a mirror, standing on its longer side.
-    Pane {
+    /// A shower on the wall at its place: a large head above, and a small one with a hose.
+    Shower {
+        high: f32,
+        #[serde(default)]
+        square: bool,
+        paint: String,
+    },
+    /// The front of an oven on a cupboard, with how wide and high it is.
+    Oven { size: Vec2, paint: String, trim: String },
+    /// A hob on a worktop, with how wide and deep it is.
+    Hob {
         size: Vec2,
         paint: String,
+        trim: String,
+        /// Whether it has an extractor in its middle.
+        #[serde(default)]
+        extractor: bool,
     },
+    /// A washing machine or a dryer, its back at its place.
+    Washer { size: Vec3, paint: String, glass: String, trim: String },
+    /// A pane, such as that of a shower or a mirror, standing on its longer side.
+    Pane { size: Vec2, paint: String },
     /// A round pane on a wall.
-    Disc {
-        radius: f32,
-        paint: String,
-    },
+    Disc { radius: f32, paint: String },
 }
 
 impl Default for Shape {
     fn default() -> Self {
-        Self::Box { size: Vec3::splat(0.1), paint: String::new() }
+        Self::Box { size: Vec3::splat(0.1), paint: String::new(), round: 0. }
     }
 }
 
@@ -224,9 +274,13 @@ pub struct Lamp {
     /// Where the bulbs are. The height counts from the floor.
     pub at: Vec<Vec3>,
     pub size: f32,
+    /// Where it looks when it is on a wall, like [`Thing::turned`].
+    pub turned: f32,
     pub paint: String,
     /// How strong it is in relation to an ordinary lamp of a room.
     pub strength: f32,
+    /// Whether a ring has buttons inside that one touches, like on a mirror: on and off, how bright, how warm.
+    pub buttons: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -237,14 +291,18 @@ pub enum LampKind {
     Ceiling,
     /// In the ceiling, and only shines down.
     Spot,
+    /// Spotlights on a bar below the ceiling, from the first bulb to the last.
+    Bar,
     /// Hangs down and has a shade that lets no light through.
     Shade,
     /// Hangs down and shines to all sides.
     Ball,
     /// On a wall, and shines up and down.
     Wall,
-    /// A strip or ring that shines, such as around a mirror.
+    /// A ring that shines, such as around a mirror. `at` is its middle.
     Ring,
+    /// A strip that shines, such as above a mirror. `at` is its middle.
+    Strip,
     /// Stands on the floor and has a shade that is open above and below. `at` is its foot.
     Standing,
 }

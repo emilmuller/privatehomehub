@@ -5,8 +5,10 @@ use std::f32::consts::TAU;
 use glam::{Quat, Vec2, Vec3};
 
 use crate::{
+    area::Area,
+    fixtures,
     home::{Bars, Lamp, LampKind, Opening, OpeningKind, Shape, Thing},
-    model::{FaceKind, Light, Look, Model, PieceKind},
+    model::{FaceKind, Light, Look, Model, PieceKind, Post, Sheet, Sunk},
 };
 
 /// From this height on, something hides the room behind it.
@@ -15,17 +17,17 @@ const HIGH: f32 = 1.3;
 /// Where something is, and what is right, behind and above for it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Frame {
-    at: Vec3,
-    turn: Quat,
+    pub at: Vec3,
+    pub turn: Quat,
 }
 
 impl Frame {
-    fn new(at: Vec3, turned: f32) -> Self {
+    pub fn new(at: Vec3, turned: f32) -> Self {
         Self { at, turn: Quat::from_rotation_z(turned.to_radians()) }
     }
 
     /// Something long, from one point to another.
-    fn along(from: Vec3, to: Vec3) -> Self {
+    pub fn along(from: Vec3, to: Vec3) -> Self {
         let up = (to - from).normalize_or(Vec3::Z);
         let turn = if up.z.abs() > 0.99 {
             Quat::from_rotation_arc(Vec3::Z, up)
@@ -36,17 +38,22 @@ impl Frame {
         Self { at: from, turn }
     }
 
-    fn point(&self, x: f32, y: f32, z: f32) -> Vec3 {
+    pub fn point(&self, x: f32, y: f32, z: f32) -> Vec3 {
         self.at + self.turn * Vec3::new(x, y, z)
     }
 
-    fn moved(&self, x: f32, y: f32, z: f32) -> Self {
+    pub fn moved(&self, x: f32, y: f32, z: f32) -> Self {
         Self { at: self.point(x, y, z), ..*self }
+    }
+
+    /// The same, but what is above there is in front here. For round things on an upright side.
+    pub fn forward(&self) -> Self {
+        Self { turn: self.turn * Quat::from_rotation_x(TAU / 4.), ..*self }
     }
 }
 
 /// A box around the middle of its lower side. When it can be cut, its upper side moves down with the cut.
-fn block(model: &mut Model, frame: Frame, size: Vec3, look: Look, cut: bool) {
+pub(crate) fn block(model: &mut Model, frame: Frame, size: Vec3, look: Look, cut: bool) {
     let (x, y, z) = (size.x / 2., size.y / 2., size.z);
     let corner = |sx: f32, sy: f32, z: f32| frame.point(sx * x, sy * y, z);
     let round = [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)];
@@ -55,65 +62,123 @@ fn block(model: &mut Model, frame: Frame, size: Vec3, look: Look, cut: bool) {
         model.quad([corner(a.0, a.1, 0.), corner(b.0, b.1, 0.), corner(b.0, b.1, z), corner(a.0, a.1, z)], look);
     }
     let top = if cut { look.kind(FaceKind::Cap) } else { look };
-    model.quad(round.map(|(x, y)| corner(x, y, z)), top);
-    let [a, b, c, d] = round.map(|(x, y)| corner(x, y, 0.));
-    model.quad([d, c, b, a], look);
+    for (z, look, under) in [(z, top, false), (0., look, true)] {
+        let sheet = round.map(|(x, y)| corner(x, y, z));
+        if let Some(rest) = without_sunk(model, sheet, look, size.z) {
+            let level = sheet[0].z;
+            model.flat(&rest, if under { Sheet::ceiling(level) } else { Sheet::level(level) }, look);
+        } else if under {
+            let [a, b, c, d] = sheet;
+            model.quad([d, c, b, a], look);
+        } else {
+            model.quad(sheet, look);
+        }
+    }
 }
 
-/// Something round: radius and height of its outline, from the bottom to the top.
-fn turned(model: &mut Model, frame: Frame, outline: &[Vec2], look: Look) {
-    let widest = outline.iter().map(|point| point.x).fold(0., f32::max);
-    let steps = ((widest * 90.).sqrt() * 9.).clamp(8., 72.) as usize;
+/// What is left of a level side where something is let into it.
+fn without_sunk(model: &mut Model, sheet: [Vec3; 4], look: Look, thick: f32) -> Option<Area> {
+    let level = sheet[0].z;
+    let here = Area::of(sheet.map(|at| [f64::from(at.x), f64::from(at.y)]).to_vec());
+    let mut left = None;
+    for sunk in &mut model.sunk {
+        let down = sunk.top - level;
+        if !(-0.003..sunk.deep).contains(&down) || here.and(&sunk.area).is_empty() {
+            continue;
+        }
+        if down < 0.003 {
+            sunk.into = Some((look.paint.into(), look.piece, thick));
+        }
+        left = Some(left.as_ref().unwrap_or(&here).without(&sunk.area));
+    }
+    left
+}
+
+/// A board from one point to another, which is how deep it is.
+pub(crate) fn board(model: &mut Model, [from, to]: [Vec3; 2], wide: f32, thick: f32, look: Look) {
+    let far = (to - from).truncate();
+    let turned = far.y.atan2(far.x).to_degrees() - 90.;
+    block(model, Frame::new((from + to) / 2., turned), Vec3::new(wide, far.length(), thick), look, false);
+}
+
+/// A point of an outline, its normal, and how far it is from the start of the outline.
+pub(crate) type Edge = (Vec2, Vec2, f32);
+
+/// Draws an outline at several heights, with the sides between them. `profile` says how far out and how high it is each time.
+pub(crate) fn sweep(model: &mut Model, frame: Frame, profile: &[Vec2], look: Look, outline: impl Fn(f32) -> Vec<Edge>) {
     let mut far = vec![0.];
-    for two in outline.windows(2) {
+    for two in profile.windows(2) {
         far.push(far[far.len() - 1] + two[0].distance(two[1]));
     }
-    let around = TAU * widest;
+    let widest = profile.iter().map(|point| point.x).fold(f32::MIN, f32::max);
+    let around = outline(widest).last().map_or(0., |edge| edge.2);
     let face = model.face(look, Vec2::new(around, far[far.len() - 1]));
-    for (index, two) in outline.windows(2).enumerate() {
+    for (index, two) in profile.windows(2).enumerate() {
         let edge = two[1] - two[0];
         if edge.length() < 1e-5 {
             continue;
         }
         let slope = Vec2::new(edge.y, -edge.x).normalize();
-        // Soft where the outline bends a little, sharp at its edges.
+        // Soft where the profile bends a little, sharp at its edges.
         let soft = |other: Option<&[Vec2]>| {
             let other = other.map(|two| two[1] - two[0]).filter(|other| other.length() > 1e-5);
             let other = other.map(|edge| Vec2::new(edge.y, -edge.x).normalize());
             other.filter(|other| other.dot(slope) > 0.75).map_or(slope, |other| (other + slope).normalize())
         };
         let normals = [
-            soft(index.checked_sub(1).and_then(|before| outline.get(before..=index))),
-            soft(outline.get(index + 1..index + 3)),
+            soft(index.checked_sub(1).and_then(|before| profile.get(before..=index))),
+            soft(profile.get(index + 1..index + 3)),
         ];
-        let ring = |model: &mut Model, end: usize, step: usize| {
-            let angle = TAU * step as f32 / steps as f32;
-            let (sin, cos) = angle.sin_cos();
-            let at = frame.point(two[end].x * cos, two[end].x * sin, two[end].y);
-            let normal = frame.turn * Vec3::new(normals[end].x * cos, normals[end].x * sin, normals[end].y);
-            model.corner(at, normal, Vec2::new(around * step as f32 / steps as f32, far[index + end]), face)
-        };
-        for step in 0..steps {
-            let [a, b, c, d] =
-                [(0, step), (0, step + 1), (1, step + 1), (1, step)].map(|(end, step)| ring(model, end, step));
-            if two[0].x > 1e-5 {
+        let rings = [two[0], two[1]].map(|point| (outline(point.x), point.y));
+        let mut corners = [Vec::new(), Vec::new()];
+        for (end, (ring, z)) in rings.iter().enumerate() {
+            for (at, normal, along) in ring {
+                let normal = (*normal * normals[end].x).extend(normals[end].y);
+                let light = Vec2::new(*along, far[index + end]);
+                corners[end].push(model.corner(frame.point(at.x, at.y, *z), frame.turn * normal, light, face));
+            }
+        }
+        for step in 1..rings[0].0.len() {
+            let [a, b, c, d] = [corners[0][step - 1], corners[0][step], corners[1][step], corners[1][step - 1]];
+            let long = |end: usize| rings[end].0[step].0.distance(rings[end].0[step - 1].0) > 1e-5;
+            if long(0) {
                 model.triangles.push([a, b, c]);
             }
-            if two[1].x > 1e-5 {
+            if long(1) {
                 model.triangles.push([a, c, d]);
             }
         }
     }
 }
 
-fn rod(model: &mut Model, from: Vec3, to: Vec3, radius: f32, look: Look) {
+/// Something round: radius and height of its outline, from the bottom to the top.
+pub(crate) fn turned(model: &mut Model, frame: Frame, outline: &[Vec2], look: Look) {
+    turned_part(model, frame, outline, [0., 360.], look);
+}
+
+fn turned_part(model: &mut Model, frame: Frame, outline: &[Vec2], part: [f32; 2], look: Look) {
+    let widest = outline.iter().map(|point| point.x).fold(0., f32::max);
+    let [from, to] = part.map(f32::to_radians);
+    let steps = (((widest * 90.).sqrt() * 9.).clamp(8., 72.) * (to - from).abs() / TAU).ceil().max(2.) as usize;
+    sweep(model, frame, outline, look, |radius| {
+        let edge = |step: usize| {
+            let angle = (to - from) * step as f32 / steps as f32;
+            let (sin, cos) = (from + angle).sin_cos();
+            let normal = Vec2::new(cos, sin);
+            (normal * radius, normal, angle * widest)
+        };
+        (0..=steps).map(edge).collect()
+    });
+}
+
+pub(crate) fn rod(model: &mut Model, from: Vec3, to: Vec3, radius: f32, look: Look) {
     let long = from.distance(to);
     let outline = [Vec2::ZERO, Vec2::new(radius, 0.), Vec2::new(radius, long), Vec2::new(0., long)];
     turned(model, Frame::along(from, to), &outline, look);
 }
 
 /// A bar with corners between two points.
-fn bar(model: &mut Model, from: Vec3, to: Vec3, wide: f32, high: f32, look: Look) {
+pub(crate) fn bar(model: &mut Model, from: Vec3, to: Vec3, wide: f32, high: f32, look: Look) {
     block(model, Frame::along(from, to), Vec3::new(wide, high, from.distance(to)), look, false);
 }
 
@@ -202,6 +267,10 @@ pub(crate) fn opening(
         let corner = |right: f32, z: f32| at(from + right, z).at;
         let glass = [corner(0., inside[0]), corner(pane, inside[0]), corner(pane, inside[1]), corner(0., inside[1])];
         model.quad(glass, Look::new("glass", piece).kind(FaceKind::Clear));
+        if outer {
+            // Seen from inside, its first corner is on the left.
+            model.panes.push([glass[1], glass[0] - glass[1], glass[3] - glass[0]]);
+        }
         from += pane;
         if index + 1 < count {
             post(model, from + between / 2., between, inside, depth);
@@ -224,8 +293,25 @@ pub(crate) struct Place<'a> {
 }
 
 /// Whether something is above the floor, and so has to be on something else.
-pub(crate) fn hangs(thing: &Thing) -> bool {
+fn hangs(thing: &Thing) -> bool {
     thing.at.z > 0.25
+}
+
+/// When something is built: what stands, what hangs on it, and then what is let in.
+pub(crate) fn turn(thing: &Thing) -> usize {
+    if matches!(thing.shape, Shape::Basin { .. } | Shape::Tap { .. }) { 2 } else { usize::from(hangs(thing)) }
+}
+
+/// The hole that something needs in what is around it.
+pub(crate) fn sunk(thing: &Thing, level: f32) -> Option<Sunk> {
+    let Shape::Basin { size, round, rim, .. } = thing.shape else { return None };
+    let frame = Frame::new(thing.at + Vec3::Z * level, thing.turned);
+    let edges = fixtures::Outline::new(size.truncate() / 2., round).at(rim * 0.5);
+    let points = edges.iter().skip(1).map(|(at, ..)| {
+        let at = frame.point(at.x, at.y, 0.);
+        [f64::from(at.x), f64::from(at.y)]
+    });
+    Some(Sunk { area: Area::of(points.collect()), top: frame.at.z, deep: size.z, into: None })
 }
 
 impl Place<'_> {
@@ -272,19 +358,28 @@ impl Place<'_> {
         let frame = Frame::new(thing.at + Vec3::Z * self.level, thing.turned);
         let hangs = hangs(thing);
         match &thing.shape {
-            Shape::Box { size, paint } => {
+            Shape::Box { size, paint, round } => {
                 let (piece, cut) = self.piece(model, thing, frame, *size);
+                if *round > 0. {
+                    fixtures::rounded(model, frame, *size, *round, Look::new(paint, piece));
+                    return;
+                }
                 block(model, frame, *size, Look::new(paint, piece), cut);
             }
-            Shape::Turned { outline, paint } => {
+            Shape::Turned { outline, paint, part } => {
                 let widest = outline.iter().copied().fold(Vec2::ZERO, Vec2::max);
                 let size = Vec3::new(widest.x * 2., widest.x * 2., widest.y);
                 let (piece, _) = self.piece(model, thing, frame, size);
-                turned(model, frame, outline, Look::new(paint, piece));
+                turned_part(model, frame, outline, part.unwrap_or([0., 360.]), Look::new(paint, piece));
             }
-            Shape::Rod { along, thick, paint } => {
+            Shape::Rod { along, thick, paint, bend } => {
                 let (piece, _) = self.piece(model, thing, frame, Vec3::ZERO);
                 let point = |at: &Vec3| frame.point(at.x, at.y, at.z);
+                if *bend > 0. {
+                    let along = along.iter().map(point).collect::<Vec<_>>();
+                    fixtures::tube(model, &along, *bend, thick / 2., Look::new(paint, piece));
+                    return;
+                }
                 for two in along.windows(2) {
                     rod(model, point(&two[0]), point(&two[1]), thick / 2., Look::new(paint, piece));
                 }
@@ -296,15 +391,66 @@ impl Place<'_> {
             Shape::Railing { along, high, bars, paint, until } => {
                 let along = along.iter().map(|at| frame.point(at.x, at.y, at.z)).collect::<Vec<_>>();
                 let until = until.map(|until| frame.at.z + until);
-                railing(model, &along, *high, until, *bars, Look::new(paint, self.rest));
+                let look = Look::new(paint, self.rest);
+                for post in posts(thing, self.level) {
+                    // There is only one where several railings meet, and it is as high as the highest of them.
+                    let all = model.posts.iter_mut().filter(|other| other.meets(&post)).collect::<Vec<_>>();
+                    let drawn = all.iter().any(|other| other.drawn);
+                    let low = all.iter().map(|other| other.foot.z).fold(post.foot.z, f32::min);
+                    let top = all.iter().map(|other| other.top).fold(post.top, f32::max);
+                    all.into_iter().for_each(|other| other.drawn = true);
+                    if !drawn {
+                        let frame = Frame { at: post.foot.truncate().extend(low), ..frame };
+                        block(model, frame, Vec3::new(POST, POST, top - low), look, false);
+                    }
+                }
+                railing(model, &along, *high, until, *bars, look);
             }
-            Shape::Cupboards { size, columns, paint, top, base } => {
+            Shape::Cupboards { size, columns, paint, top, base, handles } => {
                 // Its back is at its place, so its middle is in front of that.
                 let middle = frame.moved(0., -size.y / 2., 0.);
                 let (piece, cut) = self.piece(model, thing, if hangs { frame } else { middle }, *size);
-                cupboards(model, frame, *size, columns, *base, Look::new(paint, piece), top.as_deref(), cut);
+                let paints = [top.as_deref(), handles.as_deref()];
+                cupboards(model, frame, *size, columns, *base, Look::new(paint, piece), paints, cut);
             }
-            Shape::Toilet { paint } => toilet(model, frame, Look::new(paint, self.rest)),
+            Shape::Toilet { paint } => fixtures::toilet(model, frame, Look::new(paint, self.rest)),
+            Shape::Basin { size, round, rim, paint, drain } => {
+                let found =
+                    model.sunk.iter().position(|sunk| (sunk.top - frame.at.z).abs() < 1e-3 && sunk.far(frame.at) <= 0.);
+                let into = found.and_then(|index| model.sunk[index].into.clone());
+                let piece =
+                    into.as_ref().map_or_else(|| self.piece(model, thing, frame, *size).0, |(_, piece, _)| *piece);
+                let outline = fixtures::Outline::new(size.truncate() / 2., *round);
+                let edge = into.as_ref().map(|(paint, _, thick)| (Look::new(paint, piece), *thick));
+                let look = Look::new(paint, piece);
+                fixtures::basin(model, frame, &outline, size.z, *rim, [look, Look::new(drain, piece)], edge);
+            }
+            Shape::Tap { high, reach, square, paint } => {
+                // It belongs to the sink next to it.
+                let close = |sunk: &&Sunk| {
+                    sunk.into.is_some() && (sunk.top - frame.at.z).abs() < 0.1 && sunk.far(frame.at) < 0.2
+                };
+                let known =
+                    model.sunk.iter().find(close).and_then(|sunk| sunk.into.as_ref()).map(|(_, piece, _)| *piece);
+                let look = Look::new(paint, known.unwrap_or(self.rest));
+                fixtures::tap(model, frame, *high, *reach, *square, look);
+            }
+            Shape::Shower { high, square, paint } => {
+                let piece = (self.hangs_on)(frame.at).map_or(self.rest, |(_, wall)| wall);
+                fixtures::shower(model, frame, *high, *square, Look::new(paint, piece));
+            }
+            Shape::Oven { size, paint, trim } => {
+                let (piece, _) = self.piece(model, thing, frame, Vec3::new(size.x, 0.02, size.y));
+                fixtures::oven(model, frame, *size, [paint, trim].map(|paint| Look::new(paint, piece)));
+            }
+            Shape::Hob { size, paint, trim, extractor } => {
+                let (piece, _) = self.piece(model, thing, frame, size.extend(0.01));
+                fixtures::hob(model, frame, *size, *extractor, [paint, trim].map(|paint| Look::new(paint, piece)));
+            }
+            Shape::Washer { size, paint, glass, trim } => {
+                let looks = [paint, glass, trim].map(|paint| Look::new(paint, self.rest));
+                fixtures::washer(model, frame, *size, looks);
+            }
             Shape::Pane { size, paint } => {
                 let high = if hangs { size.y } else { 0. };
                 let (piece, _) = self.piece(model, thing, frame, Vec3::new(size.x, 0., high));
@@ -320,9 +466,13 @@ impl Place<'_> {
             }
             Shape::Disc { radius, paint } => {
                 let (piece, _) = self.piece(model, thing, frame, Vec3::ZERO);
-                let frame = Frame { at: frame.at, turn: frame.turn * Quat::from_rotation_x(TAU / 4.) };
-                let outline = [Vec2::ZERO, Vec2::new(*radius, 0.), Vec2::new(*radius, 0.03), Vec2::new(0., 0.03)];
-                turned(model, frame, &outline, Look::new(paint, piece));
+                let outline = [Vec2::new(*radius, 0.), Vec2::new(*radius, 0.03)];
+                turned(model, frame.forward(), &outline, Look::new(paint, piece));
+                let around = (0..72).map(|step| f64::from(step) / 72. * std::f64::consts::TAU);
+                let edge = around.map(|angle| [angle.cos() * f64::from(*radius), angle.sin() * f64::from(*radius)]);
+                let (right, up) = (frame.turn * Vec3::X, frame.turn * Vec3::Z);
+                let sheet = Sheet { at: frame.point(0., -0.03, 0.), right, up, under: false };
+                model.flat(&Area::of(edge.collect()), sheet, Look::new(paint, piece));
             }
         }
     }
@@ -331,21 +481,21 @@ impl Place<'_> {
         let id = model.lights.len() as u8;
         let size = if lamp.size > 0. { lamp.size } else { 0.3 };
         let lift = Vec3::Z * self.level;
-        let mut bulbs = Vec::new();
+        let (mut bulbs, mut buttons) = (Vec::new(), Vec::new());
         for at in &lamp.at {
             let mut at = *at + lift;
             let plane = (self.ceiling)(at.truncate());
-            let on_ceiling = matches!(lamp.kind, LampKind::Ceiling | LampKind::Spot);
+            let on_ceiling = matches!(lamp.kind, LampKind::Ceiling | LampKind::Spot | LampKind::Bar);
             if let Some(ceiling) = self.ceiling_at(at).filter(|_| on_ceiling) {
                 at.z = ceiling - 0.001;
             }
-            let on_wall = matches!(lamp.kind, LampKind::Wall | LampKind::Ring);
+            let on_wall = matches!(lamp.kind, LampKind::Wall | LampKind::Ring | LampKind::Strip);
             let piece = if on_wall { (self.hangs_on)(at).map_or(self.rest, |(_, wall)| wall) } else { self.rest };
             let look = Look::new(&lamp.paint, piece);
             let shines = Look { shines: Some(id), ..Look::new("bulb", piece) };
             let radius = size / 2.;
             let lathe = |points: &[(f32, f32)]| points.iter().map(|&(x, y)| Vec2::new(x, y)).collect::<Vec<_>>();
-            let mut frame = Frame::new(at, 0.);
+            let mut frame = Frame::new(at, lamp.turned);
             if let Some(plane) = plane.filter(|_| on_ceiling) {
                 frame.turn = Quat::from_rotation_arc(Vec3::Z, Vec3::new(-plane.x, -plane.y, 1.).normalize());
             }
@@ -354,20 +504,36 @@ impl Place<'_> {
                     let dome = (0..=8).map(|step| (step as f32 / 8. * TAU / 4.).sin_cos());
                     let dome = dome.map(|(sin, cos)| (radius * sin, -radius * 0.45 * cos)).collect::<Vec<_>>();
                     turned(model, frame, &lathe(&dome), shines);
-                    turned(model, frame, &lathe(&[(radius, 0.), (0., 0.)]), look);
+                    // One sees it from above when the ceiling is gone.
+                    turned(model, frame, &lathe(&[(radius, 0.), (0., 0.)]), shines);
                     bulbs.push(at - Vec3::Z * radius * 0.6);
                 }
                 LampKind::Spot => {
                     turned(model, frame, &lathe(&[(0., -0.004), (0.035, -0.004)]), shines);
                     // Without a side one doesn't see it from above, when the ceiling is gone.
+                    // It is so close to the ceiling that its shadow would only be a spot.
+                    let look = Look { blocks: false, ..look };
                     turned(model, frame, &lathe(&[(0.035, -0.006), (0.048, -0.006)]), look);
                     bulbs.push(frame.point(0., 0., -0.01));
+                }
+                LampKind::Bar => {
+                    // It looks down, and a little away from the middle of the bar.
+                    let middle = lamp.at.iter().sum::<Vec3>() / lamp.at.len() as f32 + lift;
+                    let aside = (at - middle).truncate().normalize_or_zero() * 0.45;
+                    let joint = frame.point(0., 0., -0.05);
+                    rod(model, frame.at, joint, 0.008, look);
+                    let head = Frame::along(joint, joint + aside.extend(-1.));
+                    let shape =
+                        [(0., -0.012), (0.022, -0.01), (0.034, 0.01), (0.034, 0.062), (0.03, 0.062), (0.03, 0.05)];
+                    turned(model, head, &lathe(&shape), look);
+                    turned(model, head, &lathe(&[(0.03, 0.054), (0., 0.054)]), shines);
+                    bulbs.push(head.point(0., 0., 0.07));
                 }
                 LampKind::Shade => {
                     // A dome that is open below, and white inside.
                     let point = |step: i32, radius: f32| {
                         let (sin, cos) = (step as f32 / 12. * TAU / 4.).sin_cos();
-                        (radius * cos.max(0.).powf(0.7), size * 0.95 * sin)
+                        (radius * cos.max(0.), size * 0.95 * sin)
                     };
                     let outside = (0..=12).map(|step| point(step, radius)).collect::<Vec<_>>();
                     let inside = (0..=12).rev().map(|step| point(step, radius - 0.008)).map(|(x, z)| (x, z - 0.004));
@@ -418,15 +584,36 @@ impl Place<'_> {
                     bulbs.push(frame.point(0., 0., low + 0.18));
                 }
                 LampKind::Ring => {
-                    ball(model, frame, 0.02, shines);
-                    bulbs.push(at);
+                    let ring = [(radius, 0.), (radius, 0.024), (radius - 0.016, 0.024), (radius - 0.016, 0.)];
+                    turned(model, frame.forward(), &lathe(&ring), shines);
+                    let around = (0..24).map(|step| (step as f32 / 24. * TAU).sin_cos());
+                    bulbs.extend(around.map(|(sin, cos)| frame.point(radius * cos, -0.04, radius * sin)));
+                    if lamp.buttons {
+                        let places = [-0.045, 0., 0.045].map(|right| frame.moved(right, -0.0245, -radius * 0.7));
+                        for (index, place) in places.into_iter().enumerate() {
+                            symbol(model, place, index, shines);
+                            buttons.push(place.at);
+                        }
+                    }
+                }
+                LampKind::Strip => {
+                    block(model, frame.moved(0., -0.03, 0.), Vec3::new(size, 0.06, 0.012), look, false);
+                    block(model, frame.moved(0., -0.045, -0.02), Vec3::new(size, 0.028, 0.02), shines, false);
+                    bulbs.extend((0..5).map(|step| frame.point(size * (step as f32 / 4. - 0.5) * 0.9, -0.045, -0.035)));
                 }
             }
         }
+        if let (LampKind::Bar, [first, .., last]) = (lamp.kind, lamp.at.as_slice()) {
+            let ends =
+                [*first, *last].map(|at| at.truncate().extend(self.ceiling_at(at + lift).unwrap_or(at.z + lift.z)));
+            let more = (ends[1] - ends[0]).normalize_or(Vec3::X) * 0.045;
+            let down = Vec3::Z * 0.011;
+            bar(model, ends[0] - more - down, ends[1] + more - down, 0.07, 0.022, Look::new(&lamp.paint, self.rest));
+        }
         let radius = match lamp.kind {
-            LampKind::Spot => 0.03,
+            LampKind::Spot | LampKind::Bar => 0.03,
             LampKind::Shade => size * 0.11,
-            LampKind::Ring => 0.2,
+            LampKind::Ring | LampKind::Strip => 0.04,
             LampKind::Wall => 0.03,
             LampKind::Standing => 0.05,
             LampKind::Ceiling => size * 0.35,
@@ -438,7 +625,8 @@ impl Place<'_> {
             bulbs,
             radius,
             strength: if lamp.strength > 0. { lamp.strength } else { 1. },
-            down: lamp.kind == LampKind::Spot,
+            down: matches!(lamp.kind, LampKind::Spot | LampKind::Bar),
+            buttons,
         });
     }
 
@@ -446,6 +634,35 @@ impl Place<'_> {
         let long = self.ceiling_at(from).map(|ceiling| ceiling - from.z).filter(|long| *long > 0.02).unwrap_or(0.7);
         let look = Look::new("cord", piece);
         rod(model, from, from + Vec3::Z * long, 0.004, look);
+        let cover = [Vec2::new(0.01, -0.035), Vec2::new(0.05, -0.03), Vec2::new(0.055, 0.)];
+        turned(model, Frame::new(from + Vec3::Z * (long - 0.001), 0.), &cover, look);
+    }
+}
+
+/// What is on the buttons of a lamp: a switch, the sun and a circle that is half full.
+fn symbol(model: &mut Model, frame: Frame, index: usize, look: Look) {
+    const LINE: f32 = 0.0022;
+    let flat = frame.forward();
+    let ring = |from: f32, to: f32| [Vec2::new(to, 0.), Vec2::new(from, 0.)];
+    let line = |model: &mut Model, angle: f32, from: f32, to: f32| {
+        let (sin, cos) = angle.sin_cos();
+        let at = |far: f32, aside: f32| frame.point(sin * far + cos * aside, 0., cos * far - sin * aside);
+        let half = LINE / 2.;
+        model.quad([at(from, -half), at(from, half), at(to, half), at(to, -half)], look);
+    };
+    match index {
+        0 => {
+            turned_part(model, flat, &ring(0.011 - LINE, 0.011), [125., 415.], look);
+            line(model, 0., 0.003, 0.0125);
+        }
+        1 => {
+            turned(model, flat, &ring(0., 0.0055), look);
+            (0..8).for_each(|step| line(model, step as f32 / 8. * TAU, 0.008, 0.0125));
+        }
+        _ => {
+            turned(model, flat, &ring(0.011 - LINE, 0.011), look);
+            turned_part(model, flat, &ring(0., 0.011 - LINE * 0.5), [-90., 90.], look);
+        }
     }
 }
 
@@ -479,6 +696,28 @@ fn stairs(model: &mut Model, [from, to]: [Vec3; 2], wide: f32, steps: u32, open:
     }
 }
 
+const POST: f32 = 0.08;
+
+/// Where the posts of a railing are: at its ends and corners, and between them if its bars don't stand by themselves.
+pub(crate) fn posts(thing: &Thing, level: f32) -> Vec<Post> {
+    let Shape::Railing { along, high, bars, until, .. } = &thing.shape else { return Vec::new() };
+    let frame = Frame::new(thing.at + Vec3::Z * level, thing.turned);
+    let along = along.iter().map(|at| frame.point(at.x, at.y, at.z)).collect::<Vec<_>>();
+    let parts = along.windows(2).flat_map(|two| {
+        let (from, to) = (two[0], two[1]);
+        let count = if *bars == Bars::Upright { 1 } else { (from.distance(to) / 1.2).ceil().max(1.) as usize };
+        // On stairs they stand on the steps, which are below the line between both ends.
+        let down = if (to.z - from.z).abs() > 0.1 { 0.1 } else { 0. };
+        (0..=count).map(move |index| {
+            let at = from.lerp(to, index as f32 / count as f32);
+            // A little higher than the handrails that end at it.
+            let top = until.map_or(at.z + high + 0.045, |until| level + thing.at.z + until);
+            Post { foot: at - Vec3::Z * down, top: top.max(at.z + 0.02), drawn: false }
+        })
+    });
+    parts.collect()
+}
+
 fn railing(model: &mut Model, along: &[Vec3], high: f32, until: Option<f32>, bars: Bars, look: Look) {
     for two in along.windows(2) {
         let (from, to) = (two[0], two[1]);
@@ -486,37 +725,28 @@ fn railing(model: &mut Model, along: &[Vec3], high: f32, until: Option<f32>, bar
         if long < 0.01 {
             continue;
         }
-        let up = Vec3::Z * high;
         let share = |far: f32| from + (to - from) * (far / long);
         let direction = (to - from).truncate().normalize_or(Vec2::X);
         let turned = direction.y.atan2(direction.x).to_degrees();
-        let posts = match bars {
-            Bars::Upright => vec![0., long],
-            _ => {
-                let count = (long / 1.2).ceil();
-                (0..=count as usize).map(|index| long * index as f32 / count).collect()
-            }
-        };
         // How high it is at a point. Below a ceiling it has no handrail of its own, and may get lower and lower.
         let high_at = |at: Vec3| until.map_or(high, |until| (until - at.z).max(0.));
-        for far in posts {
-            let at = share(far);
-            block(model, Frame::new(at, turned), Vec3::new(0.06, 0.06, high_at(at).max(0.02)), look, false);
-        }
+        // All bars end inside the posts.
         match until {
             Some(until) => {
                 let level = |at: Vec3| at.truncate().extend(until - 0.02);
                 bar(model, level(from), level(to), 0.06, 0.04, look);
             }
-            None => bar(model, from + up, to + up, 0.08, 0.04, look),
+            None => bar(model, from + Vec3::Z * high, to + Vec3::Z * high, 0.06, 0.04, look),
         }
         match bars {
             Bars::Upright => {
-                bar(model, from + Vec3::Z * 0.08, to + Vec3::Z * 0.08, 0.04, 0.04, look);
+                // On stairs it is a little above the steps.
+                let low = if (to.z - from.z).abs() > 0.1 { 0.08 } else { 0.02 };
+                bar(model, from + Vec3::Z * low, to + Vec3::Z * low, 0.04, 0.04, look);
                 let count = (long / 0.115).round().max(1.);
                 for index in 1..count as usize {
-                    let at = share(long * index as f32 / count) + Vec3::Z * 0.08;
-                    let size = Vec3::new(0.022, 0.03, high_at(at) - if until.is_some() { 0.02 } else { 0.1 });
+                    let at = share(long * index as f32 / count) + Vec3::Z * low;
+                    let size = Vec3::new(0.026, 0.03, high_at(at) - if until.is_some() { 0.02 } else { low });
                     if size.z > 0.02 {
                         block(model, Frame::new(at, turned), size, look, false);
                     }
@@ -542,7 +772,7 @@ fn cupboards(
     columns: &[u32],
     base: f32,
     look: Look,
-    top: Option<&str>,
+    [top, handles]: [Option<&str>; 2],
     cut: bool,
 ) {
     let frame = frame.moved(0., -size.y / 2., 0.);
@@ -567,6 +797,10 @@ fn cupboards(
             let x = -size.x / 2. + wide * (index as f32 + 0.5);
             let at = frame.moved(x, -size.y / 2. + front / 2., base + high * row as f32 + 0.002);
             block(model, at, Vec3::new(wide - 0.005, front, high - 0.006), look, cut);
+            if let Some(paint) = handles {
+                let at = at.moved(0., -front / 2. - 0.01, high - 0.024);
+                block(model, at, Vec3::new((wide * 0.36).min(0.5), 0.02, 0.014), Look { paint, ..look }, cut);
+            }
         }
     }
     for side in [-1., 1.] {
@@ -579,24 +813,4 @@ fn cupboards(
     } else {
         block(model, frame.moved(0., 0., size.z), Vec3::new(size.x + 0.004, size.y + 0.002, 0.003), look, cut);
     }
-}
-
-/// It hangs on the wall behind it.
-fn toilet(model: &mut Model, frame: Frame, look: Look) {
-    let bowl = frame.moved(0., -0.33, 0.13);
-    let outline = [
-        (0., 0.),
-        (0.09, 0.),
-        (0.13, 0.1),
-        (0.17, 0.24),
-        (0.18, 0.27),
-        (0.19, 0.28),
-        (0.19, 0.31),
-        (0.17, 0.32),
-        (0., 0.32),
-    ];
-    let outline = outline.map(|(x, y)| Vec2::new(x, y));
-    turned(model, bowl, &outline, look);
-    block(model, frame.moved(0., -0.165, 0.2), Vec3::new(0.33, 0.33, 0.21), look, false);
-    block(model, frame.moved(0., -0.18, 0.41), Vec3::new(0.36, 0.34, 0.04), look, false);
 }

@@ -18,6 +18,8 @@ const CUT: &str = "cut";
 pub(crate) fn home(model: &mut Model, home: &Home) {
     model.paint(CUT);
     let outlines = home.floors.iter().map(|floor| Area::new(&floor.outlines)).collect::<Vec<_>>();
+    let things = home.floors.iter().flat_map(|floor| floor.things.iter().map(|thing| (thing, floor.level)));
+    model.posts = things.flat_map(|(thing, level)| crate::things::posts(thing, level)).collect();
     for (index, floor) in home.floors.iter().enumerate() {
         let next = home.floors.get(index + 1).map(|next| (next, &outlines[index + 1]));
         let rest = Level::new(home, index, floor, &outlines[index], next).build(model);
@@ -28,12 +30,25 @@ pub(crate) fn home(model: &mut Model, home: &Home) {
         }
     }
     let covered = outlines.iter().fold(Area::default(), |all, outline| all.or(outline));
+    model.posts.clear();
     roofs(model, home, &covered);
     for ground in &home.ground {
         let area = Area::new([&ground.corners.iter().map(|corner| corner.truncate()).collect()]);
+        // On a slope, the floors below it are in the ground, so there is none of it in them.
+        let least = ground.corners.iter().map(|corner| corner.z).fold(f32::MAX, f32::min);
+        let below = home.floors.iter().zip(&outlines).filter(|(floor, _)| floor.level < least);
+        let area = below.fold(area, |area, (_, outline)| area.without(outline));
         let middle = ground.corners.iter().sum::<Vec3>() / ground.corners.len().max(1) as f32;
         let piece = model.piece(0, PieceKind::Ground, middle.truncate());
+        let even = |plane: &[f64; 3]| {
+            let far = |corner: &Vec3| at(*plane, [f64::from(corner.x), f64::from(corner.y)]) - corner.z;
+            ground.corners.iter().all(|corner| far(corner).abs() < 0.01)
+        };
+        let plane = plane(&ground.corners).filter(even);
         let height = |x: f32, y: f32| {
+            if let Some(plane) = plane {
+                return at(plane, [f64::from(x), f64::from(y)]);
+            }
             let far = |corner: &&Vec3| corner.truncate().distance_squared(Vec2::new(x, y));
             ground.corners.iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or(0., |corner| corner.z)
         };
@@ -151,6 +166,8 @@ struct Gap<'a> {
     outer: bool,
     /// The room at it, the one inside if there is one.
     room: Option<usize>,
+    /// How high above the floor it starts.
+    from: f32,
 }
 
 impl Gap<'_> {
@@ -247,12 +264,16 @@ impl<'a> Level<'a> {
             deep,
             outer: near.is_none() || far.is_none(),
             room: near.or(far),
+            // The floor goes through it then, without a step.
+            from: if opening.from < 0.1 { 0. } else { opening.from },
         })
     }
 
     /// Gives back the piece of its floor.
     fn build(&self, model: &mut Model) -> u16 {
         let rest = model.piece(self.index, PieceKind::Rest, Vec2::ZERO);
+        let rooms = self.rooms.iter().zip(&self.floor.rooms).filter(|(_, room)| !room.outside);
+        model.inside.push(rooms.fold(Area::default(), |all, (area, _)| all.or(area)));
         self.floors(model, rest);
         let mut walls = Vec::new();
         for (area, kind) in self.pieces() {
@@ -261,11 +282,8 @@ impl<'a> Level<'a> {
         // What hangs on a wall disappears with it.
         let hangs_on = |at: Vec3| {
             let point = [f64::from(at.x), f64::from(at.y)];
-            let far = |area: &Area| {
-                let all = area.lines().flat_map(|line| edges(line)).map(|(a, b)| distance(point, a, b));
-                if area.contains(point) { 0. } else { all.fold(f64::MAX, f64::min) }
-            };
-            let closest = walls.iter().map(|(piece, area)| (far(area), *piece)).min_by(|a, b| a.0.total_cmp(&b.0));
+            let closest =
+                walls.iter().map(|(piece, area)| (area.far(point), *piece)).min_by(|a, b| a.0.total_cmp(&b.0));
             closest.filter(|(far, _)| *far < 0.2)
         };
         let ceiling = |at: Vec2| {
@@ -281,11 +299,15 @@ impl<'a> Level<'a> {
             standing: Vec::new(),
         };
         // What stands comes first, because something else may hang on it.
-        for hangs in [false, true] {
-            for thing in self.floor.things.iter().filter(|thing| crate::things::hangs(thing) == hangs) {
+        // What is let into something else comes last.
+        model.sunk =
+            self.floor.things.iter().filter_map(|thing| crate::things::sunk(thing, self.floor.level)).collect();
+        for turn in 0..3 {
+            for thing in self.floor.things.iter().filter(|thing| crate::things::turn(thing) == turn) {
                 place.thing(model, thing);
             }
         }
+        model.sunk.clear();
         for lamp in &self.floor.lamps {
             place.lamp(model, lamp);
         }
@@ -318,7 +340,15 @@ impl<'a> Level<'a> {
         }
         let next = self.facade.0.first().map_or(level + height, |(_, plane)| plane[2] as f32);
         for (a, b) in self.holes_above.lines().flat_map(|line| edges(line)) {
-            model.upright(a, b, [level + height, next], Look::new("ceiling", rest));
+            // Where a wall goes on above, it looks like the wall.
+            let middle = [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.];
+            let beside = |area: &Area| {
+                let mut lines = area.lines().flat_map(|line| edges(line));
+                lines.any(|(from, to)| distance(middle, from, to) < 0.02)
+            };
+            let wall = self.rooms.iter().zip(&self.floor.rooms).find(|(area, room)| !room.outside && beside(area));
+            let paint = wall.map_or("ceiling", |(area, room)| side(area, &room.sides, middle).unwrap_or(&room.walls));
+            model.upright(a, b, [level + height, next], Look::new(paint, rest));
         }
     }
 
@@ -389,14 +419,21 @@ impl<'a> Level<'a> {
         }
         let gaps = self.gaps.iter().fold(Area::default(), |all, gap| all.or(&gap.area()));
         let cap = Look::new(CUT, piece).kind(FaceKind::Cap);
+        // Where a gap reaches the ceiling, there is no wall above it, also if something else is below it.
+        let open = self.gaps.iter().filter(|gap| gap.opening.to >= self.floor.height);
+        let open = open.fold(Area::default(), |all, gap| all.or(&gap.area()));
         for (part, plane) in &self.ceiling.0 {
             let lift = |x: f32, y: f32| at(*plane, [f64::from(x), f64::from(y)]);
             model.bent(&area.without(&gaps).and(part), Sheet::FLOOR, cap, lift);
             for gap in &self.gaps {
-                let [from, to] = [gap.opening.from, gap.opening.to].map(|z| z + self.floor.level);
+                let [from, to] = [gap.from, gap.opening.to].map(|z| z + self.floor.level);
                 let area = gap.area().and(area).and(part);
-                if !area.is_empty() {
+                if gap.opening.to < self.floor.height {
+                    let area = area.without(&open);
                     model.bent(&area, Sheet::FLOOR, cap.kind(FaceKind::Lintel { from, to }), lift);
+                } else if gap.from > 0. {
+                    // There is no wall above it, so the wall already ends below it.
+                    model.bent(&area, Sheet::FLOOR, cap, |_, _| from - 0.001);
                 }
             }
         }
@@ -461,11 +498,14 @@ impl<'a> Level<'a> {
         for gap in &self.gaps {
             let [wide, deep] = gap.half();
             let Some(part) = within(a, b, gap.middle, gap.right, [wide, deep + 0.002]) else { continue };
+            // Where it goes on in the next part of the wall, nothing may be left at its edge.
             let [from, to] = part.map(|share| share * length);
-            let (sill, lintel) = (gap.opening.from + level, gap.opening.to + level);
-            let [sill, lintel] = [sill, lintel].map(f64::from);
+            let [from, to] =
+                [if from < 1e-6 { -0.01 } else { from }, if to > length - 1e-6 { length + 0.01 } else { to }];
+            let sill = if gap.from > 0. || low < level { gap.from + level } else { low - 0.01 };
+            let [sill, lintel] = [sill, gap.opening.to + level].map(f64::from);
             face = face.without(&Area::of(vec![[from, sill], [to, sill], [to, lintel], [from, lintel]]));
-            if gap.opening.from < 0.1 {
+            if gap.from <= 0. {
                 doors.push([from, to]);
             }
         }
@@ -476,22 +516,51 @@ impl<'a> Level<'a> {
         model.flat(&face, sheet, Look::new(paint, piece).kind(kind).grain(grain));
         let Some(skirting) = room.and_then(|room| self.floor.rooms[room].skirting.as_deref()) else { return };
         doors.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        let mut from = 0.;
-        for door in doors.into_iter().chain([[length, length]]) {
-            if door[0] - from > 0.02 {
-                let (start, end) = (along(a, direction, from), along(a, direction, door[0]));
-                let (front, back) = (along(start, out, 0.012), along(end, out, 0.012));
-                let look = Look::new(skirting, piece);
-                model.upright(back, front, [level, level + 0.07], look);
-                model.quad([start, front, back, end].map(|point| corner(point, level + 0.07)), look);
+        // Around a corner its front is longer or shorter than its back. At a door it ends with a side of its own.
+        let thick = 0.012;
+        let turns = |end: Point, direction: Point| {
+            let beyond = along(end, direction, 0.006);
+            if self.walls.contains(along(beyond, out, 0.006)) {
+                -thick
+            } else if self.walls.contains(along(beyond, out, -0.006)) {
+                0.
+            } else {
+                thick
             }
-            from = door[1];
+        };
+        let look = Look::new(skirting, piece);
+        let high = [level, level + 0.07];
+        let mut from = 0.;
+        for door in doors.into_iter().chain([[length + 1.; 2]]) {
+            let to = door[0].min(length);
+            if to - from > 0.02 {
+                let (start, end) = (along(a, direction, from), along(a, direction, to));
+                let back = [-direction[0], -direction[1]];
+                let longer = [
+                    if from > 0. { None } else { Some(turns(start, back)) },
+                    if to < length { None } else { Some(turns(end, direction)) },
+                ];
+                let front = along(along(start, out, thick), back, longer[0].unwrap_or(0.));
+                let far = along(along(end, out, thick), direction, longer[1].unwrap_or(0.));
+                model.upright(far, front, high, look);
+                model.quad([start, front, far, end].map(|point| corner(point, high[1])), look);
+                if longer[0].is_none() {
+                    model.upright(front, start, high, look);
+                }
+                if longer[1].is_none() {
+                    model.upright(end, far, high, look);
+                }
+            }
+            from = door[1].max(from);
         }
     }
 
     fn opening(&self, model: &mut Model, gap: &Gap, piece: u16) {
         let opening = gap.opening;
-        let [low, high] = [opening.from, opening.to].map(|z| z + self.floor.level);
+        let top = self.floor.height;
+        let [low, high] = [gap.from, opening.to.min(top)].map(|z| z + self.floor.level);
+        // There may be nothing above it, such as at the landing of stairs.
+        let open = opening.to >= top && self.holes_above.contains(gap.middle);
         let [wide, deep] = gap.half();
         let room = gap.room.map(|room| &self.floor.rooms[room]);
         let lining = match opening.kind {
@@ -502,13 +571,37 @@ impl<'a> Level<'a> {
         };
         // What is outside of the window itself looks like its frame.
         let frame = if gap.outer { (deep - 0.09).max(-deep) } else { deep };
+        // Up to its pane it belongs to the room.
+        let corner = |right: f64, out: f64| {
+            let point = gap.point(right, out, 0.);
+            [f64::from(point.x), f64::from(point.y)]
+        };
+        let pane = if gap.outer { frame + 0.01 } else { deep } + 0.001;
+        let inside = [(-wide, -deep - 0.001), (wide, -deep - 0.001), (wide, pane), (-wide, pane)];
+        let inside = Area::of(inside.map(|(right, out)| corner(right, out)).to_vec());
+        model.inside[self.index] = model.inside[self.index].or(&inside);
+        if let Some(sill) = opening.sill.as_ref().filter(|_| gap.outer && gap.from > 0.) {
+            // It is a little wider than the window and reaches into the room.
+            let (thick, more) = (0.022, 0.03);
+            crate::things::board(
+                model,
+                [gap.point(0., -deep - more, low), gap.point(0., frame, low)],
+                wide as f32 * 2. + 0.06,
+                thick,
+                Look::new(sill, piece),
+            );
+        }
         for (from, to, lining) in [(-deep, frame, lining), (frame, deep, opening.frame.as_str())] {
             if to - from < 1e-3 {
                 continue;
             }
             let look = Look::new(lining, piece);
             for side in [-1., 1.] {
-                let edge = if side > 0. { [to, from] } else { [from, to] }.map(|out| gap.point(wide * side, out, low));
+                // A wall reaches a little beyond its corners, so this does, too.
+                let more = if opening.kind == OpeningKind::Gap { 0.0015 } else { 0. };
+                let ends = [from - more, to + more];
+                let edge = if side > 0. { [ends[1], ends[0]] } else { ends };
+                let edge = edge.map(|out| gap.point(wide * side, out, low));
                 let up = Vec3::Z * (high - low);
                 model.quad([edge[0], edge[1], edge[1] + up, edge[0] + up], look);
             }
@@ -516,10 +609,12 @@ impl<'a> Level<'a> {
                 [(-wide, from), (wide, from), (wide, to), (-wide, to)].map(|(right, out)| gap.point(right, out, z))
             };
             let sill =
-                if opening.from < 0.1 && from < 0. { room.map_or(lining, |room| room.floor.as_str()) } else { lining };
+                if gap.from <= 0. && from < 0. { room.map_or(lining, |room| room.floor.as_str()) } else { lining };
             model.quad(ring(low), Look::new(sill, piece));
-            let [a, b, c, d] = ring(high);
-            model.quad([d, c, b, a], look);
+            if !open {
+                let [a, b, c, d] = ring(high);
+                model.quad([d, c, b, a], look);
+            }
         }
         crate::things::opening(model, piece, opening, [low, high], gap.deep, gap.outer, |right, out, z| {
             gap.point(right, out, z)

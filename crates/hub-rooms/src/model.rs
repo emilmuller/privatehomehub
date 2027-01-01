@@ -40,6 +40,8 @@ pub struct Face {
     pub lamps: [Option<u8>; LAMPS],
     /// It is a part of this lamp and shines with it.
     pub shines: Option<u8>,
+    /// Whether light can't get through it.
+    pub blocks: bool,
 }
 
 /// How many lamps a face can get light from.
@@ -98,6 +100,8 @@ pub struct Light {
     pub strength: f32,
     /// Only shines down.
     pub down: bool,
+    /// The middle of its buttons: on and off, how bright, how warm. Empty if it has none.
+    pub buttons: Vec<Vec3>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -113,6 +117,47 @@ pub struct Model {
     pub paints: Vec<String>,
     /// How large the picture with the light is.
     pub picture: [u32; 2],
+    /// What is inside on each floor: its rooms, and its openings up to their panes.
+    pub(crate) inside: Vec<Area>,
+    /// The panes that lead out of the house: a corner, and what is right and up from there. Their normal looks out.
+    pub(crate) panes: Vec<[Vec3; 3]>,
+    /// What is let into something else on the floor that is being built.
+    pub(crate) sunk: Vec<Sunk>,
+    /// The posts of all railings.
+    pub(crate) posts: Vec<Post>,
+}
+
+/// A post of a railing. Several railings may end at the same one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Post {
+    pub foot: Vec3,
+    pub top: f32,
+    pub drawn: bool,
+}
+
+impl Post {
+    pub fn meets(&self, other: &Self) -> bool {
+        self.foot.truncate().distance(other.foot.truncate()) < 0.06
+            && self.foot.z < other.top - 0.05
+            && other.foot.z < self.top - 0.05
+    }
+}
+
+/// A hole for something that is let in, such as a sink.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Sunk {
+    pub area: Area,
+    pub top: f32,
+    pub deep: f32,
+    /// What it was cut into: its paint, its piece, and how thick it is.
+    pub into: Option<(String, u16, f32)>,
+}
+
+impl Sunk {
+    /// How far a point is from the hole.
+    pub fn far(&self, at: Vec3) -> f64 {
+        self.area.far([f64::from(at.x), f64::from(at.y)])
+    }
 }
 
 /// Where a flat face is: its first corner, and what is right and up on it.
@@ -145,11 +190,12 @@ pub(crate) struct Look<'a> {
     pub kind: FaceKind,
     pub grain: f32,
     pub shines: Option<u8>,
+    pub blocks: bool,
 }
 
 impl<'a> Look<'a> {
     pub fn new(paint: &'a str, piece: u16) -> Self {
-        Self { paint, piece, kind: FaceKind::Plain, grain: 0.04, shines: None }
+        Self { paint, piece, kind: FaceKind::Plain, grain: 0.04, shines: None, blocks: true }
     }
 
     pub fn kind(self, kind: FaceKind) -> Self {
@@ -193,9 +239,9 @@ impl Model {
 
     pub(crate) fn face(&mut self, look: Look, size: Vec2) -> u32 {
         let paint = self.paint(look.paint);
-        let Look { piece, kind, grain, shines, .. } = look;
+        let Look { piece, kind, grain, shines, blocks, .. } = look;
         let (spot, points, lamps) = ([0; 2], [0; 2], [None; LAMPS]);
-        self.faces.push(Face { paint, piece, kind, size, grain, spot, points, lamps, shines });
+        self.faces.push(Face { paint, piece, kind, size, grain, spot, points, lamps, shines, blocks });
         (self.faces.len() - 1) as u32
     }
 
@@ -265,7 +311,14 @@ impl Model {
     fn place(&mut self) {
         const WIDE: u32 = 2048;
         for face in &mut self.faces {
-            let bare = matches!(face.kind, FaceKind::Cap | FaceKind::Lintel { .. } | FaceKind::Joint | FaceKind::Clear);
+            let bare = match face.kind {
+                // The first paint is that of what is cut. Everything else one sees from above too, such as a washbasin.
+                FaceKind::Cap => face.paint == 0,
+                // A window mirrors the sky, and a pane in a room mirrors that room.
+                FaceKind::Clear => matches!(self.pieces[usize::from(face.piece)].kind, PieceKind::Outer(_)),
+                FaceKind::Lintel { .. } | FaceKind::Joint => true,
+                FaceKind::Plain | FaceKind::Ceiling => false,
+            };
             let points = |far: f32| ((far / face.grain).ceil() as u32).clamp(1, WIDE - 2);
             face.points =
                 if bare || face.shines.is_some() { [0; 2] } else { [points(face.size.x), points(face.size.y)] };

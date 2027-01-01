@@ -8,6 +8,7 @@
 
 mod area;
 mod build;
+mod fixtures;
 mod home;
 mod light;
 mod model;

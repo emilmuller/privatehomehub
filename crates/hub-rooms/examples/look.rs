@@ -28,7 +28,7 @@ fn main() -> Result<()> {
     let picture = model.shine(&home, care);
     println!("lit after {:.2?}", start.elapsed());
 
-    for (layer, name) in picture.layers.iter().zip(["day", "lamps1", "lamps2"]) {
+    for (layer, name) in picture.layers.iter().zip(["day", "lamps1", "lamps2", "room"]) {
         let [wide, high] = picture.size;
         let image = image::RgbImage::from_raw(wide, high, layer.concat()).context("too few points")?;
         image.save(folder.join(format!("{name}.png")))?;
@@ -60,16 +60,28 @@ fn main() -> Result<()> {
             };
             json!({ "floor": piece.floor, "kind": kind, "out": out, "rooms": piece.rooms, "at": piece.at })
         }).collect::<Vec<_>>(),
-        "lights": model.lights.iter().map(|light| json!({ "floor": light.floor, "name": light.name, "bulbs": light.bulbs })).collect::<Vec<_>>(),
+        "lights": model.lights.iter().map(|light| json!({ "floor": light.floor, "name": light.name, "bulbs": light.bulbs, "buttons": light.buttons })).collect::<Vec<_>>(),
         "floors": home.floors.iter().map(|floor| json!({
             "name": floor.name, "level": floor.level, "height": floor.height,
-            "rooms": floor.rooms.iter().map(|room| json!({ "name": room.name, "corners": room.corners, "outside": room.outside })).collect::<Vec<_>>(),
+            "rooms": floor.rooms.iter().map(|room| json!({ "name": room.name, "corners": room.corners, "outside": room.outside, "dark": dark(floor, room) })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "ground": home.ground.iter().map(|ground| ground.corners.iter().map(|corner| corner.z).fold(f32::MIN, f32::max)).collect::<Vec<_>>(),
         "shader": shader,
     });
     fs::write(folder.join("about.json"), serde_json::to_string(&about)?)?;
     Ok(())
+}
+
+/// Whether a room has no window, so that one turns on its lamps also during the day.
+fn dark(floor: &hub_rooms::Floor, room: &hub_rooms::Room) -> bool {
+    let close = |at: glam::Vec2| {
+        let next = room.corners.iter().skip(1).chain(room.corners.first());
+        room.corners.iter().zip(next).any(|(&a, &b)| {
+            let share = ((at - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0., 1.);
+            at.distance(a + (b - a) * share) < 0.4
+        })
+    };
+    !floor.openings.iter().any(|opening| !opening.panes.is_empty() && close(opening.at))
 }
 
 fn faces(model: &Model) -> Vec<f32> {
@@ -81,7 +93,7 @@ fn faces(model: &Model) -> Vec<f32> {
             FaceKind::Lintel { from, to } => (2, [from, to]),
             FaceKind::Ceiling => (3, [0.; 2]),
             FaceKind::Joint => (4, [0.; 2]),
-            FaceKind::Clear => (5, [0.; 2]),
+            FaceKind::Clear => (5, [if face.points[0] > 0 { 1. } else { 0. }, 0.]),
         };
         let mut row =
             vec![f32::from(face.paint), f32::from(face.piece), kind as f32, lamp(face.shines), gap[0], gap[1], 0., 0.];
