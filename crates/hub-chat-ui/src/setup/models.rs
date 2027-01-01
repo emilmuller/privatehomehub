@@ -6,7 +6,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, DragMoveEvent, Entity, SharedString, Subscription, Window, WindowId, div, px,
 };
 use hub_app::{Loaded, MODEL_RANKING};
-use hub_client::protocol::ai::{AiModel, AiPrice, AiSettings, AiUse};
+use hub_client::protocol::ai::{AiModel, AiPrice, AiSettings, AiUse, AiUseNow, ChosenBy};
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, Choice, Field, FormGroup, Icon, LineAbove, OnGlass, Picked,
     StyledText, form_row, glass, high, in_order, menu, note_width, row, section, section_with, smooth,
@@ -84,14 +84,20 @@ impl Setup {
             Button::new("reset-ranking", "Reset order").icon(Icon::Undo).on_click(cx.listener(|this, _, _, cx| {
                 this.change_at_once(|settings| settings.ranking = Some(settings.suggested.clone()), cx);
             }));
+        let builds = self.for_home(AiUse::Building).filter(|now| now.chosen_by == ChosenBy::Ranking);
+        let builds = builds.and_then(|now| now.model.as_ref());
+        let best = models::ranked(settings).first().map(|model| model.name.clone()).unwrap_or_default();
         let about = match self.place {
-            Place::Own => {
-                "When your default model is one of these, the best one writes the automations and pages that you ask for."
-            }
-            _ => {
-                "The best model writes automations, pages and plugins. For that, it also gets the chat where you ask for \
-                 one. The default model does everything else, unless you choose another one below."
-            }
+            Place::Own => "When your default model is one of these, the best one writes the automations and pages that you \
+                           ask for."
+                .into(),
+            _ if builds.is_some_and(|builds| builds.at_home && builds.name != best) => format!(
+                "Your default model runs at home, so automations, pages and plugins are written by the best model that also \
+                 runs at home. To use {best} for them, choose it below."
+            ),
+            _ => "The best model writes automations, pages and plugins. For that, it also gets the chat where you ask for \
+                  one. The default model does everything else, unless you choose another one below."
+                .to_owned(),
         };
         let style = cx.style();
         section_with(MODEL_RANKING, words, is_own_order.then_some(reset), cx)
@@ -109,9 +115,16 @@ impl Setup {
         }
     }
 
-    fn dragged_over(&mut self, name: &str, there: &str, cx: &mut Context<Self>) {
+    /// Something is over the upper or the lower half of a row. It takes that place when it is past the middle, so that two
+    /// rows of different heights don't keep changing places under it.
+    fn dragged_over(&mut self, name: &str, there: &str, is_upper_half: bool, cx: &mut Context<Self>) {
         let now = self.dragged.as_ref().map(|(_, settings)| settings).or(self.settings.ready());
         let Some(mut settings) = now.cloned() else { return };
+        let place = |name: &str| models::ranked(&settings).iter().position(|model| model.name == name);
+        let goes_up = place(name) > place(there);
+        if goes_up != is_upper_half {
+            return;
+        }
         models::rank(&mut settings, name, there);
         if now.is_some_and(|now| now.ranking != settings.ranking) {
             self.dragged = Some((name.into(), settings));
@@ -126,6 +139,11 @@ impl Setup {
         }
     }
 
+    /// The model that does something for everyone at home.
+    fn for_home(&self, what: AiUse) -> Option<&AiUseNow> {
+        self.uses.ready()?.home.iter().find(|now| now.what == what)
+    }
+
     /// What the home uses a model for.
     fn jobs(&self, settings: &AiSettings, model: &AiModel) -> Vec<&'static str> {
         if self.place == Place::Own {
@@ -133,9 +151,8 @@ impl Setup {
         }
         let is_first = settings.models.first().is_some_and(|first| first.name == model.name);
         let small = settings.small_model.as_ref();
-        let uses = self.uses.ready().into_iter().flat_map(|uses| &uses.home);
-        let mut builds = uses.filter(|now| now.what == AiUse::Building).filter_map(|now| now.model.as_ref());
-        let builds = builds.any(|one| one.name == model.name);
+        let builds = self.for_home(AiUse::Building).and_then(|now| now.model.as_ref());
+        let builds = builds.is_some_and(|one| one.name == model.name);
         let all = [
             (is_first, "Default model."),
             (builds, "Writes automations and pages."),
@@ -224,8 +241,9 @@ impl Setup {
                 .id(("ranked", index))
                 .when(is_dragged, |this| this.bg(style.colors.selected))
                 .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
-                    if event.bounds.contains(&event.event.position) {
-                        this.dragged_over(&event.drag(cx).name.clone(), &there, cx);
+                    let (at, bounds) = (event.event.position, event.bounds);
+                    if bounds.contains(&at) {
+                        this.dragged_over(&event.drag(cx).name.clone(), &there, at.y < bounds.center().y, cx);
                     }
                 }))
                 .child(row(

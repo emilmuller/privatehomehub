@@ -215,11 +215,7 @@ impl Known<'_> {
         let effort_heading = self.place.effort_heading();
         // What was meant for a model at home doesn't go anywhere else.
         let runs = self.now.model.as_ref().map_or(NOTHING_AT_HOME.into(), where_it_runs);
-        let is_another = |builds: &&AiChoice| self.now.model.as_ref().is_some_and(|now| now.name != builds.name);
-        let runs = match self.builds.filter(is_another) {
-            Some(builds) => format!("{runs}. {} writes automations and pages", builds.name),
-            None => runs,
-        };
+        let runs = self.and_builds(runs, self.now);
         let hint = if can_choose { runs } else { format!("{runs}. Only an administrator can change this") };
         let mut offers = Vec::new();
         if can_choose {
@@ -258,17 +254,27 @@ impl Known<'_> {
         Picker { model: self.now.model.clone(), effort, hint, offers }
     }
 
+    /// Says who writes the automations and pages, where it is not this one.
+    fn and_builds(&self, words: String, now: &AiUseNow) -> String {
+        let is_another = |builds: &&AiChoice| now.model.as_ref().is_some_and(|now| now.name != builds.name);
+        match self.builds.filter(is_another) {
+            Some(builds) => format!("{words}. {} writes automations and pages", builds.name),
+            None => words,
+        }
+    }
+
     fn usual(&self) -> Offer {
         let model = self.usual.and_then(|usual| usual.model.as_ref());
+        let note = match self.usual {
+            // What nobody has chosen has nothing else to say.
+            Some(usual) if usual.chosen_by == ChosenBy::Hub && !usual.what.is_small() => model.map(where_it_runs),
+            usual => usual.map(why),
+        };
         Offer {
             pick: Pick::Usual,
             heading: Some(self.place.heading()),
             name: model.map_or("Default".into(), |model| format!("Default: {}", model.name)),
-            // What nobody has chosen has nothing else to say.
-            note: match self.usual {
-                Some(usual) if usual.chosen_by == ChosenBy::Hub && !usual.what.is_small() => model.map(where_it_runs),
-                usual => usual.map(why),
-            },
+            note: note.zip(self.usual).map(|(note, usual)| self.and_builds(note, usual)),
             model: None,
             is_chosen: !self.is_chosen,
         }
@@ -400,6 +406,8 @@ mod tests {
         two.own.push(now(AiUse::Building, &opus, ChosenBy::Ranking));
         let chat = |own| Picker::new(Place::Conversation(Uuid::nil()), AiUse::Assistant, &own, &two, false).unwrap();
         assert_eq!(chat(Own::default()).hint, "Runs on your hub. Opus writes automations and pages");
+        let note = chat(Own::default()).offers.remove(0).note;
+        assert_eq!(note.as_deref(), Some("Your default model. Opus writes automations and pages"));
         assert_eq!(chat(Own { model: Some("Qwen".into()), effort: None }).hint, "Runs on your hub");
 
         // One task, with and without a model of its own.
