@@ -2222,7 +2222,7 @@ Everybody else is sent away before they can say a word, so a stranger on the int
 
 Photos and other large things have a connection of their own while the device is away. Over a bad line, asking something took 14 s while a photo was on its way before that, and 0.2 s since.
 
-`crates/hub-client/examples/elsewhere.sh` tries all of this on one computer: two routers that let nobody in, a relay, and an internet that is as slow and bad as wanted. With `moving`, the device leaves home and comes back: the app needs about 2 s to get to the hub from its new place, and nothing at all when it returns.
+`crates/hub-client/examples/elsewhere.sh` tries all of this on one computer: two routers that let nobody in, a relay, and an internet that is as slow and bad as wanted. With `moving`, the device leaves home and comes back: the app needs about 2 s to get to the hub from its new place, and nothing at all when it returns. The workflow Remote access tries it over the real internet: a new hub on one computer at GitHub, a device on another, and only the public relays to find each other.
 
 ### In a browser
 
