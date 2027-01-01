@@ -57,8 +57,8 @@ impl TryRng for Random {
 
 impl TryCryptoRng for Random {}
 
-/// How strongly the antenna sends, in dBm. Most come with 0, which devices two rooms away hear badly. Home Assistant uses 6 as
-/// well, and up to 10 is allowed everywhere.
+/// How strongly the antenna sends, in dBm. Otherwise it's whatever its firmware says: 5 for a ZBT-2, 0 for many others. Home
+/// Assistant uses 6 as well.
 const POWER: i8 = 6;
 
 pub async fn run(

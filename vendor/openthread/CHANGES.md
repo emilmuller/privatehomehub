@@ -8,4 +8,4 @@ This is [openthread](https://github.com/esp-rs/openthread) 0.5.0 from crates.io,
 
 ## The hub chooses how strongly the radio sends
 
-`src/radio/spinel.rs`, `with_tx_power`: a radio on USB sends as strongly as its firmware says, which is 0 dBm for most, unless somebody tells it otherwise. The crate never told it. It asked for the power and sent the answer along with every frame, and the firmware of some radios answers in tenths of a dBm. Now the radio is told once, and a frame says "as set", as OpenThread's own host does.
+`src/radio/spinel.rs`, `with_tx_power`: a radio on USB sends as strongly as its firmware says, which is 0 dBm for many and 5 for a ZBT-2, unless somebody tells it otherwise. The crate never told it. It asked for the power and sent the answer along with every frame, and the firmware of some radios answers in tenths of a dBm. Now the radio is told once, and a frame says "as set", as OpenThread's own host does.
