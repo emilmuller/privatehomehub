@@ -1,0 +1,4 @@
+   Compiling hub-widgets-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-widgets-ui)
+   Compiling hub-pages-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-pages-ui)
+   Compiling hub-desktop v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-desktop)
+    Finished `dev` profile [unoptimized] target(s) in 51.51s
