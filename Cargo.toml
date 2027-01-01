@@ -247,6 +247,7 @@ dirs = "7.0.0"
 dta = "0.6.0"
 flatbuffers = "26.12.11"
 flate2 = "1.1.11"
+fontique = { version = "0.14.0", default-features = false, features = ["fontconfig-dlopen"] }
 embed-resource = "3"
 emojis = "0.9.1"
 encoding_rs = "0.8.44"

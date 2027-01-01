@@ -9873,6 +9873,7 @@ dependencies = [
  "blitz-paint",
  "blitz-traits",
  "bytes",
+ "fontique",
  "futures",
  "hub-tasks",
  "image",
