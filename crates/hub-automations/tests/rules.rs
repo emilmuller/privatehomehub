@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_automations::{Around, Automations, ByHand, FileNow, Order, Origin, RuleFile, Shown, Told};
+use hub_automations::{Around, Automations, ByHand, FileNow, Order, Origin, RuleFile, Shown, Told, appliance::see};
 use hub_house_line::Row;
 use hub_protocol::house::{Command, DeviceKind};
 use serde_json::{Map, Value, json};
@@ -27,7 +27,7 @@ struct Inner {
 }
 
 impl Around for Home {
-    fn order(&self, Order { id, row, command, stays_off, origin }: Order) {
+    fn order(&self, Order { id, row, command, stays_off, origin, .. }: Order) {
         let to = if command.to.is_null() { String::new() } else { format!(" {}", command.to) };
         let words = format!("{}{to}{}", command.name, if stays_off { ", stays off" } else { "" });
         self.0.lock().unwrap().ordered.push((id, row, words, origin));
@@ -500,4 +500,122 @@ keep(sofaLamp.isOn, () => false, { byHand: "1 s" });
     home.wait_for(|inner| !inner.by_hand.is_empty());
     home.wait_for(|inner| !inner.ordered.is_empty() && inner.by_hand.is_empty());
     assert_eq!((home.ordered(), home.problems()), (vec!["lamp/1 off".into()], String::new()));
+}
+
+/// A lamp that these devices control, next to them.
+fn floor_lamp(parts: &[&Told]) -> Vec<Told> {
+    let rows: Vec<&Row> = parts.iter().flat_map(|part| &part.rows).collect();
+    let mut told = device("floor", "floorLamp", DeviceKind::Light, Some("floor_lamp"), false, &[]);
+    told.rows[0].details.made_of = Some(rows.iter().map(|row| row.key.clone()).collect());
+    told.rows[0] = see(&told.rows[0], &rows);
+    parts.iter().map(|part| (*part).clone()).chain([told]).collect()
+}
+
+fn bulb(id: &str, is_on: bool, reachable: bool) -> Told {
+    let mut told = device(id, id, DeviceKind::Light, None, is_on, &["on", "off", "level"]);
+    (told.rows[0].level, told.rows[0].reachable) = (Some(100.), reachable);
+    told
+}
+
+fn socket(is_on: bool) -> Told {
+    device("socket", "socket", DeviceKind::Switch, Some("outlet"), is_on, &["on", "off"])
+}
+
+const FLOOR: &str = r#"
+import { keep, percent } from "home";
+import { floorLamp, hallMotion } from "devices";
+keep(floorLamp.isOn, () => hallMotion.hasMotion());
+keep(floorLamp.level, () => percent(20));
+"#;
+
+#[test]
+fn a_rule_about_a_lamp_goes_to_what_controls_it() {
+    let home = Home::default();
+    let rules = home.start();
+    let by_hand = || home.0.lock().unwrap().by_hand.keys().cloned().collect::<Vec<_>>();
+    let ordered = |rules: &Automations| {
+        let orders = std::mem::take(&mut home.0.lock().unwrap().ordered);
+        orders.iter().for_each(|(order, ..)| rules.answered(*order, None));
+        orders.into_iter().map(|(_, row, command, _)| format!("{row} {command}")).collect::<Vec<_>>()
+    };
+    // Two bulbs behind a plug, and one of them is gone.
+    rules.hear(
+        [floor_lamp(&[&socket(true), &bulb("one", true, true), &bulb("two", true, false)]), vec![motion(false)]]
+            .concat(),
+    );
+    rules.files(vec![file("floor", &[], &["floorLamp", "hallMotion"], FLOOR)]);
+    home.after(&rules);
+    assert_eq!(home.problems(), "");
+    assert_eq!(ordered(&rules), ["one/1 off", "one/1 level 20, stays off"], "the bulbs need the plug");
+    rules.hear(floor_lamp(&[&socket(true), &bulb("one", false, true), &bulb("two", true, true)]));
+    home.after(&rules);
+    assert_eq!(ordered(&rules), ["two/1 off", "two/1 level 20, stays off"], "it's back");
+    // Somebody has turned off the plug meanwhile.
+    rules.hear(floor_lamp(&[&socket(false), &bulb("one", false, false), &bulb("two", false, false)]));
+    rules.hear(vec![motion(true)]);
+    home.after(&rules);
+    assert_eq!(ordered(&rules), ["socket/1 on"]);
+    rules.hear(floor_lamp(&[&socket(true), &bulb("one", true, true), &bulb("two", true, true)]));
+    home.after(&rules);
+    assert_eq!(ordered(&rules), ["one/1 level 20", "one/1 on", "two/1 level 20", "two/1 on"]);
+    assert_eq!(by_hand(), Vec::<String>::new());
+
+    // By hand, in the app and at one of the bulbs.
+    rules.by_hand("floor/1".into(), Command::new("off"));
+    home.after(&rules);
+    assert_eq!(by_hand(), ["one/1", "two/1"]);
+    rules.automatic("floor/1".into());
+    home.after(&rules);
+    assert_eq!((by_hand(), ordered(&rules).len()), (Vec::new(), 4));
+}
+
+#[test]
+fn another_bulb_does_what_the_old_one_did() {
+    const ALWAYS: &str = r#"
+import { keep } from "home";
+import { floorLamp } from "devices";
+keep(floorLamp.isOn, () => true);
+"#;
+    let home = Home::default();
+    let rules = home.start();
+    rules.hear(floor_lamp(&[&bulb("one", false, true)]));
+    rules.files(vec![file("floor", &[], &["floorLamp"], ALWAYS)]);
+    home.after(&rules);
+    assert_eq!(home.ordered(), ["one/1 on"]);
+    rules.hear(floor_lamp(&[&bulb("one", true, true)]));
+    rules.hear(floor_lamp(&[&bulb("two", false, true)]));
+    home.after(&rules);
+    assert_eq!(home.ordered(), ["two/1 on"], "the old one stays as it is");
+    // Now something else can have the old one. The lamp is gone, and its bulb is free as well.
+    rules.by_hand("one/1".into(), Command::new("off"));
+    rules.gone(vec!["floor".into()]);
+    rules.by_hand("two/1".into(), Command::new("off"));
+    home.after(&rules);
+    assert!(home.0.lock().unwrap().by_hand.is_empty() && home.ordered().is_empty());
+}
+
+#[test]
+fn code_tells_a_lamp_once() {
+    const ONCE: &str = r#"
+import { whenever } from "home";
+import { floorLamp, hallMotion } from "devices";
+whenever(hallMotion.hasMotion, async () => { await floorLamp.turnOnAsync(); console.log("It's on"); });
+"#;
+    let home = Home::default();
+    let rules = home.start();
+    rules.hear([floor_lamp(&[&bulb("one", false, true), &bulb("two", false, true)]), vec![motion(false)]].concat());
+    rules.files(vec![file("once", &[], &["floorLamp", "hallMotion"], ONCE)]);
+    rules.hear(vec![motion(true)]);
+    home.after(&rules);
+    let orders = std::mem::take(&mut home.0.lock().unwrap().ordered);
+    assert_eq!(orders.iter().map(|(_, row, ..)| row.as_str()).collect::<Vec<_>>(), ["one/1", "two/1"]);
+    rules.answered(orders[0].0, Some("It doesn't answer".into()));
+    home.after(&rules);
+    assert!(home.0.lock().unwrap().notes.is_empty(), "the other one may still do it");
+    rules.answered(orders[1].0, None);
+    home.wait_for(|inner| inner.notes.iter().any(|note| note.contains("It's on")));
+    assert_eq!(home.problems(), "");
+    // Without anything that controls it, it can't do that.
+    rules.hear([floor_lamp(&[]), vec![motion(false)]].concat());
+    home.after(&rules);
 }

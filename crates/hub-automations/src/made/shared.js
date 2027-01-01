@@ -2615,6 +2615,15 @@ function make() {
 			properties: { isOn }
 		},
 		{
+			kind: Heater,
+			fits: (row) => is("switch", "on")(row) && row.what === "heater",
+			as: {
+				kind: "switch",
+				what: "heater"
+			},
+			properties: { isOn }
+		},
+		{
 			kind: Switch,
 			fits: (row) => switches.includes(row.kind) && row.can.includes("on"),
 			as: { kind: "switch" },
@@ -2831,6 +2840,8 @@ function planOf(rows) {
 	}
 	return [whole, ...parts];
 }
+/** The rows of the plugs and bulbs that control this, if it's a lamp or something else that isn't smart itself. */
+const madeOf = (rows) => rows.flatMap((row) => row.details.made_of ?? []);
 var Real = class {
 	id;
 	as;
@@ -2838,6 +2849,8 @@ var Real = class {
 	/** Says what it is. When that is different, it's another object from then on. */
 	shape;
 	device;
+	/** The device and its parts, each with the rows that its kinds come from. */
+	objects = [];
 	rows = /* @__PURE__ */ new Map();
 	#tell = /* @__PURE__ */ new Map();
 	#events = /* @__PURE__ */ new Map();
@@ -2874,11 +2887,20 @@ var Real = class {
 		this.#tell = /* @__PURE__ */ new Map();
 		this.#events = /* @__PURE__ */ new Map();
 		this.device = this.#object(told.name, whole);
+		this.objects = [{
+			device: this.device,
+			from: whole.from
+		}];
 		for (const plan of parts) {
 			const row = this.rows.get(plan.rows[0]);
+			const device = this.#object(row.name, plan);
 			Object.defineProperty(this.device, plan.part, {
-				value: this.#object(row.name, plan),
+				value: device,
 				enumerable: true
+			});
+			this.objects.push({
+				device,
+				from: plan.from
 			});
 		}
 	}
@@ -2947,17 +2969,24 @@ const known = /* @__PURE__ */ new Map();
 /** Changes when there is another device, or when one is something else. */
 const news = new Source(0, void 0);
 const readNews = accessor(news, readable);
-/** Takes in what the host says about some devices. Returns those in code that are another object from now on. */
+/** Takes in what the host says about some devices. Returns the names in code that stand for another object from now on. */
 function hear(told) {
 	const isNew = [];
+	const partsOf = (real) => madeOf([...real?.rows.values() ?? []]).join();
+	let hasOtherParts = false;
 	for (const one of told) {
 		const real = known.get(one.id);
-		const before = real?.device;
+		const [before, name, parts] = [
+			real?.device,
+			real?.as,
+			partsOf(real)
+		];
 		if (real) real.hear(one);
 		else known.set(one.id, new Real(one));
-		if (known.get(one.id).device !== before) isNew.push(one.as);
+		if (known.get(one.id).device !== before || name !== one.as) isNew.push(one.as);
+		hasOtherParts ||= partsOf(known.get(one.id)) !== parts;
 	}
-	if (isNew.length) news.set(news.latest + 1);
+	if (isNew.length || hasOtherParts) news.set(news.latest + 1);
 	return isNew;
 }
 function gone(ids) {
@@ -2980,17 +3009,21 @@ function addVirtual(device) {
 		news.set(news.latest + 1);
 	};
 }
-function* everything() {
+/** With a kind, only those that are one. A plug that controls a lamp is no device on its own, but it may still measure. */
+function* everything(kind = Device) {
 	readNews();
-	for (const { device } of known.values()) {
-		yield device;
-		for (const part of Object.values(device)) if (part instanceof Device) yield part;
+	const all = [...known.values()];
+	const parts = new Set(all.flatMap(({ rows }) => madeOf([...rows.values()])));
+	for (const { objects } of all) for (const { device, from } of objects) {
+		if (!(device instanceof kind)) continue;
+		const own = [...from].filter(([, row]) => !parts.has(row)).map(([spec]) => spec.kind);
+		if (!from.size || own.some((one) => one === kind || kind.prototype.isPrototypeOf(one.prototype))) yield device;
 	}
-	yield* virtual;
+	for (const device of virtual) if (device instanceof kind) yield device;
 }
 const devices = {
 	[Symbol.iterator]: () => everything()[Symbol.iterator](),
-	of: (kind) => [...everything()].filter((device) => device instanceof kind)
+	of: (kind) => [...everything(kind)]
 };
 /** The device with this name in code. One that was removed is there all the same, so that the rest of a file still works. */
 function deviceAs(name) {
@@ -3405,6 +3438,8 @@ var WhiteLight = class extends DimmableLight {};
 var ColorLight = class extends DimmableLight {};
 /** A plug that something else is plugged into. */
 var Plug = class extends Switch {};
+/** A heater that can only be turned on and off. */
+var Heater = class extends Switch {};
 var Fan = class extends Switch {};
 /** Something that measures how much electricity goes through it, such as many plugs. */
 var PowerMeter = class extends Device {};
@@ -3453,4 +3488,4 @@ var LightSensor = class extends Device {};
 var Sensor = class extends Device {};
 /** Anything else that says yes or no. */
 var YesNoSensor = class extends Device {};
-export { currentFile as $, milliseconds as $t, Valve as A, rememberConditions as At, describeDevices as B, clock as Bt, Scene as C, at as Ct, TemperatureSensor as D, connect as Dt, Switch as E, time as Et, once as F, Wait as Ft, hear as G, OwnEvent as Gt, devices as H, observable as Ht, whenever as I, currentRun as It, keep as J, event as Jt, namesFor as K, anyOf as Kt, act as L, scope as Lt, WhiteLight as M, onError as Mt, YesNoSensor as N, DISPOSE as Nt, Thermostat as O, host as Ot, implement as P, Run as Pt, RULES as Q, Timer as Qt, plain as R, within as Rt, RainSensor as S, watts as St, SmokeAlarm as T, sun as Tt, gone as U, readable as Ut, deviceAs as V, computed as Vt, happened as W, Happening as Wt, rowOf as X, listen as Xt, answered as Y, every as Yt, File as Z, Alarm as Zt, MediaPlayer as _, freeze as _n, kilowattHours as _t, Button as a, Value as an, Illuminance as at, Plug as b, report as bn, percent as bt, Cover as c, depends as cn, Power as ct, Fan as d, look as dn, celsius as dt, Derived as en, fileAt as et, Gate as f, refuseInComputed as fn, color as ft, Lock as g, valueOf as gn, kelvin as gt, LightSensor as h, untracked as hn, fahrenheit as ht, Blind as i, UnknownValueError as in, Energy as it, WaterSensor as j, onActivity as jt, Vacuum as k, OwnReaction as kt, Device as l, enqueue as ln, Temperature as lt, Light as m, unknown as mn, degreesFahrenheit as mt, Appliance as n, NODE as nn, register as nt, ColorLight as o, Watcher$1 as on, LightTemperature as ot, HumiditySensor as p, settle as pn, degrees as pt, OwnKeep as q, becameTrue as qt, BatteryPowered as r, Source as rn, Color as rt, ContactSensor as s, batch as sn, Percent as st, AdjustableBlind as t, Failure as tn, files as tt, DimmableLight as u, isWatched as un, TemperatureDifference as ut, MotionSensor as v, same as vn, kilowatts as vt, Sensor as w, place as wt, PowerMeter as x, unitOf as xt, MultiMode as y, isCancelled as yn, lux as yt, publishValue as z, accessor as zt };
+export { RULES as $, Timer as $t, Vacuum as A, OwnReaction as At, publishValue as B, accessor as Bt, RainSensor as C, watts as Ct, Switch as D, time as Dt, SmokeAlarm as E, sun as Et, implement as F, Run as Ft, happened as G, Happening as Gt, deviceAs as H, computed as Ht, once as I, Wait as It, OwnKeep as J, becameTrue as Jt, hear as K, OwnEvent as Kt, whenever as L, currentRun as Lt, WaterSensor as M, onActivity as Mt, WhiteLight as N, onError as Nt, TemperatureSensor as O, connect as Ot, YesNoSensor as P, DISPOSE as Pt, File as Q, Alarm as Qt, act as R, scope as Rt, PowerMeter as S, unitOf as St, Sensor as T, place as Tt, devices as U, observable as Ut, describeDevices as V, clock as Vt, gone as W, readable as Wt, answered as X, every as Xt, keep as Y, event as Yt, rowOf as Z, listen as Zt, Lock as _, valueOf as _n, kelvin as _t, Button as a, UnknownValueError as an, Energy as at, MultiMode as b, isCancelled as bn, lux as bt, Cover as c, batch as cn, Percent as ct, Fan as d, isWatched as dn, TemperatureDifference as dt, milliseconds as en, currentFile as et, Gate as f, look as fn, celsius as ft, LightSensor as g, untracked as gn, fahrenheit as gt, Light as h, unknown as hn, degreesFahrenheit as ht, Blind as i, Source as in, Color as it, Valve as j, rememberConditions as jt, Thermostat as k, host as kt, Device as l, depends as ln, Power as lt, HumiditySensor as m, settle as mn, degrees as mt, Appliance as n, Failure as nn, files as nt, ColorLight as o, Value as on, Illuminance as ot, Heater as p, refuseInComputed as pn, color as pt, namesFor as q, anyOf as qt, BatteryPowered as r, NODE as rn, register as rt, ContactSensor as s, Watcher$1 as sn, LightTemperature as st, AdjustableBlind as t, Derived as tn, fileAt as tt, DimmableLight as u, enqueue as un, Temperature as ut, MediaPlayer as v, freeze as vn, kilowattHours as vt, Scene as w, at as wt, Plug as x, report as xn, percent as xt, MotionSensor as y, same as yn, kilowatts as yt, plain as z, within as zt };

@@ -1,6 +1,7 @@
 //! The devices at home: what they do, which room they are in, and what is worth knowing about all of them.
 
 mod adding;
+mod appliances;
 pub mod automations;
 mod firmware;
 mod graph;
@@ -12,10 +13,13 @@ mod rooms;
 mod wishes;
 mod words;
 
+use std::collections::HashSet;
+
 use hub_protocol::house::{AUTOMATIC, Command, Device, DeviceKind, Layout, is_same};
 use uuid::Uuid;
 
 pub use adding::{AddStep, CodeKind, StepState, add_steps, grouped, kind_of_code, new_device};
+pub use appliances::{TYPES, Type, appliances_before, effect, made_of, noun};
 pub use firmware::{about_update, how_far, share_done};
 pub use graph::{Mark, Range, Span, exactly, in_their_unit, levels, marks, yes_or_no};
 pub use notes::{AtHome, Note, Weight, at_home, notes, warmth, warmth_inside};
@@ -33,10 +37,19 @@ pub struct Asked {
     pub kind: Option<DeviceKind>,
 }
 
+/// The device with this id, or the lamp that it has become a part of since somebody has noted the id.
+pub fn whole(all: &[Device], id: Uuid) -> Option<&Device> {
+    let of = |id: Uuid| all.iter().find(|device| device.id == id);
+    let device = of(id)?;
+    Some(device.part_of.and_then(of).unwrap_or(device))
+}
+
 /// Those that were asked for by their ids, in that order. Otherwise all that fit and are worth seeing.
 pub fn find(all: &[Device], layout: &Layout, ids: &[Uuid], asked: &Asked) -> Vec<Device> {
     if !ids.is_empty() {
-        return ids.iter().filter_map(|id| all.iter().find(|device| device.id == *id).cloned()).collect();
+        let mut known = HashSet::new();
+        let found = ids.iter().filter_map(|id| whole(all, *id)).filter(|device| known.insert(device.id));
+        return found.cloned().collect();
     }
     let fits = |device: &&Device| {
         let room = device.room_id.and_then(|id| layout.room(id));
@@ -47,6 +60,7 @@ pub fn find(all: &[Device], layout: &Layout, ids: &[Uuid], asked: &Asked) -> Vec
             && asked.kind.is_none_or(|kind| kind == device.kind)
             && !device.hidden
             && !device.minor
+            && device.part_of.is_none()
     };
     let mut found: Vec<Device> = all.iter().filter(fits).cloned().collect();
     found.sort_by_key(|device| (device.kind, device.name.to_lowercase()));
@@ -55,7 +69,8 @@ pub fn find(all: &[Device], layout: &Layout, ids: &[Uuid], asked: &Asked) -> Vec
 
 /// Its name, with the room if others are called the same.
 pub fn full_name(device: &Device, all: &[Device]) -> String {
-    let is_shared = all.iter().any(|other| other.id != device.id && !other.hidden && other.name == device.name);
+    let is_shown = |other: &&Device| !other.hidden && other.part_of.is_none();
+    let is_shared = all.iter().filter(is_shown).any(|other| other.id != device.id && other.name == device.name);
     match &device.room {
         Some(room) if is_shared => format!("{}, {room}", device.name),
         _ => device.name.clone(),
@@ -156,6 +171,21 @@ mod tests {
         ];
         let names = all.iter().map(|device| full_name(device, &all)).collect::<Vec<_>>();
         assert_eq!(names, ["Ceiling, Hall", "Ceiling, Kitchen", "Sofa lamp", "Ceiling"]);
+    }
+
+    #[test]
+    fn a_plug_is_found_as_the_lamp_on_it() {
+        let [lamp, plug] = [1, 2].map(Uuid::from_u128);
+        let all = [
+            device(json!({ "id": lamp, "name": "Tree", "room": "Hall", "parts": [plug] })),
+            device(json!({ "id": plug, "name": "Tree", "room": "Hall", "part_of": lamp })),
+        ];
+        let find = |ids: &[Uuid]| -> Vec<Uuid> {
+            let asked = Asked { kind: Some(DeviceKind::Light), ..Asked::default() };
+            find(&all, &Layout::default(), ids, &asked).iter().map(|device| device.id).collect()
+        };
+        assert_eq!((find(&[]), find(&[plug]), find(&[lamp, plug])), (vec![lamp], vec![lamp], vec![lamp]));
+        assert_eq!(full_name(&all[0], &all), "Tree");
     }
 
     #[test]

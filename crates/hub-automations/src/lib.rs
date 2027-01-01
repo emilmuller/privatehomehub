@@ -7,8 +7,10 @@
 //!   mistake in one doesn't reach the others.
 //! - A rule can only do what is in [`Around`]. It reaches no file, no network and nobody's private data.
 //! - When several rules want something from one device, `claims` decides.
+//! - What a rule wants from a lamp that isn't smart itself, the devices do that control it, see [`appliance`].
 //! - [`play`] has them live through a time that was recorded, to see what a change would do.
 
+pub mod appliance;
 mod claims;
 mod engine;
 mod group;
@@ -36,6 +38,10 @@ pub struct Order {
     pub stays_off: bool,
     /// The rule, if it's known.
     pub origin: Option<Origin>,
+    /// The row of the appliance that the rule wants this from, if this is a part of one.
+    pub appliance: Option<String>,
+    /// Another part of the same appliance hears the same at the same time. People don't have to read it twice.
+    pub is_repeated: bool,
 }
 
 /// What the smart home does for the rules. All of it is called from the thread that they run in, so it must not wait.

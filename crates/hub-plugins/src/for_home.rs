@@ -16,8 +16,16 @@ impl Offers for Plugins {
 
     fn offers<'a>(&'a self, _: &'a Asked) -> Answer<'a, Vec<Offer>> {
         Box::pin(async {
-            let devices = self.devices().await.map_err(|error| error.to_string())?;
-            Ok(offer(&devices).into_iter().chain(devices.iter().map(alone)).collect())
+            let all = self.devices().await.map_err(|error| error.to_string())?;
+            // People look for a lamp, and not for its plug.
+            let (parts, devices): (Vec<Device>, Vec<Device>) = all.into_iter().partition(|one| one.part_of.is_some());
+            // Somebody may have had the plug there before the lamp was added.
+            let as_whole = |part: &Device| {
+                let appliance = devices.iter().find(|device| Some(device.id) == part.part_of)?;
+                Some(alone(&Device { id: part.id, ..appliance.clone() }))
+            };
+            let alone = devices.iter().map(alone).chain(parts.iter().filter_map(as_whole));
+            Ok(offer(&devices).into_iter().chain(alone).collect())
         })
     }
 }

@@ -11,7 +11,7 @@ use std::{
 
 use hub_automations::Told;
 use hub_history::{Kind, Reading, Series};
-use hub_house_line::{Guest, GuestNow, News, Row};
+use hub_house_line::{Appliance, Guest, GuestNow, News, Row};
 use hub_protocol::house::{ByHand, Command, Contact, ContactState, DeviceKind, Fact, Happened, Inside, ValueNow};
 use jiff::Timestamp;
 use parking_lot::Mutex;
@@ -44,6 +44,9 @@ pub struct Known {
     /// What it is called in code. It changes with the name for as long as no rule uses it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_code: Option<String>,
+    /// It is a lamp or something else that isn't smart itself, see `appliances`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appliance: Option<Appliance>,
 }
 
 pub(crate) struct Visitor {
@@ -55,9 +58,16 @@ pub(crate) struct Visitor {
     happened: VecDeque<Happened>,
     by_hand: Option<ByHand>,
     /// Something is not in the store yet.
-    is_new: bool,
+    pub is_new: bool,
     /// Something was not told yet.
     is_untold: bool,
+    /// How the parts of an appliance are, by their keys.
+    pub parts: BTreeMap<String, Row>,
+    /// Whether none of them has turned off the power of the others, and since when, if somebody was there to see it.
+    pub has_power: bool,
+    pub power_since: Option<Instant>,
+    /// What parts of it were told and haven't done yet, by their keys, and since when.
+    pub waits_for: BTreeMap<String, (Command, Instant)>,
 }
 
 #[derive(Default)]
@@ -142,14 +152,33 @@ pub(crate) fn put(row: &mut Row, key: &str, value: Option<&Json>) {
     }
 }
 
-fn series(id: Uuid, key: &str, unit: Option<String>) -> Series {
+pub(crate) fn series(id: Uuid, key: &str, unit: Option<String>) -> Series {
     Series { device: id.to_string(), name: key.into(), unit, kind: Kind::Holds }
 }
 
 impl Visitor {
     pub fn new(known: Known, at: Timestamp) -> Self {
         let values = says(&known.guest.row).into_iter().map(|one| (one.key, at)).collect();
-        Self { known, since: at, values, happened: VecDeque::new(), by_hand: None, is_new: false, is_untold: false }
+        Self {
+            known,
+            since: at,
+            values,
+            happened: VecDeque::new(),
+            by_hand: None,
+            is_new: false,
+            is_untold: false,
+            parts: BTreeMap::new(),
+            has_power: true,
+            power_since: None,
+            waits_for: BTreeMap::new(),
+        }
+    }
+
+    /// With what only the smart home knows about it.
+    pub fn row(&self) -> Row {
+        let mut row = self.known.guest.row.clone();
+        row.details.by_hand = self.by_hand.clone().or(row.details.by_hand);
+        row
     }
 
     pub fn told(&self) -> Option<Told> {
@@ -168,7 +197,7 @@ impl Visitor {
     }
 
     fn look(&self) -> Inside {
-        let Known { guest, added_at, .. } = &self.known;
+        let Known { guest, added_at, appliance, .. } = &self.known;
         let is_there = guest.row.reachable;
         let value = |one: Says| ValueNow {
             at: self.values.get(one.key).copied().unwrap_or(self.since),
@@ -180,17 +209,22 @@ impl Visitor {
             unit: one.unit,
             is_technical: false,
         };
-        Inside {
-            name: guest.row.name.clone(),
-            about: vec![Fact::new("Added", added_at.strftime("%-d %B %Y").to_string())],
-            contact: Contact {
+        let heard = self.values.values().max().copied();
+        let contact = match appliance {
+            Some(_) => self.contact(self.since, heard),
+            None => Contact {
                 state: if is_there { ContactState::Connected } else { ContactState::Silent },
                 since: self.since,
-                heard: self.values.values().max().copied(),
+                heard,
                 failed: 0,
                 problem: (!is_there).then(|| format!("{} can't reach it", guest.through)),
                 way: vec![Fact::new("Connected through", guest.through.clone())],
             },
+        };
+        Inside {
+            name: guest.row.name.clone(),
+            about: vec![Fact::new("Added", added_at.strftime("%-d %B %Y").to_string())],
+            contact,
             firmware: None,
             values: says(&guest.row).into_iter().map(value).collect(),
             happened: self.happened.iter().rev().cloned().collect(),
@@ -251,7 +285,7 @@ impl SmartHome {
     pub fn hear_guests(&self, guests: Vec<Guest>, all: bool) -> Result<(), SmartHomeError> {
         let at = Timestamp::now();
         let named: BTreeSet<Uuid> = guests.iter().map(|guest| guest.id).collect();
-        let (mut now, mut news) = (Vec::new(), Vec::new());
+        let (mut now, mut news, mut rows) = (Vec::new(), Vec::new(), Vec::new());
         let mut known = self.0.guests.all.lock();
         for mut guest in guests {
             guest.row.key = Guest::key(guest.id);
@@ -260,34 +294,40 @@ impl SmartHome {
             let visitor = known.entry(guest.id).or_insert_with(|| {
                 let mut guest = guest.clone();
                 guest.row.reachable = false;
-                let mut visitor = Visitor::new(Known { guest, added_at: at, in_code: None }, at);
+                let mut visitor = Visitor::new(Known { guest, added_at: at, in_code: None, appliance: None }, at);
                 visitor.is_new = true;
                 visitor
             });
             if visitor.known.guest != guest {
                 self.is_now(visitor, guest, at);
                 news.extend(visitor.told());
+                rows.push(visitor.row());
             }
             now.push(visitor.now());
         }
         // While nobody can change it, so that the newest is said last.
         self.tell(News::Guests { guests: now });
+        let mut lost: Vec<String> = Vec::new();
         if all {
-            let gone: Vec<Uuid> = known.keys().filter(|id| !named.contains(id)).copied().collect();
+            let is_gone = |(id, one): &(&Uuid, &Visitor)| one.known.appliance.is_none() && !named.contains(*id);
+            let gone: Vec<Uuid> = known.iter().filter(is_gone).map(|(id, _)| *id).collect();
             self.0.store.forget_guests(&gone)?;
             for id in gone {
                 known.remove(&id);
                 self.0.history.silent(&id.to_string(), at);
                 self.0.rules.gone(id);
+                lost.push(Guest::key(id));
             }
         }
+        news.extend(self.parts_are_now(&mut known, &rows, &lost, at));
         drop(known);
         self.0.rules.hear(news);
         self.name_in_code(&self.0.devices.lock());
         Ok(())
     }
 
-    fn is_now(&self, visitor: &mut Visitor, guest: Guest, at: Timestamp) {
+    /// One of them is like this now. Its values go into its history.
+    pub(crate) fn is_now(&self, visitor: &mut Visitor, guest: Guest, at: Timestamp) {
         let (id, history) = (guest.id, &self.0.history);
         (visitor.is_new, visitor.is_untold) = (true, true);
         if visitor.known.guest.row.name != guest.row.name
@@ -355,6 +395,9 @@ impl SmartHome {
         let Some(visitor) = all.get_mut(&id) else { return };
         visitor.by_hand = by_hand;
         self.tell(News::Guests { guests: vec![visitor.now()] });
+        let row = visitor.row();
+        let heard = self.parts_are_now(&mut all, &[row], &[], Timestamp::now());
+        self.0.rules.hear(heard);
     }
 
     /// Looks whether the hub is there, and tells it which of them have something new to look at.
@@ -382,12 +425,17 @@ impl SmartHome {
             return;
         }
         let (at, mut news) = (Timestamp::now(), Vec::new());
-        for visitor in guests.all.lock().values_mut().filter(|one| one.known.guest.row.reachable) {
+        let (mut all, mut rows) = (guests.all.lock(), Vec::new());
+        let is_there = |one: &&mut Visitor| one.known.appliance.is_none() && one.known.guest.row.reachable;
+        for visitor in all.values_mut().filter(is_there) {
             let mut guest = visitor.known.guest.clone();
             guest.row.reachable = false;
             self.is_now(visitor, guest, at);
             news.extend(visitor.told());
+            rows.push(visitor.row());
         }
+        news.extend(self.parts_are_now(&mut all, &rows, &[], at));
+        drop(all);
         if !news.is_empty() {
             self.0.rules.hear(news);
         }

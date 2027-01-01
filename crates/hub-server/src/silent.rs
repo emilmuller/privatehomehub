@@ -6,7 +6,7 @@ use std::{cmp::Reverse, collections::BTreeSet};
 use hub_notice::{Answer, Asked, Lookout};
 use hub_plugins::Plugins;
 use hub_protocol::{
-    house::Device,
+    house::{Device, is_offline_with_appliance},
     notices::{Notice, Thing, ThingKind, Weight},
 };
 use hub_vault::Vault;
@@ -33,7 +33,12 @@ impl SilentDevices {
 
 fn notices(devices: &[Device], asked: &Asked) -> Vec<Notice> {
     // What an automation makes is only gone when the automation is, and that one says so itself.
-    let is_watched = |device: &&Device| !device.reachable && !device.hidden && device.details.made_by.is_none();
+    let is_watched = |device: &&Device| {
+        !device.reachable
+            && !device.hidden
+            && device.details.made_by.is_none()
+            && !is_offline_with_appliance(device, devices)
+    };
     let mut silent: Vec<(&Device, Timestamp)> =
         devices.iter().filter(is_watched).filter_map(|device| Some((device, device.silent_since?))).collect();
     silent.sort_by_key(|(device, since)| (Reverse(*since), device.id));
@@ -183,6 +188,14 @@ mod tests {
         let expected =
             "It hasn't answered since today at 08:00, so the hub can't warn you of smoke and carbon monoxide.";
         assert!(text.starts_with(expected), "{text}");
+    }
+
+    #[test]
+    fn a_lamp_is_offline_and_not_its_plug_as_well() {
+        let since = Some("2026-12-22T11:00:00Z");
+        let (mut lamp, mut plug) = (device(1, "Floor lamp", since), device(2, "Plug", since));
+        (lamp.parts, plug.part_of) = (Some(vec![plug.id]), Some(lamp.id));
+        assert_eq!(seen(&[lamp, plug]).unwrap().1, "“Floor lamp” is offline");
     }
 
     #[test]

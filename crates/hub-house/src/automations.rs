@@ -186,7 +186,11 @@ impl Doors {
 enum Errand {
     Order(Order),
     /// It turns itself off after this time, unless it hears this again.
-    StayOn { file: String, row: String, time: Duration },
+    StayOn {
+        file: String,
+        row: String,
+        time: Duration,
+    },
 }
 
 impl Errand {
@@ -327,6 +331,13 @@ impl Rules {
         }
     }
 
+    /// These are gone, and others are in their place, all at once.
+    pub fn replace(&self, gone: &[Uuid], devices: Vec<Told>) {
+        if let Some(run) = &*self.run.read() {
+            run.replace(gone.iter().map(Uuid::to_string).collect(), devices);
+        }
+    }
+
     pub fn happened(&self, device: Uuid, part: u16, what: &str) {
         if let Some(run) = &*self.run.read() {
             run.happened(device.to_string(), format!("{device}/{part}"), what.into());
@@ -340,10 +351,10 @@ impl Rules {
         }
     }
 
-    /// The rules decide about a part of a device again.
-    pub fn automatic(&self, row: &str) -> Result<(), SmartHomeError> {
-        let run = self.run.read();
-        let Some(run) = &*run else { return refused("The smart home is still starting") };
+    /// The rules decide about a part of a device again. `begins` writes that down before one of them does something.
+    pub fn automatic(&self, row: &str, begins: impl FnOnce()) -> Result<(), SmartHomeError> {
+        let Some(run) = self.run.read().clone() else { return refused("The smart home is still starting") };
+        begins();
         run.automatic(row.into());
         Ok(())
     }
@@ -764,23 +775,36 @@ impl SmartHome {
         if self.0.rules.cannot.lock().insert((file.to_owned(), row.to_owned())) {
             let (at, words) = (Timestamp::now(), error.to_string());
             let file = Some(file.to_owned());
-            self.0.rules.note(RuleLine { at, file, is_problem: true, words, row: Some(row.into()), ..RuleLine::default() });
+            self.0.rules.note(RuleLine {
+                at,
+                file,
+                is_problem: true,
+                words,
+                row: Some(row.into()),
+                ..RuleLine::default()
+            });
         }
     }
 
-    async fn fulfil(self, Order { id, row, command, stays_off, origin }: Order) {
+    async fn fulfil(self, Order { id, row, command, stays_off, origin, appliance, is_repeated }: Order) {
         let done = self.order_by(&row, &command, stays_off, origin.as_ref()).await;
         let problem = done.err().map(|error| error.to_string());
-        let (file, place) = origin.map_or((None, None), |origin| (Some(origin.file), origin.at));
-        self.0.rules.note(RuleLine {
-            at: Timestamp::now(),
-            file,
-            place,
-            is_problem: problem.is_some(),
-            words: problem.clone().unwrap_or_default(),
-            row: Some(row),
-            command: Some(command),
-        });
+        // Three bulbs of a lamp do something, and people read once that the lamp does.
+        if !is_repeated || problem.is_some() {
+            if let Some(appliance) = &appliance {
+                self.remember(appliance, &command, &self.0.rules.started_by(origin.as_ref()), problem.as_deref());
+            }
+            let (file, place) = origin.map_or((None, None), |origin| (Some(origin.file), origin.at));
+            self.0.rules.note(RuleLine {
+                at: Timestamp::now(),
+                file,
+                place,
+                is_problem: problem.is_some(),
+                words: problem.clone().unwrap_or_default(),
+                row: Some(appliance.unwrap_or(row)),
+                command: Some(command),
+            });
+        }
         if let Ok(run) = self.run() {
             run.answered(id, problem);
         }

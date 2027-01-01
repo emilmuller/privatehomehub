@@ -152,6 +152,23 @@ whenever(() => roomTemperature.temperature() < 18, () => { cold.set("Yes"); });
 }
 
 #[test]
+fn a_lamp_lives_through_what_its_plug_did() {
+    let mut floor = device("floor", "floorLamp", DeviceKind::Light, Some("floor_lamp"), false);
+    floor.rows[0].details.made_of = Some(vec!["plug/1".into()]);
+    let plug = |is_on| device("plug", "plug", DeviceKind::Switch, Some("outlet"), is_on);
+    let then = vec![(20 * HOUR, Then::Said(plug(true))), (21 * HOUR, Then::Said(plug(false)))];
+    let past = past(1, vec![floor, plug(false)], then);
+    let nothing = "import { floorLamp } from \"devices\"; floorLamp;";
+    assert_eq!(times(&run(&past, &["floorLamp"], nothing), "floor/1"), ["0 00:00 off", "0 20:00 on", "0 21:00 off"]);
+    let keeps = "import { keep, time } from \"home\"; import { floorLamp } from \"devices\";\n\
+                 keep(floorLamp.isOn, () => time.isBetween(\"19:00\", \"22:00\"));";
+    let played = run(&past, &["floorLamp"], keeps);
+    assert_eq!(times(&played, "floor/1"), ["0 00:00 off", "0 19:00 on", "0 22:00 off"]);
+    assert_eq!(played.rows["floor/1"].files.iter().collect::<Vec<_>>(), ["it"]);
+    assert!(played.rows["plug/1"].files.is_empty(), "people read about the lamp");
+}
+
+#[test]
 #[ignore = "says how fast it is"]
 fn a_week_with_many_values() {
     let steps = (0..60_000i64)

@@ -23,6 +23,8 @@ export interface Row {
 export interface Details {
   /** The device that this is a part of. */
   inside?: string;
+  /** The rows of the plugs and bulbs that control this, if it isn't smart itself. */
+  made_of?: string[];
   /** How far one press of plus or minus goes. */
   step?: number;
   least?: number;

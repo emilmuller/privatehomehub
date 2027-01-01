@@ -15,19 +15,22 @@ use hub_client::{
     Session,
     protocol::{
         Role,
-        house::{ADDING, AddDevice, Adding, ChangeDevice, Device, Invitation, Stage, Wifi},
+        house::{ADDING, AddDevice, Adding, ChangeDevice, Device, DeviceKind, Invitation, Stage, Wifi},
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Cheer, CopyButton, Field, FormGroup, Icon, Link, Notice, StyledText, Sure, Tone, cheer,
-    close_dialog, dialog_buttons, dialog_content, open_dialog, open_one_beside, progress_ring, smooth,
+    ActiveStyle, Button, Cheer, CopyButton, Field, FormGroup, FormOption, Icon, Link, Notice, StyledText, Sure, Tone,
+    cheer, close_dialog, close_dialog_then, dialog_buttons, dialog_content, open_dialog, open_one_beside,
+    progress_ring, smooth,
 };
 use hub_views::house::{self, AddStep, CodeKind, StepState, add_steps, grouped, kind_of_code, new_device};
 use uuid::Uuid;
 
 use crate::{
+    appliance,
     automations::AllAutomations,
     scan::{Scanned, Scanner, has_camera},
+    signs,
     state::House,
 };
 
@@ -478,6 +481,7 @@ impl Form {
                 .filter(|device| device.details.inside.is_some() && device.details.inside == adding.device)
                 .collect()
         };
+        let switch = made.iter().find(|one| one.kind == DeviceKind::Switch && appliance::can_show_as(one, cx)).cloned();
         for device in made {
             if self.names.iter().all(|(id, ..)| *id != device.id) {
                 let name = device.name.clone();
@@ -521,7 +525,8 @@ impl Form {
             .flex_col()
             .gap(px(16.))
             .child(heading)
-            .when(!self.names.is_empty(), |this| this.child(FormGroup::new().children(fields)));
+            .when(!self.names.is_empty(), |this| this.child(FormGroup::new().children(fields)))
+            .children(switch.map(|switch| FormGroup::new().child(self.show_as(switch, cx))));
         page(content, window, cx).child(dialog_buttons(
             Button::new("done", "Done").primary().on_click(cx.listener(|this, _, window, cx| {
                 this.save_names(cx);
@@ -535,6 +540,23 @@ impl Form {
             None,
             cx,
         ))
+    }
+
+    /// Nobody adds a plug for its own sake.
+    fn show_as(&self, switch: Device, cx: &mut Context<Self>) -> FormOption {
+        FormOption::new("show-as", "Show as lamp or appliance")
+            .text("For a lamp, heater or fan that it turns on and off")
+            .picture(signs::named("floor-lamp").size(px(28.)).painted())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let mut switch = switch.clone();
+                if let Some((.., field)) = this.names.iter().find(|(id, ..)| *id == switch.id) {
+                    switch.name = field.read(cx).value().trim().to_owned();
+                }
+                this.save_names(cx);
+                close_dialog_then(window, cx, move |window, cx| {
+                    appliance::open_new(Some(&switch), switch.room_id, window, cx);
+                });
+            }))
     }
 
     fn save_names(&mut self, cx: &mut Context<Self>) {

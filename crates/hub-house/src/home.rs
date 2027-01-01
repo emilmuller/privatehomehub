@@ -29,7 +29,7 @@ use crate::{
     adding::Desk,
     automations::{APP, Rules, Wanted, told},
     firmware::{ForOne, Shelf},
-    guests::Guests,
+    guests::{Guests, Visitor},
     house::{Around, Node, OWN_NUMBERS},
     importing::Import,
     matter::{self, Order, Values},
@@ -243,7 +243,7 @@ impl SmartHome {
         let devices = Mutex::new(devices.collect());
         let guests = Guests::open(store.guests()?, Timestamp::now());
         let (news, _) = broadcast::channel(1024);
-        Ok(Self(Arc::new(Inner {
+        let home = Self(Arc::new(Inner {
             store,
             history,
             secrets,
@@ -257,7 +257,9 @@ impl SmartHome {
             wants_thread: Notify::new(),
             import: Import::default(),
             folder: folder.to_owned(),
-        })))
+        }));
+        home.assemble();
+        Ok(home)
     }
 
     /// The keys of its networks.
@@ -359,9 +361,11 @@ impl SmartHome {
             devices.insert(id, device);
             return Err(error.into());
         }
-        self.0.history.silent(&id.to_string(), Timestamp::now());
+        let (at, keys) = (Timestamp::now(), device.rows.into_iter().map(|row| row.key).collect::<Vec<_>>());
+        self.0.history.silent(&id.to_string(), at);
         self.0.rules.gone(id);
-        self.tell(News::Gone { keys: device.rows.into_iter().map(|row| row.key).collect() });
+        self.0.rules.hear(self.parts_are_now(&mut self.0.guests.all.lock(), &[], &keys, at));
+        self.tell(News::Gone { keys });
         tracing::info!(name = device.known.name, "Removed a device");
         Ok(())
     }
@@ -448,12 +452,14 @@ impl SmartHome {
     /// in the order in which they are true.
     fn show(&self, device: &mut Device) {
         let news = device.see_again();
-        if !news.is_empty()
-            && let Some(told) = told(device)
-        {
-            self.0.rules.hear(vec![told]);
+        if news.is_empty() {
+            return;
         }
+        let gone = news.iter().flat_map(|one| if let News::Gone { keys } = one { keys.clone() } else { Vec::new() });
+        let gone: Vec<String> = gone.collect();
         news.into_iter().for_each(|one| self.tell(one));
+        let lamps = self.parts_are_now(&mut self.0.guests.all.lock(), &device.rows, &gone, Timestamp::now());
+        self.0.rules.hear(told(device).into_iter().chain(lamps).collect());
     }
 
     fn said(&self, device: &mut Device, said: Vec<Said>, is_all: bool, at: Timestamp) {
@@ -570,7 +576,11 @@ impl SmartHome {
         // Nothing can change in between.
         let devices = self.0.devices.lock();
         let mut rows: Vec<Row> = devices.values().flat_map(|device| device.rows.iter().cloned()).collect();
+        let guests = self.0.guests.all.lock();
+        // The hub knows the others better.
+        rows.extend(guests.values().filter(|one| one.known.appliance.is_some()).map(Visitor::row));
         let news = self.0.news.subscribe();
+        drop(guests);
         // What the rules make may come once more in the news, and that's no harm.
         rows.extend(self.0.rules.rows());
         (rows, news)
@@ -680,9 +690,10 @@ impl SmartHome {
             return done;
         }
         if command.name == AUTOMATIC {
-            self.0.rules.automatic(row)?;
-            self.remember(row, command, APP, None);
-            return Ok(());
+            return self.0.rules.automatic(row, || self.remember(row, command, APP, None));
+        }
+        if let Some(done) = self.order_appliance(row, command).await {
+            return done;
         }
         self.order_by(row, command, false, None).await?;
         self.0.rules.by_hand(row, command);
@@ -710,6 +721,9 @@ impl SmartHome {
         by: Option<&Origin>,
     ) -> Result<(), SmartHomeError> {
         let done = self.order_now(row, command, stays_off).await;
+        if done.is_err() {
+            self.settle(Some(row));
+        }
         let problem = done.as_ref().err().map(ToString::to_string);
         self.remember(row, command, &self.0.rules.started_by(by), problem.as_deref());
         done
@@ -734,6 +748,8 @@ impl SmartHome {
 
     async fn order_now(&self, row: &str, command: &Command, stays_off: bool) -> Result<(), SmartHomeError> {
         let Some((id, endpoint)) = part_of(row) else { return refused(NO_LONGER) };
+        self.wait_for_power(row).await;
+        self.expect(row, command);
         if self.0.guests.has(id) {
             return self.ask_hub(id, command).await;
         }
@@ -766,7 +782,9 @@ impl SmartHome {
                 let guest = self.0.guests.all.lock().get(&id).map(|guest| guest.known.guest.row.name.clone());
                 return guest.map_or(Ok(()), |name| cannot(&name));
             };
-            let Some(order) = matter::stays_on(&device.values, endpoint, time) else { return cannot(&device.known.name) };
+            let Some(order) = matter::stays_on(&device.values, endpoint, time) else {
+                return cannot(&device.known.name);
+            };
             (device.known.node, order)
         };
         let Some(matter) = self.0.matter.read().clone() else { return Ok(()) };

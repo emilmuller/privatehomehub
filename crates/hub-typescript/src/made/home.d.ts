@@ -490,6 +490,8 @@ export declare abstract class ColorLight extends DimmableLight {
 }
 /** A plug that something else is plugged into. */
 export declare abstract class Plug extends Switch {}
+/** A heater that can only be turned on and off. */
+export declare abstract class Heater extends Switch {}
 export declare abstract class Fan extends Switch {
   abstract readonly speed: State<Percent>;
 }
@@ -641,7 +643,10 @@ interface People {}
 type Person = keyof People extends never ? string : keyof People;
 /** Sends a message to somebody at home, or to everyone: `tell("everyone", "The washing is done")`. */
 export declare function tell(whom: Person | "everyone", words: string): void;
-/** All devices at home, the real ones and the virtual ones. */
+/**
+ * All devices at home, the real ones and the virtual ones. Plugs and bulbs that control a lamp aren't in here, because the lamp
+ * is.
+ */
 interface Devices extends Iterable<Device> {
   /** All that are of this kind: `devices.of(Light)`. */
   of<T extends Device>(kind: Kind<T>): T[];

@@ -62,6 +62,9 @@ export function planOf(rows: readonly Row[]): Plan[] {
   return [whole, ...parts];
 }
 
+/** The rows of the plugs and bulbs that control this, if it's a lamp or something else that isn't smart itself. */
+const madeOf = (rows: readonly Row[]): string[] => rows.flatMap((row) => row.details.made_of ?? []);
+
 type Teller = (row: Row, since?: number) => void;
 
 class Real {
@@ -71,6 +74,8 @@ class Real {
   /** Says what it is. When that is different, it's another object from then on. */
   shape: string;
   device: Device;
+  /** The device and its parts, each with the rows that its kinds come from. */
+  objects: { device: Device; from: Plan["from"] }[] = [];
   readonly rows = new Map<string, Row>();
   #tell = new Map<string, Teller[]>();
   #events = new Map<string, Record<string, OwnEvent>>();
@@ -107,9 +112,12 @@ class Real {
     this.#tell = new Map();
     this.#events = new Map();
     this.device = this.#object(told.name, whole!);
+    this.objects = [{ device: this.device, from: whole!.from }];
     for (const plan of parts) {
       const row = this.rows.get(plan.rows[0]!)!;
-      Object.defineProperty(this.device, plan.part!, { value: this.#object(row.name, plan), enumerable: true });
+      const device = this.#object(row.name, plan);
+      Object.defineProperty(this.device, plan.part!, { value: device, enumerable: true });
+      this.objects.push({ device, from: plan.from });
     }
   }
 
@@ -187,17 +195,20 @@ const known = new Map<string, Real>();
 const news = new Source(0, undefined);
 const readNews = accessor(news, readable);
 
-/** Takes in what the host says about some devices. Returns those in code that are another object from now on. */
+/** Takes in what the host says about some devices. Returns the names in code that stand for another object from now on. */
 export function hear(told: readonly Told[]): string[] {
   const isNew: string[] = [];
+  const partsOf = (real: Real | undefined) => madeOf([...(real?.rows.values() ?? [])]).join();
+  let hasOtherParts = false;
   for (const one of told) {
     const real = known.get(one.id);
-    const before = real?.device;
+    const [before, name, parts] = [real?.device, real?.as, partsOf(real)];
     if (real) real.hear(one);
     else known.set(one.id, new Real(one));
-    if (known.get(one.id)!.device !== before) isNew.push(one.as);
+    if (known.get(one.id)!.device !== before || name !== one.as) isNew.push(one.as);
+    hasOtherParts ||= partsOf(known.get(one.id)) !== parts;
   }
-  if (isNew.length) news.set((news.latest as number) + 1);
+  if (isNew.length || hasOtherParts) news.set((news.latest as number) + 1);
   return isNew;
 }
 
@@ -214,7 +225,10 @@ export function happened(id: string, row: string, event: string): void {
   known.get(id)?.happened(row, event);
 }
 
-/** All devices at home, the real ones and the virtual ones. */
+/**
+ * All devices at home, the real ones and the virtual ones. Plugs and bulbs that control a lamp aren't in here, because the lamp
+ * is.
+ */
 export interface Devices extends Iterable<Device> {
   /** All that are of this kind: `devices.of(Light)`. */
   of<T extends Device>(kind: Kind<T>): T[];
@@ -230,19 +244,25 @@ export function addVirtual(device: Device): () => void {
   };
 }
 
-function* everything(): Iterable<Device> {
+/** With a kind, only those that are one. A plug that controls a lamp is no device on its own, but it may still measure. */
+function* everything(kind: Kind = Device as unknown as Kind): Iterable<Device> {
   readNews();
-  for (const { device } of known.values()) {
-    yield device;
+  const all = [...known.values()];
+  const parts = new Set(all.flatMap(({ rows }) => madeOf([...rows.values()])));
+  for (const { objects } of all) {
     // A power strip isn't a plug, but its parts are.
-    for (const part of Object.values(device)) if (part instanceof Device) yield part;
+    for (const { device, from } of objects) {
+      if (!(device instanceof (kind as unknown as Function))) continue;
+      const own = [...from].filter(([, row]) => !parts.has(row)).map(([spec]) => spec.kind);
+      if (!from.size || own.some((one) => one === kind || (kind as Function).prototype.isPrototypeOf((one as Function).prototype))) yield device;
+    }
   }
-  yield* virtual;
+  for (const device of virtual) if (device instanceof (kind as unknown as Function)) yield device;
 }
 
 export const devices: Devices = {
   [Symbol.iterator]: () => everything()[Symbol.iterator](),
-  of: <T extends Device>(kind: Kind<T>) => [...everything()].filter((device): device is T => device instanceof (kind as unknown as Function)),
+  of: <T extends Device>(kind: Kind<T>) => [...everything(kind as unknown as Kind)] as T[],
 };
 
 /** The device with this name in code. One that was removed is there all the same, so that the rest of a file still works. */

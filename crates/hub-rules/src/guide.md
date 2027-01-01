@@ -34,6 +34,9 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
   next time.
 - **All devices of a kind** are in `devices` from `"home"`, not from `"devices"`, and it also has those that come later:
   `for (const light of devices.of(Light)) light.turnOff();`
+- **A lamp, fan or heater on a plug** is a device of its own, as `Light`, `Fan` or `Heater`. Use it and not its plug: it stays
+  the same with another plug or bulb. If a person calls a plug a lamp, and it's none yet, offer to add one with
+  `house.add_appliance` first. Then `devices.of(Light)` has it, too.
 - **Read a value with `()`,** and inside the function: `() => door.isOpen()`. Outside of it you get the value once and the
   rule never hears of a change.
 - **A value is unknown while a device is offline.** A `computed` or `keep` that reads it then does nothing. Use

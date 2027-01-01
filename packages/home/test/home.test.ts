@@ -3,7 +3,7 @@ import { afterEach, test } from "node:test";
 
 import {
   celsius, computed, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
-  Button, ColorLight, DimmableLight, Switch, watts, type Temperature, type BatteryPowered, Device, tell,
+  Button, ColorLight, Heater, DimmableLight, Switch, watts, type Temperature, type BatteryPowered, Device, tell,
 } from "../src/index.ts";
 import {
   act, answer, claims, describeDevices, deviceAs, gone, happened, hear, logged, namesFor, ordered, overview, published, row, run, saved, stopFile,
@@ -90,6 +90,33 @@ test("rules see devices that come later, and one that is gone doesn't stop a fil
   gone(["new"]);
   assert.doesNotMatch(seen, /New lamp/);
   assert.equal((deviceAs("newLamp") as Light).name, "New lamp");
+});
+
+test("a lamp on a plug is a light, and its plug is none of the devices", () => {
+  const { lights, plugs, all } = run("all", () => ({
+    lights: computed(() => devices.of(Light).map(({ name }) => name).join()),
+    plugs: computed(() => devices.of(Plug).map(({ name }) => name).join()),
+    all: computed(() => [...devices].map(({ name }) => name).join()),
+  }));
+  const plug = { id: "socket", name: "Window plug", as: "windowPlug", rows: [
+    row("socket/1", "Window plug", "switch", { what: "outlet", is_on: true, can: ["on", "off"] }),
+  ] };
+  const tree = (made_of: string[]) => ({ id: "tree", name: "Tree", as: "tree", rows: [
+    row("tree/1", "Tree", "light", { what: "christmas_tree", is_on: true, can: ["on", "off"], details: { made_of } }),
+  ] });
+  hear([plug, tree(["socket/1"])]);
+  assert.ok(deviceAs("tree") instanceof Light && !((deviceAs("tree") as unknown) instanceof DimmableLight));
+  assert.match(lights(), /Tree/);
+  assert.doesNotMatch(plugs(), /Window plug/);
+  assert.doesNotMatch(all(), /Window plug/);
+  assert.ok(deviceAs("windowPlug") instanceof Plug, "code can still name it");
+  const before = deviceAs("tree");
+  hear([tree([])]);
+  assert.match(plugs(), /Window plug/, "it's on its own again");
+  assert.equal(deviceAs("tree"), before);
+  hear([{ id: "oil", name: "Oil heater", as: "oilHeater", rows: [row("oil/1", "Oil heater", "switch", { what: "heater", is_on: false, can: ["on", "off"] })] }]);
+  assert.deepEqual(devices.of(Heater).map(({ name }) => name), ["Oil heater"]);
+  gone(["socket", "tree", "oil"]);
 });
 
 test("a keep claims a state, and lets go of it with its file", () => {

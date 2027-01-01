@@ -184,6 +184,9 @@ export abstract class ColorLight extends DimmableLight {
 /** A plug that something else is plugged into. */
 export abstract class Plug extends Switch {}
 
+/** A heater that can only be turned on and off. */
+export abstract class Heater extends Switch {}
+
 export abstract class Fan extends Switch {
   abstract readonly speed: State<Percent>;
 }

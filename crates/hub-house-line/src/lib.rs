@@ -80,6 +80,9 @@ pub enum Ask {
     /// How devices are that the hub reaches in another way, such as through a plugin. If they are `all`, the others are
     /// gone. What only the smart home knows about them comes as [`News::Guests`]. The answer is empty.
     Guests { guests: Vec<Guest>, all: bool },
+    /// All appliances, which are lamps and other things that aren't smart themselves. The smart home has them from now on,
+    /// also while the hub is gone. How each one is comes as a [`Row`] with the key [`Appliance::key`]. The answer is empty.
+    Appliances { appliances: Vec<Appliance> },
     /// How it went with a [`News::Wish`]: why it didn't work, in words for people. The answer is empty.
     Did { wish: u64, problem: Option<String> },
     /// Somebody has set a guest in the hub, and not an automation. The answer is empty.
@@ -227,6 +230,28 @@ impl Guest {
     /// What its row is called in the smart home.
     pub fn key(id: Uuid) -> String {
         format!("{id}/{}", Self::PART)
+    }
+}
+
+/// A lamp, a heater or something else that isn't smart itself, and what works it. The smart home makes a [`Row`] of how its
+/// parts are, and has them do what somebody wants from it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Appliance {
+    /// Its id in the hub, which stays the same for good.
+    pub id: Uuid,
+    pub name: String,
+    pub kind: DeviceKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub what: Option<String>,
+    /// The keys of the rows that it is made of.
+    pub parts: Vec<String>,
+}
+
+impl Appliance {
+    /// What its row is called in the smart home.
+    pub fn key(id: Uuid) -> String {
+        Guest::key(id)
     }
 }
 

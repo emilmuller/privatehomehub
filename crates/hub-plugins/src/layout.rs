@@ -24,7 +24,7 @@ async fn takes_turn(tx: &mut PgConnection) -> Done<()> {
 }
 
 /// A name that somebody has given.
-fn name_of(what: &str, name: &str) -> Result<String> {
+pub(crate) fn name_of(what: &str, name: &str) -> Result<String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     match name.chars().count() {
         0 => Err(PluginsError::Refused(format!("Enter a name for the {what}"))),
@@ -56,21 +56,25 @@ pub async fn all(home: &Home) -> Result<Layout> {
     Ok(read(&mut *home.connection().await?).await?)
 }
 
-/// Writes the names of the rooms into the table with the devices, wherever they are different there.
+/// Writes the names of the rooms into the table with the devices, and which ones are parts of an appliance, wherever that is
+/// different there. A plug is where its lamp is.
 pub async fn settle(tx: &mut PgConnection) -> Done<()> {
     sqlx::query(
-        "update house_devices d set room = n.name from (
-             select d.id, e.name from house_devices d
-             left join house_places p on p.device = d.id left join entities e on e.id = p.room) n
-         where n.id = d.id and d.room is distinct from n.name",
+        "update house_devices d set room = n.name, part_of = n.appliance from (
+             select d.id, a.appliance, e.name from house_devices d
+             left join house_parts a on a.part = d.id
+             left join house_places p on p.device = coalesce(a.appliance, d.id) left join entities e on e.id = p.room) n
+         where n.id = d.id and (d.room, d.part_of) is distinct from (n.name, n.appliance)",
     )
     .execute(tx)
     .await
     .map(drop)
 }
 
-pub async fn settle_all(home: &Home) -> Result<()> {
-    Ok(settle(&mut *home.connection().await?).await?)
+/// Says so if there is no such room.
+pub(crate) async fn known_room(tx: &mut PgConnection, id: Uuid) -> Result<Uuid> {
+    let room = sqlx::query_scalar("select id from house_rooms where id = $1").bind(id).fetch_optional(tx).await?;
+    room.ok_or(PluginsError::NotFound)
 }
 
 // Their order
@@ -134,7 +138,7 @@ fn floor_of(layout: &Layout, floor: Option<Uuid>) -> Result<Option<Uuid>> {
 }
 
 /// Something new with a name.
-async fn make(tx: &mut PgConnection, kind: &str, name: &str) -> Done<Uuid> {
+pub(crate) async fn make(tx: &mut PgConnection, kind: &str, name: &str) -> Done<Uuid> {
     let id = Uuid::now_v7();
     let query = sqlx::query("insert into entities (id, kind, name) values ($1, $2, $3)");
     query.bind(id).bind(kind).bind(name).execute(tx).await?;
@@ -279,6 +283,12 @@ pub async fn place(home: &Home, device: Uuid, to: To, only_this_part: bool) -> R
     let mut tx = connection.begin().await?;
     takes_turn(&mut tx).await?;
     let layout = read(&mut tx).await?;
+    // Whoever moves a plug moves the lamp on it.
+    let appliance: Option<Uuid> = sqlx::query_scalar("select appliance from house_parts where part = $1")
+        .bind(device)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let device = appliance.unwrap_or(device);
     let now: Option<Uuid> = sqlx::query_scalar("select room from house_places where device = $1")
         .bind(device)
         .fetch_optional(&mut *tx)
@@ -304,6 +314,7 @@ pub async fn place(home: &Home, device: Uuid, to: To, only_this_part: bool) -> R
          select o.id, $2, true from house_devices d join house_devices o on o.id = d.id
              or not $3 and o.plugin = d.plugin and o.details ->> 'inside' = d.details ->> 'inside'
                 and (select p.room from house_places p where p.device = o.id) is not distinct from $4
+                and o.id not in (select part from house_parts)
          where d.id = $1
          on conflict (device) do update set room = excluded.room, chosen = true",
     )

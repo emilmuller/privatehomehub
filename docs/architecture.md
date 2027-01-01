@@ -1959,6 +1959,14 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 - `house_devices.room` still has the name of the room, for everything that reads that table. `layout::settle` writes it, and nothing else does.
 - Two rooms can have the same name on two floors. So compare ids (`Device::room_id`), and use `Layout::full_name` for what people read.
 
+**Lamps and appliances that aren't smart** (`appliances.rs` in `hub-plugins` and in `hub-house`) are devices of their own. A lamp is an entity of the kind `appliance` with a row in `house_appliances`, and `house_parts` says which devices control it: a plug, a relay in the wall, the bulbs in it, or several of these. To everything else it is a device like all others, with a name, a room and a history, and as a `light` it counts wherever lamps do. Five things to know:
+
+- **Its parts are still devices**, with `part_of`. The app shows them on the page of the lamp and not in the room, and they are where the lamp is. Another plug or bulb changes only the parts, so automations, history and pages go on.
+- **The hub keeps what people said, and the smart home works out the rest.** It gets all appliances with `Ask::Appliances`, writes them down and goes on without the hub. Parts can be Matter devices and devices of plugins in any mix.
+- **How it is follows from the parts** (`appliance.rs` in `hub-automations`, and nowhere else). `see` puts them together and `split` says what each of them has to do. It can do what at least one part can. If bulbs are behind a plug, the plug only gives them power (`roles` in `hub-protocol`): off means that the bulbs are off and the plug stays on, and a lamp whose plug is off is off and not offline. To turn it on, the smart home turns on the plug and waits for the bulbs. Parts answer one after the other, so the lamp stays as it was until all have done what they were told, for a second at most (`expect` in `hub-house`). Nobody sees it at 80% on its way off, and no automation starts because of it.
+- **Automations hold on to the parts.** Whoever wants something from a lamp claims it at every part, so "set by hand", priorities and `failSafe` are the same as for a smart one, also where another automation uses the plug itself. The log and the app name the lamp.
+- **A name in code moves along.** When a plug becomes a lamp, the name that automations use for the plug goes to the lamp (`pass_name`), and back when the lamp is removed. `devices.of(Light)` has the lamp and leaves out its parts.
+
 **A plugin says what it is** before it does anything: its settings, the services it talks to, its tables and its actions. Apps make the form out of the settings (`form.rs` in `hub-house-ui`), and the plugin may ask for one more on the way, such as a code from somebody's phone. Nobody ever has to open a browser.
 
 **What it may do** is little, because nobody has read most of these programs:
