@@ -602,6 +602,7 @@ The app is a program for a computer and not a website in a window. Somebody who 
 - **One click selects or goes there, two open a window of its own.** The pointer stays an arrow. Only a link, which looks like one, turns it into a hand.
 - **A name means one thing.** Before a page gets a name, look at the names that are there already. "Home", "House", "Homes" and "Your home" were four things.
 - **An empty page says what belongs there and has the button that brings the first one.**
+- **What people came for comes first.** A page begins with what is there, not with what can be done. Adding something is a button in the toolbar, or one line whose other fields come when somebody writes into it, such as a new post or a form of a screen that begins with a line (`is_quick` in `hub-elements-ui`). A part of a page without anything in it isn't there, and the ways to add the first one stand together in one line (`firsts` on the pages about people). What somebody can set comes last.
 
 ## Databases
 

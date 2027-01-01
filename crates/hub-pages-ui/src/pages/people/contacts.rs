@@ -45,7 +45,7 @@ use uuid::Uuid;
 
 use super::{
     belonging::Belonging,
-    moving,
+    firsts, moving,
     ways::{self, Whose},
     wiki,
 };
@@ -568,7 +568,9 @@ impl ContactsPage {
             cx.observe(&photos, |_, _, cx| cx.notify()).detach();
             let belonging = cx.new(|cx| Belonging::new(contact.id, contact.is, window, cx));
             let details = cx.new(|cx| Details::new(contact.id, contact.name.clone(), cx));
+            cx.observe(&details, |_, _, cx| cx.notify()).detach();
             let attachments = AttachmentList::for_group(Named::thing(contact.id), contact.audience, cx);
+            cx.observe(&attachments, |_, _, cx| cx.notify()).detach();
             self.with = Some(Beside { id: contact.id, events, photos, belonging, details, attachments });
         }
         if let Some(with) = &self.with {
@@ -610,6 +612,11 @@ impl ContactsPage {
                     .child(self.details(contact, cx))
                     .appears(ElementId::Uuid(contact.id)),
             );
+        let page = div().id("contact-page").relative().size_full().child(page);
+        let page = match &self.with {
+            Some(with) => AttachmentList::takes_drops(&with.attachments, page, cx),
+            None => page,
+        };
         screen_about(Some(contact.id), &contact.name, toolbar, page, cx).into_any_element()
     }
 
@@ -661,15 +668,16 @@ impl ContactsPage {
         let own = all.map(|all| ways::own_lines(contact.id, &contact.name, all, cx)).unwrap_or_default();
         let mut rows = ways::lines(&contact.name, &contact.ways, cx);
         rows.extend(own);
-        if rows.is_empty() {
-            rows.push(ways::none_yet(cx));
-        }
+        let has_ways = !rows.is_empty() || hours.is_some() || born.is_some();
         let ways = FormGroup::new().title("Contact details").children(rows).children(hours).children(born);
         // An organization is the same to everyone, such as the school, and that is in its description.
         let has_relation = contact.is == Is::Person || self.relation(contact.id).is_some();
         let all_known = all.filter(|_| has_relation);
         let relation = all_known.map(|all| ways::relation_link(contact.id, contact.name.clone().into(), all));
-        let ways = relation.into_iter().fold(ways, FormGroup::aside);
+        let (ways, links) = match has_ways {
+            true => (Some(relation.into_iter().fold(ways, FormGroup::aside)), Vec::new()),
+            false => (None, relation.into_iter().collect()),
+        };
         let added_by = contact.added_by.filter(|by| *by != cx.global::<Account>().me.person.id);
         let added_by = added_by.and_then(|by| HomePeople::name(by, cx)).map(|name| format!("Added by {name}."));
         let sees = AccessChip::new("contact-access", Named::thing(contact.id), contact.audience).plain();
@@ -677,8 +685,11 @@ impl ContactsPage {
         let sees = sees.children(picture_from(contact.id, cx).map(|from| form_row("Picture", from, cx)));
         let sees = if let Some(words) = added_by { sees.note(words) } else { sees };
         // Most of them are in neither, so these come only with something in them.
-        let details = self.with.as_ref().map(|with| with.details.clone());
-        let attachments = self.with.as_ref().map(|with| AttachmentList::group(&with.attachments, cx));
+        let with = self.with.as_ref();
+        let details = with.map(|with| with.details.clone()).filter(|details| !details.read(cx).is_empty());
+        let attachments = with.map(|with| &with.attachments).filter(|attachments| !attachments.read(cx).is_empty(cx));
+        let attachments = attachments.map(|attachments| AttachmentList::group(attachments, cx));
+        let firsts = with.and_then(|with| firsts(links, all, &with.belonging, &with.details, &with.attachments, cx));
         let (events, photos) = match &self.with {
             Some(Beside { events, photos, .. }) => {
                 let shown = photos.clone();
@@ -691,18 +702,19 @@ impl ContactsPage {
             None => (None, None),
         };
         let belonging = self.with.as_ref().map(|with| with.belonging.clone());
-        let belonging = belonging.zip(all.cloned()).map(|(belonging, all)| Belonging::draw(&belonging, &all, cx));
+        let belonging = belonging.zip(all.cloned()).and_then(|(belonging, all)| Belonging::draw(&belonging, &all, cx));
         const GAP: Pixels = px(20.);
         div()
             .flex()
             .flex_col()
             .gap(GAP)
             .child(head)
-            .child(ways)
+            .children(ways)
             .children(belonging)
             .children(details)
             .children(wiki::pages(&contact.name, self.wiki.ready(), cx))
             .children(attachments)
+            .children(firsts)
             .child(sees)
             .child(smooth("upcoming").in_gap(GAP).children(events))
             .child(smooth("photos").in_gap(GAP).children(photos))

@@ -1,6 +1,9 @@
 //! What changed in the wiki, and what only a person can answer.
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{
+    Selectable,
+    input::{InputEvent, InputState},
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, px};
 use hub_activity_ui::Activity;
@@ -31,6 +34,8 @@ pub struct Overview {
     trouble: Option<SharedString>,
     /// Which models write the pages that people share and the private ones.
     models: [Entity<ModelPicker>; 2],
+    /// Somebody looks at them. Most come for what needs a review, or for what is new.
+    shows_models: bool,
 }
 
 /// Somebody answers a question.
@@ -63,6 +68,7 @@ impl Overview {
             trouble: None,
             models: [Place::Home(AiUse::Wiki), Place::Mine(AiUse::Wiki)]
                 .map(|place| cx.new(|cx| ModelPicker::new(place, cx).in_row())),
+            shows_models: false,
         }
     }
 
@@ -272,7 +278,6 @@ impl Render for Overview {
             }
             let mut parts = vec![smooth("review").in_gap(px(16.)).children(review).into_any_element()];
             if !subjects.is_empty() {
-                parts.push(self.models(cx));
                 parts.push(section("Activity", "", cx).child(self.activity.clone()).into_any_element());
             }
             div().flex().flex_col().gap(px(16.)).children(parts).into_any_element()
@@ -282,13 +287,20 @@ impl Render for Overview {
         let about = "Facts about your family and home that your assistant collects from chats, mail and files. What \
                      comes from your own chats and files stays private until you share it.";
         let about = (!subjects.is_empty()).then(|| intro(about, cx));
+        let models = self.shows_models.then(|| self.models(cx));
+        let ask = Button::new("models", "AI models").icon(Icon::Chip).selected(self.shows_models);
+        let ask = ask.on_click(cx.listener(|this, _, _, cx| {
+            this.shows_models = !this.shows_models;
+            cx.notify();
+        }));
         let content = div().id("wiki-overview").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(48.)).child(
             page_column()
                 .gap(px(20.))
                 .children(about)
+                .child(smooth("models").in_gap(px(20.)).children(models))
                 .child(smooth("trouble").in_gap(px(20.)).children(trouble))
                 .child(body),
         );
-        screen(Toolbar::new("Overview").inner(), content, cx).into_any_element()
+        screen(Toolbar::new("Overview").inner().right(ask), content, cx).into_any_element()
     }
 }

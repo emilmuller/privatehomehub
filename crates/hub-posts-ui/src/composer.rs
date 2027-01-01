@@ -81,6 +81,9 @@ pub struct Composer {
     what: What,
     place: Place,
     text: Entity<TextareaState>,
+    /// On the page it is one line until somebody goes there, so that what others wrote comes first.
+    is_open: bool,
+    focus: FocusHandle,
     shots: Vec<Shot>,
     /// Who will see a post.
     reach: Reach,
@@ -101,6 +104,7 @@ pub struct Composer {
     saving: Option<Load>,
     trouble: Option<SharedString>,
     _typing: Subscription,
+    _leaving: Option<Subscription>,
 }
 
 /// Somebody wrote a post, and nothing of it is left here.
@@ -116,7 +120,16 @@ impl EventEmitter<GoesOn> for Composer {}
 impl Composer {
     /// For the top of the page.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::at(Place::Page, What::Post, window, cx)
+        let mut this = Self::at(Place::Page, What::Post, window, cx);
+        this.is_open = false;
+        this._leaving = Some(cx.on_focus_out(&this.focus, window, |this, _, window, cx| {
+            // Somebody who chooses a photo in another window comes back.
+            if window.is_window_active() && !this.is_busy(cx) {
+                this.is_open = false;
+                this.turn_to(What::Post, window, cx);
+            }
+        }));
+        this
     }
 
     /// For a window of its own.
@@ -131,7 +144,11 @@ impl Composer {
 
     fn at(place: Place, what: What, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let asks = if let Place::Widget(_) = place { "New note".into() } else { Self::asks(what, cx) };
-        let (least, most) = if let Place::Widget(lines) = place { (1, lines) } else { (2, 16) };
+        let (least, most) = match place {
+            Place::Widget(lines) => (1, lines),
+            Place::Page => (1, 16),
+            Place::Alone | Place::Dialog => (2, 16),
+        };
         let text = cx.new(|cx| {
             let mut text = TextareaState::new(window, cx).auto_grow(least, most).placeholder(asks);
             let begun = place.begun().and_then(|begun| half_written(begun, cx));
@@ -150,6 +167,10 @@ impl Composer {
                 this.keep(cx);
                 cx.notify();
             }
+            InputEvent::Focus => {
+                this.is_open = true;
+                cx.notify();
+            }
             _ => cx.notify(),
         });
         let friends = Friends::of(cx);
@@ -160,6 +181,8 @@ impl Composer {
             what,
             place,
             text,
+            is_open: true,
+            focus: cx.focus_handle(),
             shots: Vec::new(),
             reach: only_home(),
             color: None,
@@ -173,6 +196,7 @@ impl Composer {
             saving: None,
             trouble: None,
             _typing: typing,
+            _leaving: None,
         }
     }
 
@@ -217,14 +241,23 @@ impl Composer {
 
     /// Makes a note of a post, or the other way round. The words and the photos stay.
     pub fn turn_into(&mut self, what: What, window: &mut Window, cx: &mut Context<Self>) {
+        self.turn_to(what, window, cx);
+        self.focus(window, cx);
+    }
+
+    fn turn_to(&mut self, what: What, window: &mut Window, cx: &mut Context<Self>) {
         if self.what != what {
             self.what = what;
             self.trouble = None;
             let asks = Self::asks(what, cx);
             self.text.update(cx, |text, cx| text.set_placeholder(asks, window, cx));
         }
-        self.focus(window, cx);
         cx.notify();
+    }
+
+    /// Whether there is something in it that somebody still has to see.
+    fn is_busy(&self, cx: &App) -> bool {
+        !self.is_empty(cx) || self.looking > 0 || self.trouble.is_some()
     }
 
     fn set_words(&self, words: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -767,8 +800,24 @@ impl Render for Composer {
             .clone()
             .map(|words| div().pt(px(12.)).text_caption(&style).text_color(c.critical).child(words));
         let glow = c.selected;
+        // On the page, the words come first, so that they stay where they are when the rest comes.
+        let is_page = self.place == Place::Page;
+        let (above, head) = match is_page {
+            true => (None, Some(div().pt(px(12.)).child(self.head(window, cx)))),
+            false => (Some(self.head(window, cx)), None),
+        };
+        let is_open = self.is_open || self.is_busy(cx);
         let all = div()
             .id("composer")
+            .track_focus(&self.focus)
+            .when(is_page, |this| {
+                // A menu that was opened from here has the keyboard itself, so a click into it isn't meant.
+                this.on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                    if this.text.focus_handle(cx).is_focused(window) && !this.is_busy(cx) {
+                        window.blur(cx);
+                    }
+                }))
+            })
             .relative()
             .w_full()
             .flex()
@@ -779,13 +828,13 @@ impl Render for Composer {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.add(paths.paths().iter().cloned().map(Source::File).collect(), window, cx);
             }))
-            .child(self.head(window, cx))
+            .children(above)
             .child(
                 div()
                     .flex()
                     .gap(px(12.))
-                    .pt(px(12.))
-                    .when(self.place == Place::Page, |this| {
+                    .when(!is_page, |this| this.pt(px(12.)))
+                    .when(is_page, |this| {
                         this.child(div().flex_none().child(Avatar::new(me.name.clone()).of(me.id).size(FACE)))
                     })
                     .child(
@@ -798,6 +847,9 @@ impl Render for Composer {
                             .child(well(px(14.), f32::from(is_focused)))
                             .cursor_text()
                             .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
+                            .flex()
+                            .flex_col()
+                            .justify_center()
                             .child(div().relative().px(px(4.)).py(px(3.)).child(text)),
                     ),
             )
@@ -810,7 +862,7 @@ impl Render for Composer {
             })))
             .child(smooth("note").children(note))
             .child(smooth("trouble").children(trouble))
-            .child(foot)
+            .child(smooth("rest").children(is_open.then(|| div().children(head).child(foot))))
             .children(buttons);
         if is_dialog {
             return all.into_any_element();

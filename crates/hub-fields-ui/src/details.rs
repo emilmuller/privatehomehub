@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AsyncWindowContext, ClipboardItem, Context, Div, ElementId, SharedString, Window, div, px,
+    AnyElement, App, AsyncWindowContext, ClipboardItem, Context, Div, ElementId, Entity, SharedString, Window, div, px,
 };
 use hub_app::{AccessChip, Account, Fact, Go, Loaded, Reference, online, open_address, seen_by_whom};
 use hub_client::{
@@ -38,7 +38,7 @@ impl Details {
         Self { thing, name: name.into(), people: Vec::new(), is_quiet: false, fields: Loaded::Loading }
     }
 
-    /// For a small card, where a part without anything in it would only be in the way.
+    /// Where a part without anything in it would only be in the way, see [`first`](Self::first).
     pub fn quiet(mut self) -> Self {
         self.is_quiet = true;
         self
@@ -47,6 +47,22 @@ impl Details {
     /// Whether there is nothing to show, or nobody knows yet.
     pub fn is_empty(&self) -> bool {
         self.fields.ready().is_none_or(|fields| fields.fields.is_empty())
+    }
+
+    /// The way to add the first one, for a page that shows nothing else as long as there is none. Nothing until the hub
+    /// has said so.
+    pub fn first(this: &Entity<Self>, cx: &App) -> Option<Link> {
+        let has_none = this.read(cx).fields.ready().is_some_and(|fields| fields.fields.is_empty());
+        has_none.then(|| Self::add(this))
+    }
+
+    fn add(this: &Entity<Self>) -> Link {
+        let this = this.clone();
+        Link::new("add-detail", "Add detail", move |_, window, cx| {
+            let details = this.read(cx);
+            let thing = (details.thing, details.name.clone());
+            form::add(thing, details.others(), details.people.clone(), window, cx);
+        })
     }
 
     /// Whether there is a field with this title.
@@ -167,11 +183,7 @@ impl Render for Details {
         };
         let lines: Vec<AnyElement> =
             all.fields.iter().enumerate().map(|(at, field)| self.line(at, field, cx)).collect();
-        let add = cx.listener(|this, (): &(), window, cx| {
-            form::add((this.thing, this.name.clone()), this.others(), this.people.clone(), window, cx);
-        });
-        let add = Link::new("add-detail", "Add detail", move |_, window, cx| add(&(), window, cx));
-        let group = FormGroup::new().title("Details").aside(add);
+        let group = FormGroup::new().title("Details").aside(Self::add(&cx.entity()));
         let group = if lines.is_empty() {
             let words = "Anything worth looking up later. You choose who can see each detail.";
             let words: Div = form_block().text_body(&style).text_color(style.colors.text_secondary).child(words);

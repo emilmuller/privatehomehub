@@ -78,6 +78,7 @@ impl Group {
         });
         let of = Audience::Circle(id);
         let (files, photos, next) = (files_in(of, cx), photos_in(of, cx), next_in(of, cx));
+        let talk = cx.new(|cx| GroupTalk::new(id, cx));
         let _changes = vec![
             named,
             cx.observe_global::<GroupPictures>(|_, cx| cx.notify()),
@@ -85,8 +86,8 @@ impl Group {
             cx.observe(&files, |_, _, cx| cx.notify()),
             cx.observe(&photos, |_, _, cx| cx.notify()),
             cx.observe(&next, |_, _, cx| cx.notify()),
+            cx.observe(&talk, |_, _, cx| cx.notify()),
         ];
-        let talk = cx.new(|cx| GroupTalk::new(id, cx));
         Self { id, is_inner, talk, files, photos, next, wiki: Loaded::Loading, _changes }
     }
 
@@ -188,12 +189,6 @@ fn with_others(id: Uuid, cx: &App) -> Option<impl IntoElement + use<>> {
     (!rows.is_empty()).then(|| FormGroup::new().title("Shared with this group and others").children(rows))
 }
 
-/// Explains how something gets here, for a group that has none of it yet.
-fn how_to(words: &'static str, cx: &App) -> impl IntoElement + use<> {
-    let style = cx.style();
-    FormGroup::new().child(form_block().text_body(&style).text_color(style.colors.text_secondary).child(words))
-}
-
 impl Render for Group {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -207,23 +202,16 @@ impl Render for Group {
         let body = match &group {
             None => Notice::new(Tone::Info, "You're not in this group any more, or it was deleted").into_any_element(),
             Some(group) => {
-                let files = match self.files.read(cx).has_nothing() {
-                    true => how_to(
-                        "No files yet. Drop files here, or right-click any file, folder or album, select Share and \
-                         choose this group.",
-                        cx,
-                    )
-                    .into_any_element(),
-                    false => Card::new().flush().child(self.files.clone()).into_any_element(),
-                };
-                let all =
-                    Link::new("all-files", "Open in Files", move |_, _, cx| show_files(of, cx)).into_any_element();
-                let photos = match self.photos.read(cx).has_nothing() {
-                    true => {
-                        how_to("No photos yet. Photos you share with the group are shown here.", cx).into_any_element()
-                    }
-                    false => self.photos.clone().into_any_element(),
-                };
+                // The buttons at the top are for the first of each, so nothing stands here for what isn't there yet.
+                let talk = (!self.talk.read(cx).is_empty(cx))
+                    .then(|| part("Chat", None, smooth("talk").child(self.talk.clone()).into_any_element()));
+                let files = (!self.files.read(cx).has_nothing()).then(|| {
+                    let all = Link::new("all-files", "Open in Files", move |_, _, cx| show_files(of, cx));
+                    let files = smooth("files").child(Card::new().flush().child(self.files.clone()));
+                    part("Files", Some(all.into_any_element()), files.into_any_element())
+                });
+                let photos = (!self.photos.read(cx).has_nothing())
+                    .then(|| part("Photos", None, smooth("photos").child(self.photos.clone()).into_any_element()));
                 let pages = wiki::of_group(of, self.wiki.ready(), cx);
                 div()
                     .flex()
@@ -232,9 +220,9 @@ impl Render for Group {
                     .child(self.top(group, window, cx))
                     .child(self.members(group, cx))
                     .child(smooth("new-accounts").in_gap(px(28.)).children(new_accounts(group, cx)))
-                    .child(part("Chat", None, smooth("talk").child(self.talk.clone()).into_any_element()))
-                    .child(part("Files", Some(all), smooth("files").child(files).into_any_element()))
-                    .child(part("Photos", None, smooth("photos").child(photos).into_any_element()))
+                    .child(smooth("its-talk").in_gap(px(28.)).children(talk))
+                    .child(smooth("its-files").in_gap(px(28.)).children(files))
+                    .child(smooth("its-photos").in_gap(px(28.)).children(photos))
                     .child(smooth("others").in_gap(px(28.)).children(with_others(self.id, cx)))
                     .child(smooth("next").child(self.next.clone()))
                     .child(smooth("wiki").in_gap(px(28.)).children(pages))

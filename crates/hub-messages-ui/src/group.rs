@@ -114,23 +114,38 @@ impl GroupTalk {
         chats.view().chat(id).filter(|chat| !chat.gone).cloned()
     }
 
-    /// Says why there is none, and what can be done about it.
-    fn nothing(&self, group: &Circle, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
+    /// Whether nobody has written anything yet, and there is nothing else to know about the chat either.
+    pub fn is_empty(&self, cx: &App) -> bool {
+        match self.chat(cx) {
+            Some(chat) => {
+                let is_quiet = chat.messages.iter().all(|message| in_short(message).is_empty());
+                is_quiet && guests(&chat).next().is_none()
+            }
+            None => Circles::get(self.group, cx).is_none_or(|group| self.waits_for(group, cx).is_none()),
+        }
+    }
+
+    /// Why there is no chat yet, unless it only waits for the first message.
+    fn waits_for(&self, group: &Circle, cx: &App) -> Option<String> {
         let me = cx.global::<Account>().me.person.id;
         let name = |person: Option<Uuid>| {
             let person = person.filter(|person| *person != me)?;
             HomePeople::name(person, cx).map(|name| first_name(name).to_owned())
         };
-        let words = match (name(group.chat_by), name(group.changed_by)) {
+        Some(match (name(group.chat_by), name(group.changed_by)) {
             _ if self.chats.read(cx).is_catching_up() => "Loading the chat…".to_owned(),
             (Some(who), _) => format!("The chat starts when {who} opens the app."),
             (None, Some(who)) => format!(
                 "You aren't in the chat yet. {who} added you, and you join as soon as {who} opens the app. Messages \
                  are end-to-end encrypted, so only someone in the chat can let you in."
             ),
-            (None, None) => "This group has no messages yet.".to_owned(),
-        };
+            (None, None) => return None,
+        })
+    }
+
+    /// Says why there is none, and what can be done about it.
+    fn nothing(&self, words: String, group: &Circle, cx: &Context<Self>) -> AnyElement {
+        let style = cx.style();
         let group = group.clone();
         let start = Button::new("start-chat", "Start chat").icon(Icon::Comment);
         let start = start.on_click(move |_, _, cx| message_group(&group, cx));
@@ -146,23 +161,28 @@ impl GroupTalk {
     }
 }
 
+/// Those who are only in the chat, with the homes that they are from.
+fn guests(chat: &ChatView) -> impl Iterator<Item = String> {
+    let people = chat.members.iter().filter(|member| member.role != MemberRole::Ai);
+    people.filter_map(|member| Some(format!("{} ({})", member.name, member.home.as_ref()?)))
+}
+
 impl Render for GroupTalk {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(group) = Circles::get(self.group, cx).cloned() else { return div() };
         let style = cx.style();
         let c = &style.colors;
         let Some(chat) = self.chat(cx) else {
-            return div().child(Card::new().flush().child(self.nothing(&group, cx)));
+            let words = self.waits_for(&group, cx);
+            return div().children(words.map(|words| Card::new().flush().child(self.nothing(words, &group, cx))));
         };
         let said = chat.messages.iter().rev().map(|message| (message, in_short(message)));
         let last = said.into_iter().find(|(_, words)| !words.is_empty()).map(|(message, words)| {
             let by = chat.member(message.from).map(|by| if by.is_me { "You" } else { first_name(&by.name) });
             (format!("{}: {words}", by.unwrap_or("Someone")), ago(message.at))
         });
-        let (words, at) = last.unwrap_or_else(|| ("No messages yet. Say hello!".into(), String::new()));
-        let guests = chat.members.iter().filter(|member| member.role != MemberRole::Ai);
-        let guests = guests.filter_map(|member| Some(format!("{} ({})", member.name, member.home.as_ref()?)));
-        let guests: Vec<_> = guests.collect();
+        let (words, at) = last.unwrap_or_else(|| ("No messages yet".into(), String::new()));
+        let guests: Vec<_> = guests(&chat).collect();
         let guests = (!guests.is_empty()).then(|| {
             let words = format!("Only in the chat, from other homes: {}", guests.join(", "));
             div().pt(px(8.)).px(px(18.)).text_caption(&style).text_color(c.text_secondary).child(words)

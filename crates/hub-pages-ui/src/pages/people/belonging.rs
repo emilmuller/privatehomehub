@@ -4,10 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, ClickEvent, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, AddWho, HomePeople, WhoPicked, ask_hub, did_not_work, gone, online};
 use hub_client::protocol::contacts::{Contact, Contacts, Is};
-use hub_ui::{
-    ActiveStyle, AskName, Avatar, Button, FORM_PICTURE, FormGroup, FormOption, Icon, Link, ORGANIZATION, Picked,
-    StyledText, form_block, menu,
-};
+use hub_ui::{AskName, Avatar, Button, FORM_PICTURE, FormGroup, FormOption, Icon, Link, ORGANIZATION, Picked, menu};
 use uuid::Uuid;
 
 use super::{show_outside, show_person};
@@ -75,21 +72,23 @@ impl Belonging {
         others
     }
 
-    /// All of them, with a way to add one.
-    pub fn draw(this: &Entity<Self>, contacts: &Contacts, cx: &mut App) -> FormGroup {
+    /// The way to add the first one, as long as there is none.
+    pub fn first(this: &Entity<Self>, contacts: &Contacts, cx: &App) -> Option<Entity<AddWho>> {
+        let this = this.read(cx);
+        this.others(contacts, cx).is_empty().then(|| this.add.clone())
+    }
+
+    /// All of them, with a way to add one. Without any it isn't there, see [`first`](Self::first).
+    pub fn draw(this: &Entity<Self>, contacts: &Contacts, cx: &mut App) -> Option<FormGroup> {
         let others = this.read(cx).others(contacts, cx);
         this.update(cx, |this, _| this.there = others.iter().map(|other| other.id).collect());
         let this = this.read(cx);
-        let (title, hint) = match this.is {
-            Is::Organization => ("People", "Add the people you know there, such as a teacher or your contact person."),
-            Is::Person => ("Organizations", "Add the school, workplace or club they belong to."),
+        let title = match this.is {
+            Is::Organization => "People",
+            Is::Person => "Organizations",
         };
         let rows: Vec<_> = others.iter().enumerate().map(|(index, other)| this.row(index, other)).collect();
-        let group = FormGroup::new().title(title).aside(this.add.clone());
-        if rows.is_empty() {
-            return group.child(form_block().text_note(&cx.style()).child(hint));
-        }
-        group.children(rows)
+        (!rows.is_empty()).then(|| FormGroup::new().title(title).aside(this.add.clone()).children(rows))
     }
 
     fn row(&self, index: usize, other: &Other) -> FormOption {
