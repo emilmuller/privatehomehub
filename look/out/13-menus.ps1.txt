@@ -1,0 +1,8 @@
+Cannot index into a null array.
+At D:\a\privatehomehub\privatehomehub\look\do\13-menus.ps1:3 char:43
++ ... py: Assistant"); [Win]::Click($s[0] + $s[2] - 32, $s[1] + 26); Wait 1 ...
++                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : NullArray
+ 
+0 284 1096 748
