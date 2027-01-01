@@ -69,7 +69,7 @@ impl<const PART: usize> Job for Use<PART> {
         let part = &deeds::PARTS[PART];
         format!(
             "Does what people do in the app with {}, by the same rules. Use it instead of SQL. Ids come from other \
-             actions, the databases or the calendar.\n{}",
+             actions, the databases or the calendar. Take back those with (undo) with changes.undo.\n{}",
             part.about,
             part.list()
         )

@@ -67,7 +67,7 @@ pub struct Deed {
     /// Names in braces, and those after a question mark, are taken from what the AI gives. The ones in braces are ids, or
     /// a plain word if they say so, as in `{area:word}`. `time_zone` is known, and `packing=true` is always the same.
     pub path: &'static str,
-    /// What it does and how to take it back, for the AI.
+    /// What it does, for the AI. How to take it back is in here unless it's `undone`.
     pub about: &'static str,
     /// What to give, in the notation of TypeScript. Empty if nothing.
     pub input: &'static str,
@@ -92,6 +92,8 @@ pub struct Deed {
     /// it is, and nothing comes in from the internet later because of it. So the AI may also do it when nobody asked for
     /// exactly this, such as because of a mail. Whether others may see it is a question of its own.
     pub adds: Option<fn(&Map<String, Value>) -> bool>,
+    /// `changes.undo` takes it back.
+    pub undone: bool,
 }
 
 const fn deed(
@@ -119,6 +121,7 @@ const fn deed(
         shorten: None,
         is_harmless,
         adds: None,
+        undone: false,
     }
 }
 
@@ -156,6 +159,10 @@ impl Deed {
 
     const fn shortened(self, by: fn(Value) -> Value) -> Self {
         Self { shorten: Some(by), ..self }
+    }
+
+    const fn undone(self) -> Self {
+        Self { undone: true, ..self }
     }
 
     const fn harmless(self) -> Self {
@@ -342,7 +349,9 @@ impl Part {
     pub fn list(&self) -> String {
         let lines = DEEDS.iter().filter(|deed| self.has(deed)).map(|deed| {
             let input = if deed.input.is_empty() { String::new() } else { format!(" {}", deed.input) };
-            format!("- {}{input}: {}", deed.name, deed.about)
+            let undo = if deed.undone { " (undo)" } else { "" };
+            let about = if deed.about.is_empty() { String::new() } else { format!(": {}", deed.about) };
+            format!("- {}{input}{undo}{about}", deed.name)
         });
         lines.collect::<Vec<_>>().join("\n")
     }
@@ -458,7 +467,7 @@ pub static DEEDS: &[Deed] = &[
     )
     .says_who()
     .so_far("/contacts/{id}"),
-    deed("contacts.delete", "DELETE", "/contacts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
+    deed("contacts.delete", "DELETE", "/contacts/{id}", Shared, "{ id }", "").undone(),
     deed(
         "contacts.belongs",
         "PUT",
@@ -885,8 +894,8 @@ pub static DEEDS: &[Deed] = &[
         "/features/{id}",
         Shared,
         "{ id, title?: string, missing?: string, idea?: string }",
-        "Changes the text of a feature request. No private details in it. Undo it with changes.undo.",
-    )
+        "Changes the text of a feature request. No private details in it.",
+    ).undone()
     .tells(Tells::WhoeverSeesIt("/features/{id}"))
     .onto("/features/{id}"),
     deed(
@@ -898,7 +907,7 @@ pub static DEEDS: &[Deed] = &[
         "Marks a feature request as done, such as when you have built it, or opens it again.",
     )
     .tells(Tells::WhoeverSeesIt("/features/{id}")),
-    deed("features.delete", "DELETE", "/features/{id}", Shared, "{ id }", "Undo it with changes.undo."),
+    deed("features.delete", "DELETE", "/features/{id}", Shared, "{ id }", "").undone(),
     // Projects
     deed(
         "projects.remove",
@@ -1083,8 +1092,8 @@ pub static DEEDS: &[Deed] = &[
         "{ audience: \"home\" | \"private\" | names of the others, name: string, kind?: \"tasks\" | \"shopping\" | \"packing\", \
          tasks?: (string | { name: string, due?, notes?, who? } as to_dos.add takes them)[], event?: id of the trip in the \
          calendar, for a packing list, starts?: \"2027-01-14\", ends?: the days of a trip that is not in the calendar }",
-        "Makes a list with everything that is on it, for whatever they tick off. Undo it with changes.undo.",
-    )
+        "Makes a list with everything that is on it, for whatever they tick off.",
+    ).undone()
     .adds(),
     deed(
         "to_dos.list",
@@ -1127,7 +1136,7 @@ pub static DEEDS: &[Deed] = &[
         "Takes a task off the list that the hub found by itself and that is nothing to do, and the hub learns from it. \
          Undo it with is_wrong: false.",
     ),
-    deed("to_dos.remove", "DELETE", "/to-dos/{id}", Shared, "{ id }", "Removes a task. Undo it with changes.undo.")
+    deed("to_dos.remove", "DELETE", "/to-dos/{id}", Shared, "{ id }", "Removes a task.").undone()
         .tells(Tells::WhoeverSeesIt("/to-dos/{id}")),
     // Letters
     deed(
@@ -1217,8 +1226,8 @@ pub static DEEDS: &[Deed] = &[
         "/mail/labels/{id}",
         Mine,
         "{ id }",
-        "The mail stays, without the label. Undo it with changes.undo.",
-    ),
+        "The mail stays, without the label.",
+    ).undone(),
     deed(
         "mail.add_template",
         "POST",
@@ -1235,7 +1244,7 @@ pub static DEEDS: &[Deed] = &[
         "{ id, name: string, subject?: string, text: string }",
         "Undo it with the old values.",
     ),
-    deed("mail.delete_template", "DELETE", "/mail/templates/{id}", Mine, "{ id }", "Undo it with changes.undo."),
+    deed("mail.delete_template", "DELETE", "/mail/templates/{id}", Mine, "{ id }", "").undone(),
     deed("mail.restore_draft", "POST", "/mail/drafts/{id}/restore", Mine, "{ id }", "Brings back a deleted draft."),
     deed(
         "mail.stop_sending",
@@ -1601,7 +1610,7 @@ pub static DEEDS: &[Deed] = &[
         "{ id, name: string, icon?: one emoji }",
         "Give both, as places.list shows them. Undo it with the old values.",
     ),
-    deed("places.remove", "DELETE", "/places/{id}", Shared, "{ id }", "Undo it with changes.undo."),
+    deed("places.remove", "DELETE", "/places/{id}", Shared, "{ id }", "").undone(),
     deed(
         "places.show",
         "PUT",
@@ -1700,9 +1709,8 @@ pub static DEEDS: &[Deed] = &[
          everything that is no lamp or fan, and what says more exactly what it is, such as ceiling_lamp, pendant_lamp, \
          floor_lamp, table_lamp, wall_lamp, string_lights, christmas_tree, heater, coffee_maker, humidifier, tv, computer \
          or washing_machine. Without a room, it is where its first \
-         part is. Offer this when you notice that a plug is called like a lamp, or when several bulbs are in one lamp. Undo \
-         it with changes.undo.",
-    )
+         part is. Offer this when you notice that a plug is called like a lamp, or when several bulbs are in one lamp.",
+    ).undone()
     .tells(Tells::Home)
     .open(),
     deed(
@@ -1712,9 +1720,8 @@ pub static DEEDS: &[Deed] = &[
         Shared,
         "{ id, kind?: \"light\" | \"fan\" | \"switch\", what?: string | null, parts?: id[] /* all of them */ }",
         "Says what one of the house_appliances is, or which devices control it now, such as after someone put in another \
-         bulb or plug. Its name, room, history and automations stay. Use house.change for its name and room. Undo it with \
-         changes.undo.",
-    )
+         bulb or plug. Its name, room, history and automations stay. Use house.change for its name and room.",
+    ).undone()
     .tells(Tells::Home)
     .open(),
     deed(
@@ -1723,9 +1730,8 @@ pub static DEEDS: &[Deed] = &[
         "/house/appliances/{id}",
         Shared,
         "{ id }",
-        "Removes one of the house_appliances. The devices that control it stay, and are listed on their own again. Undo it \
-         with changes.undo.",
-    )
+        "Removes one of the house_appliances. The devices that control it stay, and are listed on their own again.",
+    ).undone()
     .open(),
     deed(
         "house.rooms",
@@ -1742,8 +1748,8 @@ pub static DEEDS: &[Deed] = &[
         "/house/rooms",
         Shared,
         "{ name: string, floor?: id }",
-        "Adds a room, on a floor from house.rooms if you know it. Undo it with changes.undo.",
-    )
+        "Adds a room, on a floor from house.rooms if you know it.",
+    ).undone()
     .tells(Tells::Home)
     .open(),
     deed(
@@ -1752,8 +1758,8 @@ pub static DEEDS: &[Deed] = &[
         "/house/rooms/{id}",
         Shared,
         "{ id, name?: string, floor?: id | null, at?: number /* how many rooms on its floor are before it */ }",
-        "Renames a room, or says on which floor it is and where in the list. Undo it with changes.undo.",
-    )
+        "Renames a room, or says on which floor it is and where in the list.",
+    ).undone()
     .tells(Tells::Home)
     .open(),
     deed(
@@ -1762,8 +1768,8 @@ pub static DEEDS: &[Deed] = &[
         "/house/rooms/{id}",
         Shared,
         "{ id }",
-        "Removes a room. Its devices stay, and are in no room then. Undo it with changes.undo.",
-    )
+        "Removes a room. Its devices stay, and are in no room then.",
+    ).undone()
     .open(),
     deed(
         "house.add_floor",
@@ -1771,8 +1777,8 @@ pub static DEEDS: &[Deed] = &[
         "/house/floors",
         Shared,
         "{ name: string, at?: number /* how many floors are below it, all of them if you leave it out */ }",
-        "Adds a floor, such as “Upstairs” or “Basement”. Undo it with changes.undo.",
-    )
+        "Adds a floor, such as “Upstairs” or “Basement”.",
+    ).undone()
     .tells(Tells::Home)
     .open(),
     deed(
@@ -1781,8 +1787,8 @@ pub static DEEDS: &[Deed] = &[
         "/house/floors/{id}",
         Shared,
         "{ id, name?: string, at?: number /* how many floors are below it */ }",
-        "Renames a floor or moves it up or down. Undo it with changes.undo.",
-    )
+        "Renames a floor or moves it up or down.",
+    ).undone()
     .tells(Tells::Home)
     .open(),
     deed(
@@ -1791,8 +1797,8 @@ pub static DEEDS: &[Deed] = &[
         "/house/floors/{id}",
         Shared,
         "{ id }",
-        "Removes a floor. Its rooms stay, and are on no floor then. Undo it with changes.undo.",
-    )
+        "Removes a floor. Its rooms stay, and are on no floor then.",
+    ).undone()
     .open(),
     deed(
         "house.heating",
@@ -1812,8 +1818,9 @@ pub static DEEDS: &[Deed] = &[
         "{ id: id of the room, sensors: id[], heaters: id[] /* the best first, the others only help */, coolers?: id[] /* \
          what cools it in the same way */, target?: number /* in °C, to begin with */ }",
         "Has the hub keep one temperature in a room, with everything that heats it: heaters on a plug, thermostats, a heat \
-         pump. With coolers, people choose the mode heat or cool at its thermostat, and it never does both. It makes an automation and a thermostat in that room, and use_devices sets the temperature there. Use this \
-         instead of an automation of your own, unless it has to do more. To end it, delete the automation.",
+         pump. With coolers, people choose the mode heat or cool at its thermostat, and it never does both. It makes an \
+         automation and a thermostat in that room, and use_devices sets the temperature there. Use this instead of an \
+         automation of your own, unless it has to do more. To end it, delete the automation.",
     )
     .tells(Tells::Home)
     .open(),
@@ -1836,8 +1843,8 @@ pub static DEEDS: &[Deed] = &[
         Shared,
         "{ id: id from open_automations }",
         "Takes an automation from Home Assistant that waits off the list, when people don't want it here. One that you have \
-         written anew goes by itself, see `replaces` of save_automation. Undo it with changes.undo.",
-    )
+         written anew goes by itself, see `replaces` of save_automation.",
+    ).undone()
     .open(),
     deed(
         "house.set_own",
