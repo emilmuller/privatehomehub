@@ -1,0 +1,21 @@
+#!/bin/sh
+# Installs the hub from the programs that came with the card. The screen, if there is one, shows the link that makes
+# somebody the owner. Until somebody has used it, whoever stands in front of the computer can take it.
+set -e
+programs=/usr/lib/homehub/programs options=/media/setup/options.txt
+said=$(mktemp)
+trap 'rm -f "$said"' EXIT
+show() {
+    install -D -m 600 "$said" /run/issue.d/homehub.issue
+    agetty --reload || true
+}
+echo "Installing the hub. This takes a few minutes." > "$said"
+show
+words=
+if [ -s "$options" ]; then words=$(tr -d '\r' < "$options"); fi
+set -f
+# Each word of it is an option.
+# shellcheck disable=SC2086
+"$programs/homehub-server" install $words > "$said"
+show
+rm -rf "$programs"

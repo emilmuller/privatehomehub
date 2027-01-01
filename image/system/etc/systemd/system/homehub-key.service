@@ -1,0 +1,9 @@
+[Unit]
+Description=Let in whoever has put a key on the card
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/homehub/key
+
+[Install]
+WantedBy=multi-user.target

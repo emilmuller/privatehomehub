@@ -1,0 +1,19 @@
+[Unit]
+Description=Install the hub at the first start
+ConditionPathExists=/usr/lib/homehub/programs
+# It downloads the database, and without the right time no connection is safe.
+Wants=network-online.target systemd-time-wait-sync.service time-sync.target
+After=network-online.target time-sync.target
+# Without an internet connection, it tries again until there is one.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/homehub/first-start
+Restart=on-failure
+RestartSec=20s
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target
