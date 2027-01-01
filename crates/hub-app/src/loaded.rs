@@ -61,7 +61,7 @@ impl<T: Send + 'static> Loaded<T> {
             if changed.concerns(topics) {
                 return fetch(cx);
             }
-            let is_worth_it = !changed.is_sealed() && there(this).ready().is_some_and(&any);
+            let is_worth_it = !changed.is_only_itself() && there(this).ready().is_some_and(&any);
             // Many changes in a row are one.
             if !is_worth_it || waits.replace(true) {
                 return;

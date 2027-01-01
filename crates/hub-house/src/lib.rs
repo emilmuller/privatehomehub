@@ -6,6 +6,7 @@
 //! - [`House`] is the way to the devices: the network at home (`lan`), the place in the Thread network (`hub-thread`), and
 //!   the controller of the Matter devices (`hub-matter`). It keeps in touch with every device that belongs to this home.
 //! - `adding` brings new devices in and removes them. The app next to a new device lends the hub its Bluetooth (`air`).
+//! - `network` shows the Thread network to people: who is in it, and how well they hear each other.
 //! - `firmware` gives them new software, which the hub has found. The smart home has nothing to do with the internet.
 //! - `matter` makes something for people out of what a Matter device says, and orders for the device out of what people
 //!   want.
@@ -31,6 +32,7 @@ mod importing;
 mod lamps;
 mod lan;
 mod matter;
+mod network;
 mod past;
 mod program;
 mod recorded;
@@ -41,6 +43,7 @@ mod unsaid;
 pub use backup::{Backup, BackupError};
 pub use home::{Matter, SmartHome, SmartHomeError};
 pub use house::{Around, House, HouseError, Node, Waiting};
+pub use network::{InThread, Messages};
 pub use program::{run, serve, take_restored};
 pub use recorded::{Entity, RecordedError};
 pub use secrets::Secrets;

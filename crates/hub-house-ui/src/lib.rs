@@ -6,6 +6,7 @@
 //!   `hub_views::house`.
 //! - `tile` shows a device among others, `controls` everything that it can do, and `dial` a temperature to turn.
 //! - `details` has everything about one device of the hub's own smart home, and `history` draws what a value was over time.
+//! - `network` shows the Thread network: who passes messages on for whom, and whether it is healthy.
 //! - `automations` has what the house does by itself, and why. `preview` draws what a change of one would do.
 //! - `page` is the section, `widget` what the widget shows of it, `alone` the widget of a single device, and `element` shows devices between other things, such as the
 //!   words of the AI.
@@ -29,6 +30,7 @@ mod form;
 mod heating;
 mod history;
 mod import;
+mod network;
 mod page;
 mod plugins;
 mod preview;

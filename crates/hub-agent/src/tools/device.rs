@@ -81,7 +81,7 @@ impl Job for LookAtDevice {
 }
 
 /// Such as `2026-12-24 08:00:12`.
-fn at(moment: Timestamp, zone: &TimeZone) -> String {
+pub fn at(moment: Timestamp, zone: &TimeZone) -> String {
     moment.to_zoned_datetime(zone.clone()).strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
 

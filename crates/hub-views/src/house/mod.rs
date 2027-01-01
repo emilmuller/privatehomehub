@@ -7,6 +7,7 @@ mod firmware;
 mod graph;
 pub mod heating;
 pub mod importing;
+pub mod network;
 mod notes;
 mod plugins;
 pub mod preview;

@@ -3,7 +3,7 @@ use hub_protocol::{
     house::{
         AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice, ChangeFloor, ChangeRoom,
         Command, Device, Floor, Graph, Inside, Invitation, Layout, NewAppliance, NewFloor, NewRoom, Removed, Room,
-        UseDevice,
+        ThreadNetwork, UseDevice,
     },
     plugins::{BuildPlugin, ChangePlugin, NewPlugin, PluginProgram, Plugins, Step},
 };
@@ -82,6 +82,17 @@ impl Session {
     /// What one value of such a device was over a time.
     pub async fn graph_device(&self, id: Uuid, graph: &AskGraph) -> Result<Graph, Error> {
         read(self.send(Method::GET, &format!("/house/{id}/graph"), |request| request.query(graph)).await?).await
+    }
+
+    /// The Thread network of the hub's own smart home. While it is looked at, its members are asked how they are connected.
+    /// Follow the topic [`NETWORK`](hub_protocol::house::NETWORK), which comes once after each time that this is asked.
+    pub async fn thread_network(&self) -> Result<ThreadNetwork, Error> {
+        self.get("/house/network").await
+    }
+
+    /// The same as far as the hub knows it already. This asks nobody, and the topic doesn't come.
+    pub async fn peek_at_thread_network(&self) -> Result<ThreadNetwork, Error> {
+        self.get("/house/network?peek=true").await
     }
 
     /// The device that somebody adds right now, or that was the last one. Follow the topic

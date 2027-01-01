@@ -185,7 +185,7 @@ pub fn on_change_of<V: 'static>(
 pub fn on_any_change<V: 'static>(cx: &mut Context<V>, then: impl FnMut(&mut V, &mut Context<V>) -> Task<()> + 'static) {
     let turns = Turns::new(then);
     on_news(cx, move |_, changed, cx| {
-        if !changed.is_sealed() {
+        if !changed.is_only_itself() {
             turns.take(cx);
         }
     });

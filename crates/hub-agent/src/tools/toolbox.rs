@@ -16,7 +16,8 @@ use hub_protocol::{ai::ConversationKind, plan::PLAN, wiki::Topic};
 use super::{
     ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, attach, automation, browser, computer, copy, data,
     delegate, device, element, event, feature, field, house, is_offered, kits, letter, library, loose, map, memory,
-    message, offered, own, page, places, plugin, project, schedule, screen, script, served, tell, visit, whereabouts,
+    message, offered, own, page, places, plugin, project, schedule, screen, script, served, tell, thread, visit,
+    whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -278,6 +279,7 @@ const GROUPS: &[Group] = &[
         tools: &[
             <house::UseDevices as Job>::NAME,
             <device::LookAtDevice as Job>::NAME,
+            <thread::LookAtThread as Job>::NAME,
             <plugin::UsePlugin as Job>::NAME,
             of(deeds::HOUSE),
         ],

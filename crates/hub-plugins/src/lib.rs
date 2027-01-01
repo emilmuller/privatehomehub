@@ -46,7 +46,7 @@ use hub_live::{Live, To};
 use hub_protocol::{
     house::{
         AUTOMATIC, AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice, Command, Device,
-        Graph, Inside, Invitation, Layout, Link, NewAppliance, OWN, OldAppliance, Removed,
+        Graph, Inside, Invitation, Layout, Link, NewAppliance, OWN, OldAppliance, Removed, ThreadNetwork,
     },
     plugins::{
         About, ActionAbout, BuildPlugin, ChangePlugin, Given, NewPlugin, Offer, PLUGINS, Plugin, PluginProgram,
@@ -822,6 +822,17 @@ impl Plugins {
         // First, so that nothing is missed in between.
         self.0.own.looks_at(id, device);
         self.0.own.ask(&Ask::Look { device }).await
+    }
+
+    /// The Thread network with everyone in it. Whoever has asked hears of the topic
+    /// [`NETWORK`](hub_protocol::house::NETWORK) once, when something is different. Somebody who only wants to `peek` doesn't,
+    /// and the devices aren't asked anything for that.
+    pub async fn thread_network(&self, peek: bool) -> Result<ThreadNetwork> {
+        if !peek {
+            // First, so that nothing is missed in between.
+            self.0.own.looks_at_network.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.0.own.ask(&Ask::Network { peek }).await
     }
 
     /// What one value of such a device was over a time.

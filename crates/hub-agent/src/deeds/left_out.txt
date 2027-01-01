@@ -219,6 +219,9 @@ POST /house/{id}/do
 GET /house/{id}/inside
 GET /house/{id}/graph
 
+# With the tool look_at_thread_network
+GET /house/network
+
 # With the tool use_history
 GET /activity/requests/{id}
 GET /activity/{id}/requests

@@ -1,4 +1,5 @@
-//! Joins a Thread network through an antenna and says what it sees, without sending anything to a device.
+//! Joins a Thread network through an antenna and says what it sees, without sending anything to a device. Only who is in
+//! the whole network is asked.
 //!
 //!     cargo run -p hub-thread --example look -- <port> <file with the dataset in hexadecimal> [seconds] [addresses to ping]
 //!
@@ -39,6 +40,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let network = Network::join(Port::open(port, SPEED)?, Join { dataset, saved, keep }).await?;
     println!("{:>6.1} s  The antenna answers", start.elapsed().as_secs_f32());
     let mut state = network.state();
+    let lookout = network.lookout();
+    lookout.look(Duration::from_secs(seconds));
     let to_ping = rest.iter().skip(1).map(|text| text.parse()).collect::<Result<Vec<Ipv6Addr>, _>>()?;
     let mut before = State::default();
     let end = tokio::time::sleep(Duration::from_secs(seconds));
@@ -92,6 +95,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("  {}  {:?}  {}", host.name, host.addresses, services.join(", "));
         }
         println!("{:?}", before.traffic);
+        let mesh = lookout.mesh().borrow().clone();
+        println!("The whole network after {} rounds", mesh.rounds);
+        for one in &mesh.members {
+            let (who, out) = (one.radio_address.unwrap_or(0), if one.leads_out { ", leads out" } else { "" });
+            println!("  {who:016x}  {:04x}  {:?}, {:?} {:?}{out}", one.short_address, one.kind, one.maker, one.product);
+            for link in &one.links {
+                println!(
+                    "      {:04x}  quality {:?}, {:?} dBm, lost {:?} % and {:?} %",
+                    link.to, link.quality, link.signal, link.lost_frames, link.lost_messages
+                );
+            }
+        }
     }
     network.stop().await;
     println!("Left the network");

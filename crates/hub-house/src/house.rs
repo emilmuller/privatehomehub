@@ -16,7 +16,10 @@ use hub_matter::{Controller, Datagram, Heard, Keys, KeysError, Memory, Place, Re
 use hub_thread::{Host, Join, Network, Pinger, Port, Socket, State as ThreadState, ThreadError};
 use tokio::sync::{mpsc, watch};
 
-use crate::lan::{Lan, look_around, place_of};
+use crate::{
+    lan::{Lan, look_around, place_of},
+    network::{InThread, Messages},
+};
 
 /// What devices register as that belong to a home, and those that wait to be added to one.
 pub(crate) const MATTER: &str = "_matter._tcp";
@@ -96,6 +99,10 @@ pub struct Node {
 pub struct House {
     pub devices: Controller,
     pub around: watch::Receiver<Around>,
+    /// What there is to know about the Thread network, while the hub is in one.
+    pub(crate) in_network: watch::Sender<Option<InThread>>,
+    /// The number of the home in the Matter network.
+    number: u64,
     says_around: watch::Sender<Around>,
     threads: mpsc::UnboundedSender<Thread>,
     /// For whoever wants to know whether a device is in the Thread network at all.
@@ -145,19 +152,30 @@ impl House {
             (watch::channel(vec![]), watch::channel(Around::default()));
         let at_home = at_home.unwrap_or_else(|_| watch::channel(vec![]).1);
         tokio::spawn(find([threads_say, at_home], devices.clone(), home, gone, says_around.clone()));
-        Ok(Self { devices, around, says_around, threads, pings, in_thread, before })
+        let in_network = watch::channel(None).0;
+        Ok(Self { devices, around, in_network, number: home, says_around, threads, pings, in_thread, before })
     }
 
     /// Joins the Thread network as well. The devices in there are found until it ends.
     pub async fn join(&self, antenna: Port, join: Join) -> Result<Network, HouseError> {
         let network = Network::join(antenna, join).await?;
-        let _ = self.threads.send(Thread { socket: network.open(0).await?, state: network.state() });
+        let messages = Arc::<Messages>::default();
+        let socket = network.open(0).await?;
+        let _ = self.threads.send(Thread { socket, state: network.state(), messages: messages.clone() });
+        let lookout = network.lookout();
+        self.in_network.send_replace(Some(InThread {
+            home: self.number,
+            state: network.state(),
+            mesh: lookout.mesh(),
+            look: Arc::new(move |time| lookout.look(time)),
+            messages,
+        }));
         self.pings.send_replace(Some((network.pinger(), network.state())));
         let (mut state, found, around) = (network.state(), self.in_thread.clone(), self.says_around.clone());
         let is_in = move |is_in: bool| {
             around.send_if_modified(|around| std::mem::replace(&mut around.has_thread, is_in) != is_in);
         };
-        let before = self.before.clone();
+        let (before, in_network) = (self.before.clone(), self.in_network.clone());
         tokio::spawn(async move {
             let mut times = BTreeMap::new();
             while state.changed().await.is_ok() {
@@ -171,6 +189,7 @@ impl House {
                 is_in(is_here);
             }
             found.send_replace(Vec::new());
+            in_network.send_replace(None);
             is_in(false);
         });
         Ok(network)
@@ -181,6 +200,7 @@ impl House {
 struct Thread {
     socket: Socket,
     state: watch::Receiver<ThreadState>,
+    messages: Arc<Messages>,
 }
 
 impl Thread {
@@ -191,7 +211,7 @@ impl Thread {
     }
 }
 
-fn is_inside(ip: Ipv6Addr, state: &ThreadState) -> bool {
+pub(crate) fn is_inside(ip: Ipv6Addr, state: &ThreadState) -> bool {
     // A device can have an address from a border router of somebody else, which this node has none of.
     is_near(ip, state) || state.hosts.iter().any(|host| host.addresses.contains(&ip))
 }
@@ -255,6 +275,7 @@ async fn carry(
                     _ => None,
                 };
                 if let Some((thread, to)) = inside {
+                    thread.messages.sent(*to.ip());
                     // When the network has just ended, this is noticed below.
                     let _ = thread.socket.send(to, datagram.bytes);
                 } else if let Some(lan) = &lan
@@ -266,6 +287,9 @@ async fn carry(
             Some(new) = joins.recv() => thread = Some(new),
             datagram = from_thread => match datagram {
                 Some(datagram) => {
+                    if let Some(thread) = &thread {
+                        thread.messages.heard(*datagram.address.ip());
+                    }
                     let _ = came.send(Datagram { address: datagram.address.into(), bytes: datagram.bytes });
                 }
                 None => thread = None,

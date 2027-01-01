@@ -16,7 +16,7 @@ use std::{
 use hub_home::Home;
 use hub_house_line::{Ask, Line, LineError, News, Row, call};
 use hub_live::{Live, To};
-use hub_protocol::house::{ADDING, Adding, Command, DeviceKind, OWN, inside_topic};
+use hub_protocol::house::{ADDING, Adding, Command, DeviceKind, NETWORK, OWN, inside_topic};
 use parking_lot::{Mutex, RwLock};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -66,6 +66,8 @@ pub(crate) struct Own {
     /// Who is looked at, by the ids of the smart home, and what they are called here. Each is told of once. Whoever
     /// still looks then asks again.
     looked_at: Mutex<HashMap<Uuid, Vec<Uuid>>>,
+    /// The same for the Thread network.
+    pub looks_at_network: AtomicBool,
     has_devices: AtomicBool,
     /// The device that is being added, or that was the last one.
     adding: Mutex<Option<Adding>>,
@@ -90,6 +92,7 @@ impl Own {
             changes,
             line: RwLock::default(),
             looked_at: Mutex::default(),
+            looks_at_network: AtomicBool::default(),
             has_devices: AtomicBool::default(),
             adding: Mutex::default(),
             from_rules: broadcast::channel(256).0,
@@ -183,6 +186,8 @@ impl Own {
                 && std::mem::take(&mut is_first)
             {
                 tracing::info!(devices = rows.len(), "The smart home is connected");
+                // Until now, nobody could say whether the home has a Thread network.
+                self.live.tell(To::Everyone, NETWORK);
             }
             let done = match one {
                 News::All { rows } => self.tables.replace(tables::DEVICES, as_rows(rows)).await,
@@ -193,6 +198,12 @@ impl Own {
                 News::Said { device } => {
                     for id in self.looked_at.lock().remove(&device).unwrap_or_default() {
                         self.live.tell(To::Everyone, &inside_topic(id));
+                    }
+                    Ok(())
+                }
+                News::Network => {
+                    if self.looks_at_network.swap(false, Ordering::Relaxed) {
+                        self.live.tell(To::Everyone, NETWORK);
                     }
                     Ok(())
                 }

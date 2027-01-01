@@ -34,6 +34,7 @@ use crate::{
     house::{Around, Node, OWN_NUMBERS},
     importing::Import,
     matter::{self, Order, Values},
+    network::{Drops, InThread, Looks},
     recorded::take_over,
     store::{Known, Last, Moves, Store, StoreError},
     unsaid::Unsaid,
@@ -99,6 +100,7 @@ pub(crate) struct Inner {
     pub wants_thread: Notify,
     /// Somebody looks at a device.
     pub looks: Notify,
+    pub network: Mutex<Looks>,
     pub import: Import,
     pub folder: PathBuf,
 }
@@ -108,6 +110,8 @@ pub(crate) struct Inner {
 pub struct Matter {
     pub devices: Controller,
     pub around: watch::Receiver<Around>,
+    /// None while the hub isn't in a Thread network.
+    pub thread: watch::Receiver<Option<InThread>>,
 }
 
 pub(crate) struct Device {
@@ -118,6 +122,10 @@ pub(crate) struct Device {
     /// Which of them it doesn't have to say again after a break, if they are still the same.
     versions: Arc<Versions>,
     happened: VecDeque<Happened>,
+    /// When the hub has lost it, and it wasn't the hub that was gone.
+    pub lost: Drops,
+    /// The address of its radio in the Thread network, which stays the same.
+    pub radio: Option<u64>,
     pub unsaid: Unsaid,
     /// As the hub last heard of them.
     pub rows: Vec<Row>,
@@ -148,6 +156,8 @@ impl Device {
             values,
             versions: last.versions.into(),
             happened: last.happened.into(),
+            lost: Drops(last.lost.into()),
+            radio: last.radio,
             unsaid: Unsaid::default(),
             rows: Vec::new(),
             update: ForOne::default(),
@@ -206,6 +216,8 @@ impl Device {
             values: values.collect(),
             versions: (*self.versions).clone(),
             happened: self.happened.iter().cloned().collect(),
+            lost: self.lost.0.iter().copied().collect(),
+            radio: self.radio,
         }
     }
 
@@ -275,6 +287,7 @@ impl SmartHome {
             guests,
             wants_thread: Notify::new(),
             looks: Notify::new(),
+            network: Mutex::default(),
             import: Import::default(),
             folder: folder.to_owned(),
         }));
@@ -436,7 +449,10 @@ impl SmartHome {
                 },
                 () = &mut until => break,
                 _ = tell.tick() => self.tell_who_looks(),
-                _ = keep.tick() => self.keep(),
+                _ = keep.tick() => {
+                    self.remember_network();
+                    self.keep();
+                }
                 never = &mut unsaid => match never {},
             }
         }
@@ -575,6 +591,9 @@ impl SmartHome {
         let at = if is { at } else { device.heard.unwrap_or(at).min(at) };
         if !is {
             self.0.history.silent(&id, at);
+            if self.is_in_thread() {
+                device.lost.lost(at);
+            }
         }
         let connected = Series { device: id, name: CONNECTED.into(), unit: None, kind: Kind::Holds };
         self.0.history.record(&connected, at, Reading::YesOrNo(is));
@@ -587,6 +606,7 @@ impl SmartHome {
                 self.tell(News::Said { device: *id });
             }
         }
+        self.watch_network();
     }
 
     /// Copies the files that nobody else can read while they are open here. They are the same as if the program had ended.

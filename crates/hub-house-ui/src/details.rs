@@ -15,6 +15,8 @@ use uuid::Uuid;
 use crate::{
     appliance, controls,
     history::{History, Place},
+    network::{HasNetwork, MESH},
+    page::show_network,
     state::House,
     update::{self, Updates},
 };
@@ -92,12 +94,18 @@ impl Details {
         if contact.state == ContactState::Connected {
             let since = format!("Connected since {}", words::since(contact.since));
             let line = [Some(since), heard].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let device = House::of(cx).read(cx).device(self.id);
+            let in_network = device.filter(|device| HasNetwork::of(cx).read(cx).has(device)).map(|device| {
+                let show = Button::new("in-network", "Show in Thread network").icon(Icon::Named(MESH));
+                show.kind(Kind::Subtle).on_click(move |_, _, cx| show_network(Some(device.id), cx))
+            });
             return div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .child(div().flex_none().size(px(8.)).rounded_full().bg(c.added))
-                .child(div().min_w_0().text_caption(&style).child(line))
+                .child(div().flex_1().min_w_0().text_caption(&style).child(line))
+                .children(in_network)
                 .into_any_element();
         }
         let title = match contact.state {
