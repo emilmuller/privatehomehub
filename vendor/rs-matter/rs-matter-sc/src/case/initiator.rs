@@ -305,10 +305,15 @@ impl<'a, C: Crypto + 'a> CaseInitiator<'a, C> {
             let rx = exchange.rx()?;
             let mut rb = ReadBuf::new(rx.payload());
             let status = StatusReport::read(&mut rb)?;
-            error!(
-                "CASE Sigma1 failed: general={:?}, proto_code={}",
-                status.general_code, status.proto_code
-            );
+            // A device that is busy answers later, and whoever connects tries it again.
+            if status.general_code == GeneralCode::Busy {
+                debug!("CASE Sigma1: the device is busy");
+            } else {
+                error!(
+                    "CASE Sigma1 failed: general={:?}, proto_code={}",
+                    status.general_code, status.proto_code
+                );
+            }
             return Err(status_error(&status));
         }
 

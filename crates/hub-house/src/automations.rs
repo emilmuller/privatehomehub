@@ -341,6 +341,12 @@ impl Rules {
         self.files.read().clone()
     }
 
+    /// Whoever looks after the hub sees in the log that they run. Nobody hears that somebody has personal ones.
+    fn count(&self) {
+        let count = self.files.read().iter().filter(|file| !file.is_private).count();
+        tracing::info!(count, "Running the automations of the home");
+    }
+
     /// The virtual devices and values of all files: which file it is, the id in the history, and how it is now.
     pub fn virtuals(&self) -> Vec<(String, Uuid, Vec<Row>, Vec<ValueNow>)> {
         self.made
@@ -506,6 +512,7 @@ impl SmartHome {
             *rules.run.write() = Some(run);
             self.name_in_code(&devices);
         }
+        self.0.rules.count();
         self.load_plans()?;
         Handle::current().spawn(follow_orders(Arc::downgrade(&self.0), wishes));
         Ok(())
@@ -533,6 +540,7 @@ impl SmartHome {
         self.0.rules.untold.lock().extend(changed);
         self.tell_whose(&before, &files);
         run.files(files);
+        self.0.rules.count();
         Ok(())
     }
 
