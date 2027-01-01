@@ -66,6 +66,8 @@ pub(crate) struct Visitor {
     /// Whether none of them has turned off the power of the others, and since when, if somebody was there to see it.
     pub has_power: bool,
     pub power_since: Option<Instant>,
+    /// What parts of it were told and haven't done yet, by their keys, and since when.
+    pub waits_for: BTreeMap<String, (Command, Instant)>,
 }
 
 #[derive(Default)]
@@ -168,6 +170,7 @@ impl Visitor {
             parts: BTreeMap::new(),
             has_power: true,
             power_since: None,
+            waits_for: BTreeMap::new(),
         }
     }
 

@@ -887,10 +887,10 @@ string-lights: fairy-lights light-chain christmas-lights
   *accent circle 6.6,13.2 2.2
   *accent circle 12,15.2 2.2
   *accent circle 17.4,13.2 2.2
-  slate w1.9 curve 1.5,4.5 6.5,10 17.5,10 22.5,4.5
-  ^amber circle 5.8,12.5 3.1
-  ^amber circle 12,15.5 3.1
-  ^amber circle 18.2,12.5 3.1
+  slate w1.9 curve 1.5,3.5 6,10.5 18,10.5 22.5,3.5
+  ^amber circle 5,13.2 3.4
+  ^amber circle 12,17.2 3.4
+  ^amber circle 19,13.2 3.4
   on yellow
 energy: zap bolt power-meter electricity lightning
   *ink shape 13.5,2.5~0.6 4.5,13.5~0.7 11,13.5~0.3 10,21.5~0.6 19.5,10.5~0.7 13,10.5~0.3
@@ -2076,8 +2076,8 @@ heater: radiator space-heater electric-heater
   slate w1.9 line 7.5,12 7.5,16.5
   slate w1.9 line 12,12 12,16.5
   slate w1.9 line 16.5,12 16.5,16.5
-  amber w1.9 curve 8,6.2 6.4,4.8 9.6,2.8 8,1.4
-  amber w1.9 curve 16,6.2 14.4,4.8 17.6,2.8 16,1.4
+  amber w1.9 curve 8,6.4 6.9,4.9 9.1,2.9 8,1.4
+  amber w1.9 curve 16,6.4 14.9,4.9 17.1,2.9 16,1.4
   on orange
 security-camera: cctv webcam
   *ink shape 4,4~1 19.5,7.5~1 17.3,14.5~1 2.5,10~1

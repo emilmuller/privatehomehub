@@ -108,8 +108,8 @@ pub fn effect(kind: DeviceKind, ids: &[Uuid], all: &[Device]) -> String {
             format!("The {it} controls {}. {} {is} the power and {turns} on automatically.", listed(&main), listed(power))
         }
     };
-    let (they, are) = if parts.len() == 1 { ("It", "is") } else { ("They", "are") };
-    format!("{does} {they} {are} shown on the page of the {it}, and no longer in the room.")
+    let they_move = if parts.len() == 1 { "It moves" } else { "They move" };
+    format!("{does} {they_move} from the room to the page of the {it}.")
 }
 
 #[cfg(test)]
@@ -146,9 +146,9 @@ mod tests {
         assert_eq!(of(&[]), "Select the plug, switch or bulbs that control this lamp.");
         assert_eq!(
             of(&ids[..1]),
-            "The lamp turns on and off with “Plug”. It is shown on the page of the lamp, and no longer in the room."
+            "The lamp turns on and off with “Plug”. It moves from the room to the page of the lamp."
         );
-        assert!(of(&ids[1..]).starts_with("The lamp controls “Left” and “Right” together. They are"));
+        assert!(of(&ids[1..]).starts_with("The lamp controls “Left” and “Right” together. They move"));
         let power = "The lamp controls “Left” and “Right”. “Plug” supplies the power and turns on automatically. They";
         assert!(of(&ids).starts_with(power));
     }

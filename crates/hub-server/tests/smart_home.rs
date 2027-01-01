@@ -17,15 +17,15 @@ use hub_client::{
         Audience, ProblemCode,
         homes::AUTOMATIONS,
         house::{
-            AUTOMATIC, AskGraph, AskPreview, AutomationState, ByHand, ChangeDevice, Command, Contact, ContactState,
-            Device, DeviceDetails, DeviceKind, Graph, GraphColumn, HOUSE, InBackup, Inside, Link, OldAutomation,
-            OldKind, OtherSystem, PreviewStep, SaveAutomation, UseDevice, inside_topic,
+            AUTOMATIC, AskGraph, AskPreview, AutomationState, ByHand, ChangeAppliance, ChangeDevice, Command, Contact,
+            ContactState, Device, DeviceDetails, DeviceKind, Graph, GraphColumn, HOUSE, InBackup, Inside, Link,
+            NewAppliance, OldAutomation, OldKind, OtherSystem, PreviewStep, SaveAutomation, UseDevice, inside_topic,
         },
         plugins::{BuildPlugin, Step},
     },
 };
 use hub_house_line::{
-    Ask, Door, FileNow, Floor, Guest, GuestNow, News, PreviewRow, Row, RuleFile, RuleLine, RulesNow, RulesPreview,
+    Appliance, Ask, Door, FileNow, Floor, Guest, GuestNow, News, PreviewRow, Row, RuleFile, RuleLine, RulesNow, RulesPreview,
 };
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
@@ -139,6 +139,19 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                 Ask::Guests { guests, .. } => {
                     let known = |guest: Guest| guest_now(guest.id, by_hand.get(&guest.id).cloned());
                     news(News::Guests { guests: guests.into_iter().map(known).collect() });
+                    Value::Null
+                }
+                // All of them are on, whatever they are made of.
+                Ask::Appliances { appliances } => {
+                    let row = |one: Appliance| Row {
+                        key: Appliance::key(one.id),
+                        name: one.name,
+                        kind: one.kind,
+                        what: one.what,
+                        details: DeviceDetails { inside: Some(one.id), ..DeviceDetails::default() },
+                        ..heater(one.id, true)
+                    };
+                    news(News::Changed { rows: appliances.into_iter().map(row).collect() });
                     Value::Null
                 }
                 // An automation wanted something else.
@@ -319,6 +332,63 @@ async fn the_hubs_own_devices_are_like_all_others() {
     let back = when(&anna, "The heater being back", |device| device.reachable).await;
     assert_eq!((back.id, &*back.name), (heater.id, "Bathroom"));
     drop(hears(&mut news, HOUSE));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lamp_is_shown_instead_of_its_plug() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (_say, says) = mpsc::unbounded_channel();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
+    let plug = when(&anna, "The plug being there", |device| device.name == "Heater").await;
+
+    // It is where its plug is, and is as the smart home says.
+    let new = |name: &str, kind, parts: &[Uuid]| NewAppliance {
+        name: name.into(),
+        kind,
+        what: Some("Christmas tree".into()),
+        parts: parts.to_vec(),
+        room: None,
+    };
+    let tree = anna.add_appliance(&new("Tree", DeviceKind::Light, &[plug.id])).await.unwrap();
+    assert_eq!((&*tree.name, tree.what.as_deref(), tree.room_id), ("Tree", Some("christmas_tree"), plug.room_id));
+    assert_eq!(tree.parts, Some(vec![plug.id]));
+    let lit = when(&emil, "The tree being on", |one| one.id == tree.id && one.is_on == Some(true)).await;
+    assert!(lit.reachable && lit.can("off") && !lit.is_direct());
+    let told = |parts: Vec<String>| {
+        let (id, name, kind, what) = (tree.id, "Tree".into(), DeviceKind::Light, Some("christmas_tree".into()));
+        Ask::Appliances { appliances: vec![Appliance { id, name, kind, what, parts }] }
+    };
+    assert!(asked.lock().contains(&told(vec![format!("{device}/1")])));
+    when(&emil, "The plug being a part", |one| one.id == plug.id && one.part_of == Some(tree.id)).await;
+    emil.use_device(tree.id, &Command::new("off"), false).await.unwrap();
+    assert!(asked.lock().contains(&Ask::Do { row: Appliance::key(tree.id), command: Command::new("off") }));
+
+    // Only what can be turned on and off can control something, and a lamp is no door.
+    let refused = anna.add_appliance(&new("Two trees", DeviceKind::Light, &[tree.id])).await.unwrap_err();
+    assert_eq!(words(refused), "“Tree” can't control an appliance, because it is an appliance itself");
+    assert!(anna.add_appliance(&new("Door", DeviceKind::Lock, &[])).await.is_err());
+    assert!(anna.add_appliance(&new(" ", DeviceKind::Light, &[])).await.is_err());
+
+    // Without a plug it stays as it is, for another one.
+    let without = ChangeAppliance { parts: Some(vec![]), ..ChangeAppliance::default() };
+    assert_eq!(anna.change_appliance(tree.id, &without).await.unwrap().parts, Some(vec![]));
+    when(&anna, "The smart home knowing it", |_| asked.lock().contains(&told(vec![]))).await;
+    when(&anna, "The plug being on its own", |one| one.id == plug.id && one.part_of.is_none()).await;
+    let with = ChangeAppliance { parts: Some(vec![plug.id]), ..ChangeAppliance::default() };
+    anna.change_appliance(tree.id, &with).await.unwrap();
+
+    // Whoever removes it keeps the plug, and can bring all of it back.
+    let removed = anna.remove_appliance(tree.id).await.unwrap();
+    let left: Vec<_> = emil.house().await.unwrap().into_iter().map(|one| (one.id, one.part_of)).collect();
+    assert_eq!(left, [(plug.id, None)]);
+    anna.undo_change(removed.change).await.unwrap();
+    let back = when(&anna, "The tree being back", |one| one.id == tree.id && one.reachable).await;
+    assert_eq!((back.parts, back.room_id), (Some(vec![plug.id]), plug.room_id));
 }
 
 const PRETEND: &str = r#"

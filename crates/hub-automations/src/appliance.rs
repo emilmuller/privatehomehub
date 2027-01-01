@@ -150,6 +150,23 @@ pub fn split_now(appliance: &Row, parts: &[&Row], command: &Command, turns_on: b
     (!all.is_empty()).then_some(all)
 }
 
+/// Whether a part is the way this command wants it, as far as it shows.
+pub fn has_done(part: &Row, command: &Command) -> bool {
+    let is_near = |now: Option<f64>, by: f64| match (now, command.to.as_f64()) {
+        (Some(now), Some(to)) => (now - to).abs() <= by,
+        _ => true,
+    };
+    match command.name.as_str() {
+        "on" => part.is_on != Some(false),
+        "off" => part.is_on != Some(true),
+        "level" if command.to.as_f64() == Some(0.) => part.is_on != Some(true),
+        "level" => is_near(part.level, 1.),
+        // Bulbs round it to what they can show.
+        "warmth" => is_near(part.details.warmth, 100.),
+        _ => true,
+    }
+}
+
 /// What one of its parts has to do, if anything.
 pub(crate) fn for_part(appliance: &Row, part: &Row, role: Role, command: &Command, turns_on: bool) -> Option<Command> {
     let is_look = appliance.kind == DeviceKind::Light && Aspect::of(command).is_some_and(Aspect::is_look);
@@ -226,6 +243,15 @@ mod tests {
         assert_eq!((lamp.details.warmest, lamp.details.coolest), (Some(2200.), Some(6500.)));
         assert_eq!(told(&lamp, &parts, Command::new("off"), true), "a off, b off, c off");
         assert_eq!(told(&lamp, &parts, Command::to("warmth", 5000.), true), "a warmth 4000.0, b warmth 5000.0, c warmth 5000.0");
+    }
+
+    #[test]
+    fn a_bulb_that_has_done_it() {
+        let lit = bulb("a", true, 40., true);
+        let done = |command: Command| has_done(&lit, &command);
+        assert!(done(Command::new("on")) && done(Command::to("level", 40.4)) && done(Command::to("warmth", 2710)));
+        assert!(!done(Command::new("off")) && !done(Command::to("level", 0)) && !done(Command::to("level", 80)));
+        assert!(done(Command::to("color", "#ff0000")), "nobody waits for what can't be compared");
     }
 
     #[test]

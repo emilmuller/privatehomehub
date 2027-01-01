@@ -95,7 +95,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let backup = Backup::open(backup, &std::env::temp_dir())?;
     let keys = backup.keys.ok_or("The backup has no Matter devices")?;
     let dataset = backup.network.ok_or("The backup has no Thread network")?;
-    println!("{:>6.1} s  Read the backup, with the names of {} devices", secs(start), backup.names.len());
+    println!("{:>6.1} s  Read the backup, with the names of {} devices", secs(start), backup.devices.len());
 
     let memory = folder.join("network.saved");
     let saved: Saved = fs::read(&memory).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
@@ -110,8 +110,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let thread = house.join(Port::open(port, SPEED)?, join).await?;
     println!("{:>6.1} s  The antenna answers", secs(start));
 
-    let name = |node: &u64| backup.names.get(node).map_or("?", String::as_str);
-    let mut devices: BTreeMap<u64, Device> = backup.names.keys().map(|node| (*node, Device::default())).collect();
+    let name = |node: &u64| backup.devices.get(node).map_or("?", |moves| moves.name.as_str());
+    let mut devices: BTreeMap<u64, Device> = backup.devices.keys().map(|node| (*node, Device::default())).collect();
     let mut network = thread.state();
     let (mut role, mut registered) = (network.borrow().role, 0);
     let end = tokio::time::sleep(Duration::from_secs(seconds));

@@ -874,6 +874,23 @@ async fn smart_bulbs_behind_a_plug_are_one_lamp() {
     assert_eq!(wanted, [(2, Command::to("level", 30)), (3, Command::to("level", 30))]);
     home.until("Floor lamp", |row| row.reachable && row.is_on == Some(true)).await;
 
+    // The bulbs go off one after the other, and the lamp once.
+    let bulbs = |upper: bool, lower: bool| {
+        let bulb = |id, is_on, level| one(id, "light", is_on, true, Some(level));
+        home.home.hear_guests(vec![one(1, "switch", true, true, None), bulb(2, upper, 20.), bulb(3, lower, 80.)], true).unwrap();
+    };
+    bulbs(true, true);
+    home.until("Floor lamp", |row| row.level == Some(50.)).await;
+    let (own, key) = (home.home.clone(), lamp.key.clone());
+    let done = tokio::spawn(async move { own.order(&key, &Command::new("off")).await.map_err(|error| error.to_string()) });
+    let wanted = [wish().await, wish().await];
+    bulbs(false, true);
+    assert!(home.home.follow().0.iter().any(|row| row.key == lamp.key && row.is_on == Some(true) && row.level == Some(50.)));
+    bulbs(false, false);
+    assert!(home.home.follow().0.iter().any(|row| row.key == lamp.key && row.is_on == Some(false) && row.level == Some(50.)));
+    wanted.into_iter().for_each(|(number, ..)| home.home.guest_did(number, None));
+    done.await.unwrap().unwrap();
+
     // When the hub is gone, so is what it reaches, and the lamp with it. And with nothing in it, nothing works it.
     home.home.hear_guests(Vec::new(), true).unwrap();
     home.until("Floor lamp", |row| !row.reachable && row.can.is_empty()).await;

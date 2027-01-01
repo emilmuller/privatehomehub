@@ -162,9 +162,9 @@ fn begin(folder: &Folder) -> anyhow::Result<()> {
 
 /// One more waits to be added, with a cable, because nobody can pretend to have Bluetooth.
 fn one_more(network: &Network, matter: &Controller) -> anyhow::Result<watch::Receiver<Around>> {
-    let mut lamp = Model::switched("Kitchen lamp", 0x0100);
-    lamp.values.set(0, 0x28, 1, "Pretend".into());
-    let new = Unboxed::new(network, 100, lamp, None)?;
+    let mut plug = Model::switched("Smart plug", 0x010A);
+    plug.values.set(0, 0x28, 1, "Pretend".into());
+    let new = Unboxed::new(network, 100, plug, None)?;
     let place = new.device.place;
     let waiting = Waiting { mark: 3840, made: None, place };
     let (says, around) = watch::channel(Around { waiting: vec![waiting], has_thread: false });

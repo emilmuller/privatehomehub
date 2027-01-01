@@ -7,8 +7,8 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Subscr
 use hub_app::{Account, AskHub, can_restore, did_not_work, failure};
 use hub_client::protocol::house::{ChangeAppliance, Device, DeviceKind, NewAppliance, Role as Does};
 use hub_ui::{
-    ActiveStyle, Button, Choice, Field, FormGroup, FormOption, Icon, Kind, Link, Notice, Picked, Reachable, StyledText,
-    Tone, close_dialog, close_dialog_then, dialog_buttons, dialog_content, form_block, form_clickable, form_name,
+    ActiveStyle, Button, CARD_EDGE, Choice, Field, FormGroup, FormOption, Icon, Kind, Link, Notice, Picked, Reachable, StyledText,
+    Tone, close_dialog, close_dialog_then, dialog_buttons, dialog_content_above, form_block, form_clickable, form_name, high,
     motion::Appears, open_dialog, region, smooth,
 };
 use hub_views::house::{self, TYPES, Type, effect, groups, made_of, noun};
@@ -23,7 +23,7 @@ use crate::{
 const WIDTH: f32 = 520.;
 /// So many types stand side by side.
 const COLUMNS: u16 = 4;
-/// With more devices than this, somebody has to ask for the others.
+/// The list has at least this many, and everything in the same room. Somebody has to ask for the others.
 const FEW: usize = 6;
 /// From so many on, there is a field to find one.
 const MANY: usize = 12;
@@ -311,7 +311,7 @@ impl Form {
         if self.id.is_some() {
             return None;
         }
-        let icon = signs::named(self.chosen.map_or("idea", |one| one.icon)).size(px(26.));
+        let icon = signs::named(self.chosen.map_or("idea", |one| one.icon)).size(px(24.)).painted();
         let sign = div().flex().flex_none().items_center().justify_center().size(px(36.)).child(icon);
         let layout = self.house.read(cx).layout();
         let now = self.room(all);
@@ -372,7 +372,7 @@ impl Form {
                 .reachable(cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.choose(one, window, cx)))
                 .child(ring)
-                .child(signs::named(one.icon).size(px(30.)).flex_none())
+                .child(signs::named(one.icon).size(px(32.)).painted().flex_none())
                 .child(div().w_full().text_center().truncate().text_caption(&style).child(one.name))
         });
         let types: Vec<_> = types.collect();
@@ -408,7 +408,10 @@ impl Form {
             false if one.part_of.is_some() => 3,
             false => 2 - u8::from(here.is_some() && one.room_id == here),
         };
-        able.sort_by_key(|one| (is_far(one), one.room.clone(), one.name.to_lowercase()));
+        // A plug says less about itself than a lamp that is one already.
+        able.sort_by_key(|one| {
+            (is_far(one), one.room.clone(), one.kind == DeviceKind::Light, one.name.to_lowercase())
+        });
         let asked = self.search.read(cx).value().to_lowercase();
         let has_search = able.len() > MANY;
         let count = able.len();
@@ -418,7 +421,7 @@ impl Form {
         };
         let is_cut = !self.shows_all && asked.trim().is_empty();
         let shown = able.into_iter().enumerate().filter(|(index, one)| {
-            let is_likely = *index < FEW || self.parts.contains(&one.id);
+            let is_likely = *index < FEW || is_far(one) < 2 || self.parts.contains(&one.id);
             if is_cut { is_likely } else { is_found(one) }
         });
         let lines: Vec<_> = shown.map(|(_, one)| (one.id, self.line(one, all, cx))).collect();
@@ -435,20 +438,8 @@ impl Form {
         });
         let search = has_search.then(|| Field::new(&self.search, SEARCH).bare().icon(Icon::Search));
         let lines = lines.into_iter().map(|(_, line)| line);
-        let words = div().px(px(14.)).text_caption(&style).child(effect(self.kind(), &self.parts, all));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(7.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(div().px(px(14.)).text_strong(&style).child("Controlled by"))
-                    .child(words),
-            )
-            .child(FormGroup::new().children(search).children(lines).children(empty).children(more))
+        let group = FormGroup::new().title("Controlled by");
+        div().child(group.children(search).children(lines).children(empty).children(more))
     }
 }
 
@@ -470,11 +461,15 @@ impl Render for Form {
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         let trouble = self.trouble.clone().map(|why| Notice::new(Tone::Critical, "Couldn't save").text(why));
+        // In view wherever somebody is in the list, and nothing moves away under the pointer when it says something else.
+        let effect = effect(self.kind(), &self.parts, &all);
+        let effect = div().px(CARD_EDGE).min_h(high(34.)).text_caption(&cx.style()).child(effect);
         div()
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(dialog_content(content, window, cx))
+            .child(dialog_content_above(px(48.), content, window, cx))
+            .child(effect)
             .child(smooth("trouble").in_gap(px(14.)).children(trouble))
             .child(dialog_buttons(save, cancel, None, cx))
     }

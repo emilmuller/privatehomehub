@@ -29,6 +29,9 @@ use crate::{
 const STARTS_WITHIN: Duration = Duration::from_secs(60);
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 
+/// Three bulbs go off one after the other, and a lamp goes off once. It waits this long for the last one.
+const SETTLES_WITHIN: Duration = Duration::from_secs(1);
+
 type Devices = BTreeMap<Uuid, Device>;
 type Guests = BTreeMap<Uuid, Visitor>;
 
@@ -71,6 +74,15 @@ impl Visitor {
         parts.iter().zip(&all).any(waits)
             && (appliance::is_without_power(row, &parts)
                 || self.power_since.is_some_and(|since| since.elapsed() < STARTS_WITHIN))
+    }
+
+    /// Whether all parts have done what they were told, or had the time for it.
+    fn is_settled(&mut self) -> bool {
+        let is_due = |key: &str, command: &Command| {
+            self.parts.get(key).is_some_and(|part| part.reachable && !appliance::has_done(part, command))
+        };
+        self.waits_for.retain(|key, (command, since)| since.elapsed() < SETTLES_WITHIN && is_due(key, command));
+        self.waits_for.is_empty()
     }
 
     /// How people can see what it hangs on.
@@ -209,11 +221,47 @@ impl SmartHome {
             for key in gone {
                 is_other |= visitor.parts.remove(key).is_some();
             }
-            if is_other && self.see_appliance(visitor, at) {
+            if is_other && visitor.is_settled() && self.see_appliance(visitor, at) {
                 heard.extend(visitor.told());
             }
         }
         heard
+    }
+
+    /// A part is about to hear this. Until it has done so, and the others as well, the appliance stays as it is, because
+    /// nobody is to see that two of its three bulbs are off already. An automation would take that for how it is now.
+    pub(crate) fn expect(&self, part: &str, command: &Command) {
+        let mut guests = self.0.guests.all.lock();
+        let mut waits = false;
+        for visitor in guests.values_mut() {
+            let is_due = |row: &Row| row.reachable && !appliance::has_done(row, command);
+            if visitor.parts.len() > 1 && visitor.parts.get(part).is_some_and(is_due) {
+                let since = visitor.waits_for.get(part).map_or_else(Instant::now, |(_, since)| *since);
+                visitor.waits_for.insert(part.into(), (command.clone(), since));
+                waits = true;
+            }
+        }
+        if waits {
+            let home = self.clone();
+            tokio::spawn(async move {
+                sleep(SETTLES_WITHIN).await;
+                home.settle(None);
+            });
+        }
+    }
+
+    /// Looks at the appliances again that have waited long enough, or whose part `failed`.
+    pub(crate) fn settle(&self, failed: Option<&str>) {
+        let mut guests = self.0.guests.all.lock();
+        let mut heard = Vec::new();
+        for visitor in guests.values_mut().filter(|visitor| !visitor.waits_for.is_empty()) {
+            failed.and_then(|part| visitor.waits_for.remove(part));
+            if visitor.is_settled() && self.see_appliance(visitor, Timestamp::now()) {
+                heard.extend(visitor.told());
+            }
+        }
+        drop(guests);
+        self.0.rules.hear(heard);
     }
 
     /// When the program starts. Nobody knows yet how the parts are.

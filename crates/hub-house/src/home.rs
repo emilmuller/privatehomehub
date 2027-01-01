@@ -723,6 +723,9 @@ impl SmartHome {
         by: Option<&Origin>,
     ) -> Result<(), SmartHomeError> {
         let done = self.order_now(row, command, stays_off).await;
+        if done.is_err() {
+            self.settle(Some(row));
+        }
         let problem = done.as_ref().err().map(ToString::to_string);
         self.remember(row, command, &self.0.rules.started_by(by), problem.as_deref());
         done
@@ -748,6 +751,7 @@ impl SmartHome {
     async fn order_now(&self, row: &str, command: &Command, stays_off: bool) -> Result<(), SmartHomeError> {
         let Some((id, endpoint)) = part_of(row) else { return refused(NO_LONGER) };
         self.wait_for_power(row).await;
+        self.expect(row, command);
         if self.0.guests.has(id) {
             return self.ask_hub(id, command).await;
         }
