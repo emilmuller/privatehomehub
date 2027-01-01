@@ -1,4 +1,4 @@
-import { $t as Timer, A as Vacuum, B as publishValue, Bt as accessor, C as RainSensor, Ct as watts, D as Switch, Dt as time, E as SmokeAlarm, Et as sun, Ft as Run, Ht as computed, I as once, It as Wait, Jt as becameTrue, Kt as OwnEvent, L as whenever, Lt as currentRun, M as WaterSensor, N as WhiteLight, O as TemperatureSensor, P as YesNoSensor, Pt as DISPOSE, Rt as scope, S as PowerMeter, T as Sensor, U as devices, Ut as observable$1, Vt as clock, Wt as readable, Xt as every, Y as keep, Yt as event, Zt as listen, _ as Lock, _t as kelvin, a as Button, an as UnknownValueError, at as Energy, b as MultiMode, bn as isCancelled, bt as lux, c as Cover, cn as batch, ct as Percent, d as Fan, dn as isWatched, dt as TemperatureDifference, en as milliseconds, et as currentFile, f as Gate, fn as look, ft as celsius, g as LightSensor, gn as untracked, gt as fahrenheit, h as Light, hn as unknown, ht as degreesFahrenheit, i as Blind, in as Source, it as Color, j as Valve, k as Thermostat, kt as host, l as Device, ln as depends, lt as Power, m as HumiditySensor, mn as settle, mt as degrees, n as Appliance, nn as Failure, o as ColorLight, ot as Illuminance, p as Heater, pn as refuseInComputed, pt as color, qt as anyOf, r as BatteryPowered, rn as NODE, rt as register, s as ContactSensor, sn as Watcher, st as LightTemperature, t as AdjustableBlind, u as DimmableLight, un as enqueue, ut as Temperature, v as MediaPlayer, vn as freeze, vt as kilowattHours, w as Scene, wt as at, x as Plug, xn as report, xt as percent, y as MotionSensor, yn as same, yt as kilowatts, zt as within } from "./shared.js";
+import { $ as keep, $t as event, A as Vacuum, At as sun, B as publishValue, Bt as Wait, C as RainSensor, Cn as same, Ct as kilowatts, D as Switch, Dt as watts, E as SmokeAlarm, F as implement, Gt as clock, Ht as scope, I as once, Jt as readable, Kt as computed, L as whenever, M as WaterSensor, N as WhiteLight, Nt as host, O as TemperatureSensor, Ot as at, P as YesNoSensor, Qt as becameTrue, Rt as DISPOSE, S as PowerMeter, Sn as freeze, St as kilowattHours, T as Sensor, Tn as report, Tt as percent, Ut as within, Vt as currentRun, W as devices, Wt as accessor, Xt as OwnEvent, Zt as anyOf, _ as Lock, _n as refuseInComputed, _t as color, a as Button, b as MultiMode, bn as untracked, bt as fahrenheit, c as Cover, cn as Source, ct as Color, d as Fan, dn as Watcher, dt as LightTemperature, en as every, f as Gate, fn as batch, ft as Percent, g as LightSensor, gn as look, gt as celsius, h as Light, hn as isWatched, ht as TemperatureDifference, i as Blind, in as milliseconds, it as currentFile, j as Valve, jt as time, k as Thermostat, l as Device, ln as UnknownValueError, lt as Energy, m as HumiditySensor, mn as enqueue, mt as Temperature, n as Appliance, o as ColorLight, on as Failure, p as Heater, pn as depends, pt as Power, qt as observable$1, r as BatteryPowered, rn as Timer, s as ContactSensor, sn as NODE, st as register, t as AdjustableBlind, tn as listen, u as DimmableLight, ut as Illuminance, v as MediaPlayer, vn as settle, vt as degrees, w as Scene, wn as isCancelled, wt as lux, x as Plug, xt as kelvin, y as MotionSensor, yn as unknown, yt as degreesFahrenheit, zt as Run } from "./shared.js";
 // ../observable/src/collections.ts
 const MISSING = Symbol("missing");
 /** Knows who depends on which key of a map or set. A key takes up space here only while something depends on it. */
@@ -431,4 +431,103 @@ function tell(whom, words) {
 	refuseInComputed("tell");
 	host().tell(currentFile()?.name ?? "", whom, words);
 }
-export { AdjustableBlind, Appliance, BatteryPowered, Blind, Button, Color, ColorLight, ContactSensor, Cover, Device, DimmableLight, Energy, Fan, Gate, Heater, HumiditySensor, Illuminance, Light, LightSensor, LightTemperature, Lock, MediaPlayer, Mode, MotionSensor, MultiMode, Percent, Plug, Power, PowerMeter, RainSensor, Scene, Sensor, SmokeAlarm, Switch, Temperature, TemperatureDifference, TemperatureSensor, Thermostat, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor, anyOf, at, batch, becameTrue, celsius, clock, color, computed, degrees, degreesFahrenheit, delayAsync, devices, event, every, fahrenheit, isCancelled, keep, kelvin, kilowattHours, kilowatts, loaded, lux, observable, observableMap, observableSet, once, percent, scope, sun, tell, time, unknown, untilAsync, untracked, watts, whenever };
+// src/room.ts
+/** So far it may be from the target before a heater goes on or off. Otherwise it would do so every minute. */
+const BAND = degrees(.3);
+/** With so much less than the target, one heater isn't enough, if that lasts. */
+const TOO_COLD = degrees(1);
+const MINUTES_TO_HELP = 30;
+/** Nobody wants a room to be colder or warmer, and a mistake must not heat it to 60°. */
+const LIMITS = [celsius(5), celsius(30)];
+/** Modes in which a heat pump doesn't heat. */
+const NO_HEAT = [
+	"off",
+	"cool",
+	"dry",
+	"fan",
+	"fan_only"
+];
+/**
+* Keeps one temperature in a room. People set it in the app, like at a thermostat:
+*
+*     import { bedroom } from "rooms";
+*     export const temperature = new RoomThermostat(bedroom, { sensors: [bedroomSensor], heatWith: [heatPump, bedroomHeater] });
+*
+* It's in that room in the app, and has its name. Without rooms, give it a name instead.
+* A heat pump that several rooms share belongs to only one of them. If no sensor answers for 15 minutes, switches go off.
+*/
+var RoomThermostat = class extends Thermostat {
+	targetTemperature;
+	mode = new Mode("Mode", ["heat", "off"]);
+	temperature;
+	isHeating;
+	/** The names of those that heat right now. */
+	heatingWith;
+	limits = LIMITS;
+	constructor(room, { sensors = [], heatWith, target = celsius(20) }) {
+		const name = typeof room === "string" ? room : room.name;
+		super(name, typeof room === "string" ? void 0 : room);
+		if (typeof room !== "string") Object.defineProperty(this, "name", {
+			get: () => room.name,
+			enumerable: true
+		});
+		this.targetTemperature = observable(target);
+		const measured = [...sensors, ...sensors.length ? [] : heatWith.filter((heater) => heater instanceof Thermostat)];
+		if (!heatWith.length) throw new TypeError(`“${name}” needs something in heatWith.`);
+		if (!measured.length) throw new TypeError(`“${name}” needs a sensor for the temperature.`);
+		this.temperature = computed(() => average(measured));
+		this.heatingWith = computed(() => heatWith.filter((heater) => heats(heater).ifUnknown(false)).map((heater) => heater.name));
+		this.isHeating = computed(() => this.mode() === "heat" && this.heatingWith().length > 0);
+		const isOn = computed(() => this.mode() === "heat");
+		const wantedTemperature = computed(() => {
+			const wanted = this.targetTemperature();
+			return wanted < LIMITS[0] ? LIMITS[0] : wanted > LIMITS[1] ? LIMITS[1] : wanted;
+		});
+		let wanted = false;
+		const wantsHeat = computed(() => {
+			const [now, target] = [this.temperature(), wantedTemperature()];
+			wanted = now < target.minus(BAND) || wanted && now < target.plus(BAND);
+			return wanted;
+		});
+		const isTooCold = computed(() => this.temperature() < wantedTemperature().minus(TOO_COLD));
+		heatWith.forEach((heater, index) => {
+			const before = heatWith.slice(0, index);
+			const hasWaited = isTooCold.hasBeenTrueFor(`${Math.max(1, index) * MINUTES_TO_HELP} min`);
+			let helped = false;
+			const isNeeded = computed(() => {
+				const [has, wants] = [hasWaited(), wantsHeat()];
+				helped = has || helped && wants;
+				return helped || !before.some(canHeat);
+			});
+			if (heater instanceof Thermostat) {
+				this.keep(heater.targetTemperature, () => {
+					if (!isOn()) return void 0;
+					return isNeeded.ifUnknown(false) ? wantedTemperature() : wantedTemperature().minus(TOO_COLD);
+				});
+				if (heater instanceof MultiMode) this.#follow(heater);
+			} else this.keep(heater.isOn, () => {
+				const [wants, needed] = [wantsHeat(), isNeeded()];
+				return isOn() && wants && needed;
+			}, { failSafe: "off" });
+		});
+	}
+	/** Turns it off and on together with the room. Which mode it has in between is up to people. */
+	#follow(heater) {
+		this.whenever(this.mode.changed, () => {
+			if (this.mode() === "off") heater.mode.set("off");
+			else if (heater.mode.ifUnknown("") === "off") heater.mode.set("heat");
+		});
+	}
+};
+implement(RoomThermostat, () => [MultiMode]);
+function average(all) {
+	const known = all.map((one) => one.temperature.ifUnknown(void 0)).filter((one) => one !== void 0);
+	if (!known.length) return all[0].temperature();
+	return celsius(known.reduce((sum, one) => sum + one.celsius, 0) / known.length);
+}
+const heats = (heater) => heater instanceof Thermostat ? heater.isHeating : heater.isOn;
+function canHeat(heater) {
+	if (!heater.isReachable()) return false;
+	return !(heater instanceof MultiMode) || !NO_HEAT.includes(heater.mode.ifUnknown(""));
+}
+export { AdjustableBlind, Appliance, BatteryPowered, Blind, Button, Color, ColorLight, ContactSensor, Cover, Device, DimmableLight, Energy, Fan, Gate, Heater, HumiditySensor, Illuminance, Light, LightSensor, LightTemperature, Lock, MediaPlayer, Mode, MotionSensor, MultiMode, Percent, Plug, Power, PowerMeter, RainSensor, RoomThermostat, Scene, Sensor, SmokeAlarm, Switch, Temperature, TemperatureDifference, TemperatureSensor, Thermostat, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor, anyOf, at, batch, becameTrue, celsius, clock, color, computed, degrees, degreesFahrenheit, delayAsync, devices, event, every, fahrenheit, isCancelled, keep, kelvin, kilowattHours, kilowatts, loaded, lux, observable, observableMap, observableSet, once, percent, scope, sun, tell, time, unknown, untilAsync, untracked, watts, whenever };

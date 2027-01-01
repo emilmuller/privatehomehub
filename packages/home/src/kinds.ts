@@ -6,6 +6,7 @@ import { currentRun, report, within } from "../../observable/src/inside.ts";
 import { currentFile, register, type File, type Resident } from "./file.ts";
 import { keep, type Keep } from "./keep.ts";
 import { publish } from "./publish.ts";
+import { belongsIn, roomOf, type Room } from "./rooms.ts";
 import type { State } from "./state.ts";
 import { once, whenever } from "./when.ts";
 import type { Color, Illuminance, LightTemperature, Percent, Power, Temperature } from "./units.ts";
@@ -49,10 +50,16 @@ export abstract class Device {
   readonly isReachable: Readable<boolean> = computed(() => true);
   readonly #parts: Virtual;
 
-  /** Makes a virtual device, which shows up in the app like any other. */
-  constructor(name: string) {
+  /** Makes a virtual device, which shows up in the app like any other, and there in this room. */
+  constructor(name: string, room?: Room) {
     this.name = name;
+    if (room) belongsIn(this, room);
     this.#parts = new Virtual(this);
+  }
+
+  /** The room that it's in, if somebody has said so. */
+  get room(): Room | undefined {
+    return roomOf(this);
   }
 
   /** Like `whenever`, but ends with this device. */
@@ -234,6 +241,8 @@ export abstract class Thermostat extends Device {
   abstract readonly targetTemperature: State<Temperature>;
   /** Whether it heats right now. */
   abstract readonly isHeating: Readable<boolean>;
+  /** The lowest and the highest target that people can set in the app. */
+  readonly limits?: readonly [Temperature, Temperature];
 }
 
 /** Something with a few modes to choose from, such as "heat", "cool" and "off". */

@@ -18,6 +18,7 @@ use crate::{
     automations::AllAutomations,
     details::find_cause,
     dial::Dial,
+    heating,
     history::{History, Place},
     page, signs,
     state::{House, act},
@@ -355,6 +356,7 @@ impl Render for Controls {
         let is_own = self.house.read(cx).is_own(self.id);
         // The graph says when it changed, and an offline device hasn't.
         let changed = device.reachable && self.history.is_none() && !is_own;
+        let heats = heating::in_thermostat(&device, cx);
         let details = device.details.inside.is_some().then(|| {
             Button::new("details", "Details").icon(Icon::Info).kind(Kind::Subtle).on_click(move |_, window, cx| {
                 page::show_details(&of, cx);
@@ -385,6 +387,7 @@ impl Render for Controls {
             .children(lamp)
             .children(target(&device, cx))
             .children(modes(&device))
+            .children(heats)
             .children(deeds)
             .children(self.history.clone())
             .children(appliance::belongs(&device, true, cx))

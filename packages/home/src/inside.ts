@@ -5,13 +5,14 @@ import { place } from "./clock.ts";
 import { connect, overview, startFile, stopFile, stopFiles } from "./engine.ts";
 import type { Command, Host } from "./host.ts";
 import { act } from "./publish.ts";
-import { describeDevices, deviceAs, gone, happened, hear, namesFor, type Told } from "./real.ts";
+import { calledInCode, describeDevices, deviceAs, gone, happened, hear, namesFor, type Told } from "./real.ts";
+import { arrange, floorAs, roomAs } from "./rooms.ts";
 import { answered } from "./state.ts";
 
 export { Wait } from "../../observable/src/inside.ts";
 export { implement } from "./kinds.ts";
 export {
-  act, answered, connect, describeDevices, deviceAs, gone, happened, hear, namesFor, overview, place, startFile, stopFile, wake, type Host, type Told,
+  act, answered, arrange, calledInCode, connect, describeDevices, deviceAs, floorAs, gone, happened, hear, namesFor, overview, place, roomAs, startFile, stopFile, wake, type Host, type Told,
 };
 export type { Reason, RuleNow } from "./engine.ts";
 export { RULES } from "./file.ts";
@@ -33,7 +34,7 @@ export function connectTo(call: (what: string, given: string) => string | undefi
 const does = {
   act: (row: string, command: Command) => act(row, command),
   answered: (order: number, problem: string | null) => answered(order, problem ?? undefined),
-  describeDevices, gone, happened, hear, namesFor, overview, stopFiles, wake,
+  arrange, calledInCode, describeDevices, gone, happened, hear, namesFor, overview, stopFiles, wake,
   place: (to: { latitude: number; longitude: number } | null) => place.set(to ?? undefined),
 };
 

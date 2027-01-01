@@ -3,10 +3,11 @@ import { afterEach, test } from "node:test";
 
 import {
   celsius, computed, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
-  Button, ColorLight, Heater, DimmableLight, Switch, watts, type Temperature, type BatteryPowered, Device, tell,
+  Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Switch, watts, type Temperature, type TemperatureSensor,
+  type BatteryPowered, Device, tell,
 } from "../src/index.ts";
 import {
-  act, answer, claims, describeDevices, deviceAs, gone, happened, hear, logged, namesFor, ordered, overview, published, row, run, saved, stopFile,
+  act, answer, arrange, claims, describeDevices, deviceAs, floorAs, gone, happened, hear, logged, namesFor, ordered, overview, published, roomAs, row, run, saved, stopFile,
   told, values,
 } from "./pretend.ts";
 
@@ -223,6 +224,104 @@ test("a virtual thermostat is a thermostat like any other", () => {
   bathroom.dispose();
   assert.equal(claims.size, 0);
   assert.deepEqual(devices.of(Thermostat), []);
+});
+
+test("a room reaches its temperature with what heats it", (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
+  const pump = (target: number, mode = "heat", state = "idle") => ({
+    id: "pump", name: "Heat pump", as: "heatPump",
+    rows: [row("pump/1", "Heat pump", "climate", { value: 19, target, unit: "°C", mode, state, is_on: mode !== "off", can: ["target", "mode"], details: { modes: ["heat", "cool", "off"] } })],
+  });
+  const plug = (is_on: boolean) => ({ id: "plug", name: "Heater", as: "heater", rows: [row("plug/1", "Heater", "switch", { what: "outlet", is_on, can: ["on", "off"] })] });
+  const sensor = (value: number, reachable = true) => ({ id: "sensor", name: "Sensor", as: "sensor", rows: [row("sensor/1", "Sensor", "sensor", { what: "temperature", value, unit: "°C", reachable })] });
+  hear([pump(20), plug(false), sensor(19.5)]);
+  const heater = deviceAs("heater") as Switch;
+  const [heatPump, sensors] = [deviceAs("heatPump") as Thermostat, [deviceAs("sensor") as TemperatureSensor]];
+  const wanted = () => [...claims.values()].map(({ row, state, wanted }) => `${row} ${state} ${wanted ? [wanted.do, wanted.to].filter((one) => one !== undefined).join(" ") : wanted}`);
+
+  // A heater on a plug alone.
+  const { small } = run("small", () => ({ small: new RoomThermostat("Small", { sensors, heatWith: [heater] }) }));
+  assert.deepEqual(wanted(), ["plug/1 isOn on"]);
+  assert.equal([...claims.values()][0]!.failSafe, "off");
+  hear([sensor(20.2)]);
+  assert.deepEqual(wanted(), ["plug/1 isOn on"], "it goes on until it is a bit warmer");
+  hear([sensor(20.3)]);
+  assert.deepEqual(wanted(), ["plug/1 isOn off"]);
+  hear([sensor(19.8)]);
+  assert.deepEqual(wanted(), ["plug/1 isOn off"], "and waits until it is a bit colder");
+  hear([sensor(19.8, false)]);
+  assert.deepEqual(wanted(), ["plug/1 isOn undefined"], "nobody knows it, so the plug goes off after a while");
+  hear([sensor(19.6)]);
+  const shown = () => published.get("small/small")!;
+  assert.deepEqual([shown().kind, shown().mode, shown().details.modes, shown().can], ["climate", "heat", ["heat", "off"], ["target", "mode"]]);
+  assert.deepEqual([...published.keys()].filter((key) => key.startsWith("small")), ["small/small"], "it is one device");
+  assert.ok(act("small/small", { do: "mode", to: "off" }));
+  assert.deepEqual(wanted(), ["plug/1 isOn off"]);
+  assert.ok(small instanceof MultiMode && small instanceof Thermostat);
+  small.dispose();
+
+  // The heat pump does it, and the heater helps when that isn't enough.
+  const { living } = run("living", () => ({ living: new RoomThermostat("Living room", { sensors, heatWith: [heatPump, heater] }) }));
+  living.targetTemperature.set(celsius(22));
+  assert.deepEqual(wanted(), ["pump/1 targetTemperature target 22", "plug/1 isOn off"]);
+  context.mock.timers.tick(29 * 60_000);
+  assert.deepEqual(wanted()[1], "plug/1 isOn off");
+  context.mock.timers.tick(60_000);
+  assert.deepEqual(wanted()[1], "plug/1 isOn on", "half an hour is long enough");
+  const through = () => published.get("living/living")!.details.through;
+  assert.deepEqual(through(), []);
+  hear([pump(22, "heat", "heating"), plug(true)]);
+  assert.deepEqual([through(), published.get("living/living")!.state], [["Heat pump", "Heater"], "heating"]);
+  hear([sensor(21.5)]);
+  assert.deepEqual(wanted()[1], "plug/1 isOn on", "it helps until the room is warm");
+  hear([sensor(22.3)]);
+  assert.deepEqual(wanted()[1], "plug/1 isOn off");
+  hear([sensor(21.5)]);
+  assert.deepEqual(wanted()[1], "plug/1 isOn off");
+  // In summer it only cools.
+  hear([pump(22, "cool")]);
+  assert.deepEqual(wanted()[1], "plug/1 isOn on");
+  hear([pump(22, "heat")]);
+  ordered.length = 0;
+  living.mode.set("off");
+  assert.deepEqual([ordered.map(({ row, command }) => `${row} ${command.do} ${command.to}`), wanted()], [["pump/1 mode off"], ["pump/1 targetTemperature null", "plug/1 isOn off"]]);
+  living.dispose();
+  assert.throws(() => run("none", () => ({ it: new RoomThermostat("None", { heatWith: [heater] }) })), /needs a sensor/);
+});
+
+test("rules know the rooms, and a room knows its devices", () => {
+  const sofa = lamp(false);
+  const plug = { id: "plug", name: "Heater", as: "heater", rows: [row("plug/1", "Heater", "switch", { what: "outlet", is_on: false, can: ["on", "off"] })] };
+  const sensor = { id: "sensor", name: "Sensor", as: "sensor", rows: [row("sensor/1", "Sensor", "sensor", { what: "temperature", value: 19, unit: "°C" })] };
+  hear([sofa, plug, sensor]);
+  const layout = (name: string, places: Record<string, string>) => ({
+    floors: [{ id: "f1", name: "Upstairs", as: "upstairs" }],
+    rooms: [{ id: "r1", name, as: "bedroom", floor: "f1" }, { id: "r2", name: "Attic", as: "attic" }],
+    places,
+  });
+  arrange(layout("Bedroom", { "plug/1": "r1", "sensor/1": "r1" }));
+  const [bedroom, upstairs, heater] = [roomAs("bedroom"), floorAs("upstairs"), deviceAs("heater")];
+  assert.ok(heater.room === bedroom && bedroom.floor === upstairs);
+  assert.equal(deviceAs(sofa.as).room, undefined);
+  assert.deepEqual([...upstairs.devices].map(({ name }) => name), ["Heater", "Sensor"]);
+  assert.deepEqual(upstairs.rooms.map(({ name }) => name), ["Bedroom"]);
+  assert.deepEqual([roomAs("gone").name, [...roomAs("gone").devices]], ["Gone", []]);
+
+  const { temperature, count } = run("bedroom", () => ({
+    temperature: new RoomThermostat(bedroom, { sensors: [deviceAs("sensor") as TemperatureSensor], heatWith: [heater as Switch], target: celsius(18) }),
+    count: computed(() => bedroom.devices.of(Switch).length),
+  }));
+  const shown = () => published.get("bedroom/temperature")!;
+  assert.deepEqual([shown().name, shown().room_id, shown().target, shown().details.through], ["Bedroom", "r1", 18, []]);
+  assert.equal(count(), 1);
+  assert.ok(temperature.room === bedroom);
+  arrange(layout("Oscar's room", { "sensor/1": "r1", "bedroom/temperature": "r2" }));
+  assert.equal(shown().name, "Oscar's room", "it has the name of its room");
+  assert.equal(count(), 0);
+  assert.ok(temperature.room === roomAs("attic"), "people decide where something is");
+  assert.equal(shown().room_id, "r1");
+  arrange({ floors: [], rooms: [], places: {} });
+  temperature.dispose();
 });
 
 test("mistakes are said where they are, and what works goes on", () => {

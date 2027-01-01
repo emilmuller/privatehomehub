@@ -21,7 +21,7 @@ use hub_views::house::{Over, arranged, dragged, groups, ideas, place_in, things}
 use uuid::Uuid;
 
 use crate::{
-    add,
+    add, heating,
     page::{self, sign_of},
     signs,
     state::House,
@@ -232,6 +232,14 @@ fn menu_of(id: Uuid, is_sorting: bool, place: Point<Pixels>, window: &mut Window
         Picked::from("Add devices").icon(Icon::Add),
         Box::new(move |window, cx| choose_devices(&named, window, cx)),
     ));
+    if heating::may_set(cx) {
+        let is_there = House::of(cx).read(cx).heating(id).is_some();
+        let words = if is_there { "Edit heating" } else { "Set up heating" };
+        options.push((
+            Picked::from(words).icon(Icon::Named("thermostat")),
+            Box::new(move |window, cx| heating::open(id, None, window, cx)),
+        ));
+    }
     if may_arrange(cx) {
         let (named, moved) = (room.clone(), room.clone());
         options.push((

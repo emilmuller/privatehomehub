@@ -5,6 +5,7 @@ mod appliances;
 pub mod automations;
 mod firmware;
 mod graph;
+pub mod heating;
 pub mod importing;
 mod notes;
 mod plugins;

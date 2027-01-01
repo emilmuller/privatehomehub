@@ -26,6 +26,7 @@ mod details;
 mod dial;
 mod element;
 mod form;
+mod heating;
 mod history;
 mod import;
 mod page;

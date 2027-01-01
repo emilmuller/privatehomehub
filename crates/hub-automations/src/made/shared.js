@@ -2299,15 +2299,25 @@ function belongsTo(state, row, name) {
 	});
 }
 const rowOf = (state) => rows.get(state);
-/** What the host has to know to keep this state of a real device. */
-function claimOf(state) {
+/** What people can set of a virtual device, or a value of the home's own. */
+const offered = /* @__PURE__ */ new WeakMap();
+const offer = (state, claimed) => void offered.set(state[NODE], claimed);
+const isVirtual = (state) => offered.has(state[NODE]);
+/**
+* What the host has to know to keep this state equal to something. A file decides about what it has made itself, and that
+* needs no claim. For all others, a virtual device is like a real one: several can want something, and people come first.
+*/
+function claimOf(state, file) {
 	const node = state[NODE];
-	const real = node && reals.get(node);
-	return real && {
+	if (!node) return void 0;
+	const real = reals.get(node);
+	if (real) return {
 		row: real.row,
 		state: real.name,
 		order: real.order
 	};
+	const own = offered.get(node);
+	return own && own.file !== file ? own : void 0;
 }
 // src/keep.ts
 const MOST_IN_A_ROW = 1e3;
@@ -2334,11 +2344,11 @@ var OwnKeep = class {
 		this.label = label;
 		this.state = state;
 		this.wanted = valueOf(wanted) ?? new Derived(wanted, label);
-		const claim = claimOf(state);
+		const claim = claimOf(state, this.#file?.name);
 		const at = fileAt((/* @__PURE__ */ new Error()).stack);
 		let tell;
-		if (priority && !claim) throw new Error("priority is only for a device that is not virtual");
-		if (failSafe && claim?.state !== "isOn") throw new Error("failSafe is only for the isOn of a device that is not virtual");
+		if (priority && !claim) throw new Error("priority is not for what this file makes itself");
+		if (failSafe && (claim?.state !== "isOn" || isVirtual(state))) throw new Error("failSafe is only for the isOn of a device that is not virtual");
 		if (claim) {
 			const id = this.claim = ++claims;
 			const of = {
@@ -2407,6 +2417,99 @@ var Watcher = class extends ValueWatcher {
 function keep(state, wanted, options = {}) {
 	return new OwnKeep(state, wanted, options);
 }
+// src/words.ts
+/** What people read instead of a name in code, such as `Target temperature` for `targetTemperature`. */
+function wordsOf(name) {
+	const words = name.replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2").replaceAll("_", " ").toLowerCase();
+	return words.charAt(0).toUpperCase() + words.slice(1);
+}
+const camelCase = (words) => {
+	return words.normalize("NFC").split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((part, index) => {
+		const small = part === part.toUpperCase() ? part.toLowerCase() : part;
+		return index ? small.charAt(0).toUpperCase() + small.slice(1) : small.charAt(0).toLowerCase() + small.slice(1);
+	}).join("");
+};
+// src/rooms.ts
+const layout = new Source({
+	floors: [],
+	rooms: [],
+	places: {}
+}, void 0);
+const now$1 = accessor(layout, readable);
+function arrange(next) {
+	layout.set(next);
+}
+/** A room of the home. Rules get it by its name: `import { bedroom } from "rooms"`. */
+var Room = class {
+	#as;
+	/** All devices in it: `bedroom.devices.of(Light)`. */
+	devices;
+	constructor(as) {
+		this.#as = as;
+		this.devices = among((device) => device.room === this);
+	}
+	get #now() {
+		return now$1().rooms.find((room) => room.as === this.#as);
+	}
+	/** What people call it. */
+	get name() {
+		return this.#now?.name ?? wordsOf(this.#as);
+	}
+	/** The floor that it's on, if somebody has said so. */
+	get floor() {
+		const floor = now$1().floors.find(({ id }) => id === this.#now?.floor);
+		return floor && floorAs(floor.as);
+	}
+};
+/** A floor of the home. Rules get it by its name: `import { upstairs } from "floors"`. */
+var Floor = class {
+	#as;
+	/** All devices in its rooms: `upstairs.devices.of(Light)`. */
+	devices;
+	constructor(as) {
+		this.#as = as;
+		this.devices = among((device) => device.room?.floor === this);
+	}
+	/** What people call it. */
+	get name() {
+		return now$1().floors.find(({ as }) => as === this.#as)?.name ?? wordsOf(this.#as);
+	}
+	get rooms() {
+		return now$1().rooms.map(({ as }) => roomAs(as)).filter((room) => room.floor === this);
+	}
+};
+const rooms = /* @__PURE__ */ new Map();
+const floors = /* @__PURE__ */ new Map();
+/** The room with this name in code. One that was removed is there all the same, without any devices. */
+function roomAs(name) {
+	let room = rooms.get(name);
+	if (!room) rooms.set(name, room = new Room(name));
+	return room;
+}
+function floorAs(name) {
+	let floor = floors.get(name);
+	if (!floor) floors.set(name, floor = new Floor(name));
+	return floor;
+}
+/** The keys of the parts that a device object stands for. */
+const keys = /* @__PURE__ */ new WeakMap();
+/** Where the code of a virtual device says that it belongs. */
+const said = /* @__PURE__ */ new WeakMap();
+const hasKeys = (device, its) => void keys.set(device, its);
+const belongsIn = (device, room) => void said.set(device, room);
+/** The id of that room, if it is still there. */
+const saidRoom = (device) => {
+	const room = said.get(device);
+	return room && now$1().rooms.find(({ as }) => roomAs(as) === room)?.id;
+};
+function roomOf(device) {
+	const { rooms, places } = now$1();
+	for (const key of keys.get(device) ?? []) {
+		const room = Object.hasOwn(places, key) && rooms.find(({ id }) => id === places[key]);
+		if (room) return roomAs(room.as);
+	}
+	return said.get(device);
+}
 // src/table.ts
 const property = (property) => property;
 /** Yes or no, with a word for each. */
@@ -2455,6 +2558,13 @@ const targetTemperature = property({
 	}),
 	can: ["target"],
 	take: ({ do: name, to: value }) => name === "target" ? celsius(Number(value)) : void 0
+});
+/** Which devices do the work right now, by what people call them. */
+const through = property({
+	from: () => void 0,
+	into(row, value) {
+		row.details.through = [...value];
+	}
 });
 const does = (states, idle) => ({
 	from: ({ state }) => state === void 0 ? void 0 : states.includes(state),
@@ -2641,7 +2751,8 @@ function make() {
 			properties: {
 				temperature,
 				targetTemperature,
-				isHeating: does(["heating"], "idle")
+				isHeating: does(["heating"], "idle"),
+				heatingWith: through
 			}
 		},
 		{
@@ -2787,18 +2898,6 @@ function withoutParents(specs) {
 	const isParent = (one) => specs.some((other) => other !== one && one.kind.prototype.isPrototypeOf(other.kind.prototype));
 	return specs.filter((spec) => !isParent(spec));
 }
-// src/words.ts
-/** What people read instead of a name in code, such as `Target temperature` for `targetTemperature`. */
-function wordsOf(name) {
-	const words = name.replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2").replaceAll("_", " ").toLowerCase();
-	return words.charAt(0).toUpperCase() + words.slice(1);
-}
-const camelCase = (words) => {
-	return words.normalize("NFC").split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((part, index) => {
-		const small = part === part.toUpperCase() ? part.toLowerCase() : part;
-		return index ? small.charAt(0).toUpperCase() + small.slice(1) : small.charAt(0).toLowerCase() + small.slice(1);
-	}).join("");
-};
 // src/real.ts
 /** Decides what a device is. One with two sockets has two parts, and one that measures two things is both kinds at once. */
 function planOf(rows) {
@@ -2904,10 +3003,11 @@ var Real = class {
 			});
 		}
 	}
-	#object(name, { specs, from }) {
+	#object(name, { specs, from, rows }) {
 		const kinds = specs.length ? specs.map((spec) => spec.kind) : [Device];
 		const device = Object.create(prototypeOf(kinds));
 		setKinds(device, kinds);
+		hasKeys(device, rows.length ? rows : [...this.rows.keys()]);
 		device["name"] = name;
 		device["isReachable"] = computed(() => this.#isReachable());
 		for (const spec of specs) {
@@ -3021,10 +3121,15 @@ function* everything(kind = Device) {
 	}
 	for (const device of virtual) if (device instanceof kind) yield device;
 }
-const devices = {
-	[Symbol.iterator]: () => everything()[Symbol.iterator](),
-	of: (kind) => [...everything(kind)]
+/** Those devices for which something is true right now. */
+const among = (fits) => {
+	const all = (kind) => [...everything(kind)].filter(fits);
+	return {
+		[Symbol.iterator]: () => all()[Symbol.iterator](),
+		of: (kind) => all(kind)
+	};
 };
+const devices = among(() => true);
 /** The device with this name in code. One that was removed is there all the same, so that the rest of a file still works. */
 function deviceAs(name) {
 	for (const real of known.values()) if (real.as === name) return real.device;
@@ -3098,6 +3203,11 @@ const RESERVED = [
 	"eval",
 	"undefined"
 ];
+/** How code gets at each part of these devices, such as `powerStrip.plug1`, by the key of the part. */
+function calledInCode(all) {
+	const parts = all.flatMap(({ as, rows }) => planOf(rows).flatMap(({ part, rows }) => rows.map((key) => [key, part ? `${as}.${part}` : as])));
+	return Object.fromEntries(parts);
+}
 /** What TypeScript has to know about the devices: the module `devices`. */
 function describeDevices(all) {
 	const kinds = /* @__PURE__ */ new Set();
@@ -3128,6 +3238,7 @@ function now(value) {
 function plain(value) {
 	if (value instanceof Amount) return Number(value);
 	if (value instanceof Color) return value.hex;
+	if (Array.isArray(value)) return value.length ? value.map(plain).join(", ") : "None";
 	return value === void 0 || value === unknown || typeof value === "function" ? null : value;
 }
 var Publisher = class extends ValueWatcher {
@@ -3164,11 +3275,13 @@ const empty = (key, name, kind, what) => ({
 function publish(file, key, device) {
 	const kinds = kindsOf(device);
 	const specs = withoutParents(table().filter((spec) => kinds.includes(spec.kind)));
-	const main = specs.filter((spec) => spec.as);
-	const aside = specs.filter((spec) => !spec.as);
+	const isAlone = (spec) => spec.as && (spec.kind !== MultiMode || specs.filter((one) => one.as).length === 1);
+	const main = specs.filter(isAlone);
+	const aside = specs.filter((spec) => !isAlone(spec));
 	const all = device;
 	const rowKey = (index) => `${file}/${key}${index ? `/${index + 1}` : ""}`;
 	const keys = (main.length ? main : [void 0]).map((_, index) => rowKey(index));
+	hasKeys(device, keys);
 	const fill = (row, { properties, acts }) => {
 		for (const [name, property] of Object.entries(properties)) {
 			const value = all[name];
@@ -3178,13 +3291,28 @@ function publish(file, key, device) {
 			if (is !== void 0) property.into(row, is);
 			if (!row.details.graph || !isMeasured && row.value !== void 0) row.details.graph = name;
 			if ("set" in value) row.can.push(...property.can ?? []);
+			if ("modes" in value) row.details.modes = [...value.modes];
 		}
 		for (const [method, command] of Object.entries(acts ?? {})) if (typeof all[method] === "function") row.can.push(command);
 	};
+	const offerAll = (row, { properties }) => {
+		for (const [name, { order }] of Object.entries(properties)) {
+			const state = all[name];
+			if (order && isValue(state) && "set" in state) offer(state, {
+				file,
+				row,
+				state: name,
+				order: (value) => order(value, { unit: "°C" })
+			});
+		}
+	};
+	main.forEach((spec, index) => offerAll(rowKey(index), spec));
+	if (main.length) aside.forEach((spec) => offerAll(rowKey(0), spec));
 	const values = Object.entries(all).filter((entry) => isValue(entry[1]));
 	main.forEach((spec, index) => {
 		takers.set(rowKey(index), (command) => {
-			for (const [name, property] of Object.entries(spec.properties)) {
+			const properties = index ? [spec.properties] : [spec, ...aside].map((one) => one.properties);
+			for (const [name, property] of properties.flatMap((all) => Object.entries(all))) {
 				const value = property.take?.(command);
 				const state = all[name];
 				if (value === void 0 || !isValue(state) || !("set" in state)) continue;
@@ -3196,6 +3324,7 @@ function publish(file, key, device) {
 			return method !== void 0;
 		});
 	});
+	const limits = device instanceof Thermostat ? device.limits : void 0;
 	const leave = untracked(() => addVirtual(device));
 	const stop = show(file, keys, () => {
 		const rows = main.map((spec, index) => {
@@ -3203,10 +3332,17 @@ function publish(file, key, device) {
 			if (index) row.name = `${device.name} ${(spec.as.what ?? spec.as.kind).replaceAll("_", " ")}`;
 			fill(row, spec);
 			if (!index) aside.forEach((spec) => fill(row, spec));
+			if (limits && row.target !== void 0) Object.assign(row.details, {
+				least: limits[0].celsius,
+				most: limits[1].celsius,
+				step: .5
+			});
 			row.reachable = device.isReachable.ifUnknown(false);
 			return row;
 		});
 		if (!rows.length) rows.push(empty(rowKey(0), device.name, "other"));
+		const room = saidRoom(device);
+		if (room) for (const row of rows) row.room_id = room;
 		return [rows, values.filter(([name]) => name !== "isReachable").map(([name, value]) => {
 			const is = now(value);
 			return {
@@ -3242,6 +3378,18 @@ function publishValue(file, key, value, options) {
 		own.set(next);
 		return true;
 	};
+	offer(value, {
+		file,
+		row,
+		state: options ? "mode" : "value",
+		order: (next) => options ? {
+			do: "mode",
+			to: next
+		} : typeof next === "boolean" ? { do: next ? "on" : "off" } : {
+			do: "target",
+			to: Number(next)
+		}
+	});
 	takers.set(row, ({ do: name, to: given }) => {
 		const before = untracked(() => now(value));
 		if (options) return name === "mode" && options.includes(String(given)) && set(String(given));
@@ -3337,10 +3485,15 @@ var Device = class {
 	/** Whether it answers. While it doesn't, its values are unknown. */
 	isReachable = computed(() => true);
 	#parts;
-	/** Makes a virtual device, which shows up in the app like any other. */
-	constructor(name) {
+	/** Makes a virtual device, which shows up in the app like any other, and there in this room. */
+	constructor(name, room) {
 		this.name = name;
+		if (room) belongsIn(this, room);
 		this.#parts = new Virtual(this);
+	}
+	/** The room that it's in, if somebody has said so. */
+	get room() {
+		return roomOf(this);
 	}
 	/** Like `whenever`, but ends with this device. */
 	whenever = (what, action, ...options) => this.#parts.scope.run(() => whenever(what, action, ...options));
@@ -3455,7 +3608,10 @@ var Gate = class extends Cover {};
 /** A door lock. Rules can lock it, and only people can unlock it. */
 var Lock = class extends Device {};
 /** Something that keeps a temperature. */
-var Thermostat = class extends Device {};
+var Thermostat = class extends Device {
+	/** The lowest and the highest target that people can set in the app. */
+	limits;
+};
 /** Something with a few modes to choose from, such as "heat", "cool" and "off". */
 var MultiMode = class extends Device {};
 var Valve = class extends Device {};
@@ -3488,4 +3644,4 @@ var LightSensor = class extends Device {};
 var Sensor = class extends Device {};
 /** Anything else that says yes or no. */
 var YesNoSensor = class extends Device {};
-export { RULES as $, Timer as $t, Vacuum as A, OwnReaction as At, publishValue as B, accessor as Bt, RainSensor as C, watts as Ct, Switch as D, time as Dt, SmokeAlarm as E, sun as Et, implement as F, Run as Ft, happened as G, Happening as Gt, deviceAs as H, computed as Ht, once as I, Wait as It, OwnKeep as J, becameTrue as Jt, hear as K, OwnEvent as Kt, whenever as L, currentRun as Lt, WaterSensor as M, onActivity as Mt, WhiteLight as N, onError as Nt, TemperatureSensor as O, connect as Ot, YesNoSensor as P, DISPOSE as Pt, File as Q, Alarm as Qt, act as R, scope as Rt, PowerMeter as S, unitOf as St, Sensor as T, place as Tt, devices as U, observable as Ut, describeDevices as V, clock as Vt, gone as W, readable as Wt, answered as X, every as Xt, keep as Y, event as Yt, rowOf as Z, listen as Zt, Lock as _, valueOf as _n, kelvin as _t, Button as a, UnknownValueError as an, Energy as at, MultiMode as b, isCancelled as bn, lux as bt, Cover as c, batch as cn, Percent as ct, Fan as d, isWatched as dn, TemperatureDifference as dt, milliseconds as en, currentFile as et, Gate as f, look as fn, celsius as ft, LightSensor as g, untracked as gn, fahrenheit as gt, Light as h, unknown as hn, degreesFahrenheit as ht, Blind as i, Source as in, Color as it, Valve as j, rememberConditions as jt, Thermostat as k, host as kt, Device as l, depends as ln, Power as lt, HumiditySensor as m, settle as mn, degrees as mt, Appliance as n, Failure as nn, files as nt, ColorLight as o, Value as on, Illuminance as ot, Heater as p, refuseInComputed as pn, color as pt, namesFor as q, anyOf as qt, BatteryPowered as r, NODE as rn, register as rt, ContactSensor as s, Watcher$1 as sn, LightTemperature as st, AdjustableBlind as t, Derived as tn, fileAt as tt, DimmableLight as u, enqueue as un, Temperature as ut, MediaPlayer as v, freeze as vn, kilowattHours as vt, Scene as w, at as wt, Plug as x, report as xn, percent as xt, MotionSensor as y, same as yn, kilowatts as yt, plain as z, within as zt };
+export { keep as $, event as $t, Vacuum as A, sun as At, publishValue as B, Wait as Bt, RainSensor as C, same as Cn, kilowatts as Ct, Switch as D, watts as Dt, SmokeAlarm as E, unitOf as Et, implement as F, rememberConditions as Ft, gone as G, clock as Gt, describeDevices as H, scope as Ht, once as I, onActivity as It, namesFor as J, readable as Jt, happened as K, computed as Kt, whenever as L, onError as Lt, WaterSensor as M, connect as Mt, WhiteLight as N, host as Nt, TemperatureSensor as O, at as Ot, YesNoSensor as P, OwnReaction as Pt, OwnKeep as Q, becameTrue as Qt, act as R, DISPOSE as Rt, PowerMeter as S, freeze as Sn, kilowattHours as St, Sensor as T, report as Tn, percent as Tt, deviceAs as U, within as Ut, calledInCode as V, currentRun as Vt, devices as W, accessor as Wt, floorAs as X, OwnEvent as Xt, arrange as Y, Happening as Yt, roomAs as Z, anyOf as Zt, Lock as _, refuseInComputed as _n, color as _t, Button as a, Derived as an, fileAt as at, MultiMode as b, untracked as bn, fahrenheit as bt, Cover as c, Source as cn, Color as ct, Fan as d, Watcher$1 as dn, LightTemperature as dt, every as en, answered as et, Gate as f, batch as fn, Percent as ft, LightSensor as g, look as gn, celsius as gt, Light as h, isWatched as hn, TemperatureDifference as ht, Blind as i, milliseconds as in, currentFile as it, Valve as j, time as jt, Thermostat as k, place as kt, Device as l, UnknownValueError as ln, Energy as lt, HumiditySensor as m, enqueue as mn, Temperature as mt, Appliance as n, Alarm as nn, File as nt, ColorLight as o, Failure as on, files as ot, Heater as p, depends as pn, Power as pt, hear as q, observable as qt, BatteryPowered as r, Timer as rn, RULES as rt, ContactSensor as s, NODE as sn, register as st, AdjustableBlind as t, listen as tn, rowOf as tt, DimmableLight as u, Value as un, Illuminance as ut, MediaPlayer as v, settle as vn, degrees as vt, Scene as w, isCancelled as wn, lux as wt, Plug as x, valueOf as xn, kelvin as xt, MotionSensor as y, unknown as yn, degreesFahrenheit as yt, plain as z, Run as zt };

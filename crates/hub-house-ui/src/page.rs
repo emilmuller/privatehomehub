@@ -34,7 +34,7 @@ use crate::{
     automations::{self, AUTOMATION, AllAutomations, AutomationPage},
     controls,
     details::Details,
-    import, signs,
+    heating, import, signs,
     state::{House, act},
     tile::{MenuOn, Tiles, menu},
     update,
@@ -353,20 +353,29 @@ impl HousePage {
                 None => name.into_any_element(),
             }
         });
-        let has_heading = name.is_some() || off.is_some();
+        let warms = id.filter(|id| is_alone && heating::may_set(cx) && heating::is_worth_it(*id, cx)).map(|id| {
+            let set = Button::new("heating", "Set up heating").icon(Icon::Named("thermostat")).kind(Kind::Subtle);
+            set.on_click(move |_, window, cx| heating::open(id, None, window, cx))
+        });
+        let has_heading = name.is_some() || off.is_some() || warms.is_some();
+        // A room that keeps its temperature says what it is doing about it.
+        let heats = id.filter(|_| !is_alone).and_then(|id| heating::says(id, cx));
         let warm = room.warmth.as_ref().filter(|_| !is_alone);
-        let warm = warm.map(|(value, unit)| house::measure(*value, Some(unit), region()));
+        let warm = heats.or_else(|| warm.map(|(value, unit)| house::measure(*value, Some(unit), region())));
         let heading = has_heading.then(|| {
             div()
                 .flex()
                 .items_center()
                 .gap(px(10.))
                 .min_h(style.metrics.control_height)
-                .child(div().flex_1().min_w_0().flex().items_baseline().gap(px(10.)).children(name).children(
-                    warm.map(|warm| div().flex_none().text_body(&style).text_color(c.text_secondary).child(warm)),
-                ))
+                .child(div().flex_1().min_w_0().flex().items_baseline().gap(px(10.)).children(name).children(warm.map(
+                    |warm| {
+                        div().flex_1().min_w_0().truncate().text_body(&style).text_color(c.text_secondary).child(warm)
+                    },
+                )))
                 .children(start)
                 .children(sorts)
+                .children(warms)
                 .children(off)
         });
         let of = |devices: &[&Device]| -> Vec<Device> { devices.iter().map(|device| (*device).clone()).collect() };
@@ -653,7 +662,8 @@ impl Render for HousePage {
         }
         let hidden = all.iter().filter(|device| device.hidden && device.part_of.is_none()).count();
         let layout = house.layout();
-        let rooms = rooms(&all, &layout, self.with_hidden);
+        let sorted = heating::in_rooms(all.to_vec(), cx);
+        let rooms = rooms(&sorted, &layout, self.with_hidden);
         // A room can go away while somebody looks at it, and then this is the whole house again.
         let is_there = match self.place {
             Place::Everywhere => true,
@@ -680,8 +690,10 @@ impl Render for HousePage {
                 Place::Room(id) => {
                     let room = rooms.iter().find(|room| room.id == Some(id));
                     let floor = room.and_then(|room| room.floor).map(|floor| floor.name.clone());
-                    let warmth = room.and_then(|room| room.warmth.as_ref());
-                    let warmth = warmth.map(|(value, unit)| house::measure(*value, Some(unit), region()));
+                    let warmth = heating::says(id, cx).or_else(|| {
+                        let (value, unit) = room.and_then(|room| room.warmth.as_ref())?;
+                        Some(house::measure(*value, Some(unit), region()))
+                    });
                     let about: Vec<String> = floor.into_iter().chain(warmth).collect();
                     (room.and_then(|room| room.name).map(str::to_owned), about.join(" · "))
                 }
@@ -795,7 +807,8 @@ impl HousePage {
     fn devices(&mut self, seen: &Seen, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let house = self.house.read(cx);
         let (all, layout) = (Rc::new(house.devices().unwrap_or_default()), house.layout());
-        let rooms = rooms(&all, &layout, self.with_hidden);
+        let sorted = heating::in_rooms(all.to_vec(), cx);
+        let rooms = rooms(&sorted, &layout, self.with_hidden);
         let is_seen = |room: &Room<'_>| match seen.place {
             Place::Everywhere => true,
             Place::Floor(id) => room.floor.is_some_and(|floor| floor.id == id),

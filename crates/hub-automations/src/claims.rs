@@ -252,6 +252,8 @@ pub(crate) struct Claims {
     touched: BTreeSet<Place>,
     /// What a device should still be told, because it wasn't there.
     owed: BTreeSet<Place>,
+    /// The rows that don't know any more what they were told, until the next time that everything is settled.
+    anew: BTreeSet<String>,
     hands: BTreeMap<Place, Hand>,
 }
 
@@ -268,6 +270,9 @@ impl Claims {
     pub fn set(&mut self, id: ClaimId, order: (usize, u64), of: Of, place: Place, wish: Wish, now: Instant) {
         self.touched.insert(place.clone());
         self.places.entry(id).or_default().insert(place.clone());
+        if self.anew.contains(&place.row) {
+            self.owed.insert(place.clone());
+        }
         let claims = self.by_place.entry(place).or_default();
         let unknown_since = (wish == Wish::Unknown).then_some(now);
         match claims.iter_mut().find(|claim| claim.id == id) {
@@ -463,6 +468,15 @@ impl Claims {
         }
     }
 
+    /// A device doesn't know any more what it was told. It hears that again.
+    pub fn begins_anew(&mut self, row: &str) {
+        let places: Vec<_> = self.by_place.keys().filter(|place| place.row == row).cloned().collect();
+        self.owed.extend(places.iter().cloned());
+        self.touched.extend(places);
+        // The rules about it may only come now, together with it.
+        self.anew.insert(row.into());
+    }
+
     /// A device is there again.
     pub fn is_back(&mut self, row: &str) {
         self.touched.extend(self.owed.iter().filter(|place| place.row == row).cloned());
@@ -510,6 +524,7 @@ impl Claims {
     /// What to tell which device, and what to save, after one or more changes.
     pub fn settle(&mut self, is_there: impl Fn(&str) -> bool) -> (Vec<ToTell>, Vec<ToSave>) {
         let (mut tell, mut save) = (Vec::new(), Vec::new());
+        self.anew.clear();
         for place in std::mem::take(&mut self.touched) {
             let claims = self.by_place.get(&place).map(Vec::as_slice).unwrap_or_default();
             let Some((claim, command)) = decides(claims) else {

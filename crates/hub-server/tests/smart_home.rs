@@ -19,14 +19,15 @@ use hub_client::{
         house::{
             AUTOMATIC, AskGraph, AskPreview, AutomationState, ByHand, ChangeAppliance, ChangeDevice, Command, Contact,
             ContactState, Device, DeviceDetails, DeviceKind, Graph, GraphColumn, HOUSE, InBackup, Inside, Link,
-            NewAppliance, OldAutomation, OldKind, OtherSystem, PreviewStep, SaveAutomation, UseDevice, inside_topic,
+            NewAppliance, OldAutomation, OldKind, OtherSystem, PreviewStep, SaveAutomation, SetRoomHeating, UseDevice,
+            inside_topic,
         },
         plugins::{BuildPlugin, Step},
     },
 };
 use hub_house_line::{
-    Appliance, Ask, Door, FileNow, Floor, Guest, GuestNow, News, PreviewRow, Row, RuleFile, RuleLine, RulesNow,
-    RulesPreview,
+    Appliance, Ask, Door, FileNow, Floor, Guest, GuestNow, InCode, News, PreviewRow, Rooms, Row, RuleFile, RuleLine,
+    RulesNow, RulesPreview,
 };
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
@@ -64,7 +65,7 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
     let named = |ask: &Ask| if let Ask::Rename { name, .. } = ask { Some(name.clone()) } else { None };
     let name = asked.lock().iter().rev().find_map(named);
     let answer = async {
-        let (mut files, mut by_hand) = (Vec::new(), HashMap::new());
+        let (mut files, mut by_hand, mut rooms) = (Vec::new(), HashMap::new(), Rooms::default());
         while let Some((ask, reply)) = caller.next().await {
             asked.lock().push(ask.clone());
             let answer = match ask {
@@ -124,6 +125,16 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                     };
                     json!(RulesPreview { rows: vec![row], ..RulesPreview::default() })
                 }
+                Ask::Rooms { rooms: new } => {
+                    rooms = new;
+                    Value::Null
+                }
+                // Everything here is called after its name.
+                Ask::InCode if rooms.layout.rooms.iter().any(|room| room.name == "Bedroom") => json!(InCode {
+                    parts: [(format!("{device}/1"), "heater".into()), (format!("{device}/2"), "sensor".into())].into(),
+                    rooms: rooms.layout.rooms.iter().map(|room| (room.id, room.name.to_lowercase())).collect(),
+                    ..InCode::default()
+                }),
                 // The check of the types needs a compiler from the internet.
                 Ask::InCode => {
                     reply.send(Err("No types here".into()));
@@ -390,6 +401,85 @@ async fn a_lamp_is_shown_instead_of_its_plug() {
     anna.undo_change(removed.change).await.unwrap();
     let back = when(&anna, "The tree being back", |one| one.id == tree.id && one.reachable).await;
     assert_eq!((back.parts, back.room_id), (Some(vec![plug.id]), plug.room_id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_room_keeps_its_temperature() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (say, says) = mpsc::unbounded_channel();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
+    let heater = when(&emil, "The heater being there", |device| device.name == "Heater").await;
+    let sensor = Row {
+        key: format!("{device}/2"),
+        name: "Sensor".into(),
+        kind: DeviceKind::Sensor,
+        what: Some("temperature".into()),
+        room: Some("Bedroom".into()),
+        value: Some(19.),
+        unit: Some("°C".into()),
+        reachable: true,
+        ..Row::default()
+    };
+    say.send(News::Changed { rows: vec![sensor] }).unwrap();
+    let sensor = when(&emil, "The sensor being there", |device| device.name == "Sensor").await;
+    let (hall, bedroom) = (heater.room_id.unwrap(), sensor.room_id.unwrap());
+
+    // The automations know the rooms and what is in them.
+    let is_said =
+        |ask: &Ask| matches!(ask, Ask::Rooms { rooms } if rooms.places.get(&format!("{device}/2")) == Some(&bedroom));
+    for _ in 0..100 {
+        if asked.lock().iter().any(is_said) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(asked.lock().iter().any(is_said));
+
+    assert!(emil.heating().await.unwrap().is_empty());
+    let setup = SetRoomHeating { sensors: vec![sensor.id], heaters: vec![heater.id], target: Some(21.) };
+    let wrong = SetRoomHeating { sensors: vec![heater.id], ..setup.clone() };
+    assert_eq!(words(emil.heat_room(bedroom, &wrong).await.unwrap_err()), "“Heater” doesn't measure the temperature");
+    let made = emil.heat_room(bedroom, &setup).await.unwrap();
+    assert_eq!((made.room, made.setup.as_ref()), (bedroom, Some(&setup)));
+    let [file] = &runs(&asked)[..] else { panic!("one file runs: {:?}", runs(&asked)) };
+    assert_eq!((&*file.name, &file.rooms[..]), ("temperature-in-bedroom", &["bedroom".to_owned()][..]));
+    assert_eq!(anna.heating().await.unwrap(), [made.clone()]);
+    let words_of = anna.heat_room(hall, &setup).await.unwrap_err();
+    assert_eq!(words(words_of), "“Heater” already heats “Bedroom”. Remove it there first");
+
+    // A change is a new version of the same automation.
+    let changed = SetRoomHeating { target: Some(20.), ..setup };
+    assert_eq!(anna.heat_room(bedroom, &changed).await.unwrap().automation, made.automation);
+    assert_eq!(emil.automation(made.automation).await.unwrap().versions.len(), 2);
+
+    // What it makes is in that room, until somebody puts it into another one.
+    let thermostat = || Row {
+        key: "temperature-in-bedroom/roomTemperature".into(),
+        name: "Bedroom".into(),
+        kind: DeviceKind::Climate,
+        room_id: Some(bedroom),
+        target: Some(20.),
+        can: vec!["target".into()],
+        reachable: true,
+        ..Row::default()
+    };
+    say.send(News::Changed { rows: vec![thermostat()] }).unwrap();
+    let is_one = |device: &Device| device.kind == DeviceKind::Climate;
+    let here = when(&anna, "The thermostat being there", is_one).await;
+    assert_eq!(here.room_id, Some(bedroom));
+    let change = ChangeDevice { room_id: Some(hall), ..ChangeDevice::default() };
+    assert_eq!(anna.change_device(here.id, &change).await.unwrap().room_id, Some(hall));
+    say.send(News::Changed { rows: vec![Row { target: Some(22.), ..thermostat() }] }).unwrap();
+    let here = when(&anna, "The thermostat changing", |device| device.target == Some(22.)).await;
+    assert_eq!(here.room_id, Some(hall));
+
+    emil.delete_automation(made.automation).await.unwrap();
+    assert!(emil.heating().await.unwrap().is_empty());
 }
 
 const PRETEND: &str = r#"

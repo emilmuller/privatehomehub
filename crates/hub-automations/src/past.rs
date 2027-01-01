@@ -17,7 +17,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value};
 
 use crate::{
-    Around, Order,
+    Around, Layout, Order,
     appliance::{is_appliance, made_of, see},
     claims::{Aspect, ByHand, are_same},
     engine::{Do, Engine, OF_ALL, Shown, Told, effect_of},
@@ -40,6 +40,8 @@ pub struct Past {
     pub then: Vec<(i64, Then)>,
     /// Where the home is: latitude and longitude.
     pub place: Option<(f64, f64)>,
+    /// The rooms as they are today.
+    pub layout: Layout,
     pub offset: Offset,
     /// The values that each file begins with, by their names.
     pub saved: BTreeMap<String, Map<String, Value>>,
@@ -187,6 +189,7 @@ impl Play {
         let recorded = here.clone();
         see_appliances(&mut here);
         engine.take(Do::Place(past.place));
+        engine.take(Do::Arrange(past.layout.clone()));
         engine.take(Do::Hear(here.values().cloned().collect()));
         let mut since = past.since.clone();
         for row in here.values().flat_map(|told| &told.rows).filter(|row| is_appliance(row)) {

@@ -40,7 +40,7 @@ use std::{
 
 use hub_firmware::Register;
 use hub_home::{Home, HomeError, Journal};
-use hub_house_line::{Ask, Guest};
+use hub_house_line::{Ask, Guest, Rooms};
 use hub_live::{Live, To};
 use hub_protocol::{
     house::{
@@ -729,6 +729,11 @@ impl Plugins {
     /// [`FLOORS`](hub_protocol::house::FLOORS) say when they are different, and that of the entities when one has another name.
     pub async fn layout(&self) -> Result<Layout> {
         layout::all(&self.0.home).await
+    }
+
+    /// The same for the smart home, and which device is where.
+    pub async fn rooms(&self) -> Result<Rooms> {
+        layout::rooms(&self.0.home).await
     }
 
     async fn change_device(&self, id: Uuid, change: ChangeDevice, may_add_rooms: bool) -> Result<Device> {

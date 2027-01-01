@@ -18,15 +18,41 @@ mod past;
 mod time;
 
 pub use claims::ByHand;
-pub use engine::{Automations, Origin, Shown, Told};
+pub use engine::{Automations, Described, Origin, Shown, Told};
 pub use hub_house_line::{FileNow, RuleFile};
 pub use past::{Offset, Past, Played, PlayedMessage, PlayedRow, Then, play};
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use hub_house_line::Row;
 use hub_protocol::house::Command;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use uuid::Uuid;
+
+/// The rooms and floors of the home, as the rules see them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    /// From the lowest to the highest.
+    pub floors: Vec<Spot>,
+    pub rooms: Vec<Spot>,
+    /// Which room each part of a device is in, by the key of its row.
+    pub places: BTreeMap<String, Uuid>,
+}
+
+/// A room or a floor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Spot {
+    pub id: Uuid,
+    pub name: String,
+    /// What it is called in code.
+    #[serde(rename = "as")]
+    pub known_as: String,
+    /// The floor that a room is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor: Option<Uuid>,
+}
 
 /// Something that a rule wants a part of a device to do.
 #[derive(Debug, Clone)]

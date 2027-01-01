@@ -108,6 +108,8 @@ pub(crate) const OF_A_DEVICE: &[(&str, Kind)] = &[
     ("what", Kind::Text),
     ("room", Kind::Text),
     ("floor", Kind::Json),
+    // Only the hub's own automations know it.
+    ("room_id", Kind::Text),
     ("state", Kind::Text),
     ("is_on", Kind::Boolean),
     ("level", Kind::Number),

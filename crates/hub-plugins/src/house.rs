@@ -75,6 +75,7 @@ pub async fn guests(home: &Home, some: Option<&Keys>, name: impl Fn(Uuid) -> Opt
             what: device.what,
             room: None,
             floor: None,
+            room_id: None,
             state: device.state,
             is_on: device.is_on,
             level: device.level,
@@ -114,13 +115,18 @@ pub async fn keep(home: &Home, guests: &[GuestNow]) -> Result<()> {
     Ok(())
 }
 
+/// The key that the smart home knows a device by.
+pub fn key_of(plugin: Uuid, key: String, id: Uuid) -> String {
+    if plugin == OWN { key } else { Guest::key(id) }
+}
+
 /// The names and ids of all, by the keys that they have in the smart home.
 pub async fn by_key(home: &Home) -> Result<HashMap<String, (Uuid, String)>> {
     let query = "select d.plugin, d.key, d.id, coalesce(e.name, d.their_name, d.key)
          from house_devices d join entities e on e.id = d.id";
     let rows: Vec<(Uuid, String, Uuid, String)> =
         sqlx::query_as(query).fetch_all(&mut *home.connection().await?).await?;
-    let with_key = |(plugin, key, id, name)| (if plugin == OWN { key } else { Guest::key(id) }, (id, name));
+    let with_key = |(plugin, key, id, name)| (key_of(plugin, key, id), (id, name));
     Ok(rows.into_iter().map(with_key).collect())
 }
 

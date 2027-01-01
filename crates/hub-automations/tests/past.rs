@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
-use hub_automations::{Past, Played, RuleFile, Then, Told, play};
+use hub_automations::{Layout, Past, Played, RuleFile, Then, Told, play};
 use hub_house_line::Row;
 use hub_protocol::house::{Command, DeviceKind};
 use serde_json::json;
@@ -51,6 +51,7 @@ fn past(days: i64, devices: Vec<Told>, then: Vec<(i64, Then)>) -> Past {
         devices,
         then,
         place: Some((59.9, 10.7)),
+        layout: Layout::default(),
         offset,
         saved: BTreeMap::new(),
     }
