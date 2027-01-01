@@ -2,9 +2,10 @@
 """Checks that Linux has a driver for every part of a board, and early enough to start from a card or a stick. Nobody sees
 what is missing otherwise until the board doesn't start.
 
-usage: drivers.py <device tree> <folder of the modules> <list of files in the initrd>
+usage: drivers.py <device tree> <Linux> <folder of the modules> <list of files in the initrd>
 """
 
+import gzip
 import os
 import re
 import subprocess
@@ -33,7 +34,7 @@ def nodes(tree):
             stack[-1]["on"] = '"ok' in line
 
 
-def main(tree, modules, initrd):
+def main(tree, linux, modules, initrd):
     def read(name):
         path = os.path.join(modules, name)
         with open(path, errors="replace") as file:
@@ -53,18 +54,20 @@ def main(tree, modules, initrd):
         # Such as `of:N*T*Crockchip,rk3568-dwcmshcC*`.
         if alias.startswith("of:") and "C" in alias:
             drivers.setdefault(alias.split("C", 1)[1].removesuffix("C*").rstrip("*"), set()).add(module.replace("-", "_"))
-    # Those that are always there only say so in a file with zeros between its lines.
-    with open(os.path.join(modules, "modules.builtin.modinfo"), "rb") as file:
-        always = {
-            line.split("C", 1)[1].removesuffix("C*").rstrip("*")
-            for line in file.read().decode(errors="replace").split("\0")
-            if ".alias=of:" in line and "C" in line
-        }
+    # The names of the parts that it always has a driver for are just somewhere in it.
+    with open(linux, "rb") as file:
+        linux = file.read()
+    if linux[4:8] == b"zimg":
+        # It unpacks itself, see drivers/firmware/efi/libstub/zboot-header.S.
+        start, size = (int.from_bytes(linux[at : at + 4], "little") for at in (8, 12))
+        linux = gzip.decompress(linux[start : start + size])
+    if b"arm,armv8-timer\0" not in linux:
+        sys.exit("This isn't a Linux that says which drivers it has")
     wrong = []
     for name, names in nodes(tree):
         found = {module for one in names for module in drivers.get(one, ())}
         late = {module for module in found if folders.get(module) in EARLY and module not in early}
-        if any(one in always for one in names):
+        if any(one.encode() + b"\0" in linux for one in names):
             says = "always there"
         elif not found:
             says = "no driver"
@@ -82,6 +85,6 @@ def main(tree, modules, initrd):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 5:
         sys.exit(__doc__)
     sys.exit(main(*sys.argv[1:]))

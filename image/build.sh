@@ -107,7 +107,7 @@ for linux in "$root"/boot/vmlinuz-*; do
     version=${linux##*/vmlinuz-}
     run kernel-install add "$version" "/boot/vmlinuz-$version" "/boot/initrd.img-$version"
     run lsinitramfs "/boot/initrd.img-$version" > "$work/initrd.list"
-    "$here/drivers.py" "$work/board.dtb" "$root/usr/lib/modules/$version" "$work/initrd.list"
+    "$here/drivers.py" "$work/board.dtb" "$linux" "$root/usr/lib/modules/$version" "$work/initrd.list"
 done
 cp -a "$root/boot/efi" "$work/start"
 cp -r "$work/boot-loader/start/." "$work/start/"
