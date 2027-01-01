@@ -10,3 +10,4 @@
 04:45:19 did 7-rank.ps1: 0
 04:45:41 did 8-drag.ps1: 0
 04:46:39 did 9-chat.ps1: 0
+04:47:07 did 10-allow.ps1: 0
