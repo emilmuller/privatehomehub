@@ -382,7 +382,8 @@ impl HousePage {
             }
         });
         let warms = id.filter(|id| is_alone && heating::may_set(cx) && heating::is_worth_it(*id, cx)).map(|id| {
-            let set = Button::new("heating", "Set up heating").icon(Icon::Named("thermostat")).kind(Kind::Subtle);
+            let set =
+                Button::new("heating", "Set up heating and cooling").icon(Icon::Named("thermostat")).kind(Kind::Subtle);
             set.on_click(move |_, window, cx| heating::open(id, None, window, cx))
         });
         let has_heading = name.is_some() || off.is_some() || warms.is_some();

@@ -257,7 +257,7 @@ fn menu_of(id: Uuid, is_sorting: bool, place: Point<Pixels>, window: &mut Window
     ));
     if heating::may_set(cx) {
         let is_there = House::of(cx).read(cx).heating(id).is_some();
-        let words = if is_there { "Edit heating" } else { "Set up heating" };
+        let words = if is_there { "Edit heating and cooling" } else { "Set up heating and cooling" };
         options.push((
             Picked::from(words).icon(Icon::Named("thermostat")),
             Box::new(move |window, cx| heating::open(id, None, window, cx)),

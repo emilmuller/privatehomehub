@@ -336,8 +336,9 @@ impl Welcome {
         };
         let words = match (is_stick, self.has_started) {
             (true, false) if self.has_looked => {
-                "Home Assistant doesn't respond yet. Check that the stick is in the Green, that you have rebooted it \
-                 since then, and that the Green and this computer are on the same network."
+                "Home Assistant hasn't read the stick yet. Check that you have chosen “Reboot system” with the stick in \
+                 the Green, because “Restart Home Assistant” isn't enough. If you have, open Terminal in Home Assistant \
+                 and enter “ha os import”. The Green and this computer have to be on the same network."
             }
             (true, false) => "Waiting for Home Assistant to restart…",
             _ if self.has_looked => {

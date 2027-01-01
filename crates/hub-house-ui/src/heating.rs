@@ -76,7 +76,7 @@ pub fn in_thermostat(device: &Device, cx: &mut App) -> Option<AnyElement> {
     let used = [("Measured by", &setup.sensors), ("Heated by", &setup.heaters), ("Cooled by", &setup.coolers)];
     let used = used.map(|(words, ids)| links(words, ids, cx));
     let edit = may_set(cx).then(|| {
-        let edit = Button::new("heating", "Edit heating").icon(Icon::Named("thermostat"));
+        let edit = Button::new("heating", "Edit heating and cooling").icon(Icon::Named("thermostat"));
         let edit = edit.on_click(move |_, window, cx| {
             close_dialog_then(window, cx, move |window, cx| open(room, None, window, cx));
         });
@@ -107,7 +107,7 @@ pub fn is_worth_it(room: Uuid, cx: &mut App) -> bool {
 pub fn open(room: Uuid, setup: Option<SetRoomHeating>, window: &mut Window, cx: &mut App) {
     let layout = House::of(cx).read(cx).layout();
     let Some(room) = layout.room(room).cloned() else { return };
-    let title = format!("Heating in {}", layout.full_name(&room));
+    let title = format!("Heating and cooling in {}", layout.full_name(&room));
     open_dialog(title, px(WIDTH), move |_, cx| cx.new(|cx| Heating::new(room, setup, cx)), window, cx);
 }
 
@@ -223,7 +223,7 @@ impl Heating {
     }
 
     fn remove(&self, automation: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let title = format!("Remove heating in {}?", self.room.name);
+        let title = format!("Remove heating and cooling in {}?", self.room.name);
         let words =
             "A heater on a plug turns off, and a heat pump keeps its settings. You can restore this in Activity.";
         let act = move |cx: &mut App| {
@@ -231,7 +231,7 @@ impl Heating {
             House::of(cx).update(cx, |_, cx| {
                 cx.ask(async move { session.delete_automation(automation).await }, |_, answer, cx| {
                     if let Err(error) = answer {
-                        did_not_work("Couldn't remove the heating.", &error, cx);
+                        did_not_work("Couldn't remove the heating and cooling.", &error, cx);
                     }
                 })
                 .detach();
@@ -375,7 +375,7 @@ impl Render for Heating {
         });
         let measures = |id: Uuid| all.iter().any(|device| device.id == id && device.measures_warmth());
         let needs = if self.setup.at_work().next().is_none() {
-            Some("Select what heats the room")
+            Some("Select what heats or cools the room")
         } else if self.setup.sensors.is_empty() && !self.setup.at_work().any(measures) {
             Some("Select what measures the temperature")
         } else {
