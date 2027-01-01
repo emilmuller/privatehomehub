@@ -1,0 +1,40 @@
+name: Known vulnerabilities
+
+# Looks up every package that the hub and the helper for Tailscale are built from in the lists of known vulnerabilities.
+# Strangers on the internet can reach a hub, so somebody has to hear of these soon. It fails if there is one.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
+  push:
+    branches: [main]
+    paths: [Cargo.lock, "crates/hub-web-address/helper/go.*", .github/workflows/advisories.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+
+  tailscale:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: crates/hub-web-address/helper
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: crates/hub-web-address/helper/go.mod
+          cache-dependency-path: crates/hub-web-address/helper/go.sum
+      # It only names what the program really calls.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
