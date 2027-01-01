@@ -1,0 +1,14 @@
+Cannot index into a null array.
+At D:\a\privatehomehub\privatehomehub\look\do\14-menu.ps1:2 char:43
++ ... Test copy: Assistant"); [Win]::Click($s[0] + 500, $s[1] + 26); Wait 1 ...
++                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : NullArray
+ 
+Cannot index into a null array.
+At D:\a\privatehomehub\privatehomehub\look\do\14-menu.ps1:2 char:90
++ ... ] + 26); Wait 1; [Win]::Click($s[0] + $s[2] - 32, $s[1] + 26); Wait 2
++                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : NullArray
+ 
