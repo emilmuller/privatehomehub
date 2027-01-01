@@ -288,3 +288,40 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "v$VERSION" out/* --clobber
+
+      # The card has the same programs on it.
+      - name: Keep the package for the card
+        if: matrix.part == 'hub' && matrix.target == 'aarch64-unknown-linux-gnu'
+        uses: actions/upload-artifact@v7
+        with:
+          name: hub-for-card
+          path: out/private-home-hub-hub-*.tar.zst
+          retention-days: 1
+          compression-level: 0
+
+  # A whole system with the hub in it, for small computers, see image/README.md.
+  card:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    uses: ./.github/workflows/image.yml
+    with:
+      programs: hub-for-card
+
+  add-card:
+    needs: card
+    if: ${{ !cancelled() && inputs.version && needs.card.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: card-for-green
+          path: out
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: out/*
+
+      - name: Put it into the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$VERSION" out/* --clobber --repo "$GITHUB_REPOSITORY"

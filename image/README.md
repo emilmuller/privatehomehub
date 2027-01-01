@@ -34,4 +34,5 @@ boot loader is built. Everything else is the same for all of them.
 
 `try.sh` starts the card on a simulated computer, waits until the hub has installed itself, restarts it with a new
 version of Linux, and then with one that is broken. The workflow "Card for small computers" does both after every change
-in this folder. What only the real board can show is whether its own boot loader and hardware description work.
+in this folder. The workflow "Release" does the same with the programs of each version. What only the real board can show
+is whether its own boot loader and hardware description work.
