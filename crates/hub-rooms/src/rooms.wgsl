@@ -547,10 +547,13 @@ fn shade(in: Point) -> @location(0) vec4f {
             }
             return vec4f(developed(around), clamp(0.7 * smoothstep(0.05, 0.5, view.sky.g) + mirrored, 0.08, 0.95));
         }
+        // By day it is so much brighter outside that one hardly sees the room in the glass.
+        let day = smoothstep(0.05, 0.5, view.sky.g);
+        let share = clamp(0.08 + mirrored, 0.0, 0.85) * mix(1.0, 0.25, day);
         if known && space > 0 {
-            return vec4f(developed(mirrored_at(in.at, to, 0.0, here)), clamp(0.08 + mirrored, 0.0, 0.85));
+            return vec4f(developed(mirrored_at(in.at, to, 0.0, here) * mix(1.0, 0.7, day)), share);
         }
-        return vec4f(developed(sky_towards(to)), clamp(0.08 + mirrored, 0.0, 0.85));
+        return vec4f(developed(sky_towards(to)), share);
     }
     var colour = paint.colour * light;
     if in.look.z >= 0 {
