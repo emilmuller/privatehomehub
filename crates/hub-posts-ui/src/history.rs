@@ -115,7 +115,13 @@ impl Render for History {
             if notes.is_empty() {
                 return div().py(px(36.)).text_center().text_note(&style).child("No removed notes").into_any_element();
             }
-            div().id("removed").max_h(wide(440.)).scrolls().child(in_order("notes", px(0.), rows)).into_any_element()
+            div()
+                .id("removed")
+                .max_h(wide(440.))
+                .pr(px(12.))
+                .scrolls()
+                .child(in_order("notes", px(0.), rows))
+                .into_any_element()
         });
         let kept = format!("Notes are deleted {DAYS_NOTES_ARE_KEPT} days after they're removed.");
         let trouble = self.trouble.clone();

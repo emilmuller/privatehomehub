@@ -15,6 +15,7 @@ use gpui_kit::{
 use crate::{
     ActiveStyle,
     frame::{goes_behind, tools_veil},
+    scroll::within,
 };
 
 /// Between the first or the last message and what floats there.
@@ -255,7 +256,7 @@ impl Element for Messages {
             let mut shown = messages.with_list_style(room).with_jump_button_style(jump).size_full().into_any_element();
             window.with_surroundings(behind, |window| {
                 shown.layout_as_root(definite(whole.size), window, cx);
-                shown.prepaint_at(whole.origin, window, cx);
+                within(window, |window| shown.prepaint_at(whole.origin, window, cx));
             });
             shown
         });

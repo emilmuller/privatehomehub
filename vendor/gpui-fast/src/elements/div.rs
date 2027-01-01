@@ -3790,7 +3790,16 @@ impl Interactivity {
             let fast_container = crate::fast::layers::invalidate::painted_container(window, self);
             let scroll_max = self.scroll_max;
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
+                if phase == DispatchPhase::Capture {
+                    crate::fast::one_scrolls::note_box(
+                        window,
+                        &hitbox,
+                        &scroll_offset,
+                        fast_scroll_max,
+                        overflow,
+                        restrict_scroll_to_axis,
+                    );
+                } else if hitbox.should_handle_scroll(window) {
                     let mut scroll_offset = scroll_offset.borrow_mut();
                     let old_scroll_offset = *scroll_offset;
                     let mut delta = crate::fast::page_wheel::div_delta(

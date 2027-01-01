@@ -20,7 +20,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, Close, Faces, Field, FormGroup, FormOption, Icon, Kind, LEAST_FACE, Notice,
-    Peek, Picked, StyledText, Tone, close_dialog, dialog_buttons, menu, open_dialog, region, smooth,
+    Peek, Picked, Scrolls, StyledText, Tone, close_dialog, dialog_buttons, menu, open_dialog, region, smooth,
 };
 use hub_views::{mail, people::your};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
@@ -149,7 +149,7 @@ fn letterhead(mail: &Letterhead, window: &mut Window, cx: &mut App) -> AnyElemen
         .id("letterhead")
         .w(px(400.))
         .max_h(px(420.))
-        .overflow_y_scroll()
+        .scrolls()
         .p(px(16.))
         .flex()
         .flex_col()

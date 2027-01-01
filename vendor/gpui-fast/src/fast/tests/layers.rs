@@ -2215,11 +2215,11 @@ mod decisions {
     use crate::{
         AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity,
         GlobalElementId, Hsla, InteractiveElement as _, IntoElement, MouseMoveEvent,
-        ParentElement as _, Pixels, Render, ScrollDelta, ScrollEvent, ScrollHandle,
+        ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, ScrollHandle,
         StatefulInteractiveElement as _, Styled as _, TestAppContext, TouchPhase, Window,
         WindowHandle, canvas, div, point, px, rgb, size,
     };
-    use std::{cell::Cell, rc::Rc};
+    use std::{cell::Cell, rc::Rc, time::Duration};
 
     pub(super) const ROWS: usize = 40;
     pub(super) const ROW_HEIGHT: f32 = 20.;
@@ -2405,6 +2405,16 @@ mod decisions {
         dy: f32,
         change: impl FnOnce(&mut App),
     ) -> Option<Decision> {
+        scroll_by_and(cx, window, point(px(0.), px(dy)), change)
+    }
+
+    /// As [`scroll_and`], in any direction.
+    fn scroll_by_and(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        by: Point<Pixels>,
+        change: impl FnOnce(&mut App),
+    ) -> Option<Decision> {
         // In one update, for the change and the scroll to be taken in by the
         // same frame.
         frame_after(cx, window, |cx| {
@@ -2413,7 +2423,7 @@ mod decisions {
                 window.dispatch_event(
                     crate::PlatformInput::Scroll(ScrollEvent {
                         position: point(px(20.), px(20.)),
-                        delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                        delta: ScrollDelta::Pixels(by),
                         modifiers: Default::default(),
                         touch_phase: TouchPhase::Moved,
                         ..Default::default()
@@ -2822,7 +2832,13 @@ mod decisions {
         let inner = with_inner_scroller(cx, handle);
         promote(cx, window);
         let before = inner.offset();
-        assert_eq!(scroll(cx, window, -20.), Some(Decision::Repaint));
+        // Sideways, as the container goes, once the page has let go of the
+        // wheel.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        assert_eq!(
+            scroll_by_and(cx, window, point(px(-20.), px(0.)), |_| {}),
+            Some(Decision::Repaint)
+        );
         assert_ne!(
             inner.offset(),
             before,
