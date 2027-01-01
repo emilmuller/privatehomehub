@@ -414,6 +414,7 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
         Ask::Invite { device } => written(serde_json::to_value(home.invite(device).await?)),
         Ask::Rules { files } => home.set_rules(files).map(|()| Value::Null),
         Ask::Preview { files, about, days } => written(serde_json::to_value(home.preview(files, &about, days).await?)),
+        Ask::TryOut { files, about } => written(serde_json::to_value(home.try_out(files, about).await?)),
         Ask::RulesNow => written(serde_json::to_value(home.rules_now().await?)),
         Ask::InCode => written(serde_json::to_value(home.in_code().await?)),
         Ask::Place { place } => home.set_place(&place).map(|()| Value::Null),

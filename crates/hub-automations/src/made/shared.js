@@ -261,7 +261,7 @@ const TOO_DEEP = /* @__PURE__ */ new Error("Too many values depend on each other
 let tooDeep;
 let isUnrolling = false;
 /** The computeds that are being worked out, each of them needed for the one before. */
-const running = [];
+const running$1 = [];
 /** What each of them, and before that whoever is outside, has asked for last. */
 const asked = [];
 /** What the values that are read now belong to: a computed that is worked out, or something that watches. */
@@ -369,36 +369,36 @@ var Derived = class extends Value {
 		} else if (this.#version !== version || flags & VOLATILE && !isUnrolling) this.update();
 	}
 	#refuseCircle() {
-		running.at(-1).flags |= LOOP;
+		running$1.at(-1).flags |= LOOP;
 		const circle = [
-			...running.slice(running.indexOf(this)),
-			...wayTo(this, asked[running.length]),
+			...running$1.slice(running$1.indexOf(this)),
+			...wayTo(this, asked[running$1.length]),
 			this
 		];
 		throw new Error(`This depends on itself: ${circle.map(describe).join(" → ")}.`);
 	}
 	update() {
 		if (this.flags & RUNNING) this.#refuseCircle();
-		if (running.length >= DEEPEST) {
+		if (running$1.length >= DEEPEST) {
 			this.#putOff();
 			tooDeep = this;
 			throw TOO_DEEP;
 		}
 		const hasChanged = this.#workOut();
 		if (!tooDeep) return hasChanged;
-		if (running.length || isUnrolling) throw TOO_DEEP;
+		if (running$1.length || isUnrolling) throw TOO_DEEP;
 		return this.#unroll();
 	}
 	/** Runs the function. If something was too deep, there is no result, even if the function has caught the error. */
 	#workOut() {
-		const depth = running.length;
+		const depth = running$1.length;
 		const outer = tracking;
 		const outerNewest = newest;
 		const heat = this.flags & 384;
 		let content = NOTHING_YET;
 		let readNewest = 0;
 		try {
-			running[depth] = this;
+			running$1[depth] = this;
 			tracking = this;
 			newest = 0;
 			this.depsTail = void 0;
@@ -412,7 +412,7 @@ var Derived = class extends Value {
 			readNewest = newest;
 			newest = outerNewest;
 			tracking = outer;
-			running.length = depth;
+			running$1.length = depth;
 			asked.length = depth + 1;
 			this.flags = MUTABLE | heat | this.flags & 1536;
 			if (content === NOTHING_YET || tooDeep) this.#putOff();
@@ -577,10 +577,10 @@ function refresh(value) {
 function bring(value) {
 	const { flags } = value;
 	if (flags !== MUTABLE && flags !== 129) {
-		asked[running.length] = value;
+		asked[running$1.length] = value;
 		if (flags & 772) value.prepare();
 		else if (flags & 48) refresh(value);
-		asked[running.length] = void 0;
+		asked[running$1.length] = void 0;
 	}
 	if (!tracking) return;
 	if (value.changedAt > newest) newest = value.changedAt;
@@ -598,7 +598,7 @@ function look(value) {
 }
 function fail(value) {
 	if (value.content instanceof Failure) throw value.content.error;
-	if (tracking || running.length) throw STILL_UNKNOWN;
+	if (tracking || running$1.length) throw STILL_UNKNOWN;
 	throw new UnknownValueError(`${describe(value)} is still unknown. Use ifUnknown(…) to say what counts until then.`);
 }
 /** Whether something is being worked out or watched that depends on what is read now. */
@@ -626,7 +626,7 @@ const valueOf = (accessor) => accessor[NODE];
 const describe = (value) => value.label ? `“${value.label}”` : "a value without a label";
 /** A computed only says what something is. If it could change anything, the result would depend on who asks and when. */
 function refuseInComputed(what) {
-	if (running.length) throw new Error(`${what} can't be used while ${describe(running.at(-1))} is worked out. Use whenever for that.`);
+	if (running$1.length) throw new Error(`${what} can't be used while ${describe(running$1.at(-1))} is worked out. Use whenever for that.`);
 }
 /** Reads values without depending on them. */
 function untracked(work) {
@@ -659,7 +659,7 @@ function enqueue(action) {
 * actions run one after the other, each of them as one step.
 */
 function settle() {
-	if (batches || isSettling || running.length || !(watchers.length || actions.length)) return;
+	if (batches || isSettling || running$1.length || !(watchers.length || actions.length)) return;
 	const outer = tracking;
 	tracking = void 0;
 	isSettling = true;
@@ -1658,6 +1658,8 @@ function next(time, after) {
 		if (found > after) return found;
 	}
 }
+/** The next time that the clocks at home show this. */
+const nextTime = (time) => next(sinceMidnight(time), Date.now());
 /** Something that happens at moments that can be worked out. */
 var Moments = class extends Happening {
 	kind = "every";
@@ -2059,6 +2061,11 @@ function currentFile() {
 	const root = currentRun()?.root;
 	return (root && byRoot.get(root)) ?? loading;
 }
+/** A file says what it should do when it starts, and not later. */
+function addTest(test) {
+	if (!loading) throw new Error("A test has to be directly in the file, and not inside of a function.");
+	loading.tests.push(test);
+}
 var File = class {
 	name;
 	#saved;
@@ -2077,6 +2084,8 @@ var File = class {
 	#savers = [];
 	/** What files elsewhere use of it. */
 	#lent = /* @__PURE__ */ new Set();
+	/** What it brings along to try itself out. */
+	tests = [];
 	/** What it gives to others, by name. */
 	exports = {};
 	constructor(name, version, saved) {
@@ -2458,7 +2467,7 @@ const layout = new Source({
 	rooms: [],
 	places: {}
 }, void 0);
-const now$1 = accessor(layout, readable);
+const now$2 = accessor(layout, readable);
 function arrange(next) {
 	layout.set(next);
 }
@@ -2472,7 +2481,7 @@ var Room = class {
 		this.devices = among((device) => device.room === this);
 	}
 	get #now() {
-		return now$1().rooms.find((room) => room.as === this.#as);
+		return now$2().rooms.find((room) => room.as === this.#as);
 	}
 	/** What people call it. */
 	get name() {
@@ -2480,7 +2489,7 @@ var Room = class {
 	}
 	/** The floor that it's on, if somebody has said so. */
 	get floor() {
-		const floor = now$1().floors.find(({ id }) => id === this.#now?.floor);
+		const floor = now$2().floors.find(({ id }) => id === this.#now?.floor);
 		return floor && floorAs(floor.as);
 	}
 };
@@ -2495,10 +2504,10 @@ var Floor = class {
 	}
 	/** What people call it. */
 	get name() {
-		return now$1().floors.find(({ as }) => as === this.#as)?.name ?? wordsOf(this.#as);
+		return now$2().floors.find(({ as }) => as === this.#as)?.name ?? wordsOf(this.#as);
 	}
 	get rooms() {
-		return now$1().rooms.map(({ as }) => roomAs(as)).filter((room) => room.floor === this);
+		return now$2().rooms.map(({ as }) => roomAs(as)).filter((room) => room.floor === this);
 	}
 };
 const rooms = /* @__PURE__ */ new Map();
@@ -2524,10 +2533,10 @@ const belongsIn = (device, room) => void said.set(device, room);
 /** The id of that room, if it is still there. */
 const saidRoom = (device) => {
 	const room = said.get(device);
-	return room && now$1().rooms.find(({ as }) => roomAs(as) === room)?.id;
+	return room && now$2().rooms.find(({ as }) => roomAs(as) === room)?.id;
 };
 function roomOf(device) {
-	const { rooms, places } = now$1();
+	const { rooms, places } = now$2();
 	for (const key of keys.get(device) ?? []) {
 		const room = Object.hasOwn(places, key) && rooms.find(({ id }) => id === places[key]);
 		if (room) return roomAs(room.as);
@@ -2573,18 +2582,18 @@ const level = property({
 	take: ({ do: name, to: value }) => name === "level" ? percent(Number(value)) : void 0
 });
 const degreesOf = (number, { unit }) => number === void 0 ? void 0 : unit === "°F" ? fahrenheit(number) : celsius(number);
+/** A virtual device says it in °C, and a real one in what it has always said it in. */
+const inUnitOf = (row, value) => (row.unit ??= "°C") === "°F" ? value.fahrenheit : value.celsius;
 const temperature = property({
 	from: (row) => degreesOf(row.value, row),
 	into(row, value) {
-		row.value = value.celsius;
-		row.unit = "°C";
+		row.value = inUnitOf(row, value);
 	}
 });
 const targetTemperature = property({
 	from: (row) => degreesOf(row.target, row),
 	into(row, value) {
-		row.target = value.celsius;
-		row.unit = "°C";
+		row.target = inUnitOf(row, value);
 	},
 	order: (value, row) => ({
 		do: "target",
@@ -3071,6 +3080,10 @@ var Real = class {
 			for (const [method, command] of Object.entries(spec.acts ?? {})) device[method] = () => host().order(0, key, { do: command }, origin());
 			if (spec.events) {
 				const events = Object.fromEntries(spec.events.map((event) => [event, new OwnEvent(`${name}: ${wordsOf(event)}`)]));
+				for (const [event, own] of Object.entries(events)) happenings.set(own, {
+					row: key,
+					event
+				});
 				Object.assign(device, events);
 				this.#events.set(key, events);
 			}
@@ -3120,6 +3133,9 @@ function prototypeOf(kinds) {
 	return made;
 }
 const prototypes = /* @__PURE__ */ new Map();
+/** Where each event of a real device comes from. */
+const happenings = /* @__PURE__ */ new WeakMap();
+const whereItHappens = (event) => happenings.get(event);
 const known = /* @__PURE__ */ new Map();
 /** Changes when there is another device, or when one is something else. */
 const news = new Source(0, void 0);
@@ -3153,11 +3169,16 @@ function gone(ids) {
 	}
 	news.set(news.latest + 1);
 }
+/** How a part of a real device is, by its key. */
+function rowNow(key) {
+	for (const { rows } of known.values()) if (rows.has(key)) return rows.get(key);
+}
 /** Such as that a button was pressed. */
 function happened(id, row, event) {
 	known.get(id)?.happened(row, event);
 }
 const virtual = /* @__PURE__ */ new Set();
+const isVirtualDevice = (device) => virtual.has(device);
 function addVirtual(device) {
 	virtual.add(device);
 	news.set(news.latest + 1);
@@ -3308,7 +3329,7 @@ function describeDevices(all) {
 // src/publish.ts
 const isValue = (value) => typeof value === "function" && NODE in value;
 /** The value of an observable, or undefined while it's unknown or its function fails. */
-function now(value) {
+function now$1(value) {
 	try {
 		return value.ifUnknown(void 0);
 	} catch {
@@ -3367,7 +3388,7 @@ function publish(file, key, device) {
 		for (const [name, property] of Object.entries(properties)) {
 			const value = all[name];
 			if (!isValue(value)) continue;
-			const is = now(value);
+			const is = now$1(value);
 			const isMeasured = row.value !== void 0;
 			if (is !== void 0) property.into(row, is);
 			if (!row.details.graph || !isMeasured && row.value !== void 0) row.details.graph = name;
@@ -3425,7 +3446,7 @@ function publish(file, key, device) {
 		const room = saidRoom(device);
 		if (room) for (const row of rows) row.room_id = room;
 		return [rows, values.filter(([name]) => name !== "isReachable").map(([name, value]) => {
-			const is = now(value);
+			const is = now$1(value);
 			return {
 				key: name,
 				name: wordsOf(name),
@@ -3440,7 +3461,7 @@ function publish(file, key, device) {
 	};
 }
 /** How far one press of plus or minus goes, and how far they go altogether. */
-function steps(value) {
+function steps$1(value) {
 	if (value instanceof Temperature) return { step: .5 };
 	if (value instanceof Percent) return {
 		step: 5,
@@ -3474,7 +3495,7 @@ function publishValue(file, key, value, options) {
 		order: orderOf(options)
 	});
 	takers.set(row, ({ do: name, to: given }) => {
-		const before = untracked(() => now(value));
+		const before = untracked(() => now$1(value));
 		if (options) return name === "mode" && options.includes(String(given)) && set(String(given));
 		if (name === "on" || name === "off") return set(name === "on");
 		if (name !== "target") return false;
@@ -3482,7 +3503,7 @@ function publishValue(file, key, value, options) {
 		return set(before instanceof Temperature ? celsius(number) : before instanceof Percent ? percent(number) : number);
 	});
 	return show(file, [row], () => {
-		const is = now(value);
+		const is = now$1(value);
 		const shown = {
 			key,
 			name,
@@ -3511,7 +3532,7 @@ function publishValue(file, key, value, options) {
 			...empty(row, name, "setting", "value"),
 			details: {
 				graph: key,
-				...steps(is)
+				...steps$1(is)
 			},
 			target: Number(is),
 			...unit && { unit },
@@ -3729,4 +3750,149 @@ var LightSensor = class extends Device {};
 var Sensor = class extends Device {};
 /** Anything else that says yes or no. */
 var YesNoSensor = class extends Device {};
-export { namesFor as $, within as $t, Vacuum as A, untracked as An, kilowattHours as At, now as B, sun as Bt, RainSensor as C, depends as Cn, TemperatureDifference as Ct, Switch as D, refuseInComputed as Dn, degreesFahrenheit as Dt, SmokeAlarm as E, look as En, degrees as Et, implement as F, report as Fn, unitOf as Ft, describeDevices as G, rememberConditions as Gt, plain as H, connect as Ht, once as I, unpack as It, devices as J, DISPOSE as Jt, deviceAs as K, onActivity as Kt, whenever as L, watts as Lt, WaterSensor as M, freeze as Mn, lux as Mt, WhiteLight as N, same as Nn, pack as Nt, TemperatureSensor as O, settle as On, fahrenheit as Ot, YesNoSensor as P, isCancelled as Pn, percent as Pt, idOf as Q, scope as Qt, act as R, at as Rt, PowerMeter as S, batch as Sn, Temperature as St, Sensor as T, isWatched as Tn, color as Tt, publishValue as U, host as Ut, orderOf as V, time as Vt, calledInCode as W, OwnReaction as Wt, happened as X, Wait as Xt, gone as Y, Run as Yt, hear as Z, currentRun as Zt, Lock as _, NODE as _n, Energy as _t, Button as a, Happening as an, answered as at, MultiMode as b, Value as bn, Percent as bt, Cover as c, becameTrue as cn, realState as ct, Fan as d, listen as dn, RULES as dt, accessor as en, arrange as et, Gate as f, Alarm as fn, currentFile as ft, LightSensor as g, Failure as gn, Color as gt, Light as h, Derived as hn, register as ht, Blind as i, readable as in, keep as it, Valve as j, valueOf as jn, kilowatts as jt, Thermostat as k, unknown as kn, kelvin as kt, Device as l, event as ln, rowOf as lt, HumiditySensor as m, milliseconds as mn, files as mt, Appliance as n, computed as nn, roomAs as nt, ColorLight as o, OwnEvent as on, belongsTo as ot, Heater as p, Timer as pn, fileAt as pt, deviceWith as q, onError as qt, BatteryPowered as r, observable as rn, OwnKeep as rt, ContactSensor as s, anyOf as sn, offeredAs as st, AdjustableBlind as t, clock as tn, floorAs as tt, DimmableLight as u, every as un, File as ut, MediaPlayer as v, Source as vn, Illuminance as vt, Scene as w, enqueue as wn, celsius as wt, Plug as x, Watcher$1 as xn, Power as xt, MotionSensor as y, UnknownValueError as yn, LightTemperature as yt, isValue as z, place as zt };
+// src/tests.ts
+/**
+* Says what this file should do, as a sentence that people read in the app, and tries it out. The hub runs it before each
+* change is saved, in a home where nothing is real:
+*
+*     test("When someone comes home in the dark, the hall lamp turns on", async (home) => {
+*       await home.waitUntilAsync("21:00");
+*       await home.setAsync(frontDoor.isOpen, true);
+*       expect(hallLamp.isOn());
+*     });
+*/
+function test(words, run, { on } = {}) {
+	if (!words.trim()) throw new TypeError("A test needs a sentence that says what should happen.");
+	if (on !== void 0 && !/^\d{4}-\d\d-\d\d$/.test(on)) throw new TypeError(`${JSON.stringify(on)} isn't a day. Write it like "2026-12-24".`);
+	addTest({
+		words,
+		run,
+		on,
+		at: fileAt((/* @__PURE__ */ new Error()).stack)
+	});
+}
+let running;
+let steps = 0;
+function now() {
+	if (!running) throw new Error("This only works while a test runs.");
+	if (running.step) throw new Error("The step before this needs an `await`.");
+	return running;
+}
+/** Says what has to be true at this moment of a test: `expect(!hallLamp.isOn())`. */
+function expect(condition) {
+	now().checks++;
+	if (condition !== true) throw new Error("This isn't true");
+}
+/** Has the host do something with the home. It answers with {@link stepped}. */
+function stepAsync(what, words = "") {
+	const test = now();
+	return new Promise((done) => {
+		test.step = {
+			id: ++steps,
+			done
+		};
+		host().step(test.step.id, what, words);
+	});
+}
+/** Everything that follows from a step has happened. */
+function stepped(id) {
+	const step = running?.step;
+	if (step?.id !== id) return;
+	running.step = void 0;
+	step.done();
+}
+function inWords(value) {
+	if (typeof value === "boolean") return value ? "yes" : "no";
+	const unit = unitOf(value);
+	return `${plain(value)}${unit ? unit === "%" ? unit : ` ${unit}` : ""}`;
+}
+/** How a device says a value of it. */
+function propertyOf(row, name) {
+	const known = rowNow(row);
+	return (known ? table().filter((spec) => spec.fits(traitsOf(known))) : []).map((spec) => spec.properties[name]).find(Boolean);
+}
+const home = {
+	waitAsync: (time) => stepAsync({ until: Date.now() + milliseconds(time) }),
+	waitUntilAsync: (time) => stepAsync({ until: nextTime(time) }),
+	setAsync(what, to) {
+		const state = what;
+		const words = `${state[NODE]?.label ?? "A value"} = ${inWords(to)}`;
+		const command = claimOf(state, void 0)?.order(to);
+		const of = rowOf(state) ?? offeredAs(state);
+		const property = of && propertyOf(of.row, of.state);
+		if (property) {
+			const row = JSON.parse(JSON.stringify(rowNow(of.row)));
+			property.into(row, to);
+			return stepAsync({
+				row,
+				...command && { command }
+			}, words);
+		}
+		if (of && command) return stepAsync({
+			of: of.row,
+			command
+		}, words);
+		if (!("set" in state)) throw new TypeError("This follows from something else, so set that instead.");
+		now();
+		untracked(() => state.set(to));
+		return stepAsync({}, words);
+	},
+	happensAsync(event) {
+		const words = event.label ?? "";
+		const where = whereItHappens(event);
+		if (where) return stepAsync({
+			of: where.row,
+			event: where.event
+		}, words);
+		if (!("fire" in event)) throw new TypeError("This happens when something else does. Set that, or wait until then.");
+		now();
+		event.fire();
+		return stepAsync({}, words);
+	},
+	disconnectAsync: (device) => connectedAsync(device, false),
+	reconnectAsync: (device) => connectedAsync(device, true),
+	get messages() {
+		return now().messages;
+	}
+};
+function connectedAsync(device, isConnected) {
+	if (isVirtualDevice(device)) throw new TypeError("This device is virtual, so it can't lose its connection.");
+	return stepAsync({
+		rows: keysOf(device),
+		connected: isConnected
+	}, `${device.name}: ${isConnected ? "connected" : "offline"}`);
+}
+/** Somebody would get this now. */
+const noteMessage = (to, words) => void running?.messages.push({
+	to,
+	words
+});
+/** The tests of a file, in the order in which they are in it. None if it doesn't run. */
+function testsOf(name) {
+	return [...files()].find((file) => file.name === name)?.tests.map(({ words, on, at }) => ({
+		words,
+		on,
+		at
+	}));
+}
+/** Runs one of them. How it went goes to the host. */
+function tryTest(name, index) {
+	const test = [...files()].find((file) => file.name === name)?.tests[index];
+	if (!test) return host().tested({ words: "This test isn't there any more" });
+	const now = running = {
+		checks: 0,
+		step: void 0,
+		messages: []
+	};
+	const end = (problem, at = test.at) => {
+		running = void 0;
+		host().tested(problem === void 0 ? void 0 : {
+			words: problem,
+			...at && { at }
+		});
+	};
+	const wentWell = () => end(now.step ? "The last step needs an `await`." : now.checks ? void 0 : "This test has no `expect`, so it checks nothing.");
+	const failed = (error) => end(String(error?.message ?? error), fileAt(error?.stack) ?? test.at);
+	Promise.resolve().then(() => test.run(home)).then(wentWell, failed);
+}
+export { deviceWith as $, onError as $t, Scene as A, enqueue as An, celsius as At, YesNoSensor as B, isCancelled as Bn, percent as Bt, Lock as C, NODE as Cn, Energy as Ct, Plug as D, Watcher$1 as Dn, Power as Dt, MultiMode as E, Value as En, Percent as Et, Thermostat as F, unknown as Fn, kelvin as Ft, isValue as G, place as Gt, once as H, unpack as Ht, Vacuum as I, untracked as In, kilowattHours as It, plain as J, connect as Jt, now$1 as K, sun as Kt, Valve as L, valueOf as Ln, kilowatts as Lt, SmokeAlarm as M, look as Mn, degrees as Mt, Switch as N, refuseInComputed as Nn, degreesFahrenheit as Nt, PowerMeter as O, batch as On, Temperature as Ot, TemperatureSensor as P, settle as Pn, fahrenheit as Pt, deviceAs as Q, onActivity as Qt, WaterSensor as R, freeze as Rn, lux as Rt, LightSensor as S, Failure as Sn, Color as St, MotionSensor as T, UnknownValueError as Tn, LightTemperature as Tt, whenever as U, watts as Ut, implement as V, report as Vn, unitOf as Vt, act as W, at as Wt, calledInCode as X, OwnReaction as Xt, publishValue as Y, host as Yt, describeDevices as Z, rememberConditions as Zt, Fan as _, listen as _n, RULES as _t, testsOf as a, within as an, namesFor as at, HumiditySensor as b, milliseconds as bn, files as bt, Appliance as c, computed as cn, roomAs as ct, Button as d, Happening as dn, answered as dt, DISPOSE as en, devices as et, ColorLight as f, OwnEvent as fn, belongsTo as ft, DimmableLight as g, every as gn, File as gt, Device as h, event as hn, rowOf as ht, test as i, scope as in, idOf as it, Sensor as j, isWatched as jn, color as jt, RainSensor as k, depends as kn, TemperatureDifference as kt, BatteryPowered as l, observable as ln, OwnKeep as lt, Cover as m, becameTrue as mn, realState as mt, noteMessage as n, Wait as nn, happened as nt, tryTest as o, accessor as on, arrange as ot, ContactSensor as p, anyOf as pn, offeredAs as pt, orderOf as q, time as qt, stepped as r, currentRun as rn, hear as rt, AdjustableBlind as s, clock as sn, floorAs as st, expect as t, Run as tn, gone as tt, Blind as u, readable as un, keep as ut, Gate as v, Alarm as vn, currentFile as vt, MediaPlayer as w, Source as wn, Illuminance as wt, Light as x, Derived as xn, register as xt, Heater as y, Timer as yn, fileAt as yt, WhiteLight as z, same as zn, pack as zt };

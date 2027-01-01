@@ -4,6 +4,7 @@
 import { batch, scope, type Reaction, type Scope } from "../../observable/src/index.ts";
 import { currentRun, report, ValueWatcher, type Truth, type Value } from "../../observable/src/inside.ts";
 import { host } from "./host.ts";
+import type { Test } from "./tests.ts";
 import { pack, unpack } from "./units.ts";
 
 /** Something of a file that has a value and keeps it: an observable. */
@@ -87,6 +88,12 @@ export function currentFile(): File | undefined {
   return (root && byRoot.get(root)) ?? loading;
 }
 
+/** A file says what it should do when it starts, and not later. */
+export function addTest(test: Test): void {
+  if (!loading) throw new Error("A test has to be directly in the file, and not inside of a function.");
+  loading.tests.push(test);
+}
+
 export class File {
   readonly name: string;
   readonly #saved: Saved;
@@ -105,6 +112,8 @@ export class File {
   #savers: Saver[] = [];
   /** What files elsewhere use of it. */
   readonly #lent = new Set<string>();
+  /** What it brings along to try itself out. */
+  readonly tests: Test[] = [];
   /** What it gives to others, by name. */
   exports: Readonly<Record<string, unknown>> = {};
 

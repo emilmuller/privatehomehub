@@ -69,6 +69,21 @@ export interface Shown {
   unit?: string;
 }
 
+/**
+ * What a test does with the home that it runs in, see `tests.ts`. All that follows from it has happened when the host
+ * answers, and what is empty only waits for that.
+ */
+export type Step =
+  /** The time goes on until this moment. */
+  | { until: number }
+  /** How a part of a device is from now on. With the command that does the same, if there is one. */
+  | { row: Row; command?: Command }
+  /** Somebody sets something that isn't a real device. */
+  | { of: string; command: Command }
+  | { of: string; event: string }
+  | { rows: readonly string[]; connected: boolean }
+  | { [nothing: string]: never };
+
 export interface Host {
   /** Has a device do something, and says which rule wants it. `answered` in `inside.ts` hears how it went. */
   order(id: number, row: string, command: Command, origin: { file: string; at?: string } | undefined): void;
@@ -86,6 +101,10 @@ export interface Host {
   /** Keeps a value over a restart. */
   save(file: string, name: string, value: unknown): void;
   tell(file: string, whom: string, words: string): void;
+  /** Only in a home for tests. `stepped` in `tests.ts` hears when everything that follows has happened. */
+  step(id: number, what: Step, words: string): void;
+  /** A test is over, and this is what was wrong. */
+  tested(problem: { words: string; at?: string } | undefined): void;
   /** Something for whoever looks for a mistake. */
   log(file: string | undefined, level: "info" | "error", words: string): void;
   /** Calls `wake` in `inside.ts` with this number after so many milliseconds. For an engine without `setTimeout`. */

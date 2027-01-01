@@ -1,4 +1,4 @@
-import { $ as namesFor, B as now, En as look, F as implement, Ft as unitOf, G as describeDevices, Gt as rememberConditions, H as plain, Ht as connect$1, It as unpack, K as deviceAs, Kt as onActivity, Nt as pack, Q as idOf, R as act, Ut as host, V as orderOf, W as calledInCode, Wt as OwnReaction, X as happened, Xt as Wait, Y as gone, Z as hear, _n as NODE, an as Happening, at as answered, bn as Value, ct as realState, dt as RULES, en as accessor, et as arrange, fn as Alarm, ft as currentFile, gn as Failure, hn as Derived, in as readable, jn as valueOf$1, kn as unknown, l as Device, lt as rowOf, mt as files, nt as roomAs, ot as belongsTo, pt as fileAt, q as deviceWith, qt as onError, rt as OwnKeep, st as offeredAs, tt as floorAs, ut as File, vn as Source, xn as Watcher, z as isValue, zt as place } from "./shared.js";
+import { $ as deviceWith, $t as onError, Cn as NODE, Dn as Watcher, En as Value, Fn as unknown, G as isValue, Gt as place, Ht as unpack, J as plain, Jt as connect$1, K as now, Ln as valueOf$1, Mn as look, Q as deviceAs, Qt as onActivity, Sn as Failure, V as implement, Vt as unitOf, W as act, X as calledInCode, Xt as OwnReaction, Yt as host, Z as describeDevices, Zt as rememberConditions, _t as RULES, a as testsOf, at as namesFor, bt as files, ct as roomAs, dn as Happening, dt as answered, ft as belongsTo, gt as File, h as Device, ht as rowOf, it as idOf, lt as OwnKeep, mt as realState, nn as Wait, nt as happened, o as tryTest, on as accessor, ot as arrange, pt as offeredAs, q as orderOf, r as stepped, rt as hear, st as floorAs, tt as gone, un as readable, vn as Alarm, vt as currentFile, wn as Source, xn as Derived, yt as fileAt, zt as pack } from "./shared.js";
 // ../observable/src/explain.ts
 /**
 * Says what something comes from, down to the values that your code sets. An app can show it as a picture:
@@ -328,6 +328,8 @@ const TELLS = [
 	"lend",
 	"save",
 	"tell",
+	"step",
+	"tested",
 	"log",
 	"wait",
 	"unwait",
@@ -358,7 +360,10 @@ const does = {
 	lentNow,
 	namesFor,
 	overview,
+	stepped,
 	stopFiles,
+	testsOf,
+	tryTest,
 	wake,
 	place: (to) => place.set(to ?? void 0)
 };
@@ -366,4 +371,4 @@ const does = {
 function take(what, given) {
 	return JSON.stringify(does[what](...JSON.parse(given))) ?? "null";
 }
-export { RULES, Wait, act, answered, arrange, borrow, borrowed, calledInCode, connect, connectTo, describeDevices, deviceAs, floorAs, gone, happened, hear, implement, lend, lentNow, namesFor, overview, place, roomAs, startFile, stopFile, take, wake };
+export { RULES, Wait, act, answered, arrange, borrow, borrowed, calledInCode, connect, connectTo, describeDevices, deviceAs, floorAs, gone, happened, hear, implement, lend, lentNow, namesFor, overview, place, roomAs, startFile, stepped, stopFile, take, testsOf, tryTest, wake };

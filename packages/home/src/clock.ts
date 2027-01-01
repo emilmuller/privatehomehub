@@ -39,6 +39,9 @@ function next(time: number, after: number): number {
   }
 }
 
+/** The next time that the clocks at home show this. */
+export const nextTime = (time: TimeOfDay): number => next(sinceMidnight(time), Date.now());
+
 /** Something that happens at moments that can be worked out. */
 class Moments extends Happening {
   readonly kind = "every";

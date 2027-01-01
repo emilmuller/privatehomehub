@@ -1,6 +1,8 @@
 //! What the house does by itself, in words: what a rule is doing, and why.
 
-use hub_protocol::house::{Automation, AutomationState, ByHand, Command, Reason, RuleDid, RuleKind, RuleNow};
+use hub_protocol::house::{
+    Automation, AutomationState, ByHand, Command, FailedTest, Reason, RuleDid, RuleKind, RuleNow,
+};
 use hub_words::{Region, capital};
 use jiff::Timestamp;
 use serde_json::Value;
@@ -15,6 +17,13 @@ pub fn state_of(automation: &Automation) -> &'static str {
         AutomationState::Broken => "Not working",
         AutomationState::Unknown => "Unknown",
     }
+}
+
+/// What went wrong in a test, such as `Failed at 21:05, in line 12`. The assistant reads the rest.
+pub fn failed(problem: &FailedTest) -> String {
+    let at = if problem.clock.is_empty() { String::new() } else { format!(" at {}", problem.clock) };
+    let line = problem.line.map(|line| format!(", in line {line}")).unwrap_or_default();
+    format!("Failed{at}{line}: {}", problem.words)
 }
 
 /// A name in code as people would write it, such as “Is night” for `isNight`.

@@ -9,6 +9,7 @@
 //! - When several rules want something from one device, `claims` decides.
 //! - What a rule wants from a lamp that isn't smart itself, the devices do that control it, see [`appliance`].
 //! - [`play`] has them live through a time that was recorded, to see what a change would do.
+//! - [`try_out`] runs the tests that a file brings along, in a home that only exists for them.
 
 pub mod appliance;
 mod claims;
@@ -16,11 +17,13 @@ mod engine;
 mod group;
 mod past;
 mod time;
+mod trial;
 
 pub use claims::ByHand;
 pub use engine::{Automations, Described, Origin, Shown, Told};
 pub use hub_house_line::{FileNow, RuleFile};
 pub use past::{Offset, Past, Played, PlayedMessage, PlayedRow, Then, play};
+pub use trial::{OfTest, TestHome, try_out};
 
 use std::{collections::BTreeMap, time::Duration};
 
@@ -87,6 +90,8 @@ pub trait Around: Send + 'static {
     fn by_hand(&self, row: &str, by_hand: Option<ByHand>);
     /// A message to somebody at home, or to everyone.
     fn tell(&self, file: &str, whom: &str, words: &str);
+    /// A test does something with the home that it runs in. In the real one, none ever runs.
+    fn of_test(&self, _: OfTest) {}
     /// What a rule has written down, or what went wrong in it.
     fn log(&self, file: Option<&str>, is_error: bool, words: &str);
     /// How many minutes the clocks at home are ahead of UTC, at a moment in milliseconds since 1970.

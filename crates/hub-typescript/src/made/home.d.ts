@@ -728,4 +728,47 @@ export declare class RoomThermostat extends Thermostat implements MultiMode {
   readonly limits: readonly [Temperature, Temperature];
   constructor(room: Room | string, { sensors, heatWith, coolWith, target }: RoomClimate);
 }
-export type { AtOptions, Borrowed, Changed, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Observable, ObservableMap, ObservableSet, OnceOptions, OnlyItsDevicesAndValuesCanBeUsedHere, People, Reaction, Readable, Room, RoomClimate, RunContext, Scope, State, Subscription, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };
+/** A message that an automation has sent during a test. */
+interface Message {
+  /** A name, or `"everyone"`. */
+  readonly to: string;
+  readonly words: string;
+}
+/** The home that a test runs in. Each step has happened, with everything that follows from it, once its `await` is over. */
+interface TestHome {
+  /** Lets time pass: `await home.waitAsync("5 min")`. */
+  waitAsync(time: Time): Promise<void>;
+  /** Goes on to the next time that the clocks at home show this: `await home.waitUntilAsync("21:00")`. */
+  waitUntilAsync(time: TimeOfDay): Promise<void>;
+  /**
+   * From now on, a device says this: `await home.setAsync(frontDoor.isOpen, true)`. For a lamp, somebody has used the switch
+   * on the wall, so it's set by hand. Values that people set in the app work the same way.
+   */
+  setAsync<T>(what: Readable<T>, to: T): Promise<void>;
+  /** Something happens: `await home.happensAsync(button.pressed)`. */
+  happensAsync(event: Event<any>): Promise<void>;
+  /** A device doesn't answer any more, so everything about it is unknown. */
+  disconnectAsync(device: Device): Promise<void>;
+  /** It is back, the way it was. */
+  reconnectAsync(device: Device): Promise<void>;
+  /** All messages so far, the newest last. None of them reaches anybody. */
+  readonly messages: readonly Message[];
+}
+interface TestOptions {
+  /** The day on which it begins, at midnight, such as `"2026-12-24"`. Otherwise it's a Wednesday in March. */
+  on?: `${number}-${number}-${number}`;
+}
+/**
+ * Says what this file should do, as a sentence that people read in the app, and tries it out. The hub runs it before each
+ * change is saved, in a home where nothing is real:
+ *
+ *     test("When someone comes home in the dark, the hall lamp turns on", async (home) => {
+ *       await home.waitUntilAsync("21:00");
+ *       await home.setAsync(frontDoor.isOpen, true);
+ *       expect(hallLamp.isOn());
+ *     });
+ */
+export declare function test(words: string, run: (home: TestHome) => Promise<void>, { on }?: TestOptions): void;
+/** Says what has to be true at this moment of a test: `expect(!hallLamp.isOn())`. */
+export declare function expect(condition: boolean): void;
+export type { AtOptions, Borrowed, Changed, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Message, Observable, ObservableMap, ObservableSet, OnceOptions, OnlyItsDevicesAndValuesCanBeUsedHere, People, Reaction, Readable, Room, RoomClimate, RunContext, Scope, State, Subscription, TestHome, TestOptions, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };

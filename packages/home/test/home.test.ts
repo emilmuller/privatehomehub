@@ -4,12 +4,13 @@ import { afterEach, test } from "node:test";
 import {
   celsius, computed, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
   Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Switch, watts, Temperature, type TemperatureSensor,
-  type BatteryPowered, type Borrowed, Device, tell,
+  type BatteryPowered, type Borrowed, type ContactSensor, Device, expect, tell, test as aTest,
 } from "../src/index.ts";
 import {
   act, answer, arrange, borrow, borrowed, claims, describeDevices, deviceAs, floorAs, gone, happened, hear, lend, lent, lentNow, logged, namesFor, ordered, overview, published, roomAs, row, run, saved, stopFile,
-  told, unheard, values,
+  stepped, steps, tested, testsOf, told, tryTest, unheard, values,
 } from "./pretend.ts";
+import type { Row } from "../src/host.ts";
 
 afterEach(() => {
   for (const { file } of overview()) stopFile(file);
@@ -454,4 +455,44 @@ test("a file elsewhere gets the devices and values of another file, and nothing 
   lent.length = 0;
   house.warm.set(celsius(3));
   assert.deepEqual(lent, [], "it has ended");
+});
+
+test("a test says what it wants from the home that it runs in, one step after the other", async () => {
+  hear([lamp(false), { id: "door", name: "Front door", as: "frontDoor", rows: [row("door/1", "Front door", "sensor", { what: "door", is_on: false, state: "closed" })] }]);
+  const it = deviceAs("sofaLamp") as DimmableLight;
+  const door = deviceAs("frontDoor") as unknown as ContactSensor;
+  run("evening", () => {
+    aTest("The lamp turns on", async (home) => {
+      await home.setAsync(door.isOpen, true);
+      expect(door.isOpen());
+      await home.setAsync(it.level, percent(20));
+      tell("Anna", "Hello");
+      assert.deepEqual(home.messages, [{ to: "Anna", words: "Hello" }]);
+      expect(it.isOn());
+    });
+    aTest("It checks nothing", async () => {}, { on: "2026-12-24" });
+    return {};
+  });
+  assert.deepEqual(testsOf("evening")!.map(({ words, on }) => [words, on]), [["The lamp turns on", undefined], ["It checks nothing", "2026-12-24"]]);
+  assert.throws(() => expect(true), /while a test runs/);
+  const moment = () => new Promise((done) => setTimeout(done));
+
+  tryTest("evening", 0);
+  await moment();
+  const [open] = steps.splice(0);
+  assert.deepEqual([open!.words, (open!.what as { row: Row }).row.state], ["Front door: Is open = yes", "open"]);
+  hear([{ id: "door", name: "Front door", as: "frontDoor", rows: [(open!.what as { row: Row }).row] }]);
+  stepped(open!.id);
+  await moment();
+  const [dim] = steps.splice(0);
+  assert.deepEqual([dim!.words, (dim!.what as { command: unknown }).command], ["Sofa lamp: Level = 20%", { do: "level", to: 20 }]);
+  assert.equal(tested.length, 0);
+  stepped(dim!.id);
+  await moment();
+  assert.equal(tested.splice(0)[0]?.words, "This isn't true");
+
+  tryTest("evening", 1);
+  await moment();
+  assert.match(tested.splice(0)[0]!.words, /checks nothing/);
+  told.length = 0;
 });

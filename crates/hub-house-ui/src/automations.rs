@@ -17,8 +17,8 @@ use hub_app::{
 use hub_client::protocol::{
     Audience, Role as InTheHome,
     house::{
-        AUTOMATIONS, AUTOMATIONS_NOW, AskPreview, Automation, AutomationInside, AutomationState, AutomationVersion,
-        Device, DeviceKind, Preview, Reason, RuleNow, SaveAutomation,
+        AUTOMATIONS, AUTOMATIONS_NOW, AskPreview, Automation, AutomationInside, AutomationState, AutomationTest,
+        AutomationVersion, Device, DeviceKind, Preview, Reason, RuleNow, SaveAutomation,
     },
 };
 use hub_ui::{
@@ -284,6 +284,8 @@ pub struct AutomationPage {
     /// The rules whose reasons somebody wants to see.
     unfolded: HashSet<usize>,
     with_code: bool,
+    /// The tests that are in its code, and how they went.
+    tests: Loaded<Vec<AutomationTest>>,
     /// What it did with the last days, and what earlier versions would have done, for those that somebody looks at.
     previews: HashMap<Shown, Loaded<Preview>>,
     /// Its settings, as they are in the previews.
@@ -323,6 +325,12 @@ impl AutomationPage {
         .detach();
         fetch(cx);
         on_change_of(cx, vec![AUTOMATIONS.into(), AUTOMATIONS_NOW.into()], move |_: &mut Self, cx| fetch(cx));
+        let run_tests = Loaded::fetcher(
+            |this: &mut Self| &mut this.tests,
+            move |session| async move { session.automation_tests(id).await },
+        );
+        run_tests(cx);
+        on_change_of(cx, vec![AUTOMATIONS.into()], move |_: &mut Self, cx| run_tests(cx));
         // What was compared with the old version isn't true any more.
         on_change_of(cx, vec![AUTOMATIONS.into()], |this: &mut Self, cx| {
             this.previews.clear();
@@ -333,6 +341,7 @@ impl AutomationPage {
             inside: Loaded::Loading,
             unfolded: HashSet::new(),
             with_code: false,
+            tests: Loaded::Loading,
             previews: HashMap::new(),
             set: Vec::new(),
             replays: Task::ready(()),
@@ -640,6 +649,52 @@ impl AutomationPage {
         })
     }
 
+    /// What it should do, in sentences, and whether it does. Most automations are too simple to need any.
+    fn tests(&self, inside: &AutomationInside, cx: &mut Context<Self>) -> Option<Div> {
+        let style = cx.style();
+        let c = &style.colors;
+        let Loaded::Ready(tests) = &self.tests else { return None };
+        let row =
+            |test: &AutomationTest| {
+                let (icon, color, says) = match &test.problem {
+                    None => (Icon::Check, c.added, "Passed"),
+                    Some(_) => (Icon::Warning, c.waiting_text, "Failed"),
+                };
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .px(px(8.))
+                    .py(px(6.))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("{says}: {}", test.words)))
+                            .role(Role::Image)
+                            .aria_label(says)
+                            .flex_none()
+                            .pt(px(3.))
+                            .child(icon.size(px(14.)).text_color(color)),
+                    )
+                    .child(div().flex_1().min_w_0().child(div().text_body(&style).child(test.words.clone())).children(
+                        test.problem.as_ref().map(|problem| {
+                            div().text_caption(&style).text_color(c.critical).child(told::failed(problem))
+                        }),
+                    ))
+            };
+        let failed = tests.iter().find(|test| test.problem.is_some());
+        let fix = failed.map(|failed| {
+            let ask = format!(
+                "A test of the automation “{}” fails: “{}” Find out why and fix it.",
+                inside.automation.name, failed.words
+            );
+            let fix = Button::new("fix test", "Fix with AI").icon(Icon::Assistant).kind(Kind::Subtle);
+            div().flex().child(fix.on_click(move |_, _, cx| hub_chat_ui::ask(ask.clone(), cx)))
+        });
+        let rows = div().p(px(4.)).flex().flex_col().children(tests.iter().map(row));
+        let words = "Run in a simulated home before each change is saved";
+        (!tests.is_empty())
+            .then(|| section("Tests", words, cx).child(Card::new().flush().children([rows])).children(fix))
+    }
+
     fn versions(&self, inside: &AutomationInside, cx: &mut Context<Self>) -> Option<Div> {
         let (style, clock) = (cx.style(), ClockAt::zone(inside.time_zone.as_deref()));
         let is_free = may_change(&inside.automation, cx);
@@ -876,6 +931,7 @@ impl Render for AutomationPage {
             .children(self.makes(made, &inside.automation.makes, cx))
             .children(self.rules(&inside, cx))
             .children(self.days(&inside, cx))
+            .children(self.tests(&inside, cx))
             .children(self.makes("Uses", &inside.automation.uses, cx))
             .child(self.code(&inside, cx));
         let (did, versions) = (self.did(&inside, cx), self.versions(&inside, cx));

@@ -10,12 +10,12 @@ use std::{
 };
 
 use hub_automations::{
-    Past, Played, RuleFile, Then, Told,
+    Past, Played, RuleFile, TestHome, Then, Told,
     appliance::{made_of, see},
-    play,
+    play, try_out,
 };
 use hub_history::{History, HistoryError, Kind, Moment, Reading, Series};
-use hub_house_line::{PreviewRow, Row, RulesPreview};
+use hub_house_line::{PreviewRow, Row, RulesPreview, RulesTried};
 use hub_matter::{Attribute, Said, Value};
 use hub_protocol::house::{COMMANDS, Command, DeviceKind, PreviewMessage, Takes};
 use jiff::{SignedDuration, Timestamp};
@@ -111,6 +111,23 @@ impl SmartHome {
         // What is somebody's own is only told to them, and they only ask about their own.
         let is_seen = |file: &String| is_about(file) || !private.contains(file);
         Ok(compare((from, to), before, after, is_about, is_seen))
+    }
+
+    /// Starts these files in a home with the same devices that doesn't exist, and runs the tests of those that it's about.
+    pub async fn try_out(&self, files: Vec<RuleFile>, about: Vec<String>) -> Result<RulesTried, SmartHomeError> {
+        let _only_one = self.0.rules.previews.lock().await;
+        let rules = &self.0.rules;
+        let zone = rules.zone();
+        let home = TestHome {
+            devices: self.0.devices.lock().values().filter_map(told).chain(self.0.guests.told()).collect(),
+            place: rules.place(),
+            layout: rules.layout.read().clone(),
+            offset: Arc::new(move |at| offset(&zone, at)),
+        };
+        let (done, tried) = oneshot::channel();
+        let work = move || drop(done.send(try_out(&home, &files, &about, LONGEST)));
+        std::thread::Builder::new().name("tests".into()).stack_size(STACK).spawn(work)?;
+        tried.await.or_else(|_| refused("The tests didn't run"))
     }
 
     /// The last days of all devices, the way the rules would have seen them.

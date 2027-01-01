@@ -20,6 +20,7 @@ export { RoomThermostat, type RoomClimate } from "./room.ts";
 export type { Floor, Room } from "./rooms.ts";
 export { once, whenever } from "./when.ts";
 export type { State } from "./state.ts";
+export { expect, test, type Message, type TestHome, type TestOptions } from "./tests.ts";
 export {
   celsius, Color, color, degrees, degreesFahrenheit, Energy, fahrenheit, Illuminance, kelvin, kilowattHours, kilowatts, LightTemperature, lux,
   Percent, percent, Power, Temperature, TemperatureDifference, watts,

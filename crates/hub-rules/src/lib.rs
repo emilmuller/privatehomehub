@@ -14,6 +14,7 @@ mod old;
 mod routes;
 mod sharing;
 mod store;
+mod trying;
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -291,11 +292,24 @@ impl Automations {
     pub async fn check(&self, who: &Who, check: &CheckAutomation) -> Result<CheckedAutomation> {
         let all = self.all(who).await?;
         let known = check.id.map(|id| all.iter().find(|kept| kept.row.automation == id).ok_or(RulesError::NotFound));
-        let (file, audience) = match known.transpose()? {
-            Some(known) => (known.row.file.as_str(), known.audience),
-            None => (NEW, check.audience),
+        let (row, audience) = match known.transpose()? {
+            Some(known) => (known.row.clone(), known.audience),
+            None => (Row::new(Uuid::now_v7(), NEW.into(), String::new()), check.audience),
         };
-        self.mistakes(&all, audience, file, &check.code).await
+        self.checked(who, &all, audience, &Row { code: check.code.clone(), ..row }).await
+    }
+
+    /// What is wrong with this version of an automation: in its code, and then in what it does.
+    async fn checked(&self, who: &Who, all: &[Kept], audience: Audience, row: &Row) -> Result<CheckedAutomation> {
+        let mut checked = self.mistakes(all, audience, &row.file, &row.code).await?;
+        if checked.mistakes.is_empty() {
+            match self.try_out(who, audience, row).await {
+                Ok(tried) => (checked.mistakes, checked.tests) = (tried.mistakes, tried.tests),
+                Err(error) if checked.unchecked.is_none() => checked.unchecked = Some(error.to_string()),
+                Err(_) => {}
+            }
+        }
+        Ok(checked)
     }
 
     /// What is wrong with this code as the content of a file, for whoever may see `all`.
@@ -307,7 +321,7 @@ impl Automations {
         let before = files.insert(file, code);
         let found = |mistakes: Vec<Problem>| mistakes.into_iter().map(mistake).collect();
         if let Err(mistakes) = compile(code, |name| name != file && files.contains_key(name)) {
-            return Ok(CheckedAutomation { mistakes: found(mistakes), unchecked: None });
+            return Ok(CheckedAutomation { mistakes: found(mistakes), ..CheckedAutomation::default() });
         }
         let mut checked = CheckedAutomation::default();
         let here = match self.of_home().await {
@@ -449,7 +463,11 @@ impl Automations {
         let mut checked = CheckedAutomation::default();
         // Turning off one that doesn't work must always be possible.
         if has_types && (row.code != before.code || (row.is_on && !before.is_on)) {
-            checked = self.mistakes(&all, audience, &row.file, &row.code).await?;
+            checked = match row.code == before.code {
+                // It was tried when somebody saved it.
+                true => self.mistakes(&all, audience, &row.file, &row.code).await?,
+                false => self.checked(who, &all, audience, &row).await?,
+            };
             let can_run = || compile(&row.code, |_| true).is_ok();
             if !checked.mistakes.is_empty() && !(anyway && can_run()) {
                 return Ok(Saved { version: None, automation: None, checked });
@@ -627,6 +645,22 @@ impl Automations {
         }
     }
 
+    /// All that there are, as they would be with this version of one of them.
+    async fn with(&self, who: &Who, audience: Audience, row: Row) -> Result<Vec<(Option<Uuid>, Row)>> {
+        let mut all = self.everything().await?;
+        match all.iter_mut().find(|(_, known)| known.automation == row.automation) {
+            Some((_, known)) => *known = row,
+            None => {
+                let owner = self.owner(who, audience).await?;
+                // Those of one owner are in the order in which they were made, and this is the last one.
+                let last = all.iter().rposition(|(its, _)| *its == owner);
+                let end = last.map_or(if owner.is_none() { 0 } else { all.len() }, |last| last + 1);
+                all.insert(end, (owner, row));
+            }
+        }
+        Ok(all)
+    }
+
     /// What a change would have done in the last days, next to what the automations do now. It changes nothing.
     pub async fn preview(&self, who: &Who, ask: &AskPreview) -> Result<Preview> {
         const DAYS: u32 = 7;
@@ -643,17 +677,8 @@ impl Automations {
             let first = mistakes.into_iter().next().map(|mistake| format!("Line {}: {}", mistake.line, mistake.words));
             return Err(RulesError::Refused(first.unwrap_or_else(|| "This isn't TypeScript".into())));
         }
-        let (about, mut all) = (row.file.clone(), self.everything().await?);
-        match all.iter_mut().find(|(_, known)| known.automation == row.automation) {
-            Some((_, known)) => *known = row,
-            None => {
-                let owner = self.owner(who, audience).await?;
-                // Those of one owner are in the order in which they were made, and this is the last one.
-                let last = all.iter().rposition(|(its, _)| *its == owner);
-                let end = last.map_or(if owner.is_none() { 0 } else { all.len() }, |last| last + 1);
-                all.insert(end, (owner, row));
-            }
-        }
+        let about = row.file.clone();
+        let all = self.with(who, audience, row).await?;
         let days = ask.days.unwrap_or(DAYS);
         let ask = Ask::Preview { files: files(&compiled(all)), about: vec![about], days };
         let RulesPreview { from, to, stopped_at, rows, messages, problems } =
@@ -892,7 +917,7 @@ mod tests {
 
     #[test]
     fn the_examples_in_the_guide_can_run() {
-        assert_eq!(examples().len(), 5);
+        assert_eq!(examples().len(), 6);
         for code in examples() {
             compile(code, |_| false).unwrap_or_else(|mistakes| panic!("{mistakes:?} in\n{code}"));
         }

@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{Automations, Running};
+use crate::{Automations, Running, trying::line_of};
 
 /// How everything is at one moment.
 #[derive(Default)]
@@ -159,10 +159,7 @@ impl Now {
 
     /// The line in the code that somebody wrote, for a place such as `rules/evening:12:3`.
     fn line(&self, place: &str) -> Option<u32> {
-        let mut parts = place.rsplitn(3, ':');
-        let (column, line) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
-        let file = parts.next()?.strip_prefix("rules/")?;
-        self.places.get(file)?.written(line, column).map(|(line, _)| line)
+        line_of(place, &self.places)
     }
 
     /// What the hub calls a part of a device.

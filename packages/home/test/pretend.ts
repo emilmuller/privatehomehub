@@ -2,7 +2,7 @@
 
 import * as home from "../src/inside.ts";
 import type { Host } from "../src/inside.ts";
-import type { Command, Row, Shown } from "../src/host.ts";
+import type { Command, Row, Shown, Step } from "../src/host.ts";
 
 export const ordered: { row: string; command: Command; origin?: { file: string; at?: string } | undefined }[] = [];
 export const claims = new Map<number, { file: string; row: string; state: string; byHand?: number | string; failSafe?: "off"; wanted: Command | null | undefined }>();
@@ -12,6 +12,9 @@ export const saved = new Map<string, Record<string, unknown>>();
 export const told: string[] = [];
 export const lent: [name: string, value: unknown][] = [];
 export const logged: string[] = [];
+/** What a test wants from the home that it runs in, and how each test went. */
+export const steps: { id: number; what: Step; words: string }[] = [];
+export const tested: ({ words: string; at?: string } | undefined)[] = [];
 
 const host: Host = {
   order(id, row, command, origin) {
@@ -33,6 +36,8 @@ const host: Host = {
     saved.set(file, all);
   },
   tell: (_file, whom, words) => void told.push(`${whom}: ${words}`),
+  step: (id, what, words) => void steps.push({ id, what, words }),
+  tested: (problem) => void tested.push(problem),
   log: (_file, level, words) => void logged.push(`${level}: ${words}`),
   offset: () => 60,
   all: () => unheard.splice(0),

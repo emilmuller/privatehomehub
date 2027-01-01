@@ -21,6 +21,7 @@ use crate::{
     },
     group::{Before, Broken, Did, Group, Lender, Lent, News, Together},
     time::Time,
+    trial::{Listed, OfTest},
 };
 
 /// A group that broke starts again after this, and each time after twice as long.
@@ -738,6 +739,32 @@ impl<A: Around> Engine<A> {
         }
     }
 
+    /// The files that should run and don't, with the reason.
+    pub fn broken(&mut self) -> Vec<(String, String)> {
+        self.overview().into_iter().filter_map(|FileNow { file, problem, .. }| Some((file, problem?))).collect()
+    }
+
+    /// The tests in a file. None if it doesn't run.
+    pub fn tests_of(&mut self, file: &str) -> Option<Vec<Listed>> {
+        self.ask_file(file, "testsOf", &json!([file])).flatten()
+    }
+
+    /// Begins one of them. Everything that it does goes to [`Around::of_test`].
+    pub fn try_test(&mut self, file: &str, index: usize) {
+        self.ask_file::<Value>(file, "tryTest", &json!([file, index]));
+    }
+
+    /// What a test wanted has happened, so it can go on.
+    pub fn stepped(&mut self, file: &str, step: u64) {
+        self.ask_file::<Value>(file, "stepped", &json!([step]));
+    }
+
+    /// Asks the library where this file runs.
+    fn ask_file<T: serde::de::DeserializeOwned>(&mut self, file: &str, what: &str, given: &Value) -> Option<T> {
+        let group = self.groups.iter().find(|group| group.files.iter().any(|one| one.name == file))?.id;
+        self.with(group, |group| group.take(what, given))
+    }
+
     /// Asks the library something that has nothing to do with the files.
     fn ask<T: serde::de::DeserializeOwned + Default>(&mut self, what: &str, given: &Value) -> T {
         if self.librarian.is_none() {
@@ -1450,6 +1477,12 @@ impl<A: Around> Engine<A> {
                 let (file, whom, words) = (text(next()), text(next()), text(next()));
                 self.around.tell(&file, &whom, &words);
             }
+            "step" => {
+                let (number, step, words) = (next().as_u64().unwrap_or_default(), next(), text(next()));
+                let step = read(step).unwrap_or_default();
+                self.around.of_test(OfTest::Step { number, step, words });
+            }
+            "tested" => self.around.of_test(OfTest::Over(read(next()))),
             "log" => {
                 let (file, level, words) = (next(), text(next()), text(next()));
                 self.around.log(file.as_str(), level == "error", &words);

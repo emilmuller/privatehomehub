@@ -80,6 +80,9 @@ pub enum Ask {
     /// What would be different if these files ran instead, with everything that was recorded in the last days. `about` are
     /// those that somebody wants to change. The answer is a [`RulesPreview`].
     Preview { files: Vec<RuleFile>, about: Vec<String>, days: u32 },
+    /// Starts these files in a home that doesn't exist, and runs the tests of those that it's about. The answer is
+    /// [`RulesTried`].
+    TryOut { files: Vec<RuleFile>, about: Vec<String> },
     /// How the devices are called in code. The answer is an [`InCode`].
     InCode,
     /// Where the home is and what time it is there, for the rules. The answer is empty.
@@ -358,6 +361,39 @@ pub struct PreviewRow {
     pub unit: Option<String>,
     pub before: Vec<PreviewStep>,
     pub after: Vec<PreviewStep>,
+}
+
+/// How the tests of some files went.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RulesTried {
+    pub tests: Vec<TriedTest>,
+    /// Files that don't even start, with the reason.
+    pub broken: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TriedTest {
+    pub file: String,
+    /// The sentence that says what should happen.
+    pub words: String,
+    /// Where in the code that runs, such as `rules/evening:12:3`.
+    pub place: Option<String>,
+    /// None if it has passed.
+    pub problem: Option<TestProblem>,
+}
+
+/// Why a test didn't pass.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TestProblem {
+    pub words: String,
+    pub place: Option<String>,
+    /// What the clocks in the test showed then, such as `21:05`.
+    pub clock: String,
+    /// What had happened until then, such as `21:00: Hall lamp: on`.
+    pub happened: Vec<String>,
 }
 
 /// What the rules are doing.

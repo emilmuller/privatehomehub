@@ -11,6 +11,7 @@ use axum::{
 };
 use common::{TestHub, family, hears, refusal};
 use futures::StreamExt;
+use hub_automations::{Layout, TestHome};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -27,7 +28,7 @@ use hub_client::{
 };
 use hub_house_line::{
     Appliance, Ask, Door, FileNow, Floor, Guest, GuestNow, Imported, InCode, News, PreviewRow, Rooms, Row, RuleFile,
-    RuleLine, RulesNow, RulesPreview,
+    RuleLine, RulesNow, RulesPreview, RulesTried,
 };
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
@@ -56,6 +57,13 @@ fn guest_now(id: Uuid, by_hand: Option<ByHand>) -> GuestNow {
 
 fn set_by_hand() -> ByHand {
     ByHand { until: None, automation: Some("evening".into()), wants: Command::new("on") }
+}
+
+/// The way that the real one does it, in a home without devices.
+fn try_out(files: Vec<RuleFile>, about: Vec<String>) -> RulesTried {
+    let home = TestHome { devices: vec![], place: None, layout: Layout::default(), offset: Arc::new(|_| 60) };
+    let work = move || hub_automations::try_out(&home, &files, &about, Duration::from_secs(20));
+    std::thread::Builder::new().stack_size(4 * 1024 * 1024).spawn(work).unwrap().join().unwrap()
 }
 
 /// A smart home with one heater, which says what the hub asks for and does it. It remembers what it's called.
@@ -125,6 +133,7 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                     };
                     json!(RulesPreview { rows: vec![row], ..RulesPreview::default() })
                 }
+                Ask::TryOut { files, about } => json!(try_out(files, about)),
                 Ask::Rooms { rooms: new } => {
                     rooms = new;
                     Value::Null
@@ -702,6 +711,79 @@ async fn a_home_moves_here_from_home_assistant() {
     keys.lock().push(KEY);
     assert_eq!(import().await, Link::Connected);
     assert_eq!(emil.plugins().await.unwrap().added.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_automation_is_only_saved_if_its_tests_pass() {
+    const NIGHT: &str = r#"import { computed, expect, test, time } from "home";
+
+export const isNight: () => boolean = computed(() => time.isBetween("22:00", "06:00"));
+
+test("It's night at 21:30", async (home) => {
+  await home.waitUntilAsync("21:30");
+  expect(isNight());
+});
+"#;
+    const LAMP: &str = r#"import { expect, test } from "home";
+import { isNight } from "./night";
+
+test("The lamp is on at 21:45", async (home) => {
+  await home.waitUntilAsync("21:45");
+  expect(isNight());
+});
+"#;
+
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (_say, says) = mpsc::unbounded_channel();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
+    when(&emil, "The heater being there", |device| device.name == "Heater").await;
+    let new = |name: &str, code: &str, audience: Audience| SaveAutomation {
+        name: Some(name.into()),
+        code: Some(code.into()),
+        audience: Some(audience),
+        ..SaveAutomation::default()
+    };
+
+    let wrong = emil.save_automation(&new("Night", NIGHT, Audience::Home)).await.unwrap();
+    let [mistake] = &wrong.checked.mistakes[..] else { panic!("{:?}", wrong.checked) };
+    assert_eq!((wrong.automation, mistake.line), (None, 7));
+    assert!(mistake.words.starts_with("The test “It's night at 21:30” fails at 21:30: This isn't true"), "{mistake:?}");
+    assert!(emil.automations().await.unwrap().is_empty() && runs(&asked).is_empty());
+
+    let right = NIGHT.replace("22:00", "21:00");
+    let saved = emil.save_automation(&new("Night", &right, Audience::Home)).await.unwrap();
+    let [test] = &saved.checked.tests[..] else { panic!("{:?}", saved.checked) };
+    assert_eq!((&*test.words, test.line, &test.problem), ("It's night at 21:30", Some(5), &None));
+    let night = saved.automation.unwrap();
+    assert_eq!(emil.automation_tests(night.id).await.unwrap(), saved.checked.tests);
+
+    // What uses it goes on working, and nobody learns what somebody else has for themselves.
+    let theirs = anna.save_automation(&new("Lamp", LAMP, Audience::Private)).await.unwrap().automation.unwrap();
+    let change = |from: &str| SaveAutomation {
+        id: Some(night.id),
+        code: Some(right.replace("21:00", from)),
+        ..SaveAutomation::default()
+    };
+    assert_eq!(refusal(emil.automation_tests(theirs.id).await.unwrap_err()), ProblemCode::NotFound);
+    emil.save_automation(&new("Our lamp", LAMP, Audience::Home)).await.unwrap().automation.unwrap();
+    let later = right.replace("21:00", "21:40").replace("21:30", "21:50");
+    let code = SaveAutomation { code: Some(later.replace("21:40", "21:48")), ..change("21:00") };
+    let breaks = emil.save_automation(&code).await.unwrap();
+    let [mistake] = &breaks.checked.mistakes[..] else { panic!("{:?}", breaks.checked) };
+    let words = "“our-lamp” uses this, and its test “The lamp is on at 21:45” would fail at 21:45";
+    assert!(mistake.words.starts_with(words) && mistake.line == 0, "{mistake:?}");
+    let code = SaveAutomation { code: Some(later), ..code };
+    assert!(emil.save_automation(&code).await.unwrap().automation.is_some());
+
+    // One that doesn't even start is found as well.
+    let breaks = new("Broken", "const all: string[] = [];\nall[0].trim();\n", Audience::Home);
+    let breaks = emil.save_automation(&breaks).await.unwrap().checked.mistakes;
+    assert!(breaks[0].words.starts_with("It doesn't start: "), "{breaks:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1,6 +1,6 @@
 use hub_protocol::house::{
-    AskPreview, Automation, AutomationInside, CheckAutomation, CheckedAutomation, Preview, RoomHeating, SaveAutomation,
-    SavedAutomation, SetRoomHeating, UseDevice,
+    AskPreview, Automation, AutomationInside, AutomationTest, CheckAutomation, CheckedAutomation, Preview, RoomHeating,
+    SaveAutomation, SavedAutomation, SetRoomHeating, UseDevice,
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -28,6 +28,11 @@ impl Session {
     /// What would be wrong with this code. It changes nothing.
     pub async fn check_automation(&self, check: &CheckAutomation) -> Result<CheckedAutomation, Error> {
         self.post("/house/automations/check", check).await
+    }
+
+    /// Runs the tests that are in its code, in a home that doesn't exist.
+    pub async fn automation_tests(&self, id: Uuid) -> Result<Vec<AutomationTest>, Error> {
+        self.get(&format!("/house/automations/{id}/tests")).await
     }
 
     /// What a change would have done in the last days, next to what is there now. It changes nothing.

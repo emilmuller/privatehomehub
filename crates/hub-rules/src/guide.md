@@ -101,6 +101,35 @@ whenever(waterButton.pressed, async () => {
 });
 ```
 
+**Tests say what it should do** and try it out. The hub runs them in a home where nothing is real, before it saves this
+automation or another one that it uses, so a later change can't break what the person has asked for. People read the
+sentences in the app, so write them in their words, one for each thing that they said, also for the exceptions. Write some when
+there are several conditions, times or exceptions. An automation with one simple rule needs none:
+
+```ts
+import { expect, keep, sun, test } from "home";
+import { hallLamp, hallSensor } from "devices";
+
+const isStill = hallSensor.hasMotion.hasBeenFalseFor("5 min");
+keep(hallLamp.isOn, () => sun.isDown() && !isStill());
+
+test("When someone walks through the hall in the dark, the lamp turns on, and off after 5 minutes", async (home) => {
+  await home.waitUntilAsync("22:00");
+  await home.setAsync(hallSensor.hasMotion, true);
+  expect(hallLamp.isOn());
+  await home.setAsync(hallSensor.hasMotion, false);
+  await home.waitAsync("5 min");
+  expect(!hallLamp.isOn());
+});
+```
+
+Each test begins at midnight, on a Wednesday in March when the sun is up from about 6 to 18, or with `{ on: "2026-12-24" }`
+after the function on another day. Everything is at rest then: lights, plugs and heaters are off, doors are closed, nobody
+moves, it's 20 °C, and settings are as the code says. `home.setAsync` is what a device measures or what somebody sets, which
+counts as by hand for a lamp. `home.happensAsync(button.pressed)` is for events, and `home.messages` has what `tell` has sent.
+If a test fails, you read what had happened in it until then. Correct the rule, and a test only if the person wants something
+else now.
+
 **The temperature of a room** is a `RoomThermostat`. It shows up in the app as a thermostat with one target, and whatever
 heats the room reaches it: a heater on a plug, a real thermostat or a heat pump, the best first. Don't write these rules
 yourself. People can set it up in the app, too, without you, so look first whether the room has one:

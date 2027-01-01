@@ -8,9 +8,9 @@ use axum::{
 use hub_protocol::{
     Role,
     house::{
-        AskPreview, Automation, AutomationInside, CheckAutomation, CheckedAutomation, FinishImport, ImportState,
-        InBackup, NewImport, Preview, RoomHeating, SaveAutomation, SavedAutomation, SetRoomHeating, UseDevice,
-        WaitingAutomation,
+        AskPreview, Automation, AutomationInside, AutomationTest, CheckAutomation, CheckedAutomation, FinishImport,
+        ImportState, InBackup, NewImport, Preview, RoomHeating, SaveAutomation, SavedAutomation, SetRoomHeating,
+        UseDevice, WaitingAutomation,
     },
 };
 use hub_web::{Administrator, ApiError, Body, Gate, SignedIn};
@@ -41,6 +41,7 @@ pub fn router(gate: Gate, automations: Automations) -> Router {
         .route("/house/automations/check", post(check))
         .route("/house/automations/preview", post(preview))
         .route("/house/automations/{id}", get(one).delete(remove))
+        .route("/house/automations/{id}/tests", get(tests))
         .route("/house/automations/{id}/devices/{device}/do", post(use_own))
         .route("/house/automations/versions/{id}/restore", post(restore))
         .with_state(RouterState { gate, automations })
@@ -78,6 +79,11 @@ async fn list(State(all): State<Automations>, Asks(who): Asks) -> Reply<Vec<Auto
 
 async fn one(State(all): State<Automations>, Asks(who): Asks, Path(id): Path<Uuid>) -> Reply<AutomationInside> {
     Ok(Json(all.look(&who, id).await?))
+}
+
+/// Runs the tests that are in its code.
+async fn tests(State(all): State<Automations>, Asks(who): Asks, Path(id): Path<Uuid>) -> Reply<Vec<AutomationTest>> {
+    Ok(Json(all.tests(&who, id).await?))
 }
 
 async fn check(
