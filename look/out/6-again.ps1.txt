@@ -1,0 +1,28 @@
+
+[2m2027-01-01T04:44:05.809303Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"whether something follows from it" [3mmodel[0m[2m=[0m"claude-haiku-5-5" 
+[3mtools[0m[2m=[0m0 [3mmessages[0m[2m=[0m1 [3minstructions[0m[2m=[0m3122 [3mtools_size[0m[2m=[0m0 [3mmessages_size[0m[2m=[0m1485 [3mread[0m[2m=[0m1145 [3mremembered[0m[2m=[0m572 [3mwritten[0m[2m=[0m1 [3msearches[0m[2m=[0m0 
+[3mcents[0m[2m=[0m0.00 [3mfirst_word_ms[0m[2m=[0m0 [3mbits[0m[2m=[0m1 [3mall_ms[0m[2m=[0m1 [3mhas_ended[0m[2m=[0mtrue
+[2m2027-01-01T04:44:09.675058Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"whether something follows from it" [3mmodel[0m[2m=[0m"claude-haiku-5-5" 
+[3mtools[0m[2m=[0m0 [3mmessages[0m[2m=[0m1 [3minstructions[0m[2m=[0m3122 [3mtools_size[0m[2m=[0m0 [3mmessages_size[0m[2m=[0m24843 [3mread[0m[2m=[0m6984 [3mremembered[0m[2m=[0m3492 [3mwritten[0m[2m=[0m1 [3msearches[0m[2m=[0m0 
+[3mcents[0m[2m=[0m0.00 [3mfirst_word_ms[0m[2m=[0m1 [3mbits[0m[2m=[0m1 [3mall_ms[0m[2m=[0m1 [3mhas_ended[0m[2m=[0mtrue
+[2m2027-01-01T04:44:10.137866Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"whether something follows from it" [3mmodel[0m[2m=[0m"claude-haiku-5-5" 
+[3mtools[0m[2m=[0m0 [3mmessages[0m[2m=[0m1 [3minstructions[0m[2m=[0m3122 [3mtools_size[0m[2m=[0m0 [3mmessages_size[0m[2m=[0m24960 [3mread[0m[2m=[0m7013 [3mremembered[0m[2m=[0m3506 [3mwritten[0m[2m=[0m1 [3msearches[0m[2m=[0m0 
+[3mcents[0m[2m=[0m0.00 [3mfirst_word_ms[0m[2m=[0m1 [3mbits[0m[2m=[0m1 [3mall_ms[0m[2m=[0m1 [3mhas_ended[0m[2m=[0mtrue
+[2m2027-01-01T04:44:31.560834Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"few words" [3mmodel[0m[2m=[0m"claude-haiku-5-5" [3mtools[0m[2m=[0m0 [3mmessages[0m[2m=[0m1 
+[3minstructions[0m[2m=[0m1009 [3mtools_size[0m[2m=[0m0 [3mmessages_size[0m[2m=[0m210 [3mread[0m[2m=[0m298 [3mremembered[0m[2m=[0m149 [3mwritten[0m[2m=[0m22 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 
+[3mfirst_word_ms[0m[2m=[0m7 [3mbits[0m[2m=[0m5 [3mall_ms[0m[2m=[0m394 [3mhas_ended[0m[2m=[0mtrue
+--- settings
+5352 1920x48 at 0,1032 [Shell_TrayWnd] 
+8244 996x708 at 0,324 [GpuiFast::Window] Test copy: Settings   <- in front
+8244 776x640 at 572,181 [GpuiFast::Window] Test copy: Private Home Hub
+5728 420x192 at 589,449 [#32770] System Properties
+5352 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+2244 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+2244 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+8244 362x172 at 1548,564 [GpuiFast::Window] For you
+8244 362x172 at 1548,200 [GpuiFast::Window] Weather
+8244 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+8244 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+5352 1920x1080 at 0,0 [Progman] Program Manager
+
+
