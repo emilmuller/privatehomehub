@@ -5302,6 +5302,10 @@ Mle::PrevRoleRestorer::PrevRoleRestorer(Instance &aInstance)
     , mState(kIdle)
     , mAttempts(0)
     , mTimer(aInstance)
+#if OPENTHREAD_FTD
+    , mLateAnswersUntil(0)
+    , mTakesLateAnswers(false)
+#endif
 {
 }
 
@@ -5351,6 +5355,10 @@ exit:
 
 void Mle::PrevRoleRestorer::Stop(void)
 {
+#if OPENTHREAD_FTD
+    mTakesLateAnswers = (mState == kRestoringRouterOrLeaderRole) && Get<Mle>().IsRouterOrLeader();
+    mLateAnswersUntil = TimerMilli::GetNow() + kMaxLateAnswerDelay;
+#endif
     SetState(kIdle);
     mTimer.Stop();
 }
@@ -5409,6 +5417,14 @@ void Mle::PrevRoleRestorer::SendChildUpdate(void)
 }
 
 #if OPENTHREAD_FTD
+
+bool Mle::PrevRoleRestorer::IsAnswer(const RxChallenge &aResponse) const
+{
+    bool isWaiting = IsRestoringRouterOrLeaderRole() ||
+                     (mTakesLateAnswers && (TimerMilli::GetNow() < mLateAnswersUntil));
+
+    return isWaiting && (aResponse == mChallenge);
+}
 
 void Mle::PrevRoleRestorer::DetermineMaxLinkRequestAttempts(void)
 {

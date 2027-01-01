@@ -864,12 +864,12 @@ void Mle::HandleLinkAcceptVariant(RxInfo &aRxInfo, MessageType aMessageType)
     switch (neighborState)
     {
     case Neighbor::kStateLinkRequest:
-        VerifyOrExit(response == router->GetChallenge(), error = kErrorSecurity);
+        VerifyOrExit(response == router->GetChallenge() || mPrevRoleRestorer.IsAnswer(response),
+                     error = kErrorSecurity);
         break;
 
     case Neighbor::kStateInvalid:
-        VerifyOrExit(mPrevRoleRestorer.IsRestoringRouterOrLeaderRole(), error = kErrorSecurity);
-        VerifyOrExit(response == mPrevRoleRestorer.GetChallenge(), error = kErrorSecurity);
+        VerifyOrExit(mPrevRoleRestorer.IsAnswer(response), error = kErrorSecurity);
         break;
 
     case Neighbor::kStateValid:

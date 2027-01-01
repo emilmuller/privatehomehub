@@ -1749,12 +1749,20 @@ private:
 #if OPENTHREAD_FTD
         void               GenerateRandomChallenge(void) { mChallenge.GenerateRandom(); }
         const TxChallenge &GetChallenge(void) const { return mChallenge; }
+
+        // Whether a Link Accept with `aResponse` answers our multicast
+        // Link Request. The first answer restores the role, and the
+        // other routers answer up to `kMaxLinkAcceptDelay` later. Without
+        // them there is no link to these neighbors until they send an
+        // Advertisement, and everything they send us gets dropped.
+        bool IsAnswer(const RxChallenge &aResponse) const;
 #endif
 
     private:
         static constexpr uint32_t kMaxStartDelay                = 25;
         static constexpr uint8_t  kMaxChildUpdatesToRestoreRole = kMaxChildKeepAliveAttempts;
         static constexpr uint32_t kChildUpdateRetxDelay         = kUnicastRetxDelay; /// 1000 msec
+        static constexpr uint32_t kMaxLateAnswerDelay           = 2 * kMaxLinkAcceptDelay;
         static constexpr uint16_t kRetxJitter                   = 5;
 
         enum State : uint8_t
@@ -1778,6 +1786,8 @@ private:
         DelayTimer mTimer;
 #if OPENTHREAD_FTD
         TxChallenge mChallenge;
+        TimeMilli   mLateAnswersUntil;
+        bool        mTakesLateAnswers;
 #endif
     };
 
