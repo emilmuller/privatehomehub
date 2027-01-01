@@ -8,7 +8,7 @@ async fn way_in(connectors: &Connectors, using: Use, address: &str) -> String {
     let State::SignIn { challenge } = connectors.used(using).now().state else { return "without a sign-in".into() };
     let reach = connectors.0.outside.reach(false);
     let manager = connectors.keeper(using).manager(&reach, address).await;
-    let mut manager = match manager {
+    let manager = match manager {
         Ok(manager) => manager,
         Err(error) => return format!("no way: {error}"),
     };

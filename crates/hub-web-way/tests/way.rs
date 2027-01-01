@@ -123,7 +123,7 @@ struct Bad {
 
 impl Open for Bad {
     fn open(&self) -> BoxFuture<'_, io::Result<Socket>> {
-        match self.fail.fetch_update(Relaxed, Relaxed, |left| left.checked_sub(1)) {
+        match self.fail.try_update(Relaxed, Relaxed, |left| left.checked_sub(1)) {
             Ok(_) => async { Err(io::ErrorKind::ConnectionRefused.into()) }.boxed(),
             Err(_) => self.then.open(),
         }
