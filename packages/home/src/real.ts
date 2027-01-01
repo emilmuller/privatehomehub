@@ -5,6 +5,7 @@ import { accessor, OwnEvent, readable, Source, type Accessor } from "../../obser
 import { origin } from "./file.ts";
 import { host, type Row } from "./host.ts";
 import { Device, setKinds, type Kind } from "./kinds.ts";
+import { hasKeys } from "./rooms.ts";
 import { belongsTo, realState } from "./state.ts";
 import { table, withoutParents, type Property, type Spec } from "./table.ts";
 import { camelCase, wordsOf } from "./words.ts";
@@ -121,10 +122,12 @@ class Real {
     }
   }
 
-  #object(name: string, { specs, from }: Plan): Device {
+  #object(name: string, { specs, from, rows }: Plan): Device {
     const kinds = specs.length ? specs.map((spec) => spec.kind) : [Device as unknown as Kind];
     const device = Object.create(prototypeOf(kinds)) as Record<string, unknown>;
     setKinds(device, kinds);
+    // One that only consists of parts is where its first part is.
+    hasKeys(device, rows.length ? rows : [...this.rows.keys()]);
     device["name"] = name;
     device["isReachable"] = computed(() => this.#isReachable());
     for (const spec of specs) {
@@ -225,10 +228,7 @@ export function happened(id: string, row: string, event: string): void {
   known.get(id)?.happened(row, event);
 }
 
-/**
- * All devices at home, the real ones and the virtual ones. Plugs and bulbs that control a lamp aren't in here, because the lamp
- * is.
- */
+/** Some devices, the real ones and the virtual ones. Plugs and bulbs that control a lamp aren't in here, because the lamp is. */
 export interface Devices extends Iterable<Device> {
   /** All that are of this kind: `devices.of(Light)`. */
   of<T extends Device>(kind: Kind<T>): T[];
@@ -260,10 +260,16 @@ function* everything(kind: Kind = Device as unknown as Kind): Iterable<Device> {
   for (const device of virtual) if (device instanceof (kind as unknown as Function)) yield device;
 }
 
-export const devices: Devices = {
-  [Symbol.iterator]: () => everything()[Symbol.iterator](),
-  of: <T extends Device>(kind: Kind<T>) => [...everything(kind as unknown as Kind)] as T[],
+/** Those devices for which something is true right now. */
+export const among = (fits: (device: Device) => boolean): Devices => {
+  const all = (kind?: Kind) => [...everything(kind)].filter(fits);
+  return {
+    [Symbol.iterator]: () => all()[Symbol.iterator](),
+    of: <T extends Device>(kind: Kind<T>) => all(kind as unknown as Kind) as T[],
+  };
 };
+
+export const devices: Devices = among(() => true);
 
 /** The device with this name in code. One that was removed is there all the same, so that the rest of a file still works. */
 export function deviceAs(name: string): Device {
@@ -290,6 +296,12 @@ const RESERVED = [
   "typeof", "var", "void", "while", "with", "let", "static", "yield", "await", "implements", "interface", "package", "private", "protected",
   "public", "arguments", "eval", "undefined",
 ];
+
+/** How code gets at each part of these devices, such as `powerStrip.plug1`, by the key of the part. */
+export function calledInCode(all: readonly Told[]): Record<string, string> {
+  const parts = all.flatMap(({ as, rows }) => planOf(rows).flatMap(({ part, rows }) => rows.map((key) => [key, part ? `${as}.${part}` : as])));
+  return Object.fromEntries(parts) as Record<string, string>;
+}
 
 /** What TypeScript has to know about the devices: the module `devices`. */
 export function describeDevices(all: readonly Told[]): string {

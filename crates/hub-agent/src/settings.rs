@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use hub_ai::{Effort, Endpoint, Model, Price, Protocol, Usage};
+use hub_ai::{Effort, Endpoint, Model, Price, Protocol, Usage, better};
 use hub_protocol::ai::{
     AiChoice, AiEffort, AiInChat, AiModel, AiProtocol, AiProvider, AiSettings, AiUse, AiUseNow, Autonomy,
     AutonomySettings, ChosenBy, HouseholdAutonomy, SearchEngine, WebSearch,
@@ -32,6 +32,8 @@ const SMALLEST_WINDOW: u32 = 12_000;
 pub struct Wishes {
     /// For everything without a choice of its own. When it runs at home, their small jobs stay there as well.
     pub model: Option<String>,
+    /// They chose this model for exactly this conversation, so it does all of the work there.
+    pub for_all: bool,
     pub uses: BTreeMap<AiUse, String>,
     /// How hard whoever it is thinks about what they say. What the owner has set for each model when empty.
     pub effort: Option<AiEffort>,
@@ -43,8 +45,9 @@ pub struct Wishes {
     pub own: Option<Arc<Own>>,
 }
 
-/// What the AI does in a chat between people: it answers, decides whether to, keeps what matters and reads what was sent.
-pub const IN_CHATS: [AiUse; 4] = [AiUse::Messages, AiUse::Small, AiUse::Wiki, AiUse::Reading];
+/// What the AI does in a chat between people: it answers, decides whether to, keeps what matters, reads what was sent and
+/// builds what they ask for.
+pub const IN_CHATS: [AiUse; 5] = [AiUse::Messages, AiUse::Small, AiUse::Wiki, AiUse::Reading, AiUse::Building];
 
 /// What may be spent in a month, in dollars.
 #[derive(Debug, Clone, Copy, Default)]
@@ -117,6 +120,8 @@ impl Settings {
         }
         settings.web_search.has_key = settings.web_search.key.take().is_some();
         settings.daily_tokens.get_or_insert(DAILY_TOKENS);
+        settings.suggested = suggested(&settings);
+        settings.ranking = Some(ranking(&settings));
         settings
     }
 
@@ -156,7 +161,16 @@ impl Settings {
         // Whoever changes the models may have opened the page before this was changed.
         new.household = self.household();
         self.remember_those_at_home(&mut new);
+        self.keep_ranking(&mut new);
         self.set(new)
+    }
+
+    fn keep_ranking(&self, new: &mut AiSettings) {
+        // An app that doesn't know it sends nothing.
+        new.ranking = new.ranking.take().or_else(|| self.get().ranking.clone());
+        new.suggested.clear();
+        // Whoever goes by the suggestion gets every later one as well.
+        new.ranking = Some(ranking(new)).filter(|chosen| *chosen != suggested(new));
     }
 
     /// What somebody meant for a model at home goes by its name, so no model outside of the home may ever get that name.
@@ -276,6 +290,7 @@ impl Settings {
         self.line_and_why(what, wishes).0
     }
 
+    /// The same, and who chose the first one.
     pub fn line_and_why(&self, what: AiUse, wishes: &Wishes) -> (Vec<Candidate>, ChosenBy) {
         let settings = self.get();
         let gone = self.gone_from_home(what, wishes).map(|(_, by)| by);
@@ -286,13 +301,17 @@ impl Settings {
         let Some(chosen) = usual.or(all.first()) else { return (Vec::new(), gone.unwrap_or(ChosenBy::Hub)) };
         let own = (find(wishes.uses.get(&what)), ChosenBy::Person);
         let home = (find(settings.uses.get(&what)), ChosenBy::Home);
-        let picks = match what.is_small() {
-            true => [
+        // Whoever pays for their chats pays for what is built there as well, and nobody else does.
+        let has_same_payer = |one: &&Candidate| one.choice.own == chosen.choice.own;
+        let is_building = what == AiUse::Building && !wishes.for_all;
+        let picks = match what {
+            what if what.is_small() => [
                 own,
                 home,
                 (settings.small_model.as_ref().map_or(Some(chosen), |name| find(Some(name))), ChosenBy::Hub),
             ],
-            false => [own, (usual, ChosenBy::Default), home],
+            _ if is_building => [own, (home.0.filter(has_same_payer), home.1), (None, ChosenBy::Ranking)],
+            _ => [own, (usual, ChosenBy::Default), home],
         };
         // Whoever wants something done at home does not want it anywhere else when that model is busy.
         let is_at_home = |one: Option<&Candidate>| one.is_some_and(|one| one.choice.at_home);
@@ -305,12 +324,25 @@ impl Settings {
         };
         let fits = |one: &&Candidate| one.choice.at_home || !stays;
         let picked = picks.into_iter().find_map(|(pick, by)| Some((pick.filter(fits)?, by)));
-        let picked = picked.or((!what.is_small()).then_some((chosen, ChosenBy::Hub)));
+        let ranked = self.ranked(&all, wishes);
+        let picked = picked.or_else(|| match what {
+            what if what.is_small() => None,
+            _ if is_building => {
+                let may = || ranked.iter().copied().filter(has_same_payer).filter(fits);
+                // It reads a lot before it writes the first line.
+                let best = may().find(|one| one.model.context_window >= MUCH).or_else(|| may().next());
+                Some((best?, ChosenBy::Ranking))
+            }
+            _ => Some((chosen, ChosenBy::Hub)),
+        });
         let by = gone.or(picked.map(|(_, by)| by)).unwrap_or(ChosenBy::Hub);
-        let standins = settings.standins.iter().filter_map(|name| find(Some(name)));
+        let standins = ranked.into_iter().filter(|one| settings.standins.contains(&one.choice.name));
+        // Without the best one, whoever did everything until then goes on.
+        let next = Some(chosen).filter(|_| is_building);
         // Someone has to do the small jobs, so the usual one is behind all the others there.
         let last = Some(chosen).filter(|_| what.is_small());
-        let line = line_up(stays, picked.map(|(pick, _)| pick).into_iter().chain(standins).chain(last));
+        let first = picked.map(|(pick, _)| pick);
+        let line = line_up(stays, first.into_iter().chain(next).chain(standins).chain(last));
         let line = match what {
             // It reads a lot, and nobody waits for it.
             AiUse::Suggestions | AiUse::Wiki => {
@@ -325,6 +357,34 @@ impl Settings {
             },
         };
         (line, by)
+    }
+
+    /// The names of the models that step in for others, the best one first.
+    pub fn standins(&self) -> Vec<String> {
+        let settings = self.get();
+        ranking(&settings).into_iter().filter(|name| settings.standins.contains(name)).collect()
+    }
+
+    /// The best one first. Those that somebody brought have an order of their own, and come after those of the home.
+    fn ranked<'a>(&self, all: &'a [Candidate], wishes: &Wishes) -> Vec<&'a Candidate> {
+        let order = [ranking(&self.get()), wishes.own.as_ref().map(|own| own.ranking()).unwrap_or_default()];
+        let place = |one: &&Candidate| {
+            let own = one.choice.own;
+            (own, order[usize::from(own)].iter().position(|name| *name == one.choice.name).unwrap_or(usize::MAX))
+        };
+        let mut all: Vec<_> = all.iter().collect();
+        all.sort_by_key(place);
+        all
+    }
+
+    /// What somebody can choose from, the best one first.
+    pub fn choices(&self, all: &[Candidate], wishes: &Wishes) -> Vec<AiChoice> {
+        self.ranked(all, wishes).into_iter().map(|one| one.choice.clone()).collect()
+    }
+
+    /// The names of the models that are set up here, the best one first.
+    pub fn ranking(&self) -> Vec<String> {
+        ranking(&self.get())
     }
 
     /// Who does this kind of work, and who chose that.
@@ -357,7 +417,7 @@ impl Settings {
 
     /// Which models work in a chat between people who wish for this, and what else there is.
     pub fn in_chat(&self, wishes: &Wishes) -> AiInChat {
-        let usual = Wishes { model: None, effort: None, stays: false, ..wishes.clone() };
+        let usual = Wishes { model: None, for_all: false, effort: None, stays: false, ..wishes.clone() };
         let all = self.all_for(&usual);
         let now = self.now(AiUse::Messages, wishes);
         let effort = self.line(AiUse::Messages, wishes).first().map(|one| effort_of(&one.model));
@@ -368,11 +428,12 @@ impl Settings {
             },
             usual: self.now(AiUse::Messages, &usual),
             listens: self.now(AiUse::Small, wishes).model,
+            builds: self.now(AiUse::Building, wishes).model,
             effort: effort.unwrap_or_default(),
             hundred: cost_of_a_hundred(&all),
             sends_to: self.sends_to(&IN_CHATS, wishes),
             gone: wishes.model.clone().filter(|name| named(&all, Some(name)).is_none()),
-            models: all.into_iter().map(|one| one.choice).collect(),
+            models: self.choices(&all, &usual),
         }
     }
 
@@ -384,7 +445,8 @@ impl Settings {
         let from = |one: &Candidate| (one.choice.own, one.choice.provider.clone());
         let provider = model.or(all.first()).map(from);
         let small = named(&all, settings.small_model.as_deref());
-        let standins = settings.standins.iter().filter_map(|name| named(&all, Some(name)));
+        let standins = self.standins();
+        let standins = standins.iter().filter_map(|name| named(&all, Some(name)));
         let mut line = line_up(false, small.into_iter().chain(all.first()).chain(standins).chain(&all));
         // Nobody pays for a search themselves as long as the home answers.
         let is_own = model.is_some_and(|one| one.choice.own);
@@ -443,11 +505,37 @@ pub fn cost_of_a_hundred(all: &[Candidate]) -> BTreeMap<String, f64> {
     all.iter().map(cost).filter(|(_, dollars)| *dollars > 0.).collect()
 }
 
+/// The names of the models in the order that the hub suggests. Of several that are as good as each other, the default model
+/// comes first.
+fn suggested(settings: &AiSettings) -> Vec<String> {
+    let mut all = candidates(settings, &Payer::Home(None));
+    all.sort_by(|one, other| better(&one.model, &other.model));
+    all.into_iter().map(|one| one.choice.name).collect()
+}
+
+/// The names of the models, the best one first, as the owner put them. One that came later stands right after those that
+/// the hub finds better, so a new one that is better than all the others is the first.
+fn ranking(settings: &AiSettings) -> Vec<String> {
+    let suggested = suggested(settings);
+    let Some(chosen) = &settings.ranking else { return suggested };
+    let mut all: Vec<String> = Vec::new();
+    for name in chosen.iter().filter(|name| suggested.contains(name)) {
+        if !all.contains(name) {
+            all.push(name.clone());
+        }
+    }
+    for (place, name) in suggested.iter().enumerate().filter(|(_, name)| !chosen.contains(name)) {
+        let better = all.iter().rposition(|one| suggested[..place].contains(one));
+        all.insert(better.map_or(0, |better| better + 1), name.clone());
+    }
+    all
+}
+
 /// Gives a model another name wherever the owner has chosen it.
-fn rename(settings: &mut AiSettings, from: &str, to: &str) {
+pub fn rename(settings: &mut AiSettings, from: &str, to: &str) {
     let names = settings.models.iter_mut().map(|model| &mut model.name);
     let names = names.chain(&mut settings.small_model).chain(&mut settings.standins).chain(settings.uses.values_mut());
-    for name in names.filter(|name| *name == from) {
+    for name in names.chain(settings.ranking.iter_mut().flatten()).filter(|name| *name == from) {
         *name = to.into();
     }
 }
@@ -717,6 +805,7 @@ mod lines {
     /// Without writing it down.
     fn change(settings: &Settings, mut new: AiSettings) {
         settings.remember_those_at_home(&mut new);
+        settings.keep_ranking(&mut new);
         check(&new).unwrap();
         *settings.current.write() = Arc::new(new);
     }
@@ -735,10 +824,10 @@ mod lines {
         let settings = settings("Haiku", &["Haiku", "Little", "Opus"]);
         let line = |what, model| names(settings.line(what, &wants(model, &[])));
         assert_eq!(line(AiUse::Assistant, None), ["Opus", "Haiku", "Little"]);
-        assert_eq!(line(AiUse::Assistant, Some("Haiku")), ["Haiku", "Little", "Opus"]);
+        assert_eq!(line(AiUse::Assistant, Some("Haiku")), ["Haiku", "Opus", "Little"], "the best one steps in first");
         assert_eq!(line(AiUse::Assistant, Some("Big")), ["Big", "Little"]);
         // Finding a title means reading what was said.
-        assert_eq!(line(AiUse::Small, None), ["Haiku", "Little", "Opus"]);
+        assert_eq!(line(AiUse::Small, None), ["Haiku", "Opus", "Little"]);
         assert_eq!(line(AiUse::Small, Some("Big")), ["Little", "Big"]);
         assert_eq!(line(AiUse::Wiki, Some("Big")), ["Little", "Big"]);
     }
@@ -799,6 +888,86 @@ mod lines {
         change(&settings, now);
         assert_eq!(big(), ["Big"]);
         assert!(!settings.get().were_at_home.contains("Big"));
+    }
+
+    /// The same settings with models that the hub knows.
+    fn known(change: impl FnOnce(&mut AiSettings)) -> Settings {
+        let settings = settings("Haiku", &[]);
+        let mut home = (*settings.get()).clone();
+        for (model, name) in
+            home.models.iter_mut().zip(["claude-sonnet-5-6", "claude-haiku-5-5", "qwen4:35b", "qwen4:4b"])
+        {
+            model.model = name.into();
+        }
+        let best = AiModel { name: "Best".into(), model: "claude-opus-5-6".into(), ..home.models[0].clone() };
+        home.models[0].name = "Sonnet".into();
+        home.models.push(best);
+        change(&mut home);
+        *settings.current.write() = Arc::new(home);
+        settings
+    }
+
+    #[test]
+    fn the_best_model_builds() {
+        let first = |settings: &Settings, wishes: &Wishes| {
+            let (line, by) = settings.line_and_why(AiUse::Building, wishes);
+            (names(line).join(", "), by)
+        };
+        let nothing = Wishes::default();
+        let usual = known(|_| {});
+        assert_eq!(usual.ranking(), ["Best", "Sonnet", "Haiku", "Big", "Little"]);
+        assert_eq!(first(&usual, &nothing), ("Best, Sonnet".into(), ChosenBy::Ranking));
+        assert_eq!(names(usual.line(AiUse::Assistant, &nothing)), ["Sonnet"], "everything else stays as it is");
+        // Their default model is for chats.
+        assert_eq!(first(&usual, &wants(Some("Haiku"), &[])), ("Best, Haiku".into(), ChosenBy::Ranking));
+        // What stays at home is built there, too.
+        assert_eq!(first(&usual, &wants(Some("Little"), &[])), ("Big, Little".into(), ChosenBy::Ranking));
+        let here = Wishes { for_all: true, ..wants(Some("Haiku"), &[]) };
+        assert_eq!(first(&usual, &here), ("Haiku".into(), ChosenBy::Default), "they chose it for this chat");
+        let own = wants(None, &[(AiUse::Building, "Haiku")]);
+        assert_eq!(first(&usual, &own), ("Haiku, Sonnet".into(), ChosenBy::Person));
+
+        let of_the_home = known(|home| home.uses = [(AiUse::Building, "Haiku".into())].into());
+        assert_eq!(first(&of_the_home, &nothing), ("Haiku, Sonnet".into(), ChosenBy::Home));
+        let at_home = known(|home| home.models.rotate_left(2));
+        assert_eq!(first(&at_home, &nothing), ("Big".into(), ChosenBy::Ranking));
+        // One that cannot read the guide is not the best one for it.
+        let tight = known(|home| home.models[4].context_window = 32_000);
+        assert_eq!(first(&tight, &nothing), ("Sonnet".into(), ChosenBy::Ranking));
+    }
+
+    #[test]
+    fn people_rank_the_models() {
+        let settings = known(|home| home.standins = vec!["Little".into(), "Haiku".into(), "Sonnet".into()]);
+        let shown = settings.shown();
+        assert_eq!(shown.ranking.as_ref(), Some(&shown.suggested));
+        assert_eq!(settings.standins(), ["Sonnet", "Haiku", "Little"]);
+
+        let rank = |order: &[&str]| {
+            let order = order.iter().map(ToString::to_string).collect();
+            change(&settings, AiSettings { ranking: Some(order), ..settings.shown() });
+        };
+        rank(&["Big", "Best", "Haiku", "Haiku", "Gone"]);
+        assert_eq!(settings.ranking(), ["Big", "Best", "Sonnet", "Haiku", "Little"]);
+        assert_eq!(names(settings.line(AiUse::Building, &Wishes::default()))[0], "Big");
+        // An app that is older than this sends nothing, and changes nothing.
+        change(&settings, AiSettings { ranking: None, ..settings.shown() });
+        assert_eq!(settings.ranking()[0], "Big");
+        // A new one that is better than all the others is the first.
+        let mut home = settings.shown();
+        home.models.retain(|model| model.name != "Best");
+        change(&settings, home.clone());
+        assert_eq!(settings.ranking(), ["Big", "Sonnet", "Haiku", "Little"]);
+        let best = AiModel { name: "New".into(), model: "claude-opus-6".into(), ..home.models[0].clone() };
+        home.models.push(best);
+        change(&settings, home);
+        assert_eq!(settings.ranking(), ["New", "Big", "Sonnet", "Haiku", "Little"]);
+
+        // Whoever goes back to the suggestion has nothing of their own any more.
+        let suggested = settings.shown().suggested;
+        rank(&suggested.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(settings.get().ranking, None);
+        assert!(settings.get().suggested.is_empty());
     }
 
     #[test]

@@ -173,6 +173,7 @@ pub fn what_for(job: &str) -> AiUse {
     match job {
         "answer" | "helper" | "search" | "notes" | "the same question about many things" => AiUse::Assistant,
         "coding" => AiUse::Coding,
+        "building" => AiUse::Building,
         "chat" | "whether to speak" | "whether it is a yes" => AiUse::Messages,
         "task" | "whether it waits for this" | "whether it has to happen by itself" => AiUse::Tasks,
         "idea" | "search for an idea" | "whether there is something to do" => AiUse::Suggestions,

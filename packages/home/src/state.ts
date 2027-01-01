@@ -115,9 +115,27 @@ export function belongsTo(state: Accessor, row: string, name: string): void {
 }
 export const rowOf = (state: Accessor): { row: string; state: string } | undefined => rows.get(state);
 
-/** What the host has to know to keep this state of a real device. */
-export function claimOf(state: unknown): { row: string; state: string; order: (value: unknown) => Command } | undefined {
+interface Claimed {
+  readonly row: string;
+  readonly state: string;
+  readonly order: (value: unknown) => Command;
+}
+
+/** What people can set of a virtual device, or a value of the home's own. */
+const offered = new WeakMap<Value, Claimed & { readonly file: string }>();
+export const offer = (state: Accessor, claimed: Claimed & { readonly file: string }): void => void offered.set(state[NODE], claimed);
+
+export const isVirtual = (state: unknown): boolean => offered.has((state as Accessor)[NODE]);
+
+/**
+ * What the host has to know to keep this state equal to something. A file decides about what it has made itself, and that
+ * needs no claim. For all others, a virtual device is like a real one: several can want something, and people come first.
+ */
+export function claimOf(state: unknown, file: string | undefined): Claimed | undefined {
   const node = (state as Partial<Accessor>)[NODE];
-  const real = node && reals.get(node);
-  return real && { row: real.row, state: real.name, order: real.order };
+  if (!node) return undefined;
+  const real = reals.get(node);
+  if (real) return { row: real.row, state: real.name, order: real.order };
+  const own = offered.get(node);
+  return own && own.file !== file ? own : undefined;
 }

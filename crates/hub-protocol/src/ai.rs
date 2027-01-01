@@ -110,6 +110,9 @@ pub struct Made {
     /// Set when it stepped in for the model that was chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instead: Option<Instead>,
+    /// Set when this part was another kind of work than the rest of the conversation, which another model may do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<AiUse>,
 }
 
 /// A part of what an answer cost.
@@ -181,9 +184,16 @@ pub struct AiSettings {
     pub models: Vec<AiModel>,
     /// Name of the model for small jobs such as titles. The default model when empty.
     pub small_model: Option<String>,
-    /// Names of the models that step in when another one does not answer, in this order. What was meant for a model at
-    /// home only goes to others at home.
+    /// Names of the models that step in when another one does not answer, in the order of the ranking. What was meant for a
+    /// model at home only goes to others at home.
     pub standins: Vec<String>,
+    /// Names of the models, the best one first. It does what [`AiUse::Building`] is about. The hub always sends all of them, and
+    /// keeps what it has when this is empty. Whoever sends what is in `suggested` gets every later suggestion as well.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ranking: Option<Vec<String>>,
+    /// The ranking that the hub would choose. It only sends this.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub suggested: Vec<String>,
     /// Names of the models that the owner chose for some kinds of work. The hub chooses for the others.
     pub uses: BTreeMap<AiUse, String>,
     /// Who searches the web when no model can, or none of those that can answers.
@@ -271,6 +281,8 @@ pub enum AiUse {
     Assistant,
     /// It works in a folder on somebody's computer.
     Coding,
+    /// It writes what runs without it from then on, such as an automation, a page of the app or a plugin.
+    Building,
     /// It listens to the chats that it is a member of, and answers there.
     Messages,
     /// Somebody told it to keep doing something.
@@ -292,8 +304,9 @@ pub enum AiUse {
 
 impl AiUse {
     /// In the order in which people see them, without what this hub does not know.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Assistant,
+        Self::Building,
         Self::Coding,
         Self::Messages,
         Self::Tasks,
@@ -305,9 +318,9 @@ impl AiUse {
     ];
 
     /// Whether this is work in the background, which the model for small tasks does unless somebody chooses another one. For
-    /// everything else it is the default model.
+    /// building it is the best model, and for everything else the default model.
     pub fn is_small(self) -> bool {
-        !matches!(self, Self::Assistant | Self::Coding | Self::Messages | Self::Tasks)
+        !matches!(self, Self::Assistant | Self::Coding | Self::Building | Self::Messages | Self::Tasks)
     }
 }
 
@@ -375,7 +388,7 @@ pub struct AiUses {
     pub home: Vec<AiUseNow>,
     /// About how many dollars a hundred messages cost, by the name of the model. Not there for models that are free.
     pub hundred: BTreeMap<String, f64>,
-    /// What this person can choose from. Those that they brought themselves come last.
+    /// What this person can choose from, the best one first. Those that they brought themselves come last.
     #[serde(default)]
     pub models: Vec<AiChoice>,
     /// How hard it thinks about what they say.
@@ -400,8 +413,11 @@ pub struct AiInChat {
     pub usual: AiUseNow,
     /// Who reads every new message first, to find out whether there is something to say.
     pub listens: Option<AiChoice>,
+    /// Who does what [`AiUse::Building`] is about there.
+    #[serde(default)]
+    pub builds: Option<AiChoice>,
     pub effort: AiEffort,
-    /// What there is to choose from.
+    /// What there is to choose from, the best one first.
     pub models: Vec<AiChoice>,
     /// As in [`AiUses::hundred`].
     pub hundred: BTreeMap<String, f64>,
@@ -430,6 +446,8 @@ pub enum ChosenBy {
     Default,
     /// The owner of the home.
     Home,
+    /// Nobody for this alone. It is the first one in [`AiSettings::ranking`] that may do it.
+    Ranking,
     #[serde(other)]
     Hub,
 }

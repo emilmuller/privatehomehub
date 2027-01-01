@@ -152,7 +152,11 @@ impl Automations {
             connections.push((other, saved));
         }
         if found.problem.is_none() {
-            self.0.plugins.ask_smart_home::<serde_json::Value>(&Ask::Import { backup: self.import_file(id) }).await?;
+            let import = Ask::Import { backup: self.import_file(id) };
+            // An older smart home doesn't say it.
+            if let Some(automations) = self.0.plugins.ask_smart_home::<Option<_>>(&import).await? {
+                found.automations = automations;
+            }
         }
         self.add_old(&found.automations).await?;
         *import = None;

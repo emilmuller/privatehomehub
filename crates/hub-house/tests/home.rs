@@ -112,6 +112,8 @@ async fn a_plug_is_switched_recorded_and_remembered() {
     let row = home.until("Heater", |row| row.reachable).await;
     assert_eq!((row.is_on, row.can.join(" ")), (Some(false), "on off".into()));
     let begun = Timestamp::now();
+    // The history counts in milliseconds, and the plug answers sooner than that.
+    tokio::time::sleep(Duration::from_millis(5)).await;
     home.home.order(&row.key, &Command::new("on")).await.unwrap();
     home.until("Heater", |row| row.is_on == Some(true)).await;
     // Somebody presses the button on the plug.

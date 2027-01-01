@@ -101,6 +101,11 @@ impl Own {
         self.settings.models(&Payer::Person(self.clone()))
     }
 
+    /// The names of their models, the best one first.
+    pub fn ranking(&self) -> Vec<String> {
+        self.settings.ranking()
+    }
+
     /// The names of their models that ran at home and are gone.
     pub fn were_at_home(&self) -> BTreeSet<String> {
         self.settings.get().were_at_home.clone()
@@ -133,18 +138,15 @@ impl Own {
             }
         }
         let mut names: HashSet<String> = new.models.iter().map(|model| model.name.clone()).collect();
-        let mut models = new.models;
-        for model in &mut models {
+        for name in names.clone().intersection(taken) {
             // Whoever chooses a model has to be able to tell who pays for it.
-            if taken.contains(&model.name) {
-                let name = own_name(&model.name, &names);
-                names.insert(name.clone());
-                model.name = name;
-            }
+            let other = own_name(name, &names);
+            settings::rename(&mut new, name, &other);
+            names.insert(other);
         }
         // Everything else is up to the home.
-        let AiSettings { providers, monthly_dollars, .. } = new;
-        self.settings.change(AiSettings { providers, models, monthly_dollars, ..AiSettings::default() })
+        let AiSettings { providers, models, ranking, monthly_dollars, .. } = new;
+        self.settings.change(AiSettings { providers, models, ranking, monthly_dollars, ..AiSettings::default() })
     }
 }
 

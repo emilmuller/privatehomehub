@@ -35,7 +35,7 @@ use hub_ui::{
     ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, Icon, Notice, Reachable, Scrolls, StyledText, Tone,
     fold_arrow, note_width, progress_ring, row, row_icon, section, smooth,
 };
-use hub_views::models::{sources::Source, uses::Pays};
+use hub_views::models::{ranked, sources::Source, uses::Pays};
 
 use adding::Adding;
 use models::Details;
@@ -83,6 +83,8 @@ pub struct Setup {
     at_home: Vec<AiProvider>,
     adding: Option<Adding>,
     details: Option<Details>,
+    /// The model that somebody drags, and the settings as they are while they do.
+    dragged: Option<(String, AiSettings)>,
     /// Another service for the web search that still needs something.
     choosing: Option<Choosing>,
     /// The models that find things, as soon as somebody wants to see what is advanced.
@@ -212,6 +214,7 @@ impl Setup {
             at_home: Vec::new(),
             adding: None,
             details: None,
+            dragged: None,
             choosing: None,
             search,
             is_advanced: false,
@@ -282,7 +285,11 @@ impl Setup {
                         this.troubles.clear();
                         cx.emit(Changed);
                     }
-                    Err(error) => this.problem = Some(explain(&error, cx)),
+                    Err(error) => {
+                        this.problem = Some(explain(&error, cx));
+                        // What was shown before the hub agreed is wrong now.
+                        this.load(cx);
+                    }
                 }
                 cx.notify();
             },
@@ -313,7 +320,7 @@ impl Setup {
             uses,
             now: &uses.home,
             by: ChosenBy::Home,
-            models: settings.models.iter().map(|model| (model.name.clone(), Pays::Home)).collect(),
+            models: ranked(settings).into_iter().map(|model| (model.name.clone(), Pays::Home)).collect(),
             spent: self.spending.ready().map(|spending| &spending.uses),
             on_pick: Rc::new(on_pick),
         };
@@ -365,7 +372,7 @@ impl Setup {
                 body.child(self.sources(Vec::new(), cx)).child(self.advanced(cx))
             }
             Some(settings) => body
-                .child(self.models(settings, cx))
+                .child(self.ranking(settings, cx))
                 .children(self.tasks(settings, cx))
                 .child(self.standins(settings, cx))
                 .child(self.services(settings, cx))
@@ -445,6 +452,10 @@ impl Setup {
 
 impl Render for Setup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Dropped, wherever that was.
+        if self.dragged.is_some() && !cx.has_active_drag() {
+            self.dropped(cx);
+        }
         match self.place {
             Place::Page => self.as_a_page(cx),
             Place::Welcome => self.as_a_welcome(cx),

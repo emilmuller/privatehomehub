@@ -83,6 +83,14 @@ const targetTemperature = property<Temperature>({
   take: ({ do: name, to: value }) => (name === "target" ? celsius(Number(value)) : undefined),
 });
 
+/** Which devices do the work right now, by what people call them. */
+const through = property<readonly string[]>({
+  from: () => undefined,
+  into(row, value) {
+    row.details.through = [...value];
+  },
+});
+
 const does = (states: readonly string[], idle: string): Property<boolean> => ({
   from: ({ state }) => (state === undefined ? undefined : states.includes(state)),
   into(row, value) {
@@ -186,7 +194,7 @@ function make(): readonly Spec[] {
       kind: kinds.Thermostat,
       fits: is("climate", "target"),
       as: { kind: "climate" },
-      properties: { temperature, targetTemperature, isHeating: does(["heating"], "idle") },
+      properties: { temperature, targetTemperature, isHeating: does(["heating"], "idle"), heatingWith: through },
     },
     { kind: kinds.MultiMode, fits: (row) => row.can.includes("mode"), as: { kind: "setting" }, properties: { mode } },
     {

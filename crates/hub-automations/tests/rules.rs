@@ -118,6 +118,7 @@ fn file(name: &str, imports: &[&str], devices: &[&str], code: &str) -> RuleFile 
         imports: all(imports),
         devices: all(devices),
         is_private: false,
+        ..RuleFile::default()
     }
 }
 
@@ -317,7 +318,7 @@ fn the_library_names_and_describes_devices() {
     rules.names(vec!["Sofa lamp".into(), "Sofa lamp".into()], vec![], move |all| drop(done.send(all)));
     assert_eq!(names.recv().unwrap(), ["sofaLamp", "sofaLamp2"]);
     let (done, types) = mpsc::channel();
-    rules.describe(vec![lamp(false)], move |text| drop(done.send(text)));
+    rules.describe(vec![lamp(false)], move |described| drop(done.send(described.types)));
     assert!(types.recv().unwrap().contains("export declare const sofaLamp: Light;"));
 }
 

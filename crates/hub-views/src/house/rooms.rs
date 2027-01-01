@@ -56,13 +56,15 @@ pub fn rooms<'a>(all: &'a [Device], layout: &'a Layout, with_hidden: bool) -> Ve
             some
         };
         let is_scene = |device: &Device| device.kind == DeviceKind::Scene;
+        // A lamp is no reading, also when nothing controls it yet.
+        let is_tile = |device: &Device| device.is_appliance() || !device.can.is_empty();
         Room {
             id,
             name,
             floor,
             scenes: of(&|device| !device.minor && is_scene(device)),
-            tiles: of(&|device| !device.minor && !is_scene(device) && !device.can.is_empty()),
-            readings: of(&|device| !device.minor && !is_scene(device) && device.can.is_empty()),
+            tiles: of(&|device| !device.minor && !is_scene(device) && is_tile(device)),
+            readings: of(&|device| !device.minor && !is_scene(device) && !is_tile(device)),
             more: of(&|device| device.minor),
             warmth: id.and_then(|_| warmth(&here)),
         }
@@ -104,6 +106,27 @@ pub fn things(all: &[Device]) -> Vec<&Device> {
     things.retain(|device| of(device).map_or(!device.minor, |inside| known.insert(inside)));
     things.sort_by_key(|device| device.name.to_lowercase());
     things
+}
+
+/// What a real device is called: what the names of its parts begin with, such as “Balcony” for “Balcony temperature” and
+/// “Balcony humidity”.
+pub fn name_of_thing<'a>(device: &'a Device, all: &[Device]) -> &'a str {
+    let Some(inside) = device.details.inside else { return &device.name };
+    let is_part = |other: &&Device| other.details.inside == Some(inside) && !other.minor && !other.hidden;
+    let begins = all.iter().filter(is_part).fold(device.name.as_str(), |name, part| {
+        let mut end = 0;
+        for (word, other) in name.split_inclusive(' ').zip(part.name.split(' ')) {
+            if word.trim_end() != other {
+                break;
+            }
+            end += word.len();
+        }
+        &name[..end]
+    });
+    match begins.trim_end() {
+        "" => &device.name,
+        name => name,
+    }
 }
 
 /// Rooms that most homes have, without those that are there already.
@@ -238,6 +261,7 @@ mod tests {
             device(json!({ "name": "Battery", "room": "Kitchen", "room_id": id(12), "kind": "sensor", "minor": true })),
             device(json!({ "name": "Air", "room": "Bathroom", "room_id": id(22), "kind": "sensor",
                 "what": "temperature", "value": 23 })),
+            device(json!({ "name": "Lamp", "room": "Shed", "room_id": id(31), "kind": "light", "parts": [] })),
             device(json!({ "name": "Old", "room": "Attic", "room_id": id(99), "hidden": true })),
         ];
         let home = home();
@@ -248,6 +272,7 @@ mod tests {
         let rooms = rooms(&all, &home, false);
         assert_eq!((rooms[1].readings.len(), rooms[1].warmth.clone()), (1, Some((23., "°C".into()))));
         assert_eq!((rooms[3].tiles.len(), rooms[3].more.len(), rooms[0].is_empty()), (1, 1, true));
+        assert_eq!((rooms[4].tiles.len(), rooms[4].readings.len()), (1, 0), "nothing controls the lamp yet");
         assert_eq!(rooms[1].floor.map(|floor| floor.name.as_str()), Some("Upstairs"));
     }
 
@@ -338,6 +363,11 @@ mod tests {
             of("Lamp", json!({ "can": ["on"] })),
         ];
         assert_eq!(things(&all).iter().map(|one| one.name.as_str()).collect::<Vec<_>>(), ["Air", "Lamp", "Oven"]);
+        let part = |name: &str| of(name, json!({ "kind": "sensor", "details": { "inside": id(7) } }));
+        let all = [part("Big balcony temperature"), part("Big balcony humidity"), of("Big oven", json!({}))];
+        assert_eq!([0, 2].map(|index| name_of_thing(&all[index], &all)), ["Big balcony", "Big oven"]);
+        let all = [part("Left"), part("Right")];
+        assert_eq!(name_of_thing(&all[0], &all), "Left");
         assert_eq!(ideas(&home())[..3], ["Living room", "Hallway", "Office"]);
     }
 }

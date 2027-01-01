@@ -7,6 +7,8 @@ export interface Row {
   name: string;
   kind: string;
   what?: string;
+  /** The room that the code of a virtual device says. */
+  room_id?: string;
   state?: string;
   is_on?: boolean;
   level?: number;
@@ -34,6 +36,8 @@ export interface Details {
   warmth?: number;
   battery?: number;
   power?: number;
+  /** The names of the devices that do the work of a virtual one right now. */
+  through?: string[];
   /** The value that says most about it over time. */
   graph?: string;
   [name: string]: unknown;

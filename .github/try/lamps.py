@@ -52,12 +52,17 @@ def say_all():
                 print("  " * depth, control.ControlTypeName, repr(control.Name), control.BoundingRectangle)
 
 
+def is_it(control, name):
+    # The name of a tile goes on with its state, as in "Floor lamp. 50%".
+    return control.Name == name or control.Name.startswith(name + ". ")
+
+
 def found(name, window=None, last=False):
     hits = []
     for one in windows():
         if window and window not in one.Name:
             continue
-        hits += [control for control, _ in everything(one) if control.Name == name and control.BoundingRectangle.width()]
+        hits += [control for control, _ in everything(one) if is_it(control, name) and control.BoundingRectangle.width()]
     return (hits[-1] if last else hits[0]) if hits else None
 
 
@@ -71,6 +76,15 @@ def where(name, window=None, wait=12, last=False):
         time.sleep(0.4)
     say_all()
     raise RuntimeError(f"There is no {name!r} in {window!r}")
+
+
+def typed(name):
+    for window in windows():
+        for control, _ in everything(window):
+            if control.ControlTypeName == "EditControl" and control.Name == name:
+                value = control.GetPattern(auto.PatternId.ValuePattern)
+                return value.Value if value else ""
+    return ""
 
 
 def click(name, window=None, button="left", last=False):
@@ -166,15 +180,23 @@ def a_plug_that_is_new():
     click("Add device")
     time.sleep(1)
     pyautogui.write(CODE, interval=0.02)
+    time.sleep(1)
+    if CODE not in typed("Setup code"):
+        print("The code did not get into the field on its own:", repr(typed("Setup code")))
+        failed.append("starts_in_the_field")
+        click("1234-567-8901" if found("1234-567-8901") else "Setup code", last=True)
+        pyautogui.hotkey("ctrl", "a")
+        pyautogui.write(CODE, interval=0.02)
+    picture("8-code")
     pyautogui.press("enter")
     where("Show as lamp or appliance", wait=60)
-    picture("8-plug-added")
+    picture("9-plug-added")
     click("Show as lamp or appliance")
-    picture("9-its-lamp")
+    picture("10-its-lamp")
     click("Table lamp")
     click("Create")
     time.sleep(2)
-    picture("10-made")
+    picture("11-made")
 
 
 print("APP LOG", log_of("homehub")[-3000:])

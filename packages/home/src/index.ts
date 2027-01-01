@@ -15,6 +15,8 @@ export {
 export { Mode, observable, type Observable, type ValueOptions } from "./own.ts";
 export { tell, type People } from "./people.ts";
 export { devices, type Devices } from "./real.ts";
+export { RoomThermostat, type RoomHeating } from "./room.ts";
+export type { Floor, Room } from "./rooms.ts";
 export { once, whenever } from "./when.ts";
 export type { State } from "./state.ts";
 export {

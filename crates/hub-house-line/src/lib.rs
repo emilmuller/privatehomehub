@@ -12,8 +12,8 @@ mod line;
 use std::{collections::BTreeMap, path::PathBuf};
 
 use hub_protocol::house::{
-    AddDevice, Adding, AirReport, AskGraph, ByHand, Command, DeviceDetails, DeviceKind, NewFirmware, PreviewMessage,
-    PreviewStep,
+    AddDevice, Adding, AirReport, AskGraph, ByHand, Command, DeviceDetails, DeviceKind, Layout, NewFirmware,
+    PreviewMessage, PreviewStep,
 };
 use jiff::Timestamp;
 pub use line::{Caller, Door, Line, LineError, Reply, call};
@@ -77,6 +77,8 @@ pub enum Ask {
     InCode,
     /// Where the home is and what time it is there, for the rules. The answer is empty.
     Place { place: Place },
+    /// The rooms of the home and what is in them, for the rules. The answer is empty.
+    Rooms { rooms: Rooms },
     /// How devices are that the hub reaches in another way, such as through a plugin. If they are `all`, the others are
     /// gone. What only the smart home knows about them comes as [`News::Guests`]. The answer is empty.
     Guests { guests: Vec<Guest>, all: bool },
@@ -93,7 +95,8 @@ pub enum Ask {
     /// for each connection. Only the hub itself may see that.
     Saved { backup: PathBuf, service: String },
     /// Takes over the devices, the network and the history out of it. The file isn't needed any longer after the answer,
-    /// which is empty and comes before all of the history is there.
+    /// which comes before all of the history is there. It has every [`OldAutomation`](hub_protocol::house::OldAutomation)
+    /// again, now with the devices that are here.
     Import { backup: PathBuf },
     /// For a backup: a copy of the files that the smart home has open, which nobody else can read then, in this empty
     /// folder. They have the same names there. The answer is empty.
@@ -119,6 +122,16 @@ pub struct Place {
     pub at: Option<(f64, f64)>,
     /// Such as `Europe/Oslo`. Without it, the one of the computer counts.
     pub time_zone: Option<String>,
+}
+
+/// The floors and rooms of the home, as people have named them in the hub.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rooms {
+    #[serde(flatten)]
+    pub layout: Layout,
+    /// Which room each part of a device is in, by the key of its [`Row`].
+    pub places: BTreeMap<String, Uuid>,
 }
 
 /// Which software a device has.
@@ -181,6 +194,9 @@ pub struct Row {
     pub room: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub floor: Option<Floor>,
+    /// The same for something that an automation makes, which knows the rooms of the hub.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -280,6 +296,11 @@ pub struct RuleFile {
     pub imports: Vec<String>,
     /// The devices that it uses, by their names in code.
     pub devices: Vec<String>,
+    /// The rooms and floors that it uses, in the same way.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rooms: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub floors: Vec<String>,
     /// It belongs to somebody at home, and others don't learn of what it makes.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_private: bool,
@@ -353,8 +374,13 @@ pub struct RuleLine {
 #[serde(default)]
 pub struct InCode {
     pub names: BTreeMap<Uuid, String>,
+    /// How code gets at each part of them, such as `powerStrip.plug1`, by the key of its [`Row`].
+    pub parts: BTreeMap<String, String>,
     /// The module `devices`, for the check of the types.
     pub types: String,
+    /// The same for rooms and floors. There, the hub knows the rest itself.
+    pub rooms: BTreeMap<Uuid, String>,
+    pub floors: BTreeMap<Uuid, String>,
 }
 
 /// What goes over the line from the hub.

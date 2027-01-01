@@ -303,7 +303,7 @@ interface KeepOptions {
   /**
    * Who decides when several automations want something else for the same device. With `"high"`, this comes before all
    * others, and before what they do once, such as `lamp.turnOff()`. With `"low"`, all others come first. Among equals, the
-   * older automation decides. What somebody sets by hand always comes first. Only for devices that are not virtual.
+   * older automation decides. What somebody sets by hand always comes first.
    */
   priority?: "high" | "low";
   /**
@@ -330,6 +330,33 @@ interface Keepable<T> {
  * is. If it wasn't reachable, it's told when it's back.
  */
 export declare function keep<T>(state: Keepable<T>, wanted: () => NoInfer<T> | Unknown | undefined, options?: KeepOptions): Keep;
+/** Some devices, the real ones and the virtual ones. Plugs and bulbs that control a lamp aren't in here, because the lamp is. */
+interface Devices extends Iterable<Device> {
+  /** All that are of this kind: `devices.of(Light)`. */
+  of<T extends Device>(kind: Kind<T>): T[];
+}
+export declare const devices: Devices;
+/** A room of the home. Rules get it by its name: `import { bedroom } from "rooms"`. */
+declare class Room {
+  #private;
+  /** All devices in it: `bedroom.devices.of(Light)`. */
+  readonly devices: Devices;
+  constructor(as: string);
+  /** What people call it. */
+  get name(): string;
+  /** The floor that it's on, if somebody has said so. */
+  get floor(): Floor | undefined;
+}
+/** A floor of the home. Rules get it by its name: `import { upstairs } from "floors"`. */
+declare class Floor {
+  #private;
+  /** All devices in its rooms: `upstairs.devices.of(Light)`. */
+  readonly devices: Devices;
+  constructor(as: string);
+  /** What people call it. */
+  get name(): string;
+  get rooms(): readonly Room[];
+}
 /** Something of a device that can be set, such as whether a lamp is on. */
 interface State<T> extends Readable<T> {
   /** Asks the device for this. The value changes when the device has said that it is so. */
@@ -449,8 +476,10 @@ export declare abstract class Device {
   readonly name: string;
   /** Whether it answers. While it doesn't, its values are unknown. */
   readonly isReachable: Readable<boolean>;
-  /** Makes a virtual device, which shows up in the app like any other. */
-  constructor(name: string);
+  /** Makes a virtual device, which shows up in the app like any other, and there in this room. */
+  constructor(name: string, room?: Room);
+  /** The room that it's in, if somebody has said so. */
+  get room(): Room | undefined;
   /** Like `whenever`, but ends with this device. */
   protected readonly whenever: typeof whenever;
   /** Like `once`, but ends with this device. */
@@ -531,6 +560,8 @@ export declare abstract class Thermostat extends Device {
   abstract readonly targetTemperature: State<Temperature>;
   /** Whether it heats right now. */
   abstract readonly isHeating: Readable<boolean>;
+  /** The lowest and the highest target that people can set in the app. */
+  readonly limits?: readonly [Temperature, Temperature];
 }
 /** Something with a few modes to choose from, such as "heat", "cool" and "off". */
 export declare abstract class MultiMode extends Device {
@@ -643,13 +674,36 @@ interface People {}
 type Person = keyof People extends never ? string : keyof People;
 /** Sends a message to somebody at home, or to everyone: `tell("everyone", "The washing is done")`. */
 export declare function tell(whom: Person | "everyone", words: string): void;
-/**
- * All devices at home, the real ones and the virtual ones. Plugs and bulbs that control a lamp aren't in here, because the lamp
- * is.
- */
-interface Devices extends Iterable<Device> {
-  /** All that are of this kind: `devices.of(Light)`. */
-  of<T extends Device>(kind: Kind<T>): T[];
+interface RoomHeating {
+  /** What measures the temperature of the room. With several, it's the average. A thermostat also knows it itself. */
+  sensors?: readonly TemperatureSensor[];
+  /**
+   * What heats the room, the best first. A switch, such as a heater on a plug, goes on and off. A thermostat or a heat pump
+   * gets the target. All but the first only help when the room stays more than 1° too cold for half an hour, or when those
+   * before can't heat.
+   */
+  heatWith: readonly (Switch | Thermostat)[];
+  /** The temperature to begin with, until somebody sets another one. Without this, it's 20°. */
+  target?: Temperature;
 }
-export declare const devices: Devices;
-export type { AtOptions, Changed, Computed, Devices, Event, FireableEvent, Keep, KeepOptions, Kind, Loaded, Observable, ObservableMap, ObservableSet, OnceOptions, People, Reaction, Readable, RunContext, Scope, State, Subscription, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };
+/**
+ * Keeps one temperature in a room. People set it in the app, like at a thermostat:
+ *
+ *     import { bedroom } from "rooms";
+ *     export const temperature = new RoomThermostat(bedroom, { sensors: [bedroomSensor], heatWith: [heatPump, bedroomHeater] });
+ *
+ * It's in that room in the app, and has its name. Without rooms, give it a name instead.
+ * A heat pump that several rooms share belongs to only one of them. If no sensor answers for 15 minutes, switches go off.
+ */
+export declare class RoomThermostat extends Thermostat implements MultiMode {
+  #private;
+  readonly targetTemperature: Observable<Temperature>;
+  readonly mode: Mode<"heat" | "off">;
+  readonly temperature: Readable<Temperature>;
+  readonly isHeating: Readable<boolean>;
+  /** The names of those that heat right now. */
+  readonly heatingWith: Readable<readonly string[]>;
+  readonly limits: readonly [Temperature, Temperature];
+  constructor(room: Room | string, { sensors, heatWith, target }: RoomHeating);
+}
+export type { AtOptions, Changed, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Observable, ObservableMap, ObservableSet, OnceOptions, People, Reaction, Readable, Room, RoomHeating, RunContext, Scope, State, Subscription, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };

@@ -710,14 +710,14 @@ pub static DEEDS: &[Deed] = &[
         "/ai/settings",
         Looks,
         "",
-        "How the models of the home are set up: providers, models, stand-ins, web search and limits. Only for administrators.",
+        "How the models of the home are set up: providers, models, their ranking, stand-ins, web search and limits. Only for administrators.",
     ),
     deed(
         "assistant.change_settings",
         "PUT",
         "/ai/settings",
         Final,
-        "{ what should be different of what assistant.settings shows, such as uses, standins, small_model, daily_tokens or people_dollars }",
+        "{ what should be different of what assistant.settings shows, such as uses, ranking /* names, the best first */, standins, small_model, daily_tokens or people_dollars }",
         "Changes how the models are set up for the whole home. A list is replaced as a whole. Keys stay as they are, and \
          new ones are up to people. Only for administrators.",
     )
@@ -1793,6 +1793,29 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Removes a floor. Its rooms stay, and are on no floor then. Undo it with changes.undo.",
     )
+    .open(),
+    deed(
+        "house.heating",
+        "GET",
+        "/house/heating",
+        Looks,
+        "",
+        "What keeps the temperature of each room that has something for it. Without a setup, its automation does more, and you \
+         change that one with save_automation.",
+    )
+    .open(),
+    deed(
+        "house.heat",
+        "PUT",
+        "/house/rooms/{id}/heating",
+        Shared,
+        "{ id: id of the room, sensors: id[], heaters: id[] /* the best first, the others only help */, target?: number /* \
+         in °C, to begin with */ }",
+        "Has the hub keep one temperature in a room, with everything that heats it: heaters on a plug, thermostats, a heat \
+         pump. It makes an automation and a thermostat in that room, and use_devices sets the temperature there. Use this \
+         instead of an automation of your own, unless it has to do more. To end it, delete the automation.",
+    )
+    .tells(Tells::Home)
     .open(),
     deed(
         "house.dismiss_old",

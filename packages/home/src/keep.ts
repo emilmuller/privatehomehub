@@ -8,7 +8,7 @@ import { milliseconds } from "../../observable/src/time.ts";
 import { sinceMidnight, type TimeOfDay } from "./clock.ts";
 import { currentFile, fileAt } from "./file.ts";
 import { host } from "./host.ts";
-import { claimOf } from "./state.ts";
+import { claimOf, isVirtual } from "./state.ts";
 
 const MOST_IN_A_ROW = 1000;
 
@@ -28,7 +28,7 @@ export interface KeepOptions {
   /**
    * Who decides when several automations want something else for the same device. With `"high"`, this comes before all
    * others, and before what they do once, such as `lamp.turnOff()`. With `"low"`, all others come first. Among equals, the
-   * older automation decides. What somebody sets by hand always comes first. Only for devices that are not virtual.
+   * older automation decides. What somebody sets by hand always comes first.
    */
   priority?: "high" | "low";
   /**
@@ -73,11 +73,11 @@ export class OwnKeep implements Keep, Cancellable {
     this.label = label;
     this.state = state;
     this.wanted = valueOf(wanted) ?? new Derived(wanted, label);
-    const claim = claimOf(state);
+    const claim = claimOf(state, this.#file?.name);
     const at = fileAt(new Error().stack);
     let tell: (value: unknown, isKnown: boolean) => void;
-    if (priority && !claim) throw new Error("priority is only for a device that is not virtual");
-    if (failSafe && claim?.state !== "isOn") throw new Error("failSafe is only for the isOn of a device that is not virtual");
+    if (priority && !claim) throw new Error("priority is not for what this file makes itself");
+    if (failSafe && (claim?.state !== "isOn" || isVirtual(state))) throw new Error("failSafe is only for the isOn of a device that is not virtual");
     if (claim) {
       const id = (this.claim = ++claims);
       const of = { file: this.#file?.name ?? "", ...(at && { at }), row: claim.row, state: claim.state, ...(byHand && { byHand: howLong(byHand) }), ...(priority && { priority }), ...(failSafe && { failSafe }) };

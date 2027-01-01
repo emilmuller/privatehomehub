@@ -181,7 +181,7 @@ pub fn warmth(devices: &[&Device]) -> Option<(f64, String)> {
     let of = |is_sensor: bool| -> Vec<(f64, &str)> {
         let fits = |device: &&&Device| match device.kind {
             DeviceKind::Sensor => is_sensor && device.what.as_deref() == Some("temperature") && !device.minor,
-            DeviceKind::Climate => !is_sensor && device.what.is_none(),
+            DeviceKind::Climate => !is_sensor && device.what.is_none() && !device.minor,
             _ => false,
         };
         let shown = devices.iter().filter(|device| device.reachable && !device.hidden).filter(fits);

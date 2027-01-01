@@ -274,7 +274,7 @@ async fn status(State(agents): State<Agents>, mine: Mine) -> Reply<AiStatus> {
         effort: first.as_ref().map(|one| settings::effort_of(&one.model)).unwrap_or_default(),
         model: first.map(|one| one.choice.name),
         models,
-        standins: settings.get().standins.clone(),
+        standins: settings.standins(),
         sends_to: agents.sends_to(mine.who.user_id, mine.who.person_id).await?,
     }))
 }
@@ -299,6 +299,7 @@ async fn uses(mine: Mine) -> Reply<AiUses> {
     let now = |wishes: &Wishes| AiUse::ALL.map(|what| settings.now(what, wishes)).into();
     let (own, home) = (now(&mine.account.wishes().await?), now(&Wishes::default()));
     let models = mine.account.models();
+    let choices = settings.choices(&models, &mine.account.wishes().await?);
     let first = mine.account.line_for(AiUse::Assistant).await?.into_iter().next();
     Ok(Json(AiUses {
         own,
@@ -306,7 +307,7 @@ async fn uses(mine: Mine) -> Reply<AiUses> {
         hundred: settings::cost_of_a_hundred(&models),
         effort: first.map(|one| settings::effort_of(&one.model)).unwrap_or_default(),
         too_small_for: mine.account.hub.too_small_for(&models),
-        models: models.into_iter().map(|one| one.choice).collect(),
+        models: choices,
         instead: mine.account.instead(),
     }))
 }

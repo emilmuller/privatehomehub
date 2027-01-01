@@ -7,12 +7,13 @@
 use std::collections::HashMap;
 
 use hub_home::Home;
+use hub_house_line::Rooms;
 use hub_protocol::house::{ChangeFloor, ChangeRoom, FLOOR, Floor, Layout, NewFloor, NewRoom, ROOM, Room, is_same};
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, types::Json};
 use uuid::Uuid;
 
-use crate::{PluginsError, Result};
+use crate::{PluginsError, Result, house};
 
 const LONGEST_NAME: usize = 80;
 
@@ -54,6 +55,20 @@ async fn read(tx: &mut PgConnection) -> Done<Layout> {
 
 pub async fn all(home: &Home) -> Result<Layout> {
     Ok(read(&mut *home.connection().await?).await?)
+}
+
+/// All of it for the smart home, with the keys that it knows the devices by.
+pub async fn rooms(home: &Home) -> Result<Rooms> {
+    let mut connection = home.connection().await?;
+    let layout = read(&mut connection).await?;
+    let places: Vec<(Uuid, String, Uuid, Uuid)> = sqlx::query_as(
+        "select d.plugin, d.key, d.id, p.room from house_places p join house_devices d on d.id = p.device
+         where p.room is not null",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    let places = places.into_iter().map(|(plugin, key, id, room)| (house::key_of(plugin, key, id), room)).collect();
+    Ok(Rooms { layout, places })
 }
 
 /// Writes the names of the rooms into the table with the devices, and which ones are parts of an appliance, wherever that is
@@ -337,6 +352,19 @@ fn read_floor(floor: &Value) -> Option<(String, Option<f64>)> {
 /// Follows where a plugin says that its devices are, before that is written into `house_devices`. What somebody at home has
 /// decided stays, and so do the names of rooms and floors: here, they are only what the plugin knows them by.
 pub async fn follow(tx: &mut PgConnection, plugin: Uuid, rows: &[Value]) -> Done<()> {
+    if rows.iter().any(|row| row["room_id"].is_string()) {
+        // What an automation makes, and it knows the rooms of the hub themselves.
+        let placed = sqlx::query(
+            "insert into house_places as p (device, room)
+             select d.id, h.id from jsonb_to_recordset($2) r (key text, room_id text)
+             join house_devices d on d.plugin = $1 and d.key = r.key join house_rooms h on h.id::text = r.room_id
+             on conflict (device) do update set room = excluded.room
+             where not p.chosen and p.room is distinct from excluded.room",
+        );
+        if placed.bind(plugin).bind(Json(rows)).execute(&mut *tx).await?.rows_affected() > 0 {
+            settle(tx).await?;
+        }
+    }
     #[derive(sqlx::FromRow)]
     struct Moved {
         id: Uuid,

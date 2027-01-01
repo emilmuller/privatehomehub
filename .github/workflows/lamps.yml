@@ -20,7 +20,6 @@ defaults:
   run:
     shell: bash
 
-# Once more with undo.
 jobs:
   build:
     runs-on: windows-2025
@@ -49,6 +48,24 @@ jobs:
         with:
           name: programs
           path: programs
+      - run: pip install --quiet uiautomation pyautogui pillow
+      - shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - run: python -u .github/try/lamps.py
+
+  # The same with the programs that an earlier run built, to see sooner whether the script itself works.
+  sooner:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/get-postgres.sh
+      - uses: actions/download-artifact@v7
+        with:
+          name: programs
+          path: programs
+          run-id: 53078631816
+          github-token: ${{ github.token }}
       - run: pip install --quiet uiautomation pyautogui pillow
       - shell: pwsh
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force

@@ -17,11 +17,11 @@ use hub_ui::{
     ActiveStyle, AskName, Button, Field, FormGroup, FormOption, Icon, Kind, OnGlass, Picked, StyledText, close_dialog,
     dialog_buttons, dialog_content, glass, high, in_order, open_dialog, open_menu, open_one_beside,
 };
-use hub_views::house::{Over, arranged, dragged, groups, ideas, place_in, things};
+use hub_views::house::{Over, arranged, dragged, groups, ideas, name_of_thing, place_in, things};
 use uuid::Uuid;
 
 use crate::{
-    add,
+    add, heating,
     page::{self, sign_of},
     signs,
     state::House,
@@ -232,6 +232,14 @@ fn menu_of(id: Uuid, is_sorting: bool, place: Point<Pixels>, window: &mut Window
         Picked::from("Add devices").icon(Icon::Add),
         Box::new(move |window, cx| choose_devices(&named, window, cx)),
     ));
+    if heating::may_set(cx) {
+        let is_there = House::of(cx).read(cx).heating(id).is_some();
+        let words = if is_there { "Edit heating" } else { "Set up heating" };
+        options.push((
+            Picked::from(words).icon(Icon::Named("thermostat")),
+            Box::new(move |window, cx| heating::open(id, None, window, cx)),
+        ));
+    }
     if may_arrange(cx) {
         let (named, moved) = (room.clone(), room.clone());
         options.push((
@@ -602,10 +610,10 @@ impl Choose {
         close_dialog(window, cx);
     }
 
-    fn line(&self, device: &Device, elsewhere: Option<String>, cx: &mut Context<Self>) -> FormOption {
+    fn line(&self, device: &Device, name: &str, elsewhere: Option<String>, cx: &mut Context<Self>) -> FormOption {
         let id = device.id;
         let is_chosen = self.chosen.get(&id).copied().unwrap_or(device.room_id == Some(self.room.id));
-        let option = FormOption::new(named("device", id), device.name.clone())
+        let option = FormOption::new(named("device", id), name.to_owned())
             .picture(signs::icon(device).size(px(20.)).flex_none())
             .ticked(is_chosen)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -623,19 +631,25 @@ impl Render for Choose {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let house = self.house.read(cx);
         let (all, layout) = (house.devices().unwrap_or_default(), house.layout());
-        let all = things(&all);
+        let (parts, all) = (&all, things(&all));
         let asked = self.search.read(cx).value().to_lowercase();
         let place = |device: &Device| device.room_id.and_then(|id| layout.room(id)).map(|room| layout.full_name(room));
         let is_found = |device: &Device| {
-            let text = format!("{} {}", device.name, place(device).unwrap_or_default()).to_lowercase();
+            // Somebody may look for what it measures.
+            let inside = device.details.inside;
+            let is_part = |other: &&Device| inside.is_some() && other.details.inside == inside;
+            let mut text = format!("{} {}", device.name, place(device).unwrap_or_default());
+            parts.iter().filter(is_part).for_each(|part| text.extend([" ", &part.name]));
+            let text = text.to_lowercase();
             asked.split_whitespace().all(|word| text.contains(word))
         };
         let (mut here, mut nowhere, mut elsewhere) = (Vec::new(), Vec::new(), Vec::new());
         for device in all.iter().filter(|device| is_found(device)) {
+            let name = name_of_thing(device, parts);
             match place(device) {
-                Some(_) if device.room_id == Some(self.room.id) => here.push(self.line(device, None, cx)),
-                Some(room) => elsewhere.push(self.line(device, Some(room), cx)),
-                None => nowhere.push(self.line(device, None, cx)),
+                Some(_) if device.room_id == Some(self.room.id) => here.push(self.line(device, name, None, cx)),
+                Some(room) => elsewhere.push(self.line(device, name, Some(room), cx)),
+                None => nowhere.push(self.line(device, name, None, cx)),
             }
         }
         let groups = [(None, here), (Some("Not in a room"), nowhere), (Some("In other rooms"), elsewhere)];

@@ -1,6 +1,6 @@
 //! Lamps, heaters and everything else that a plug or bulbs control, in the words and pictures that people have for them.
 
-use hub_protocol::house::{ChangeAppliance, Device, DeviceKind, Role, roles};
+use hub_protocol::house::{ChangeAppliance, Device, DeviceKind, HEATER, Role, roles};
 use hub_words::listed;
 use uuid::Uuid;
 
@@ -58,7 +58,7 @@ pub const TYPES: [Type; 16] = {
         ),
         new("Other lamp", Light, None, "idea", &["lamp", "light", "lys"]),
         new("Fan", Fan, None, "fan", &["fan", "ventilator", "vifte"]),
-        new("Heater", Switch, Some("heater"), "heater", &["heater", "radiator", "panelovn", "ovn"]),
+        new("Heater", Switch, Some(HEATER), "heater", &["heater", "radiator", "panelovn", "ovn"]),
         new("Coffee maker", Switch, Some("coffee_maker"), "coffee", &["coffee", "espresso", "kaffe"]),
         new("Humidifier", Switch, Some("humidifier"), "water", &["humidifier", "luftfukter"]),
         new("TV", Switch, Some("tv"), "tv", &["tv", "television"]),

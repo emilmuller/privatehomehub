@@ -1255,6 +1255,29 @@ pub fn last_said(path: &[Entry]) -> Option<&Body> {
     })
 }
 
+/// Whether the AI writes something that goes on without it, in this answer or the one before. What people say next is mostly
+/// about that, such as “make it 5 minutes”.
+pub fn is_building(path: &[Entry]) -> bool {
+    let (mut answers, mut was_asked) = (0, false);
+    for entry in path.iter().rev() {
+        match &entry.body {
+            Body::Person { .. } => was_asked = true,
+            Body::Notice { text, .. } => was_asked |= !show::is_remark(text),
+            Body::Ai { reply, .. } => {
+                answers += usize::from(std::mem::take(&mut was_asked));
+                if answers > 1 {
+                    return false;
+                }
+                if tools::is_building(reply) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Whether nothing was said since the last summary, so another one would not help.
 pub fn is_just_shortened(path: &[Entry]) -> bool {
     let last = path

@@ -304,6 +304,11 @@ impl SmartHome {
         Ok(all.len())
     }
 
+    /// The device that has this number in the network.
+    pub(crate) fn with_number(&self, node: u64) -> Option<Uuid> {
+        self.0.devices.lock().values().find(|device| device.known.node == node).map(|device| device.known.id)
+    }
+
     /// Adds what Home Assistant has recorded about these devices to their history. Says how many values that were.
     pub fn take_over_recorded(&self, file: &Path, entities: &[Entity]) -> Result<usize, RecordedError> {
         let known = |device: &Device| (device.known.node, device.known.id.to_string());
@@ -686,15 +691,13 @@ impl SmartHome {
 
     /// Has a part of a device do something for somebody. Returns when the device has said that it does it.
     pub async fn order(&self, row: &str, command: &Command) -> Result<(), SmartHomeError> {
-        if let Some(done) = self.act(row, command).await {
-            return done;
-        }
         if command.name == AUTOMATIC {
-            self.0.rules.automatic(row)?;
-            self.remember(row, command, APP, None);
-            return Ok(());
+            return self.0.rules.automatic(row, || self.remember(row, command, APP, None));
         }
         if let Some(done) = self.order_appliance(row, command).await {
+            return done;
+        }
+        if let Some(done) = self.act(row, command).await {
             return done;
         }
         self.order_by(row, command, false, None).await?;
@@ -704,8 +707,8 @@ impl SmartHome {
 
     /// A part of a device is set by hand while a rule wants something else, or it isn't any more.
     pub(crate) fn is_by_hand(&self, row: &str, by_hand: Option<ByHand>) {
+        let Some((id, _)) = part_of(row) else { return self.made_is_by_hand(row, by_hand) };
         let mut devices = self.0.devices.lock();
-        let Some((id, _)) = part_of(row) else { return };
         let Some(device) = devices.get_mut(&id) else { return self.guest_is_by_hand(id, by_hand) };
         match by_hand {
             Some(by_hand) => drop(device.by_hand.insert(row.into(), by_hand)),

@@ -161,6 +161,7 @@ impl SmartHome {
             since,
             then,
             place: rules.place(),
+            layout: rules.layout.read().clone(),
             offset: Arc::new(move |at| offset(&zone, at)),
             saved,
         })

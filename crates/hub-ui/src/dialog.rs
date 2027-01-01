@@ -51,7 +51,8 @@ pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CloseDialog, Some(KEYS))]);
 }
 
-/// What a dialog shows, and where typing should start.
+/// What a dialog shows, and where typing should start. Without the second, it starts in whatever the view gave the focus
+/// while it was made.
 pub struct Asked {
     view: AnyView,
     focus: Option<FocusHandle>,
@@ -447,6 +448,7 @@ impl DialogWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let here = cx.focus_handle();
+        let focus = focus.or_else(|| window.focused(cx));
         window.focus(focus.as_ref().unwrap_or(&here), cx);
         // What had it may be gone after the first step. Without it, Escape would not be heard.
         let _returns = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.here, cx));

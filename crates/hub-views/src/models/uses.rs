@@ -7,6 +7,7 @@ pub fn name(what: AiUse) -> &'static str {
     match what {
         AiUse::Assistant => "Chats",
         AiUse::Coding => "Coding",
+        AiUse::Building => "Automations and pages",
         AiUse::Messages => "Messages",
         AiUse::Tasks => "Scheduled tasks",
         AiUse::Suggestions => "Suggestions",
@@ -22,6 +23,7 @@ pub fn about(what: AiUse) -> &'static str {
     match what {
         AiUse::Assistant => "Answers in chats with the assistant",
         AiUse::Coding => "Chats that work in a folder on a computer",
+        AiUse::Building => "Writes automations, pages and plugins when you ask for one in a chat",
         AiUse::Messages => "Replies in chats between people",
         AiUse::Tasks => "Run on a schedule or when something happens",
         AiUse::Suggestions => "Looks for things to help with",

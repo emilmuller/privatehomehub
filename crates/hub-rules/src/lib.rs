@@ -7,6 +7,7 @@
 //! - **The smart home runs them** (`hub-house`), next to the devices and without the hub. It gets all of them whenever one
 //!   has changed or it has started, and says what each rule is doing (`now`).
 
+mod heating;
 mod importing;
 mod now;
 mod old;
@@ -23,17 +24,18 @@ use std::{
 
 use futures::future::BoxFuture;
 use hub_home::{Home, HomeError, PrivateHomes};
-use hub_house_line::{Ask, InCode, Place, PreviewRow, RuleFile, RulesPreview};
+use hub_house_line::{Ask, InCode, Place, PreviewRow, Rooms, RuleFile, RulesPreview};
 use hub_live::{Changed, Live, To};
 use hub_plugins::{FromRules, Plugins, PluginsError};
 use hub_protocol::{
     Audience, Person,
     house::{
         AUTOMATIONS, AUTOMATIONS_NOW, AskPreview, Automation, AutomationInside, AutomationState, AutomationVersion,
-        CheckAutomation, CheckedAutomation, Mistake, Preview, PreviewDevice, SaveAutomation, UseDevice,
+        CheckAutomation, CheckedAutomation, FLOORS, Floor, Mistake, Preview, PreviewDevice, ROOMS, Room,
+        SaveAutomation, UseDevice,
     },
 };
-use hub_typescript::{Checker, Compiled, Problem, compile};
+use hub_typescript::{Checker, Compiled, OfHome, Problem, compile};
 use hub_vault::Vault;
 use parking_lot::RwLock;
 use serde_json::Value;
@@ -137,6 +139,8 @@ struct Inner {
     /// Two changes at the same time could each be fine and not fit together.
     changing: Mutex<()>,
     import: Mutex<Option<Import>>,
+    /// The rooms as the smart home has heard of them.
+    rooms: Mutex<Option<Rooms>>,
 }
 
 struct Running {
@@ -174,6 +178,7 @@ impl Automations {
             running: RwLock::default(),
             changing: Mutex::default(),
             import: Mutex::default(),
+            rooms: Mutex::default(),
         }))
     }
 
@@ -185,14 +190,16 @@ impl Automations {
 
     /// How to write an automation, with everything that it can use in this home, for the assistant.
     pub async fn guide(&self) -> Result<String> {
-        let devices = match self.0.plugins.ask_smart_home::<InCode>(&Ask::InCode).await {
-            Ok(InCode { types, .. }) => types,
-            Err(why) => format!("// Nobody knows them right now: {why}"),
+        let OfHome { devices, rooms, floors } = match self.of_home().await {
+            Ok(here) => here,
+            Err(why) => OfHome { devices: format!("// Nobody knows them right now: {why}"), ..OfHome::default() },
         };
-        let (types, people) = (hub_typescript::HOME, self.people().await?);
-        Ok(format!(
-            "{GUIDE}\n# The module \"devices\"\n```ts\n{devices}\n{people}```\n\n# The module \"home\"\n```ts\n{types}```"
-        ))
+        let module = |name: &str, types: &str| match types {
+            "" => String::new(),
+            types => format!("\n# The module \"{name}\"\n```ts\n{types}```\n"),
+        };
+        let here = [("devices", &*devices), ("rooms", &rooms), ("floors", &floors), ("home", hub_typescript::HOME)];
+        Ok(format!("{GUIDE}{}", here.map(|(name, types)| module(name, types)).concat()))
     }
 
     /// Whether there is a smart home that could run them, also if it's away for a moment.
@@ -302,9 +309,9 @@ impl Automations {
             return Ok(CheckedAutomation { mistakes: found(mistakes), unchecked: None });
         }
         let mut checked = CheckedAutomation::default();
-        let devices = match self.0.plugins.ask_smart_home::<InCode>(&Ask::InCode).await {
-            Ok(InCode { types, .. }) => format!("{types}\n{}", self.people().await?),
-            Err(error) => return Ok(CheckedAutomation { unchecked: Some(error.to_string()), ..checked }),
+        let here = match self.of_home().await {
+            Ok(here) => here,
+            Err(why) => return Ok(CheckedAutomation { unchecked: Some(why.to_string()), ..checked }),
         };
         let checker = match self.checker().await {
             Ok(checker) => checker,
@@ -333,7 +340,7 @@ impl Automations {
         }
         let check = async |files: &HashMap<&str, &str>| {
             let some = needed.iter().filter_map(|name| Some((*name, *files.get(name)?)));
-            checker.check(some, &devices).await
+            checker.check(some, &here).await
         };
         match check(&files).await {
             Ok(found) => {
@@ -372,6 +379,28 @@ impl Automations {
         checker.cloned().map_err(|error| format!("The TypeScript compiler couldn't be downloaded: {error}"))
     }
 
+    /// The types of what there is in this home, by the names that it has in code.
+    async fn of_home(&self) -> Result<OfHome> {
+        let InCode { types, rooms, floors, .. } = self.0.plugins.ask_smart_home(&Ask::InCode).await?;
+        let layout = self.0.plugins.layout().await?;
+        let said = |words: String, name: &String, kind: &str| {
+            let words = words.replace("*/", "* /");
+            format!("/** {words} */\nexport declare const {name}: import(\"home\").{kind};\n")
+        };
+        let room = |room: &Room| {
+            let on = room.floor.and_then(|id| layout.floor(id)).map(|floor| format!(", on the floor “{}”", floor.name));
+            Some(said(format!("{}{}", room.name, on.unwrap_or_default()), rooms.get(&room.id)?, "Room"))
+        };
+        let floor = |floor: &Floor| Some(said(floor.name.clone(), floors.get(&floor.id)?, "Floor"));
+        // A file without any export would be no module.
+        let module = |names: String| if names.is_empty() { "export {};\n".to_owned() } else { names };
+        Ok(OfHome {
+            devices: format!("{types}\n{}", self.people().await?),
+            rooms: module(layout.rooms.iter().filter_map(room).collect()),
+            floors: module(layout.floors.iter().filter_map(floor).collect()),
+        })
+    }
+
     /// The names that `tell` takes.
     async fn people(&self) -> Result<String> {
         let people = self.0.family.people().await?;
@@ -382,6 +411,11 @@ impl Automations {
 
     /// Saves a new version if nothing is wrong with it, and has the smart home run it. Says what is wrong otherwise.
     pub async fn save(&self, who: &Who, new: SaveAutomation) -> Result<Saved> {
+        self.save_as(who, new, true).await
+    }
+
+    /// With `has_types`, the compiler of TypeScript looks at new code.
+    async fn save_as(&self, who: &Who, new: SaveAutomation, has_types: bool) -> Result<Saved> {
         let _changing = self.0.changing.lock().await;
         let all = self.all(who).await?;
         let known = new
@@ -408,7 +442,7 @@ impl Automations {
         row.why = why.trim().to_owned();
         let mut checked = CheckedAutomation::default();
         // Turning off one that doesn't work must always be possible.
-        if row.code != before.code || (row.is_on && !before.is_on) {
+        if has_types && (row.code != before.code || (row.is_on && !before.is_on)) {
             checked = self.mistakes(&all, audience, &row.file, &row.code).await?;
             let can_run = || compile(&row.code, |_| true).is_ok();
             if !checked.mistakes.is_empty() && !(anyway && can_run()) {
@@ -632,6 +666,20 @@ impl Automations {
         Ok(Preview { from, to, devices, messages, problems })
     }
 
+    /// Tells the smart home about the rooms if they are different now, or if it has just come.
+    async fn say_rooms(&self, is_new: bool) -> Result<()> {
+        if !self.0.plugins.is_smart_home_there() {
+            return Ok(());
+        }
+        let mut said = self.0.rooms.lock().await;
+        let rooms = self.0.plugins.rooms().await?;
+        if is_new || said.as_ref() != Some(&rooms) {
+            self.0.plugins.ask_smart_home::<Value>(&Ask::Rooms { rooms: rooms.clone() }).await?;
+            *said = Some(rooms);
+        }
+        Ok(())
+    }
+
     async fn say_place(&self) -> Result<()> {
         let at = self.0.family.location().await?.map(|location| (location.latitude, location.longitude));
         let place = Place { at, time_zone: self.0.family.time_zone().await? };
@@ -646,7 +694,15 @@ impl Automations {
         self.clear_imports().await;
         let (mut news, mut from_rules) = (self.0.live.listen_for_all(), self.0.plugins.from_rules());
         let (mut is_stale, mut has_moved) = (true, true);
+        // Whether the rooms may be different, and whether the smart home may know none of them.
+        let (mut has_rooms, mut is_new) = (true, true);
         loop {
+            if has_rooms {
+                // Before the automations, which may use a new one.
+                let said = self.say_rooms(is_new).await;
+                has_rooms = said.inspect_err(|error| tracing::warn!("The rooms can't be said: {error}")).is_err();
+                is_new &= has_rooms;
+            }
             if has_moved {
                 has_moved = self
                     .say_place()
@@ -665,15 +721,16 @@ impl Automations {
             tokio::select! {
                 changed = news.next() => match changed {
                     None => return,
-                    Some(Changed::Everything) => (is_stale, has_moved) = (true, true),
+                    Some(Changed::Everything) => (is_stale, has_moved, has_rooms) = (true, true, true),
                     Some(Changed::Topics(topics)) => {
                         is_stale |= topics.contains(AUTOMATIONS);
                         has_moved |= topics.contains("places");
+                        has_rooms |= [ROOMS, FLOORS, "house_places", "entities"].iter().any(|it| topics.contains(*it));
                     }
                 },
                 said = from_rules.recv() => match said {
                     Ok(FromRules::Connected) => {
-                        (is_stale, has_moved) = (true, true);
+                        (is_stale, has_moved, has_rooms, is_new) = (true, true, true, true);
                         self.0.live.tell(To::Everyone, AUTOMATIONS_NOW);
                     }
                     Ok(FromRules::Lost) => self.0.live.tell(To::Everyone, AUTOMATIONS_NOW),
@@ -690,7 +747,7 @@ impl Automations {
                     Err(RecvError::Lagged(_)) => self.0.live.tell(To::Everyone, AUTOMATIONS_NOW),
                     Err(RecvError::Closed) => return,
                 },
-                () = tokio::time::sleep(LATER), if is_stale || has_moved => {}
+                () = tokio::time::sleep(LATER), if is_stale || has_moved || has_rooms => {}
             }
         }
     }
@@ -750,13 +807,15 @@ fn compiled(mut all: Vec<(Option<Uuid>, Row)>) -> Vec<Running> {
 /// Those that can run, for the smart home.
 fn files(running: &[Running]) -> Vec<RuleFile> {
     let file = |Running { owner, row, compiled }: &Running| {
-        let Compiled { code, imports, devices, .. } = compiled.as_ref().ok()?;
+        let Compiled { code, imports, devices, rooms, floors, .. } = compiled.as_ref().ok()?;
         Some(RuleFile {
             name: row.file.clone(),
             version: blake3::hash(row.code.as_bytes()).to_hex()[..16].to_owned(),
             code: code.clone(),
             imports: imports.clone(),
             devices: devices.clone(),
+            rooms: rooms.clone(),
+            floors: floors.clone(),
             is_private: owner.is_some(),
         })
     };
@@ -823,7 +882,7 @@ mod tests {
 
     #[test]
     fn the_examples_in_the_guide_can_run() {
-        assert_eq!(examples().len(), 4);
+        assert_eq!(examples().len(), 5);
         for code in examples() {
             compile(code, |_| false).unwrap_or_else(|mistakes| panic!("{mistakes:?} in\n{code}"));
         }
@@ -841,13 +900,16 @@ mod tests {
             export declare const washerPlug: Plug & PowerMeter;
             export declare const gardenValve: Valve;
             export declare const waterButton: Button;
+            export declare const bedroomHeater: Plug;
+            export declare const bedroomSensor: TemperatureSensor;
             export declare const bathroomHeater: Plug;
             export declare const bathroomSensor: TemperatureSensor;";
         let folder = tempfile::tempdir().unwrap();
         let checker =
             hub_libraries::typescript(&reqwest::Client::new(), folder.path()).await.map(Checker::new).unwrap();
+        let here = OfHome { devices: DEVICES.into(), ..OfHome::default() };
         for code in examples() {
-            let mistakes = checker.check([("example", code)], DEVICES).await.unwrap();
+            let mistakes = checker.check([("example", code)], &here).await.unwrap();
             assert!(mistakes.is_empty(), "{mistakes:?} in\n{code}");
         }
     }

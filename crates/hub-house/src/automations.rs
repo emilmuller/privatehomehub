@@ -13,10 +13,10 @@ use std::{
 };
 
 use futures::{StreamExt, stream::FuturesUnordered};
-use hub_automations::{Around, Automations, Order, Origin, RuleFile, Shown, Told};
+use hub_automations::{Around, Automations, Described, Layout, Order, Origin, RuleFile, Shown, Spot, Told};
 use hub_history::{Kind, Reading, Series};
-use hub_house_line::{InCode, News, Place, Row, RuleLine, RulesNow};
-use hub_protocol::house::{ByHand, Command, Contact, ContactState, Fact, Happened, Inside, ValueNow};
+use hub_house_line::{InCode, News, Place, Rooms, Row, RuleLine, RulesNow};
+use hub_protocol::house::{AUTOMATIC, ByHand, Command, Contact, ContactState, Fact, Happened, Inside, ValueNow};
 use jiff::{Timestamp, tz::TimeZone};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Map, Value as Json, json};
@@ -42,6 +42,7 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 pub(crate) const APP: &str = "App";
 const FILES: &str = "files";
 const PLACE: &str = "place";
+const ROOMS: &str = "rooms";
 
 #[derive(Default)]
 pub(crate) struct Rules {
@@ -50,6 +51,7 @@ pub(crate) struct Rules {
     zone: RwLock<Option<TimeZone>>,
     /// Latitude and longitude of the home.
     at: RwLock<Option<(f64, f64)>>,
+    pub layout: RwLock<Layout>,
     /// Somebody looks at what a change would do. One after the other, because each takes a processor for some seconds.
     pub previews: tokio::sync::Mutex<()>,
     /// The devices that they make, by the key of the first row.
@@ -105,6 +107,8 @@ struct Made {
     file: String,
     rows: Vec<Row>,
     values: Vec<ValueNow>,
+    /// The rows that somebody set by hand while another automation wants something else.
+    by_hand: BTreeMap<String, ByHand>,
     happened: VecDeque<Happened>,
     /// Since when it answers, or doesn't.
     since: Timestamp,
@@ -278,6 +282,13 @@ impl Around for Doors {
     }
 }
 
+/// Whoever has set something by hand can have the rules decide again.
+fn set_by_hand(row: &mut Row, by_hand: Option<ByHand>) {
+    row.can.retain(|command| command != AUTOMATIC);
+    row.can.extend(by_hand.is_some().then(|| AUTOMATIC.to_owned()));
+    row.details.by_hand = by_hand;
+}
+
 /// How many minutes the clocks of a time zone are ahead of UTC.
 pub(crate) fn offset(zone: &TimeZone, at: i64) -> i32 {
     zone.to_offset(Timestamp::from_millisecond(at).unwrap_or_default()).seconds() / 60
@@ -351,10 +362,10 @@ impl Rules {
         }
     }
 
-    /// The rules decide about a part of a device again.
-    pub fn automatic(&self, row: &str) -> Result<(), SmartHomeError> {
-        let run = self.run.read();
-        let Some(run) = &*run else { return refused("The smart home is still starting") };
+    /// The rules decide about a part of a device again. `begins` writes that down before one of them does something.
+    pub fn automatic(&self, row: &str, begins: impl FnOnce()) -> Result<(), SmartHomeError> {
+        let Some(run) = self.run.read().clone() else { return refused("The smart home is still starting") };
+        begins();
         run.automatic(row.into());
         Ok(())
     }
@@ -446,6 +457,9 @@ impl SmartHome {
         let (orders, wishes) = mpsc::unbounded_channel();
         let run = Automations::start(Doors { home: Arc::downgrade(&self.0), orders })?;
         run.place(place.at);
+        let layout: Layout = store.rules(ROOMS)?.unwrap_or_default();
+        run.arrange(layout.clone());
+        *rules.layout.write() = layout;
         (*rules.zone.write(), *rules.at.write()) = (zone(&place), place.at);
         {
             // Nothing can change in between.
@@ -506,6 +520,52 @@ impl SmartHome {
         Ok(())
     }
 
+    /// The rooms and floors of the home from now on. Each keeps its name in code for as long as a rule uses that.
+    pub async fn set_rooms(&self, rooms: Rooms) -> Result<(), SmartHomeError> {
+        let (run, before) = (self.run()?, self.0.rules.layout.read().clone());
+        let Rooms { layout, places } = rooms;
+        let floors = layout.floors.iter().map(|floor| (floor.id, floor.name.as_str(), None));
+        let floors = self.name_spots(&run, floors, &before.floors, |file| &file.floors).await?;
+        let rooms = layout.rooms.iter().map(|room| (room.id, room.name.as_str(), room.floor));
+        let rooms = self.name_spots(&run, rooms, &before.rooms, |file| &file.rooms).await?;
+        let layout = Layout { floors, rooms, places };
+        if layout != before {
+            self.0.store.keep_rules(ROOMS, &layout)?;
+            self.0.rules.layout.write().clone_from(&layout);
+            run.arrange(layout);
+        }
+        Ok(())
+    }
+
+    /// Finds a name in code for each that is new or is called differently now.
+    async fn name_spots(
+        &self,
+        run: &Automations,
+        all: impl Iterator<Item = (Uuid, &str, Option<Uuid>)>,
+        before: &[Spot],
+        used: impl Fn(&RuleFile) -> &[String],
+    ) -> Result<Vec<Spot>, SmartHomeError> {
+        let all: Vec<_> = {
+            let files = self.0.rules.files.read();
+            let known = |id: Uuid, name: &str| {
+                let spot = before.iter().find(|spot| spot.id == id)?;
+                let is_used = || files.iter().any(|file| used(file).contains(&spot.known_as));
+                (spot.name == name || is_used()).then(|| spot.known_as.clone())
+            };
+            all.map(|(id, name, floor)| (id, name.to_owned(), floor, known(id, name))).collect()
+        };
+        let taken = all.iter().filter_map(|(.., known_as)| known_as.clone()).collect();
+        let new: Vec<String> =
+            all.iter().filter(|(.., known)| known.is_none()).map(|(_, name, ..)| name.clone()).collect();
+        let (done, named) = oneshot::channel();
+        run.names(new, taken, move |names| drop(done.send(names)));
+        let mut named = named.await.or_else(|_| refused("The rules don't run right now"))?.into_iter();
+        let spots = all.into_iter().filter_map(|(id, name, floor, known_as)| {
+            Some(Spot { id, name, known_as: known_as.or_else(|| named.next())?, floor })
+        });
+        Ok(spots.collect())
+    }
+
     pub async fn rules_now(&self) -> Result<RulesNow, SmartHomeError> {
         let (done, files) = oneshot::channel();
         self.run()?.overview(move |files| drop(done.send(files)));
@@ -524,9 +584,12 @@ impl SmartHome {
         let mut devices: Vec<Told> = self.0.devices.lock().values().filter_map(told).collect();
         devices.extend(self.0.guests.told());
         let names = devices.iter().filter_map(|told| Some((told.id.parse().ok()?, told.known_as.clone()))).collect();
-        let (done, types) = oneshot::channel();
-        self.run()?.describe(devices, move |types| drop(done.send(types)));
-        Ok(InCode { names, types: types.await.or_else(|_| refused("The rules don't run right now"))? })
+        let (done, described) = oneshot::channel();
+        self.run()?.describe(devices, move |described| drop(done.send(described)));
+        let Described { types, parts } = described.await.or_else(|_| refused("The rules don't run right now"))?;
+        let layout = self.0.rules.layout.read();
+        let called = |spots: &[Spot]| spots.iter().map(|spot| (spot.id, spot.known_as.clone())).collect();
+        Ok(InCode { names, parts, types, rooms: called(&layout.rooms), floors: called(&layout.floors) })
     }
 
     /// Somebody wants something from a device that a rule makes. None if there is none with this row.
@@ -558,6 +621,24 @@ impl SmartHome {
         Some(problem.map_or(Ok(()), refused))
     }
 
+    /// The same as [`SmartHome::is_by_hand`] for what a rule makes.
+    pub(crate) fn made_is_by_hand(&self, key: &str, by_hand: Option<ByHand>) {
+        let mut all = self.0.rules.made.lock();
+        let Some(made) = all.values_mut().find(|made| made.rows.iter().any(|row| row.key == key)) else { return };
+        match &by_hand {
+            Some(by_hand) => drop(made.by_hand.insert(key.into(), by_hand.clone())),
+            None => drop(made.by_hand.remove(key)),
+        }
+        let Some(row) = made.rows.iter_mut().find(|row| row.key == key) else { return };
+        set_by_hand(row, by_hand);
+        let changed = vec![row.clone()];
+        if self.0.rules.is_private(&made.file) {
+            self.0.rules.untold.lock().insert(made.file.clone());
+        } else {
+            self.tell(News::Changed { rows: changed });
+        }
+    }
+
     /// Why a device that isn't one of the network can't be renamed or removed here.
     pub(crate) fn not_ours<T>(&self, is_it: impl Fn(Uuid, &Row) -> bool, what: &str) -> Result<T, SmartHomeError> {
         let made = self.0.rules.made.lock();
@@ -577,6 +658,7 @@ impl SmartHome {
             file: file.into(),
             rows: Vec::new(),
             values: Vec::new(),
+            by_hand: BTreeMap::new(),
             happened: VecDeque::new(),
             since: at,
             is_untold: false,
@@ -585,6 +667,7 @@ impl SmartHome {
         for row in &mut rows {
             row.details.inside = Some(made.id);
             row.details.made_by = Some(file.into());
+            set_by_hand(row, made.by_hand.get(&row.key).cloned());
         }
         let was_there = made.is_there();
         let before = std::mem::replace(&mut made.rows, rows);
