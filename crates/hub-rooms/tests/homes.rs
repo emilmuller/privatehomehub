@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use glam::Vec3;
-use hub_rooms::{Care, FaceKind, Home, Model, PieceKind};
+use hub_rooms::{Care, FaceKind, Home, Material, Model, PieceKind};
 
 fn homes() -> Result<[Home; 2]> {
     let [cottage, flat] = [include_str!("../homes/cottage.json"), include_str!("../homes/flat.json")];
@@ -322,5 +322,51 @@ fn stairs_end_at_the_edge_of_the_floor() -> Result<()> {
     // The floor itself is the last of the eight steps.
     let steps = tops.iter().filter(|z| (*z / 0.2 - (*z / 0.2).round()).abs() < 0.06).count();
     assert!(steps >= 7 && tops.iter().all(|z| *z < 1.6 + 0.01), "{tops:?}");
+    Ok(())
+}
+
+#[test]
+fn what_shines_mirrors_its_own_room() -> Result<()> {
+    for home in homes()? {
+        let model = Model::new(&home);
+        let rooms = home.floors.iter().flat_map(|floor| &floor.rooms).filter(|room| !room.outside).count();
+        assert_eq!(model.spaces.len(), rooms);
+        for space in &model.spaces {
+            assert!(space.low.cmplt(space.at).all() && space.at.cmplt(space.high).all(), "{space:?}");
+            let [first, many] = space.open.map(usize::from);
+            assert!(first > 0 && many > 0 && first + many <= rooms + 1);
+            // They all know of each other.
+            assert!(model.spaces[first - 1..first - 1 + many].iter().all(|other| other.open == space.open));
+        }
+        for triangle in &model.triangles {
+            let corners = triangle.map(|index| model.corners[index as usize]);
+            let face = &model.faces[corners[0].face as usize];
+            if face.kind == FaceKind::Ceiling && face.space > 0 {
+                let space = &model.spaces[usize::from(face.space) - 1];
+                let middle = corners.iter().map(|corner| corner.at).sum::<Vec3>() / 3.;
+                assert!((middle - space.low).truncate().min_element() > -0.5, "{middle} is not in {space:?}");
+                assert!((space.high - middle).truncate().min_element() > -0.5, "{middle} is not in {space:?}");
+            }
+        }
+        // Somebody who looks out of a window sees the room behind them in it.
+        let windows = model.faces.iter().filter(|face| {
+            face.kind == FaceKind::Clear && matches!(model.pieces[usize::from(face.piece)].kind, PieceKind::Outer(_))
+        });
+        assert!(windows.clone().count() > 0 && windows.clone().all(|face| face.space > 0));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_material_follows_from_the_pattern_unless_it_is_named() -> Result<()> {
+    let mut home = homes()?[1].clone();
+    let paint = home.paints.values_mut().find(|paint| paint.material.is_none()).expect("a paint without a material");
+    let usual = paint.material();
+    let other = if usual == Material::Metal { Material::Oak } else { Material::Metal };
+    paint.material = Some(other);
+    assert_eq!(paint.material(), other);
+    for material in Material::PHOTOGRAPHED {
+        assert!(material.looks()[0] > 0., "{material:?} needs a size");
+    }
     Ok(())
 }

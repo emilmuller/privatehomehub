@@ -7,6 +7,7 @@ use glam::{Vec2, Vec3};
 use crate::{
     area::{Area, Point, sub, way},
     home::Home,
+    spaces::Space,
 };
 
 /// A corner of a triangle, as the graphics card reads it.
@@ -42,6 +43,8 @@ pub struct Face {
     pub shines: Option<u8>,
     /// Whether light can't get through it.
     pub blocks: bool,
+    /// The one of [`Model::spaces`] it looks into, counted from 1, or 0 outside.
+    pub space: u16,
 }
 
 /// How many lamps a face can get light from.
@@ -113,6 +116,7 @@ pub struct Model {
     pub faces: Vec<Face>,
     pub pieces: Vec<Piece>,
     pub lights: Vec<Light>,
+    pub spaces: Vec<Space>,
     /// The names of the paints, in the order in which faces count them.
     pub paints: Vec<String>,
     /// How large the picture with the light is.
@@ -222,6 +226,7 @@ impl Model {
         model.clear_from = solid.len();
         model.triangles = solid;
         model.triangles.extend(clear);
+        crate::spaces::find(&mut model, home);
         model.place();
         model
     }
@@ -245,8 +250,8 @@ impl Model {
         let Look { piece, kind, grain, shines, blocks, .. } = look;
         let through = kind == FaceKind::Plain && self.clear.iter().any(|name| name == look.paint);
         let kind = if through { FaceKind::Clear } else { kind };
-        let (spot, points, lamps) = ([0; 2], [0; 2], [None; LAMPS]);
-        self.faces.push(Face { paint, piece, kind, size, grain, spot, points, lamps, shines, blocks });
+        let (spot, points, lamps, space) = ([0; 2], [0; 2], [None; LAMPS], 0);
+        self.faces.push(Face { paint, piece, kind, size, grain, spot, points, lamps, shines, blocks, space });
         (self.faces.len() - 1) as u32
     }
 

@@ -1126,6 +1126,10 @@ There can be thousands of people and companies, so the app gets their pictures o
 
 **`Model::shine` works out the light** (`light.rs`, with the rays in `rays.rs`), on the processor and therefore the same on every computer. It takes seconds and is only needed when the home changes. For each point on a surface, it keeps how much daylight gets there through the windows, and how much of each lamp nearby, up to six. A lamp can then be switched, dimmed and coloured without working anything out again. The sun isn't part of it: `rooms.wgsl` draws its shadows live, from the closed house, so the light on the floor follows the time of day.
 
+**What shines mirrors its own room** (`spaces.rs`). Each room is a `Space` with a point in its middle. Whoever draws the model takes a picture in all directions from there, in the six sides of a cube, and `rooms.wgsl` moves what it shows to the walls of the room. Between rooms without a wall, one picture goes over into the other. The pictures are only needed again when a lamp or the time of day changes.
+
+**A `Material` is photographed** (oak, plaster, stone, concrete, grass and so on). It says where the colours of a paint differ, how rough it is and which bumps it has, so the colours themselves still come from the home. The photos aren't in the repository yet: `rooms.wgsl` expects them in the order of `Material::PHOTOGRAPHED`, and a layer that is even gray draws the paint as it is.
+
 `homes` has two made-up homes for tests, a cottage and a flat. `cargo run -p hub-rooms --example look -- crates/hub-rooms/homes/cottage.json folder good` writes the model, the pictures of the light and the shaders for a browser.
 
 ## People and organizations
