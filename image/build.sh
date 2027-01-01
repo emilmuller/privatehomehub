@@ -63,6 +63,7 @@ packages=(
 root="$work/root"
 mirror=https://deb.debian.org/debian
 mmdebstrap --variant=minbase --format=directory --include="$(IFS=,; echo "${packages[*]}")" \
+    --aptopt='Acquire::Retries "5"' \
     --essential-hook="cp -r --no-preserve=ownership '$here/system/.' \"\$1\"" \
     trixie "$root" \
     "deb $mirror trixie main non-free-firmware" \

@@ -28,7 +28,7 @@ permissions:
 
 concurrency:
   # A version that is being made doesn't make room for a change that somebody tries.
-  group: image-${{ inputs.programs || inputs.run || 'try' }}-${{ inputs.programs && github.run_id }}
+  group: image-${{ inputs.programs || inputs.card || inputs.run || 'try' }}-${{ (inputs.programs || inputs.card) && github.run_id }}
   cancel-in-progress: true
 
 jobs:

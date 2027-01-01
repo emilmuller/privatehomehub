@@ -218,7 +218,10 @@ fi
 if [ "$way" != card ]; then
     least=28
     # Only that one is as big.
-    is_inside() { on "lsblk -bnso TYPE,SIZE \"\$(findmnt -no SOURCE /)\" | grep -q \"^disk *$((32 * 1024 ** 3))\$\""; }
+    is_inside() {
+        ! tail -c 100 "$logs/console.log" | grep -aq 'HAOS> ' || fail "nothing to start was found"
+        on "lsblk -bnso TYPE,SIZE \"\$(findmnt -no SOURCE /)\" | grep -q \"^disk *$((32 * 1024 ** 3))\$\""
+    }
     wait_for 2400 "start from the computer's own storage" is_inside
 else
     least=14
