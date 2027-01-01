@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Around, Layout, Order,
+    ahead::{Ahead, Change, Voice, next},
     appliance::{for_part, is_appliance, made_of, roles_of, split, split_now},
     claims::{
         Aspect, ByHand, ClaimId, Claims, FailSafe, Hand, HowLong, Of, Place, Priority, ToTell, Unchanged, Until, Wish,
@@ -44,6 +45,8 @@ const AGAIN: Duration = Duration::from_secs(10 * 60);
 /// How long it's off before it's told to go on again. One that turns itself off because it's too hot must not blink.
 const OFF_FOR: Duration = Duration::from_secs(5 * 60);
 const HOUR: i64 = 3_600_000;
+/// So much earlier or later, in milliseconds, is no news about what comes.
+const STEADY: i64 = 30_000;
 const DAY: i64 = 24 * HOUR;
 
 /// A device with all of its parts, as the rules see it.
@@ -388,6 +391,10 @@ pub(crate) struct Engine<A> {
     claims: Claims,
     /// What is wanted from appliances.
     shared: HashMap<ClaimId, Shared>,
+    /// What each rule will want, if it says something about that.
+    changes: HashMap<ClaimId, Vec<Change>>,
+    /// The same for each part of a device, as the app shows it.
+    ahead: BTreeMap<String, Vec<Ahead>>,
     /// The parts of each appliance, by its row.
     shares: HashMap<String, Vec<Share>>,
     orders: HashMap<u64, Waits>,
@@ -451,6 +458,8 @@ impl<A: Around> Engine<A> {
             weather: json!([]),
             layout: Layout::default(),
             shared: HashMap::new(),
+            changes: HashMap::new(),
+            ahead: BTreeMap::new(),
             shares: HashMap::new(),
             orders: HashMap::new(),
             several: HashMap::new(),
@@ -887,6 +896,7 @@ impl<A: Around> Engine<A> {
         self.do_all(&group, &["save", "log", "tell"]);
         self.claims.let_go_of(group.id);
         self.shared.retain(|id, _| id.group != group.id);
+        self.changes.retain(|id, _| id.group != group.id);
         self.several.retain(|(id, _), _| *id != group.id);
         let mut offline: BTreeMap<SeenBy, Vec<Told>> = BTreeMap::new();
         for one in self.virtuals.values_mut().filter(|one| one.group == Some(group.id)) {
@@ -1049,6 +1059,7 @@ impl<A: Around> Engine<A> {
             offset: Rc::new(move |at| clock.offset(at)),
             saved: &saved,
             time: &self.time,
+            looks_ahead: self.around.looks_ahead(),
         };
         match Group::start(id, together.clone(), &before) {
             Ok(group) => {
@@ -1234,6 +1245,71 @@ impl<A: Around> Engine<A> {
         self.by_hand = shown;
     }
 
+    /// Shows what the rules will want next, if that has changed.
+    fn look_ahead(&mut self) {
+        if !self.is_told {
+            return;
+        }
+        let place_of = |id: &ClaimId| match self.shared.get(id) {
+            Some(shared) => Some(&shared.place),
+            None => self.claims.places_of(*id).next(),
+        };
+        let places: BTreeSet<&Place> = self.changes.keys().filter_map(place_of).collect();
+        let mut ahead: BTreeMap<String, Vec<Ahead>> = BTreeMap::new();
+        for (place, next) in
+            places.into_iter().map(|place| (place, self.next_of(place))).filter(|(_, next)| !next.is_empty())
+        {
+            ahead.entry(place.row.clone()).or_default().extend(next);
+        }
+        let now = self.time.clock();
+        for (row, next) in &mut ahead {
+            // A lamp that goes off five minutes after the last movement would have something new to say all the time.
+            for (next, shown) in next.iter_mut().zip(self.ahead.get(row).into_iter().flatten()) {
+                if next.wants == shown.wants && shown.at > now && (next.at - shown.at).abs() < STEADY {
+                    next.at = shown.at;
+                }
+            }
+        }
+        for row in self.ahead.keys().filter(|row| !ahead.contains_key(*row)) {
+            self.around.comes(row, &[]);
+        }
+        for (row, next) in ahead.iter().filter(|(row, next)| self.ahead.get(*row) != Some(next)) {
+            self.around.comes(row, next);
+        }
+        self.ahead = ahead;
+    }
+
+    /// What the rules will want next of a state of a device or an appliance.
+    fn next_of(&self, place: &Place) -> Vec<Ahead> {
+        let parts = self.appliance(&place.row).map(|(_, parts)| parts);
+        let mut voices: Vec<(ClaimId, &Of, &Wish)> = match parts {
+            Some(_) => {
+                let mut all: Vec<_> = self.shared.iter().filter(|(_, shared)| shared.place == *place).collect();
+                all.sort_by_key(|(_, shared)| (shared.of.priority, shared.order));
+                all.into_iter().map(|(id, shared)| (*id, &shared.of, &shared.wish)).collect()
+            }
+            None => self.claims.at(place).collect(),
+        };
+        // What a plug should do for its lamp is said at the lamp.
+        voices.retain(|(_, of, _)| of.appliance.is_some() == parts.is_some());
+        let voices = voices.into_iter().map(|(id, of, wish)| Voice {
+            file: &of.file,
+            wants: if let Wish::Wants(command) = wish { Some(command) } else { None },
+            changes: self.changes.get(&id).map(Vec::as_slice).unwrap_or_default(),
+        });
+        let voices: Vec<Voice<'_>> = voices.collect();
+        let holds = match &parts {
+            Some(parts) => {
+                let at = |part: &&Row| Place { row: part.key.clone(), state: place.state.clone() };
+                parts.iter().filter_map(|part| self.claims.holds_until(&at(part))).max()
+            }
+            None => self.claims.holds_until(place),
+        };
+        let is_everyones =
+            |file: &str| self.files.iter().any(|known| known.name == file && SeenBy::of(known) == SeenBy::Everyone);
+        next(&voices, holds, |file| !is_everyones(file))
+    }
+
     /// Tells the groups about devices, except the one that has made them. A file that uses one that is something else now
     /// starts again with it.
     fn tell_groups(&mut self, except: Option<u64>, seen_by: &SeenBy, devices: &[Told]) {
@@ -1371,6 +1447,7 @@ impl<A: Around> Engine<A> {
             self.tell_devices();
             if !has_news {
                 self.look_at_hands();
+                self.look_ahead();
                 // What is gone is news as well.
                 if !self.sweep() {
                     return;
@@ -1488,7 +1565,16 @@ impl<A: Around> Engine<A> {
             "letGo" => {
                 let id = ClaimId { group, number: next().as_u64().unwrap_or_default() };
                 self.shared.remove(&id);
+                self.changes.remove(&id);
                 self.claims.let_go(id);
+            }
+            "comes" => {
+                let id = ClaimId { group, number: next().as_u64().unwrap_or_default() };
+                let changes: Vec<Change> = read(next()).unwrap_or_default();
+                match changes.is_empty() {
+                    true => drop(self.changes.remove(&id)),
+                    false => drop(self.changes.insert(id, changes)),
+                }
             }
             "publish" => {
                 let (file, rows, values) = (text(next()), next(), next());
@@ -1808,6 +1894,9 @@ mod tests {
         fn stay_on(&self, file: &str, row: &str, time: Duration) {
             self.0.lock().unwrap().push(format!("{file}: {row} for {} min", time.as_secs() / 60));
         }
+        fn looks_ahead(&self) -> bool {
+            true
+        }
         fn publish(&self, _: &str, _: Vec<Row>, _: Vec<Shown>) {}
         fn withdraw(&self, _: &str, _: &[String]) {}
         fn saved(&self, file: &str) -> Map<String, Value> {
@@ -1981,6 +2070,60 @@ mod tests {
         assert_eq!(before.told(), ["off"]);
         let mut again = Evening::again(before.heard.clone(), vec![warm], heater(true));
         assert_eq!(again.told(), ["off"]);
+    }
+
+    #[test]
+    fn people_see_at_a_device_what_the_rules_will_want_next() {
+        // It's midnight, and the clocks here show UTC.
+        let file = |name: &str, code: &str| RuleFile {
+            name: name.into(),
+            version: "1".into(),
+            code: format!("import {{ keep, time }} from \"home\";\nimport {{ lamp, plug }} from \"devices\";\n{code}"),
+            devices: vec!["lamp".into(), "plug".into()],
+            ..RuleFile::default()
+        };
+        let evening = file(
+            "evening",
+            "keep(lamp.isOn, () => time.isBetween(\"18:00\", \"23:00\"));\nkeep(plug.isOn, () => lamp.isOn());",
+        );
+        let party = file(
+            "party",
+            "keep(lamp.isOn, () => time.isBetween(\"22:00\", \"23:30\") || undefined, { priority: \"high\" });",
+        );
+        let devices = || vec![switch("plug", false, true), switch("lamp", false, true)];
+        let said = |evening: &Evening| -> Vec<String> {
+            let all = evening.engine.ahead.iter();
+            let words = |(row, next): (&String, &Ahead)| {
+                format!("{row} {} at {}, {}", next.wants.name, next.at as f64 / HOUR as f64, next.file)
+            };
+            all.flat_map(|(row, next)| next.iter().map(move |next| (row, next))).map(words).collect()
+        };
+        let mut home = Evening::new(evening.clone(), devices());
+        assert_eq!(
+            said(&home),
+            ["lamp/1 on at 18, evening", "lamp/1 off at 23, evening"],
+            "what depends on a lamp isn't a matter of time"
+        );
+        home.until(18 * 60);
+        assert_eq!(said(&home), ["lamp/1 off at 23, evening", "lamp/1 on at 42, evening"]);
+        home.engine.take(Do::Files(vec![evening.clone(), party.clone()]));
+        home.engine.go_on();
+        assert_eq!(
+            said(&home),
+            ["lamp/1 off at 23.5, evening", "lamp/1 on at 42, evening"],
+            "the other one wants it on until then"
+        );
+        home.engine.take(Do::Files(vec![party.clone()]));
+        home.engine.go_on();
+        assert_eq!(said(&home), ["lamp/1 on at 22, party"], "nobody turns it off at 23:30");
+        // Nobody else hears when something happens that only Alice knows of.
+        let of_alice = RuleFile { name: "personal-1".into(), is_private: true, ..party };
+        home.engine.take(Do::Files(vec![of_alice]));
+        home.engine.go_on();
+        assert!(said(&home).is_empty());
+        home.engine.take(Do::Files(Vec::new()));
+        home.engine.go_on();
+        assert!(home.engine.changes.is_empty());
     }
 
     #[test]

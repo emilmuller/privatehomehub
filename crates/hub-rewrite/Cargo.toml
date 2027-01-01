@@ -1,0 +1,19 @@
+[package]
+name = "hub-rewrite"
+description = "Writes simple automations of Home Assistant anew in TypeScript, without an AI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+minijinja.workspace = true
+minijinja-contrib.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+hub-typescript.workspace = true
+
+[lints]
+workspace = true

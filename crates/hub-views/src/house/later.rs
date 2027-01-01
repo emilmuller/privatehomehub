@@ -32,15 +32,25 @@ fn deed(name: &str) -> String {
     }
 }
 
-/// What to know about something that is going to happen, such as `Heating starts at 05:10`. `time` writes a moment.
-pub fn about(device: &Device, later: &Later, now: Timestamp, time: impl Fn(Timestamp) -> String) -> Option<String> {
+/// What to know about something that is going to happen, such as `Heating starts at 05:10`. `name` is that of the automation,
+/// if this person may know it, and `time` writes a moment.
+pub fn about(
+    device: &Device,
+    later: &Later,
+    name: Option<&str>,
+    now: Timestamp,
+    time: impl Fn(Timestamp) -> String,
+) -> Option<String> {
     let is_cooled = device.details.pace.as_ref().is_some_and(|pace| pace.work == "cool");
     let work = if is_cooled { "Cooling" } else { "Heating" };
     let starts = later.starts.map(|starts| match starts > now {
         true => format!("{work} starts {}", time(starts)),
         false => format!("{work} has started"),
     });
-    let by = (!later.is_planned).then(|| "Set by an automation".to_owned());
+    let by = (!later.is_planned).then(|| match name {
+        Some(name) => format!("Set by the automation “{name}”"),
+        None => "Set by an automation".into(),
+    });
     let words: Vec<String> = [by, starts].into_iter().flatten().collect();
     (!words.is_empty()).then(|| words.join(" · "))
 }
@@ -147,18 +157,15 @@ mod tests {
     #[test]
     fn what_comes_says_why_it_starts_before() {
         let mut room = device(json!({ "kind": "climate", "unit": "°C", "target": 17, "can": ["target", "later"] }));
-        let plan = |is_planned, starts| Later {
-            at: at(6),
-            command: Command::to("target", 21),
-            is_planned,
-            cancel: false,
-            starts,
-        };
-        let about = |room: &Device, later: &Later| about(room, later, at(4), |at| format!("at {at:.0}"));
+        let plan = |is_planned, starts| Later { is_planned, starts, ..Later::new(at(6), Command::to("target", 21)) };
+        let time = |at: Timestamp| format!("at {at:.0}");
+        let about = |room: &Device, later: &Later| about(room, later, None, at(4), time);
         assert_eq!(becomes(&room, &plan(true, None).command, &region()), "21°");
         assert_eq!(about(&room, &plan(true, None)), None);
         let words = "Set by an automation · Heating starts at 1970-01-01T05:00:00Z";
         assert_eq!(about(&room, &plan(false, Some(at(5)))).as_deref(), Some(words));
+        let named = super::about(&room, &plan(false, None), Some("Warm mornings"), at(4), time);
+        assert_eq!(named.as_deref(), Some("Set by the automation “Warm mornings”"));
         room.details.pace = Some(Pace { work: "cool".into(), per_hour: 1.44, ..Pace::default() });
         assert_eq!(about(&room, &plan(true, Some(at(3)))).as_deref(), Some("Cooling has started"));
         let words = "About 1.4° colder per hour in this weather. This is an estimate. The hub learns the real value over \

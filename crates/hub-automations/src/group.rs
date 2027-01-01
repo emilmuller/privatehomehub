@@ -235,6 +235,8 @@ pub(crate) struct Before<'a> {
     pub offset: Rc<dyn Fn(i64) -> i32>,
     pub saved: &'a dyn Fn(&str) -> Map<String, Value>,
     pub time: &'a Time,
+    /// Whether somebody wants to know what the rules will want next.
+    pub looks_ahead: bool,
 }
 
 impl Group {
@@ -297,7 +299,7 @@ impl Group {
                     run(&ctx, "played", PLAYED)?.get::<_, Function<'_>>("default")?.call::<_, ()>((call.clone(),))?;
                 }
                 let inside = run(&ctx, "inside", LIBRARY[1].1)?;
-                inside.get::<_, Function<'_>>("connectTo")?.call::<_, ()>((call,))?;
+                inside.get::<_, Function<'_>>("connectTo")?.call::<_, ()>((call, before.looks_ahead))?;
                 let save = |name| inside.get::<_, Function<'_>>(name).map(|function| Persistent::save(&ctx, function));
                 Ok((save("take")?, save("startFile")?))
             };
@@ -343,6 +345,7 @@ impl Group {
             offset: Rc::new(|_| 0),
             saved: &saved,
             time: &Time::default(),
+            looks_ahead: false,
         };
         Self::start(0, Together::default(), &before)
     }

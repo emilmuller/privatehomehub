@@ -2,7 +2,7 @@
 
 import type { Subscription, Time, Unknown } from "../../observable/src/index.ts";
 import {
-  change, currentRun, Derived, enqueue, Failure, refuseInComputed, report, settle, Source, ValueWatcher, valueOf, type Cancellable, type Stoppable, type Value,
+  change, changesOf, currentRun, Derived, enqueue, Failure, refuseInComputed, report, settle, Source, ValueWatcher, valueOf, type Cancellable, type Stoppable, type Value,
 } from "../../observable/src/inside.ts";
 import { milliseconds } from "../../observable/src/time.ts";
 import { sinceMidnight, type TimeOfDay } from "./clock.ts";
@@ -12,6 +12,9 @@ import { laterOf } from "./later.ts";
 import { claimOf, isVirtual } from "./state.ts";
 
 const MOST_IN_A_ROW = 1000;
+/** Of what it will want, so much is enough to know which of several rules decides next. */
+const CHANGES_AHEAD = 6;
+const DAY = milliseconds("24 h");
 
 export interface Keep extends Subscription {
   readonly label: string | undefined;
@@ -68,6 +71,8 @@ export class OwnKeep implements Keep, Cancellable {
   readonly #letGo: () => void;
   /** Others who look ahead count with this. */
   readonly #ahead: Stoppable | undefined;
+  /** Tells the host what this will want. */
+  readonly #comes: Watcher | undefined;
   readonly priority: KeepOptions["priority"];
   readonly #outer = currentRun();
   readonly #file = currentFile();
@@ -88,6 +93,17 @@ export class OwnKeep implements Keep, Cancellable {
       const of = { file: this.#file?.name ?? "", ...(at && { at }), row: claim.row, state: claim.state, ...(byHand && { byHand: howLong(byHand) }), ...(priority && { priority }), ...(failSafe && { failSafe }) };
       tell = (value, isKnown) => host().claim(id, of, !isKnown ? undefined : value === undefined ? null : claim.order(value));
       this.#letGo = () => host().letGo(id);
+      if (host().comes) {
+        const changes = changesOf(this.wanted, DAY, CHANGES_AHEAD);
+        const coming = () => changes().map(({ at, value }) => ({ at, wanted: value === undefined ? null : claim.order(value) }));
+        let isNone = true;
+        this.#comes = new Watcher(new Derived(coming, undefined), (known) => {
+          const all = (known ?? []) as ReturnType<typeof coming>;
+          // Most rules only wait for something to happen.
+          if (!isNone || all.length) host().comes!(id, all);
+          isNone = !all.length;
+        });
+      }
     } else {
       tell = (value) => value !== undefined && (state.set as (value: unknown) => void)(value);
       this.#letGo = () => {};
@@ -98,12 +114,16 @@ export class OwnKeep implements Keep, Cancellable {
     this.#outer?.add(this);
     this.#file?.follow(this, at);
     // Not before everything around it is there.
-    enqueue(() => this.#watcher.start());
+    enqueue(() => {
+      this.#watcher.start();
+      this.#comes?.start();
+    });
     settle();
   }
 
   cancel(): void {
     this.#watcher.stop();
+    this.#comes?.stop();
     this.#ahead?.stop();
     this.#letGo();
     this.#outer?.remove(this);

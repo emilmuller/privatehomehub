@@ -11,6 +11,7 @@
 //! - [`play`] has them live through a time that was recorded, to see what a change would do.
 //! - [`try_out`] runs the tests that a file brings along, in a home that only exists for them.
 
+mod ahead;
 pub mod appliance;
 mod claims;
 mod engine;
@@ -19,6 +20,7 @@ mod past;
 mod time;
 mod trial;
 
+pub use ahead::Ahead;
 pub use claims::ByHand;
 pub use engine::{Automations, Described, Origin, Shown, Told, WeatherHour};
 pub use hub_house_line::{FileNow, RuleFile};
@@ -90,6 +92,13 @@ pub trait Around: Send + 'static {
     fn save(&self, file: &str, name: &str, value: Option<Value>);
     /// A part of a device is set by hand while a rule wants something else, or it isn't any more.
     fn by_hand(&self, row: &str, by_hand: Option<ByHand>);
+    /// Whether [`comes`](Self::comes) does something with what it hears. To find it out costs the rules some time.
+    fn looks_ahead(&self) -> bool {
+        false
+    }
+    /// What rules will want of a part of a device next, one for each of its states, if that is only a matter of time. What
+    /// personal ones will want is left out.
+    fn comes(&self, _row: &str, _next: &[Ahead]) {}
     /// A message to somebody at home, or to everyone.
     fn tell(&self, file: &str, whom: &str, words: &str);
     /// A test does something with the home that it runs in. In the real one, none ever runs.

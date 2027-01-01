@@ -1,15 +1,19 @@
 //! What another system did automatically before the home moved here. The hub can't run any of it. It waits in a list until
-//! the assistant has written it anew, or somebody dismisses it.
+//! somebody sets it up. The hub writes what is simple anew itself (`hub-rewrite`), and the assistant writes the rest.
 
 use std::collections::BTreeMap;
 
 use hub_house_line::{Appliance, Ask, InCode};
-use hub_protocol::house::{Meaning, OldAutomation, OldKind, SetRoomHeating, WaitingAutomation};
+use hub_protocol::{
+    Audience,
+    house::{Automation, Meaning, OldAutomation, OldKind, SaveAutomation, SetRoomHeating, WaitingAutomation},
+};
+use hub_rewrite::{Home, Name, Written, rewrite};
 use serde_json::Value;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use crate::{Automations, Result, RulesError, Who, heating::TARGETS};
+use crate::{Automations, Result, RulesError, Saved, Who, heating::TARGETS};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -57,6 +61,32 @@ impl Row {
         names
     }
 
+    /// What the hub makes of it itself. Nothing if it doesn't understand all of it, or if something in it isn't here.
+    fn written(&self, parts: &Parts, here: &InCode, home: &Home) -> Option<Written> {
+        if self.kind.0 != OldKind::Automation {
+            return None;
+        }
+        let path = |key: &String| match parts.get(key)? {
+            part if part.is_appliance => here.parts.get(&Appliance::key(part.id)),
+            _ => here.parts.get(key),
+        };
+        let name = |one: &Meaning| {
+            let mut things: Vec<String> = Vec::new();
+            for key in one.part.iter().chain(&one.parts) {
+                let path = path(key)?;
+                // Several bulbs can be one lamp here.
+                if !things.contains(path) {
+                    things.push(path.clone());
+                }
+            }
+            // The first thing that it says is how people called it there.
+            let called = one.what.split_once('“').and_then(|(_, rest)| Some(rest.split_once('”')?.0));
+            Some(Name { name: one.name.clone(), called: called.unwrap_or(&one.name).into(), things })
+        };
+        let names: Vec<Name> = self.means.0.iter().filter_map(name).collect();
+        rewrite(&self.code, &names, home)
+    }
+
     /// What a thermostat was made of, if all of it is here.
     fn heating(&self, parts: &Parts) -> Option<SetRoomHeating> {
         let code: Value = serde_json::from_str(&self.code).ok().filter(|_| self.kind.0 == OldKind::Thermostat)?;
@@ -90,15 +120,64 @@ impl Automations {
             return Ok(Vec::new());
         }
         let rows = self.old_rows().await?;
-        let parts = match rows.iter().flat_map(|row| &row.means.0).any(|one| one.part.is_some()) {
+        let is_known = |one: &Meaning| one.part.is_some() || !one.parts.is_empty();
+        let parts = match rows.iter().flat_map(|row| &row.means.0).any(is_known) {
             true => self.parts().await?,
             false => Parts::new(),
         };
+        let here = self.in_code(&parts).await;
+        let home = Home::read(&here.types);
         let shown = |row: Row| {
             let (heating, waits_for) = (row.heating(&parts), row.waits_for(&parts));
-            WaitingAutomation { id: row.id, name: row.name, kind: row.kind.0, is_on: row.is_on, heating, waits_for }
+            let does = row.written(&parts, &here, &home).map(|written| written.about);
+            WaitingAutomation {
+                id: row.id,
+                name: row.name,
+                kind: row.kind.0,
+                is_on: row.is_on,
+                heating,
+                does,
+                waits_for,
+            }
         };
         Ok(rows.into_iter().map(shown).collect())
+    }
+
+    /// The names in code, if there is something to name and the smart home runs.
+    async fn in_code(&self, parts: &Parts) -> InCode {
+        if parts.is_empty() {
+            return InCode::default();
+        }
+        self.0.plugins.ask_smart_home(&Ask::InCode).await.unwrap_or_default()
+    }
+
+    /// Makes one of them an automation of this home, without the assistant.
+    pub async fn set_up(&self, who: &Who, id: Uuid) -> Result<Automation> {
+        let row = self.old_rows().await?.into_iter().find(|row| row.id == id).ok_or(RulesError::NotFound)?;
+        let parts = self.parts().await?;
+        let here = self.in_code(&parts).await;
+        let Some(written) = row.written(&parts, &here, &Home::read(&here.types)) else {
+            return Err(RulesError::Refused(format!(
+                "The hub can't set up “{}” without the assistant. Ask the assistant to do it",
+                row.name
+            )));
+        };
+        let save = SaveAutomation {
+            name: Some(row.name),
+            about: Some(written.about),
+            code: Some(written.code),
+            is_on: Some(row.is_on),
+            audience: Some(Audience::Home),
+            why: "Set up from Home Assistant".into(),
+            ..SaveAutomation::default()
+        };
+        let Saved { automation, checked, .. } = self.save_as(who, save, true).await?;
+        let Some(automation) = automation else {
+            let why = checked.mistakes.into_iter().next().map(|mistake| mistake.words).unwrap_or_default();
+            return Err(RulesError::Refused(why));
+        };
+        self.is_done(who, id, Some(automation.id)).await?;
+        Ok(automation)
     }
 
     async fn parts(&self) -> Result<Parts> {
@@ -126,33 +205,29 @@ impl Automations {
         Ok(())
     }
 
-    /// One of them with its code, by its name or id.
-    pub async fn waiting_one(&self, who: &Who, name: &str) -> Result<Option<(Uuid, OldAutomation)>> {
+    /// One of them with its code, by its name or id, and the code that the hub would write for it.
+    pub async fn waiting_one(&self, who: &Who, name: &str) -> Result<Option<(Uuid, OldAutomation, Option<String>)>> {
         if who.is_child {
             return Ok(None);
         }
         let is_it = |row: &Row| row.id.to_string() == name || row.name.to_lowercase() == name.to_lowercase();
         let Some(row) = self.old_rows().await?.into_iter().find(is_it) else { return Ok(None) };
+        let parts = self.parts().await?;
+        let here = self.in_code(&parts).await;
+        let code = row.written(&parts, &here, &Home::read(&here.types)).map(|written| written.code);
         let (kind, mut means) = (row.kind.0, row.means.0);
         // Whoever writes it anew needs the names here.
-        if means.iter().any(|one| one.part.is_some())
-            && let Ok(InCode { parts: names, .. }) = self.0.plugins.ask_smart_home(&Ask::InCode).await
-        {
-            let parts = self.parts().await?;
-            for one in &mut means {
-                let name = match device(one, &parts) {
-                    Some(here) if here.is_appliance => names.get(&Appliance::key(here.id)),
-                    _ => one.part.as_ref().and_then(|part| names.get(part)),
-                };
-                if let Some(name) = name {
-                    one.what += &format!(". Here it's `{name}` from \"devices\"");
-                }
+        for one in &mut means {
+            let name = match device(one, &parts) {
+                Some(part) if part.is_appliance => here.parts.get(&Appliance::key(part.id)),
+                _ => one.part.as_ref().and_then(|part| here.parts.get(part)),
+            };
+            if let Some(name) = name {
+                one.what += &format!(". Here it's `{name}` from \"devices\"");
             }
         }
-        Ok(Some((
-            row.id,
-            OldAutomation { key: row.key, name: row.name, kind, is_on: row.is_on, code: row.code, means },
-        )))
+        let old = OldAutomation { key: row.key, name: row.name, kind, is_on: row.is_on, code: row.code, means };
+        Ok(Some((row.id, old, code)))
     }
 
     async fn old_rows(&self) -> Result<Vec<Row>> {

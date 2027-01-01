@@ -18,6 +18,7 @@ hub-libraries.workspace = true
 hub-live.workspace = true
 hub-plugins.workspace = true
 hub-protocol.workspace = true
+hub-rewrite.workspace = true
 hub-typescript.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true

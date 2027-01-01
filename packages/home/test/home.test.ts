@@ -3,11 +3,11 @@ import { afterEach, test } from "node:test";
 
 import {
   celsius, computed, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
-  Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Switch, watts, Temperature, type TemperatureSensor,
+  Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Switch, toggleAll, watts, Temperature, type TemperatureSensor,
   type BatteryPowered, type Borrowed, type ContactSensor, Device, expect, tell, test as aTest, time, weather,
 } from "../src/index.ts";
 import {
-  act, answer, arrange, borrow, borrowed, claims, describeDevices, deviceAs, due, floorAs, gone, happened, hear, learned, lend, lent, lentNow, logged, namesFor, ordered, overview, published, roomAs, row, run, saved, stopFile,
+  act, answer, arrange, borrow, borrowed, claims, coming, describeDevices, deviceAs, due, floorAs, gone, happened, hear, learned, lend, lent, lentNow, logged, namesFor, ordered, overview, published, roomAs, row, run, saved, stopFile,
   stepped, steps, tested, testsOf, told, tryTest, unheard, values,
 } from "./pretend.ts";
 import type { Row } from "../src/host.ts";
@@ -52,6 +52,25 @@ test("a lamp says what it is and does what it's asked", async () => {
   hear([lamp(true, { reachable: false })]);
   assert.equal(it.isOn.ifUnknown(false), false);
   assert.equal(it.isReachable(), false);
+});
+
+test("one button turns several lamps on and off together", () => {
+  const ceiling = (is_on: boolean, more = {}) => ({
+    id: "ceiling", name: "Ceiling", as: "ceiling", rows: [row("ceiling/1", "Ceiling", "light", { is_on, can: ["on", "off"], ...more })],
+  });
+  hear([lamp(true), ceiling(false)]);
+  const both = [deviceAs("sofaLamp"), deviceAs("ceiling")] as Light[];
+  const press = () => {
+    ordered.length = 0;
+    toggleAll(both);
+    return ordered.map(({ row, command }) => `${row} ${command.do}`).join();
+  };
+  assert.equal(press(), "lamp/1 off,ceiling/1 off");
+  assert.equal(press(), "lamp/1 on,ceiling/1 on", "the second press comes before they have answered");
+  answer();
+  hear([lamp(false), ceiling(true, { reachable: false })]);
+  assert.equal(press(), "lamp/1 on,ceiling/1 on", "nobody knows what one is that is offline");
+  answer();
 });
 
 test("the hub tells about all devices once code looks at them", () => {
@@ -154,6 +173,28 @@ test("a keep claims a state, and lets go of it with its file", () => {
   const { kind, label, keeps, because } = rules[0]!;
   assert.deepEqual([kind, label, keeps?.row, keeps?.label, keeps?.value], ["keep", "Light for guests", "lamp/1", "Sofa lamp: Is on", true]);
   assert.deepEqual(because, []);
+});
+
+test("a keep says what it will want of a device", (context) => {
+  // It's 01:00 at home.
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  hear([lamp(false)]);
+  const it = deviceAs("sofaLamp") as DimmableLight;
+  const { guests } = run("evening", () => {
+    const guests = observable(false);
+    keep(it.isOn, () => (time.isBetween("18:00", "23:00") ? true : time.isBetween("23:00", "06:00") ? guests() : undefined));
+    keep(it.level, () => (guests() ? percent(100) : percent(40)));
+    return { guests };
+  });
+  const comes = () => [...coming.values()].map((all) => all.map(({ at, wanted }) => `${at / 3_600_000 + 1}: ${wanted?.do}`));
+  assert.deepEqual(comes(), [["6: undefined", "18: on", "23: off"]], "what never changes by itself isn't worth a word");
+  context.mock.timers.tick(5 * 3_600_000);
+  assert.deepEqual(comes(), [["18: on", "23: off", "30: undefined"]]);
+  act("evening/guests", { do: "on" });
+  assert.ok(guests());
+  assert.deepEqual(comes(), [["18: on", "30: undefined"]]);
+  stopFile("evening");
+  assert.equal(coming.size, 0);
 });
 
 test("a keep can say how long a hand counts, and what is safe", () => {

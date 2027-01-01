@@ -250,7 +250,11 @@ fn in_plan(plan: &Later, zone: &TimeZone) -> String {
 /// What is going to happen with a device, as far as anybody knows.
 pub(super) fn coming(device: &Device, zone: &TimeZone) -> Option<String> {
     let one = |plan: &Later| {
-        let why = if plan.is_planned { "planned" } else { "by an automation" };
+        let why = match &plan.automation {
+            _ if plan.is_planned => "planned".into(),
+            Some(file) => format!("by the automation {file}"),
+            None => "by an automation".into(),
+        };
         let starts = plan.starts.map(|at| format!(", starts at {}", zone.to_datetime(at).strftime("%Y-%m-%d %H:%M")));
         format!("{} ({why}{})", in_plan(plan, zone), starts.unwrap_or_default())
     };
