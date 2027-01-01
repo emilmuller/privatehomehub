@@ -36,7 +36,7 @@ use rs_matter::{
 };
 use tokio::{
     sync::{mpsc, watch},
-    time::sleep,
+    time::{Instant, sleep},
 };
 pub use unboxed::{CODE, Unboxed};
 pub use updates::{Updates, firmware};
@@ -71,6 +71,8 @@ pub enum Fault {
     Loses(u8),
     /// Each long message arrives only when it is sent again.
     LosesEachOnce,
+    /// After so many more messages in both directions, nothing arrives for this time. Then everything works.
+    Pauses(u32, Duration),
 }
 
 struct Line {
@@ -84,6 +86,8 @@ struct Way {
     fault: Fault,
     /// The beginnings of long messages that were sent already, which are the same when they are sent again.
     sent: HashSet<(bool, Vec<u8>)>,
+    /// When everything works again.
+    until: Option<Instant>,
 }
 
 impl Way {
@@ -97,6 +101,14 @@ impl Way {
                 None
             }
             Fault::Slow(time) => Some(time),
+            Fault::Pauses(0, pause) => {
+                let is_over = *self.until.get_or_insert_with(|| Instant::now() + pause) <= Instant::now();
+                is_over.then_some(Duration::ZERO)
+            }
+            Fault::Pauses(after, pause) => {
+                self.fault = Fault::Pauses(after - 1, pause);
+                Some(Duration::ZERO)
+            }
             Fault::None | Fault::Mute | Fault::Loses(_) | Fault::LosesEachOnce => Some(Duration::ZERO),
         }
     }
@@ -106,7 +118,7 @@ impl Way {
 #[derive(Clone)]
 pub struct Network {
     lines: Arc<Mutex<HashMap<SocketAddr, Line>>>,
-    to_controller: mpsc::UnboundedSender<Datagram>,
+    to_controller: Arc<Mutex<mpsc::UnboundedSender<Datagram>>>,
 }
 
 /// Something is wrong with whoever made the device, so there is no use in going on.
@@ -115,30 +127,39 @@ fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Brings a message to its goal.
-async fn carry(time: Duration, to: mpsc::UnboundedSender<Datagram>, message: Datagram) {
+async fn carry(time: Duration, to: impl FnOnce(Datagram), message: Datagram) {
     if !time.is_zero() {
         sleep(time).await;
     }
-    let _ = to.send(message);
+    to(message);
 }
 
 impl Network {
     /// The other end is for the controller. Has to be called inside of Tokio.
     pub fn new() -> (Self, Wire) {
+        let nobody = mpsc::unbounded_channel().0;
+        let network = Self { lines: Arc::default(), to_controller: Arc::new(Mutex::new(nobody)) };
+        let wire = network.connect();
+        (network, wire)
+    }
+
+    /// For another controller, or for the same one after a restart. The last one hears nothing any more.
+    pub fn connect(&self) -> Wire {
         let (to_devices, mut sent) = mpsc::unbounded_channel::<Datagram>();
         let (to_controller, from_devices) = mpsc::unbounded_channel();
-        let network = Self { lines: Arc::default(), to_controller };
-        let lines = network.lines.clone();
+        *locked(&self.to_controller) = to_controller;
+        let lines = self.lines.clone();
         tokio::spawn(async move {
             while let Some(message) = sent.recv().await {
                 let line = locked(&lines).get(&message.address).map(|line| (line.way.clone(), line.to.clone()));
                 let Some((way, to)) = line else { continue };
                 if let Some(time) = locked(&way).takes(&message.bytes, true) {
-                    tokio::spawn(carry(time, to, Datagram { address: CONTROLLER, ..message }));
+                    let bring = move |message| drop(to.send(message));
+                    tokio::spawn(carry(time, bring, Datagram { address: CONTROLLER, ..message }));
                 }
             }
         });
-        (network, Wire { to_devices, from_devices })
+        Wire { to_devices, from_devices }
     }
 }
 
@@ -385,8 +406,9 @@ impl Pretend {
                 local.spawn_local(async move {
                     while let Some(message) = sent.recv().await {
                         if let Some(time) = locked(&back).takes(&message.bytes, false) {
-                            let message = Datagram { address, ..message };
-                            tokio::task::spawn_local(carry(time, to_controller.clone(), message));
+                            let (message, to) = (Datagram { address, ..message }, to_controller.clone());
+                            let bring = move |message| drop(locked(&to).send(message));
+                            tokio::task::spawn_local(carry(time, bring, message));
                         }
                     }
                 });

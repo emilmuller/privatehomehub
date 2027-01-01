@@ -3,19 +3,20 @@
 
 use std::{
     path::Path,
-    sync::mpsc::{RecvTimeoutError, channel},
+    sync::mpsc::{RecvTimeoutError, Sender, channel},
     time::Duration,
 };
 
 use data_encoding::BASE64;
 use hub_blobs::Key;
-use hub_matter::Keys;
+use hub_matter::{Keys, Memory};
 use hub_protocol::house::Wifi;
 use hub_safe::Safe;
 use hub_thread::Saved;
 use zeroize::Zeroizing;
 
 const MATTER: &str = "matter/keys";
+const SESSIONS: &str = "matter/sessions";
 const THREAD: &str = "thread/network";
 const REMEMBERED: &str = "thread/remembered";
 const WIFI: &str = "wifi/network";
@@ -36,7 +37,11 @@ impl Secrets {
         Ok(self.0.get(MATTER)?.map(|text| Keys::from_text(&text)).transpose()?)
     }
 
+    /// The devices of another network remember nothing of this one.
     pub fn keep_matter(&self, keys: &Keys) -> anyhow::Result<()> {
+        if self.matter().ok().flatten().is_none_or(|known| known != *keys) {
+            self.0.remove(SESSIONS)?;
+        }
         Ok(self.0.put(MATTER, &keys.to_text())?)
     }
 
@@ -70,17 +75,39 @@ impl Secrets {
     }
 
     /// Joins the Thread network as somebody new. After a restore, this node would count from where it was in the backup,
-    /// and the others ignore that. The old hub may also still be there under the same address.
+    /// and the others ignore that. The old hub may also still be there under the same address. What the devices remember
+    /// is newer than the backup as well.
     pub fn join_anew(&self) -> anyhow::Result<()> {
         if let Some(dataset) = self.remembered()?.dataset() {
             self.0.put(THREAD, &Zeroizing::new(BASE64.encode(dataset)))?;
         }
+        self.0.remove(SESSIONS)?;
         Ok(self.0.remove(REMEMBERED)?)
     }
 
-    /// Writes that down whenever it changes, on a thread of its own: the radio can't wait for a disk.
+    /// Writes that down whenever it changes.
     pub fn remember(&self) -> hub_thread::Keep {
-        let (says, said) = channel::<Saved>();
+        let to_text = |saved: &Saved| Ok(Zeroizing::new(serde_json::to_string(saved)?));
+        let says = self.keep_writing(REMEMBERED, to_text);
+        Box::new(move |saved| drop(says.send(saved.clone())))
+    }
+
+    /// What the home and its devices have agreed on, so that none of them has to prove again who it is after a restart.
+    pub fn sessions(&self) -> Memory {
+        let text = self.0.get(SESSIONS).inspect_err(|error| tracing::warn!(%error, "No device is remembered"));
+        let known = text.ok().flatten().and_then(|text| BASE64.decode(text.as_bytes()).ok()).unwrap_or_default();
+        let to_text = |all: &Zeroizing<Vec<u8>>| Ok(Zeroizing::new(BASE64.encode(all)));
+        let says = self.keep_writing(SESSIONS, to_text);
+        Memory { known: known.into(), keep: Box::new(move |all| drop(says.send(all))) }
+    }
+
+    /// Writes down the newest of what comes, on a thread of its own: whoever says it can't wait for a disk.
+    fn keep_writing<T: Send + 'static>(
+        &self,
+        place: &'static str,
+        to_text: impl Fn(&T) -> anyhow::Result<Zeroizing<String>> + Send + 'static,
+    ) -> Sender<T> {
+        let (says, said) = channel::<T>();
         let safe = self.0.clone();
         std::thread::spawn(move || {
             while let Ok(mut newest) = said.recv() {
@@ -90,16 +117,42 @@ impl Secrets {
                         Err(end) => break end == RecvTimeoutError::Disconnected,
                     }
                 };
-                let text = serde_json::to_string(&newest).map(Zeroizing::new);
-                let kept = text.map_err(anyhow::Error::from).and_then(|text| Ok(safe.put(REMEMBERED, &text)?));
-                if let Err(error) = kept {
-                    tracing::error!(%error, "Nothing is remembered of the Thread network");
+                if let Err(error) = to_text(&newest).and_then(|text| Ok(safe.put(place, &text)?)) {
+                    tracing::error!(%error, "Can't save {place}");
                 }
                 if is_over {
                     return;
                 }
             }
         });
-        Box::new(move |saved| drop(says.send(saved.clone())))
+        says
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sessions_belong_to_the_keys() {
+        let folder = tempfile::tempdir().unwrap();
+        let secrets = Secrets::open(folder.path()).unwrap();
+        let keys = Keys::new().unwrap();
+        secrets.keep_matter(&keys).unwrap();
+        let Memory { known, keep } = secrets.sessions();
+        assert!(known.is_empty());
+        keep(vec![1, 2].into());
+        keep(vec![1, 2, 3].into());
+        let is_kept = |wanted: &[u8]| {
+            (0..100).any(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                **secrets.sessions().known == *wanted
+            })
+        };
+        assert!(is_kept(&[1, 2, 3]));
+        secrets.keep_matter(&keys).unwrap();
+        assert!(is_kept(&[1, 2, 3]));
+        secrets.keep_matter(&Keys::new().unwrap()).unwrap();
+        assert!(secrets.sessions().known.is_empty());
     }
 }

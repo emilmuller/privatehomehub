@@ -29,3 +29,21 @@ Changed: `rs-matter-sc/src/pase/initiator.rs`, `rs-matter-sc/src/pase/responder.
 After a restart, devices go on for a while in the sessions that they had before. The new ones got the same numbers again, from 1, so such a message was taken for one of a new session, and the log said `InvalidData` because it couldn't be opened. Whoever uses this can now say with `Sessions::count_from` where to begin.
 
 Changed: `rs-matter-transport/src/session.rs`.
+
+## A device that misses one message doesn't have to prove again who it is
+
+When a conversation was given up while its last message was still being sent again, the whole session was closed, and both sides had to prove anew who they are. A device that sleeps takes half a minute for that. A conversation that this side began in a session with certificates now ends alone, and whoever began it decides whether the session goes on.
+
+Changed: `rs-matter-transport/src/lib.rs`.
+
+## Whoever connects hears when the device has begun to answer
+
+`CaseInitiator::perform_telling` says when the device takes part in the handshake. From then on it refuses every other attempt as busy, so waiting for this one is better than beginning another.
+
+Changed: `rs-matter-sc/src/case/initiator.rs`.
+
+## Sessions can be resumed with more than 16 devices
+
+With `case-resumption`, 16 sessions at most were remembered, which is right for a device but not for a controller. With `max-sessions-64` there is now one for each session.
+
+Changed: `rs-matter-sc/src/case/resumption.rs`.

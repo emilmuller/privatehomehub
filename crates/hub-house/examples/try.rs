@@ -14,7 +14,7 @@ use std::{
 };
 
 use hub_house::{Backup, House};
-use hub_matter::{Attribute, Contact, Heard, MatterError, State, Value};
+use hub_matter::{Attribute, Contact, Heard, MatterError, Memory, State, Value};
 use hub_matter_standard::Standard;
 use hub_thread::{Join, Port, SPEED, Saved};
 use tokio::{sync::mpsc, time::timeout};
@@ -242,7 +242,7 @@ async fn main() -> Result<(), Failed> {
         }
     });
     let (say, heard) = mpsc::unbounded_channel();
-    let house = House::open(&keys, &[], BTreeSet::new(), say).await?;
+    let house = House::open(&keys, &[], BTreeSet::new(), say, Memory::default()).await?;
     let thread = house.join(Port::open(port, SPEED)?, Join { dataset: dataset.to_vec(), saved, keep }).await?;
     let names = backup.devices.into_iter().map(|(node, moves)| (node, moves.name)).collect();
     let mut test = Test { house, heard, names, contacts: BTreeMap::new(), values: BTreeMap::new(), start };

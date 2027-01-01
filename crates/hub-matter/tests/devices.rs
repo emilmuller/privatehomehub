@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, time::Duration};
 
 use hub_matter::{
-    Attribute, Controller, Heard, Keys, MatterError, Pace, State, Value, Where,
+    Attribute, Controller, Heard, Keys, MatterError, Memory, Pace, State, Value, Where,
     pretend::{Fault, Model, Network, Pretend},
 };
 use tokio::{
@@ -234,6 +234,41 @@ async fn one_that_was_without_power_for_a_moment_is_connected_again() {
     house.until_on(8, true).await;
 }
 
+/// It has so many values that they don't fit into a few messages.
+fn power_strip() -> Model {
+    let plugs: Vec<_> = (1..60).map(|plug| (plug, PLUG)).collect();
+    Model::new("Power strip", &plugs)
+}
+
+/// Radio waves come and go. Wherever that interrupts a device, it doesn't take minutes until somebody asks again.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_stops_in_the_middle_is_connected_soon() {
+    let mut house = house();
+    let began = Instant::now();
+    let nodes = 5..13;
+    let all = nodes.clone().map(|node| {
+        let mut model = power_strip();
+        // Some have a battery.
+        if node % 2 == 0 {
+            model.pace = Pace { idle: Some(3000), active: Some(1000), awake: Some(4000) };
+        }
+        let device = Pretend::start(&house.network, &house.keys, node, model).unwrap();
+        // First while both prove who they are, later while the device says everything.
+        device.fault(Fault::Pauses(u32::try_from(node - 4).unwrap() * 2, Duration::from_secs(20)));
+        house.controller.follow(node, None);
+        house.controller.place(node, Some(device.place));
+        device
+    });
+    let _all: Vec<Pretend> = all.collect();
+    let mut missing: BTreeSet<u64> = nodes.collect();
+    while !missing.is_empty() {
+        let node = house.until(is_connected).await;
+        println!("{node} after {:?}", began.elapsed());
+        missing.remove(&node);
+    }
+    assert!(began.elapsed() < Duration::from_secs(40), "{:?}", began.elapsed());
+}
+
 /// Such as one that a border router used to reach, which is gone.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_way_is_tried_when_one_does_not_work() {
@@ -271,6 +306,37 @@ async fn everything_can_be_sent_twice() {
         _ => None,
     });
     assert_eq!(failed.await, None);
+}
+
+/// After a restart, nobody has to prove again who they are. That would take long messages, which get lost easily.
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_are_remembered_over_a_restart() {
+    let (network, _) = Network::new();
+    let keys = Keys::new().unwrap();
+    let lamp = Pretend::start(&network, &keys, 8, Model::switched("Lamp", PLUG)).unwrap();
+    let begin = async |known: &[u8]| {
+        let ((say, heard), (keep, mut kept)) = (unbounded_channel(), unbounded_channel());
+        let memory = Memory { known: known.to_vec().into(), keep: Box::new(move |new| drop(keep.send(new))) };
+        let controller = Controller::start_with(&keys, network.connect(), say, memory).unwrap();
+        let mut house = House { network: network.clone(), keys: keys.clone(), controller, heard };
+        house.controller.follow(8, None);
+        house.controller.place(8, Some(lamp.place));
+        house.until_connected(8).await;
+        kept.recv().await.unwrap()
+    };
+    // What both have agreed on stays the same, and only its number is another one each time.
+    let are_the_same =
+        |one: &[u8], other: &[u8]| one.windows(32).any(|part| other.windows(32).any(|same| same == part));
+
+    let first = begin(&[]).await;
+    let second = begin(&first).await;
+    assert!(*first != *second && are_the_same(&first, &second));
+    let third = begin(&second).await;
+    assert!(are_the_same(&first, &third));
+    // The device knows nothing of what is remembered here, or this can't be read.
+    for known in [&first[..], &[3, 1, 2, 3, 200]] {
+        assert!(!are_the_same(&first, &begin(known).await));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

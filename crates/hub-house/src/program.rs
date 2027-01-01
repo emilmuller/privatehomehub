@@ -198,7 +198,7 @@ async fn with_keys(home: &SmartHome, antenna: Option<&str>, end: impl Future<Out
         }
     };
     let (say, heard) = mpsc::unbounded_channel();
-    let house = House::open(&keys, &home.nodes(), home.removed()?, say).await?;
+    let house = House::open(&keys, &home.nodes(), home.removed()?, say, home.secrets().sessions()).await?;
     let matter = Matter { devices: house.devices.clone(), around: house.around.clone() };
     let (ends, ended) = watch::channel(false);
     tokio::join!(
