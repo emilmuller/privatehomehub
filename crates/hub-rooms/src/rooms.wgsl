@@ -284,9 +284,11 @@ fn surface(in: Point, paint: i32) -> Surface {
         let place = select(at, at.yx, lying) + vec2f(tone * 7.0, other * 9.0);
         grain = photo(place, select(dx, dx.yx, lying), select(dy, dy.yx, lying), made_of);
         grain.slope = select(grain.slope, grain.slope.yx, lying);
-        out.colour = one.rgb * (0.88 + 0.18 * tone) * (1.0 + grain.bright * made_of.w);
+        // Boards differ from each other as much as what they are made of. Paint makes them all alike.
+        out.colour = one.rgb * (1.0 + (1.8 * tone - 1.2) * made_of.w) * (1.0 + grain.bright * made_of.w);
         // Wide gaps are seen from further away.
-        let joint = line(across, 0.005 / step, edge);
+        let wide = select(size.x, size.y, !lying);
+        let joint = line(across, select(0.005, wide / 2.0, wide > 0.0015) / step, edge);
         out.colour = mix(out.colour, second, joint * 0.9);
         // Each board catches the light a little at its edges.
         let side = (fract(across) - 0.5) * 2.0;

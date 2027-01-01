@@ -174,6 +174,61 @@ fn railings_that_meet_share_a_post() -> Result<()> {
 }
 
 #[test]
+fn a_column_holds_the_railing_that_ends_at_it() -> Result<()> {
+    let [_, mut flat] = homes()?;
+    for name in ["rail", "column"] {
+        flat.paints.insert(name.into(), flat.paints["oak"].clone());
+    }
+    flat.floors[0].things = serde_json::from_value(serde_json::json!([
+        { "is": "railing", "at": [0, 0, 0], "along": [[1, 1, 0], [3, 1, 0]], "high": 1, "bars": "upright", "paint": "rail" },
+        { "is": "box", "at": [1, 1, 0], "size": [0.2, 0.2, 2], "paint": "column" },
+    ]))?;
+    let model = Model::new(&flat);
+    let tops = painted(&model, "rail").filter(|(at, _)| at.iter().all(|at| at.z > 1.03)).count();
+    assert_eq!(tops, 2);
+    Ok(())
+}
+
+#[test]
+fn a_door_has_a_handle_on_both_sides() -> Result<()> {
+    let [_, mut flat] = homes()?;
+    flat.paints.insert("brass".into(), flat.paints["oak"].clone());
+    let door = flat.floors[0].openings.iter_mut().find(|opening| opening.leaf.is_some()).expect("a door");
+    door.open = None;
+    door.grip = Some("brass".into());
+    let middle = door.at;
+    let model = Model::new(&flat);
+    let handles = || painted(&model, "brass").flat_map(|(at, _)| at).filter(|at| (0.95..1.15).contains(&at.z));
+    let sides = |far: fn(Vec3, glam::Vec2) -> f32| {
+        handles().map(|at| far(at, middle)).fold([0_f32; 2], |[a, b], far| [a.min(far), b.max(far)])
+    };
+    let thick = [sides(|at, middle| at.x - middle.x), sides(|at, middle| at.y - middle.y)];
+    // Across the wall, they come out about as far on both sides.
+    assert!(thick.iter().any(|[a, b]| (a + b).abs() < 0.01 && (0.05..0.1).contains(b)), "{thick:?}");
+    Ok(())
+}
+
+#[test]
+fn a_drain_lies_in_the_floor() -> Result<()> {
+    let [_, mut flat] = homes()?;
+    for name in ["plate", "slot"] {
+        flat.paints.insert(name.into(), flat.paints["oak"].clone());
+    }
+    for smooth in [false, true] {
+        flat.floors[0].things = serde_json::from_value(serde_json::json!([
+            { "is": "drain", "at": [2, 2, 0], "size": [0.15, 0.15], "paint": "plate", "gap": "slot", "smooth": smooth },
+        ]))?;
+        let model = Model::new(&flat);
+        for paint in ["plate", "slot"] {
+            let mut corners = painted(&model, paint).flat_map(|(at, _)| at).peekable();
+            assert!(corners.peek().is_some());
+            assert!(corners.all(|at| at.z.abs() < 0.015 && (at.truncate() - 2.).abs().max_element() < 0.081));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn nothing_is_above_a_low_wall_beside_stairs() -> Result<()> {
     let room = |x: [f32; 2]| serde_json::json!({ "name": "Room", "corners": [[x[0], 0.3], [x[1], 0.3], [x[1], 3], [x[0], 3]], "floor": "oak", "walls": "oak" });
     let outline = [[0., 0.], [8.3, 0.], [8.3, 3.3], [0., 3.3]];
