@@ -9,7 +9,7 @@ use std::{
 use aws_lc_rs::digest::{Digest, SHA256, digest};
 use lzma_rust2::XzReader;
 
-use super::Says;
+use super::{Says, table::fit};
 
 /// How much goes at once.
 const PIECE: usize = 4 << 20;
@@ -18,6 +18,8 @@ const PAGE: usize = 4096;
 
 /// Writes a packed image over a whole disk and reads it back. The beginning comes last: nothing starts from a disk without
 /// it, and no system shows what is on it. So a disk is either right or as good as empty.
+///
+/// The partition table of the image becomes one for this disk.
 ///
 /// It stops as soon as nobody hears any more how it goes.
 pub fn copy(
@@ -33,7 +35,7 @@ pub fn copy(
     let mut image = XzReader::new(counted, true);
     let (mut piece, mut first) = (Piece::new(), Piece::new());
     let mut pieces: Vec<(Range<u64>, Digest)> = Vec::new();
-    let mut at = 0;
+    let (mut at, mut end) = (0, None);
     disk.seek(SeekFrom::Start(0))?;
     loop {
         let filled = fill(&mut image, piece.bytes())?;
@@ -47,6 +49,9 @@ pub fn copy(
         if next > size {
             return Err(io::Error::other("there isn't enough space on it"));
         }
+        if at == 0 {
+            end = fit(bytes, size);
+        }
         pieces.push((at..next, digest(&SHA256, bytes)));
         if at == 0 {
             first.bytes()[..whole].copy_from_slice(bytes);
@@ -55,6 +60,17 @@ pub fn copy(
         disk.write_all(bytes)?;
         at = next;
         heard(Says::Writing(read.get() as f32 / packed))?;
+    }
+    if let Some(end) = end {
+        let from = size - end.len() as u64;
+        if from < at {
+            return Err(io::Error::other("there isn't enough space on it"));
+        }
+        let bytes = &mut piece.bytes()[..end.len()];
+        bytes.copy_from_slice(&end);
+        pieces.push((from..size, digest(&SHA256, bytes)));
+        disk.seek(SeekFrom::Start(from))?;
+        disk.write_all(bytes)?;
     }
     disk.flush()?;
     let Some(((beginning, print), rest)) = pieces.split_first() else {
@@ -67,7 +83,7 @@ pub fn copy(
         if digest(&SHA256, bytes).as_ref() != print.as_ref() {
             return Err(io::Error::other("it stores something else than what was written to it. It may be broken"));
         }
-        heard(Says::Checking(range.end as f32 / at as f32))
+        heard(Says::Checking((range.end as f32 / at as f32).min(1.)))
     };
     for (range, print) in rest {
         check(disk, range, print)?;
@@ -200,6 +216,19 @@ pub(super) mod tests {
         assert!(copy(&image, &mut disk, size, |_| Ok(())).unwrap_err().to_string().contains("broken"));
         assert!(!has_beginning(disk.0.get_ref()));
         assert!(copy(&image, &mut old(), size - PIECE as u64, |_| Ok(())).is_err());
+        // A partition table is right for the disk, also at its end.
+        let mut bytes = super::super::table::tests::beginning(2 * PIECE as u64);
+        bytes.resize(2 * PIECE, 1);
+        let mut to = XzWriter::new(File::create(&image).unwrap(), XzOptions::with_preset(1)).unwrap();
+        to.write_all(&bytes).unwrap();
+        to.finish().unwrap();
+        let mut disk = old();
+        copy(&image, &mut disk, size, |_| Ok(())).unwrap();
+        let end = fit(&mut bytes[..PIECE], size).unwrap();
+        let disk = disk.into_inner();
+        assert!(disk.starts_with(&bytes) && disk.ends_with(&end) && disk[bytes.len()] == 7);
+        assert!(copy(&image, &mut old(), 2 * PIECE as u64 + 512, |_| Ok(())).is_err());
+
         // Something else with the same ending.
         std::fs::write(&image, "no").unwrap();
         assert!(copy(&image, &mut old(), size, |_| Ok(())).is_err());

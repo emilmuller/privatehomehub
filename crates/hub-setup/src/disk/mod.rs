@@ -3,6 +3,8 @@
 
 #[cfg(any(windows, test))]
 mod copy;
+#[cfg(any(windows, test))]
+mod table;
 #[cfg(windows)]
 mod windows;
 

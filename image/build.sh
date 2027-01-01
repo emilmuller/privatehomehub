@@ -62,13 +62,18 @@ packages=(
 )
 root="$work/root"
 mirror=https://deb.debian.org/debian
-mmdebstrap --variant=minbase --format=directory --include="$(IFS=,; echo "${packages[*]}")" \
-    --aptopt='Acquire::Retries "5"' \
-    --essential-hook="cp -r --no-preserve=ownership '$here/system/.' \"\$1\"" \
-    trixie "$root" \
-    "deb $mirror trixie main non-free-firmware" \
-    "deb $mirror trixie-updates main non-free-firmware" \
-    "deb https://deb.debian.org/debian-security trixie-security main non-free-firmware"
+debian() {
+    rm -rf "$root"
+    mmdebstrap --variant=minbase --format=directory --include="$(IFS=,; echo "${packages[*]}")" \
+        --aptopt='Acquire::Retries "5"' \
+        --essential-hook="cp -r --no-preserve=ownership '$here/system/.' \"\$1\"" \
+        trixie "$root" \
+        "deb $mirror trixie main non-free-firmware" \
+        "deb $mirror trixie-updates main non-free-firmware" \
+        "deb https://deb.debian.org/debian-security trixie-security main non-free-firmware"
+}
+# With hundreds of files to get, one of them fails now and then.
+debian || debian || debian
 
 say "Putting the hub into it"
 mkdir -p "$root/usr/share/homehub" "$root/usr/lib/homehub/device-tree/$(dirname "$device_tree")" "$root/boot/efi" "$root/media/setup"
@@ -142,6 +147,11 @@ rm -f "$result"
 # U-Boot doesn't read a file system with bigger sectors than the card has.
 systemd-repart --empty=create --size=auto --sector-size=512 --offline=yes --dry-run=no --copy-source="$root" \
     --definitions="$work/partitions" "$result"
+# Windows makes the table fit the disk as soon as it sees one that somebody has written with any program. It takes the list of
+# partitions to be in the 32 sectors before the first one that can be used, and that is only true with this number. Otherwise
+# Linux and U-Boot find no partitions afterwards. Our app makes it fit itself, see `table.rs` in `hub-setup`.
+sfdisk --dump "$result" | sed 's/^first-lba:.*/first-lba: 34/' > "$work/table"
+sfdisk -q --wipe never "$result" < "$work/table"
 number=$(sfdisk --dump "$result" | sed -n 's/^.*[^0-9]\([0-9]*\) : .*name="START".*/\1/p')
 sfdisk -q --part-type "$result" "${number:?}" C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 # Home Assistant OS looks at what has this name when it starts, see "From a USB stick" in README.md.
