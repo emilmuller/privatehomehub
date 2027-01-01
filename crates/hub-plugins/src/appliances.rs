@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{PluginsError, Result, house, layout, tables};
 
-fn kind_of(kind: DeviceKind) -> Result<String> {
+pub(crate) fn kind_of(kind: DeviceKind) -> Result<String> {
     if !KINDS_OF_APPLIANCES.contains(&kind) {
         return Err(PluginsError::Refused("An appliance is a light, a fan or a switch".into()));
     }
@@ -65,17 +65,36 @@ async fn put_parts(tx: &mut PgConnection, home: &Home, id: Uuid, parts: &[Uuid])
     Ok(())
 }
 
+/// Gives an appliance these parts as well, which belong to none yet. False if it isn't there any more.
+pub(crate) async fn add_parts(tx: &mut PgConnection, id: Uuid, parts: &[Uuid]) -> Result<bool> {
+    let added = sqlx::query(
+        "insert into house_parts (part, appliance, rank)
+         select part, a.id, n + (select coalesce(max(rank), 0) from house_parts where appliance = a.id)
+         from house_appliances a, unnest($2::uuid[]) with ordinality o (part, n) where a.id = $1",
+    );
+    Ok(added.bind(id).bind(parts).execute(tx).await?.rows_affected() > 0)
+}
+
 pub async fn add(home: &Home, new: NewAppliance) -> Result<Device> {
-    let (kind, what) = (kind_of(new.kind)?, what_of(new.what)?);
-    let name = layout::name_of("device", &new.name)?;
     let mut connection = home.connection().await?;
     let mut tx = connection.begin().await?;
-    let id = layout::make(&mut tx, APPLIANCE, &name).await?;
+    let id = make(&mut tx, home, new).await?;
+    tx.commit().await?;
+    drop(connection);
+    settle_all(home).await?;
+    Ok(house::one(home, id).await?.0)
+}
+
+/// It is all there once [`settle_all`] has run.
+pub(crate) async fn make(tx: &mut PgConnection, home: &Home, new: NewAppliance) -> Result<Uuid> {
+    let (kind, what) = (kind_of(new.kind)?, what_of(new.what)?);
+    let name = layout::name_of("device", &new.name)?;
+    let id = layout::make(tx, APPLIANCE, &name).await?;
     let query = sqlx::query("insert into house_appliances (id, kind, what) values ($1, $2, $3)");
     query.bind(id).bind(kind).bind(what).execute(&mut *tx).await?;
-    put_parts(&mut tx, home, id, &new.parts).await?;
+    put_parts(tx, home, id, &new.parts).await?;
     let room = match new.room {
-        Some(room) => Some(layout::known_room(&mut tx, room).await?),
+        Some(room) => Some(layout::known_room(tx, room).await?),
         None => {
             sqlx::query_scalar(
                 "select r.room from house_parts p join house_places r on r.device = p.part
@@ -88,12 +107,9 @@ pub async fn add(home: &Home, new: NewAppliance) -> Result<Device> {
     };
     if let Some(room) = room {
         let query = sqlx::query("insert into house_places (device, room, chosen) values ($1, $2, true)");
-        query.bind(id).bind(room).execute(&mut *tx).await?;
+        query.bind(id).bind(room).execute(tx).await?;
     }
-    tx.commit().await?;
-    drop(connection);
-    settle_all(home).await?;
-    Ok(house::one(home, id).await?.0)
+    Ok(id)
 }
 
 pub async fn change(home: &Home, id: Uuid, change: ChangeAppliance) -> Result<Device> {

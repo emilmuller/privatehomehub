@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use hub_house_line::{Ask, InCode};
+use hub_house_line::{Appliance, Ask, InCode};
 use hub_protocol::house::{Meaning, OldAutomation, OldKind, SetRoomHeating, WaitingAutomation};
 use serde_json::Value;
 use sqlx::types::Json;
@@ -22,15 +22,35 @@ struct Row {
     means: Json<Vec<Meaning>>,
 }
 
-/// The parts of all devices by their keys in the smart home, with their ids and names.
-type Parts = BTreeMap<String, (Uuid, String)>;
+/// A part of a device here. If it controls a lamp, it stands for the lamp.
+#[derive(Clone)]
+struct Part {
+    /// How it is called itself.
+    name: String,
+    id: Uuid,
+    /// Whether that is the one of a lamp, or another appliance.
+    is_appliance: bool,
+}
+
+/// All of them by their keys in the smart home.
+type Parts = BTreeMap<String, Part>;
+
+/// The one thing here that a name there stands for. A group can be a lamp here or several, and then it is none of them.
+fn device<'a>(one: &Meaning, parts: &'a Parts) -> Option<&'a Part> {
+    let keys = || one.part.iter().chain(&one.parts);
+    let mut here = keys().filter_map(|key| parts.get(key));
+    let first = here.next()?;
+    // The third bulb of a lamp may not have connected yet.
+    let is_all = first.is_appliance || keys().all(|key| parts.contains_key(key));
+    (is_all && here.all(|other| other.id == first.id)).then_some(first)
+}
 
 impl Row {
     /// The devices of it that the hub hasn't heard yet.
     fn waits_for(&self, parts: &Parts) -> Vec<String> {
         let unknown = self.means.0.iter().filter_map(|one| one.part.as_ref()).filter(|part| !parts.contains_key(*part));
         // It has one part with this number until then.
-        let name = |part: &String| Some(parts.get(&format!("{}/0", part.split_once('/')?.0))?.1.clone());
+        let name = |part: &String| Some(parts.get(&format!("{}/0", part.split_once('/')?.0))?.name.clone());
         let mut names: Vec<String> = unknown.filter_map(name).collect();
         names.sort();
         names.dedup();
@@ -45,8 +65,8 @@ impl Row {
             return None;
         }
         let device = |name: &Value| {
-            let part = self.means.0.iter().find(|one| *name == *one.name)?.part.as_ref()?;
-            parts.get(part).map(|(id, _)| *id)
+            let one = self.means.0.iter().find(|one| *name == *one.name)?;
+            device(one, parts).map(|part| part.id)
         };
         // Nobody heats a room to 45 °C.
         let celsius = |target: f64| if target > 45. { (target - 32.) / 1.8 } else { target };
@@ -67,21 +87,26 @@ impl Automations {
             return Ok(Vec::new());
         }
         let rows = self.old_rows().await?;
-        let mut parts = Parts::new();
-        if rows.iter().flat_map(|row| &row.means.0).any(|one| one.part.is_some()) {
-            // A plug that a heater is on stands for the heater.
-            let there = self.0.plugins.devices().await?;
-            let there: BTreeMap<Uuid, Uuid> =
-                there.iter().map(|device| (device.id, device.part_of.unwrap_or(device.id))).collect();
-            let known = self.0.plugins.devices_by_key().await?;
-            let is_there = |(key, (id, name)): (String, (Uuid, String))| Some((key, (*there.get(&id)?, name)));
-            parts.extend(known.into_iter().filter_map(is_there));
-        }
+        let parts = match rows.iter().flat_map(|row| &row.means.0).any(|one| one.part.is_some()) {
+            true => self.parts().await?,
+            false => Parts::new(),
+        };
         let shown = |row: Row| {
             let (heating, waits_for) = (row.heating(&parts), row.waits_for(&parts));
             WaitingAutomation { id: row.id, name: row.name, kind: row.kind.0, is_on: row.is_on, heating, waits_for }
         };
         Ok(rows.into_iter().map(shown).collect())
+    }
+
+    async fn parts(&self) -> Result<Parts> {
+        let there = self.0.plugins.devices().await?;
+        let there: BTreeMap<Uuid, Option<Uuid>> = there.iter().map(|one| (one.id, one.part_of)).collect();
+        let known = self.0.plugins.devices_by_key().await?;
+        let part = |(key, (id, name)): (String, (Uuid, String))| {
+            let whole = there.get(&id)?;
+            Some((key, Part { name, id: whole.unwrap_or(id), is_appliance: whole.is_some() }))
+        };
+        Ok(known.into_iter().filter_map(part).collect())
     }
 
     /// Those thermostats are done whose heaters an automation here controls now.
@@ -105,10 +130,15 @@ impl Automations {
         let (kind, mut means) = (row.kind.0, row.means.0);
         // Whoever writes it anew needs the names here.
         if means.iter().any(|one| one.part.is_some())
-            && let Ok(InCode { parts, .. }) = self.0.plugins.ask_smart_home(&Ask::InCode).await
+            && let Ok(InCode { parts: names, .. }) = self.0.plugins.ask_smart_home(&Ask::InCode).await
         {
+            let parts = self.parts().await?;
             for one in &mut means {
-                if let Some(name) = one.part.as_ref().and_then(|part| parts.get(part)) {
+                let name = match device(one, &parts) {
+                    Some(here) if here.is_appliance => names.get(&Appliance::key(here.id)),
+                    _ => one.part.as_ref().and_then(|part| names.get(part)),
+                };
+                if let Some(name) = name {
                     one.what += &format!(". Here it's `{name}` from \"devices\"");
                 }
             }
@@ -178,7 +208,7 @@ mod tests {
     #[test]
     fn a_thermostat_says_what_it_was_made_of() {
         let (sensor, heater) = (Uuid::now_v7(), Uuid::now_v7());
-        let part = |key: &str, id, name: &str| (key.to_owned(), (id, name.to_owned()));
+        let part = |key: &str, id, name: &str| (key.to_owned(), Part { name: name.into(), id, is_appliance: false });
         let parts = Parts::from([
             part("one/1", sensor, "Air"),
             part("two/1", heater, "Heater"),
@@ -213,5 +243,23 @@ mod tests {
         assert_eq!(of(json!({ "heater": "fan.a", "target_sensor": "sensor.air" }), json!(20)), None, "not here");
         let cools = json!({ "heater": "switch.heater", "target_sensor": "sensor.air", "ac_mode": true });
         assert_eq!(of(cools, json!(20)), None);
+    }
+
+    #[test]
+    fn a_group_is_one_lamp_or_none() {
+        let (lamp, bulb) = (Uuid::now_v7(), Uuid::now_v7());
+        let part = |id, is_appliance| Part { name: "Bulb".into(), id, is_appliance };
+        let of = |all: &[(&str, Part)], keys: &[&str]| {
+            let parts = all.iter().map(|(key, part)| ((*key).to_owned(), part.clone())).collect();
+            let parts_there = keys.iter().map(|&key| key.to_owned()).collect();
+            device(&Meaning { parts: parts_there, ..Meaning::default() }, &parts).map(|part| part.id)
+        };
+        let both = [("one/1", part(lamp, true)), ("two/1", part(lamp, true))];
+        assert_eq!(of(&both, &["one/1", "two/1"]), Some(lamp));
+        assert_eq!(of(&both, &["one/1", "two/1", "three/1"]), Some(lamp), "a bulb that hasn't connected yet");
+        let apart = [("one/1", part(lamp, true)), ("two/1", part(bulb, false))];
+        assert_eq!(of(&apart, &["one/1", "two/1"]), None);
+        assert_eq!(of(&apart, &["two/1", "three/1"]), None, "nobody knows yet what the other one belongs to");
+        assert_eq!(of(&apart, &[]), None);
     }
 }

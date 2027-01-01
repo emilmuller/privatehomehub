@@ -4,7 +4,12 @@
 //! `cargo run -p hub-pretend-house -- <data folder of a hub>` starts it next to a hub, or before it. With `--still` after
 //! that, nothing changes by itself, so that a home can be compared with what comes out of its backup.
 //!
+//! With `--backup <file>` instead of a folder, it writes a backup of a made-up home in Home Assistant, which the pretend
+//! house can import.
+//!
 //! It is also a register with new software for them. A hub that has `HOMEHUB_DEVICE_REGISTER=http://127.0.0.1:8499` offers it.
+
+mod moving;
 
 use std::{collections::BTreeMap, f64::consts::TAU, path::Path as Folder, time::Duration};
 
@@ -25,6 +30,8 @@ use tokio::{
     task::JoinHandle,
     time::interval,
 };
+
+pub use moving::backup;
 
 /// What each of them is called, by its number in the network.
 pub const NAMES: [(u64, &str); 9] = [
@@ -80,6 +87,7 @@ impl PretendHouse {
             there.extend(NAMES.iter().find(|(known, _)| *known == node).map(|(_, name)| (*name, device)));
         }
         let around = one_more(&network, &matter)?;
+        let own = matter.clone();
         let matter = Matter { devices: matter, around };
         let (end, ends) = oneshot::channel::<()>();
         let lives = home.clone();
@@ -90,6 +98,7 @@ impl PretendHouse {
             tokio::select! {
                 () = serve(lives.clone(), door) => {}
                 () = lives.live(matter, heard, ends) => {}
+                () = moving::moves_in(&lives, &network, &keys, &own) => {}
             }
             lives.stop_rules();
             lives.keep();

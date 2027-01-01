@@ -184,7 +184,7 @@ impl Keys {
         self.node
     }
 
-    fn made_of_group_key(&self) -> Result<Zeroizing<[u8; 16]>, KeysError> {
+    pub(crate) fn made_of_group_key(&self) -> Result<Zeroizing<[u8; 16]>, KeysError> {
         let matter = crate::matter();
         let index = self.enter(&matter)?;
         matter.with_state(|state| {
@@ -270,68 +270,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    struct Made {
-        certificate: Vec<u8>,
-        /// The public half and the secret one, as the file has them.
-        pair: Vec<u8>,
-        secret: CanonPkcSecretKey,
-        public: CanonPkcPublicKey,
-    }
-
-    /// A certificate that doesn't say which home it is for, as those of Home Assistant.
-    fn certificate(kind: CertType, number: u64, above: Option<(&Made, u64)>) -> Made {
-        let crypto = crate::crypto();
-        let key = crypto.generate_secret_key().unwrap();
-        let (mut secret, mut public) = (CanonPkcSecretKey::new(), CanonPkcPublicKey::new());
-        key.write_canon(&mut secret).unwrap();
-        key.pub_key().unwrap().write_canon(&mut public).unwrap();
-        let signer = crypto.secret_key(above.map_or(&secret, |(above, _)| &above.secret).reference()).unwrap();
-        let mut buffer = [0; MAX_CERT_TLV_AND_ASN1_LEN];
-        let length = CertGenerator::new(&mut buffer)
-            .generate(
-                &crypto,
-                kind,
-                &encode_serial_asn1(number),
-                VALID_FOREVER,
-                SubjectDN { node_id: None, fabric_id: None, cat_ids: &[], ca_id: Some(number) },
-                IssuerDN { ca_id: Some(above.map_or(number, |(_, number)| number)), fabric_id: None, is_rcac: true },
-                public.reference(),
-                above.map(|(above, _)| above.public.reference()),
-                &signer,
-            )
-            .unwrap();
-        let pair = [public.access().as_slice(), secret.access()].concat();
-        Made { certificate: buffer[..length].to_vec(), pair, secret, public }
-    }
-
-    /// The keys that Home Assistant has, and its file with them.
-    fn home_assistant() -> (Keys, Json) {
-        let root = certificate(CertType::Rcac, 1, None);
-        let between = certificate(CertType::Icac, 2, Some((&root, 1)));
-        let keys = Keys {
-            root: root.certificate.clone(),
-            intermediate: between.certificate.clone(),
-            signer: Zeroizing::new(*between.secret.access()),
-            fabric: 2,
-            node: 112_233,
-            group_key: Zeroizing::new(*b"temporary ipk 01"),
-        };
-        let own = keys.sign(keys.node, &root.public).unwrap();
-        let group = [&[0x15, 0x30, 6, 16], keys.made_of_group_key().unwrap().as_slice(), &[0x18]].concat();
-        let entries: serde_json::Map<String, Json> = [
-            ("f/1/r", &root.certificate),
-            ("f/1/i", &between.certificate),
-            ("f/1/n", &own),
-            ("f/1/k/0", &group),
-            ("ExampleOpCredsCAKey1", &root.pair),
-            ("ExampleOpCredsICAKey1", &between.pair),
-        ]
-        .map(|(name, bytes)| (name.to_owned(), Json::String(STANDARD.encode(bytes))))
-        .into_iter()
-        .collect();
-        (keys, json!({ "repl-config": {}, "sdk-config": entries }))
-    }
+    use crate::pretend::home_assistant;
 
     #[test]
     fn takes_over_the_keys_of_home_assistant() {

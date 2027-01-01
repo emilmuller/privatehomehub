@@ -27,6 +27,7 @@ mod guests;
 mod home;
 mod house;
 mod importing;
+mod lamps;
 mod lan;
 mod matter;
 mod past;

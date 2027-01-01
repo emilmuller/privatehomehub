@@ -624,6 +624,9 @@ static HOUSE: HubTables = HubTables::new(
         ("house_parts", "appliance", "uuid"),
         ("house_parts", "rank", "double precision"),
         ("house_devices", "part_of", "uuid"),
+        ("house_old_appliances", "key", "text"),
+        ("house_old_appliances", "parts", "ARRAY"),
+        ("house_old_appliances", "appliance", "uuid"),
     ],
 )
 .for_people(&[
@@ -678,6 +681,7 @@ pub async fn furnish(home: &Home) -> Result<(), HomeError> {
         ("house_rooms", &["rank"]),
         ("house_places", &["*"]),
         ("house_parts", &["*"]),
+        ("house_old_appliances", &["*"]),
     ])
     .await?;
     home.follows_elsewhere(&["house_devices"], &["device"]).await

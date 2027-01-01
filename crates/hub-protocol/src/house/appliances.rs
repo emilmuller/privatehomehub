@@ -69,6 +69,41 @@ pub fn is_offline_with_appliance(device: &Device, all: &[Device]) -> bool {
 /// What an appliance can be. Everything that isn't a lamp or a fan is a switch for the hub.
 pub const KINDS_OF_APPLIANCES: [DeviceKind; 3] = [DeviceKind::Light, DeviceKind::Fan, DeviceKind::Switch];
 
+/// What people call each of them, in the languages that the hub knows. What a lamp is more exactly stands before the words
+/// for all of them. A short one has to be a whole word.
+const WORDS: [(DeviceKind, Option<&str>, &[&str]); 15] = {
+    use DeviceKind::{Fan, Light, Switch};
+    [
+        (Light, Some("ceiling_lamp"), &["ceiling", "taklampe"]),
+        (Light, Some("pendant_lamp"), &["pendant", "chandelier", "pendel"]),
+        (Light, Some("floor_lamp"), &["floor lamp", "standing lamp", "gulvlampe"]),
+        (Light, Some("table_lamp"), &["table", "desk", "bedside", "bordlampe", "nattlampe"]),
+        (Light, Some("wall_lamp"), &["wall", "sconce", "vegglampe"]),
+        (Light, Some("string_lights"), &["string", "fairy", "lyslenke", "lysslynge"]),
+        (Light, Some("christmas_tree"), &["christmas tree", "xmas tree", "juletre"]),
+        (Light, None, &["lamp", "light", "lys"]),
+        (Fan, None, &["fan", "ventilator", "vifte"]),
+        (Switch, Some(HEATER), &["heater", "radiator", "panelovn", "ovn"]),
+        (Switch, Some("coffee_maker"), &["coffee", "espresso", "kaffe"]),
+        (Switch, Some("humidifier"), &["humidifier", "luftfukter"]),
+        (Switch, Some("tv"), &["tv", "television"]),
+        (Switch, Some("computer"), &["computer", "pc", "printer"]),
+        (Switch, Some("washing_machine"), &["washing", "washer", "vaskemaskin"]),
+    ]
+};
+
+/// What something with this name is most likely, as its kind and its `what`. None if the name doesn't say.
+pub fn guess_appliance(name: &str) -> Option<(DeviceKind, Option<&'static str>)> {
+    /// A word this short is a part of many others.
+    const SHORT: usize = 3;
+    let name = name.to_lowercase();
+    let has = |word: &&str| match word.len() <= SHORT {
+        true => name.split(|letter: char| !letter.is_alphanumeric()).any(|part| part == *word),
+        false => name.contains(*word),
+    };
+    WORDS.iter().find(|(.., words)| words.iter().any(|word| has(&word))).map(|(kind, what, _)| (*kind, *what))
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NewAppliance {
@@ -138,6 +173,17 @@ mod tests {
         assert!(is_offline_with_appliance(&bulbs[0], &all(lamp(true), false)), "the plug is off");
         assert!(is_offline_with_appliance(&bulbs[0], &all(lamp(false), true)), "the whole lamp is offline");
         assert!(!is_offline_with_appliance(&lamp(false), &all(lamp(false), true)));
+    }
+
+    #[test]
+    fn a_name_says_what_it_is() {
+        use DeviceKind::{Light, Switch};
+        assert_eq!(guess_appliance("Christmas tree"), Some((Light, Some("christmas_tree"))));
+        assert_eq!(guess_appliance("Floor lamp by the sofa"), Some((Light, Some("floor_lamp"))));
+        assert_eq!(guess_appliance("Window light"), Some((Light, None)));
+        assert_eq!(guess_appliance("Stasjonær PC"), Some((Switch, Some("computer"))));
+        assert_eq!(guess_appliance("Smart plug 3"), None);
+        assert_eq!(guess_appliance("Infant monitor"), None, "a short word has to be a whole one");
     }
 
     #[test]

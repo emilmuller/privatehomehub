@@ -12,7 +12,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Added, Plugins, appliances,
+    Added, Plugins, appliances, old_appliances,
     program::{self, Outcome, Task},
     tables::Tables,
 };
@@ -157,13 +157,16 @@ async fn tend(plugins: &Plugins, tables: &Tables) {
 }
 
 /// Keeps the names of rooms and the parts of appliances in the table with the devices, also when somebody has changed one
-/// with a query, or went back to a restore point.
+/// with a query, or went back to a restore point. Those that were imported and waited for a device get it.
 async fn settle(plugins: &Plugins) {
     const TOPICS: &[&str] = &[ROOMS, "house_places", "entities", APPLIANCES, PARTS, RESTORE_POINTS];
     let mut news = plugins.0.live.listen_for_all();
     loop {
         if let Err(error) = appliances::settle_all(plugins.home()).await {
             tracing::warn!("The rooms of devices may have old names: {error}");
+        }
+        if let Err(error) = old_appliances::settle(plugins.home()).await {
+            tracing::warn!("Imported lamps and appliances may be missing: {error}");
         }
         plugins.0.own.changes.look();
         loop {

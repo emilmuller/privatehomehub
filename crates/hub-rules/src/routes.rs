@@ -8,8 +8,9 @@ use axum::{
 use hub_protocol::{
     Role,
     house::{
-        AskPreview, Automation, AutomationInside, CheckAutomation, CheckedAutomation, ImportState, InBackup, NewImport,
-        Preview, RoomHeating, SaveAutomation, SavedAutomation, SetRoomHeating, UseDevice, WaitingAutomation,
+        AskPreview, Automation, AutomationInside, CheckAutomation, CheckedAutomation, FinishImport, ImportState,
+        InBackup, NewImport, Preview, RoomHeating, SaveAutomation, SavedAutomation, SetRoomHeating, UseDevice,
+        WaitingAutomation,
     },
 };
 use hub_web::{Administrator, ApiError, Body, Gate, SignedIn};
@@ -174,10 +175,16 @@ async fn look_into_import(State(all): State<Automations>, _: Administrator, Path
     Ok(Json(all.look_into_import(id).await?))
 }
 
-async fn finish_import(State(all): State<Automations>, me: Administrator, Path(id): Path<Uuid>) -> Reply<InBackup> {
-    let by = me.user_id;
+/// An older app doesn't say what somebody has chosen.
+async fn finish_import(
+    State(all): State<Automations>,
+    me: Administrator,
+    Path(id): Path<Uuid>,
+    chosen: Option<Json<FinishImport>>,
+) -> Reply<InBackup> {
+    let (by, chosen) = (me.user_id, chosen.map(|Json(chosen)| chosen).unwrap_or_default());
     // Runs to the end even if the app hangs up.
-    let finishing = tokio::spawn(async move { all.finish_import(id, by).await });
+    let finishing = tokio::spawn(async move { all.finish_import(id, by, chosen).await });
     Ok(Json(finishing.await.map_err(ApiError::internal)??))
 }
 

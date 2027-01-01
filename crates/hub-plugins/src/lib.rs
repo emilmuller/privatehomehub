@@ -22,6 +22,7 @@ mod layout;
 mod lent;
 mod manifest;
 mod noticing;
+mod old_appliances;
 mod outside;
 mod own;
 mod program;
@@ -32,7 +33,7 @@ mod turns;
 mod work;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -45,7 +46,7 @@ use hub_live::{Live, To};
 use hub_protocol::{
     house::{
         AUTOMATIC, AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice, Command, Device,
-        Graph, Inside, Invitation, Layout, Link, NewAppliance, OWN, Removed,
+        Graph, Inside, Invitation, Layout, Link, NewAppliance, OWN, OldAppliance, Removed,
     },
     plugins::{
         About, ActionAbout, BuildPlugin, ChangePlugin, Given, NewPlugin, Offer, PLUGINS, Plugin, PluginProgram,
@@ -764,6 +765,18 @@ impl Plugins {
 
     async fn remove_appliance(&self, id: Uuid) -> Result<()> {
         appliances::remove(&self.0.home, id).await?;
+        self.0.own.changes.look();
+        Ok(())
+    }
+
+    /// The keys of all [`OldAppliance`]s that were ever imported, also of those that somebody has removed since.
+    pub async fn known_old_appliances(&self) -> Result<HashSet<String>> {
+        old_appliances::known(&self.0.home).await
+    }
+
+    /// Lamps and appliances that come along with an import. Each is there once the first of its parts has connected.
+    pub async fn add_old_appliances(&self, all: &[OldAppliance]) -> Result<()> {
+        old_appliances::add(&self.0.home, all).await?;
         self.0.own.changes.look();
         Ok(())
     }

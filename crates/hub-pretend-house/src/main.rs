@@ -4,11 +4,16 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use hub_matter::pretend::CODE;
-use hub_pretend_house::{PretendHouse, register};
+use hub_pretend_house::{PretendHouse, backup, register};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let data = PathBuf::from(std::env::args().nth(1).context("Say which folder")?);
+    let first = std::env::args().nth(1).context("Say which folder")?;
+    if first == "--backup" {
+        let file = std::env::args().nth(2).context("Say where the backup goes")?;
+        return Ok(std::fs::write(file, backup()?)?);
+    }
+    let data = PathBuf::from(first);
     let is_still = std::env::args().any(|argument| argument == "--still");
     let house = PretendHouse::start(&data).await?;
     println!("The smart home is running for the hub in {}", data.display());
