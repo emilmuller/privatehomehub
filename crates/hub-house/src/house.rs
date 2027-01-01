@@ -175,15 +175,16 @@ impl House {
         let is_in = move |is_in: bool| {
             around.send_if_modified(|around| std::mem::replace(&mut around.has_thread, is_in) != is_in);
         };
-        let (before, in_network) = (self.before.clone(), self.in_network.clone());
+        let (mut before, in_network) = (self.before.clone(), self.in_network.clone());
         tokio::spawn(async move {
             let mut times = BTreeMap::new();
             while state.changed().await.is_ok() {
                 let state = state.borrow_and_update();
                 let is_here = !matches!(state.role, hub_thread::Role::Off | hub_thread::Role::Searching);
                 let mut there = registered(&state, &mut times);
+                remember(&mut before, &there);
                 if is_here {
-                    there.extend(still_there(&before, &there, &state));
+                    add_still_there(&mut there, &before, &state);
                 }
                 found.send_replace(there);
                 is_in(is_here);
@@ -415,12 +416,28 @@ fn way_to(host: &Host, state: &ThreadState) -> Option<Ipv6Addr> {
     host.addresses.iter().find(|ip| is_near(**ip, state)).or(host.addresses.first()).copied()
 }
 
-/// Devices that were in this network before and haven't registered yet. When this node starts, it knows of nobody, and
-/// some only register again after minutes, but they are where they were.
-fn still_there(before: &[Registered], there: &[Registered], state: &ThreadState) -> Vec<Registered> {
+/// Notes where devices have registered.
+fn remember(before: &mut Vec<Registered>, there: &[Registered]) {
+    for one in there.iter().filter(|one| one.place.is_some() && !one.is_waiting) {
+        match before.iter_mut().find(|known| known.name.eq_ignore_ascii_case(&one.name)) {
+            Some(known) => known.clone_from(one),
+            None => before.push(one.clone()),
+        }
+    }
+}
+
+/// Adds the devices that were in this network before and aren't registered now. When this node starts, it knows of nobody,
+/// and some only register again after minutes. Others can't for hours, because they have lost the key with which they did
+/// it the last time. But they are where they were.
+fn add_still_there(there: &mut Vec<Registered>, before: &[Registered], state: &ThreadState) {
     let is_in = |place: Place| matches!(place.address.ip(), IpAddr::V6(ip) if is_near(ip, state));
-    let is_missing = |one: &&Registered| !there.iter().any(|other| other.name.eq_ignore_ascii_case(&one.name));
-    before.iter().filter(|one| one.place.is_some_and(is_in)).filter(is_missing).cloned().collect()
+    for one in before.iter().filter(|one| one.place.is_some_and(is_in)) {
+        match there.iter_mut().find(|other| other.name.eq_ignore_ascii_case(&one.name)) {
+            Some(other) if other.place.is_none() => other.clone_from(one),
+            Some(_) => {}
+            None => there.push(one.clone()),
+        }
+    }
 }
 
 /// The entries of a record in which a device registers, where each one has its length in front.
@@ -522,11 +539,35 @@ mod tests {
         };
         let lamp = of("000000000000000F", "[fd00:1::7]:5540");
         let before = [lamp.clone(), of("0000000000000011", "192.168.1.20:5540")];
+        let and_before = |mut there: Vec<_>, state: &_| {
+            add_still_there(&mut there, &before, state);
+            there
+        };
         let there = registered(&state, &mut BTreeMap::new());
-        assert_eq!(still_there(&before, &there, &state), [], "it has registered");
+        assert_eq!(and_before(there.clone(), &state), there, "it has registered");
         state.hosts.clear();
-        assert_eq!(still_there(&before, &[], &state), [lamp], "the other one isn't in this network");
+        assert_eq!(and_before(vec![], &state), [lamp], "the other one isn't in this network");
         state.addresses.clear();
-        assert_eq!(still_there(&before, &[], &state), [], "this node isn't in it itself");
+        assert_eq!(and_before(vec![], &state), [], "this node isn't in it itself");
+    }
+
+    #[test]
+    fn a_device_is_where_it_was_when_it_cannot_register_any_more() {
+        let (mut state, mut times, mut before) = (thread(7000), BTreeMap::new(), Vec::new());
+        let mut there = |state: &ThreadState| {
+            let mut there = registered(state, &mut times);
+            remember(&mut before, &there);
+            add_still_there(&mut there, &before, state);
+            there
+        };
+        let first = there(&state);
+        for host in &mut state.hosts {
+            (host.is_gone, host.expires_in) = (true, 0);
+            host.addresses.clear();
+        }
+        let later = there(&state);
+        let both = [&first, &later].map(|list| places([list, &[]], HOME));
+        assert_eq!(news(&both[0], &both[1]), [], "the lamp is still there");
+        assert_eq!(waiting([&later, &[]]), [], "a new device that is gone isn't");
     }
 }

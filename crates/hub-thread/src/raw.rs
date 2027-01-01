@@ -36,9 +36,18 @@ unsafe fn text(from: *const c_char) -> String {
     if from.is_null() { String::new() } else { unsafe { CStr::from_ptr(from) }.to_string_lossy().into_owned() }
 }
 
+/// For how many seconds a device is registered. That is what devices ask for, and then they do it again.
+const REGISTERED: u32 = 2 * 60 * 60;
+
 /// Devices ask this node for the names of others and register here, as they do with a border router.
 pub fn serve_names(ot: &OpenThread) -> Result<(), OtError> {
+    // The first who takes a name keeps it, which the key shows that comes along. A device that has lost its key is
+    // somebody else from then on, and OpenThread would refuse it for eight days. Nobody can do anything in the name of a
+    // device without the keys that Matter has, so the name is free as soon as the registration is over.
+    let lease =
+        otSrpServerLeaseConfig { mMinLease: 30, mMaxLease: REGISTERED, mMinKeyLease: 30, mMaxKeyLease: REGISTERED };
     ot.with_instance(|instance| unsafe {
+        check(otSrpServerSetLeaseConfig(instance, &lease))?;
         check(otSrpServerSetAddressMode(instance, otSrpServerAddressMode_OT_SRP_SERVER_ADDRESS_MODE_UNICAST))?;
         otSrpServerSetEnabled(instance, true);
         Ok(())
