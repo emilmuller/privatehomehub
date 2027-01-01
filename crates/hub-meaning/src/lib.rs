@@ -18,6 +18,7 @@ use std::{
 use divide::Divider;
 use hub_models::{Download, Loaded, ModelError};
 use hub_search::SearchError;
+use hub_tasks::in_background;
 use parking_lot::{Condvar, Mutex};
 use rten::{Model, ModelOptions, NodeId, RunOptions, ThreadPool};
 use rten_tensor::{NdTensor, prelude::*};
@@ -165,7 +166,7 @@ impl Local {
                 divider,
                 network: Loaded::default(),
                 for_questions: pool(threads.min(FOR_QUESTIONS)),
-                readers: Mutex::new((0..threads).map(|_| pool(1)).collect()),
+                readers: Mutex::new((0..threads).map(|_| in_background(|| pool(1))).collect()),
                 questions: Questions::default(),
             })))
         })

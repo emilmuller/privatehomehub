@@ -6,6 +6,7 @@
 use std::{path::Path, sync::Arc};
 
 use hub_models::Download;
+use hub_tasks::in_background;
 use image::{RgbImage, imageops};
 use rten::{Model, RunOptions, ThreadPool, Value};
 use rten_tensor::{NdTensor, prelude::*};
@@ -86,7 +87,7 @@ impl Words {
             let letters = letters.lines().map(str::to_owned).chain([" ".to_owned()]).collect();
             // It has all the time in the world, and everything else that the computer does comes first.
             let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).max(1));
-            let threads = Arc::new(ThreadPool::with_num_threads(threads));
+            let threads = Arc::new(in_background(|| ThreadPool::with_num_threads(threads)));
             Ok(Self(Arc::new(Inner { finder, reader, letters, threads })))
         })
         .await?

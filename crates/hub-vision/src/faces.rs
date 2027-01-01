@@ -9,6 +9,7 @@ use std::{
 };
 
 use hub_models::Download;
+use hub_tasks::in_background;
 use image::{RgbImage, imageops::FilterType};
 use rten::{Model, RunOptions, ThreadPool, Value};
 use rten_tensor::{NdTensor, prelude::*};
@@ -60,7 +61,7 @@ static DETECTOR: LazyLock<std::result::Result<Detector, String>> =
 /// Both use half of the computer.
 static THREADS: LazyLock<Arc<ThreadPool>> = LazyLock::new(|| {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2));
-    Arc::new(ThreadPool::with_num_threads(threads))
+    Arc::new(in_background(|| ThreadPool::with_num_threads(threads)))
 });
 
 fn options() -> Option<RunOptions> {

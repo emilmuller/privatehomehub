@@ -4,9 +4,13 @@
 //! belongs to that thread. Here it can go everywhere nevertheless, so that nobody who uses this has to know where they
 //! are.
 
+#[cfg(not(target_family = "wasm"))]
+mod background;
 #[cfg(target_family = "wasm")]
 mod browser;
 
+#[cfg(not(target_family = "wasm"))]
+pub use background::{comes_last, in_background};
 #[cfg(target_family = "wasm")]
 pub use browser::{Handle, Here, JoinHandle, here, sleep, spawn, spawn_blocking, timeout};
 #[cfg(not(target_family = "wasm"))]

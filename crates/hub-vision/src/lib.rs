@@ -19,6 +19,7 @@ use std::{
 };
 
 use hub_models::{Download, Loaded, ModelError};
+use hub_tasks::comes_last;
 use image::{DynamicImage, imageops::FilterType};
 use parking_lot::Mutex;
 use sysinfo::{MemoryRefreshKind, RefreshKind, System};
@@ -156,6 +157,7 @@ impl Vision {
         let background = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .thread_name(|n| format!("vision-{n}"))
+            .start_handler(|_| comes_last())
             .build()
             .map_err(std::io::Error::other)?;
         let (images, texts) = (Loaded::default(), Loaded::default());

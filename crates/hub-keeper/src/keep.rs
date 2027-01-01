@@ -267,9 +267,17 @@ pub(crate) fn start(
     Ok((child, input))
 }
 
+/// The smart home gets three times as much of a busy processor. The hub goes even lower for what nobody waits for, see
+/// `hub_tasks::in_background`.
+#[cfg(unix)]
+const BEHIND_THE_SMART_HOME: i32 = 5;
+
 /// Linux ends programs when there isn't enough memory for all of them. What the service protects should be the smart home and
-/// this program, and not the hub with its models and its browser. Whatever the hub starts after this goes first as well.
+/// this program, and not the hub with its models and its browser. And when the processor has more to do than it can, a lamp
+/// should still go on right away. Whatever the hub starts after this goes first and waits as well.
 fn goes_first(hub: &Child) {
+    #[cfg(unix)]
+    let _ = rustix::process::setpriority_process(Some(rustix::process::Pid::from_child(hub)), BEHIND_THE_SMART_HOME);
     if cfg!(target_os = "linux") {
         // Not protected in the first place, if it isn't a service.
         let _ = fs::write(format!("/proc/{}/oom_score_adj", hub.id()), "0");

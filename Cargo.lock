@@ -8926,6 +8926,7 @@ name = "hub-hearing"
 version = "0.1.0"
 dependencies = [
  "hub-models",
+ "hub-tasks",
  "rten",
  "rten-tensor",
  "rubato",
@@ -9671,6 +9672,7 @@ dependencies = [
  "data-encoding",
  "hub-models",
  "hub-search",
+ "hub-tasks",
  "parking_lot 0.13.0",
  "rten",
  "rten-tensor",
@@ -11116,9 +11118,11 @@ name = "hub-tasks"
 version = "0.1.0"
 dependencies = [
  "n0-future",
+ "rustix",
  "send_wrapper",
  "tokio",
  "web-time",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -11377,6 +11381,7 @@ version = "0.1.0"
 dependencies = [
  "candle-core",
  "hub-models",
+ "hub-tasks",
  "image",
  "parking_lot 0.13.0",
  "rayon",

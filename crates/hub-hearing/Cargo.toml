@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 hub-models.workspace = true
+hub-tasks.workspace = true
 rten = { workspace = true, features = ["contrib", "fft"] }
 rten-tensor.workspace = true
 # To 16,000 samples a second, which is what the models were trained with.

@@ -14,6 +14,7 @@ use std::{
 };
 
 use hub_models::{Download, Loaded, ModelError};
+use hub_tasks::in_background;
 use rten::ThreadPool;
 use tokio::sync::Semaphore;
 
@@ -190,7 +191,7 @@ impl Hearing {
         let ear = |kind| Ear { kind, network: Arc::default() };
         // Everything else that the computer does comes first.
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2));
-        let threads = Arc::new(ThreadPool::with_num_threads(threads));
+        let threads = Arc::new(in_background(|| ThreadPool::with_num_threads(threads)));
         let turn = Semaphore::new(1);
         Self(Arc::new(Inner { folder, first: ear(first), other: other.map(ear), threads, turn }))
     }
