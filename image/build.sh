@@ -86,8 +86,8 @@ printf '\\e{bold}Private Home Hub\\e{reset}\n\nAddress of this computer: \\4\n\n
 run() { chroot "$root" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin SYSTEMD_RELAX_ESP_CHECKS=1 "$@"; }
 mount -t proc proc "$root/proc"
 mount --bind /dev "$root/dev"
-# The program that starts Linux only gets installed into something that is mounted.
-mount --bind "$root/boot/efi" "$root/boot/efi"
+# It has to be a file system of its own, like on the card. Otherwise what is written there says that it is below /boot/efi.
+mount -t tmpfs start "$root/boot/efi"
 trap 'umount "$root/boot/efi" "$root/dev" "$root/proc" || true; rm -rf "$work"' EXIT
 run systemctl enable -q systemd-networkd systemd-resolved systemd-timesyncd systemd-time-wait-sync \
     homehub-first-start homehub-key
@@ -100,8 +100,10 @@ for linux in "$root"/boot/vmlinuz-*; do
     version=${linux##*/vmlinuz-}
     run kernel-install add "$version" "/boot/vmlinuz-$version" "/boot/initrd.img-$version"
 done
+cp -a "$root/boot/efi" "$work/start"
 umount "$root/boot/efi" "$root/dev" "$root/proc"
 trap 'rm -rf "$work"' EXIT
+cp -a "$work/start/." "$root/boot/efi"
 
 # What must not be the same on every card.
 rm -f "$root"/boot/efi/loader/random-seed "$root"/var/lib/systemd/random-seed "$root"/etc/ssh/ssh_host_* \
@@ -110,6 +112,9 @@ echo uninitialized > "$root/etc/machine-id"
 rm -rf "$root"/var/lib/apt/lists/* "$root"/var/cache/apt/*.bin "$root"/var/log/*.log
 ln -sf ../run/systemd/resolve/stub-resolv.conf "$root/etc/resolv.conf"
 cat "$root"/boot/efi/loader/entries/*.conf
+sed -nE 's/^(linux|initrd|devicetree) +//p' "$root"/boot/efi/loader/entries/*.conf | while read -r file; do
+    [ -f "$root/boot/efi$file" ] || { echo "The card wouldn't start: $file isn't there" >&2; exit 1; }
+done
 find "$root/boot/efi" -type f -printf '%s %P\n'
 # The first version that it has started for sure is this one, so there is nothing to go back to yet.
 for entry in "$root"/boot/efi/loader/entries/*+*.conf; do mv "$entry" "${entry%+*}.conf"; done
