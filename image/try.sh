@@ -19,7 +19,7 @@ computer=
 trap '[ -z "$computer" ] || kill "$computer" 2> /dev/null; rm -rf "$work"' EXIT
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 
-sign_in=(-q -i "$work/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5
+sign_in=(-q -i "$work/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30
     -o ServerAliveInterval=10 -o ServerAliveCountMax=6 root@127.0.0.1)
 
 say() { printf '\n== %s ==\n' "$*"; }
