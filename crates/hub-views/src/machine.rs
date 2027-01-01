@@ -128,7 +128,7 @@ mod tests {
     fn a_small_computer_in_words() {
         let now = Timestamp::from_second(1_800_000_120).unwrap().to_zoned_datetime(jiff::tz::TimeZone::UTC);
         let machine = machine();
-        let (title, words) = about(&machine, &now, &Region::default());
+        let (title, words) = about(&machine, &now, &Region::from_locale("nb-NO"));
         assert_eq!(title, "Home Assistant Green");
         assert_eq!(words, "Debian GNU/Linux 13, 4 cores. Turned on 2 minutes ago. The hub started 2 minutes ago.");
         let words: Vec<_> =
@@ -142,7 +142,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            heat(&machine, &Region::default()).unwrap(),
+            heat(&machine, &Region::from_locale("nb-NO")).unwrap(),
             ("51°. Highest in the last 24 hours: 62°.".into(), false)
         );
         assert!(troubles(&machine).is_empty());
@@ -157,6 +157,6 @@ mod tests {
         // A computer that says nothing about itself.
         let silent = Machine::default();
         assert!(shares(&silent).is_empty() && troubles(&silent).is_empty());
-        assert!(heat(&silent, &Region::default()).is_none());
+        assert!(heat(&silent, &Region::from_locale("nb-NO")).is_none());
     }
 }

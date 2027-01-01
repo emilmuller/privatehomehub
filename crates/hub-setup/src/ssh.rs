@@ -41,7 +41,7 @@ pub(crate) struct Remote {
     password: Zeroizing<String>,
 }
 
-struct Greeter {
+pub(crate) struct Greeter {
     host: String,
     port: u16,
 }
@@ -77,25 +77,30 @@ impl Administrator {
     }
 }
 
+/// Says hello to another computer. Who is there has to show who they are after that.
+pub(crate) async fn connect(host: &str, port: u16) -> Result<Handle<Greeter>> {
+    let greeter = Greeter { host: host.to_owned(), port };
+    let mut config = client::Config::default();
+    config.keepalive_interval = Some(Duration::from_secs(15));
+    // While the hub makes its database, for example, there is nothing to hear for a while.
+    config.keepalive_max = 20;
+    timeout(PATIENCE, client::connect(Arc::new(config), (host, port), greeter))
+        .await
+        .map_err(|_| Error::Unreachable)?
+        .map_err(|error| match error {
+            russh::Error::IO(_) => Error::Unreachable,
+            russh::Error::UnknownKey => Error::NotSuited(format!(
+                "the identity of this computer has changed. If you reinstalled it, run \"ssh-keygen -R {host}\" \
+                 on this one and try again"
+            )),
+            other => other.into(),
+        })
+}
+
 impl Remote {
     pub async fn reach(computer: &Computer) -> Result<Self> {
         let (host, port) = parts(&computer.address);
-        let greeter = Greeter { host: host.clone(), port };
-        let mut config = client::Config::default();
-        config.keepalive_interval = Some(Duration::from_secs(15));
-        // While the hub makes its database, for example, there is nothing to hear for a while.
-        config.keepalive_max = 20;
-        let mut session = timeout(PATIENCE, client::connect(Arc::new(config), (host.clone(), port), greeter))
-            .await
-            .map_err(|_| Error::Unreachable)?
-            .map_err(|error| match error {
-                russh::Error::IO(_) => Error::Unreachable,
-                russh::Error::UnknownKey => Error::NotSuited(format!(
-                    "the identity of this computer has changed. If you reinstalled it, run \"ssh-keygen -R {host}\" \
-                     on this one and try again"
-                )),
-                other => other.into(),
-            })?;
+        let mut session = connect(&host, port).await?;
         match session.authenticate_password(computer.user.trim(), &*computer.password).await? {
             AuthResult::Success => Ok(Self { session, password: computer.password.clone().into() }),
             AuthResult::Failure { .. } => Err(Error::WrongPassword),
@@ -192,8 +197,27 @@ impl Remote {
     }
 }
 
-/// Waits for the end of a command, and returns what it said.
-async fn finish(channel: &mut russh::Channel<client::Msg>) -> Result<String> {
+/// What a command on another computer has said until it ended.
+#[derive(Default)]
+pub(crate) struct Heard {
+    pub said: String,
+    complaint: String,
+    status: Option<u32>,
+}
+
+impl Heard {
+    pub fn result(self) -> Result<String> {
+        match self.status {
+            Some(0) => Ok(self.said),
+            _ => Err(Error::NotSuited(match self.complaint.trim() {
+                "" => "a command failed on that computer".into(),
+                words => format!("a command failed on that computer: {words}"),
+            })),
+        }
+    }
+}
+
+pub(crate) async fn hear(channel: &mut russh::Channel<client::Msg>) -> Heard {
     let (mut said, mut complaint, mut status) = (Vec::new(), Vec::new(), None);
     while let Some(message) = channel.wait().await {
         match message {
@@ -203,13 +227,13 @@ async fn finish(channel: &mut russh::Channel<client::Msg>) -> Result<String> {
             _ => {}
         }
     }
-    match status {
-        Some(0) => Ok(String::from_utf8_lossy(&said).into_owned()),
-        _ => Err(Error::NotSuited(match String::from_utf8_lossy(&complaint).trim() {
-            "" => "a command failed on that computer".into(),
-            words => format!("a command failed on that computer: {words}"),
-        })),
-    }
+    let words = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+    Heard { said: words(said), complaint: words(complaint), status }
+}
+
+/// Waits for the end of a command, and returns what it said.
+async fn finish(channel: &mut russh::Channel<client::Msg>) -> Result<String> {
+    hear(channel).await.result()
 }
 
 /// Knows how much was read from it.

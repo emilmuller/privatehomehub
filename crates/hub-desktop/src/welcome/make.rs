@@ -279,8 +279,9 @@ impl Welcome {
                 .icon(Icon::Chip)
                 .on_click(small)
         });
-        let green =
-            Door::new("green", "Home Assistant Green", "You need a microSD card").icon(Icon::Home).on_click(green);
+        let green = Door::new("green", "Home Assistant Green", "You need a microSD card or a USB stick")
+            .icon(Icon::Home)
+            .on_click(green);
         let here = hub_setup::has_hub_for_here().then(|| {
             Door::new("here", "This computer", "Available when this computer is on").icon(Icon::Laptop).on_click(here)
         });

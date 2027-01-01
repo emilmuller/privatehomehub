@@ -28,6 +28,7 @@ use hub_client::{
         normalize_username,
     },
 };
+use hub_setup::{CardFor, CardIs};
 use hub_ui::InView;
 use jiff::Timestamp;
 
@@ -106,8 +107,10 @@ pub struct Welcome {
     looks_for_card: Option<Task<()>>,
     /// The secret of that hub, until it has an owner.
     prepared: Option<String>,
-    /// That hub goes into the computer's own storage, where everything else gets deleted, and not onto the card.
-    replaces: bool,
+    /// Whether that hub runs from the card or goes into the computer's own storage.
+    card_for: CardFor,
+    /// The computer has started from the stick.
+    has_started: bool,
     /// Somebody wants to use a link although there are hubs to pick from.
     has_link: bool,
     /// Whether the hub that this computer gets starts with it.
@@ -314,7 +317,8 @@ impl Welcome {
             looks_for_computer: None,
             looks_for_card: None,
             prepared: None,
-            replaces: false,
+            card_for: CardFor::default(),
+            has_started: false,
             has_link: false,
             starts_by_itself: STARTS_BY_ITSELF,
             found_computer: false,
@@ -814,7 +818,7 @@ impl Welcome {
             Step::Looking | Step::Unreachable(_) | Step::Who | Step::Code { .. } | Step::NewCode { .. } => {}
             Step::Where | Step::Prepare | Step::Making(_) | Step::Backups { .. } | Step::Services { .. } => {}
             Step::Waits { .. } | Step::Arrives => {}
-            Step::Card(Some(hub_setup::CardIs::Ready)) => self.go_to(Step::Arrives, window, cx),
+            Step::Card(Some(CardIs::Ready)) => self.go_to(Step::Arrives, window, cx),
             Step::Card(_) => {}
         }
         cx.notify();

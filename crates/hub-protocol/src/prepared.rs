@@ -17,6 +17,9 @@ pub const SECRET: &str = "owner.txt";
 /// The app puts this empty file there if the card is only to bring the hub to the computer's own storage, which deletes
 /// what was there. Without it, the hub runs from the card.
 pub const OWN_STORAGE: &str = "own-storage.txt";
+/// What Home Assistant OS reads when it starts while the stick is in the same computer: whoever has one of these keys may
+/// sign in. The app puts its own there, see [`seed`].
+pub const LETS_IN: &str = "authorized_keys";
 /// The first start makes this file, so from then on the card can't make another hub.
 pub const INSTALLED: &str = "installed.txt";
 
@@ -32,6 +35,12 @@ pub struct Card {
 pub fn proof(secret: &str, hub: &HubKey) -> String {
     let key = blake3::derive_key("private-home-hub 2027 proof of a prepared hub", secret.as_bytes());
     BASE64URL_NOPAD.encode(blake3::keyed_hash(&key, &hub.0).as_bytes())
+}
+
+/// What the key is made of that the app shows to Home Assistant OS, to have it start the computer from the stick. It comes
+/// from the same secret, so that an app that was closed meanwhile still has it.
+pub fn seed(secret: &str) -> [u8; 32] {
+    blake3::derive_key("private-home-hub 2027 key for the system before a prepared hub", secret.as_bytes())
 }
 
 /// Whether this can be such a secret. Something that a person made up could be guessed from the [`proof`].
