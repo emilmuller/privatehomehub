@@ -1,6 +1,6 @@
 //! The floors and rooms of the home: the window where people name and sort them, and what the menu of a room does.
 
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -20,7 +20,12 @@ use hub_ui::{
 use hub_views::house::{Over, arranged, dragged, groups, ideas, place_in, things};
 use uuid::Uuid;
 
-use crate::{add, page::sign_of, signs, state::House};
+use crate::{
+    add,
+    page::{self, sign_of},
+    signs,
+    state::House,
+};
 
 /// What a thing is called on the screen.
 pub fn named(what: &str, id: Uuid) -> SharedString {
@@ -29,6 +34,7 @@ pub fn named(what: &str, id: Uuid) -> SharedString {
 
 /// Over the rooms that are on no floor, if there are any floors.
 pub const OTHER_ROOMS: &str = "Other rooms";
+const NO_FLOOR: &str = "No floor";
 const WIDTH: f32 = 460.;
 /// With so many rooms, nobody needs ideas any more.
 const ENOUGH: usize = 6;
@@ -48,11 +54,32 @@ pub fn open(window: &mut Window, cx: &mut App) {
 
 // What people do with one of them
 
-pub fn new_room(floor: Option<Uuid>, window: &mut Window, cx: &mut App) {
-    let make = move |name: String, cx: &mut App| {
-        ask_hub(async move |session: Session| session.add_room(&NewRoom { name, floor }).await, cx)
+/// Asks for the name of a new room and its floor, which is `floor` at first. Afterwards, somebody sees the page of the room
+/// if they want to `go` there, where they choose what is in it.
+pub fn new_room(floor: Option<Uuid>, go: bool, window: &mut Window, cx: &mut App) {
+    let layout = House::of(cx).read(cx).layout();
+    // The highest one is on top, as everywhere.
+    let floors: Vec<Option<Uuid>> = layout.floors.iter().rev().map(|floor| Some(floor.id)).chain([None]).collect();
+    let names = layout.floors.iter().rev().map(|floor| Picked::from(floor.name.clone()));
+    let names: Vec<Picked> = names.chain([NO_FLOOR.into()]).collect();
+    let selected = floors.iter().position(|one| *one == floor).unwrap_or(floors.len() - 1);
+    let chosen = Rc::new(Cell::new(floors[selected]));
+    let on_pick = {
+        let (chosen, floors) = (chosen.clone(), floors.clone());
+        move |index: usize| chosen.set(floors.get(index).copied().flatten())
     };
-    AskName::new("New room", "Name", "Create").ask(make, |_, _, _| {}, window, cx);
+    let make = move |name: String, cx: &mut App| {
+        let new = NewRoom { name, floor: chosen.get() };
+        ask_hub(async move |session: Session| session.add_room(&new).await, cx)
+    };
+    let then = move |room: Room, _: &mut Window, cx: &mut App| {
+        if go {
+            page::show_room(room.id, cx);
+        }
+    };
+    let ask = AskName::new("New room", "Name", "Create");
+    let ask = if layout.floors.is_empty() { ask } else { ask.choice("Floor", names, selected, on_pick) };
+    ask.ask(make, then, window, cx);
 }
 
 /// If `room` says so, that room goes there at once.
@@ -200,6 +227,10 @@ fn menu_of(id: Uuid, is_sorting: bool, place: Point<Pixels>, window: &mut Window
 
 /// The same for a floor. Only adults can change one.
 pub fn floor_menu(id: Uuid, place: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    menu_of_floor(id, false, place, window, cx);
+}
+
+fn menu_of_floor(id: Uuid, is_sorting: bool, place: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let layout = House::of(cx).read(cx).layout();
     let Some(at) = layout.floors.iter().position(|floor| floor.id == id) else { return };
     if !may_arrange(cx) {
@@ -211,7 +242,10 @@ pub fn floor_menu(id: Uuid, place: Point<Pixels>, window: &mut Window, cx: &mut 
             Picked::from("Rename").icon(Icon::Named("rename")),
             Box::new(move |window, cx| rename_floor(&floor, window, cx)),
         ),
-        (Picked::from("New room").icon(Icon::Add), Box::new(move |window, cx| new_room(Some(id), window, cx))),
+        (
+            Picked::from("New room").icon(Icon::Add),
+            Box::new(move |window, cx| new_room(Some(id), !is_sorting, window, cx)),
+        ),
     ];
     // The highest one is on top.
     if at + 1 < layout.floors.len() {
@@ -255,7 +289,7 @@ fn ask_floor(room: &Room, place: Point<Pixels>, window: &mut Window, cx: &mut Ap
         to(floor.name.clone(), Some(floor.id));
     }
     if !layout.floors.is_empty() {
-        to("No floor".into(), None);
+        to(NO_FLOOR.into(), None);
     }
     let new = Picked::from("New floor").icon(Icon::Add);
     let new = if options.is_empty() { new } else { new.divided() };
@@ -347,12 +381,12 @@ impl Arrange {
         let key = |what: &str| SharedString::from(format!("{what} {id:?}"));
         let more = id.map(|id| {
             let more = Button::icon_only(key("more"), Icon::More, format!("Options for {name}")).kind(Kind::Subtle);
-            more.on_click(move |event, window, cx| floor_menu(id, event.position(), window, cx))
+            more.on_click(move |event, window, cx| menu_of_floor(id, true, event.position(), window, cx))
         });
         // The buttons stand below each other, with and without a menu.
         let end = div().flex_none().min_w(style.metrics.control_height).children(more);
         let new = Button::icon_only(key("new"), Icon::Add, format!("New room in {name}")).kind(Kind::Subtle);
-        let new = new.on_click(move |_, window, cx| new_room(id, window, cx));
+        let new = new.on_click(move |_, window, cx| new_room(id, false, window, cx));
         let line = div()
             .id(key("floor"))
             .flex()
@@ -367,7 +401,7 @@ impl Arrange {
             .when_some(id, |this, id| {
                 this.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    floor_menu(id, event.position, window, cx);
+                    menu_of_floor(id, true, event.position, window, cx);
                 })
             });
         self.takes(line, Over::Floor(id), cx).into_any_element()
@@ -476,7 +510,7 @@ impl Render for Arrange {
         let new = div()
             .flex()
             .gap(px(4.))
-            .child(room.on_click(|_, window, cx| new_room(None, window, cx)))
+            .child(room.on_click(|_, window, cx| new_room(None, false, window, cx)))
             .child(floor.on_click(|_, window, cx| new_floor(None, window, cx)));
         let done = Button::new("done", "Done").primary().on_click(|_, window, cx| close_dialog(window, cx));
         div().flex().flex_col().gap(px(8.)).child(dialog_content(content, window, cx)).child(dialog_buttons(

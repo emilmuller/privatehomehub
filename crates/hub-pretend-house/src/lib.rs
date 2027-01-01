@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, f64::consts::TAU, path::Path as Folder, time::D
 use anyhow::Context;
 use axum::{Json, Router, extract::Path, routing::get};
 use hub_history::{History, Kind, Reading, Series};
-use hub_house::{Around, Matter, SmartHome, Waiting, serve, take_restored};
+use hub_house::{Around, Matter, Moves, SmartHome, Waiting, serve, take_restored};
 use hub_house_line::{Door, Row};
 use hub_matter::{
     Controller, Keys, Value,
@@ -149,7 +149,7 @@ impl PretendHouse {
 /// They have been there for a while.
 fn begin(folder: &Folder) -> anyhow::Result<()> {
     let home = SmartHome::open(folder)?;
-    home.take_over(&NAMES.map(|(node, name)| (node, name.to_owned())).into())?;
+    home.take_over(&NAMES.map(|(node, name)| (node, Moves { name: name.to_owned(), room: None })).into())?;
     let (rows, _) = home.follow();
     let ids = NAMES.map(|(_, name)| {
         let row = rows.iter().find(|row| row.name == name).expect("it was added");
