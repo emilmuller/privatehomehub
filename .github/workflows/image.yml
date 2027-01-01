@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v7
 
       # Older programs are good enough to try a change of the system around them.
-      - uses: actions/cache@v5
+      - uses: actions/cache/restore@v5
         id: programs
         with:
           path: programs
@@ -46,6 +46,13 @@ jobs:
           cp target/release/homehub-{server,background,smart-home} programs/
           strip programs/*
           rm -rf target
+
+      # Right away, because the card may still fail.
+      - uses: actions/cache/save@v5
+        if: steps.programs.outputs.cache-matched-key == ''
+        with:
+          path: programs
+          key: ${{ steps.programs.outputs.cache-primary-key }}
 
       - name: Make the card
         run: |

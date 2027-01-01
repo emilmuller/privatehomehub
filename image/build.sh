@@ -35,6 +35,9 @@ apt-get install -yq --no-install-recommends ca-certificates cpp device-tree-comp
     mmdebstrap mtools patch systemd-repart uuid-runtime xz-utils "${build_packages[@]}" > /dev/null
 get_sources
 
+say "Describing the board to Linux"
+make_device_tree "$work/board.dtb"
+
 say "Building the program that starts it"
 mkdir "$work/boot-loader"
 boot_loader "$work/boot-loader"
@@ -65,7 +68,7 @@ mkdir -p "$root/usr/share/homehub" "$root/usr/lib/homehub/device-tree/$(dirname 
 cp -r "$here/setup" "$root/usr/share/homehub/setup"
 cp -r "$programs" "$root/usr/lib/homehub/programs"
 chmod -R u=rwX,go=rX "$root/usr/lib/homehub/programs"
-make_device_tree "$root/usr/lib/homehub/device-tree/$device_tree"
+cp "$work/board.dtb" "$root/usr/lib/homehub/device-tree/$device_tree"
 
 start=$(uuidgen) setup=$(uuidgen) system=$(uuidgen)
 echo "$device_tree" > "$root/etc/kernel/devicetree"

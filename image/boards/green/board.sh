@@ -55,7 +55,7 @@ make_device_tree() { # <file for the result>
     local linux="$work/linux"
     mkdir "$linux"
     tar -C "$linux" --strip-components=1 -xf /usr/src/linux-source-6.12.tar.xz --wildcards \
-        '*/arch/arm64/boot/dts/rockchip/rk35*' '*/include/dt-bindings'
+        '*/arch/arm64/boot/dts/rockchip/*.dtsi' '*/include/dt-bindings'
     for one in "$patches"/linux/*.patch; do
         git -C "$linux" apply --include='*/rk3566-ha-green.dts' "$one" 2>> "$work/patches.log" || true
     done
