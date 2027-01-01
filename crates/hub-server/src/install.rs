@@ -80,7 +80,7 @@ async fn install_service(config: &Config, wishes: Wishes, say: impl Fn(&str)) ->
     // The hub goes on until everything is there, and then makes room itself, so that the smart home doesn't have to end.
     let goes_on = arguments.is_none()
         && config.data.is_none()
-        && hub_service::state() == Some(State::Runs)
+        && hub_service::state() == Some(hub_service::State::Runs)
         && is_update(&programs, &hub_service::data_folder()?, &wishes);
     if is_here && !goes_on {
         say(STOPPING);
