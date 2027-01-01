@@ -183,6 +183,22 @@ impl HubLogs {
         cx.notify();
     }
 
+    /// What the assistant is asked: about the lines that somebody has selected, or about everything that is shown.
+    fn question(&self, cx: &App) -> String {
+        let part = log_name(self.query.part);
+        let chosen = self.shown.read(cx).selected_value();
+        if !chosen.trim().is_empty() {
+            return format!(
+                "What do these lines from the logs (“{part}”) mean, and do I have to do anything?\n\n```\n{chosen}\n```"
+            );
+        }
+        let with = match self.query.with.as_str() {
+            "" => String::new(),
+            with => format!(" Look at the lines with “{with}” first."),
+        };
+        format!("Read the logs of the last days (“{part}”). Is something wrong, why, and what can I do?{with}")
+    }
+
     fn nothing(&self) -> &'static str {
         match (self.query.with.is_empty(), self.query.problems) {
             (false, _) => "No results",
@@ -245,6 +261,12 @@ impl Render for HubLogs {
                 this.is_copied = true;
                 cx.notify();
             }));
+        let ask = Button::new("ask", "Find the cause with AI").icon(Icon::Assistant).on_click(cx.listener(
+            |this, _, _, cx| {
+                let question = this.question(cx);
+                hub_chat_ui::ask(question, cx);
+            },
+        ));
         let ground = div().h(HEIGHT).rounded(px(10.)).overflow_hidden().bg(style.colors.code).py(px(12.)).child(lines);
         div()
             .flex()
@@ -252,6 +274,13 @@ impl Render for HubLogs {
             .gap(px(12.))
             .child(div().flex().flex_wrap().items_center().gap(px(10.)).children(parts).child(problems).child(search))
             .child(ground)
-            .child(div().flex().items_center().justify_between().child(div().children(earlier)).child(copy))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().children(earlier))
+                    .child(div().flex().gap(px(10.)).child(ask).child(copy)),
+            )
     }
 }

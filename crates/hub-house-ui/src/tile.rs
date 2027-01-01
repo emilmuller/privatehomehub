@@ -135,22 +135,20 @@ impl RenderOnce for DeviceTile {
         let shines = motion::follow(SharedString::from(format!("{key} shines")), shines, motion::USUAL, window, cx);
         let sign = signs::badge(&device, px(34.), &style);
         let tools = div().h(px(30.)).flex().items_center().gap(px(2.)).children(tools(&device, cx));
-        let text = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .child(div().text_strong(&style).truncate().child(device.name.clone()))
-            .child(
-                div()
-                    .text_caption(&style)
-                    .truncate()
-                    .map(|this| match &trouble {
-                        Some(_) => this.text_color(c.critical),
-                        None => this.text_color(c.text_secondary),
-                    })
-                    // It keeps its line, so that all names stand at the same height.
-                    .child(if said.is_empty() { "\u{a0}".into() } else { said.clone() }),
-            );
+        let name = div().text_strong(&style).child(device.name.clone());
+        let text = div().relative().flex().flex_col().map(|this| match said.is_empty() {
+            // Then the name can have both lines. All names begin at the same height.
+            true => {
+                let high = style.metrics.body.line + style.metrics.caption.line;
+                this.h(high).child(name.line_height(high / 2.).line_clamp(2).text_ellipsis())
+            }
+            false => this.child(name.truncate()).child(
+                div().text_caption(&style).truncate().child(said.clone()).text_color(match &trouble {
+                    Some(_) => c.critical,
+                    None => c.text_secondary,
+                }),
+            ),
+        });
 
         let (clicked, menued) = (device.clone(), device.clone());
         let radius = px(ROUND);
