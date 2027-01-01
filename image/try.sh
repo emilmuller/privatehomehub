@@ -39,7 +39,10 @@ apt-get install -yq --no-install-recommends bc bison ca-certificates device-tree
 say "Building U-Boot for the simulated computer"
 . "$here/boards/green/board.sh"
 git clone -q --depth 1 --branch "$u_boot" https://github.com/u-boot/u-boot "$work/u-boot"
-printf '%s\n' CONFIG_MMC=y CONFIG_CMD_MMC=y CONFIG_MMC_PCI=y CONFIG_MMC_SDHCI=y CONFIG_MMC_SDHCI_SDMA=y \
+# The simulated storage doesn't write into the memory itself. It stops for ever when it has to write more than 512 KiB to an
+# address that is a multiple of that, because it takes its own pause for a transfer that is still going on, see SDHC_SYSAD
+# in hw/sd/sdhci.c of QEMU. Whether that happens depends on where a file has its place.
+printf '%s\n' CONFIG_MMC=y CONFIG_CMD_MMC=y CONFIG_MMC_PCI=y CONFIG_MMC_SDHCI=y '# CONFIG_MMC_SDHCI_SDMA is not set' \
     '# CONFIG_ENV_IS_IN_FLASH is not set' > "$work/simulated.config"
 build_u_boot() { # <file for the result> <settings>...
     (
@@ -99,11 +102,8 @@ if [ "$way" = stick ]; then
     echo 'CONFIG_BOOTCOMMAND="setenv boot_targets mmc1 mmc0 nvme scsi usb; bootflow scan -lb"' > "$work/order.config"
     build_u_boot "$work/theirs.bin" "$ha/bootloader/uboot.config" "$ha/board/nabucasa/green/uboot.config" "$work/order.config"
     u_boot_at_start="$work/theirs.bin"
-    # The memory begins somewhere else here than in the Green. The simulated storage stops for ever when it has to transfer
-    # more than 512 KiB to an address that is a multiple of that, because it takes its own pause for a transfer that is
-    # still going on, see SDHC_SYSAD in hw/sd/sdhci.c of QEMU. So this loads next to it, and U-Boot moves it to where it
-    # belongs.
-    sed 's/@PLACE@/0x48001000/' "$here/start.cmd" > "$work/start.cmd"
+    # The memory begins somewhere else here than in the Green.
+    sed 's/@PLACE@/0x48000000/' "$here/start.cmd" > "$work/start.cmd"
     pack_script "$work/start.cmd" "$work/boot.scr"
     "$here/as-linux.py" "$work/ours.bin" "$work/u-boot.img"
     mcopy -o -i "$start" "$work/boot.scr" "$work/u-boot.img" ::/
