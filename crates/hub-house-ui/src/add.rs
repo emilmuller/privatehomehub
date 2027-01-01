@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 use crate::{
     appliance,
+    arrange::{choice_of_room, may_arrange},
     automations::AllAutomations,
     scan::{Scanned, Scanner, has_camera},
     signs,
@@ -177,9 +178,10 @@ async fn lend(_: Session, _: Uuid) -> Result<(), String> {
     Err("This version of the app can't use Bluetooth".into())
 }
 
-/// Opens the window for a new device, or the one that is open already.
-pub fn open(window: &mut Window, cx: &mut App) {
-    open_one_beside("add-device", "Add device", px(WIDTH), |window, cx| cx.new(|cx| Form::new(window, cx)), window, cx);
+/// Opens the window for a new device, or the one that is open already. The device can go into a room.
+pub fn open(room: Option<Uuid>, window: &mut Window, cx: &mut App) {
+    let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| Form::new(room, window, cx));
+    open_one_beside("add-device", "Add device", px(WIDTH), make, window, cx);
 }
 
 struct Form {
@@ -193,6 +195,9 @@ struct Form {
     wifi: [Entity<InputState>; 2],
     /// The new devices and what they are called. There can be more than one in one case.
     names: Vec<(Uuid, String, Entity<InputState>)>,
+    /// Where the new devices go, unless the hub still knows the room of one that was here before.
+    room: Option<Uuid>,
+    is_room_chosen: bool,
 }
 
 /// What the window is about at the moment.
@@ -205,7 +210,7 @@ enum Page {
 }
 
 impl Form {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(room: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let adds = Adds::of(cx);
         cx.observe(&adds, |_, _, cx| cx.notify()).detach();
         let house = House::of(cx);
@@ -238,7 +243,17 @@ impl Form {
         let code = field("1234-567-8901", false, Self::send_code);
         let wifi = [field("", false, Self::send_wifi), field("", true, Self::send_wifi)];
         code.update(cx, |code, cx| code.focus(window, cx));
-        Self { adds, has_camera: None, scanner: None, is_other_code: None, code, wifi, names: Vec::new() }
+        Self {
+            adds,
+            has_camera: None,
+            scanner: None,
+            is_other_code: None,
+            code,
+            wifi,
+            names: Vec::new(),
+            room,
+            is_room_chosen: false,
+        }
     }
 
     fn page(&self, cx: &App) -> Page {
@@ -488,7 +503,7 @@ impl Form {
                 let field = cx.new(|cx| InputState::new(window, cx).default_value(name.clone()));
                 cx.subscribe_in(&field, window, |this, _, event, window, cx| {
                     if let InputEvent::PressEnter { .. } = event {
-                        this.save_names(cx);
+                        this.save(cx);
                         close_dialog(window, cx);
                     }
                 })
@@ -503,6 +518,15 @@ impl Form {
             let label = if self.names.len() > 1 { format!("Name {}", index + 1) } else { "Name".to_owned() };
             Field::new(field, label)
         });
+        let this = cx.weak_entity();
+        let pick = move |room: Option<Uuid>, _: &mut Window, cx: &mut App| {
+            _ = this.update(cx, |this, cx| {
+                (this.room, this.is_room_chosen) = (room, true);
+                cx.notify();
+            });
+        };
+        let layout = may_arrange(cx).then(|| House::of(cx).read(cx).layout());
+        let room = layout.and_then(|layout| choice_of_room(&layout, self.room(cx), pick));
         let sign = div()
             .relative()
             .flex()
@@ -525,15 +549,15 @@ impl Form {
             .flex_col()
             .gap(px(16.))
             .child(heading)
-            .when(!self.names.is_empty(), |this| this.child(FormGroup::new().children(fields)))
+            .when(!self.names.is_empty(), |this| this.child(FormGroup::new().children(fields).children(room)))
             .children(switch.map(|switch| FormGroup::new().child(self.show_as(switch, cx))));
         page(content, window, cx).child(dialog_buttons(
             Button::new("done", "Done").primary().on_click(cx.listener(|this, _, window, cx| {
-                this.save_names(cx);
+                this.save(cx);
                 close_dialog(window, cx);
             })),
             Button::new("next", "Add another device").on_click(cx.listener(|this, _, window, cx| {
-                this.save_names(cx);
+                this.save(cx);
                 this.code.update(cx, |code, cx| code.set_value("", window, cx));
                 this.leave(cx);
             })),
@@ -552,20 +576,45 @@ impl Form {
                 if let Some((.., field)) = this.names.iter().find(|(id, ..)| *id == switch.id) {
                     switch.name = field.read(cx).value().trim().to_owned();
                 }
-                this.save_names(cx);
+                let room = this.room(cx);
+                this.save(cx);
                 close_dialog_then(window, cx, move |window, cx| {
-                    appliance::open_new(Some(&switch), switch.room_id, window, cx);
+                    appliance::open_new(Some(&switch), room, window, cx);
                 });
             }))
     }
 
-    fn save_names(&mut self, cx: &mut Context<Self>) {
+    /// Where the new devices are once this is saved.
+    fn room(&self, cx: &mut App) -> Option<Uuid> {
+        let house = House::of(cx).read(cx);
+        let now = || self.names.iter().find_map(|(id, ..)| house.device(*id)?.room_id);
+        let room = if self.is_room_chosen { self.room } else { now().or(self.room) };
+        // Somebody can remove it in the meantime.
+        room.filter(|id| house.layout().room(*id).is_some())
+    }
+
+    /// Ctrl+Z undoes all of it at once.
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let (room, may_move) = (self.room(cx), may_arrange(cx));
+        let house = House::of(cx);
+        let mut changes = Vec::new();
         for (id, before, field) in std::mem::take(&mut self.names) {
             let name = field.read(cx).value().trim().to_owned();
+            let mut change = ChangeDevice::default();
             if !name.is_empty() && name != before {
-                let change = ChangeDevice { name: Some(name), ..ChangeDevice::default() };
-                House::of(cx).update(cx, |house, cx| house.change(id, change, cx));
+                change.name = Some(name);
             }
+            let house = house.read(cx);
+            if may_move && house.device(id).is_some_and(|device| device.room_id != room) {
+                change.room_id = room;
+                change.room = Some(room.and_then(|id| Some(house.layout().room(id)?.name.clone())).unwrap_or_default());
+            }
+            if change != ChangeDevice::default() {
+                changes.push((id, change));
+            }
+        }
+        if !changes.is_empty() {
+            house.update(cx, |house, cx| house.change_all(changes, cx));
         }
     }
 }

@@ -12,9 +12,12 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+hub-keeper.workspace = true
 hub-setup.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
