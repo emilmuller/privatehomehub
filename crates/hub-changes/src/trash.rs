@@ -117,7 +117,6 @@ impl<T: Trash> Elsewhere for Deleted<T> {
                 if thing.restored_at.is_some() != again {
                     continue;
                 }
-                let name = thing.name.clone();
                 let done = match again {
                     false => self.trash.restore(viewer, thing).await,
                     true => {
@@ -128,7 +127,7 @@ impl<T: Trash> Elsewhere for Deleted<T> {
                     }
                 };
                 let is_done = done.unwrap_or_else(|error| {
-                    tracing::warn!("“{name}” could not be restored or deleted again: {error:#}");
+                    tracing::warn!("Something could not be restored or deleted again: {error:#}");
                     false
                 });
                 let turned: &mut Turned = turned.get_or_insert_default();

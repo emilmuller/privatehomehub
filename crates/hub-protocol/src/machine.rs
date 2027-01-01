@@ -27,6 +27,8 @@ pub struct Machine {
     pub now: Option<Moment>,
     /// One for every quarter of an hour that the hub has run, oldest first.
     pub day: Vec<Moment>,
+    /// The programs whose logs can be read.
+    pub logs: Vec<LogPart>,
 }
 
 /// In bytes.
@@ -46,4 +48,74 @@ pub struct Moment {
     /// The warmest place at the processor, in °C. Many computers don't say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub celsius: Option<f32>,
+}
+
+/// A program on the computer of the hub that writes down what it does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LogPart {
+    #[default]
+    Hub,
+    SmartHome,
+    /// The program that starts the other ones, and replaces them with a new version.
+    Keeper,
+    /// One that a newer hub has.
+    #[serde(other)]
+    Other,
+}
+
+impl LogPart {
+    pub const ALL: [Self; 3] = [Self::Hub, Self::SmartHome, Self::Keeper];
+}
+
+/// Which lines of a log somebody wants, from the newest on.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LogQuery {
+    pub part: LogPart,
+    /// Only warnings and errors.
+    pub problems: bool,
+    /// Only lines with this, whether it is written in capitals or not.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub with: String,
+    /// Only older ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<Timestamp>,
+}
+
+/// The newest lines of a log that somebody asked for.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LogPage {
+    /// Oldest first.
+    pub lines: Vec<LogLine>,
+    /// There are more before these.
+    pub has_earlier: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LogLine {
+    pub at: Timestamp,
+    #[serde(default)]
+    pub level: LogLevel,
+    /// Can have several lines of its own.
+    pub words: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LogLevel {
+    Error,
+    Warning,
+    /// Only for whoever develops the hub, and off unless they turn it on.
+    Detail,
+    #[default]
+    #[serde(other)]
+    Info,
+}
+
+impl LogLevel {
+    pub fn is_problem(self) -> bool {
+        matches!(self, Self::Error | Self::Warning)
+    }
 }

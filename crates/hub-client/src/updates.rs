@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use hub_protocol::{
-    machine::Machine,
+    machine::{LogPage, LogQuery, Machine},
     updates::{AutomaticUpdates, Updates},
 };
 use hub_release::{Download, Package, Part, Release, Sealed, save, unpack, version};
@@ -97,6 +97,11 @@ impl Session {
     /// How the computer is doing that the hub runs on. Only for administrators.
     pub async fn hub_computer(&self) -> Result<Machine, Error> {
         self.get("/hub/computer").await
+    }
+
+    /// The newest lines that one of the programs of the hub has written down. Only for administrators.
+    pub async fn hub_logs(&self, query: &LogQuery) -> Result<LogPage, Error> {
+        read(self.send(Method::GET, "/hub/computer/logs", |request| request.query(query)).await?).await
     }
 
     /// Whether the hub installs new versions by itself, at night.

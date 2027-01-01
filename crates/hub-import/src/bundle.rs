@@ -172,7 +172,7 @@ impl Bundle {
         let file = File::open(path).map_err(|error| error.to_string())?;
         // The usual reason is a download that stopped halfway.
         let mut zip = ZipArchive::new(BufReader::new(file)).map_err(|error| {
-            tracing::warn!("{name} does not open: {error}");
+            tracing::warn!("A file to import does not open: {error}");
             "It is incomplete. Download it again".to_owned()
         })?;
         // The same download twice, such as `takeout-001 (1).zip`, has the same content and is harmless.

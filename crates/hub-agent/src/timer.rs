@@ -535,9 +535,9 @@ async fn fire_due(account: &Arc<Account>) -> anyhow::Result<Duration> {
         .await?;
     // One slow web page should not hold up the rest.
     futures::future::join_all(due.into_iter().map(|row| async {
-        let title = row.title.clone();
+        let id = row.id;
         if let Err(error) = fire(account, row).await {
-            tracing::error!("The schedule “{title}” failed: {error:#}");
+            tracing::error!("The schedule {id} failed: {error:#}");
         }
     }))
     .await;

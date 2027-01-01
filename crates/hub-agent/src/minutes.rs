@@ -552,7 +552,7 @@ async fn check(account: &Account, talking: &Talking, lines: &[Line], facts: &[Fa
         for (instructions, question) in last_looks(&fact.text) {
             let answer = ask(account, talking, "whether it is worth keeping", instructions, question).await?;
             if !is_to_keep(&answer) {
-                tracing::info!("Something that was said is not kept, because of what it is: {answer}");
+                tracing::info!("Something that was said is not kept, because of what it is");
                 return anyhow::Ok(None);
             }
         }
@@ -725,7 +725,7 @@ async fn keep(account: &Account, memo: NewMemo) -> anyhow::Result<()> {
     let zone = account.zone().await?;
     match account.hub.wikis.remember(memo, &account.who_keeps_it(false), &zone).await {
         // Such as a number that nobody said.
-        Err(hub_wiki::WikiError::Refused(why)) => tracing::info!("Something that was said is not kept: {why}"),
+        Err(hub_wiki::WikiError::Refused(_)) => tracing::info!("Something that was said is not kept"),
         kept => drop(kept?),
     }
     Ok(())

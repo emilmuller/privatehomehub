@@ -52,7 +52,7 @@ pub(crate) async fn show(
     for earlier in before(reach.own, row).await? {
         if let Ok(ran) = attempt(&earlier.code).await {
             if go_back(reach.own, row, &words, &earlier).await? {
-                tracing::warn!("The screen {} is back to an earlier version: {problem}", row.name);
+                tracing::warn!("The screen {} is back to an earlier version: {problem}", row.id);
             }
             return Ok(ran);
         }
@@ -61,7 +61,7 @@ pub(crate) async fn show(
     if state.is_empty() && !is_done_by_someone {
         mark(reach.own, row.id, &words).await?;
     }
-    tracing::warn!("The screen {} does not work: {words}", row.name);
+    tracing::warn!("The screen {} does not work: {words}", row.id);
     Err(problem)
 }
 

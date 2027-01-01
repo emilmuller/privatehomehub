@@ -9493,6 +9493,7 @@ dependencies = [
  "jiff 1.1.1",
  "parking_lot 0.13.0",
  "sysinfo 0.40.5",
+ "tempfile",
  "tokio",
  "tracing",
 ]

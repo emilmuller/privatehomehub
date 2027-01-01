@@ -513,7 +513,7 @@ impl App {
             wikis,
             weather,
             updates,
-            machine: Machine::new(data),
+            machine: Machine::new(data, ground.programs.as_ref().map(|update| update.folder().to_owned())),
             about,
         };
         this.introduce();

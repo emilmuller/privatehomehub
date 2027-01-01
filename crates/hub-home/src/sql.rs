@@ -216,6 +216,12 @@ pub fn starts_with(statement: &str, words: &[&str]) -> bool {
     words.iter().any(|word| start.starts_with(word) && !start[word.len()..].starts_with(|c: char| c.is_alphanumeric()))
 }
 
+/// What kind of statement it is, such as `create view`, for the log. The rest of it can say what somebody keeps for
+/// themselves.
+pub(crate) fn kind_of(statement: &str) -> String {
+    statement.split_whitespace().take(2).collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
 /// The statements of a script. A semicolon in a text, a name, a comment or the body of a function ends nothing.
 pub fn split(script: &str) -> Vec<&str> {
     let bytes = script.as_bytes();

@@ -82,7 +82,7 @@ impl Screens {
             let viewer = self.viewer(asking, None).await?;
             let ran = run(self.reach_of(audience, to), &row.code, &viewer, Map::new(), Task::Look).await;
             if let Err(ScreenError::Broken(problem)) = ran {
-                tracing::info!("“{}” doesn't work for others: {problem}", row.name);
+                tracing::info!("The screen {} doesn't work for others: {problem}", row.id);
                 move_between(to, home, &moving).await.map_err(told)?;
                 return refuse("This page only works with your own data. Ask the assistant to change it");
             }

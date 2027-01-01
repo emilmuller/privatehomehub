@@ -216,7 +216,7 @@ impl Programs {
         }
         problems.dedup();
         if !problems.is_empty() {
-            tracing::info!(?problems, "a program has mistakes, and nobody sees it");
+            tracing::info!(problems = problems.len(), "a program has mistakes, and nobody sees it");
         }
         problems
     }

@@ -28,6 +28,7 @@ use crate::{
         triggers_of,
     },
     rooms::{Kept, until_kept},
+    sql,
 };
 
 /// Every table of our own, with what it is for. Each feature keeps a list of what it has done, which starts with `_`.
@@ -262,7 +263,7 @@ async fn bring_once(home: &Home, copy: &DataCopy) -> Result<(BroughtData, Kept)>
     let on_top = harmless(copy.on_top.clone());
     let not_made = make(&mut tx, not_made.into_iter().chain(on_top).collect()).await?;
     for statement in &not_made {
-        tracing::warn!("A part of an export was left out: {}", statement.chars().take(200).collect::<String>());
+        tracing::warn!("A part of an export was left out: {}", sql::kind_of(statement));
     }
     Ok((brought, home.keeps(tx, begun).await?))
 }

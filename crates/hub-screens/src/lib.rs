@@ -529,7 +529,7 @@ impl Screens {
                     audience: kept.audience,
                     open: offered.open,
                 })),
-                Err(error) => tracing::warn!("The screen {} cannot say which widgets it has: {error}", row.name),
+                Err(error) => tracing::warn!("The screen {} cannot say which widgets it has: {error}", row.id),
             }
         }
         Ok(widgets)

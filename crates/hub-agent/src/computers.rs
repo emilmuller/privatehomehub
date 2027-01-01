@@ -579,8 +579,8 @@ impl Account {
         let ask = Ask::LookAround { conversation, folder: computer.folder.clone() };
         match self.answer_of(computer.device_id, ask, LONGEST).await? {
             Told::Well { answer } => serde_json::from_value(answer).ok(),
-            Told::Wrong { why } => {
-                tracing::info!("The AI does not know what lies in a folder: {why}");
+            Told::Wrong { .. } => {
+                tracing::info!("The AI does not know what lies in a folder");
                 None
             }
         }

@@ -3,10 +3,12 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Hsla, PathBuilder, Task, Window, canvas, div, point, px};
 use hub_app::{Loaded, Part, Section, Seen};
-use hub_client::protocol::machine::Machine;
-use hub_ui::{ActiveStyle, Card, Icon, Notice, Tone, page, region, row, row_icon, share_ring, smooth};
+use hub_client::protocol::machine::{LogPart, Machine};
+use hub_ui::{ActiveStyle, Card, Icon, Notice, Tone, leads_to, page, region, row, row_icon, share_ring, smooth};
 use hub_views::machine::{self as words, Share};
 use jiff::ZonedDateTime;
+
+use super::hub_logs;
 
 /// As often as the hub looks itself.
 const EVERY: Duration = Duration::from_secs(10);
@@ -17,7 +19,11 @@ pub const HUB_COMPUTER: Section =
         .setting()
         .for_administrators()
         .also("server, processor, cpu, memory, ram, storage, disk full, temperature, slow, hot, uptime, hub-datamaskin")
-        .parts(&[Part::of("Processor", Icon::Chip), Part::of("Storage", Icon::Disk)]);
+        .parts(&[
+            Part::of("Processor", Icon::Chip),
+            Part::of("Storage", Icon::Disk),
+            Part::of("Logs", Icon::Named("notes")),
+        ]);
 
 /// How the computer is doing that the hub runs on. Often nobody sits at it, so this is the only place to see it.
 pub struct HubComputer {
@@ -57,6 +63,13 @@ impl HubComputer {
                 .when(is_hot, |this| this.text_color(style.colors.waiting_text));
             row(icon, "Temperature", words, Vec::new(), false, cx)
         });
+        let parts: Vec<_> = machine.logs.iter().copied().filter(|part| *part != LogPart::Other).collect();
+        let logs = (!parts.is_empty()).then(|| {
+            let words = "What the programs of your hub have written down in the last 14 days. Helps to find out why \
+                something didn't work.";
+            let row = row(row_icon(Icon::Named("notes"), cx), "Logs", words, Vec::new(), false, cx);
+            leads_to(row, "logs", "Logs", move |_, window, cx| hub_logs::open(parts.clone(), window, cx), cx)
+        });
         let troubles =
             words::troubles(machine).into_iter().map(|(title, words)| Notice::new(Tone::Caution, title).text(words));
         div().flex().flex_col().gap(px(16.)).child(smooth("trouble").in_gap(px(16.)).children(troubles)).child(
@@ -64,7 +77,8 @@ impl HubComputer {
                 .flush()
                 .child(row(row_icon(Icon::Named("computer"), cx), title, about, Vec::new(), true, cx))
                 .children(words::shares(machine).into_iter().map(share))
-                .children(heat),
+                .children(heat)
+                .children(logs),
         )
     }
 }

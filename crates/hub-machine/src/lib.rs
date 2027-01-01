@@ -1,6 +1,7 @@
 //! How the computer is doing that the hub runs on: how busy, full and warm it is, now and during the last day. It is often
 //! a small box without a screen, so the app shows it to whoever looks after the hub.
 
+mod logs;
 mod sensors;
 
 use std::{
@@ -12,16 +13,16 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{FromRef, State},
+    extract::{FromRef, Query, State},
     routing::get,
 };
-use hub_protocol::machine::{Machine as Overview, Moment, Space};
+use hub_protocol::machine::{LogPage, LogQuery, Machine as Overview, Moment, Space};
 use hub_web::{Administrator, ApiError, Gate};
 use jiff::Timestamp;
 use parking_lot::Mutex;
 use sysinfo::{DiskRefreshKind, Disks};
 
-use crate::sensors::Sensors;
+use crate::{logs::Logs, sensors::Sensors};
 
 /// Each look takes a millisecond or so.
 const PAUSE: Duration = Duration::from_secs(10);
@@ -37,6 +38,7 @@ pub struct Machine(Arc<Inner>);
 struct Inner {
     /// Where the hub keeps its data.
     data: PathBuf,
+    logs: Logs,
     since: Timestamp,
     seen: Mutex<Seen>,
 }
@@ -77,9 +79,10 @@ fn together(all: &[Moment]) -> Option<Moment> {
 }
 
 impl Machine {
-    /// `data` is the folder of the hub.
-    pub fn new(data: &Path) -> Self {
-        Self(Arc::new(Inner { data: data.to_owned(), since: Timestamp::now(), seen: Mutex::default() }))
+    /// `data` is the folder of the hub, and `keeper` the one where the keeper writes its log, if there is one.
+    pub fn new(data: &Path, keeper: Option<PathBuf>) -> Self {
+        let logs = Logs::new(data, keeper);
+        Self(Arc::new(Inner { data: data.to_owned(), logs, since: Timestamp::now(), seen: Mutex::default() }))
     }
 
     /// Looks for as long as the hub runs.
@@ -118,6 +121,12 @@ impl Machine {
         tokio::task::spawn_blocking(move || storage_at(&this.0.data)).await.ok().flatten()
     }
 
+    /// What one of the programs has written down.
+    pub async fn logs(&self, query: LogQuery) -> LogPage {
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || this.0.logs.read(&query)).await.unwrap_or_default()
+    }
+
     pub async fn overview(&self) -> Overview {
         let about = sensors::about();
         let (storage, on_card) = self.storage().await.unzip();
@@ -128,6 +137,7 @@ impl Machine {
             hub_since: Some(self.0.since),
             now: seen.now,
             day: seen.day.iter().copied().collect(),
+            logs: self.0.logs.parts(),
             ..about.clone()
         }
     }
@@ -158,11 +168,22 @@ struct RouterState {
 
 /// For whoever looks after the hub.
 pub fn router(gate: Gate, machine: Machine) -> Router {
-    Router::new().route("/hub/computer", get(overview)).with_state(RouterState { gate, machine })
+    Router::new()
+        .route("/hub/computer", get(overview))
+        .route("/hub/computer/logs", get(logs))
+        .with_state(RouterState { gate, machine })
 }
 
 async fn overview(State(machine): State<Machine>, _: Administrator) -> Result<Json<Overview>, ApiError> {
     Ok(Json(machine.overview().await))
+}
+
+async fn logs(
+    State(machine): State<Machine>,
+    _: Administrator,
+    Query(query): Query<LogQuery>,
+) -> Result<Json<LogPage>, ApiError> {
+    Ok(Json(machine.logs(query).await))
 }
 
 #[cfg(test)]

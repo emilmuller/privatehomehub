@@ -269,9 +269,12 @@ impl Around for Doors {
 
     fn log(&self, file: Option<&str>, is_problem: bool, words: &str) {
         let Some(home) = self.home() else { return };
-        match is_problem {
-            true => tracing::warn!(rule = file, "{words}"),
-            false => tracing::info!(rule = file, "{words}"),
+        // Whoever looks after the hub reads its log, and what a personal automation says is only for its owner.
+        if !file.is_some_and(|file| home.0.rules.is_private(file)) {
+            match is_problem {
+                true => tracing::warn!(rule = file, "{words}"),
+                false => tracing::info!(rule = file, "{words}"),
+            }
         }
         let (at, file) = (Timestamp::now(), file.map(str::to_owned));
         home.0.rules.note(RuleLine { at, file, is_problem, words: words.into(), ..RuleLine::default() });

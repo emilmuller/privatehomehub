@@ -214,7 +214,11 @@ impl Screens {
         };
         if !is_agreed(&ran) {
             let read = ran.used;
-            tracing::warn!(?read, "“{}” reads more than it was shared with, so other homes don't see it", row.name);
+            tracing::warn!(
+                ?read,
+                "The screen {} reads more than it was shared with, so other homes don't see it",
+                row.id
+            );
             return Ok(waits());
         }
         let mut look = ran.looks.pop().ok_or(ScreenError::NotFound)?;

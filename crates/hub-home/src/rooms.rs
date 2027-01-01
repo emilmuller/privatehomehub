@@ -47,6 +47,7 @@ use crate::{
     preview::fits_in,
     shared::{EVERYBODY, unshare},
     someone::{follow_turned, know},
+    sql,
     taking::{self, Shape},
     undo::{self, Change, Recorded, Recording},
 };
@@ -793,7 +794,8 @@ impl Room {
         let (made, gone) = made::shape(&mut there).await?;
         if !made.is_empty() {
             for statement in made::build(&mut here, &self.hub_shape.shape, &Shape::default(), &made).await? {
-                tracing::error!("Something that an assistant has made does not work any more: {statement}");
+                let kind = sql::kind_of(&statement);
+                tracing::error!("Something that an assistant has made does not work any more: {kind}");
             }
         }
         let ties = made::ties_to_hub(&mut here, &self.hub_shape.shape).await?;

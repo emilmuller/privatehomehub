@@ -3,6 +3,7 @@ mod background;
 mod customize;
 mod home_screen;
 mod hub_computer;
+mod hub_logs;
 mod licenses;
 mod people;
 mod privacy;

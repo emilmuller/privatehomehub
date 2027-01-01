@@ -553,7 +553,7 @@ impl Account {
             .fetch_optional(&self.books.pool)
             .await?;
         let accounts = self.hub.post.accounts_of(&who.unwrap_or_default()).await.unwrap_or_else(|error| {
-            tracing::warn!("Nobody at home hears that “{title}”: {error:#}");
+            tracing::warn!("Nobody at home hears what the assistant wants to tell: {error:#}");
             Vec::new()
         });
         for account in accounts {

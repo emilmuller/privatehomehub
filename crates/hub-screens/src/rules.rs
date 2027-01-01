@@ -170,7 +170,7 @@ impl Screens {
                 // The new version tells of itself, and one that nothing helps rests until then.
                 Err(ScreenError::Broken(_) | ScreenError::Unshown(_) | ScreenError::Refused(_)) => {}
                 Err(error) => {
-                    tracing::warn!("The rule of {} has to wait: {error}", rule.row.name);
+                    tracing::warn!("The rule of the screen {} has to wait: {error}", rule.row.id);
                     rule.due = Some(Instant::now() + LATER);
                 }
             }
@@ -204,8 +204,8 @@ impl Screens {
             return Err(ScreenError::Broken(problem.into()));
         }
         let ran = heal::show(reach, &rule.row, &viewer, &Map::new(), || Task::Rule).await;
-        if let Err(ScreenError::Refused(words)) = &ran {
-            tracing::info!("The rule of {} did nothing: {words}", rule.row.name);
+        if let Err(ScreenError::Refused(_)) = &ran {
+            tracing::info!("The rule of the screen {} did nothing, because the screen refused it", rule.row.id);
         }
         let ran = ran?;
         if ran.has_changed {

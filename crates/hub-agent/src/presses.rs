@@ -454,7 +454,7 @@ impl<'a> Presses<'a> {
             self.account.show_queue(talk.shown.id).await
         };
         if let Err(error) = posted.await {
-            tracing::warn!("The assistant doesn't hear what was done with “{}”: {error:#}", self.place.name);
+            tracing::warn!("The assistant doesn't hear what was done with a screen: {error:#}");
         }
     }
 }

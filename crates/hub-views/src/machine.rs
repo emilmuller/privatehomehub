@@ -1,7 +1,9 @@
 //! How the computer of the hub is doing, in words.
 
-use hub_protocol::machine::{Machine, Moment, Space};
-use hub_words::{Region, size};
+use std::ops::Range;
+
+use hub_protocol::machine::{LogLevel, LogLine, LogPart, Machine, Moment, Space};
+use hub_words::{Region, day_name, size};
 use jiff::{Timestamp, ZonedDateTime};
 
 /// From here on, small computers slow down to cool off.
@@ -103,6 +105,62 @@ fn is_almost_full(space: Space) -> bool {
     space.free < ALMOST_FULL.min(space.total / 10)
 }
 
+/// What people call a program that has a log.
+pub fn log_name(part: LogPart) -> &'static str {
+    match part {
+        LogPart::Hub => "Hub",
+        LogPart::SmartHome => "Smart home",
+        LogPart::Keeper => "Startup and updates",
+        LogPart::Other => "Other",
+    }
+}
+
+/// A log as one text, to read, search and copy.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LogText {
+    pub text: String,
+    /// How many rows it has.
+    pub rows: usize,
+    /// The rows of each warning and error.
+    pub problems: Vec<(Range<usize>, LogLevel)>,
+}
+
+impl LogText {
+    /// Every day has a heading, and every line the time that it is for whoever reads it.
+    pub fn of(lines: &[LogLine], now: &ZonedDateTime, region: &Region) -> Self {
+        let clock = if region.clock_24 { "%H:%M:%S" } else { "%-I:%M:%S %P" };
+        let (mut rows, mut problems, mut day) = (Vec::new(), Vec::new(), None);
+        for line in lines {
+            let at = line.at.to_zoned_datetime(now.time_zone().clone());
+            if day != Some(at.date()) {
+                if day.is_some() {
+                    rows.push(String::new());
+                }
+                day = Some(at.date());
+                rows.push(day_name(at.date(), now.date()));
+            }
+            let level = match line.level {
+                LogLevel::Error => "Error: ",
+                LogLevel::Warning => "Warning: ",
+                LogLevel::Info | LogLevel::Detail => "",
+            };
+            let first = rows.len();
+            let mut words = line.words.lines();
+            rows.push(format!("{}  {level}{}", at.strftime(clock), words.next().unwrap_or_default()));
+            rows.extend(words.map(|more| format!("    {more}")));
+            if line.level.is_problem() {
+                problems.push((first..rows.len(), line.level));
+            }
+        }
+        Self { text: rows.join("\n"), rows: rows.len(), problems }
+    }
+
+    pub fn level_of(&self, row: usize) -> Option<LogLevel> {
+        let at = self.problems.partition_point(|(rows, _)| rows.end <= row);
+        self.problems.get(at).filter(|(rows, _)| rows.contains(&row)).map(|(_, level)| *level)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +216,23 @@ mod tests {
         let silent = Machine::default();
         assert!(shares(&silent).is_empty() && troubles(&silent).is_empty());
         assert!(heat(&silent, &Region::from_locale("nb-NO")).is_none());
+    }
+
+    #[test]
+    fn a_log_says_when_it_was_for_whoever_reads_it() {
+        let line = |at: &str, level, words: &str| LogLine { at: at.parse().unwrap(), level, words: words.into() };
+        let lines = [
+            line("2026-12-31T22:59:59Z", LogLevel::Info, "Before midnight"),
+            line("2026-12-31T23:00:01Z", LogLevel::Error, "it crashed\nat a place"),
+            line("2027-01-01T12:00:00Z", LogLevel::Warning, "The antenna is gone"),
+        ];
+        let now: ZonedDateTime = "2027-01-01T15:00[Europe/Oslo]".parse().unwrap();
+        let log = LogText::of(&lines, &now, &Region::from_locale("nb-NO"));
+        let text = "Yesterday\n23:59:59  Before midnight\n\nToday\n00:00:01  Error: it crashed\n    at a place\n\
+                    13:00:00  Warning: The antenna is gone";
+        assert_eq!((log.text.as_str(), log.rows), (text, 7));
+        let levels: Vec<_> = (0..log.rows).map(|row| log.level_of(row)).collect();
+        let (error, warning) = (Some(LogLevel::Error), Some(LogLevel::Warning));
+        assert_eq!(levels, [None, None, None, None, error, error, warning]);
     }
 }
