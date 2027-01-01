@@ -10,9 +10,7 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, SharedString, Window, div, px, relative};
-use hub_app::{
-    Account, AskHub, CONNECTIONS, Loaded, Offer, ask_file, failure, go_to, keep, online_aside,
-};
+use hub_app::{Account, AskHub, CONNECTIONS, Loaded, Offer, ask_file, failure, go_to, keep, online_aside};
 use hub_client::{
     Error, Progress, Session,
     protocol::house::{InBackup, OLD_AUTOMATIONS, WaitingAutomation},
@@ -22,7 +20,7 @@ use hub_ui::{
     dialog_buttons, dialog_content, open_one_beside, progress_ring, row, row_icon, section_with, smooth, steps,
 };
 use hub_views::house::importing::{
-    self as told, Found, FoundKind, after_import, ask_to_set_up, before_import, has_something, in_backup,
+    self as told, Found, FoundKind, after_import, ask_to_set_up, before_import, import_button, in_backup,
 };
 use uuid::Uuid;
 
@@ -64,7 +62,7 @@ enum Now {
     /// The hub looks into it.
     Reads(Uuid),
     Ready(Uuid, InBackup),
-    Imports(InBackup),
+    Imports,
     Done(InBackup),
 }
 
@@ -137,10 +135,10 @@ impl Import {
     }
 
     fn import(&mut self, cx: &mut Context<Self>) {
-        let Now::Ready(id, found) = &self.now else { return };
-        let (session, id, found) = (Account::session(cx), *id, found.clone());
+        let Now::Ready(id, _) = &self.now else { return };
+        let (session, id) = (Account::session(cx), *id);
         let import = async move { session.finish_import(id).await };
-        self.step(Now::Imports(found.clone()), import, move |this, (), _| this.now = Now::Done(found), cx);
+        self.step(Now::Imports, import, move |this, found, _| this.now = Now::Done(found), cx);
     }
 
     /// Begins anew. The hub deletes the backup.
@@ -149,7 +147,7 @@ impl Import {
         let id = match &self.now {
             Now::Uploads(_, sent) => sent.lock().unwrap_or_else(PoisonError::into_inner).map(|(id, _)| id),
             Now::Reads(id) | Now::Ready(id, _) => Some(*id),
-            Now::Nothing | Now::Imports(_) | Now::Done(_) => None,
+            Now::Nothing | Now::Imports | Now::Done(_) => None,
         };
         (self.now, self.trouble) = (Now::Nothing, None);
         if let Some(id) = id {
@@ -254,7 +252,6 @@ impl Form {
 
     fn found(&self, found: &InBackup, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let lines = in_backup(found);
-        let has_devices = lines.iter().any(|one| one.kind == FoundKind::Devices);
         let rows = lines.iter().enumerate().map(|(index, one)| found_row(one, index == 0, cx));
         let problem = found.problem.clone().map(|words| Notice::new(Tone::Caution, words));
         let before = before_import(found)
@@ -266,12 +263,11 @@ impl Form {
             .children(problem)
             .when(!lines.is_empty(), |this| this.child(Card::new().flush().children(rows.collect::<Vec<_>>())))
             .children(before);
-        let name = if has_devices { "Import" } else { "Import automations" };
         let import = cx.listener(|this: &mut Self, _, _, cx| this.import.update(cx, |import, cx| import.import(cx)));
         let other = self.cancel("Choose another backup", cx);
-        let main = match has_something(found) {
-            true => Button::new("import", name).primary().on_click(import),
-            false => Button::new("close", "Close").on_click(|_, window, cx| close_dialog(window, cx)),
+        let main = match import_button(found) {
+            Some(name) => Button::new("import", name).primary().on_click(import),
+            None => Button::new("close", "Close").on_click(|_, window, cx| close_dialog(window, cx)),
         };
         page(content, window, cx).child(dialog_buttons(main, other, None, cx))
     }
@@ -294,13 +290,22 @@ impl Form {
             .min_w_0()
             .child(div().text_subtitle(&style).child("Import complete"))
             .child(div().text_body(&style).text_color(style.colors.text_secondary).child(after_import(found)));
-        let next = in_backup(found).into_iter().filter(|one| one.kind == FoundKind::Plugin);
-        let next = next.enumerate().map(|(index, one)| {
-            let add = Button::new(("plugin", index), "Add plugin").on_click(|_, window, cx| {
-                close_dialog(window, cx);
-                go_to(CONNECTIONS, cx);
+        let next = in_backup(found).into_iter().filter_map(|one| match one.kind {
+            FoundKind::Connected => Some((one, None)),
+            FoundKind::Failed => Some((one, Some("Sign in"))),
+            FoundKind::Plugin => Some((Found { about: String::new(), ..one }, Some("Add plugin"))),
+            _ => None,
+        });
+        let next = next.enumerate().map(|(index, (one, button))| {
+            let button = button.map(|name| {
+                let open = Button::new(("plugin", index), name).on_click(|_, window, cx| {
+                    close_dialog(window, cx);
+                    go_to(CONNECTIONS, cx);
+                });
+                open.into_any_element()
             });
-            row(row_icon(icon(one.kind), cx), one.title, "", vec![add.into_any_element()], index == 0, cx)
+            let buttons = button.into_iter().collect();
+            row(row_icon(icon(one.kind), cx), one.title, one.about, buttons, index == 0, cx)
         });
         let next: Vec<_> = next.collect();
         let content = div()
@@ -330,7 +335,8 @@ fn icon(kind: FoundKind) -> Icon {
         FoundKind::Network => Icon::Named("router"),
         FoundKind::History => Icon::History,
         FoundKind::Automations => Icon::Named(AUTOMATION),
-        FoundKind::Plugin => Icon::Named("plug"),
+        FoundKind::Plugin | FoundKind::Connected => Icon::Named("plug"),
+        FoundKind::Failed => Icon::Warning,
         FoundKind::Unknown => Icon::Info,
     }
 }
@@ -366,7 +372,7 @@ impl Render for Form {
             }
             Now::Reads(_) => Page::Goes("Reading the backup", "This can take a minute".into(), None, true),
             Now::Ready(_, found) => Page::Found(found.clone()),
-            Now::Imports(_) => Page::Goes("Importing", "This can take a minute".into(), None, false),
+            Now::Imports => Page::Goes("Importing", "This can take a minute".into(), None, false),
             Now::Done(found) => Page::Done(found.clone()),
         };
         match shown {
@@ -424,7 +430,14 @@ impl Waiting {
                 .kind(Kind::Subtle)
                 .on_click(move |_, _, cx| waiting.update(cx, |this, cx| this.dismiss(id, cx)));
             let actions = vec![dismiss.into_any_element(), set_up.into_any_element()];
-            row(row_icon(Icon::Named(AUTOMATION), cx), one.name.clone(), told::waiting_kind(one), actions, index == 0, cx)
+            row(
+                row_icon(Icon::Named(AUTOMATION), cx),
+                one.name.clone(),
+                told::waiting_kind(one),
+                actions,
+                index == 0,
+                cx,
+            )
         });
         let rows: Vec<_> = rows.collect();
         let words = "These don't run on your hub yet. The assistant can write them for it.";

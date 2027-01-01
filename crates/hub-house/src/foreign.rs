@@ -3,25 +3,74 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use hub_protocol::house::{Meaning, OldAutomation, OldKind, OtherSystem};
+use hub_protocol::house::{Link, Meaning, OldAutomation, OldKind, OtherSystem};
 use serde_json::{Value as Json, json};
 
 /// They come with Home Assistant, or are no devices.
 const NOT_ONE: &[&str] = &[
-    "matter", "thread", "otbr", "mobile_app", "sun", "met", "backup", "hassio", "homeassistant", "google_translate",
-    "radio_browser", "shopping_list", "local_todo", "local_calendar", "hacs", "analytics_insights", "cloud", "go2rtc",
-    "homeassistant_hardware", "homeassistant_green", "homeassistant_yellow", "homeassistant_sky_connect",
-    "homeassistant_connect_zbt2", "bluetooth", "workday", "season", "moon", "time_date", "version", "upnp", "dhcp",
+    "matter",
+    "thread",
+    "otbr",
+    "mobile_app",
+    "sun",
+    "met",
+    "backup",
+    "hassio",
+    "homeassistant",
+    "google_translate",
+    "radio_browser",
+    "shopping_list",
+    "local_todo",
+    "local_calendar",
+    "hacs",
+    "analytics_insights",
+    "cloud",
+    "go2rtc",
+    "homeassistant_hardware",
+    "homeassistant_green",
+    "homeassistant_yellow",
+    "homeassistant_sky_connect",
+    "homeassistant_connect_zbt2",
+    "bluetooth",
+    "workday",
+    "season",
+    "moon",
+    "time_date",
+    "version",
+    "upnp",
+    "dhcp",
 ];
 /// They work something out, and are no devices either.
 const HELPERS: &[&str] = &[
-    "derivative", "filter", "generic_hygrostat", "generic_thermostat", "group", "history_stats", "integration", "min_max",
-    "mold_indicator", "random", "statistics", "switch_as_x", "template", "threshold", "tod", "trend", "utility_meter",
+    "derivative",
+    "filter",
+    "generic_hygrostat",
+    "generic_thermostat",
+    "group",
+    "history_stats",
+    "integration",
+    "min_max",
+    "mold_indicator",
+    "random",
+    "statistics",
+    "switch_as_x",
+    "template",
+    "threshold",
+    "tod",
+    "trend",
+    "utility_meter",
 ];
 const THERMOSTATS: &[&str] = &["generic_thermostat", "generic_hygrostat"];
 /// Values that people set, each kind in a file of its own.
 const VALUES: &[&str] = &[
-    "counter", "input_boolean", "input_button", "input_datetime", "input_number", "input_select", "input_text", "schedule",
+    "counter",
+    "input_boolean",
+    "input_button",
+    "input_datetime",
+    "input_number",
+    "input_select",
+    "input_text",
+    "schedule",
     "timer",
 ];
 /// What nobody else has to know, in case somebody has written it down there.
@@ -91,11 +140,9 @@ impl Files {
         let names = Names::new(self);
         let is_off = self.turned_off();
         let mut all = Vec::new();
-        for (text, kind) in [
-            (&self.automations, OldKind::Automation),
-            (&self.scripts, OldKind::Script),
-            (&self.scenes, OldKind::Scene),
-        ] {
+        for (text, kind) in
+            [(&self.automations, OldKind::Automation), (&self.scripts, OldKind::Script), (&self.scenes, OldKind::Scene)]
+        {
             for item in items(text, kind != OldKind::Script) {
                 let id = match kind {
                     OldKind::Script => item.split(':').next().map(str::to_owned),
@@ -143,13 +190,22 @@ impl Files {
         off.filter_map(|one| one["attributes"]["id"].as_str()).collect()
     }
 
+    /// What Home Assistant is connected with and nobody has turned off.
+    fn in_use(&self) -> impl Iterator<Item = &Json> {
+        list(&self.entries, "entries").filter(|entry| entry["disabled_by"].is_null() && entry["source"] != "ignore")
+    }
+
+    /// What it has kept for each connection with this service, which can be a password.
+    pub fn saved_for(&self, service: &str) -> Vec<Json> {
+        self.in_use().filter(|entry| text(entry, "domain") == service).map(|entry| entry["data"].clone()).collect()
+    }
+
     /// Everything else that has devices, those with the most first.
     pub fn others(&self) -> Vec<OtherSystem> {
         let mut all = BTreeMap::<&str, usize>::new();
-        for entry in list(&self.entries, "entries") {
+        for entry in self.in_use() {
             let domain = text(entry, "domain");
-            let is_in_use = entry["disabled_by"].is_null() && entry["source"] != "ignore";
-            if !is_in_use || NOT_ONE.contains(&domain) || HELPERS.contains(&domain) {
+            if NOT_ONE.contains(&domain) || HELPERS.contains(&domain) {
                 continue;
             }
             let is_from_here = |device: &&Json| {
@@ -163,7 +219,7 @@ impl Files {
         }
         let mut all: Vec<_> = all
             .into_iter()
-            .map(|(key, devices)| OtherSystem { key: key.into(), name: name_of(key), devices, plugin: None })
+            .map(|(key, devices)| OtherSystem { key: key.into(), name: name_of(key), devices, link: Link::Unknown })
             .collect();
         all.sort_by_key(|one| std::cmp::Reverse(one.devices));
         all
@@ -357,12 +413,17 @@ mod tests {
                 .into(),
         );
         take("data/scripts.yaml", "good_night:\n  alias: Good night\n  sequence:\n  - action: light.turn_off\n".into());
-        take("./data/blueprints/automation/homeassistant/motion_light.yaml", "blueprint:\n  name: Motion light\n".into());
+        take(
+            "./data/blueprints/automation/homeassistant/motion_light.yaml",
+            "blueprint:\n  name: Motion light\n".into(),
+        );
         let entries = json!({ "data": { "entries": [
             { "entry_id": "t", "domain": "generic_thermostat", "title": "Bedroom", "disabled_by": null, "source": "user",
               "options": { "heater": "switch.heater", "target_sensor": "sensor.bedroom" } },
             { "entry_id": "z", "domain": "zha", "title": "ZBT-1", "disabled_by": null, "source": "usb" },
-            { "entry_id": "m", "domain": "melcloud", "title": "bob@example.com", "disabled_by": null, "source": "user" },
+            { "entry_id": "m", "domain": "melcloud", "title": "bob@example.com", "disabled_by": null, "source": "user",
+              "data": { "username": "bob@example.com", "token": "abc" } },
+            { "entry_id": "n", "domain": "melcloud", "disabled_by": "user", "source": "user", "data": { "token": "old" } },
             { "entry_id": "s", "domain": "sun", "title": "Sun", "disabled_by": null, "source": "import" },
         ] } });
         take("data/.storage/core.config_entries", entries.to_string());
@@ -404,7 +465,9 @@ mod tests {
             ]
         );
         assert_eq!(all[2].key, "script good_night");
-        assert!(all[0].code.ends_with("# The blueprint homeassistant/motion_light.yaml:\nblueprint:\n  name: Motion light"));
+        assert!(
+            all[0].code.ends_with("# The blueprint homeassistant/motion_light.yaml:\nblueprint:\n  name: Motion light")
+        );
         assert!(all[1].code.contains("code: (left out)") && !all[1].code.contains("4711"));
         let means = |at: usize| {
             let means = all[at].means.iter();
@@ -433,12 +496,15 @@ mod tests {
         let others = files().others();
         let others: Vec<_> = others.iter().map(|one| (one.name.as_str(), one.devices)).collect();
         assert_eq!(others, [("Zigbee", 2), ("MELCloud", 1)]);
+        assert_eq!(files().saved_for("melcloud"), [json!({ "username": "bob@example.com", "token": "abc" })]);
     }
 
     #[test]
     fn other_files_are_left_alone() {
         let mut files = Files::default();
-        for path in ["data/secrets.yaml", "data/configuration.yaml", "data/.storage/auth", "automations.yaml", "data/x.db"] {
+        for path in
+            ["data/secrets.yaml", "data/configuration.yaml", "data/.storage/auth", "automations.yaml", "data/x.db"]
+        {
             assert!(!files.take(path, || panic!("{path} was read")), "{path}");
         }
     }

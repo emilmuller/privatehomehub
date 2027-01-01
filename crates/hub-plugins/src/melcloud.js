@@ -13,6 +13,8 @@ const plugin = {
         field('email', 'Email address', { hint: 'The one you use to sign in to the MELCloud app.' }),
         field('password', 'Password', { kind: 'secret', once: true }),
     ],
+    // Home Assistant signs in the same way, and keeps the same.
+    moves_from: { melcloud: { email: 'username', token: 'token' } },
 };
 
 const SERVICE = 'https://app.melcloud.com/Mitsubishi.Wifi.Client';

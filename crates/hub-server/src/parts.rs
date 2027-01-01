@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+use anyhow::Context;
 use hub_accounts::{Accounts, Connections, PartOfHub};
 use hub_agent::Agents;
 use hub_apps::{Apps, Door};
@@ -37,7 +38,7 @@ use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::Papers;
-use hub_plugins::{Plugins, SmartHome};
+use hub_plugins::{Plugins, Services, SmartHome};
 use hub_posts::Posts;
 use hub_protocol::{Era, POSTS};
 use hub_rules::Automations;
@@ -159,6 +160,11 @@ impl App {
         })?;
         let register = config.device_register.clone();
         let register = register.map_or_else(|| hub_firmware::REGISTER.parse(), Ok)?;
+        let other_address = |service: &String| {
+            let (host, address) = service.split_once('=').context("A plugin service needs the form host=address")?;
+            anyhow::Ok((host.to_owned(), address.parse()?))
+        };
+        let instead = config.plugin_services.iter().map(other_address).collect::<Result<_, _>>()?;
         let plugins = Plugins::open(
             databases.plugins.clone(),
             safe.clone(),
@@ -166,7 +172,7 @@ impl App {
             live.clone(),
             journal.clone(),
             SmartHome { folder: data.join("smart-home"), register },
-            only_public,
+            Services { only_public, instead },
         )
         .await?;
         let automations = Automations::new(

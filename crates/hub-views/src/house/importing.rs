@@ -1,6 +1,6 @@
 //! What there is in a backup of Home Assistant, and what becomes of it here.
 
-use hub_protocol::house::{InBackup, OldKind, OtherSystem, WaitingAutomation};
+use hub_protocol::house::{InBackup, Link, OldKind, OtherSystem, WaitingAutomation};
 
 /// More names than this don't help anybody to recognize their home.
 const NAMES: usize = 4;
@@ -12,8 +12,12 @@ pub enum FoundKind {
     Network,
     History,
     Automations,
-    /// Another system that a plugin can connect with.
+    /// Another system that a plugin can connect with once somebody signs in.
     Plugin,
+    /// One that is connected, or will be with the import.
+    Connected,
+    /// One that should be, but isn't.
+    Failed,
     /// One that the hub can't connect with yet.
     Unknown,
 }
@@ -62,16 +66,19 @@ fn all_automations(backup: &InBackup) -> String {
 }
 
 fn other(system: &OtherSystem) -> Found {
-    let (kind, about) = match system.plugin {
-        Some(_) => (FoundKind::Plugin, "Add it as a plugin after the import and sign in there"),
-        None => (FoundKind::Unknown, "The hub can't connect with this yet, so its devices aren't imported"),
+    let (kind, about) = match &system.link {
+        Link::Unknown => (FoundKind::Unknown, "The hub can't connect with this yet, so its devices aren't imported"),
+        Link::Plugin => (FoundKind::Plugin, "Add it as a plugin after the import and sign in there"),
+        Link::SignIn => (FoundKind::Connected, "Added as a plugin with the sign-in from the backup"),
+        Link::Connected => (FoundKind::Connected, "Connected"),
+        Link::Failed { why } => (FoundKind::Failed, why.as_str()),
     };
     Found { kind, title: system.name.clone(), about: about.into() }
 }
 
 /// Everything in it, with what happens to it. Nothing about the devices if they can't be imported.
 pub fn in_backup(backup: &InBackup) -> Vec<Found> {
-    let has_devices = backup.problem.is_none() && !backup.devices.is_empty();
+    let has_devices = has_devices(backup);
     let devices = has_devices.then(|| Found {
         kind: FoundKind::Devices,
         title: match backup.rooms.len() {
@@ -101,31 +108,40 @@ pub fn in_backup(backup: &InBackup) -> Vec<Found> {
     });
     let first = [devices, network, history, automations].into_iter().flatten();
     // What works comes first.
-    let (known, unknown): (Vec<_>, Vec<_>) = backup.others.iter().map(other).partition(|one| one.kind == FoundKind::Plugin);
+    let (known, unknown): (Vec<_>, Vec<_>) =
+        backup.others.iter().map(other).partition(|one| one.kind != FoundKind::Unknown);
     first.chain(known).chain(unknown).collect()
 }
 
-/// Whether there is anything to import.
-pub fn has_something(backup: &InBackup) -> bool {
-    (backup.problem.is_none() && !backup.devices.is_empty()) || !backup.automations.is_empty()
+fn has_devices(backup: &InBackup) -> bool {
+    backup.problem.is_none() && !backup.devices.is_empty()
+}
+
+/// The button that imports it. None if there is nothing to import.
+pub fn import_button(backup: &InBackup) -> Option<&'static str> {
+    let connects = backup.others.iter().any(|one| one.link == Link::SignIn);
+    match has_devices(backup) || connects {
+        true => Some("Import"),
+        false => (!backup.automations.is_empty()).then_some("Import automations"),
+    }
 }
 
 /// What to do before the devices move, because two systems that say they are the same confuse every device.
 pub fn before_import(backup: &InBackup) -> Option<String> {
-    let moves = backup.problem.is_none() && !backup.devices.is_empty();
     let antenna = " Then connect the Thread antenna to the computer that your hub runs on.";
     let antenna = if backup.has_network { antenna } else { "" };
-    moves.then(|| format!("Only one of them can control your devices.{antenna}"))
+    has_devices(backup).then(|| format!("Only one of them can control your devices.{antenna}"))
 }
 
 /// What is said about it once it's done.
 pub fn after_import(backup: &InBackup) -> String {
-    match backup.problem.is_none() && !backup.devices.is_empty() {
-        true => {
+    match (has_devices(backup), backup.automations.is_empty()) {
+        (true, _) => {
             "Your devices connect over the next few minutes. Battery devices can take longer, because they only listen \
              now and then."
         }
-        false => "The assistant can set up your automations now.",
+        (false, false) => "The assistant can set up your automations now.",
+        (false, true) => "Your devices are in Smart home.",
     }
     .into()
 }
@@ -162,18 +178,14 @@ mod tests {
     fn home() -> InBackup {
         let names = ["Lamp", "Plug", "Blind", "Button", "Door", "Window"];
         let old = |kind| OldAutomation { kind, ..OldAutomation::default() };
-        let system = |name: &str, plugin: Option<&str>| OtherSystem {
-            name: name.into(),
-            plugin: plugin.map(Into::into),
-            ..OtherSystem::default()
-        };
+        let system = |name: &str, link| OtherSystem { name: name.into(), link, ..OtherSystem::default() };
         InBackup {
             devices: names.map(Into::into).to_vec(),
             rooms: vec!["Hall".into(), "Kitchen".into()],
             has_network: true,
             has_history: false,
             automations: vec![old(OldKind::Thermostat), old(OldKind::Automation), old(OldKind::Thermostat)],
-            others: vec![system("Sonos", None), system("MELCloud", Some("melcloud"))],
+            others: vec![system("Sonos", Link::Unknown), system("MELCloud", Link::SignIn)],
             problem: None,
         }
     }
@@ -193,9 +205,11 @@ mod tests {
     fn devices_that_cannot_move_are_not_promised() {
         let backup = InBackup { problem: Some("There are no Matter devices in this backup".into()), ..home() };
         assert!(in_backup(&backup).iter().all(|one| one.kind != FoundKind::Devices && one.kind != FoundKind::Network));
-        assert!(has_something(&backup), "the automations still can");
+        assert_eq!(import_button(&backup), Some("Import"), "the heat pump still can");
         assert_eq!(before_import(&backup), None);
-        assert!(!has_something(&InBackup { automations: Vec::new(), ..backup }));
+        let signed_out = InBackup { others: vec![], ..backup };
+        assert_eq!(import_button(&signed_out), Some("Import automations"));
+        assert_eq!(import_button(&InBackup { automations: vec![], ..signed_out }), None);
     }
 
     #[test]

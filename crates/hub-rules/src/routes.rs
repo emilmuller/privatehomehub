@@ -122,7 +122,11 @@ async fn waiting(State(all): State<Automations>, Asks(who): Asks) -> Reply<Vec<W
     Ok(Json(all.waiting(&who).await?))
 }
 
-async fn dismiss(State(all): State<Automations>, Asks(who): Asks, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+async fn dismiss(
+    State(all): State<Automations>,
+    Asks(who): Asks,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
     all.is_done(&who, id, None).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -154,15 +158,11 @@ async fn look_into_import(State(all): State<Automations>, _: Administrator, Path
     Ok(Json(all.look_into_import(id).await?))
 }
 
-async fn finish_import(
-    State(all): State<Automations>,
-    _: Administrator,
-    Path(id): Path<Uuid>,
-) -> Result<StatusCode, ApiError> {
+async fn finish_import(State(all): State<Automations>, me: Administrator, Path(id): Path<Uuid>) -> Reply<InBackup> {
+    let by = me.user_id;
     // Runs to the end even if the app hangs up.
-    let finishing = tokio::spawn(async move { all.finish_import(id).await });
-    finishing.await.map_err(ApiError::internal)??;
-    Ok(StatusCode::NO_CONTENT)
+    let finishing = tokio::spawn(async move { all.finish_import(id, by).await });
+    Ok(Json(finishing.await.map_err(ApiError::internal)??))
 }
 
 async fn cancel_import(State(all): State<Automations>, _: Administrator, Path(id): Path<Uuid>) -> StatusCode {

@@ -77,9 +77,10 @@ impl Session {
         read(self.send_large(Method::POST, &format!("/house/import/{id}/look"), |request| request).await?).await
     }
 
-    /// Takes over the devices, the network and the history, and puts the automations into the list.
-    pub async fn finish_import(&self, id: Uuid) -> Result<(), Error> {
-        self.send_large(Method::POST, &format!("/house/import/{id}/finish"), |request| request).await.map(drop)
+    /// Takes over the devices, the network and the history, puts the automations into the list, and adds the plugins that
+    /// the backup has a sign-in for. Says how that went.
+    pub async fn finish_import(&self, id: Uuid) -> Result<InBackup, Error> {
+        read(self.send_large(Method::POST, &format!("/house/import/{id}/finish"), |request| request).await?).await
     }
 
     /// Deletes the backup from the hub again.

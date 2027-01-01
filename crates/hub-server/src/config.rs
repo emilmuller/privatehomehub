@@ -144,6 +144,18 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_DEVICE_REGISTER", global = true, hide = true, value_name = "URL")]
     pub device_register: Option<Url>,
 
+    /// Plugins find this service at another address, such as `app.melcloud.com=http://127.0.0.1:8080`. It has to answer in the
+    /// same way.
+    #[arg(
+        long = "plugin-service",
+        env = "HOMEHUB_PLUGIN_SERVICES",
+        value_delimiter = ',',
+        global = true,
+        hide = true,
+        value_name = "HOST=URL"
+    )]
+    pub plugin_services: Vec<String>,
+
     /// Look for the logos of companies at this address instead of on their websites. The one of `shop.example` has to be
     /// in a folder with that name.
     #[arg(long, env = "HOMEHUB_LOGO_SERVICE", global = true, hide = true, value_name = "URL")]
@@ -249,6 +261,7 @@ impl Config {
             kept: _,
             weather_service,
             device_register,
+            plugin_services,
             logo_service,
             sign_in_service,
             issue_service,
@@ -289,6 +302,7 @@ impl Config {
         }
         arguments.extend(weather_service.iter().map(|address| format!("--weather-service={address}")));
         arguments.extend(device_register.iter().map(|address| format!("--device-register={address}")));
+        arguments.extend(plugin_services.iter().map(|service| format!("--plugin-service={service}")));
         arguments.extend(logo_service.iter().map(|address| format!("--logo-service={address}")));
         arguments.extend(sign_in_service.iter().map(|address| format!("--sign-in-service={address}")));
         arguments.extend(issue_service.iter().map(|address| format!("--issue-service={address}")));

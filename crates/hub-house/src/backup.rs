@@ -112,6 +112,11 @@ impl Backup {
         }
     }
 
+    /// What Home Assistant knew to connect with a service.
+    pub fn saved_for(&self, service: &str) -> Vec<Json> {
+        self.files.saved_for(service)
+    }
+
     /// Reads one of the archives inside.
     fn part(&mut self, from: impl Read) -> Result<(), BackupError> {
         for entry in Archive::new(from).entries()? {
@@ -241,8 +246,10 @@ mod tests {
             "preferred_dataset": "b",
             "datasets": [{ "id": "a", "tlv": "0E01" }, { "id": "b", "tlv": "0e0800FF" }],
         }});
-        let device = |node: &str, name: Json, by_user: Json| json!({ "identifiers": [["matter", "serial_1"], ["matter", node]], "name": name,
-            "name_by_user": by_user, "area_id": if by_user.is_null() { "attic" } else { "bath" } });
+        let device = |node: &str, name: Json, by_user: Json| {
+            json!({ "identifiers": [["matter", "serial_1"], ["matter", node]], "name": name,
+            "name_by_user": by_user, "area_id": if by_user.is_null() { "attic" } else { "bath" } })
+        };
         let rooms = json!({ "data": { "areas": [
             { "id": "bath", "name": "Bathroom", "floor_id": "up" }, { "id": "attic", "name": "Attic", "floor_id": null },
         ]}});
@@ -270,7 +277,8 @@ mod tests {
         let read = backup(&json!({ "protected": false }), &files, folder.path()).unwrap();
         assert_eq!(read.network.as_deref(), Some(&vec![0x0E, 8, 0, 0xFF]));
         let upstairs = Floor { name: "Upstairs".into(), level: Some(1.) };
-        let moves = |name: &str, room: &str, floor| Moves { name: name.into(), room: Some(Room { name: room.into(), floor }) };
+        let moves =
+            |name: &str, room: &str, floor| Moves { name: name.into(), room: Some(Room { name: room.into(), floor }) };
         let expected = [(15, moves("Heater", "Bathroom", Some(upstairs))), (16, moves("Lamp", "Attic", None))];
         assert_eq!(read.devices, BTreeMap::from(expected));
         assert!(read.keys.is_none());

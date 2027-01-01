@@ -68,8 +68,25 @@ pub struct OtherSystem {
     pub key: String,
     pub name: String,
     pub devices: usize,
-    /// The plugin of the hub that connects with the same.
-    pub plugin: Option<String>,
+    pub link: Link,
+}
+
+/// How the hub connects with something that the other system was connected with.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Link {
+    /// Not at all yet.
+    #[default]
+    Unknown,
+    /// With a plugin that somebody adds, and then they sign in.
+    Plugin,
+    /// With a plugin that comes along, because the backup has what it needs to be signed in.
+    SignIn,
+    Connected,
+    /// The plugin came along but can't connect, for this reason in words for people.
+    Failed {
+        why: String,
+    },
 }
 
 /// Begins an import. The file follows in pieces.
