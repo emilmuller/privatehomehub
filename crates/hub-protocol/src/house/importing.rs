@@ -12,6 +12,8 @@ pub const OLD_AUTOMATIONS: &str = "house_old_automations";
 pub struct InBackup {
     /// The names of the Matter devices.
     pub devices: Vec<String>,
+    /// The names of the rooms that they are in.
+    pub rooms: Vec<String>,
     /// The Thread network that some of them are in.
     pub has_network: bool,
     /// What the devices said in the past.

@@ -93,7 +93,7 @@ impl SmartHome {
             self.secrets().keep_thread(network).map_err(broken)?;
         }
         self.secrets().keep_matter(keys).map_err(broken)?;
-        let count = self.take_over(&backup.names)?;
+        let count = self.take_over(&backup.devices)?;
         tracing::info!(devices = count, "Imported from Home Assistant");
         Ok(())
     }
@@ -123,13 +123,17 @@ mod tests {
     use zeroize::Zeroizing;
 
     use super::*;
-    use crate::program::keep_in_touch;
+    use crate::{
+        program::keep_in_touch,
+        store::{Moves, Room},
+    };
 
     fn backup(lamp: &str) -> Backup {
         let mut backup = Backup::default();
         backup.keys = Some(Keys::new().unwrap());
         backup.network = Some(Zeroizing::new(vec![0x0E, 8, 0, 0xFF]));
-        backup.names = BTreeMap::from([(15, lamp.to_owned())]);
+        let room = Some(Room { name: "Hall".into(), floor: None });
+        backup.devices = BTreeMap::from([(15, Moves { name: lamp.to_owned(), room })]);
         backup
     }
 
@@ -155,7 +159,7 @@ mod tests {
         assert_eq!(home.secrets().thread().unwrap().unwrap().as_slice(), [0x0E, 8, 0, 0xFF]);
         let said = news.recv().await.unwrap();
         let News::Changed { rows } = said else { panic!("the hub hears of the devices at once: {said:?}") };
-        assert_eq!(rows[0].name, "Lamp");
+        assert_eq!((rows[0].name.as_str(), rows[0].room.as_deref()), ("Lamp", Some("Hall")));
 
         // It talks with them now, and nobody else can take the place of these.
         while home.0.matter.read().is_none() {

@@ -39,3 +39,4 @@ pub use house::{Around, House, HouseError, Node, Waiting};
 pub use program::{run, serve, take_restored};
 pub use recorded::{Entity, RecordedError};
 pub use secrets::Secrets;
+pub use store::{Moves, Room};

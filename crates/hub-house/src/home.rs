@@ -34,7 +34,7 @@ use crate::{
     importing::Import,
     matter::{self, Order, Values},
     recorded::take_over,
-    store::{Known, Last, Store, StoreError},
+    store::{Known, Last, Moves, Store, StoreError},
 };
 
 /// So much of what the devices last said is lost in a power cut at most. The history loses less.
@@ -153,6 +153,9 @@ impl Device {
         for row in &mut rows {
             if let Some(name) = self.known.parts.get(&row.key) {
                 row.name.clone_from(name);
+            }
+            if let Some(room) = &self.known.room {
+                (row.room, row.floor) = (Some(room.name.clone()), room.floor.clone());
             }
             row.details.update.clone_from(&self.update.version);
             row.details.update_problem.clone_from(&self.update.problem);
@@ -273,19 +276,22 @@ impl SmartHome {
 
     /// Adds devices that belong to this home already, by their numbers in its Matter network. Those that are known get the
     /// name.
-    pub fn take_over(&self, names: &BTreeMap<u64, String>) -> Result<usize, SmartHomeError> {
+    pub fn take_over(&self, moves: &BTreeMap<u64, Moves>) -> Result<usize, SmartHomeError> {
         let mut devices = self.0.devices.lock();
         let mut all = Vec::new();
-        for (node, name) in names {
+        for (node, Moves { name, room }) in moves {
             match devices.values_mut().find(|device| device.known.node == *node) {
-                // Whoever has chosen a name here means that one.
-                Some(device) if device.known.is_named => {}
                 Some(device) => {
-                    (device.known.name, device.known.is_named) = (name.clone(), true);
+                    // Whoever has chosen a name here means that one.
+                    if !device.known.is_named {
+                        (device.known.name, device.known.is_named) = (name.clone(), true);
+                    }
+                    device.known.room.clone_from(room);
                     self.show(device);
                 }
                 None => {
-                    let device = Device::new(Self::meet(*node, name, true), Last::default());
+                    let known = Known { room: room.clone(), ..Self::meet(*node, name, true) };
+                    let device = Device::new(known, Last::default());
                     self.tell(News::Changed { rows: device.rows.clone() });
                     devices.insert(device.known.id, device);
                 }
@@ -316,6 +322,7 @@ impl SmartHome {
             last_event: None,
             place: None,
             in_code: None,
+            room: None,
         }
     }
 

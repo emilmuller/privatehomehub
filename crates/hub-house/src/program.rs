@@ -145,7 +145,7 @@ fn import(folder: &Path, backup: &Path) -> anyhow::Result<()> {
     let backup = Backup::open(backup, folder)?;
     let home = SmartHome::open(folder)?;
     home.take_backup(&backup)?;
-    println!("Imported {} devices", backup.names.len());
+    println!("Imported {} devices", backup.devices.len());
     println!("Imported {} values that Home Assistant has recorded", home.take_history(&backup));
     home.keep();
     Ok(())

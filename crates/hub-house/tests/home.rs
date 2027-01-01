@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use data_encoding::BASE64;
-use hub_house::{Around, Matter, Node, SmartHome};
+use hub_house::{Around, Matter, Moves, Node, SmartHome};
 use hub_house_line::{Guest, GuestNow, News, Offer, Row, RuleFile};
 use hub_matter::{
     Controller, Keys, Packets, Value,
@@ -38,8 +38,8 @@ impl Home {
         let filter = tracing_subscriber::EnvFilter::from_default_env();
         let _ = tracing_subscriber::fmt().with_env_filter(filter).with_test_writer().try_init();
         let home = SmartHome::open(folder).unwrap();
-        home.take_over(&names.iter().map(|(node, name)| (*node, (*name).to_owned())).collect::<BTreeMap<_, _>>())
-            .unwrap();
+        let moves = names.iter().map(|(node, name)| (*node, Moves { name: (*name).into(), room: None }));
+        home.take_over(&moves.collect()).unwrap();
         let (network, wire) = Network::new();
         let keys = Keys::new().unwrap();
         let (say, heard) = unbounded_channel();

@@ -5,13 +5,14 @@
 //! in an error.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{self, BufReader, Read},
     path::{Path, PathBuf},
 };
 
 use flate2::read::GzDecoder;
+use hub_house_line::Floor;
 use hub_matter::{Keys, KeysError};
 use hub_protocol::house::InBackup;
 use serde_json::Value as Json;
@@ -19,7 +20,11 @@ use tar::Archive;
 use tempfile::TempDir;
 use zeroize::Zeroizing;
 
-use crate::{Entity, foreign::Files};
+use crate::{
+    Entity,
+    foreign::Files,
+    store::{Moves, Room},
+};
 
 /// Longer files have something else in them than what is needed here.
 const LONGEST: u64 = 64 * 1024 * 1024;
@@ -45,12 +50,14 @@ pub struct Backup {
     pub keys: Option<Keys>,
     /// The dataset of the Thread network, with its keys.
     pub network: Option<Zeroizing<Vec<u8>>>,
-    /// What people call their Matter devices, by the number of the device.
-    pub names: BTreeMap<u64, String>,
+    /// The Matter devices with what people call them, by the number of the device.
+    pub devices: BTreeMap<u64, Moves>,
     /// The values of the Matter devices, by the names under which they are in `recorded`.
     pub entities: Vec<Entity>,
     /// What it did besides that.
     files: Files,
+    rooms: Json,
+    floors: Json,
     recorded: Option<TempDir>,
 }
 
@@ -81,6 +88,7 @@ impl Backup {
                 backup.part(entry)?;
             }
         }
+        backup.devices = devices(&backup.files.devices, &backup.rooms, &backup.floors);
         if is_backup { Ok(backup) } else { Err(BackupError::NotABackup) }
     }
 
@@ -91,8 +99,11 @@ impl Backup {
 
     /// What people see before they import it.
     pub fn found(&self) -> InBackup {
+        let move_in = || self.devices.values().filter(|_| self.keys.is_some());
+        let rooms: BTreeSet<&String> = move_in().filter_map(|one| Some(&one.room.as_ref()?.name)).collect();
         InBackup {
-            devices: self.names.values().filter(|_| self.keys.is_some()).cloned().collect(),
+            devices: move_in().map(|one| one.name.clone()).collect(),
+            rooms: rooms.into_iter().cloned().collect(),
             has_network: self.network.is_some(),
             has_history: self.recorded().is_some() && !self.entities.is_empty(),
             automations: self.files.automations(),
@@ -120,10 +131,9 @@ impl Backup {
                     self.keys = Some(Keys::from_home_assistant(&text)?);
                 }
                 "thread.datasets" => self.network = network(&json(&mut entry)?),
-                "core.device_registry" => {
-                    self.files.devices = json(&mut entry)?;
-                    self.names = names(&self.files.devices);
-                }
+                "core.device_registry" => self.files.devices = json(&mut entry)?,
+                "core.area_registry" => self.rooms = json(&mut entry)?,
+                "core.floor_registry" => self.floors = json(&mut entry)?,
                 "core.entity_registry" => {
                     self.files.entities = json(&mut entry)?;
                     self.entities = entities(&self.files.entities);
@@ -160,9 +170,20 @@ fn network(file: &Json) -> Option<Zeroizing<Vec<u8>>> {
     hex.chunks(2).map(byte).collect::<Option<Vec<u8>>>().map(Zeroizing::new)
 }
 
-/// What people have called each Matter device, or else what its maker calls it.
-fn names(file: &Json) -> BTreeMap<u64, String> {
-    let named = |device: &Json| {
+/// What people have called each Matter device, or else what its maker calls it, and where it is.
+fn devices(file: &Json, rooms: &Json, floors: &Json) -> BTreeMap<u64, Moves> {
+    fn find<'a>(all: &'a Json, id: &str, wanted: &Json) -> Option<&'a Json> {
+        all.as_array()?.iter().find(|one| one[id].is_string() && one[id] == *wanted)
+    }
+    let floor = |wanted: &Json| {
+        let floor = find(&floors["data"]["floors"], "floor_id", wanted)?;
+        Some(Floor { name: floor["name"].as_str()?.to_owned(), level: floor["level"].as_f64() })
+    };
+    let room = |wanted: &Json| {
+        let room = find(&rooms["data"]["areas"], "id", wanted)?;
+        Some(Room { name: room["name"].as_str()?.to_owned(), floor: floor(&room["floor_id"]) })
+    };
+    let moves = |device: &Json| {
         let node = device["identifiers"].as_array()?.iter().find_map(|identifier| {
             let [domain, name] = identifier.as_array()?.as_slice() else { return None };
             // Such as `deviceid_<home>-<node>-MatterNodeDevice`. A bridge has more devices, which end differently.
@@ -171,9 +192,9 @@ fn names(file: &Json) -> BTreeMap<u64, String> {
             u64::from_str_radix(rest.strip_suffix("-MatterNodeDevice")?, 16).ok()
         })?;
         let name = device["name_by_user"].as_str().or(device["name"].as_str())?;
-        Some((node, name.to_owned()))
+        Some((node, Moves { name: name.to_owned(), room: room(&device["area_id"]) }))
     };
-    file["data"]["devices"].as_array().into_iter().flatten().filter_map(named).collect()
+    file["data"]["devices"].as_array().into_iter().flatten().filter_map(moves).collect()
 }
 
 fn entities(file: &Json) -> Vec<Entity> {
@@ -220,7 +241,12 @@ mod tests {
             "preferred_dataset": "b",
             "datasets": [{ "id": "a", "tlv": "0E01" }, { "id": "b", "tlv": "0e0800FF" }],
         }});
-        let device = |node: &str, name: Json, by_user: Json| json!({ "identifiers": [["matter", "serial_1"], ["matter", node]], "name": name, "name_by_user": by_user });
+        let device = |node: &str, name: Json, by_user: Json| json!({ "identifiers": [["matter", "serial_1"], ["matter", node]], "name": name,
+            "name_by_user": by_user, "area_id": if by_user.is_null() { "attic" } else { "bath" } });
+        let rooms = json!({ "data": { "areas": [
+            { "id": "bath", "name": "Bathroom", "floor_id": "up" }, { "id": "attic", "name": "Attic", "floor_id": null },
+        ]}});
+        let floors = json!({ "data": { "floors": [{ "floor_id": "up", "name": "Upstairs", "level": 1 }] } });
         let devices = json!({ "data": { "devices": [
             device("deviceid_00000000000000AA-000000000000000F-MatterNodeDevice", json!("Plug"), json!("Heater")),
             device("deviceid_00000000000000AA-0000000000000010-MatterNodeDevice", json!("Lamp"), Json::Null),
@@ -233,6 +259,8 @@ mod tests {
         ]}});
         let files = [
             ("data/.storage/core.entity_registry", entities.to_string().into_bytes()),
+            ("data/.storage/core.area_registry", rooms.to_string().into_bytes()),
+            ("data/.storage/core.floor_registry", floors.to_string().into_bytes()),
             ("data/.storage/thread.datasets", datasets.to_string().into_bytes()),
             ("data/.storage/core.device_registry", devices.to_string().into_bytes()),
             ("data/home-assistant_v2.db", vec![0; 100_000]),
@@ -241,7 +269,10 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let read = backup(&json!({ "protected": false }), &files, folder.path()).unwrap();
         assert_eq!(read.network.as_deref(), Some(&vec![0x0E, 8, 0, 0xFF]));
-        assert_eq!(read.names, BTreeMap::from([(15, "Heater".to_owned()), (16, "Lamp".to_owned())]));
+        let upstairs = Floor { name: "Upstairs".into(), level: Some(1.) };
+        let moves = |name: &str, room: &str, floor| Moves { name: name.into(), room: Some(Room { name: room.into(), floor }) };
+        let expected = [(15, moves("Heater", "Bathroom", Some(upstairs))), (16, moves("Lamp", "Attic", None))];
+        assert_eq!(read.devices, BTreeMap::from(expected));
         assert!(read.keys.is_none());
         assert_eq!(read.entities.iter().map(|one| one.id.as_str()).collect::<Vec<_>>(), ["switch.heater"]);
         assert_eq!(read.recorded().unwrap().metadata().unwrap().len(), 100_000);

@@ -20,7 +20,7 @@ use hub_client::{
     },
 };
 use hub_house_line::{
-    Ask, Door, FileNow, Guest, GuestNow, News, PreviewRow, Row, RuleFile, RuleLine, RulesNow, RulesPreview,
+    Ask, Door, Floor, FileNow, Guest, GuestNow, News, PreviewRow, Row, RuleFile, RuleLine, RulesNow, RulesPreview,
 };
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
@@ -33,6 +33,8 @@ fn heater(device: Uuid, is_on: bool) -> Row {
         key: format!("{device}/1"),
         name: "Heater".into(),
         kind: DeviceKind::Switch,
+        room: Some("Hall".into()),
+        floor: Some(Floor { name: "Upstairs".into(), level: Some(1.) }),
         is_on: Some(is_on),
         details: DeviceDetails { power: is_on.then_some(1200.), inside: Some(device), ..DeviceDetails::default() },
         can: vec!["on".into(), "off".into()],
@@ -243,6 +245,9 @@ async fn the_hubs_own_devices_are_like_all_others() {
 
     let heater = when(&anna, "The heater being there", |device| device.name == "Heater").await;
     assert_eq!((heater.is_on, heater.details.power, heater.reachable), (Some(true), Some(1200.), true));
+    let layout = anna.layout().await.unwrap();
+    assert_eq!((heater.room.as_deref(), heater.room_id), (Some("Hall"), Some(layout.rooms[0].id)));
+    assert_eq!(layout.floors[0].name, "Upstairs", "where it was before counts until somebody says something else");
     anna.use_device(heater.id, &Command::new("off"), false).await.unwrap();
     let off = when(&emil, "The heater going off", |device| device.is_on == Some(false)).await;
     assert_eq!(off.details.power, None, "what it doesn't say any more isn't known");

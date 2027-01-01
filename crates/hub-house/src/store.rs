@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 
-use hub_house_line::RuleLine;
+use hub_house_line::{Floor, RuleLine};
 use hub_matter::{Attribute, Place, Value};
 use hub_protocol::house::Happened;
 use jiff::Timestamp;
@@ -94,6 +94,24 @@ pub struct Known {
     /// What it is called in code. It changes with the name for as long as no rule uses it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_code: Option<String>,
+    /// Where it was in Home Assistant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<Room>,
+}
+
+/// Where a device was in the home that it comes from. The hub knows where it is now.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Room {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor: Option<Floor>,
+}
+
+/// A device that comes from Home Assistant.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Moves {
+    pub name: String,
+    pub room: Option<Room>,
 }
 
 /// What a device last said.

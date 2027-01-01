@@ -74,7 +74,14 @@ pub fn in_backup(backup: &InBackup) -> Vec<Found> {
     let has_devices = backup.problem.is_none() && !backup.devices.is_empty();
     let devices = has_devices.then(|| Found {
         kind: FoundKind::Devices,
-        title: counted(backup.devices.len(), "Matter device", "Matter devices"),
+        title: match backup.rooms.len() {
+            0 => counted(backup.devices.len(), "Matter device", "Matter devices"),
+            rooms => format!(
+                "{} in {}",
+                counted(backup.devices.len(), "Matter device", "Matter devices"),
+                counted(rooms, "room", "rooms")
+            ),
+        },
         about: some_of(backup.devices.iter().map(String::as_str)),
     });
     let network = (has_devices && backup.has_network).then(|| Found {
@@ -162,6 +169,7 @@ mod tests {
         };
         InBackup {
             devices: names.map(Into::into).to_vec(),
+            rooms: vec!["Hall".into(), "Kitchen".into()],
             has_network: true,
             has_history: false,
             automations: vec![old(OldKind::Thermostat), old(OldKind::Automation), old(OldKind::Thermostat)],
@@ -175,7 +183,7 @@ mod tests {
         let found = in_backup(&home());
         let titles: Vec<&str> = found.iter().map(|one| &*one.title).collect();
         let automations = "1 automation, 2 virtual thermostats";
-        assert_eq!(titles, ["6 Matter devices", "Thread network", automations, "MELCloud", "Sonos"]);
+        assert_eq!(titles, ["6 Matter devices in 2 rooms", "Thread network", automations, "MELCloud", "Sonos"]);
         assert_eq!(found[0].about, "Lamp, Plug, Blind, Button, 2 more");
         assert_eq!(found[4].kind, FoundKind::Unknown);
         assert!(before_import(&home()).unwrap().contains("antenna"));

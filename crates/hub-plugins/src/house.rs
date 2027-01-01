@@ -70,6 +70,8 @@ pub async fn guests(home: &Home, some: Option<&Keys>, name: impl Fn(Uuid) -> Opt
             name: device.name,
             kind: device.kind,
             what: device.what,
+            room: None,
+            floor: None,
             state: device.state,
             is_on: device.is_on,
             level: device.level,

@@ -170,6 +170,11 @@ pub struct Row {
     pub kind: DeviceKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub what: Option<String>,
+    /// Where it was in the home that it comes from. That counts until somebody says something else in the hub.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub floor: Option<Floor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -188,6 +193,16 @@ pub struct Row {
     pub can: Vec<String>,
     pub careful: Vec<String>,
     pub reachable: bool,
+}
+
+/// The floor that a room is on.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Floor {
+    pub name: String,
+    /// How high it is, from 0 for the one on the ground.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<f64>,
 }
 
 /// A device that the hub reaches in another way, such as through a plugin. Automations use it like all others.
