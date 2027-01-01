@@ -5,7 +5,6 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use hub_automations::{Layout, Past, Played, RuleFile, Then, Told, play};
 use hub_house_line::Row;
 use hub_protocol::house::{Command, DeviceKind};
-use serde_json::json;
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -169,16 +168,38 @@ fn a_lamp_lives_through_what_its_plug_did() {
     assert!(played.rows["plug/1"].files.is_empty(), "people read about the lamp");
 }
 
+/// A home with many devices that say something all the time, and a few automations that each only use some of them.
 #[test]
 #[ignore = "says how fast it is"]
 fn a_week_with_many_values() {
+    const DEVICES: i64 = 20;
+    const FILES: i64 = 6;
+    let of = |number: i64, degrees: f64| {
+        let id = format!("room{number}");
+        let mut told = device(&id, &id, DeviceKind::Sensor, Some("temperature"), true);
+        (told.rows[0].is_on, told.rows[0].value, told.rows[0].unit) = (None, Some(degrees), Some("°C".into()));
+        told
+    };
     let steps = (0..60_000i64)
-        .map(|number| (number * 7 * DAY / 60_000, Then::Said(temperature(20. + (number % 40) as f64 / 10.))));
-    let past = past(7, vec![lamp(false), temperature(21.)], steps.collect());
-    let code = "import { keep, celsius } from \"home\"; import { sofaLamp, roomTemperature } from \"devices\";\n\
-                keep(sofaLamp.isOn, () => roomTemperature.temperature() < 21);";
+        .map(|number| (number * 7 * DAY / 60_000, Then::Said(of(number % DEVICES, 20. + (number % 41) as f64 / 10.))));
+    let lamps = (0..FILES).map(|number| {
+        let id = format!("lamp{number}");
+        device(&id, &id, DeviceKind::Light, None, false)
+    });
+    let past = past(7, (0..DEVICES).map(|number| of(number, 21.)).chain(lamps).collect(), steps.collect());
+    let files = (0..FILES).map(|number| RuleFile {
+        name: format!("file{number}"),
+        version: "1".into(),
+        code: format!(
+            "import {{ keep, celsius }} from \"home\"; import {{ lamp{number}, room{number} }} from \"devices\";\n\
+             keep(lamp{number}.isOn, () => room{number}.temperature().celsius < 21);"
+        ),
+        devices: vec![format!("lamp{number}"), format!("room{number}")],
+        ..RuleFile::default()
+    });
+    let files: Vec<_> = files.collect();
+    let thread = std::thread::Builder::new().stack_size(4 * 1024 * 1024);
     let began = std::time::Instant::now();
-    let played = run(&past, &["sofaLamp", "roomTemperature"], code);
-    println!("{} steps in {:?}", played.rows["lamp/1"].steps.len(), began.elapsed());
-    let _ = json!(null);
+    let played = thread.spawn(move || play(&past, files, Duration::from_secs(120))).unwrap().join().unwrap();
+    println!("{} steps in {:?}, {:?}", played.rows["lamp1/1"].steps.len(), began.elapsed(), played.problems);
 }

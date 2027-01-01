@@ -268,7 +268,8 @@ const TELLS = [
 	"log",
 	"wait",
 	"unwait",
-	"offset"
+	"offset",
+	"all"
 ];
 /** `undefined` and `null` are not the same to a claim, and JSON has only one of them. */
 const UNKNOWN = { unknown: true };

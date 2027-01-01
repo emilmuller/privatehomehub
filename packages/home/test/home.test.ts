@@ -8,7 +8,7 @@ import {
 } from "../src/index.ts";
 import {
   act, answer, arrange, claims, describeDevices, deviceAs, floorAs, gone, happened, hear, logged, namesFor, ordered, overview, published, roomAs, row, run, saved, stopFile,
-  told, values,
+  told, unheard, values,
 } from "./pretend.ts";
 
 afterEach(() => {
@@ -50,6 +50,18 @@ test("a lamp says what it is and does what it's asked", async () => {
   hear([lamp(true, { reachable: false })]);
   assert.equal(it.isOn.ifUnknown(false), false);
   assert.equal(it.isReachable(), false);
+});
+
+test("the hub tells about all devices once code looks at them", () => {
+  hear([lamp(true)]);
+  unheard.push({ id: "ceiling", name: "Ceiling", as: "ceiling", rows: [row("ceiling/1", "Ceiling", "light", { is_on: true, can: ["on", "off"] })] });
+  const { lit } = run("lit", () => ({ lit: computed(() => devices.of(Light).filter((light) => light.isOn()).map(({ name }) => name).join()) }));
+  assert.equal(lit(), "Sofa lamp,Ceiling", "also in the middle of something that is worked out");
+  assert.equal(unheard.length, 0);
+  hear([lamp(false)]);
+  assert.equal(lit(), "Ceiling");
+  gone(["ceiling"]);
+  assert.equal(lit(), "");
 });
 
 test("a device can be several things, and have parts", () => {

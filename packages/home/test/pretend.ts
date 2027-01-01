@@ -33,9 +33,12 @@ const host: Host = {
   tell: (_file, whom, words) => void told.push(`${whom}: ${words}`),
   log: (_file, level, words) => void logged.push(`${level}: ${words}`),
   offset: () => 60,
+  all: () => unheard.splice(0),
   wait: () => {},
   unwait: () => {},
 };
+/** Devices that the host only tells about when code looks at all of them. */
+export const unheard: home.Told[] = [];
 home.connect(host);
 
 const answers: number[] = [];

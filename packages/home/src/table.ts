@@ -21,10 +21,29 @@ export interface Property<T = never> {
   take?(command: Command): T | undefined;
 }
 
+/**
+ * What decides of which kinds a row is. Nothing here is a value, so most news about a device leaves it the same, and it
+ * stays the same object.
+ */
+export interface Traits {
+  readonly kind: string;
+  readonly what: string | undefined;
+  readonly unit: string | undefined;
+  readonly can: readonly string[];
+  readonly careful: readonly string[];
+  readonly isOnOrOff: boolean;
+  readonly hasPower: boolean;
+  readonly hasBattery: boolean;
+}
+
+export const traitsOf = ({ kind, what, unit, can, careful, is_on, details }: Row): Traits => ({
+  kind, what, unit, can, careful, isOnOrOff: is_on !== undefined, hasPower: details.power !== undefined, hasBattery: details.battery !== undefined,
+});
+
 export interface Spec {
   readonly kind: Kind;
-  /** Whether a row is a device of this kind. */
-  fits(row: Row): boolean;
+  /** Whether a row with these traits is a device of this kind. */
+  fits(row: Traits): boolean;
   /** What a virtual one is for the hub. Without this, it only adds something to the row of another kind. */
   readonly as?: { kind: string; what?: string };
   readonly properties: Readonly<Record<string, Property<any>>>;
@@ -173,7 +192,7 @@ const sensor = (kind: Kind, whats: readonly string[], properties: Spec["properti
   properties,
 });
 
-const is = (kind: string, ...can: string[]) => (row: Row) => row.kind === kind && can.every((name) => row.can.includes(name));
+const is = (kind: string, ...can: string[]) => (row: Traits) => row.kind === kind && can.every((name) => row.can.includes(name));
 
 function make(): readonly Spec[] {
   const sensors = [
@@ -186,7 +205,7 @@ function make(): readonly Spec[] {
     sensor(kinds.RainSensor, ["precipitation"], { isRaining: yesOrNo("raining", "dry") }),
     sensor(kinds.LightSensor, ["illuminance"], { illuminance: amount(lux, "lx") }),
   ];
-  const isKnown = (row: Row) => sensors.some((spec) => spec.fits(row));
+  const isKnown = (row: Traits) => sensors.some((spec) => spec.fits(row));
   const switches = ["light", "switch", "fan"];
   return [
     { kind: kinds.ColorLight, fits: is("light", "level", "color"), as: { kind: "light" }, properties: { isOn, level, color: colorOf } },
@@ -197,7 +216,7 @@ function make(): readonly Spec[] {
     { kind: kinds.Plug, fits: (row) => is("switch", "on")(row) && ["outlet", "plug"].includes(row.what ?? ""), as: { kind: "switch", what: "outlet" }, properties: { isOn } },
     { kind: kinds.Heater, fits: (row) => is("switch", "on")(row) && row.what === "heater", as: { kind: "switch", what: "heater" }, properties: { isOn } },
     { kind: kinds.Switch, fits: (row) => switches.includes(row.kind) && row.can.includes("on"), as: { kind: "switch" }, properties: { isOn } },
-    { kind: kinds.PowerMeter, fits: (row) => row.details.power !== undefined, properties: { power } },
+    { kind: kinds.PowerMeter, fits: (row) => row.hasPower, properties: { power } },
     {
       kind: kinds.Thermostat,
       fits: is("climate", "target"),
@@ -237,12 +256,12 @@ function make(): readonly Spec[] {
     },
     { kind: kinds.Vacuum, fits: is("vacuum", "start", "dock"), as: { kind: "vacuum" }, properties: { isRunning: yesOrNo("running", "docked") }, acts: { start: "start", dock: "dock" } },
     { kind: kinds.Scene, fits: is("scene"), as: { kind: "scene" }, properties: {}, acts: { start: "run" } },
-    { kind: kinds.Appliance, fits: (row) => row.kind === "other" && row.is_on !== undefined, as: { kind: "other" }, properties: { isRunning: yesOrNo("running", "stopped") } },
+    { kind: kinds.Appliance, fits: (row) => row.kind === "other" && row.isOnOrOff, as: { kind: "other" }, properties: { isRunning: yesOrNo("running", "stopped") } },
     { kind: kinds.Button, fits: (row) => row.what === "button", as: { kind: "other", what: "button" }, properties: {}, events: ["pressed", "pressedTwice", "heldDown", "released"] },
     ...sensors,
     { kind: kinds.Sensor, fits: (row) => row.kind === "sensor" && !isKnown(row) && row.unit !== undefined, as: { kind: "sensor" }, properties: { value: number } },
-    { kind: kinds.YesNoSensor, fits: (row) => row.kind === "sensor" && !isKnown(row) && row.is_on !== undefined, as: { kind: "sensor" }, properties: { isTrue: yesOrNo("yes", "no") } },
-    { kind: kinds.BatteryPowered, fits: (row) => row.details.battery !== undefined, properties: { battery } },
+    { kind: kinds.YesNoSensor, fits: (row) => row.kind === "sensor" && !isKnown(row) && row.isOnOrOff, as: { kind: "sensor" }, properties: { isTrue: yesOrNo("yes", "no") } },
+    { kind: kinds.BatteryPowered, fits: (row) => row.hasBattery, properties: { battery } },
   ];
 }
 

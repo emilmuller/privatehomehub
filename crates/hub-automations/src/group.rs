@@ -4,7 +4,7 @@
 //! is only written down there. [`Engine`](crate::engine::Engine) does it when the rule is done.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet},
     rc::Rc,
@@ -17,10 +17,10 @@ use rquickjs::{
     loader::{Loader, Resolver},
     module::Declared,
 };
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
-use crate::{Layout, time::Time};
+use crate::{Layout, engine::Told, time::Time};
 
 /// Code that computes for longer without a break has lost its way.
 const LONGEST_THOUGHT: Duration = Duration::from_secs(5);
@@ -83,6 +83,38 @@ pub(crate) struct Did {
     pub given: Vec<Value>,
 }
 
+/// How a device is now, for all groups that want to hear of it.
+pub(crate) struct News {
+    pub told: Told,
+    /// When each part last changed in something that is true or false, by its key.
+    pub since: BTreeMap<String, i64>,
+    /// Made when the first group wants it, because often none does.
+    json: OnceCell<String>,
+}
+
+impl News {
+    pub fn new(told: Told, since: BTreeMap<String, i64>) -> Rc<Self> {
+        Rc::new(Self { told, since, json: OnceCell::new() })
+    }
+
+    fn json(&self) -> &str {
+        #[derive(Serialize)]
+        struct WithSince<'a> {
+            #[serde(flatten)]
+            told: &'a Told,
+            since: &'a BTreeMap<String, i64>,
+        }
+        let made = || serde_json::to_string(&WithSince { told: &self.told, since: &self.since }).unwrap_or_default();
+        self.json.get_or_init(made)
+    }
+}
+
+/// Some devices as one list in JSON.
+fn list<'a>(news: impl IntoIterator<Item = &'a Rc<News>>) -> String {
+    let all: Vec<&str> = news.into_iter().map(|one| one.json()).collect();
+    format!("[{}]", all.join(","))
+}
+
 /// What the functions that the code calls have in common with whoever runs it.
 struct Shared {
     did: RefCell<Vec<Did>>,
@@ -96,6 +128,10 @@ struct Shared {
     time: Time,
     /// Promises that failed without anybody hearing of it.
     unheard: RefCell<Vec<String>>,
+    /// The devices that the code hasn't heard of, because it doesn't use them by name. In a home with many devices and many
+    /// automations, telling everyone everything would take longer than all the rest. None once the code has looked at all
+    /// devices, and hears of each.
+    others: RefCell<Option<BTreeMap<String, Rc<News>>>>,
 }
 
 pub(crate) struct Group {
@@ -103,6 +139,8 @@ pub(crate) struct Group {
     pub files: Vec<RuleFile>,
     /// Why a file didn't start, by its name.
     pub problems: BTreeMap<String, String>,
+    /// The ids of the devices that it has heard of by name.
+    told: BTreeSet<String>,
     shared: Rc<Shared>,
     /// The two functions of the library that this calls.
     take: Persistent<Function<'static>>,
@@ -157,8 +195,8 @@ impl Loader for Files {
 pub(crate) struct Before<'a> {
     pub place: &'a Value,
     pub layout: &'a Layout,
-    /// All devices that aren't made in this group, as JSON.
-    pub devices: &'a [Value],
+    /// All devices that aren't made in this group.
+    pub devices: &'a [Rc<News>],
     pub offset: Rc<dyn Fn(i64) -> i32>,
     pub saved: &'a dyn Fn(&str) -> Map<String, Value>,
     pub time: &'a Time,
@@ -176,6 +214,7 @@ impl Group {
             orders: Cell::new(0),
             time: before.time.clone(),
             unheard: RefCell::default(),
+            others: RefCell::new(Some(BTreeMap::new())),
         });
         let runtime = Runtime::new().map_err(broken)?;
         runtime.set_memory_limit(MEMORY);
@@ -226,11 +265,20 @@ impl Group {
             };
             open().catch(&ctx).map_err(|error| Broken(error.to_string()))
         })?;
-        let mut group =
-            Self { id, files, problems: BTreeMap::new(), shared, take, start_file, context, _runtime: runtime };
+        let mut group = Self {
+            id,
+            files,
+            problems: BTreeMap::new(),
+            told: BTreeSet::new(),
+            shared,
+            take,
+            start_file,
+            context,
+            _runtime: runtime,
+        };
         group.take::<Value>("place", &json!([before.place]))?;
         group.take::<Value>("arrange", &json!([before.layout]))?;
-        group.take::<Value>("hear", &json!([before.devices]))?;
+        group.hear(before.devices)?;
         for file in group.files.clone() {
             if let Err(problem) = group.start_file(&file, before)? {
                 group.problems.insert(file.name, problem);
@@ -274,12 +322,64 @@ impl Group {
         Ok(started)
     }
 
+    /// Tells the code about devices that are new or have changed, if it wants to know. Returns whether a file uses one that is
+    /// something else now.
+    pub fn hear(&mut self, news: &[Rc<News>]) -> Result<bool, Broken> {
+        let uses = |one: &News| self.files.iter().any(|file| file.devices.contains(&one.told.known_as));
+        let told: Vec<&Rc<News>> = {
+            let mut others = self.shared.others.borrow_mut();
+            let mut is_told = |one: &&Rc<News>| {
+                let (Some(others), id) = (&mut *others, &one.told.id) else { return true };
+                if self.told.contains(id) || uses(one) {
+                    others.remove(id);
+                    return true;
+                }
+                others.insert(id.clone(), (*one).clone());
+                false
+            };
+            news.iter().filter(|one| is_told(one)).collect()
+        };
+        if told.is_empty() {
+            return Ok(false);
+        }
+        self.told.extend(told.iter().map(|one| one.told.id.clone()));
+        let changed: Vec<String> = self.take_json("hear", format!("[{}]", list(told)))?;
+        Ok(self.files.iter().flat_map(|file| &file.devices).any(|name| changed.contains(name)))
+    }
+
+    /// These devices don't exist any more.
+    pub fn gone(&mut self, ids: &[String]) -> Result<(), Broken> {
+        if let Some(others) = &mut *self.shared.others.borrow_mut() {
+            others.retain(|id, _| !ids.contains(id));
+        }
+        let known: Vec<&String> = ids.iter().filter(|id| self.has_heard_of(id)).collect();
+        if known.is_empty() {
+            return Ok(());
+        }
+        self.take::<Value>("gone", &json!([known])).map(drop)
+    }
+
+    /// Something happened at a part of a device, such as a press of a button.
+    pub fn happened(&mut self, device: &str, row: &str, event: &str) -> Result<(), Broken> {
+        if !self.has_heard_of(device) {
+            return Ok(());
+        }
+        self.take::<Value>("happened", &json!([device, row, event])).map(drop)
+    }
+
+    fn has_heard_of(&self, device: &str) -> bool {
+        self.shared.others.borrow().is_none() || self.told.contains(device)
+    }
+
     /// Asks the library for something, or tells it something.
     pub fn take<T: DeserializeOwned>(&mut self, what: &str, given: &Value) -> Result<T, Broken> {
+        self.take_json(what, given.to_string())
+    }
+
+    fn take_json<T: DeserializeOwned>(&mut self, what: &str, given: String) -> Result<T, Broken> {
         self.begin();
         let answer = self.context.with(|ctx| {
-            let ask =
-                || -> rquickjs::Result<String> { self.take.clone().restore(&ctx)?.call((what, given.to_string())) };
+            let ask = || -> rquickjs::Result<String> { self.take.clone().restore(&ctx)?.call((what, given)) };
             ask().catch(&ctx).map_err(|error| Broken(error.to_string()))
         });
         self.settle()?;
@@ -373,6 +473,7 @@ impl Shared {
         match what.as_str() {
             "offset" => return Some(offset(number(0) as i64).to_string()),
             "now" => return Some(self.time.clock().to_string()),
+            "all" => return Some(list(self.others.take().unwrap_or_default().values())),
             "wait" => {
                 let at = self.time.now() + Duration::from_secs_f64(number(1).clamp(0., 1e10) / 1000.);
                 self.timers.borrow_mut().push(Reverse((at, number(0) as u64)));

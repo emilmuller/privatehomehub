@@ -43,6 +43,18 @@ export interface Details {
   [name: string]: unknown;
 }
 
+/** A device as the host tells about it, with all of its parts. */
+export interface Told {
+  /** Stays the same for good. */
+  id: string;
+  name: string;
+  /** What it is called in code. */
+  as: string;
+  rows: Row[];
+  /** When each part last changed in something that is true or false, by its key. */
+  since?: Readonly<Record<string, number>>;
+}
+
 export interface Command {
   do: string;
   /** What the ones that take something take. */
@@ -79,6 +91,11 @@ export interface Host {
   unwait(id: number): void;
   /** How many minutes the clocks at home are ahead of UTC at this moment. */
   offset(at: number): number;
+  /**
+   * Code looks at all devices, so it wants to hear of every one from now on. Until then, the host only tells about those
+   * that the files use by name. Returns the others, the way they are now.
+   */
+  all(): Told[];
 }
 
 let around: Host | undefined;

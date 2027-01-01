@@ -17,7 +17,7 @@ export {
 export type { Reason, RuleNow } from "./engine.ts";
 export { RULES } from "./file.ts";
 
-const TELLS = ["order", "claim", "letGo", "publish", "withdraw", "save", "tell", "log", "wait", "unwait", "offset"] as const satisfies (keyof Host)[];
+const TELLS = ["order", "claim", "letGo", "publish", "withdraw", "save", "tell", "log", "wait", "unwait", "offset", "all"] as const satisfies (keyof Host)[];
 /** `undefined` and `null` are not the same to a claim, and JSON has only one of them. */
 const UNKNOWN = { unknown: true };
 

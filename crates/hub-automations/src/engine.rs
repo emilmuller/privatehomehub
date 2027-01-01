@@ -19,7 +19,7 @@ use crate::{
         Aspect, ByHand, ClaimId, Claims, FailSafe, Hand, HowLong, Of, Place, Priority, ToTell, Unchanged, Until, Wish,
         are_same,
     },
-    group::{Before, Broken, Did, Group},
+    group::{Before, Broken, Did, Group, News},
     time::Time,
 };
 
@@ -619,7 +619,7 @@ impl<A: Around> Engine<A> {
             Do::Files(files) => self.change(files),
             Do::Hear(devices) => self.hear(devices),
             Do::Gone(ids) => {
-                self.each(|group| group.take::<Value>("gone", &json!([ids])).map(drop));
+                self.each(|group| group.gone(&ids));
                 for id in &ids {
                     let Some(told) = self.devices.remove(id) else { continue };
                     self.claims.gone(|row| told.rows.iter().any(|one| one.key == row));
@@ -633,7 +633,7 @@ impl<A: Around> Engine<A> {
                 self.hear(devices);
             }
             Do::Happened { device, row, event } => {
-                self.each(|group| group.take::<Value>("happened", &json!([device, row, event])).map(drop));
+                self.each(|group| group.happened(&device, &row, &event));
             }
             Do::Answered { order, problem } => {
                 let Some(waits) = self.orders.remove(&order) else { return };
@@ -818,7 +818,7 @@ impl<A: Around> Engine<A> {
             self.around.withdraw(file_of(id), &told.rows.into_iter().map(|row| row.key).collect::<Vec<_>>());
         }
         if !over.is_empty() {
-            self.each(|group| group.take::<Value>("gone", &json!([over])).map(drop));
+            self.each(|group| group.gone(&over));
         }
         let now: Vec<Told> = self.virtuals.values().map(|one| without_values(&one.told)).collect();
         if now != self.saved_virtuals {
@@ -859,8 +859,10 @@ impl<A: Around> Engine<A> {
     fn start(&mut self, files: Vec<RuleFile>) {
         self.last_group += 1;
         let id = self.last_group;
-        let all = self.devices.values().chain(self.virtuals.values().map(|one| &one.told));
-        let devices: Vec<Value> = all.map(|told| self.with_since(told)).collect();
+        // The files make theirs again.
+        let is_other = |told: &&Told| !files.iter().any(|file| file.name == file_of(&told.id));
+        let virtuals = self.virtuals.values().map(|one| &one.told).filter(is_other);
+        let devices: Vec<Rc<News>> = self.devices.values().chain(virtuals).map(|told| self.news(told)).collect();
         let (clock, store) = (self.around.clone(), self.around.clone());
         let saved = move |file: &str| store.saved(file);
         let before = Before {
@@ -937,11 +939,9 @@ impl<A: Around> Engine<A> {
     }
 
     /// A device the way the library hears of it.
-    fn with_since(&self, told: &Told) -> Value {
-        let of = |row: &Row| Some((row.key.clone(), json!(self.since.get(&row.key)?.at)));
-        let mut value = json!(told);
-        value[SINCE] = told.rows.iter().filter_map(of).collect::<serde_json::Map<_, _>>().into();
-        value
+    fn news(&self, told: &Told) -> Rc<News> {
+        let of = |row: &Row| Some((row.key.clone(), self.since.get(&row.key)?.at));
+        News::new(told.clone(), told.rows.iter().filter_map(of).collect())
     }
 
     /// Whether this is a lamp that has just gone on, or has come back with the electricity.
@@ -1061,13 +1061,12 @@ impl<A: Around> Engine<A> {
     fn tell_groups(&mut self, except: Option<u64>, devices: &[Told]) {
         let mut again = Vec::new();
         devices.iter().for_each(|told| self.note_since(told));
-        let given = json!([devices.iter().map(|told| self.with_since(told)).collect::<Vec<_>>()]);
+        let news: Vec<Rc<News>> = devices.iter().map(|told| self.news(told)).collect();
         self.each(|group| {
             if Some(group.id) == except {
                 return Ok(());
             }
-            let changed: Vec<String> = group.take("hear", &given)?;
-            if group.files.iter().flat_map(|file| &file.devices).any(|name| changed.contains(name)) {
+            if group.hear(&news)? {
                 again.push(group.id);
             }
             Ok(())
@@ -2028,6 +2027,29 @@ whenever(() => window.isOn(), async () => {
         assert_eq!(is_on(&evening), Some(true));
         assert_eq!(evening.hear(motion(false)), ["off"]);
         assert_eq!(is_on(&evening), Some(false));
+    }
+
+    /// In a home with many devices, a file hears of the few that it uses. Once it looks at all of them, it knows how they are
+    /// by then, and hears of each change.
+    #[test]
+    fn a_file_hears_of_the_devices_that_it_uses() {
+        let late = "whenever(() => hall.hasMotion(), () => { keep(lamp.isOn, () => \
+                    devices.of(Switch).filter((one) => one !== lamp && one.isOn()).length === 2); });";
+        let mut file = file("many", late);
+        file.code = file.code.replace("import { every,", "import { devices, Switch, every,");
+        let devices = vec![switch("lamp", false, true), motion(false), switch("one", false, true)];
+        let mut evening = Evening::new(file, devices);
+        evening.hear(switch("one", true, true));
+        evening.hear(switch("two", false, true));
+        evening.hear(switch("three", true, true));
+        evening.engine.take(Do::Gone(vec!["three".into()]));
+        assert!(evening.told().is_empty());
+        assert_eq!(evening.hear(motion(true)), ["off"], "only one of them is on");
+        assert_eq!(evening.hear(switch("two", true, true)), ["on"]);
+        evening.hear(switch("lamp", true, true));
+        evening.engine.take(Do::Gone(vec!["one".into()]));
+        evening.engine.go_on();
+        assert_eq!(evening.told(), ["off"]);
     }
 
     #[test]

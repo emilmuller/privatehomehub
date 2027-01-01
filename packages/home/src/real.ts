@@ -1,26 +1,16 @@
 // The real devices at home. The host says how they are, and everything here follows.
 
-import { computed, observable as settable, unknown } from "../../observable/src/index.ts";
+import { computed, unknown, untracked } from "../../observable/src/index.ts";
 import { accessor, OwnEvent, readable, Source, type Accessor } from "../../observable/src/inside.ts";
 import { origin } from "./file.ts";
-import { host, type Row } from "./host.ts";
+import { host, type Row, type Told } from "./host.ts";
 import { Device, setKinds, type Kind } from "./kinds.ts";
 import { hasKeys } from "./rooms.ts";
 import { belongsTo, realState } from "./state.ts";
-import { table, withoutParents, type Property, type Spec } from "./table.ts";
+import { table, traitsOf, withoutParents, type Property, type Spec } from "./table.ts";
 import { camelCase, wordsOf } from "./words.ts";
 
-/** A device as the host tells about it, with all of its parts. */
-export interface Told {
-  /** Stays the same for good. */
-  id: string;
-  name: string;
-  /** What it is called in code. */
-  as: string;
-  rows: Row[];
-  /** When each part last changed in something that is true or false, by its key. */
-  since?: Readonly<Record<string, number>>;
-}
+export type { Told };
 
 /** One device object: the device itself, or one of several equal parts of it. */
 interface Plan {
@@ -34,7 +24,10 @@ interface Plan {
 
 /** Decides what a device is. One with two sockets has two parts, and one that measures two things is both kinds at once. */
 export function planOf(rows: readonly Row[]): Plan[] {
-  const found = rows.map((row) => ({ row, specs: withoutParents(table().filter((spec) => spec.fits(row))) }));
+  const found = rows.map((row) => {
+    const traits = traitsOf(row);
+    return { row, specs: withoutParents(table().filter((spec) => spec.fits(traits))) };
+  });
   // What goes along with others, such as the battery, isn't what makes a part.
   const main = (specs: readonly Spec[]) => specs.filter((spec) => spec.as);
   const count = (spec: Spec) => found.filter((one) => one.specs.includes(spec)).length;
@@ -63,6 +56,9 @@ export function planOf(rows: readonly Row[]): Plan[] {
   return [whole, ...parts];
 }
 
+/** Is the same for as long as {@link planOf} says the same about these rows, and much faster. */
+const traitsOfAll = (rows: readonly Row[]): string => rows.map((row) => `${row.key}|${Object.values(traitsOf(row)).join("|")}`).join("\n");
+
 /** The rows of the plugs and bulbs that control this, if it's a lamp or something else that isn't smart itself. */
 const madeOf = (rows: readonly Row[]): string[] => rows.flatMap((row) => row.details.made_of ?? []);
 
@@ -72,33 +68,40 @@ class Real {
   id: string;
   as: string;
   readonly name = new Source(undefined, undefined);
+  #traits: string | undefined;
   /** Says what it is. When that is different, it's another object from then on. */
-  shape: string;
+  #shape = "";
   device: Device;
   /** The device and its parts, each with the rows that its kinds come from. */
   objects: { device: Device; from: Plan["from"] }[] = [];
   readonly rows = new Map<string, Row>();
+  /** What {@link madeOf} says about its rows. */
+  madeOf = "";
   #tell = new Map<string, Teller[]>();
   #events = new Map<string, Record<string, OwnEvent>>();
-  readonly #isReachable = settable(false);
+  readonly #isReachable = new Source(false, undefined);
 
   constructor(told: Told) {
     this.id = told.id;
     this.as = told.as;
-    this.shape = "";
     this.device = undefined as never;
     this.hear(told);
   }
 
   hear(told: Told): void {
-    const plans = planOf(told.rows);
-    const shape = JSON.stringify(plans.map(({ part, specs, rows }) => [part, specs.map((spec) => spec.kind.name), rows]));
+    const traits = traitsOfAll(told.rows);
     this.as = told.as;
+    this.madeOf = madeOf(told.rows).join();
     this.rows.clear();
     for (const row of told.rows) this.rows.set(row.key, row);
-    if (shape !== this.shape) {
-      this.shape = shape;
-      this.#build(told, plans);
+    if (traits !== this.#traits) {
+      this.#traits = traits;
+      const plans = planOf(told.rows);
+      const shape = JSON.stringify(plans.map(({ part, specs, rows }) => [part, specs.map((spec) => spec.kind.name), rows]));
+      if (shape !== this.#shape) {
+        this.#shape = shape;
+        this.#build(told, plans);
+      }
     }
     (this.device as { name: string }).name = told.name;
     this.#isReachable.set(told.rows.some((row) => row.reachable));
@@ -129,7 +132,7 @@ class Real {
     // One that only consists of parts is where its first part is.
     hasKeys(device, rows.length ? rows : [...this.rows.keys()]);
     device["name"] = name;
-    device["isReachable"] = computed(() => this.#isReachable());
+    device["isReachable"] = computed(accessor(this.#isReachable, readable) as () => boolean);
     for (const spec of specs) {
       const key = from.get(spec)!;
       for (const [property, how] of Object.entries(spec.properties)) {
@@ -201,15 +204,14 @@ const readNews = accessor(news, readable);
 /** Takes in what the host says about some devices. Returns the names in code that stand for another object from now on. */
 export function hear(told: readonly Told[]): string[] {
   const isNew: string[] = [];
-  const partsOf = (real: Real | undefined) => madeOf([...(real?.rows.values() ?? [])]).join();
   let hasOtherParts = false;
   for (const one of told) {
-    const real = known.get(one.id);
-    const [before, name, parts] = [real?.device, real?.as, partsOf(real)];
+    let real = known.get(one.id);
+    const [before, name, parts] = [real?.device, real?.as, real?.madeOf ?? ""];
     if (real) real.hear(one);
-    else known.set(one.id, new Real(one));
-    if (known.get(one.id)!.device !== before || name !== one.as) isNew.push(one.as);
-    hasOtherParts ||= partsOf(known.get(one.id)) !== parts;
+    else known.set(one.id, (real = new Real(one)));
+    if (real.device !== before || name !== one.as) isNew.push(one.as);
+    hasOtherParts ||= real.madeOf !== parts;
   }
   if (isNew.length || hasOtherParts) news.set((news.latest as number) + 1);
   return isNew;
@@ -244,8 +246,17 @@ export function addVirtual(device: Device): () => void {
   };
 }
 
+let hearsOfAll = false;
+/** From the first time that code looks at all devices, the host tells about each of them. */
+function hearOfAll(): void {
+  if (hearsOfAll) return;
+  hearsOfAll = true;
+  untracked(() => hear(host().all()));
+}
+
 /** With a kind, only those that are one. A plug that controls a lamp is no device on its own, but it may still measure. */
 function* everything(kind: Kind = Device as unknown as Kind): Iterable<Device> {
+  hearOfAll();
   readNews();
   const all = [...known.values()];
   const parts = new Set(all.flatMap(({ rows }) => madeOf([...rows.values()])));
