@@ -1,0 +1,83 @@
+name: Programs for a hub
+
+# Builds the hub as main has it now, for somebody who wants to try it on a real one with scripts/on-hub.ps1, and for the card in
+# image.yml. It is there in a few minutes, because nothing is packed as small as it gets and what comes from elsewhere is
+# kept. Nobody gets these programs by themselves: versions for people come from release.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      processor:
+        description: "The processor of that computer"
+        type: choice
+        options: [arm64, x64]
+        default: arm64
+      web:
+        description: "Build the web app too, which takes half an hour. Otherwise the last one is taken"
+        type: boolean
+        default: false
+  workflow_call:
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  # As fast as what people get, or nearly.
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+
+jobs:
+  web:
+    if: inputs.web
+    uses: ./.github/workflows/web.yml
+
+  build:
+    needs: web
+    if: ${{ !cancelled() && needs.web.result != 'failure' }}
+    # The oldest one, so that the programs also start on systems that are a few years old.
+    runs-on: ${{ inputs.processor == 'x64' && 'ubuntu-22.04' || 'ubuntu-22.04-arm' }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+
+      # It comes before the next version and after all that are public, so the next one replaces it.
+      - name: Choose a version
+        run: |
+          next="$(sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' NEWS.md | head -1)"
+          echo "HOMEHUB_VERSION=$next-dev.$(date -u +%y%m%d%H%M)" | tee -a "$GITHUB_ENV"
+
+      - name: Build the hub
+        run: cargo build --release --locked --bin homehub-server --bin homehub-background --bin homehub-smart-home
+
+      - name: Get the web app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          THIS: ${{ inputs.web && github.run_id || '' }}
+        run: |
+          run="${THIS:-$(gh run list --workflow web.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')}"
+          if ! gh run download "$run" --name web --dir web; then
+            echo "::warning::There is no web app from the last days, so this hub has none"
+          fi
+
+      - name: Pack the hub
+        run: |
+          mkdir programs
+          cp target/release/homehub-{server,background,smart-home} programs/
+          strip programs/*
+          if [ -d web ]; then
+            cp web/homehub-site.tar "web/$(rustc -vV | sed -n 's/^host: //p')/homehub-funnel" programs/
+            chmod +x programs/homehub-funnel
+          fi
+          ls -l programs
+          mkdir out
+          tar --zstd -cf "out/private-home-hub-hub-$HOMEHUB_VERSION-${{ runner.arch }}.tar.zst" -C programs .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hub-${{ runner.arch == 'X64' && 'x64' || 'arm64' }}
+          path: out/*
+          retention-days: 30
+          compression-level: 0

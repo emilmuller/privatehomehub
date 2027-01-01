@@ -71,6 +71,16 @@ This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose
 
 To add sample data for a feature, add a module to `crates/hub-test-home`.
 
+### On another computer
+
+To try what is on `main` on a hub with Linux, such as a Home Assistant Green:
+
+```
+scripts\on-hub.ps1 update
+```
+
+GitHub builds the programs, and the hub checks the new version with a copy of its data before it uses it. If that fails, the version before continues. `back` installs the version before, `log -Follow` shows the logs, and `status` shows memory, temperature and more. Before the first start, insert the memory card into your computer and run `scripts\on-hub.ps1 card`, so that your computer can sign in to the hub.
+
 ## Your own version
 
 You can change the hub and publish [your own version](docs/your-own-version.md), which updates from your repository and can still take over official versions. You stay connected with homes that run another version. [The protocol between homes](docs/between-homes.md) says how to add something so that nothing breaks on either side. To check a running hub, create an invitation in the app under *People > All homes* and run:
