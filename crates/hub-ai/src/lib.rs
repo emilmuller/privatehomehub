@@ -5,6 +5,7 @@
 //!
 //! Nothing here knows about people, databases or tools that do things. That is the job of `hub-agent`.
 
+mod ability;
 mod chat;
 mod claude;
 mod embed;
@@ -20,6 +21,7 @@ mod responses;
 mod types;
 mod wants;
 
+pub use ability::{ability, better};
 pub use error::Error;
 pub use form::{Filled, Unfilled, fill_in, left_out};
 pub use lookup::{Cite, Lookup, LookupKind, Page};

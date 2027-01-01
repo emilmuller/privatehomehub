@@ -24,7 +24,7 @@ use hub_protocol::ai::{
 use hub_protocol::connectors::Form;
 use hub_words::shortened;
 use jiff::{SignedDuration, Timestamp};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 use crate::{
@@ -183,6 +183,8 @@ struct Shift {
     blind: HashSet<String>,
     /// Those whose service refused the conversation, so that they get it in words.
     in_words: HashSet<String>,
+    /// Whether the AI writes something in this run that goes on without it, see [`AiUse::Building`].
+    builds: bool,
     /// See [`Thread::deed`].
     deed: Option<Uuid>,
     /// After how many steps somebody last looked whether the work gets further, see [`stuck`].
@@ -257,15 +259,30 @@ impl Thread {
         self.think(&talk, &run, news).await
     }
 
-    /// Whose turn it is. None when nobody of the line is there.
-    fn turn<'a>(&mut self, run: &Run, line: &'a [Candidate]) -> Option<Turn<'a>> {
+    fn begin_shift(&mut self, run: &Run) {
         if self.shift.run != Some(run.id) {
-            self.shift = Shift { run: Some(run.id), ..Shift::default() };
+            self.shift = Shift { run: Some(run.id), builds: context::is_building(self.path()), ..Shift::default() };
         }
-        let absence = |candidate: &Candidate| match self.shift.failed.contains(&candidate.choice.name) {
+    }
+
+    /// Whether somebody else goes on from here, because what the AI begins to write is for the best model. They see what was
+    /// said and looked up, and write all of it themselves.
+    async fn hands_over(&self, talk: &Talk, who: &Candidate) -> Result<bool> {
+        let line = self.account.line_to_build(&talk.shown).await?;
+        let is_there = |one: &&Candidate| self.absence(one).is_none();
+        Ok(line.iter().find(is_there).is_some_and(|best| best.choice.name != who.choice.name))
+    }
+
+    fn absence(&self, candidate: &Candidate) -> Option<Absence> {
+        match self.shift.failed.contains(&candidate.choice.name) {
             true => Some(Absence::Failed),
             false => self.account.hub.absence(candidate),
-        };
+        }
+    }
+
+    /// Whose turn it is. None when nobody of the line is there.
+    fn turn<'a>(&mut self, line: &'a [Candidate]) -> Option<Turn<'a>> {
+        let absence = |candidate: &Candidate| self.absence(candidate);
         let size = Seen::of(self.path()).size();
         let fits = |model: &Model| context::most(model, false) >= size;
         if let Some((name, instead)) = &self.shift.standin
@@ -459,7 +476,9 @@ impl Thread {
     async fn think(&mut self, talk: &Talk, run: &Run, news: &mut watch::Receiver<()>) -> Result<Next> {
         let account = self.account.clone();
         let (hub, books, id) = (&account.hub, &account.books, talk.shown.id);
-        let line = account.line(&talk.shown).await?;
+        self.begin_shift(run);
+        let builds = self.shift.builds;
+        let line = if builds { account.line_to_build(&talk.shown).await? } else { account.line(&talk.shown).await? };
         let Some(chosen) = line.first() else {
             let problem = match account.chosen_for_websites(id).await? {
                 None if let Some(name) = account.gone_from_home(&talk.shown).await? => format!(
@@ -493,7 +512,7 @@ impl Thread {
             }
         }
         // When nobody is there, the chosen one says what is wrong.
-        let Turn { who, instead } = self.turn(run, &line).unwrap_or(Turn { who: chosen, instead: None });
+        let Turn { who, instead } = self.turn(&line).unwrap_or(Turn { who: chosen, instead: None });
         let model = &who.model;
         if hub.absence(who) == Some(Absence::LimitReached) {
             return match run.origin() {
@@ -548,6 +567,7 @@ impl Thread {
         }
 
         let job = match talk.shown.kind {
+            _ if builds => "building",
             _ if account.chat().is_some() => "chat",
             _ if account.work_of(&talk.shown) == AiUse::Coding => "coding",
             ConversationKind::Chat => "answer",
@@ -563,6 +583,9 @@ impl Thread {
         // How much it has written so far, or thought, once it has begun.
         let output = parking_lot::Mutex::new(None);
         let mut words = None;
+        // What it writes for a tool that builds something, until the code begins.
+        let mut plan = None;
+        let begins_to_build = Notify::new();
         let on_piece = |piece| {
             let long = match &piece {
                 Piece::Thinking(text) | Piece::Text(text) | Piece::Input(text) => context::tokens(text) as u64,
@@ -580,8 +603,17 @@ impl Thread {
                 Piece::Call(name) => {
                     is_calling.store(true, std::sync::atomic::Ordering::Relaxed);
                     words = (name == tools::SHOW).then(tools::Words::default);
+                    plan =
+                        Some((tools::builds(&name), String::new())).filter(|(fields, _)| !builds && !fields.is_empty());
                 }
                 Piece::Input(bit) => {
+                    if let Some((fields, input)) = &mut plan {
+                        input.push_str(&bit);
+                        if tools::has_begun(fields, input) {
+                            plan = None;
+                            begins_to_build.notify_one();
+                        }
+                    }
                     if let Some(text) = words.as_mut().and_then(|words| words.hear(&bit)) {
                         account.write(id, text);
                     }
@@ -590,16 +622,25 @@ impl Thread {
             }
         };
         let began = Instant::now();
-        let made = |usage| Made {
+        let made = |usage, is_building: bool| Made {
             instead: instead.clone(),
+            work: is_building.then_some(AiUse::Building),
             ..journal::made(&who, &request, usage, began.elapsed().as_millis() as u64)
         };
-        let answer = {
+        let (mut is_building, mut hands_over) = (builds, false);
+        let mut answer = {
             let answer = hub.reply(&who, &request, on_piece);
             tokio::pin!(answer);
             loop {
                 tokio::select! {
                     answer = &mut answer => break Some(answer),
+                    () = begins_to_build.notified() => {
+                        is_building = true;
+                        hands_over = self.hands_over(talk, &who).await?;
+                        if hands_over {
+                            break None;
+                        }
+                    }
                     Ok(()) = news.changed() => {
                         if hub.is_stopping() {
                             return Ok(Next::Rest);
@@ -616,11 +657,31 @@ impl Thread {
             }
         };
         let written = std::mem::take(&mut *draft.lock());
+        if let Some(Ok(reply)) = &mut answer {
+            tell_apart(self.path(), reply);
+            understand(&request, reply);
+            // Not every provider shows a call while it is written.
+            if !is_building && tools::is_building(reply) {
+                is_building = true;
+                hands_over = self.hands_over(talk, &who).await?;
+            }
+        }
+        if hands_over {
+            // Nothing of it has happened yet. The best model reads all that there is, and writes this itself.
+            let usage = match &answer {
+                Some(Ok(reply)) => reply.usage,
+                _ => Usage { output: output.lock().take().unwrap_or_default(), ..spending::asked(&request) },
+            };
+            let running = account.work_in(&talk.shown).running();
+            account.note(Happened { models: vec![made(usage, false)], ..running }).await;
+            account.drop_draft(id);
+            (self.shift.builds, self.shift.standin) = (true, None);
+            return Ok(Next::Again);
+        }
         match answer {
-            Some(Ok(mut reply)) => {
-                tell_apart(self.path(), &mut reply);
-                understand(&request, &mut reply);
-                let made = made(reply.usage);
+            Some(Ok(reply)) => {
+                let made = made(reply.usage, is_building);
+                self.shift.builds = is_building;
                 self.take_answer(talk, run, reply, made).await?;
             }
             Some(Err(error)) => {
@@ -631,7 +692,7 @@ impl Thread {
                 // The provider wants to be paid for what it has done until now.
                 let output = output.lock().take();
                 let usage = output.map(|output| Usage { output, ..spending::asked(&request) });
-                let made = usage.map(made);
+                let made = usage.map(|usage| made(usage, is_building));
                 if let Some(made) = &made {
                     let running = account.work_in(&talk.shown).running();
                     account.note(Happened { models: vec![made.clone()], ..running }).await;
@@ -738,7 +799,7 @@ impl Thread {
         if matches!(error, Error::TooLong | Error::Rejected(_)) {
             self.shift.failed.insert(who.choice.name.clone());
         }
-        if self.turn(run, line).is_some_and(|turn| turn.who.choice.name != who.choice.name) {
+        if self.turn(line).is_some_and(|turn| turn.who.choice.name != who.choice.name) {
             self.account.books.try_again_at(run.id, Timestamp::now(), false).await?;
             return Ok(Next::Again);
         }

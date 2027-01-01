@@ -33,6 +33,9 @@ Release notes that the app shows for a new version, newest first. Every version 
 - “In progress” in the assistant shows everything it's working on, across all chats, and what it finished in the last hour.
 - You can edit a message that you sent to the assistant, and everything after it is replaced. “Try again” under an answer gives you another one. What the assistant changed since that message can be undone in the same step.
 - Skills and instructions have their own pages in the assistant's sidebar, and the wiki is only about what your family knows. A skill is a SKILL.md with its files. For each skill, choose whether the assistant uses it automatically, only when asked, or not at all. You can write skills yourself, add them from websites and files, and download them for Claude and other apps.
+- Model ranking: put the AI models of your home in order, best first, in Settings > AI models. The best one writes automations, pages and plugins, even if you use another model in the chat, because what it writes runs every day without the assistant. The hub suggests an order from independent tests, so you only have to change it if you disagree. Each answer shows which model wrote it.
+- Fallback models: if an AI model isn't available, the next one in your ranking answers.
+- Choose the model for automations and pages separately, for everyone at home or only for your own chats. If you choose a model for one chat, it does everything there.
 - During longer jobs, the assistant shows its plan above the message field and marks each step that is done. It keeps going until the plan is finished.
 - When a program that the assistant started prints something it waits for, such as an error of a server, the assistant reacts to it right away.
 - When a letter, post or note names several dates and only some of them are in the calendar, the assistant now notices more often which ones are missing.

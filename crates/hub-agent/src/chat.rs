@@ -70,7 +70,7 @@ pub struct RoomWish {
 
 impl From<RoomWish> for Wishes {
     fn from(RoomWish { model, at_home, effort }: RoomWish) -> Self {
-        Self { model, effort, stays: at_home, ..Self::default() }
+        Self { for_all: model.is_some(), model, effort, stays: at_home, ..Self::default() }
     }
 }
 

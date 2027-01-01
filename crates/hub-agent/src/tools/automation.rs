@@ -478,6 +478,7 @@ impl Job for SaveAutomationJob {
         what it would have done in the last days. Compare that with what the person wants, and correct it if it isn't the \
         same. People can undo it.";
     const CHANGES: bool = true;
+    const BUILDS: &[&str] = &["code", "edits"];
     const UNASKED: Option<Area> = Some(Area::Devices);
     const CARE: Option<ChildArea> = Some(ChildArea::Devices);
 

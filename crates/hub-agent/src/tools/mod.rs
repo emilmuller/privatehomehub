@@ -460,6 +460,10 @@ trait Job: Send + Sync + 'static {
         async { Ok(None) }
     }
 
+    /// The fields with the code of something that goes on without the AI once it is saved, such as an automation. Whoever is
+    /// there for [`AiUse::Building`](hub_protocol::ai::AiUse::Building) fills them in.
+    const BUILDS: &[&str] = &[];
+
     /// What leaves the home with it, for the page Activity. Asked right before it runs.
     fn sent(_work: &Work, _input: &Self::Input) -> impl Future<Output = Result<Vec<Sent>, Failure>> + Send {
         async { Ok(vec![]) }
@@ -501,6 +505,11 @@ pub trait Tool: Send + Sync {
     fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>>;
     fn sent<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Vec<Sent>, Failure>>;
     fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>>;
+
+    /// See [`Job::BUILDS`].
+    fn builds(&self) -> &'static [&'static str] {
+        &[]
+    }
 
     /// See [`Job::is_lasting`].
     fn is_lasting(&self, _input: &Value) -> bool {
@@ -723,6 +732,10 @@ impl<J: Job> Tool for Hidden<J> {
 
     fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure> {
         Ok(J::cannot_undo(work, &read::<J>(input)?))
+    }
+
+    fn builds(&self) -> &'static [&'static str] {
+        J::BUILDS
     }
 
     fn is_lasting(&self, input: &Value) -> bool {
@@ -996,6 +1009,24 @@ pub fn own(name: &str) -> Option<&'static dyn Tool> {
 
 pub fn find(account: &Account, name: &str) -> Option<Found> {
     own(name).map(Found::Own).or_else(|| served::find(account, name).map(Found::Served))
+}
+
+/// The fields of a tool with which the AI writes something that goes on without it, see [`Job::BUILDS`].
+pub fn builds(name: &str) -> &'static [&'static str] {
+    own(name).map_or(&[], |tool| tool.builds())
+}
+
+/// Whether one of these fields has begun in an input that can still be on its way.
+pub fn has_begun(fields: &[&str], input: &str) -> bool {
+    fields.iter().any(|field| words::has_begun(input, field))
+}
+
+/// Whether an answer writes something that goes on without the AI.
+pub fn is_building(reply: &hub_ai::Reply) -> bool {
+    reply.calls().any(|call| {
+        let fields = builds(&call.name);
+        !fields.is_empty() && has_begun(fields, &call.input.to_string())
+    })
 }
 
 /// Whether a call of it could change something. Whatever is not known could.

@@ -191,6 +191,7 @@ impl Job for SavePlugin {
         first. The owner of the hub has to agree and sees what it connects with. Nothing is saved if the program cannot \
         be read. You get to know how its first run went, so correct it until it works, and look at the rows it wrote.";
     const CHANGES: bool = true;
+    const BUILDS: &[&str] = &["code", "edits"];
 
     /// It goes on running, with whatever it reaches.
     fn is_lasting(_: &Self::Input) -> bool {

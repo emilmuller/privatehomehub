@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{Account, AskHub, Loaded, failure};
 use hub_client::protocol::ai::{AiEvent, AiUse, AiUseNow, AiUses, ChooseForUse, ChosenBy};
 use hub_ui::{Card, Choice, Icon, Notice, Picked, Tone, row, row_icon};
@@ -22,6 +22,7 @@ fn icon(what: AiUse) -> Icon {
         AiUse::Assistant => Icon::Assistant,
         AiUse::Messages => Icon::Comment,
         AiUse::Coding => Icon::Named("code"),
+        AiUse::Building => Icon::Named("automation"),
         AiUse::Tasks => Icon::Clock,
         AiUse::Suggestions => Icon::Idea,
         AiUse::Reading => Icon::Named("mail"),
@@ -90,7 +91,6 @@ pub fn list(shown: Shown, cx: &App) -> Card {
 
 /// The choice of one person, on top of what the home uses.
 pub struct OwnUses {
-    assistant: Entity<Assistant>,
     uses: Loaded<AiUses>,
     trouble: Option<SharedString>,
 }
@@ -105,7 +105,7 @@ impl OwnUses {
             }
         })
         .detach();
-        Self { assistant, uses: Loaded::Loading, trouble: None }
+        Self { uses: Loaded::Loading, trouble: None }
     }
 
     fn load(cx: &mut Context<Self>) {
@@ -128,8 +128,7 @@ impl OwnUses {
     }
 
     fn shown(&self, uses: &AiUses, cx: &Context<Self>) -> AnyElement {
-        let models = self.assistant.read(cx).status().map(|status| &status.models);
-        let models = models.into_iter().flatten().map(|model| (model.name.clone(), Pays::from(model))).collect();
+        let models = uses.models.iter().map(|model| (model.name.clone(), Pays::from(model))).collect();
         let this = cx.weak_entity();
         let on_pick = move |what, model, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.choose(what, model, cx));
