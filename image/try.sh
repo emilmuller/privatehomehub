@@ -242,7 +242,7 @@ link=$(on 'cat "$(find /var/lib /opt -name setup-link.txt | head -1)"' | sed 's|
 (basenc --base64url -d <<< "$link" 2> /dev/null || true) | grep -qF "$secret" || fail "the hub doesn't use the secret of the app"
 on 'ls /media/setup; test -s /media/setup/installed.txt && ! test -e /media/setup/owner.txt' || fail "the card doesn't say that there is a hub on it"
 
-key() { on 'cat "$(find /var/lib/private-home-hub -name hub-key.txt)"'; }
+key() { on cat /var/lib/private-home-hub/data/hub-key.txt; }
 runs() { on systemctl is-active --quiet private-home-hub; }
 
 if [ "$way" != card ]; then
