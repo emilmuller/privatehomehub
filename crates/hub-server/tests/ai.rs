@@ -4110,6 +4110,79 @@ async fn each_kind_of_work_has_a_model_and_people_can_choose_their_own() {
 }
 
 #[tokio::test]
+async fn the_best_model_writes_what_goes_on_without_it() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let code = |title: &str| format!("const view = () => [{}]", json!(title));
+    let save = move |title: &str| {
+        json!({ "name": "Shopping", "place": "home", "icon": "basket", "about": "What to buy", "why": "New",
+            "code": code(title) })
+    };
+    let model = model(&emil, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Make a shopping list") => call("describe_data", json!({ "database": "home" })),
+        last if last.contains("Call it Groceries") => {
+            call("save_screen", json!({ "name": "Shopping", "place": "home", "rename_to": "Groceries", "why": "Name" }))
+        }
+        last if last.contains("Write milk there") => call("save_screen", save("Milk")),
+        last if last.contains("Thanks") || last.contains("How are you") => say("Fine"),
+        _ if seen.messages().iter().filter(|message| message["role"] == "tool").count() == 1
+            && seen.all().contains("Make a shopping list") =>
+        {
+            Say {
+                text: "I'll write it now.".into(),
+                calls: vec![("save_screen", save(seen.0["model"].as_str().unwrap()))],
+                ..Say::default()
+            }
+        }
+        _ => say("There it is"),
+    })
+    .await;
+    let mut settings = emil.ai().settings().await.unwrap();
+    let best = AiModel { name: "Best".into(), model: "claude-opus-5-6".into(), ..settings.models[0].clone() };
+    settings.models.push(best);
+    let settings = emil.ai().change_settings(&settings).await.unwrap();
+    assert_eq!(settings.ranking, Some(vec!["Best".to_owned(), "Fake".to_owned()]));
+
+    let chat = new_chat(&emil.ai()).await;
+    let ask = async |chat: Uuid, words: &str| {
+        let before = emil.ai().conversation(chat).await.unwrap().entries.len();
+        model.seen.lock().clear();
+        emil.ai().say(chat, words).await.unwrap();
+        let details = until_idle(&emil.ai(), chat).await;
+        let made = details.entries[before..].iter().filter_map(|entry| match &entry.body {
+            EntryBody::Ai { made: Some(made), .. } => Some((made.by.name.clone(), made.work)),
+            _ => None,
+        });
+        // The small questions around it come without tools.
+        let asked = model.seen.lock().iter().filter(|seen| seen["tools"].is_array()).count();
+        (made.collect::<Vec<_>>(), asked)
+    };
+    let (usual, best) = (("Fake".to_owned(), None), ("Best".to_owned(), Some(AiUse::Building)));
+    let both = vec![usual.clone(), best.clone(), best.clone()];
+    // The usual model looks around and begins to write. Nothing of that is saved, and the best one writes all of it.
+    assert_eq!(ask(chat, "Make a shopping list").await, (both, 4));
+    let screens = emil.screens().await.unwrap();
+    let look = emil.screen(screens[1].id, &Touch::default()).await.unwrap();
+    assert!(format!("{look:?}").contains("claude-opus-5-6"), "{look:?}");
+    let spent = emil.ai().spending().await.unwrap().uses;
+    assert!(spent[&AiUse::Building] > 0. && spent[&AiUse::Assistant] > 0., "{spent:?}");
+
+    // What they say next is mostly about that, and two answers later it is the usual one again.
+    assert_eq!(ask(chat, "Write milk there").await, (vec![best.clone(), best.clone()], 2));
+    assert_eq!(ask(chat, "Thanks").await.0, [best]);
+    assert_eq!(ask(chat, "How are you?").await.0, [usual.clone()]);
+    // Nobody has to write anything for a new name.
+    assert_eq!(ask(chat, "Call it Groceries").await, (vec![usual.clone(), usual.clone()], 2));
+
+    // Whoever chooses a model for a chat gets everything from that one.
+    let own = NewConversation { model: Some("Fake".into()), ..NewConversation::default() };
+    let chat = emil.ai().start(&own).await.unwrap().id;
+    let builds = ("Fake".to_owned(), Some(AiUse::Building));
+    assert_eq!(ask(chat, "Write milk there").await, (vec![builds.clone(), builds], 2));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn it_keeps_doing_what_somebody_wrote_down() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;

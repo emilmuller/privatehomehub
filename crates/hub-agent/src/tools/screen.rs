@@ -279,6 +279,7 @@ impl Job for SaveScreen {
         make the tables with change_data and read open_screen. Nothing is saved if the program does not work, and \
         people can undo what you did.";
     const CHANGES: bool = true;
+    const BUILDS: &[&str] = &["code", "edits"];
     const UNASKED: Option<Area> = Some(Area::Plans);
 
     fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {

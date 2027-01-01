@@ -279,7 +279,8 @@ fn waiting(all: &[WaitingAutomation]) -> String {
     if all.is_empty() {
         return String::new();
     }
-    let list = all.iter().map(|one| format!("- “{}” ({}, id {})", one.name, waiting_kind(one), one.id)).collect::<Vec<_>>();
+    let list =
+        all.iter().map(|one| format!("- “{}” ({}, id {})", one.name, waiting_kind(one), one.id)).collect::<Vec<_>>();
     format!(
         "\n\n# Waiting since the import from Home Assistant\nThese don't run here. Set them up when someone asks for it: \
          open one by its name to see what it did there.\n{}",
@@ -292,7 +293,8 @@ fn old(one: &OldAutomation) -> String {
     let means = one.means.iter().map(|meaning| format!("- `{}`: {}", meaning.name, meaning.what));
     let means = means.collect::<Vec<_>>().join("\n");
     let means = if means.is_empty() { means } else { format!("\n\nWhat the names in it are:\n{means}") };
-    let on = if one.is_on { "" } else { " It was turned off there, so turn it off here as well after you've saved it." };
+    let on =
+        if one.is_on { "" } else { " It was turned off there, so turn it off here as well after you've saved it." };
     format!(
         "# “{}” from Home Assistant\nIt doesn't run here.{on}\n\n```yaml\n{}\n```{means}\n\n## Setting it up here\nWrite \
          what it does for people, not how it did it: often one `keep` is enough where it needed several triggers. Its devices \
@@ -466,6 +468,7 @@ impl Job for SaveAutomationJob {
         what it would have done in the last days. Compare that with what the person wants, and correct it if it isn't the \
         same. People can undo it.";
     const CHANGES: bool = true;
+    const BUILDS: &[&str] = &["code", "edits"];
     const UNASKED: Option<Area> = Some(Area::Devices);
     const CARE: Option<ChildArea> = Some(ChildArea::Devices);
 

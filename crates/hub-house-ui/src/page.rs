@@ -8,9 +8,11 @@ use gpui_kit::{
     Pixels, Point, Role, SharedString, Task, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, CONNECTIONS, Hit, Loaded, Reference, could_not_load, go_to, go_to_and, keep_in, kept,
+    AccessChip, Account, CONNECTIONS, Hit, Loaded, ModelPicker, Reference, could_not_load, go_to, go_to_and, keep_in,
+    kept,
 };
 use hub_client::protocol::{
+    ai::AiUse,
     house::{self as house_model, Device, DeviceKind, Floor, Layout},
     search::Named,
 };
@@ -20,7 +22,10 @@ use hub_ui::{
     motion::Appears, open_menu, page_width, paper, progress_ring, region, screen, side, side_heading, side_icon,
     side_item, side_title, smooth, wide, with_list, with_title_sign,
 };
-use hub_views::house::{self, Note, Room, Weight, notes, rooms};
+use hub_views::{
+    house::{self, Note, Room, Weight, notes, rooms},
+    models,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -29,8 +34,7 @@ use crate::{
     automations::{self, AUTOMATION, AllAutomations, AutomationPage},
     controls,
     details::Details,
-    import,
-    signs,
+    import, signs,
     state::{House, act},
     tile::{MenuOn, Tiles, menu},
     update,
@@ -69,6 +73,8 @@ pub struct HousePage {
     /// Instead of the devices, what the house does by itself.
     with_automations: bool,
     automation: Option<Entity<AutomationPage>>,
+    /// Which model writes them.
+    writes: Entity<ModelPicker>,
     place: Place,
     with_hidden: bool,
     /// The rooms where somebody wanted to see the rest too.
@@ -111,6 +117,7 @@ impl HousePage {
                 details: None,
                 with_automations: false,
                 automation: None,
+                writes: cx.new(|cx| ModelPicker::new(models::picker::Place::Mine(AiUse::Building), cx)),
                 place: Place::Everywhere,
                 with_hidden: false,
                 unfolded: HashSet::new(),
@@ -696,8 +703,10 @@ impl HousePage {
     fn automations(&self, one: Option<&Entity<AutomationPage>>, cx: &mut Context<Self>) -> AnyElement {
         let Some(page) = one else {
             let new = Button::new("new-automation", "New automation").icon(Icon::Add);
-            let toolbar =
-                Toolbar::new(AUTOMATIONS).inner().right(new.on_click(|_, _, cx| automations::ask_for_new(cx)));
+            let toolbar = Toolbar::new(AUTOMATIONS)
+                .inner()
+                .right(self.writes.clone())
+                .right(new.on_click(|_, _, cx| automations::ask_for_new(cx)));
             let this = cx.entity();
             let open = move |id: Uuid, _: &mut Window, cx: &mut App| {
                 this.update(cx, |this, cx| this.show_automations(Some(id), cx));

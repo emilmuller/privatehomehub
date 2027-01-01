@@ -12,7 +12,7 @@ use hub_live::{Listening, To};
 use hub_protocol::{
     self as protocol,
     ai::{
-        AiChoice, AiEvent, AiUse, AutonomySettings, Conversation, Draft, MODELS, Queued, SCHEDULES,
+        AiChoice, AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, MODELS, Queued, SCHEDULES,
         computer::{CommandState, RunningCommand},
         computers::Step,
         handling::CameFrom,
@@ -572,6 +572,11 @@ impl Account {
         self.line_in(talk, what).await
     }
 
+    /// Who writes what goes on without the AI once it is done, such as an automation.
+    pub async fn line_to_build(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
+        self.line_in(talk, AiUse::Building).await
+    }
+
     /// Who does small jobs around this conversation, such as finding a title for it.
     pub async fn small_line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
         self.line_in(talk, AiUse::Small).await
@@ -622,11 +627,26 @@ impl Account {
     pub async fn wishes_in(&self, talk: &Conversation) -> sqlx::Result<Wishes> {
         let all = self.wishes().await?;
         let effort = talk.effort.or(all.effort);
-        let chosen = self.chosen_for_websites(talk.id).await?.or_else(|| talk.model.clone());
-        Ok(match chosen {
-            Some(name) => Wishes { model: Some(name), effort, ..self.without_wishes() },
+        if let Some(name) = self.chosen_for_websites(talk.id).await? {
+            return Ok(Wishes { model: Some(name), for_all: true, effort, ..self.without_wishes() });
+        }
+        Ok(match talk.model.clone() {
+            Some(name) => {
+                let for_all = self.is_chosen_for(talk).await?;
+                Wishes { model: Some(name), for_all, effort, ..self.without_wishes() }
+            }
             None => Wishes { effort, ..all },
         })
+    }
+
+    /// Whether somebody chose the model of this conversation. A helper always has one, mostly that of the conversation which
+    /// it works for.
+    async fn is_chosen_for(&self, talk: &Conversation) -> sqlx::Result<bool> {
+        if talk.kind != ConversationKind::Helper {
+            return Ok(true);
+        }
+        let whole = self.books.talk(self.books.whole(talk.id).await?).await?;
+        Ok(whole.is_some_and(|whole| whole.shown.model.is_some()))
     }
 
     pub async fn wishes(&self) -> sqlx::Result<Wishes> {
