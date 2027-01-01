@@ -662,7 +662,11 @@ impl SmartHome {
         let mut moments = self.0.history.moments(&series, ask.from, ask.to, MOST_MOMENTS + 1)?;
         if moments.len() > MOST_MOMENTS {
             moments.clear();
-        } else if let Some(before) = self.0.history.at(&series, ask.from)?.filter(|_| series.kind != Kind::Happens) {
+        } else if series.kind != Kind::Happens
+            && let Some(before) = self.0.history.at(&series, ask.from)?
+            // One that begins together with the graph is there already.
+            && moments.first().is_none_or(|first| first.at > before.at)
+        {
             moments.insert(0, before);
         }
         // When the device went away, nobody knows what the value is.

@@ -195,6 +195,8 @@ async fn a_device_that_is_gone_leaves_a_gap() {
     plug.fault(Fault::None);
     home.matter.place(7, Some(plug.place));
     home.until("Plug", |row| row.reachable).await;
+    // The history counts in milliseconds.
+    tokio::time::sleep(Duration::from_millis(5)).await;
     let graph = home.home.graph(id(&row), &AskGraph { to: Timestamp::now(), ..ask }).unwrap();
     let last = graph.moments.last().unwrap();
     assert_eq!((last.is_gone, &last.value), (false, &json!(false)), "{graph:?}");
