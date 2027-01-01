@@ -194,3 +194,133 @@ fn nothing_is_above_a_low_wall_beside_stairs() -> Result<()> {
     assert_eq!(in_the_way.count(), 0);
     Ok(())
 }
+
+#[test]
+fn a_terrace_can_be_lower_than_the_floor() -> Result<()> {
+    let [mut cottage, _] = homes()?;
+    cottage.floors[0].rooms.iter_mut().filter(|room| room.outside).for_each(|room| room.lower = 0.3);
+    let model = Model::new(&cottage);
+    let heights = |up: f32| {
+        let level = painted(&model, "deck").filter(move |(_, area)| area.z * up > 1e-3);
+        level
+            .flat_map(|(corners, _)| corners.map(|at| at.z))
+            .fold([f32::MAX, f32::MIN], |[low, high], z| [low.min(z), high.max(z)])
+    };
+    let [top, bottom] = [heights(1.), heights(-1.)];
+    assert!(top.iter().all(|z| (z + 0.3).abs() < 1e-3), "{top:?}");
+    assert!(bottom.iter().all(|z| (z + 0.45).abs() < 1e-3), "{bottom:?}");
+    Ok(())
+}
+
+#[test]
+fn a_moulding_is_only_below_a_level_ceiling() -> Result<()> {
+    let [mut cottage, mut flat] = homes()?;
+    for home in [&mut cottage, &mut flat] {
+        home.paints.insert("moulding".into(), home.paints["white"].clone());
+        home.floors
+            .iter_mut()
+            .flat_map(|floor| &mut floor.rooms)
+            .for_each(|room| room.cornice = Some("moulding".into()));
+    }
+    let high = flat.floors[0].height;
+    let model = Model::new(&flat);
+    assert!(painted(&model, "moulding").count() > 20);
+    let corners = painted(&model, "moulding").flat_map(|(corners, _)| corners);
+    assert!(corners.into_iter().all(|at| at.z > high - 0.05 && at.z < high + 1e-3));
+    // The rooms under the roof have slanted walls at the ceiling.
+    let model = Model::new(&cottage);
+    let level = cottage.floors[1].level;
+    assert!(painted(&model, "moulding").all(|(corners, _)| {
+        let [low, high] = corners.iter().fold([f32::MAX, f32::MIN], |[low, high], at| [low.min(at.z), high.max(at.z)]);
+        high - low < 0.05 && (high < level || low > level + 1.)
+    }));
+    Ok(())
+}
+
+#[test]
+fn cupboards_can_have_columns_of_different_widths() -> Result<()> {
+    let [_, mut flat] = homes()?;
+    flat.paints.insert("front".into(), flat.paints["oak"].clone());
+    flat.floors[0].things = serde_json::from_value(serde_json::json!([
+        { "is": "cupboards", "at": [3, 2, 0], "size": [1.8, 0.6, 0.9], "paint": "front", "top": null, "columns": [{ "wide": 2, "rows": [1] }, 2] },
+    ]))?;
+    let model = Model::new(&flat);
+    let front = |from: f32, to: f32| {
+        let inside = painted(&model, "front").filter(move |(corners, area)| {
+            area.y.abs() > area.x.abs().max(area.z.abs()) && corners.iter().all(|at| at.x > from && at.x < to)
+        });
+        inside
+            .flat_map(|(corners, _)| corners)
+            .fold([f32::MAX, f32::MIN], |[low, high], at| [low.min(at.x), high.max(at.x)])
+    };
+    // 1.2 m and 0.6 m, whichever side the first one is on.
+    let sides = [front(2.05, 3.35), front(2.65, 3.95)].map(|[from, to]| to - from);
+    assert!(sides.iter().any(|wide| (1.1..1.21).contains(wide)), "{sides:?}");
+    Ok(())
+}
+
+#[test]
+fn one_sees_through_a_clear_paint() -> Result<()> {
+    let [_, mut flat] = homes()?;
+    let mut paint = flat.paints["oak"].clone();
+    paint.clear = 0.5;
+    flat.paints.insert("screen".into(), paint);
+    flat.floors[0].things = serde_json::from_value(serde_json::json!([
+        { "is": "box", "at": [3, 2, 0], "size": [1, 0.01, 2], "paint": "screen" },
+    ]))?;
+    let model = Model::new(&flat);
+    let screen = model.faces.iter().filter(|face| model.paints[usize::from(face.paint)] == "screen");
+    let kinds = screen.map(|face| face.kind).collect::<Vec<_>>();
+    assert!(kinds.contains(&FaceKind::Clear) && !kinds.contains(&FaceKind::Plain), "{kinds:?}");
+    Ok(())
+}
+
+#[test]
+fn the_eaves_go_on_above_a_lower_roof() -> Result<()> {
+    let room = |y: [f32; 2]| serde_json::json!({ "name": "Room", "corners": [[0.3, y[0]], [4, y[0]], [4, y[1]], [0.3, y[1]]], "floor": "oak", "walls": "oak" });
+    let flat = |y: [f32; 2], z: f32, edge: &str| serde_json::json!({ "corners": [[0, y[0], z], [4.3, y[0], z], [4.3, y[1], z], [0, y[1], z]], "thick": 0.2, "paint": "oak", "edge": edge });
+    // A house that ends at 5 m, with a garage behind it that is not as high.
+    let home: Home = serde_json::from_value(serde_json::json!({
+        "floors": [{ "name": "House", "level": 0, "height": 2.4, "facade": "oak",
+            "outlines": [[[0, 0], [4.3, 0], [4.3, 10], [0, 10]]], "rooms": [room([0.3, 4.7]), room([5.3, 9.7])] }],
+        "roofs": [flat([0., 5.5], 5., "eaves"), flat([5., 10.], 2.8, "oak")],
+        "paints": { "oak": { "colour": "#a08050" }, "eaves": { "colour": "#a08050" } },
+    }))?;
+    let model = Model::new(&home);
+    let below = painted(&model, "eaves").filter(|(_, area)| area.z < -1e-4).map(|(_, area)| -area.z).sum::<f32>();
+    assert!((below - 4.3 * 0.5).abs() < 0.05, "{below}");
+    Ok(())
+}
+
+#[test]
+fn a_lamp_that_shines_all_over_has_its_own_paint() -> Result<()> {
+    let [_, mut flat] = homes()?;
+    flat.paints.insert("feathers".into(), flat.paints["oak"].clone());
+    for (kind, own) in [("ball", true), ("shade", false)] {
+        flat.floors[0].lamps = serde_json::from_value(serde_json::json!([
+            { "name": "Lamp", "kind": kind, "at": [[4, 2, 2]], "size": 0.5, "paint": "feathers" },
+        ]))?;
+        let model = Model::new(&flat);
+        let shines = model.faces.iter().filter(|face| face.shines.is_some());
+        let paints = shines.map(|face| model.paints[usize::from(face.paint)].as_str()).collect::<Vec<_>>();
+        assert!(!paints.is_empty() && paints.iter().all(|paint| (*paint == "feathers") == own), "{kind}: {paints:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn stairs_end_at_the_edge_of_the_floor() -> Result<()> {
+    let [_, mut flat] = homes()?;
+    flat.paints.insert("step".into(), flat.paints["oak"].clone());
+    flat.floors[0].things = serde_json::from_value(serde_json::json!([
+        { "is": "stairs", "at": [0, 0, 0], "from": [3, 2, 0], "to": [5, 2, 1.6], "wide": 1, "steps": 8, "paint": "step", "open": true },
+    ]))?;
+    let model = Model::new(&flat);
+    let mut tops = painted(&model, "step").filter(|(_, area)| area.z > 0.01).map(|(at, _)| at[0].z).collect::<Vec<_>>();
+    tops.sort_by(f32::total_cmp);
+    tops.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+    // The floor itself is the last of the eight steps.
+    let steps = tops.iter().filter(|z| (*z / 0.2 - (*z / 0.2).round()).abs() < 0.06).count();
+    assert!(steps >= 7 && tops.iter().all(|z| *z < 1.6 + 0.01), "{tops:?}");
+    Ok(())
+}

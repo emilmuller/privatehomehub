@@ -54,6 +54,16 @@ impl Area {
         self.with(other, OverlayRule::Difference)
     }
 
+    /// A little larger on all sides, so that it overlaps with what is next to it.
+    pub fn wider(&self, far: f64) -> Self {
+        let moved = |[x, y]: [f64; 2]| {
+            let line = |line: &Vec<Point>| line.iter().map(|point| [point[0] + x, point[1] + y]).collect();
+            Self(self.0.iter().map(|shape| shape.iter().map(line).collect()).collect())
+        };
+        let corners = [[far, far], [-far, far], [-far, -far], [far, -far]];
+        corners.into_iter().fold(self.clone(), |all, corner| all.or(&moved(corner)))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.size() < 1e-5
     }

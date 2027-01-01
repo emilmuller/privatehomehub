@@ -8,7 +8,7 @@ use glam::{Vec2, Vec3};
 
 use crate::{
     area::{Area, Point, along, distance, dot, edges, sub, way},
-    home::{Floor, Home, Opening, OpeningKind, Room, Side},
+    home::{Floor, Home, Opening, OpeningKind, Roof, Room, Side},
     model::{FaceKind, Look, Model, PieceKind, Sheet, within},
 };
 
@@ -29,9 +29,8 @@ pub(crate) fn home(model: &mut Model, home: &Home) {
             model.flat(&outlines[index].without(below), Sheet::ceiling(floor.level), look);
         }
     }
-    let covered = outlines.iter().fold(Area::default(), |all, outline| all.or(outline));
     model.posts.clear();
-    roofs(model, home, &covered);
+    roofs(model, home, &outlines);
     for ground in &home.ground {
         let area = Area::new([&ground.corners.iter().map(|corner| corner.truncate()).collect()]);
         // On a slope, the floors below it are in the ground, so there is none of it in them.
@@ -56,17 +55,34 @@ pub(crate) fn home(model: &mut Model, home: &Home) {
     }
 }
 
-fn roofs(model: &mut Model, home: &Home, covered: &Area) {
+fn roofs(model: &mut Model, home: &Home, outlines: &[Area]) {
+    let area = |roof: &Roof| Area::new([&roof.corners.iter().map(|corner| corner.truncate()).collect()]);
+    let low = |roof: &Roof| roof.corners.iter().map(|corner| corner.z).fold(f32::MAX, f32::min);
+    let others =
+        home.roofs.iter().filter_map(|roof| Some((roof, area(roof), plane(&roof.corners)?))).collect::<Vec<_>>();
     for roof in &home.roofs {
         let Some(plane) = plane(&roof.corners) else { continue };
-        let area = Area::new([&roof.corners.iter().map(|corner| corner.truncate()).collect()]);
+        // What is under it, unless that has a lower roof of its own, such as a garage below the eaves of the house.
+        let covered = home.floors.iter().zip(outlines).fold(Area::default(), |all, (floor, outline)| {
+            let lower = home.roofs.iter().filter(|other| low(other) > floor.level + 0.5 && low(other) < low(roof) - 1.);
+            all.or(&lower.fold(outline.clone(), |rest, other| rest.without(&area(other))))
+        });
+        let area = area(roof);
         let middle = roof.corners.iter().sum::<Vec3>() / roof.corners.len() as f32;
         let piece = model.piece(home.floors.len().saturating_sub(1), PieceKind::Roof, middle.truncate());
         let up = |x: f32, y: f32| at(plane, [f64::from(x), f64::from(y)]);
         model.bent(&area, Sheet::FLOOR, Look::new(&roof.paint, piece).grain(0.08), up);
-        let below = area.without(covered);
+        let below = area.without(&covered);
         model.bent(&below, Sheet::ceiling(-roof.thick), Look::new(&roof.edge, piece).grain(0.08), up);
-        for (a, b) in area.lines().flat_map(|line| edges(line)) {
+        // It has no side where another one goes on, such as at the ridge.
+        let goes_on = |a: Point, b: Point| {
+            others.iter().filter(|(other, ..)| !std::ptr::eq(*other, roof) && other.thick >= roof.thick).any(
+                |(_, area, other)| {
+                    [a, b].iter().all(|&end| area.far(end) < 0.01 && (at(*other, end) - at(plane, end)).abs() < 0.01)
+                },
+            )
+        };
+        for (a, b) in area.lines().flat_map(|line| edges(line)).filter(|(a, b)| !goes_on(*a, *b)) {
             let corner = |point: Point, down: f32| Vec3::new(point[0] as f32, point[1] as f32, at(plane, point) - down);
             let sheet = [corner(a, roof.thick), corner(b, roof.thick), corner(b, 0.), corner(a, 0.)];
             model.quad(sheet, Look::new(&roof.edge, piece));
@@ -321,6 +337,7 @@ impl<'a> Level<'a> {
                 model.flat(area, Sheet::level(level), Look::new(CUT, rest).kind(FaceKind::Cap));
                 continue;
             }
+            let level = if room.outside { level - room.lower } else { level };
             model.flat(&area.without(&self.holes), Sheet::level(level), Look::new(&room.floor, rest));
             if room.outside {
                 self.balcony(model, room, area, rest);
@@ -328,7 +345,8 @@ impl<'a> Level<'a> {
             }
             let ceiling = room.ceiling.as_deref().unwrap_or("ceiling");
             for (part, plane) in &self.ceiling.0 {
-                let area = area.and(part).without(&self.holes_above);
+                // Slopes that meet at a ridge overlap, so that there is no gap between them.
+                let area = area.and(&part.wider(0.003)).without(&self.holes_above);
                 let lift = |x: f32, y: f32| at(*plane, [f64::from(x), f64::from(y)]);
                 model.bent(
                     &area,
@@ -356,11 +374,12 @@ impl<'a> Level<'a> {
         if room.thick <= 0. {
             return;
         }
-        let low = self.floor.level - room.thick;
+        let high = self.floor.level - room.lower;
+        let low = high - room.thick;
         let look = Look::new(room.ceiling.as_deref().unwrap_or(&room.floor), rest);
         model.flat(area, Sheet::ceiling(low), look.grain(0.08));
         for (a, b) in area.lines().flat_map(|line| edges(line)) {
-            model.upright(b, a, [low, self.floor.level], Look::new(&room.walls, rest));
+            model.upright(b, a, [low, high], Look::new(&room.walls, rest));
         }
     }
 
@@ -514,10 +533,30 @@ impl<'a> Level<'a> {
         let grain = if room.is_some() { 0.04 } else { 0.08 };
         let sheet = Sheet { at: corner(a, 0.), right, up: Vec3::Z, under: false };
         model.flat(&face, sheet, Look::new(paint, piece).kind(kind).grain(grain));
-        let Some(skirting) = room.and_then(|room| self.floor.rooms[room].skirting.as_deref()) else { return };
+        let Some(known) = room.map(|room| &self.floor.rooms[room]) else { return };
         doors.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        if let Some(paint) = &known.skirting {
+            self.strip(model, (a, b, out), &doors, ([level, level + 0.07], 0.012), Look::new(paint, piece));
+        }
+        let ceiling = level + self.floor.height;
+        if let Some(paint) =
+            known.cornice.as_ref().filter(|_| top.iter().all(|[_, z]| (*z as f32 - ceiling).abs() < 0.01))
+        {
+            self.strip(model, (a, b, out), &[], ([ceiling, ceiling - 0.045], 0.018), Look::new(paint, piece));
+        }
+    }
+
+    /// A strip along a wall, such as a skirting. `high` is where it meets the floor or the ceiling, and where it ends.
+    fn strip(
+        &self,
+        model: &mut Model,
+        (a, b, out): (Point, Point, Point),
+        doors: &[[f64; 2]],
+        (high, thick): ([f32; 2], f64),
+        look: Look,
+    ) {
+        let (direction, length) = way(a, b);
         // Around a corner its front is longer or shorter than its back. At a door it ends with a side of its own.
-        let thick = 0.012;
         let turns = |end: Point, direction: Point| {
             let beyond = along(end, direction, 0.006);
             if self.walls.contains(along(beyond, out, 0.006)) {
@@ -528,10 +567,10 @@ impl<'a> Level<'a> {
                 thick
             }
         };
-        let look = Look::new(skirting, piece);
-        let high = [level, level + 0.07];
+        let hangs = high[1] < high[0];
+        let sides = [high[0].min(high[1]), high[0].max(high[1])];
         let mut from = 0.;
-        for door in doors.into_iter().chain([[length + 1.; 2]]) {
+        for door in doors.iter().copied().chain([[length + 1.; 2]]) {
             let to = door[0].min(length);
             if to - from > 0.02 {
                 let (start, end) = (along(a, direction, from), along(a, direction, to));
@@ -542,13 +581,14 @@ impl<'a> Level<'a> {
                 ];
                 let front = along(along(start, out, thick), back, longer[0].unwrap_or(0.));
                 let far = along(along(end, out, thick), direction, longer[1].unwrap_or(0.));
-                model.upright(far, front, high, look);
-                model.quad([start, front, far, end].map(|point| corner(point, high[1])), look);
+                model.upright(far, front, sides, look);
+                let edge = if hangs { [end, far, front, start] } else { [start, front, far, end] };
+                model.quad(edge.map(|point| Vec3::new(point[0] as f32, point[1] as f32, high[1])), look);
                 if longer[0].is_none() {
-                    model.upright(front, start, high, look);
+                    model.upright(front, start, sides, look);
                 }
                 if longer[1].is_none() {
-                    model.upright(end, far, high, look);
+                    model.upright(end, far, sides, look);
                 }
             }
             from = door[1].max(from);
@@ -564,6 +604,7 @@ impl<'a> Level<'a> {
         let [wide, deep] = gap.half();
         let room = gap.room.map(|room| &self.floor.rooms[room]);
         let lining = match opening.kind {
+            _ if gap.outer && opening.lining.is_some() => opening.lining.as_deref().unwrap_or_default(),
             OpeningKind::Gap => room.map_or("ceiling", |room| room.walls.as_str()),
             _ if opening.frame.is_empty() => "ceiling",
             _ if gap.outer => "ceiling",
@@ -585,7 +626,7 @@ impl<'a> Level<'a> {
             let (thick, more) = (0.022, 0.03);
             crate::things::board(
                 model,
-                [gap.point(0., -deep - more, low), gap.point(0., frame, low)],
+                [gap.point(0., -deep - more, low - thick), gap.point(0., -deep, low - thick)],
                 wide as f32 * 2. + 0.06,
                 thick,
                 Look::new(sill, piece),
@@ -608,8 +649,11 @@ impl<'a> Level<'a> {
             let ring = |z: f32| {
                 [(-wide, from), (wide, from), (wide, to), (-wide, to)].map(|(right, out)| gap.point(right, out, z))
             };
-            let sill =
-                if gap.from <= 0. && from < 0. { room.map_or(lining, |room| room.floor.as_str()) } else { lining };
+            let sill = match &opening.sill {
+                _ if gap.from <= 0. && from < 0. => room.map_or(lining, |room| room.floor.as_str()),
+                Some(sill) if gap.outer && from < 0. => sill,
+                _ => lining,
+            };
             model.quad(ring(low), Look::new(sill, piece));
             if !open {
                 let [a, b, c, d] = ring(high);

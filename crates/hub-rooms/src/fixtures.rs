@@ -6,6 +6,7 @@ use glam::{Vec2, Vec3};
 
 use crate::{
     area::Area,
+    home::Hand,
     model::{Look, Model, Sheet},
     things::{Edge, Frame, bar, block, rod, sweep, turned},
 };
@@ -227,18 +228,18 @@ pub(crate) fn tap(model: &mut Model, frame: Frame, high: f32, reach: f32, square
     }
 }
 
-pub(crate) fn shower(model: &mut Model, frame: Frame, high: f32, square: bool, look: Look) {
+pub(crate) fn shower(model: &mut Model, frame: Frame, high: f32, square: bool, hand: Hand, look: Look) {
     let look = look.grain(0.02);
     let point = |x: f32, y: f32, z: f32| frame.point(x, y, z);
-    let (out, mixer) = (-0.065, 1.02);
+    let (out, mixer) = (-0.065, 1.12);
     let pipe = |model: &mut Model, from: Vec3, to: Vec3, thick: f32| {
         if square { bar(model, from, to, thick, thick, look) } else { rod(model, from, to, thick / 2., look) }
     };
     // The mixer is on the two pipes in the wall.
-    pipe(model, point(-0.15, out, mixer), point(0.15, out, mixer), 0.042);
+    pipe(model, point(-0.105, out, mixer), point(0.105, out, mixer), 0.042);
     for side in [-1., 1.] {
         rod(model, point(side * 0.075, 0., mixer), point(side * 0.075, out, mixer), 0.025, look);
-        rod(model, point(side * 0.152, out, mixer), point(side * 0.185, out, mixer), 0.024, look);
+        rod(model, point(side * 0.107, out, mixer), point(side * 0.14, out, mixer), 0.024, look);
     }
     let arm = 0.36;
     let head = high - 0.05;
@@ -255,7 +256,9 @@ pub(crate) fn shower(model: &mut Model, frame: Frame, high: f32, square: bool, l
     }
     rod(model, point(0., out + 0.015, high - 0.35), point(0., 0., high - 0.35), 0.01, look);
     // The small head in its holder, and its hose.
-    let hold = mixer + 0.5;
+    let hold = mixer + 0.62;
+    let across = if hand == Hand::Left { -1. } else { 1. };
+    let point = |x: f32, y: f32, z: f32| frame.point(x * across, y, z);
     rod(model, point(-0.02, out, hold), point(0.05, out - 0.01, hold), 0.012, look);
     let (low, top) = (point(0.045, out - 0.01, hold - 0.05), point(0.045, out - 0.055, hold + 0.17));
     rod(model, low, top, 0.011, look);
@@ -263,11 +266,11 @@ pub(crate) fn shower(model: &mut Model, frame: Frame, high: f32, square: bool, l
     let small = [(0., -0.014), (0.03, -0.012), (0.045, 0.), (0.045, 0.012), (0., 0.014)];
     turned(model, face, &profile(small), look);
     let hose = [
-        point(0.06, out, mixer - 0.01),
-        point(0.06, out, mixer - 0.42),
-        point(0.13, out - 0.01, mixer - 0.5),
-        point(0.19, out - 0.01, mixer - 0.3),
-        point(0.12, out - 0.01, mixer + 0.22),
+        point(0.03, out, mixer - 0.01),
+        point(0.03, out, mixer - 0.32),
+        point(0.13, out - 0.01, mixer - 0.4),
+        point(0.23, out - 0.01, mixer - 0.25),
+        point(0.12, out - 0.01, mixer + 0.25),
         low,
     ];
     tube(model, &hose, 0.2, 0.0065, look);
