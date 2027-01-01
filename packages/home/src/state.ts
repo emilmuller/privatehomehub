@@ -101,10 +101,10 @@ const askable = {
 };
 
 /** A state of a real device, which `tell` brings up to date. */
-export function realState(row: string, name: string, label: string, order: (value: unknown) => Command): { state: Accessor; tell(value: unknown): void } {
+export function realState(row: string, name: string, label: string, order: (value: unknown) => Command): { state: Accessor; tell(value: unknown, at?: number): void } {
   const real = new Real(row, name, label, order);
   reals.set(real.said, real);
-  return { state: accessor(real.said, askable), tell: (value) => real.said.set(value) };
+  return { state: accessor(real.said, askable), tell: (value, at) => real.said.set(value, at) };
 }
 
 const rows = new WeakMap<Accessor, { row: string; state: string }>();

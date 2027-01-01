@@ -255,7 +255,7 @@ impl Job for CreateSchedule {
             part_of: work.talk.shown.task.filter(|_| work.talk.source.is_none()),
         };
         let schedule = timer::create(account, new, conversation).await?;
-        let told = ChangedThing::new(How::Added, "task", schedule.id, &*schedule.title);
+        let told = ChangedThing::new(How::Added, "scheduled_task", schedule.id, &*schedule.title);
         work.can_go_back(Back::Schedule { id: schedule.id }, vec![told]).await?;
         let next = schedule.next_at.map(|at| clock::written(at, &zone)).unwrap_or_default();
         Ok(format!("Planned as {}. Next time: {next}", schedule.id).into())

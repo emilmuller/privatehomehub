@@ -31,6 +31,7 @@ const plugin = {
             hint: 'The hub saves it encrypted, because MELCloud Home sometimes ends the sign-in.',
         }),
     ],
+    moves_from: { melcloud_home: { email: 'email', password: 'password' }, melcloudhome: { email: 'email', password: 'password' } },
 };
 
 // Signing in

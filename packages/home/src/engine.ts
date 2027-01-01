@@ -71,6 +71,11 @@ export function stopFile(name: string): void {
   for (const file of [...files()]) if (file.name === name) file.stop();
 }
 
+/** Those that use others end before these do. */
+export function stopFiles(): void {
+  for (const file of [...files()].reverse()) file.stop();
+}
+
 /** A rule in a file, and what it's doing. In a form that JSON can hold. */
 export interface RuleNow {
   readonly kind: "whenever" | "once" | "keep";
@@ -80,6 +85,8 @@ export interface RuleNow {
   readonly state: "waiting" | "running";
   /** What a `keep` sets, and what it wants it to be. */
   readonly keeps?: Reason;
+  /** What the host knows a `keep` of a real device by. */
+  readonly claim?: number;
   readonly times: number;
   readonly startedAt?: number;
   readonly endedAt?: number;
@@ -112,12 +119,12 @@ export function overview(): { file: string; rules: RuleNow[] }[] {
 function ruleNow({ reaction, at, times, startedAt, endedAt, problem }: ReturnType<File["rules"]>[number]): RuleNow {
   const all = { ...(at && { at }), times, ...(startedAt && { startedAt }), ...(endedAt && { endedAt }), ...(problem && { problem }) };
   if (reaction instanceof OwnKeep) {
-    const { label, state, wanted } = reaction;
+    const { label, state, wanted, claim } = reaction;
     const why = reasonOf(explain(wanted as never));
     const { value, unit, problem, because = [], since } = why;
     const target = reasonOf(explain(state as never));
     return {
-      ...all, kind: "keep", ...(label && { label }), state: "waiting", because,
+      ...all, kind: "keep", ...(label && { label }), ...(claim && { claim }), state: "waiting", because,
       keeps: { kind: target.kind, ...(target.label && { label: target.label }), ...(target.row && { row: target.row, state: target.state! }), ...(value !== undefined && { value }), ...(unit && { unit }), ...(problem && { problem }), ...(since && { since }) },
     };
   }

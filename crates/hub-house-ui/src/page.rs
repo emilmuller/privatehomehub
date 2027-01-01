@@ -8,7 +8,7 @@ use gpui_kit::{
     Pixels, Point, Role, SharedString, Task, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, CONNECTIONS, Hit, Loaded, ModelPicker, Reference, could_not_load, go_to, go_to_and, keep_in,
+    AccessChip, Account, CONNECTIONS, Go, Hit, Loaded, ModelPicker, Reference, could_not_load, go_to, go_to_and, keep_in,
     kept,
 };
 use hub_client::protocol::{
@@ -152,6 +152,7 @@ impl HousePage {
 
     fn list(
         &self,
+        place: Place,
         rooms: &[Room<'_>],
         layout: &Layout,
         hidden: usize,
@@ -159,7 +160,7 @@ impl HousePage {
         cx: &mut Context<Self>,
     ) -> Side {
         const ALL: &str = "All devices";
-        let is_here = |place: Place| self.place == place && !self.with_automations;
+        let is_here = |one: Place| place == one && !self.with_automations;
         let all = self
             .keys
             .item("everything", Icon::Named("smart-home"), ALL, is_here(Place::Everywhere), cx)
@@ -209,11 +210,28 @@ impl HousePage {
             ListKey::Open(_) => window.focus_next(cx),
             _ => {}
         });
-        let edit = arrange::may_arrange(cx).then(|| {
-            let words = if layout.rooms.is_empty() { "Add rooms" } else { "Edit rooms and floors" };
-            side_item("edit-rooms", Icon::Named("door"), words, None, false, cx)
-                .on_click(|_, window, cx| arrange::open(window, cx))
-        });
+        // Right below the rooms, because that is where people look for it.
+        if arrange::may_arrange(cx) {
+            if layout.rooms.is_empty() {
+                // All of them at once, with names to choose from.
+                items.extend(layout.floors.is_empty().then(|| side_heading("Rooms", cx).into_any_element()));
+                let add = side_item("add-rooms", Icon::Add, "Add rooms", None, false, cx);
+                items.push(add.on_click(|_, window, cx| arrange::open(window, cx)).into_any_element());
+            } else {
+                let floor = match place {
+                    Place::Everywhere => None,
+                    Place::Floor(id) => Some(id),
+                    Place::Room(id) => layout.room(id).and_then(|room| room.floor),
+                };
+                let new = side_item("new-room", Icon::Add, "New room", None, false, cx);
+                let new = new.on_click(move |_, window, cx| arrange::new_room(floor, true, window, cx));
+                let edit = side_item("edit-rooms", Icon::Edit, "Edit rooms and floors", None, false, cx);
+                let edit = edit.on_click(|_, window, cx| arrange::open(window, cx));
+                // Nobody should take these for rooms on the last floor.
+                let apart = (!layout.floors.is_empty()).then(|| div().flex_none().h(px(8.)).into_any_element());
+                items.extend(apart.into_iter().chain([new.into_any_element(), edit.into_any_element()]));
+            }
+        }
         let show = (hidden > 0).then(|| {
             let (icon, words) = match self.with_hidden {
                 true => (Icon::Named("eye-off"), "Hide hidden devices".to_owned()),
@@ -230,7 +248,7 @@ impl HousePage {
         let tools = Tools::new().tool(new.child(Button::icon_only("new", Icon::Add, "Add")));
         let content = div().size_full().flex().flex_col().child(side_title(HOUSE.name, tools, window, cx)).child(
             self.keys
-                .over(div(), rows, Some(&self.place), move |key, window, cx| on_key(&key, window, cx), cx)
+                .over(div(), rows, Some(&place), move |key, window, cx| on_key(&key, window, cx), cx)
                 .id("house-rooms")
                 .track_scroll(self.keys.scroll())
                 .flex()
@@ -245,7 +263,6 @@ impl HousePage {
                 .children(automations)
                 .children(items)
                 .child(div().flex_1().min_h(px(12.)))
-                .children(edit)
                 .children(show),
         );
         side(LIST, Edge::Left, WIDE, content, cx)
@@ -300,8 +317,14 @@ impl HousePage {
                     }
                 })
         });
+        // There are no rooms yet.
+        let is_start = is_alone && id.is_none() && arrange::may_arrange(cx);
+        let start = is_start.then(|| {
+            let add = Button::new("start", "Add rooms").icon(Icon::Add).kind(Kind::Subtle);
+            add.on_click(|_, window, cx| arrange::open(window, cx))
+        });
         // Names often tell where something is, and nobody likes to sort eighty devices.
-        let sorts = (id.is_none() && !is_alone && room.tiles.len() >= MANY).then(|| {
+        let sorts = (id.is_none() && (is_start || !is_alone) && room.tiles.len() >= MANY).then(|| {
             let ask = |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 let words =
                     "Some of our smart home devices aren't assigned to a room. Assign them based on their names.";
@@ -310,8 +333,9 @@ impl HousePage {
             Button::new("sort", "Assign rooms with AI").icon(Icon::Assistant).kind(Kind::Subtle).on_click(ask)
         });
         // In the room itself, the page has its name.
-        let name = (!is_alone).then(|| {
-            let words = room.name.map_or_else(|| "Other devices".to_owned(), str::to_owned);
+        let name = (is_start || !is_alone).then(|| {
+            let others = if is_start { "Devices" } else { "Other devices" };
+            let words = room.name.unwrap_or(others).to_owned();
             let name = div().text_subtitle(&style).truncate().child(words);
             match id {
                 Some(id) => div()
@@ -337,6 +361,7 @@ impl HousePage {
                 .child(div().flex_1().min_w_0().flex().items_baseline().gap(px(10.)).children(name).children(
                     warm.map(|warm| div().flex_none().text_body(&style).text_color(c.text_secondary).child(warm)),
                 ))
+                .children(start)
                 .children(sorts)
                 .children(off)
         });
@@ -668,7 +693,7 @@ impl Render for HousePage {
             };
             apart("page", seen, window, cx, Self::page).into_any_element()
         });
-        let list = self.list(&rooms, &layout, hidden, window, cx);
+        let list = self.list(place, &rooms, &layout, hidden, window, cx);
         with_list(list, page, AfterClick::Goes, window, cx).into_any_element()
     }
 }
@@ -772,7 +797,7 @@ impl HousePage {
             Place::Floor(id) => room.floor.is_some_and(|floor| floor.id == id),
             Place::Room(id) => room.id == Some(id),
         };
-        // Many homes have no rooms here, and then the title of the page says it all.
+        // A home without rooms has no names over its devices.
         let is_alone = matches!(seen.place, Place::Room(_)) || rooms.iter().all(|room| room.id.is_none());
         let shown: Vec<&Room<'_>> = rooms.iter().filter(|room| is_seen(room) && !room.is_empty()).collect();
         if shown.is_empty() && seen.place != Place::Everywhere {
@@ -893,7 +918,7 @@ fn ask_what_to_add(place: Point<Pixels>, window: &mut Window, cx: &mut App) {
     }
     if arrange::may_arrange(cx) {
         options.push((Picked::from("New room").icon(Icon::Named("door")), |window, cx| {
-            arrange::new_room(None, window, cx);
+            arrange::new_room(None, true, window, cx);
         }));
     }
     options
@@ -937,6 +962,17 @@ pub fn show_automation(id: Uuid, cx: &mut App) {
         HousePage::of(window, cx).update(cx, |page, cx| page.show_automations(Some(id), cx));
     };
     go_to_and(HOUSE.id, look, cx);
+}
+
+/// The page of a room, from anywhere in the app.
+pub fn show_room(id: Uuid, cx: &mut App) {
+    show_place(Place::Room(id), cx);
+}
+
+/// How to open an automation that somebody hears of elsewhere, such as in the chat in which the assistant has made it.
+pub fn opens(thing: &Reference, _: &App) -> Option<Go> {
+    let id = thing.is("home", "automation")?;
+    Some(Rc::new(move |_, cx| show_automation(id, cx)))
 }
 
 /// The page of a room or a floor, from anywhere in the app.

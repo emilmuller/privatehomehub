@@ -122,17 +122,19 @@ const goodOrBad = (content: unknown) => (content === unknown || content instance
 export class Source extends Value {
   /** The content, also in the middle of a batch. */
   latest: unknown;
+  #latestAt: number;
 
   constructor(content: unknown, label: string | undefined) {
     super(MUTABLE | goodOrBad(content), freeze(content), label);
     this.latest = content;
-    this.changedAt = Date.now();
+    this.changedAt = this.#latestAt = Date.now();
   }
 
+  /** `at` is for a value that has been so for longer than this program knows it. */
   set(content: unknown, at = Date.now()): void {
     if (same(this.latest, content)) return;
     this.latest = freeze(content);
-    changedLast = at;
+    this.#latestAt = changedLast = at;
     version++;
     if (this.subs) {
       this.flags |= DIRTY;
@@ -147,7 +149,7 @@ export class Source extends Value {
     this.flags = MUTABLE | goodOrBad(this.latest);
     if (same(this.content, this.latest)) return false;
     this.content = this.latest;
-    this.changedAt = changedLast;
+    this.changedAt = this.#latestAt;
     return true;
   }
 }

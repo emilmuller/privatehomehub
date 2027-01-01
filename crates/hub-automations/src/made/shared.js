@@ -320,15 +320,17 @@ const goodOrBad = (content) => content === unknown || content instanceof Failure
 var Source = class extends Value {
 	/** The content, also in the middle of a batch. */
 	latest;
+	#latestAt;
 	constructor(content, label) {
 		super(MUTABLE | goodOrBad(content), freeze(content), label);
 		this.latest = content;
-		this.changedAt = Date.now();
+		this.changedAt = this.#latestAt = Date.now();
 	}
+	/** `at` is for a value that has been so for longer than this program knows it. */
 	set(content, at = Date.now()) {
 		if (same(this.latest, content)) return;
 		this.latest = freeze(content);
-		changedLast = at;
+		this.#latestAt = changedLast = at;
 		version++;
 		if (this.subs) {
 			this.flags |= DIRTY;
@@ -340,7 +342,7 @@ var Source = class extends Value {
 		this.flags = MUTABLE | goodOrBad(this.latest);
 		if (same(this.content, this.latest)) return false;
 		this.content = this.latest;
-		this.changedAt = changedLast;
+		this.changedAt = this.#latestAt;
 		return true;
 	}
 };
@@ -747,6 +749,8 @@ var Happening = class {
 	constructor(label) {
 		this.label = label;
 	}
+	/** For those that only depend on the time. */
+	nextAt() {}
 	where(test) {
 		return new Where(this, test);
 	}
@@ -901,6 +905,11 @@ var AnyEvent = class extends Happening {
 	}
 	listen(listener) {
 		return new Several(this.from.map((event) => listen(event, listener)));
+	}
+	/** Only if all of them know it. */
+	nextAt() {
+		const all = this.from.map((event) => event.nextAt());
+		return all.includes(void 0) ? void 0 : Math.min(...all);
 	}
 };
 /** Happens each time that any of these events happens. */
@@ -1660,6 +1669,9 @@ var Moments = class extends Happening {
 		this.#next = next;
 		this.#isAboutPlace = isAboutPlace;
 	}
+	nextAt() {
+		return this.#next(Date.now());
+	}
 	listen(listener) {
 		let timer;
 		let isOver = false;
@@ -2086,6 +2098,7 @@ var File = class {
 			throw error;
 		}
 	}
+	/** Ends everything in it. Code that waits goes on with its `finally`, and devices with their `dispose`. */
 	stop() {
 		this.#scope?.cancel();
 		for (const saver of this.#savers) saver.stop();
@@ -2274,7 +2287,7 @@ function realState(row, name, label, order) {
 	reals.set(real.said, real);
 	return {
 		state: accessor(real.said, askable),
-		tell: (value) => real.said.set(value)
+		tell: (value, at) => real.said.set(value, at)
 	};
 }
 const rows = /* @__PURE__ */ new WeakMap();
@@ -2310,11 +2323,13 @@ var OwnKeep = class {
 	/** What it sets. */
 	state;
 	wanted;
+	/** What the host knows it by, if it decides about a real device. */
+	claim;
 	#watcher;
 	#letGo;
 	#outer = currentRun();
 	#file = currentFile();
-	constructor(state, wanted, { label, byHand, failSafe }) {
+	constructor(state, wanted, { label, byHand, priority, failSafe }) {
 		refuseInComputed("keep");
 		this.label = label;
 		this.state = state;
@@ -2322,15 +2337,17 @@ var OwnKeep = class {
 		const claim = claimOf(state);
 		const at = fileAt((/* @__PURE__ */ new Error()).stack);
 		let tell;
+		if (priority && !claim) throw new Error("priority is only for a device that is not virtual");
 		if (failSafe && claim?.state !== "isOn") throw new Error("failSafe is only for the isOn of a device that is not virtual");
 		if (claim) {
-			const id = ++claims;
+			const id = this.claim = ++claims;
 			const of = {
 				file: this.#file?.name ?? "",
 				...at && { at },
 				row: claim.row,
 				state: claim.state,
 				...byHand && { byHand: howLong(byHand) },
+				...priority && { priority },
 				...failSafe && { failSafe }
 			};
 			tell = (value, isKnown) => host().claim(id, of, !isKnown ? void 0 : value === void 0 ? null : claim.order(value));
@@ -2848,7 +2865,7 @@ var Real = class {
 		}
 		this.device.name = told.name;
 		this.#isReachable.set(told.rows.some((row) => row.reachable));
-		for (const row of told.rows) for (const tell of this.#tell.get(row.key) ?? []) tell(row);
+		for (const row of told.rows) for (const tell of this.#tell.get(row.key) ?? []) tell(row, told.since?.[row.key]);
 	}
 	happened(row, event) {
 		this.#events.get(row)?.[event]?.fire();
@@ -2891,11 +2908,14 @@ var Real = class {
 		else {
 			const source = new Source(unknown, label);
 			state = accessor(source, readable);
-			tell = (value) => source.set(value);
+			tell = (value, at) => source.set(value, at);
 		}
 		belongsTo(state, key, name);
 		const tellers = this.#tell.get(key) ?? [];
-		tellers.push((row) => tell(row.reachable ? property.from(row) ?? unknown : unknown));
+		tellers.push((row, since) => {
+			const value = row.reachable ? property.from(row) ?? unknown : unknown;
+			tell(value, typeof value === "boolean" ? since : void 0);
+		});
 		this.#tell.set(key, tellers);
 		return state;
 	}
@@ -3309,12 +3329,17 @@ var Virtual = class {
 	scope;
 	#device;
 	#stop = void 0;
+	#leaveRun;
+	#isOver = false;
 	constructor(device) {
 		this.#device = device;
 		this.scope = scope(() => {});
 		register(device, this);
 		this.file?.add(this);
-		currentRun()?.add({ cancel: () => this.dispose() });
+		const run = currentRun();
+		const part = { cancel: () => within(run, () => this.end()) };
+		run?.add(part);
+		this.#leaveRun = () => run?.remove(part);
 	}
 	get ownKey() {
 		return this.#device.name;
@@ -3329,7 +3354,19 @@ var Virtual = class {
 		this.#stop?.();
 		this.#stop = void 0;
 	}
+	/** What has made it ends. The class can have more to do then, in a `dispose` of its own. */
+	end() {
+		if (this.#isOver) return;
+		try {
+			this.#device.dispose();
+		} catch (error) {
+			report(error);
+		}
+		this.dispose();
+	}
 	dispose() {
+		this.#isOver = true;
+		this.#leaveRun();
 		this.scope.cancel();
 		this.leave();
 		this.file?.remove(this);

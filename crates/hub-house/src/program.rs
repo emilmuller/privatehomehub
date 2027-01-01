@@ -165,7 +165,11 @@ async fn live(folder: &Path, antenna: Option<&str>, door: Door, end: impl Future
 }
 
 /// Lives with the devices, and begins anew when somebody imports others with other keys.
-pub(crate) async fn keep_in_touch(home: &SmartHome, antenna: Option<&str>, end: impl Future<Output = ()>) -> anyhow::Result<()> {
+pub(crate) async fn keep_in_touch(
+    home: &SmartHome,
+    antenna: Option<&str>,
+    end: impl Future<Output = ()>,
+) -> anyhow::Result<()> {
     let mut end = std::pin::pin!(end);
     loop {
         let mut is_over = false;
@@ -359,6 +363,7 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
             written(serde_json::to_value(graph.map_err(io::Error::from)??))
         }
         Ask::LookInto { backup } => written(serde_json::to_value(home.look_into(backup).await?)),
+        Ask::Saved { backup, service } => written(serde_json::to_value(home.saved_for(backup, &service).await?)),
         Ask::Import { backup } => home.import(backup).await.map(|()| Value::Null),
         Ask::Copy { to } => {
             let home = home.clone();

@@ -58,7 +58,7 @@ export interface Host {
    * What a `keep` wants for one state of a device right now: a command, `null` for nothing, or `undefined` while nobody
    * knows. The host decides between several of them, and sends it again when a device is back that wasn't there.
    */
-  claim(claim: number, of: { file: string; at?: string; row: string; state: string; byHand?: number | string; failSafe?: "off" }, wanted: Command | null | undefined): void;
+  claim(claim: number, of: { file: string; at?: string; row: string; state: string; byHand?: number | string; priority?: "high" | "low"; failSafe?: "off" }, wanted: Command | null | undefined): void;
   letGo(claim: number): void;
   /** A virtual device is there, or has changed. */
   publish(file: string, rows: Row[], values: Shown[]): void;

@@ -46,6 +46,11 @@ export abstract class Happening {
 
   abstract listen(listener: Listener): Stoppable;
 
+  /** For those that only depend on the time. */
+  nextAt(): number | undefined {
+    return undefined;
+  }
+
   where(test: (value: unknown, context: Before<unknown>) => boolean): Happening {
     return new Where(this, test);
   }
@@ -243,6 +248,12 @@ class AnyEvent extends Happening {
 
   listen(listener: Listener): Stoppable {
     return new Several(this.from.map((event) => listen(event, listener)));
+  }
+
+  /** Only if all of them know it. */
+  override nextAt(): number | undefined {
+    const all = this.from.map((event) => (event as unknown as Happening).nextAt());
+    return all.includes(undefined) ? undefined : Math.min(...(all as number[]));
   }
 }
 

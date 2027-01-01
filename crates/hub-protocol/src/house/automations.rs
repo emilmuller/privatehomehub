@@ -120,6 +120,9 @@ pub struct RuleNow {
     pub is_running: bool,
     /// What a rule that keeps something wants it to be right now.
     pub keeps: Option<Reason>,
+    /// Another automation wants something else for the same device and comes first. This is its name, or nothing in it if
+    /// this person can't see that one.
+    pub decided_by: Option<String>,
     pub times: u32,
     pub started_at: Option<Timestamp>,
     pub ended_at: Option<Timestamp>,
@@ -150,11 +153,14 @@ pub struct Reason {
     pub device: Option<Uuid>,
     pub device_name: Option<String>,
     pub state: Option<String>,
+    /// Something that happens, such as a button being pressed. It has no value.
+    pub is_event: bool,
     /// Null while nobody knows it.
     pub value: Value,
     pub unit: Option<String>,
     pub problem: Option<String>,
     pub since: Option<Timestamp>,
+    /// When it will be something else, or will happen, if that is only a matter of time.
     pub changes_at: Option<Timestamp>,
     pub because: Vec<Reason>,
 }

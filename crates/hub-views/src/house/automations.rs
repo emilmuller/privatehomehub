@@ -2,6 +2,7 @@
 
 use hub_protocol::house::{Automation, AutomationState, ByHand, Command, Reason, RuleDid, RuleKind, RuleNow};
 use hub_words::{Region, capital};
+use jiff::Timestamp;
 use serde_json::Value;
 
 use super::{exactly, plain};
@@ -55,6 +56,7 @@ const CLEAR: &[&str] = &["temperature", "humidity", "power", "illuminance", "lev
 pub fn reason(reason: &Reason, region: &Region) -> (String, String) {
     let state = reason.state.as_deref().unwrap_or_default();
     let says = match (&reason.value, EITHER.iter().find(|(name, ..)| *name == state)) {
+        _ if reason.is_event => String::new(),
         (Value::Bool(is_so), Some((_, yes, no))) => (if *is_so { yes } else { no }).to_string(),
         (Value::String(word), _) => plain(word),
         (value, _) => exactly(value, reason.unit.as_deref(), region),
@@ -106,6 +108,19 @@ pub fn doing(rule: &RuleNow, region: &Region) -> String {
         (None, RuleKind::Once, false) => "Waiting, runs once".into(),
         (None, _, false) => "Waiting".into(),
     }
+}
+
+/// Why it has no effect, if another automation decides.
+pub fn decided_by(rule: &RuleNow) -> Option<String> {
+    Some(match rule.decided_by.as_deref()? {
+        "" => "No effect now: an automation that you can't see has priority".into(),
+        name => format!("No effect now: “{name}” has priority"),
+    })
+}
+
+/// When it runs the next time, if that is only a matter of time.
+pub fn next_run(rule: &RuleNow) -> Option<Timestamp> {
+    rule.because.iter().filter(|reason| reason.is_event).filter_map(|reason| reason.changes_at).min()
 }
 
 /// What a command takes, such as `40%`.
@@ -186,7 +201,6 @@ pub fn did(did: &RuleDid, region: &Region) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use hub_protocol::house::Command;
-    use jiff::Timestamp;
     use serde_json::json;
 
     use super::*;
@@ -214,6 +228,16 @@ mod tests {
         assert_eq!(said(of(Some("Door"), "isOpen", Value::Null)), "Door: Unknown");
         let warm = Reason { unit: Some("%".into()), ..of(Some("Lamp"), "level", json!(40)) };
         assert_eq!(said(warm), "Lamp: 40%");
+        let pressed = Reason { is_event: true, ..of(None, "Every day at 23:00", Value::Null) };
+        assert_eq!(said(pressed), "Every day at 23:00: ");
+    }
+
+    #[test]
+    fn a_rule_says_when_it_runs_next() {
+        let at = |minute: i64| Timestamp::from_second(minute * 60).ok();
+        let event = |changes_at| Reason { is_event: true, changes_at, ..Reason::default() };
+        let because = vec![event(at(9)), event(at(5)), event(None), Reason { changes_at: at(1), ..Reason::default() }];
+        assert_eq!(next_run(&RuleNow { because, ..RuleNow::default() }), at(5));
     }
 
     #[test]

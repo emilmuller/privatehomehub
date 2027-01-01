@@ -26,6 +26,12 @@ export interface KeepOptions {
    */
   byHand?: Time | TimeOfDay | "next change";
   /**
+   * Who decides when several automations want something else for the same device. With `"high"`, this comes before all
+   * others, and before what they do once, such as `lamp.turnOff()`. With `"low"`, all others come first. Among equals, the
+   * older automation decides. What somebody sets by hand always comes first. Only for devices that are not virtual.
+   */
+  priority?: "high" | "low";
+  /**
    * For a heater, and whatever else must not stay on when nobody controls it. Only for `isOn`. The device goes off when
    * the rule can't tell for 15 minutes what it should do, for example because a sensor doesn't answer. And it turns itself
    * off within half an hour after the hub has stopped, lost the connection to it, or the automation doesn't work any more.
@@ -55,12 +61,14 @@ export class OwnKeep implements Keep, Cancellable {
   /** What it sets. */
   readonly state: unknown;
   readonly wanted: Value;
+  /** What the host knows it by, if it decides about a real device. */
+  readonly claim: number | undefined;
   readonly #watcher: Watcher;
   readonly #letGo: () => void;
   readonly #outer = currentRun();
   readonly #file = currentFile();
 
-  constructor(state: Keepable<never>, wanted: () => unknown, { label, byHand, failSafe }: KeepOptions) {
+  constructor(state: Keepable<never>, wanted: () => unknown, { label, byHand, priority, failSafe }: KeepOptions) {
     refuseInComputed("keep");
     this.label = label;
     this.state = state;
@@ -68,10 +76,11 @@ export class OwnKeep implements Keep, Cancellable {
     const claim = claimOf(state);
     const at = fileAt(new Error().stack);
     let tell: (value: unknown, isKnown: boolean) => void;
+    if (priority && !claim) throw new Error("priority is only for a device that is not virtual");
     if (failSafe && claim?.state !== "isOn") throw new Error("failSafe is only for the isOn of a device that is not virtual");
     if (claim) {
-      const id = ++claims;
-      const of = { file: this.#file?.name ?? "", ...(at && { at }), row: claim.row, state: claim.state, ...(byHand && { byHand: howLong(byHand) }), ...(failSafe && { failSafe }) };
+      const id = (this.claim = ++claims);
+      const of = { file: this.#file?.name ?? "", ...(at && { at }), row: claim.row, state: claim.state, ...(byHand && { byHand: howLong(byHand) }), ...(priority && { priority }), ...(failSafe && { failSafe }) };
       tell = (value, isKnown) => host().claim(id, of, !isKnown ? undefined : value === undefined ? null : claim.order(value));
       this.#letGo = () => host().letGo(id);
     } else {

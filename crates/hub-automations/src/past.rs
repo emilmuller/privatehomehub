@@ -33,6 +33,8 @@ pub struct Past {
     pub to: i64,
     /// How the devices were when it began.
     pub devices: Vec<Told>,
+    /// Since when each of their parts had been like that, by its key.
+    pub since: BTreeMap<String, i64>,
     /// What came then, the earliest first.
     pub then: Vec<(i64, Then)>,
     /// Where the home is: latitude and longitude.
@@ -182,6 +184,7 @@ impl Play {
         let mut engine = Engine::new(Stage { wanted: wanted.clone(), offset: past.offset.clone() }, time.clone());
         engine.take(Do::Place(past.place));
         engine.take(Do::Hear(past.devices.clone()));
+        engine.has_been_so(&past.since);
         engine.take(Do::Files(files));
         engine.go_on();
         let here: BTreeMap<_, _> = past.devices.iter().map(|told| (told.id.clone(), told.clone())).collect();
