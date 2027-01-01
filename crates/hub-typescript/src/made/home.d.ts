@@ -528,6 +528,8 @@ export declare abstract class Switch extends Device {
   /** Goes on when it is off, and throws if it doesn't answer. */
   turnOffAsync(): Promise<void>;
 }
+/** Makes one button work for several: turns all of them off if one is on, and otherwise all of them on. */
+export declare function toggleAll(switches: Iterable<Switch>): void;
 export declare abstract class Light extends Switch {}
 export declare abstract class DimmableLight extends Light {
   /** How bright it is while it's on. Setting it doesn't turn the light on, `dimTo` does. */

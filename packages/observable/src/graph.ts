@@ -395,19 +395,20 @@ function lookReally(value: Value): unknown {
 }
 
 /**
- * Looks at a value at each moment until then where it may be different, but not at more than `most`. Gives back the first
- * one after the beginning.
+ * Looks at a value at each moment until then where it may be different, but not at more than `most`, and not at any after
+ * `see` has said that it's enough. Gives back the first one after the beginning.
  */
-export function foresee(from: number, until: number, most: number, value: Value, see: (content: unknown, at: number) => void): number {
+export function foresee(from: number, until: number, most: number, value: Value, see: (content: unknown, at: number) => boolean): number {
   const outer = foresight;
   const ahead = new Foresight(from);
   foresight = ahead;
   let first = Infinity;
   try {
     for (let count = 0; count < most && ahead.at <= until; count++) {
-      see(ahead.look(value), ahead.at);
+      const isEnough = see(ahead.look(value), ahead.at);
       const next = ahead.goOn();
       if (!count) first = next;
+      if (isEnough) break;
     }
   } finally {
     foresight = outer;

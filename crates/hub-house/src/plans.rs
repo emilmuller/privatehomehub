@@ -143,7 +143,7 @@ async fn carry_out(home: SmartHome, row: String, plan: Later) {
 
 #[cfg(test)]
 mod tests {
-    use hub_house_line::{Appliance, Guest, News, Row};
+    use hub_house_line::{Appliance, Guest, News, Row, RuleFile};
     use hub_protocol::house::{DeviceKind, LATER};
     use serde_json::json;
     use uuid::Uuid;
@@ -252,16 +252,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_an_automation_will_want_is_next_to_what_is_planned() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = begin(folder.path(), true);
+        let id = Uuid::from_u128(9);
+        let (name, parts) = ("Lava lamp".into(), vec![Guest::key(HEATER)]);
+        let lamp = Appliance { id, name, kind: DeviceKind::Light, parts, ..Appliance::default() };
+        home.set_appliances(vec![lamp]).unwrap();
+        // It goes on in an hour or two, and off an hour later.
+        let hour = |hours: i64| {
+            let at = Timestamp::now() + SignedDuration::from_hours(hours);
+            home.0.rules.zone().to_datetime(at).strftime("%H:00").to_string()
+        };
+        let code = format!(
+            "import {{ keep, time }} from \"home\";\nimport {{ lavaLamp }} from \"devices\";\n\
+             keep(lavaLamp.isOn, () => time.isBetween(\"{}\", \"{}\"));",
+            hour(2),
+            hour(3)
+        );
+        let (name, version) = ("evening".into(), "1".into());
+        let file = RuleFile { name, version, code, devices: vec!["lavaLamp".into()], ..RuleFile::default() };
+        while home.in_code().await.unwrap().names.get(&id).is_none_or(|name| name != "lavaLamp") {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        home.set_rules(vec![file]).unwrap();
+        let comes = |id: Uuid| home.0.guests.all.lock()[&id].row().details.later;
+        let wait = async {
+            while comes(id).is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), wait).await.unwrap();
+        let tomorrow = Timestamp::now() + SignedDuration::from_hours(24);
+        home.order(&Appliance::key(id), &Command::new("off").later(tomorrow)).await.unwrap();
+        let said: Vec<_> =
+            comes(id).into_iter().map(|one| (one.command.name, one.is_planned, one.automation)).collect();
+        let evening = || Some("evening".to_owned());
+        let (on, off) = (("on".into(), false, evening()), ("off".into(), false, evening()));
+        assert_eq!(said, [on, off, ("off".into(), true, None)]);
+        assert!(comes(HEATER).is_empty(), "its plug only does what the lamp wants");
+        home.set_rules(Vec::new()).unwrap();
+        while comes(id).len() > 1 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(comes(id)[0].is_planned);
+    }
+
+    #[tokio::test]
     async fn a_plan_that_is_long_over_does_nothing() {
         let folder = tempfile::tempdir().unwrap();
         let home = begin(folder.path(), true);
-        let plan = Later {
-            at: Timestamp::now() - SignedDuration::from_hours(1),
-            command: Command::new("on"),
-            is_planned: true,
-            cancel: false,
-            starts: None,
-        };
+        let at = Timestamp::now() - SignedDuration::from_hours(1);
+        let plan = Later { is_planned: true, ..Later::new(at, Command::new("on")) };
         home.change_plans(&Guest::key(HEATER), |plans| plans.push(plan)).unwrap();
         tokio::spawn(home.clone().keep_plans());
         while !planned(&home).is_empty() {

@@ -1,7 +1,7 @@
 // What a device is. A class says it, and `instanceof` is true for real devices and for virtual ones. How a device is
 // connected is nowhere in here.
 
-import { computed, scope, type Event, type Readable, type Reaction, type Scope } from "../../observable/src/index.ts";
+import { computed, scope, untracked, type Event, type Readable, type Reaction, type Scope } from "../../observable/src/index.ts";
 import { currentRun, report, within } from "../../observable/src/inside.ts";
 import { currentFile, register, type File, type Resident } from "./file.ts";
 import { keep, type Keep } from "./keep.ts";
@@ -162,6 +162,14 @@ export abstract class Switch extends Device {
   turnOffAsync(): Promise<void> {
     return this.isOn.setAsync(false);
   }
+}
+
+/** Makes one button work for several: turns all of them off if one is on, and otherwise all of them on. */
+export function toggleAll(switches: Iterable<Switch>): void {
+  const all = [...switches];
+  // One that is offline doesn't keep the others from it.
+  const isOn = untracked(() => all.some((one) => one.isOn.isKnown() && one.isOn.expected()));
+  for (const one of all) one.isOn.set(!isOn);
 }
 
 export abstract class Light extends Switch {}

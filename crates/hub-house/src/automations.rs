@@ -14,7 +14,7 @@ use std::{
 
 use futures::{StreamExt, stream::FuturesUnordered};
 use hub_automations::{
-    Around, Automations, Described, Layout, Order, Origin, RuleFile, Shown, Spot, Told, WeatherHour,
+    Ahead, Around, Automations, Described, Layout, Order, Origin, RuleFile, Shown, Spot, Told, WeatherHour,
 };
 use hub_history::{Kind, Reading, Series};
 use hub_house_line::{InCode, News, Place, Rooms, Row, RuleLine, RulesNow};
@@ -119,6 +119,8 @@ struct Made {
     values: Vec<ValueNow>,
     /// The rows that somebody set by hand while another automation wants something else.
     by_hand: BTreeMap<String, ByHand>,
+    /// What another automation will want of a row.
+    automatic: BTreeMap<String, Vec<Later>>,
     happened: VecDeque<Happened>,
     /// Since when it answers, or doesn't.
     since: Timestamp,
@@ -269,6 +271,19 @@ impl Around for Doors {
             wants,
         });
         home.is_by_hand(row, by_hand);
+    }
+
+    fn looks_ahead(&self) -> bool {
+        true
+    }
+
+    fn comes(&self, row: &str, next: &[Ahead]) {
+        let Some(home) = self.home() else { return };
+        let later = next.iter().filter_map(|Ahead { at, file, wants }| {
+            let at = Timestamp::from_millisecond(*at).ok()?;
+            Some(Later { automation: Some(file.clone()), ..Later::new(at, wants.clone()) })
+        });
+        home.will_want(row, later.collect());
     }
 
     fn tell(&self, file: &str, whom: &str, words: &str) {
@@ -672,11 +687,28 @@ impl SmartHome {
         }
         let Some(row) = made.rows.iter_mut().find(|row| row.key == key) else { return };
         set_by_hand(row, by_hand);
-        let changed = vec![row.clone()];
-        if self.0.rules.is_private(&made.file) {
-            self.0.rules.untold.lock().insert(made.file.clone());
+        let changed = row.clone();
+        self.tell_made(&made.file, changed);
+    }
+
+    /// The same as [`SmartHome::will_want`] for what a rule makes.
+    pub(crate) fn made_will_want(&self, key: &str, automatic: Vec<Later>) {
+        let mut all = self.0.rules.made.lock();
+        let Some(made) = all.values_mut().find(|made| made.rows.iter().any(|row| row.key == key)) else { return };
+        let before = made.automatic.insert(key.into(), automatic).unwrap_or_default();
+        let Some(row) = made.rows.iter_mut().find(|row| row.key == key) else { return };
+        let mut later = std::mem::take(&mut row.details.later);
+        later.retain(|one| !before.contains(one));
+        row.details.later = Later::together(later, &made.automatic[key]);
+        let changed = row.clone();
+        self.tell_made(&made.file, changed);
+    }
+
+    fn tell_made(&self, file: &str, row: Row) {
+        if self.0.rules.is_private(file) {
+            self.0.rules.untold.lock().insert(file.into());
         } else {
-            self.tell(News::Changed { rows: changed });
+            self.tell(News::Changed { rows: vec![row] });
         }
     }
 
@@ -700,6 +732,7 @@ impl SmartHome {
             rows: Vec::new(),
             values: Vec::new(),
             by_hand: BTreeMap::new(),
+            automatic: BTreeMap::new(),
             happened: VecDeque::new(),
             since: at,
             is_untold: false,
@@ -709,6 +742,9 @@ impl SmartHome {
             row.details.inside = Some(made.id);
             row.details.made_by = Some(file.into());
             set_by_hand(row, made.by_hand.get(&row.key).cloned());
+            if let Some(automatic) = made.automatic.get(&row.key) {
+                row.details.later = Later::together(std::mem::take(&mut row.details.later), automatic);
+            }
         }
         let was_there = made.is_there();
         let before = std::mem::replace(&mut made.rows, rows);

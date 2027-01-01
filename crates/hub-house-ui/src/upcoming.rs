@@ -21,6 +21,7 @@ use jiff::{Timestamp, ToSpan};
 use uuid::Uuid;
 
 use crate::{
+    automations::AllAutomations,
     history::Place,
     state::{House, act},
 };
@@ -54,7 +55,7 @@ pub(crate) fn upcoming(device: &Device, place: Place, cx: &mut App) -> Option<An
     Some(part.children(cold).children(schedule).into_any_element())
 }
 
-fn row(device: &Device, index: usize, later: &Later, is_own: bool, cx: &App) -> AnyElement {
+fn row(device: &Device, index: usize, later: &Later, is_own: bool, cx: &mut App) -> AnyElement {
     let style = cx.style();
     let (of, plan) = (device.clone(), later.clone());
     let cancel = later.is_planned.then(|| {
@@ -67,7 +68,10 @@ fn row(device: &Device, index: usize, later: &Later, is_own: bool, cx: &App) -> 
             }
         })
     });
-    let about = about(device, later, Timestamp::now(), until);
+    let name = later.automation.as_ref().or(device.details.made_by.as_ref());
+    let all = AllAutomations::of(cx).read(cx);
+    let name = name.and_then(|file| all.in_file(file)).map(|automation| automation.name.clone());
+    let about = about(device, later, name.as_deref(), Timestamp::now(), until);
     let words = div()
         .flex()
         .items_baseline()

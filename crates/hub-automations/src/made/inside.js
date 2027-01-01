@@ -1,4 +1,4 @@
-import { $ as describeDevices, Bn as Value, Ct as rowOf, Dt as fileAt, Et as currentFile, Fn as Derived, In as Failure, J as now, K as act, Kn as look, Ln as NODE, Mn as Alarm, Ot as files, Q as calledInCode, Qt as pack, Rn as Source, St as realState, Tn as Happening, Tt as RULES, U as implement, Vn as Watcher, X as plain, Y as orderOf, Yn as unknown, Zn as valueOf$1, _ as Device, a as testsOf, an as place, at as hear, bn as accessor, bt as belongsTo, cn as connect$1, ct as arrange, dn as rememberConditions, en as unitOf, et as deviceAs, fn as onActivity, ft as learned, gn as Wait, it as happened, ln as host, lt as floorAs, mt as OwnKeep, o as tryTest, ot as idOf, pn as onError, q as isValue, r as stepped, rt as gone, s as setWeather, st as namesFor, tn as unpack, tt as deviceWith, un as OwnReaction, ut as roomAs, wn as readable, wt as File, xt as offeredAs, yt as answered } from "./shared.js";
+import { $ as calledInCode, $t as pack, Ct as realState, Dt as currentFile, En as Happening, Et as RULES, Hn as Watcher, In as Derived, J as isValue, Ln as Failure, Nn as Alarm, Ot as fileAt, Qn as valueOf$1, Rn as NODE, St as offeredAs, Tn as readable, Tt as File, U as implement, Vn as Value, X as orderOf, Xn as unknown, Y as now, Z as plain, _ as Device, _n as Wait, a as testsOf, at as happened, bt as answered, ct as namesFor, dn as OwnReaction, dt as roomAs, et as describeDevices, fn as rememberConditions, ht as OwnKeep, it as gone, kt as files, ln as connect$1, lt as arrange, mn as onError, nn as unpack, nt as deviceWith, o as tryTest, on as place, ot as hear, pn as onActivity, pt as learned, q as act, qn as look, r as stepped, s as setWeather, st as idOf, tn as unitOf, tt as deviceAs, un as host, ut as floorAs, wt as rowOf, xn as accessor, xt as belongsTo, zn as Source } from "./shared.js";
 // ../observable/src/explain.ts
 /**
 * Says what something comes from, down to the values that your code sets. An app can show it as a picture:
@@ -329,6 +329,7 @@ const TELLS = [
 	"order",
 	"claim",
 	"letGo",
+	"comes",
 	"publish",
 	"withdraw",
 	"lend",
@@ -345,9 +346,13 @@ const TELLS = [
 ];
 /** `undefined` and `null` are not the same to a claim, and JSON has only one of them. */
 const UNKNOWN = { unknown: true };
-/** For a program in another language: all that goes out goes through one function, as JSON. */
-function connectTo(call) {
-	connect(Object.fromEntries(TELLS.map((what) => [what, (...given) => {
+/**
+* For a program in another language: all that goes out goes through one function, as JSON. Rules only work out what they will
+* want if `looksAhead`.
+*/
+function connectTo(call, looksAhead) {
+	const tells = TELLS.filter((what) => what !== "comes" || looksAhead);
+	connect(Object.fromEntries(tells.map((what) => [what, (...given) => {
 		const answer = call(what, JSON.stringify(what === "claim" && given[2] === void 0 ? [...given.slice(0, 2), UNKNOWN] : given));
 		return answer === void 0 ? void 0 : JSON.parse(answer);
 	}])));

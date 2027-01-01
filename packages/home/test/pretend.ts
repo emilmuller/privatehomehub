@@ -6,6 +6,8 @@ import type { Command, Row, Shown, Step } from "../src/host.ts";
 
 export const ordered: { row: string; command: Command; origin?: { file: string; at?: string } | undefined }[] = [];
 export const claims = new Map<number, { file: string; row: string; state: string; byHand?: number | string; failSafe?: "off"; wanted: Command | null | undefined }>();
+/** What each claim will want. */
+export const coming = new Map<number, readonly { at: number; wanted: Command | null }[]>();
 export const published = new Map<string, Row>();
 export const values = new Map<string, Shown[]>();
 export const saved = new Map<string, Record<string, unknown>>();
@@ -24,7 +26,8 @@ const host: Host = {
     if (id) answers.push(id);
   },
   claim: (claim, of, wanted) => void claims.set(claim, { ...of, wanted }),
-  letGo: (claim) => void claims.delete(claim),
+  letGo: (claim) => void (claims.delete(claim), coming.delete(claim)),
+  comes: (claim, changes) => void coming.set(claim, changes),
   publish(_file, rows, shown) {
     for (const row of rows) published.set(row.key, structuredClone(row));
     if (rows[0]) values.set(rows[0].key, structuredClone(shown));

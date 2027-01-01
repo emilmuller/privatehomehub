@@ -204,7 +204,7 @@ impl SmartHome {
         row.details.graph = says(&row).first().map(|one| one.key.to_owned());
         if !row.can.is_empty() {
             row.can.push(LATER.into());
-            row.details.later.clone_from(&visitor.later);
+            row.details.later = visitor.comes();
         }
         visitor.power_since = match visitor.has_power {
             false if has_power => Some(Instant::now()),

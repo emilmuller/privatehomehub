@@ -430,6 +430,23 @@ impl Claims {
         self.hands.values().cloned().collect()
     }
 
+    /// The rules of a state, in the order in which they decide, with their files and what they want now.
+    pub fn at(&self, place: &Place) -> impl Iterator<Item = (ClaimId, &Of, &Wish)> {
+        self.by_place.get(place).into_iter().flatten().map(|claim| (claim.id, &claim.of, &claim.wish))
+    }
+
+    pub fn places_of(&self, id: ClaimId) -> impl Iterator<Item = &Place> {
+        self.places.get(&id).into_iter().flatten()
+    }
+
+    /// Until which time the rules don't decide about a state, in milliseconds since 1970.
+    pub fn holds_until(&self, place: &Place) -> Option<i64> {
+        match self.hands.get(place)?.until {
+            Until::Time(at) => Some(at),
+            Until::Change => None,
+        }
+    }
+
     /// The parts of devices that are set by hand.
     pub fn shown(&self) -> BTreeMap<String, ByHand> {
         let mut shown: BTreeMap<String, ByHand> = BTreeMap::new();

@@ -571,8 +571,8 @@ function lookReally(value) {
 	}
 }
 /**
-* Looks at a value at each moment until then where it may be different, but not at more than `most`. Gives back the first
-* one after the beginning.
+* Looks at a value at each moment until then where it may be different, but not at more than `most`, and not at any after
+* `see` has said that it's enough. Gives back the first one after the beginning.
 */
 function foresee(from, until, most, value, see) {
 	const outer = foresight;
@@ -581,9 +581,10 @@ function foresee(from, until, most, value, see) {
 	let first = 1e400;
 	try {
 		for (let count = 0; count < most && ahead.at <= until; count++) {
-			see(ahead.look(value), ahead.at);
+			const isEnough = see(ahead.look(value), ahead.at);
 			const next = ahead.goOn();
 			if (!count) first = next;
+			if (isEnough) break;
 		}
 	} finally {
 		foresight = outer;
@@ -865,18 +866,19 @@ var Alarm = class extends Source {
 // ../observable/src/foresight.ts
 /** So many moments are looked at, which is enough for a day of everything but a clock that shows the seconds. */
 const MOST$2 = 500;
-/** Each change of a value in this time, if nothing happens but that the time goes on. */
-function changesOf(value, within) {
+/** Each change of a value in this time, if nothing happens but that the time goes on, or only the first `most` of them. */
+function changesOf(value, within, most = 1e400) {
 	const alarm = new Alarm();
 	return () => {
 		const found = [];
 		const begin = now$3();
 		const first = foresee(begin, begin + within, MOST$2, value, (content, at) => {
-			if (content === unknown || content instanceof Failure) return;
+			if (content === unknown || content instanceof Failure) return false;
 			if (!found.length || !same(found.at(-1).value, content)) found.push({
 				at,
 				value: content
 			});
+			return found.length > most;
 		});
 		alarm.hasCome(Math.min(first, begin + within / 4));
 		return found.filter(({ at }) => at > begin);
@@ -1770,7 +1772,7 @@ function host() {
 }
 // src/clock.ts
 const MINUTE = 6e4;
-const DAY = 1440 * MINUTE;
+const DAY$1 = 1440 * MINUTE;
 const WEEKDAYS = [
 	"Sunday",
 	"Monday",
@@ -1793,12 +1795,12 @@ function whenShown(shown) {
 	const guess = shown - host().offset(shown) * MINUTE;
 	return shown - host().offset(guess) * MINUTE;
 }
-const midnight = (shown) => Math.floor(shown / DAY) * DAY;
+const midnight = (shown) => Math.floor(shown / DAY$1) * DAY$1;
 /** The next time that the clocks at home show this time of day. */
 function next(time, after) {
 	const today = midnight(shownAt(after));
 	for (let day = 0;; day++) {
-		const found = whenShown(today + day * DAY + time);
+		const found = whenShown(today + day * DAY$1 + time);
 		if (found > after) return found;
 	}
 }
@@ -1824,7 +1826,7 @@ var Moments = class extends Happening {
 		const plan = (after) => {
 			timer?.stop();
 			const at = this.#next(after);
-			timer = new Timer((at ?? after + DAY) - Date.now(), () => {
+			timer = new Timer((at ?? after + DAY$1) - Date.now(), () => {
 				plan(Math.max(Date.now(), at ?? 0));
 				if (isOver || at === void 0) return;
 				listener.hear([]);
@@ -1906,7 +1908,7 @@ const placeChanged = (moved) => new PlaceWatcher(moved);
 const RADIANS = Math.PI / 180;
 /** How many degrees the middle of the sun is over the horizon. Right to a tenth of a degree, which is half a minute. */
 function heightOfSun(at, latitude, longitude) {
-	const days = at / DAY + 2440587.5 - 2451545;
+	const days = at / DAY$1 + 2440587.5 - 2451545;
 	const anomaly = (357.529 + .98560028 * days) * RADIANS;
 	const along = (280.459 + .98564736 * days + 1.915 * Math.sin(anomaly) + .02 * Math.sin(2 * anomaly)) * RADIANS;
 	const tilt = (23.439 - 36e-8 * days) * RADIANS;
@@ -1925,7 +1927,7 @@ function passes(height, after, isRising) {
 	if (!home) return void 0;
 	const isOver = (at) => heightOfSun(at, home.latitude, home.longitude) > height;
 	let was = isOver(after);
-	for (let from = after; from < after + DAY + STEP; from += STEP) {
+	for (let from = after; from < after + DAY$1 + STEP; from += STEP) {
 		const is = isOver(from + STEP);
 		if (is === was) continue;
 		was = is;
@@ -1948,7 +1950,7 @@ function isOver(height) {
 			const home = place();
 			if (!home) throw new Error("The hub doesn't know where the home is. Set the address in the settings first.");
 			const at = now$3();
-			alarm.hasCome(passes(height, at) ?? at + DAY);
+			alarm.hasCome(passes(height, at) ?? at + DAY$1);
 			return heightOfSun(at, home.latitude, home.longitude) > height;
 		}, { label: height === HORIZON ? "The sun is up" : `The sun is above ${height}°` });
 		heights.set(height, found);
@@ -2644,6 +2646,9 @@ function goOn(value, was, fits, save) {
 }
 // src/keep.ts
 const MOST_IN_A_ROW = 1e3;
+/** Of what it will want, so much is enough to know which of several rules decides next. */
+const CHANGES_AHEAD = 6;
+const DAY = milliseconds("24 h");
 function howLong(byHand) {
 	if (byHand === "next change") return byHand;
 	if (byHand.includes(" ")) return milliseconds(byHand);
@@ -2662,6 +2667,8 @@ var OwnKeep = class {
 	#letGo;
 	/** Others who look ahead count with this. */
 	#ahead;
+	/** Tells the host what this will want. */
+	#comes;
 	priority;
 	#outer = currentRun();
 	#file = currentFile();
@@ -2689,6 +2696,19 @@ var OwnKeep = class {
 			};
 			tell = (value, isKnown) => host().claim(id, of, !isKnown ? void 0 : value === void 0 ? null : claim.order(value));
 			this.#letGo = () => host().letGo(id);
+			if (host().comes) {
+				const changes = changesOf(this.wanted, DAY, CHANGES_AHEAD);
+				const coming = () => changes().map(({ at, value }) => ({
+					at,
+					wanted: value === void 0 ? null : claim.order(value)
+				}));
+				let isNone = true;
+				this.#comes = new Watcher(new Derived(coming, void 0), (known) => {
+					const all = known ?? [];
+					if (!isNone || all.length) host().comes(id, all);
+					isNone = !all.length;
+				});
+			}
 		} else {
 			tell = (value) => value !== void 0 && state.set(value);
 			this.#letGo = () => {};
@@ -2698,11 +2718,15 @@ var OwnKeep = class {
 		if ("setAt" in state && node instanceof Source) this.#ahead = laterOf(node).keptBy(this);
 		this.#outer?.add(this);
 		this.#file?.follow(this, at);
-		enqueue(() => this.#watcher.start());
+		enqueue(() => {
+			this.#watcher.start();
+			this.#comes?.start();
+		});
 		settle();
 	}
 	cancel() {
 		this.#watcher.stop();
+		this.#comes?.stop();
 		this.#ahead?.stop();
 		this.#letGo();
 		this.#outer?.remove(this);
@@ -4181,6 +4205,12 @@ var Switch = class extends Device {
 		return this.isOn.setAsync(false);
 	}
 };
+/** Makes one button work for several: turns all of them off if one is on, and otherwise all of them on. */
+function toggleAll(switches) {
+	const all = [...switches];
+	const isOn = untracked(() => all.some((one) => one.isOn.isKnown() && one.isOn.expected()));
+	for (const one of all) one.isOn.set(!isOn);
+}
 var Light = class extends Switch {};
 var DimmableLight = class extends Light {
 	/** Turns it on with this brightness. */
@@ -4467,4 +4497,4 @@ function tryTest(name, index) {
 	const failed = (error) => end(String(error?.message ?? error), fileAt(error?.stack) ?? test.at);
 	Promise.resolve().then(() => test.run(home)).then(wentWell, failed);
 }
-export { describeDevices as $, same as $n, percent as $t, PowerMeter as A, every as An, Color as At, WaterSensor as B, Value as Bn, celsius as Bt, Light as C, observable as Cn, rowOf as Ct, MotionSensor as D, anyOf as Dn, fileAt as Dt, MediaPlayer as E, OwnEvent as En, currentFile as Et, Switch as F, Derived as Fn, Power as Ft, whenever as G, isWatched as Gn, kelvin as Gt, YesNoSensor as H, batch as Hn, degrees as Ht, TemperatureSensor as I, Failure as In, Precipitation as It, now$1 as J, settle as Jn, kilowatts as Jt, act as K, look as Kn, kilometersPerHour as Kt, Thermostat as L, NODE as Ln, Speed as Lt, Scene as M, Alarm as Mn, Illuminance as Mt, Sensor as N, Timer as Nn, LightTemperature as Nt, MultiMode as O, becameTrue as On, files as Ot, SmokeAlarm as P, milliseconds as Pn, Percent as Pt, calledInCode as Q, freeze as Qn, pack as Qt, Vacuum as R, Source as Rn, Temperature as Rt, HumiditySensor as S, computed as Sn, realState as St, Lock as T, Happening as Tn, RULES as Tt, implement as U, depends as Un, degreesFahrenheit as Ut, WhiteLight as V, Watcher$1 as Vn, color as Vt, once as W, enqueue as Wn, fahrenheit as Wt, plain as X, untracked as Xn, metersPerSecond as Xt, orderOf as Y, unknown as Yn, lux as Yt, publishValue as Z, valueOf as Zn, millimeters as Zt, Device as _, currentRun as _n, laterOf as _t, testsOf as a, place as an, hear as at, Gate as b, accessor as bn, belongsTo as bt, weather as c, connect as cn, arrange as ct, BatteryPowered as d, rememberConditions as dn, EarlyStart as dt, unitOf as en, isCancelled as er, deviceAs as et, Blind as f, onActivity as fn, learned as ft, Cover as g, Wait as gn, goOn as gt, ContactSensor as h, Run as hn, keep as ht, test as i, nextTime as in, happened as it, RainSensor as j, listen as jn, Energy as jt, Plug as k, event as kn, register as kt, AdjustableBlind as l, host as ln, floorAs as lt, ColorLight as m, DISPOSE as mn, OwnKeep as mt, noteMessage as n, watts as nn, devices as nt, tryTest as o, sun as on, idOf as ot, Button as p, onError as pn, startsEarly as pt, isValue as q, refuseInComputed as qn, kilowattHours as qt, stepped as r, at as rn, gone as rt, setWeather as s, time as sn, namesFor as st, expect as t, unpack as tn, report as tr, deviceWith as tt, Appliance as u, OwnReaction as un, roomAs as ut, DimmableLight as v, scope as vn, looksAhead as vt, LightSensor as w, readable as wn, File as wt, Heater as x, clock as xn, offeredAs as xt, Fan as y, within as yn, answered as yt, Valve as z, UnknownValueError as zn, TemperatureDifference as zt };
+export { calledInCode as $, freeze as $n, pack as $t, PowerMeter as A, event as An, register as At, WaterSensor as B, UnknownValueError as Bn, TemperatureDifference as Bt, Light as C, computed as Cn, realState as Ct, MotionSensor as D, OwnEvent as Dn, currentFile as Dt, MediaPlayer as E, Happening as En, RULES as Et, Switch as F, milliseconds as Fn, Percent as Ft, once as G, enqueue as Gn, fahrenheit as Gt, YesNoSensor as H, Watcher$1 as Hn, color as Ht, TemperatureSensor as I, Derived as In, Power as It, isValue as J, refuseInComputed as Jn, kilowattHours as Jt, whenever as K, isWatched as Kn, kelvin as Kt, Thermostat as L, Failure as Ln, Precipitation as Lt, Scene as M, listen as Mn, Energy as Mt, Sensor as N, Alarm as Nn, Illuminance as Nt, MultiMode as O, anyOf as On, fileAt as Ot, SmokeAlarm as P, Timer as Pn, LightTemperature as Pt, publishValue as Q, valueOf as Qn, millimeters as Qt, Vacuum as R, NODE as Rn, Speed as Rt, HumiditySensor as S, clock as Sn, offeredAs as St, Lock as T, readable as Tn, File as Tt, implement as U, batch as Un, degrees as Ut, WhiteLight as V, Value as Vn, celsius as Vt, toggleAll as W, depends as Wn, degreesFahrenheit as Wt, orderOf as X, unknown as Xn, lux as Xt, now$1 as Y, settle as Yn, kilowatts as Yt, plain as Z, untracked as Zn, metersPerSecond as Zt, Device as _, Wait as _n, goOn as _t, testsOf as a, nextTime as an, happened as at, Gate as b, within as bn, answered as bt, weather as c, time as cn, namesFor as ct, BatteryPowered as d, OwnReaction as dn, roomAs as dt, percent as en, same as er, describeDevices as et, Blind as f, rememberConditions as fn, EarlyStart as ft, Cover as g, Run as gn, keep as gt, ContactSensor as h, DISPOSE as hn, OwnKeep as ht, test as i, at as in, gone as it, RainSensor as j, every as jn, Color as jt, Plug as k, becameTrue as kn, files as kt, AdjustableBlind as l, connect as ln, arrange as lt, ColorLight as m, onError as mn, startsEarly as mt, noteMessage as n, unpack as nn, report as nr, deviceWith as nt, tryTest as o, place as on, hear as ot, Button as p, onActivity as pn, learned as pt, act as q, look as qn, kilometersPerHour as qt, stepped as r, watts as rn, devices as rt, setWeather as s, sun as sn, idOf as st, expect as t, unitOf as tn, isCancelled as tr, deviceAs as tt, Appliance as u, host as un, floorAs as ut, DimmableLight as v, currentRun as vn, laterOf as vt, LightSensor as w, observable as wn, rowOf as wt, Heater as x, accessor as xn, belongsTo as xt, Fan as y, scope as yn, looksAhead as yt, Valve as z, Source as zn, Temperature as zt };

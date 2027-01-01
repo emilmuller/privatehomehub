@@ -109,6 +109,11 @@ export interface Host {
    */
   claim(claim: number, of: { file: string; at?: string; row: string; state: string; byHand?: number | string; priority?: "high" | "low"; failSafe?: "off" }, wanted: Command | null | undefined): void;
   letGo(claim: number): void;
+  /**
+   * What the same `keep` will want in the coming day, if nothing happens but that the time goes on: the first changes of it.
+   * Left out where nobody wants to know, such as in a home for tests.
+   */
+  comes?(claim: number, changes: readonly { at: number; wanted: Command | null }[]): void;
   /** A virtual device is there, or has changed. */
   publish(file: string, rows: Row[], values: Shown[]): void;
   withdraw(file: string, keys: string[]): void;

@@ -61,6 +61,8 @@ pub(crate) struct Visitor {
     happened: VecDeque<Happened>,
     by_hand: Option<ByHand>,
     pub later: Vec<Later>,
+    /// What automations will want of it.
+    pub automatic: Vec<Later>,
     /// Something is not in the store yet.
     pub is_new: bool,
     /// Something was not told yet.
@@ -170,6 +172,7 @@ impl Visitor {
             happened: VecDeque::new(),
             by_hand: None,
             later: Vec::new(),
+            automatic: Vec::new(),
             is_new: false,
             is_untold: false,
             parts: BTreeMap::new(),
@@ -203,7 +206,12 @@ impl Visitor {
     /// What is planned for it, if it does something at all. The row of an appliance has that already.
     fn later(&self) -> Option<Vec<Later>> {
         let does = self.known.appliance.is_none() && !self.known.guest.row.can.is_empty();
-        does.then(|| self.later.clone())
+        does.then(|| self.comes())
+    }
+
+    /// Everything that it will be told.
+    pub fn comes(&self) -> Vec<Later> {
+        Later::together(self.later.clone(), &self.automatic)
     }
 
     fn now(&self) -> GuestNow {
@@ -412,7 +420,7 @@ impl SmartHome {
         self.change_guest(id, |visitor| visitor.later = later);
     }
 
-    fn change_guest(&self, id: Uuid, change: impl FnOnce(&mut Visitor)) {
+    pub(crate) fn change_guest(&self, id: Uuid, change: impl FnOnce(&mut Visitor)) {
         let mut all = self.0.guests.all.lock();
         let Some(visitor) = all.get_mut(&id) else { return };
         change(visitor);

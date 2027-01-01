@@ -136,6 +136,8 @@ pub(crate) struct Device {
     by_hand: BTreeMap<String, ByHand>,
     /// What somebody has planned for a part, by its row.
     later: BTreeMap<String, Vec<Later>>,
+    /// What automations will want of a part.
+    automatic: BTreeMap<String, Vec<Later>>,
     /// When the device was started, if it says so.
     started: Option<Timestamp>,
     /// Since when this looks for it.
@@ -166,6 +168,7 @@ impl Device {
             update: ForOne::default(),
             by_hand: BTreeMap::new(),
             later: BTreeMap::new(),
+            automatic: BTreeMap::new(),
             started: None,
             begun: Timestamp::now(),
             is_new: false,
@@ -196,7 +199,8 @@ impl Device {
             }
             if !row.can.is_empty() {
                 row.can.push(LATER.into());
-                row.details.later = self.later.get(&row.key).cloned().unwrap_or_default();
+                let of = |all: &BTreeMap<String, Vec<Later>>| all.get(&row.key).cloned().unwrap_or_default();
+                row.details.later = Later::together(of(&self.later), &of(&self.automatic));
             }
         }
         rows
@@ -559,6 +563,13 @@ impl SmartHome {
         for event in happened {
             let (when, is_fresh) = device.when(event.at, at);
             let (series, happened) = matter::happened(&id, &event, when);
+            tracing::debug!(
+                name = device.known.name,
+                what = happened.name,
+                part = event.endpoint,
+                is_fresh,
+                "Happened"
+            );
             for what in matter::press(&device.values, &event).iter().filter(|_| is_fresh) {
                 self.0.rules.happened(device.known.id, event.endpoint, what);
             }
@@ -606,7 +617,8 @@ impl SmartHome {
         }
         let connected = Series { device: id, name: CONNECTED.into(), unit: None, kind: Kind::Holds };
         self.0.history.record(&connected, at, Reading::YesOrNo(is));
-        tracing::info!(name = device.known.name, address, "{}", if is { "Connected" } else { "Connection lost" });
+        let (name, node) = (&device.known.name, device.known.node);
+        tracing::info!(name, node, address, "{}", if is { "Connected" } else { "Connection lost" });
     }
 
     fn tell_who_looks(&self) {
@@ -794,6 +806,20 @@ impl SmartHome {
         match by_hand {
             Some(by_hand) => drop(device.by_hand.insert(row.into(), by_hand)),
             None => drop(device.by_hand.remove(row)),
+        }
+        self.show(device);
+    }
+
+    /// Automations will want this of a part of a device, if nothing happens until then.
+    pub(crate) fn will_want(&self, row: &str, automatic: Vec<Later>) {
+        let Some((id, _)) = part_of(row) else { return self.made_will_want(row, automatic) };
+        let mut devices = self.0.devices.lock();
+        let Some(device) = devices.get_mut(&id) else {
+            return self.change_guest(id, |visitor| visitor.automatic = automatic);
+        };
+        match automatic.is_empty() {
+            true => drop(device.automatic.remove(row)),
+            false => drop(device.automatic.insert(row.into(), automatic)),
         }
         self.show(device);
     }

@@ -21,13 +21,17 @@ export {
 export type { Reason, RuleNow } from "./engine.ts";
 export { RULES } from "./file.ts";
 
-const TELLS = ["order", "claim", "letGo", "publish", "withdraw", "lend", "due", "save", "tell", "step", "tested", "log", "wait", "unwait", "offset", "all"] as const satisfies (keyof Host)[];
+const TELLS = ["order", "claim", "letGo", "comes", "publish", "withdraw", "lend", "due", "save", "tell", "step", "tested", "log", "wait", "unwait", "offset", "all"] as const satisfies (keyof Host)[];
 /** `undefined` and `null` are not the same to a claim, and JSON has only one of them. */
 const UNKNOWN = { unknown: true };
 
-/** For a program in another language: all that goes out goes through one function, as JSON. */
-export function connectTo(call: (what: string, given: string) => string | undefined): void {
-  const host = Object.fromEntries(TELLS.map((what) => [what, (...given: unknown[]) => {
+/**
+ * For a program in another language: all that goes out goes through one function, as JSON. Rules only work out what they will
+ * want if `looksAhead`.
+ */
+export function connectTo(call: (what: string, given: string) => string | undefined, looksAhead: boolean): void {
+  const tells = TELLS.filter((what) => what !== "comes" || looksAhead);
+  const host = Object.fromEntries(tells.map((what) => [what, (...given: unknown[]) => {
     const answer = call(what, JSON.stringify(what === "claim" && given[2] === undefined ? [...given.slice(0, 2), UNKNOWN] : given));
     return answer === undefined ? undefined : JSON.parse(answer);
   }]));

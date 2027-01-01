@@ -340,12 +340,31 @@ pub struct Later {
     /// When a room begins to get warmer or colder for it, if it has to begin before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starts: Option<Timestamp>,
+    /// The file of the automation that will want it, if it's known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<String>,
 }
 
 impl Later {
+    pub fn new(at: Timestamp, command: Command) -> Self {
+        Self { at, command, is_planned: false, cancel: false, starts: None, automation: None }
+    }
+
+    /// What is planned together with what automations will want, earliest first. What one makes may say that itself.
+    pub fn together(mut all: Vec<Self>, automatic: &[Self]) -> Vec<Self> {
+        for one in automatic {
+            let is_same = |known: &Self| known.at == one.at && known.command == one.command;
+            if !all.iter().any(is_same) {
+                all.push(one.clone());
+            }
+        }
+        all.sort_by_key(|one| one.at);
+        all
+    }
+
     /// The command that cancels it.
     pub fn cancels(&self) -> Command {
-        let plan = Self { is_planned: false, starts: None, cancel: true, ..self.clone() };
+        let plan = Self { cancel: true, ..Self::new(self.at, self.command.clone()) };
         Command::to(LATER, json!(plan))
     }
 
@@ -367,7 +386,7 @@ impl Later {
         let Ok(new) = Self::deserialize(&command.to) else { return };
         plans.retain(|plan| !plan.is_planned || !plan.is_instead_of(&new));
         if !new.cancel {
-            plans.push(Self { is_planned: true, starts: None, ..new });
+            plans.push(Self { is_planned: true, ..Self::new(new.at, new.command) });
             plans.sort_by_key(|plan| plan.at);
         }
     }
@@ -455,7 +474,7 @@ impl Command {
 
     /// The same at this time.
     pub fn later(self, at: Timestamp) -> Self {
-        Self::to(LATER, json!(Later { at, command: self, is_planned: false, cancel: false, starts: None }))
+        Self::to(LATER, json!(Later::new(at, self)))
     }
 
     /// What it plans, if it's for later. Nothing if it only cancels something.
