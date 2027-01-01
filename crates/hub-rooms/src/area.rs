@@ -28,7 +28,8 @@ impl Area {
     pub fn half([a, b, c]: [f64; 3]) -> Self {
         const FAR: f64 = 500.;
         let length = a.hypot(b);
-        if length < 1e-9 {
+        // Also when the line is so far away that all of it is on one side, as below a roof that is nearly flat
+        if length * FAR <= c.abs() {
             let all = vec![[-FAR, -FAR], [FAR, -FAR], [FAR, FAR], [-FAR, FAR]];
             return if c < 0. { Self::of(all) } else { Self::default() };
         }

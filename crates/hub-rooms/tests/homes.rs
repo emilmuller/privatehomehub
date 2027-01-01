@@ -348,6 +348,21 @@ fn the_eaves_go_on_above_a_lower_roof() -> Result<()> {
 }
 
 #[test]
+fn walls_end_at_a_roof_that_is_nearly_flat() -> Result<()> {
+    let home: Home = serde_json::from_value(serde_json::json!({
+        "floors": [{ "name": "Garage", "level": 0, "height": 2.4, "facade": "facade",
+            "outlines": [[[0, 0], [4.3, 0], [4.3, 5], [0, 5]]],
+            "rooms": [{ "name": "Room", "corners": [[0.3, 0.3], [4, 0.3], [4, 4.7], [0.3, 4.7]], "floor": "oak", "walls": "oak" }] }],
+        "roofs": [{ "corners": [[0, 0, 2.7], [4.3, 0, 3], [4.3, 5, 3], [0, 5, 2.7]], "thick": 0.2, "paint": "oak", "edge": "oak" }],
+        "paints": { "oak": { "colour": "#a08050" }, "facade": { "colour": "#a08050" } },
+    }))?;
+    let model = Model::new(&home);
+    let top = painted(&model, "facade").flat_map(|(corners, _)| corners).map(|corner| corner.z).fold(0., f32::max);
+    assert!((top - 2.8).abs() < 0.01, "{top}");
+    Ok(())
+}
+
+#[test]
 fn a_lamp_that_shines_all_over_has_its_own_paint() -> Result<()> {
     let [_, mut flat] = homes()?;
     flat.paints.insert("feathers".into(), flat.paints["oak"].clone());
