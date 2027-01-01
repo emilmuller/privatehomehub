@@ -1,10 +1,15 @@
 //! The hub, and what there is to do with it from a terminal.
 
-use std::{fs::OpenOptions, io::Write, path::PathBuf, process::ExitCode};
+use std::{
+    fs::OpenOptions,
+    io::Write,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use hub_protocol::{Folder, PlaceConfig, setup::Said};
+use hub_protocol::{Folder, PlaceConfig, prepared::is_secret, setup::Said};
 use hub_server::{Config, End, Installed, Maintenance, StartByItself, WayBack, Wishes};
 use jiff::tz::TimeZone;
 use parking_lot::Mutex;
@@ -42,6 +47,9 @@ enum Command {
         /// Write the progress as JSON, for the app. It goes into this file or pipe, or to the output.
         #[arg(long, hide = true, value_name = "FILE")]
         for_app: Option<Option<PathBuf>>,
+        /// A file with the secret that the app has prepared this hub with, such as on a memory card.
+        #[arg(long, hide = true, value_name = "FILE")]
+        setup_secret: Option<PathBuf>,
     },
     /// Remove the hub from this computer. Its data stays.
     Uninstall,
@@ -117,8 +125,9 @@ async fn start() -> anyhow::Result<ExitCode> {
                 End::Update => ExitCode::from(hub_keeper::UPDATE as u8),
             });
         }
-        Some(Command::Install { no_automatic_start, user, force, for_app }) => {
-            let wishes = Wishes { automatic: !no_automatic_start, for_this_user: user, force };
+        Some(Command::Install { no_automatic_start, user, force, for_app, setup_secret }) => {
+            let setup_secret = setup_secret.and_then(|file| read_secret(&file));
+            let wishes = Wishes { automatic: !no_automatic_start, for_this_user: user, force, setup_secret };
             match for_app {
                 None => install(&config, wishes).await,
                 Some(to) => install_for_app(&config, wishes, to).await,
@@ -180,6 +189,16 @@ async fn run(config: &Config) -> anyhow::Result<End> {
         }
     })
     .await
+}
+
+/// Without it, the hub makes a link of its own as always.
+fn read_secret(file: &Path) -> Option<String> {
+    let secret = std::fs::read_to_string(file).unwrap_or_default().trim().to_owned();
+    let is_one = is_secret(&secret);
+    if !is_one {
+        eprintln!("{} isn't used, because the app didn't write it.", file.display());
+    }
+    is_one.then_some(secret)
 }
 
 async fn install(config: &Config, wishes: Wishes) -> anyhow::Result<()> {

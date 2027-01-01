@@ -4,6 +4,7 @@ Type=ether
 
 [Network]
 DHCP=yes
+MulticastDNS=yes
 
 [DHCPv4]
 # Routers then show it under the same name as the app.

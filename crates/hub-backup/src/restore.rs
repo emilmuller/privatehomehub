@@ -29,7 +29,8 @@ const WORK: &str = "restoring";
 /// Lies in the work folder once everything is there.
 const COMPLETE: &str = "complete";
 /// What a hub makes for itself and what does not go with the databases of another one.
-const OF_THIS_HUB: &[&str] = &["files", "uploads", "cache", "ai-chats", "weather", "backup", "setup-link.txt"];
+const OF_THIS_HUB: &[&str] =
+    &["files", "uploads", "cache", "ai-chats", "weather", "backup", "setup-link.txt", "setup-secret.txt"];
 
 /// Folders with something of the home next to programs of this computer, which stay where they are.
 const MIXED: &[&str] = &["postgres", "updates"];

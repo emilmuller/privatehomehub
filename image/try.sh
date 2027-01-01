@@ -1,13 +1,15 @@
 #!/bin/bash
 # Starts a finished card on a simulated computer and checks what nobody wants to find out at home: that the hub installs
-# itself, that the system uses the whole card, and that it goes back by itself when a new version doesn't start.
+# itself, that it belongs to the app that has prepared the card, that the system uses the whole card, that whoever
+# develops the hub can replace it from another computer, that Linux goes back by itself when a new version doesn't start,
+# and that everything can move from the card into the computer.
 #
 # The simulated computer is another one than the board, so this doesn't try what the board's own U-Boot and description
 # do. Everything after that is the same.
 set -euo pipefail
 
-usage="usage: try.sh <card> <folder for what the computer says>"
-card=$(realpath "${1:?$usage}") logs=$(realpath "${2:?$usage}")
+usage="usage: try.sh <card> <folder for what the computer says> <folder with the programs of the hub>"
+card=$(realpath "${1:?$usage}") logs=$(realpath "${2:?$usage}") programs=$(realpath "${3:?$usage}")
 here=$(dirname "$(realpath "$0")")
 work=$(mktemp -d)
 computer=
@@ -19,9 +21,9 @@ fail() { echo "FAILED: $*" >&2; tail -c 3000 "$logs/console.log" >&2; exit 1; }
 
 say "Getting what runs it"
 apt-get update -q
-apt-get install -yq --no-install-recommends bc bison ca-certificates device-tree-compiler fdisk flex gcc git jq \
-    libc6-dev libgnutls28-dev libssl-dev make mtools openssh-client python3-dev python3-pyelftools python3-setuptools \
-    qemu-efi-aarch64 qemu-system-arm swig uuid-dev > /dev/null
+apt-get install -yq --no-install-recommends bc bison ca-certificates device-tree-compiler dosfstools e2fsprogs fdisk flex gcc git \
+    jq libc6-dev libgnutls28-dev libssl-dev make mtools openssh-client python3-dev python3-pyelftools python3-setuptools \
+    qemu-efi-aarch64 qemu-system-arm swig uuid-dev zstd > /dev/null
 
 say "Building U-Boot for the simulated computer"
 . "$here/boards/green/board.sh"
@@ -45,21 +47,40 @@ ssh-keygen -q -t ed25519 -N '' -f "$work/key"
 mcopy -i "$work/card@@$(offset HOMEHUB)" "$work/key.pub" ::/ssh-key.pub
 # It shouldn't tell anybody on the internet that it exists.
 echo '--unlisted --homes-only-here' | mcopy -i "$work/card@@$(offset HOMEHUB)" - ::/options.txt
+# As the app does it.
+secret=$(head -c 32 /dev/urandom | basenc --base64url -w 0 | tr -d =)
+printf %s "$secret" | mcopy -i "$work/card@@$(offset HOMEHUB)" - ::/owner.txt
+mtype -i "$work/card@@$(offset HOMEHUB)" ::/card.json
 entry=$(mdir -b -i "$start" ::/loader/entries)
 mcopy -i "$start" "$entry" "$work/entry"
 sed -i '/^devicetree/d; s/console=[^ ]*//g; s/^options.*/& console=ttyAMA0/' "$work/entry"
 mcopy -o -i "$start" "$work/entry" "$entry"
 
-: > "$logs/console.log"
-qemu-system-aarch64 -M virt -cpu cortex-a55 -smp 4 -m 2G -display none -bios "$work/u-boot/u-boot.bin" \
-    -drive "file=$work/card,format=raw,if=none,id=card" -device sdhci-pci -device sd-card,drive=card \
-    -netdev user,id=home,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=home,romfile= \
-    -serial "file:$logs/console.log" &
-computer=$!
+# The storage inside the computer, with something on it that nobody needs any more.
+truncate -s 32G "$work/own"
+mkfs.ext4 -qF -L hassos-data "$work/own"
+# A disk that somebody plugs in, as it comes from the shop.
+truncate -s 1G "$work/disk"
+mkfs.vfat -n BACKUP "$work/disk" > /dev/null
 
+: > "$logs/console.log"
+# It sees the card first, like the board.
+turn_on() { # [without the card]
+    local card=(-drive "file=$work/card,format=raw,if=none,id=card" -device sd-card,drive=card,bus=pcie.0/slot/sd-bus)
+    [ $# = 0 ] || card=()
+    qemu-system-aarch64 -M virt -cpu cortex-a55 -smp 4 -m 2G -display none -bios "$work/u-boot/u-boot.bin" \
+        -device sdhci-pci,id=inside -drive "file=$work/own,format=raw,if=none,id=own" \
+        -device emmc,drive=own,bus=pcie.0/inside/sd-bus -device sdhci-pci,id=slot "${card[@]}" \
+        -device qemu-xhci -drive "file=$work/disk,format=raw,if=none,id=disk" -device usb-storage,drive=disk,removable=on \
+        -netdev user,id=home,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=home,romfile= \
+        -chardev "file,id=console,path=$logs/console.log,append=on" -serial chardev:console &
+    computer=$!
+}
+
+# A computer that restarts doesn't always say goodbye.
 on() {
     ssh -q -i "$work/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 \
-        root@127.0.0.1 "$@"
+        -o ServerAliveInterval=10 -o ServerAliveCountMax=6 root@127.0.0.1 "$@"
 }
 # A simulated computer is many times slower than a real one.
 wait_for() { # <seconds> <what> <command>...
@@ -80,6 +101,7 @@ restart() {
 }
 
 say "Starting it for the first time"
+turn_on
 wait_for 600 "sign-in" on true
 trap '[ -z "$computer" ] || { on journalctl -b --no-pager > "$logs/journal.log" || true; kill "$computer"; }; rm -rf "$work"' EXIT
 on 'cat /etc/debian_version; uname -r; df -h / | tail -1; bootctl status --no-pager | head -30' || true
@@ -88,8 +110,32 @@ is_installed() { on '! test -e /usr/lib/homehub/programs'; }
 wait_for 1500 "installed hub" is_installed
 on 'ls /opt/private-home-hub/bin; systemctl --failed --no-legend --no-pager'
 [ -z "$(on systemctl --failed --no-legend)" ] || fail "something in the system has failed"
+on resolvectl mdns | grep -q ': yes' || fail "nobody finds it as homehub.local"
 on grep -q homehub: /run/issue.d/homehub.issue || fail "the screen doesn't show the link for the owner"
 ! on journalctl --no-pager | grep -q "homehub:[A-Za-z0-9]" || fail "the link for the owner is in the log"
+
+link=$(on 'cat "$(find /var/lib /opt -name setup-link.txt | head -1)"' | sed 's|.*homehub://join/||' | tr -d '\r\n')
+# The code has no padding, which basenc complains about after it has written everything.
+(basenc --base64url -d <<< "$link" 2> /dev/null || true) | grep -qF "$secret" || fail "the hub doesn't use the secret of the app"
+on 'ls /media/setup; test -s /media/setup/installed.txt && ! test -e /media/setup/owner.txt' || fail "the card doesn't say that there is a hub on it"
+
+say "What the hub uses"
+# As the hub asks for it, see disks.rs in hub-service.
+on runuser -u homehub -- udisksctl mount --no-user-interaction -b /dev/disk/by-label/BACKUP || fail "the hub can't use a disk"
+on runuser -u homehub -- udisksctl unmount --no-user-interaction -b /dev/disk/by-label/BACKUP
+on 'timeout 300 runuser -u homehub -- env HOME=/tmp chromium --headless --disable-gpu --dump-dom \
+    "data:text/html,<p>It%20works</p>" 2> /dev/null' | grep -q "It works" || fail "there is no browser for the assistant"
+
+say "Another version of the hub, from another computer"
+# The same programs again, because there are no others here. The hub tries them as if they were new.
+on_hub() { on 'cat > /run/on-hub.sh' < "$here/../scripts/on-hub.sh" && on sh /run/on-hub.sh "$@"; }
+tar --zstd -C "$programs" -cf - . | on 'cat > /var/cache/homehub-new.tar.zst'
+on_hub update /var/cache/homehub-new.tar.zst || fail "the hub can't be replaced"
+on_hub back || fail "the hub can't go back"
+on_hub log-level info,hub_server=debug
+on_hub status
+on_hub log 20 | grep -q . || fail "there are no logs"
+on 'ls /var/cache' | grep -q '^homehub-before$' || fail "the version before isn't there"
 
 say "A new version of Linux that starts"
 on 'update-initramfs -u > /dev/null 2>&1; bootctl list --no-pager | head; ls /boot/efi/loader/entries'
@@ -109,5 +155,26 @@ on 'cat /proc/cmdline; ls /boot/efi/loader/entries'
 ! on cat /proc/cmdline | grep -q PARTUUID=0 || fail "it runs with the broken version"
 on 'ls /boot/efi/loader/entries' | grep -q '9999+0-3.conf$' || fail "it hasn't tried three times"
 wait_for 600 "the hub after that" on 'systemctl is-active --quiet private-home-hub || systemctl list-units --no-legend "*hub*" | grep -q running'
+
+say "Moving from the card into the computer"
+on /usr/lib/homehub/move-in
+key() { on 'cat "$(find /var/lib/private-home-hub -name hub-key.txt)"'; }
+hub=$(key)
+on /usr/lib/homehub/move-in --delete mmcblk9 && fail "it deletes a disk that isn't there"
+# It may turn off before it has said so.
+on '/usr/lib/homehub/move-in --delete "$(basename "$(dirname "$(dirname "$(grep -lx MMC /sys/block/mmcblk*/device/type)")")")"' || true
+since=$SECONDS
+while kill -0 "$computer" 2> /dev/null; do
+    [ $((SECONDS - since)) -lt 600 ] || fail "the computer doesn't turn off"
+    sleep 2
+done
+turn_on without the card
+wait_for 600 "sign-in without the card" on true
+on 'findmnt /; df -h /; cat /etc/fstab; ls /media/setup'
+[ "$(on df --output=size -BG / | tail -1 | tr -dc 0-9)" -ge 28 ] || fail "the system doesn't use the whole storage"
+runs() { on systemctl is-active --quiet private-home-hub; }
+wait_for 600 "the hub" runs
+[ "$(key)" = "$hub" ] || fail "it's another hub"
+[ -z "$(on systemctl --failed --no-legend)" ] || fail "something in the system has failed"
 
 say "All of it works"

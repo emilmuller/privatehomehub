@@ -11,7 +11,7 @@ use hub_crypto::{
 use hub_protocol::{
     Bytes, CodeLoginStarted, DEFAULT_PORT, FoundBackup, HubInfo, HubKey, HubLink, InspectLink, LinkDetails,
     LoginFinish, LoginStart, LoginStarted, NewDevice, PlaceConfig, Problem, RegisterFinish, RegisterStart,
-    RegisterStarted, RestoreHome, Restored, RestoredHome, Secret, SignedIn, clean_name,
+    RegisterStarted, RestoreHome, Restored, RestoredHome, Secret, SignedIn, clean_name, prepared,
 };
 use reqwest::Response;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -145,6 +145,18 @@ impl Hub {
         let host = address.rsplit_once(':').map_or(address.as_str(), |(host, _)| host).trim_matches(['[', ']']);
         // Nobody can listen at the address of another computer.
         host == "localhost" || host.parse().is_ok_and(|ip: IpAddr| std::net::UdpSocket::bind((ip, 0)).is_ok())
+    }
+
+    /// The link to set up this hub, if it is the one that was prepared with this secret, see [`hub_protocol::prepared`].
+    pub fn prepared_link(&self, secret: &str) -> Option<HubLink> {
+        let is_it = !self.info.claimed && self.info.proof.as_deref() == Some(&*prepared::proof(secret, &self.key()));
+        is_it.then(|| HubLink {
+            addresses: self.road.addresses(),
+            hub_key: self.key(),
+            secret: secret.to_owned(),
+            place: None,
+            recovery_code: None,
+        })
     }
 
     /// The address that the hub answers at. Nothing while this device is not at home and goes through the internet.

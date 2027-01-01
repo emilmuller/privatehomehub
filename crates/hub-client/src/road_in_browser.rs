@@ -137,7 +137,7 @@ impl Road {
             return read(self.http.get(url(HUB, "/hub")).send().await?).await;
         }
         self.ways[0].check().await.map_err(unreachable)?;
-        Ok(HubInfo { name: String::new(), version: String::new(), claimed: true })
+        Ok(HubInfo { name: String::new(), version: String::new(), claimed: true, proof: None })
     }
 
     fn state(&self) -> RwLockReadGuard<'_, State> {

@@ -1,3 +1,4 @@
+mod card;
 mod form;
 mod make;
 mod recover;
@@ -101,6 +102,10 @@ pub struct Welcome {
     wakes: Option<Instant>,
     looks_here: Option<Task<()>>,
     looks_for_computer: Option<Task<()>>,
+    /// Looks for the card that the app prepares, and then for the hub on it.
+    looks_for_card: Option<Task<()>>,
+    /// The secret of that hub, until it has an owner.
+    prepared: Option<String>,
     /// Somebody wants to use a link although there are hubs to pick from.
     has_link: bool,
     /// Whether the hub that this computer gets starts with it.
@@ -152,6 +157,10 @@ enum Step {
     There,
     /// How to get one ready.
     Prepare,
+    /// Or in one that starts from a memory card, which the app waits for,
+    Card(card::Found),
+    /// and then for the hub on it.
+    Arrives,
     Making(Making),
     /// The first half of setting up: names.
     SetUp {
@@ -301,6 +310,8 @@ impl Welcome {
             wakes: None,
             looks_here: None,
             looks_for_computer: None,
+            looks_for_card: None,
+            prepared: None,
             has_link: false,
             starts_by_itself: STARTS_BY_ITSELF,
             found_computer: false,
@@ -464,6 +475,12 @@ impl Welcome {
         // A test goes to a hub of its own and has nothing to do with the one that lives here.
         self.looks_here = (self.has_no_hub() && test_account().is_none()).then(|| self.look_here(window, cx));
         self.looks_for_computer = matches!(self.step, Step::There).then(|| self.look_for_computer(window, cx));
+        self.prepared = card::secret();
+        self.looks_for_card = match self.step {
+            Step::Card(_) => Some(self.look_for_card(window, cx)),
+            Step::Arrives => Some(self.look_for_prepared(window, cx)),
+            _ => None,
+        };
         self.looks_for_backups = matches!(self.step, Step::Backups { .. }).then(|| self.look_for_backups(cx));
         self.busy = false;
         self.shows_help = false;
@@ -713,7 +730,7 @@ impl Welcome {
             Step::Passkey { .. } | Step::NewPasskey { .. } | Step::NewRecoveryCode { .. } => &[],
             Step::Waits { .. } => &[],
             Step::Recover { .. } => &[Ask::RecoveryCode],
-            Step::Where | Step::Here | Step::Prepare | Step::Making(_) => &[],
+            Step::Where | Step::Here | Step::Prepare | Step::Card(_) | Step::Arrives | Step::Making(_) => &[],
             Step::Backups { .. } | Step::Services { .. } => &[],
             Step::Restore { source: Source::Folder, .. } => &[Ask::Folder, Ask::RecoveryKey],
             Step::Restore { .. } => &[Ask::RecoveryKey],
@@ -793,7 +810,9 @@ impl Welcome {
             }
             Step::Looking | Step::Unreachable(_) | Step::Who | Step::Code { .. } | Step::NewCode { .. } => {}
             Step::Where | Step::Prepare | Step::Making(_) | Step::Backups { .. } | Step::Services { .. } => {}
-            Step::Waits { .. } => {}
+            Step::Waits { .. } | Step::Arrives => {}
+            Step::Card(Some(hub_setup::CardIs::Ready)) => self.go_to(Step::Arrives, window, cx),
+            Step::Card(_) => {}
         }
         cx.notify();
     }
@@ -881,6 +900,7 @@ impl Welcome {
             hub_name: claims.then(|| self.form.text(Ask::HubName, cx).to_string()),
         };
         let (hub, link) = (hub.clone(), link.clone());
+        let used = link.clone();
         let recovers = details.recovery.is_some();
         let known = details.username.as_ref().and_then(|name| self.people.iter().find(|one| one.person.is(&hub, name)));
         let saved = known.and_then(|known| known.saved.clone());
@@ -896,6 +916,7 @@ impl Welcome {
             Ok((session, me, has_no_passkey))
         };
         self.wait_for(sign_up, window, cx, move |this, (session, me, has_no_passkey), window, cx| {
+            this.forget_prepared(&used);
             // Others who use this computer could sign in with its passkeys too, so there it has to be their own idea.
             let offers_passkey = has_no_passkey && !this.is_shared();
             // Those who look after a child can always let it back in.

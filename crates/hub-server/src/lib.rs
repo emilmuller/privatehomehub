@@ -49,13 +49,7 @@ mod with_ai;
 mod work;
 mod workroom;
 
-use std::{
-    io,
-    net::SocketAddr,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{io, net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
@@ -94,6 +88,8 @@ use secrets::Secrets;
 
 /// Where the link to set up a new hub waits for the app on the same computer.
 const SETUP_LINK_FILE: &str = "setup-link.txt";
+/// Where the secret for it is if an app has prepared the hub, see `hub_protocol::prepared`.
+const SETUP_SECRET_FILE: &str = "setup-secret.txt";
 /// Tells the app on the same computer which hub this is, also while it does not run. The key is no secret.
 const KEY_FILE: &str = "hub-key.txt";
 
@@ -159,6 +155,7 @@ impl Hub {
             configured: config.addresses.clone(),
             listen: address,
             setup_link_file: data.join(SETUP_LINK_FILE),
+            setup_secret_file: data.join(SETUP_SECRET_FILE),
             any_password_in_browsers: config.any_password_in_browsers,
         });
         let setup_link = prepare_setup(&databases, &about).await?;
@@ -339,14 +336,14 @@ fn listen(wanted: SocketAddr) -> anyhow::Result<(std::net::TcpListener, SocketAd
 }
 
 async fn prepare_setup(databases: &Databases, about: &About) -> anyhow::Result<Option<HubLink>> {
-    match databases.vault.claim_link().await {
+    match databases.vault.claim_link(about.prepared()).await {
         Ok(secret) => {
             let link = about.link(secret);
             write_private(&about.setup_link_file, &link.to_string())?;
             Ok(Some(link))
         }
         Err(VaultError::LinkNotValid) => {
-            let _ = std::fs::remove_file(&about.setup_link_file);
+            about.is_set_up();
             Ok(None)
         }
         Err(error) => Err(error.into()),
@@ -354,7 +351,7 @@ async fn prepare_setup(databases: &Databases, about: &About) -> anyhow::Result<O
 }
 
 /// Writes a file only the current user can read. On Windows the user's folder already takes care of that.
-fn write_private(path: &PathBuf, text: &str) -> io::Result<()> {
+fn write_private(path: &Path, text: &str) -> io::Result<()> {
     let _ = std::fs::remove_file(path);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -391,6 +388,7 @@ impl Maintenance {
             configured: config.addresses.clone(),
             listen: config.listen,
             setup_link_file: data.join(SETUP_LINK_FILE),
+            setup_secret_file: data.join(SETUP_SECRET_FILE),
             any_password_in_browsers: config.any_password_in_browsers,
         };
         Ok(Self { databases: Beside::open(config, &data, &secrets).await?, about })

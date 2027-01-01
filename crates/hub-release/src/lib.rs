@@ -74,6 +74,16 @@ pub fn app_for_others() -> Option<String> {
     source.app().filter(|_| trusts_somebody()).map(Into::into)
 }
 
+/// Where people get what goes onto a memory card for a small computer. Whoever builds the app finds all versions there.
+pub fn card() -> Option<String> {
+    let source: Source = RELEASES.parse().ok()?;
+    match source {
+        Source::GitHub(url) if !trusts_somebody() => url.join("releases").ok(),
+        source => source.card(),
+    }
+    .map(Into::into)
+}
+
 /// What people type on a computer without the app, so that the AI can work there.
 pub fn helper_command() -> Option<String> {
     Some(format!("curl -fsSL {} | sh", script("helper.sh")?))

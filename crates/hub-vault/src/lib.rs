@@ -199,16 +199,18 @@ impl Vault {
 
     // Links
 
-    /// Creates the link to set up this hub, and makes earlier ones useless. Fails once the hub is set up.
-    pub async fn claim_link(&self) -> Result<String> {
+    /// Creates the link to set up this hub, and makes earlier ones useless. Fails once the hub is set up. `prepared` is the
+    /// secret for it if an app has made one already.
+    pub async fn claim_link(&self, prepared: Option<String>) -> Result<String> {
         if self.hub().await?.claimed {
             return Err(VaultError::LinkNotValid);
         }
         sqlx::query("delete from links where purpose = 'claim'").execute(&self.pool).await?;
         // Valid for as long as nobody has used it: it never leaves the computer of whoever installs the hub.
-        self.create_link(LinkPurpose::Claim, Uuid::now_v7(), Uuid::now_v7(), Role::Owner, None, 365 * 24)
-            .await
-            .map(|(secret, _)| secret)
+        let secret = prepared.unwrap_or_else(new_secret);
+        let (user, person, hours) = (Uuid::now_v7(), Uuid::now_v7(), 365 * 24);
+        self.keep_link(&secret, LinkPurpose::Claim, user, person, Role::Owner, None, hours).await?;
+        Ok(secret)
     }
 
     /// Creates a link for a person to get an account, and makes earlier ones for that person useless. If an account of
@@ -266,22 +268,37 @@ impl Vault {
         hours: i64,
     ) -> Result<(String, Timestamp)> {
         let secret = new_secret();
+        let expires_at = self.keep_link(&secret, purpose, user_id, person_id, role, created_by, hours).await?;
+        Ok((secret, expires_at))
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "each is a column")]
+    async fn keep_link(
+        &self,
+        secret: &str,
+        purpose: LinkPurpose,
+        user_id: Uuid,
+        person_id: Uuid,
+        role: Role,
+        created_by: Option<Uuid>,
+        hours: i64,
+    ) -> Result<Timestamp> {
         let expires_at = Timestamp::now() + SignedDuration::from_hours(hours);
         sqlx::query(
             "insert into links (secret_hash, purpose, user_id, person_id, role, created_by, expires_at, endpoint)
              values ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
-        .bind(hash_secret(&secret).as_slice())
+        .bind(hash_secret(secret).as_slice())
         .bind(purpose_text(purpose))
         .bind(user_id)
         .bind(person_id)
         .bind(role_text(role))
         .bind(created_by)
         .bind(expires_at.to_sqlx())
-        .bind(AwayKey::of_link(&secret).name().as_slice())
+        .bind(AwayKey::of_link(secret).name().as_slice())
         .execute(&self.pool)
         .await?;
-        Ok((secret, expires_at))
+        Ok(expires_at)
     }
 
     /// What a link is for, or a recovery code by what shows that somebody has it.

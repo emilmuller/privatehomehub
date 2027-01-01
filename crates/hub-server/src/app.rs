@@ -38,6 +38,7 @@ use hub_protocol::{
     chats::{CALLS, CHATS},
     homes::{ALBUMS, CALENDARS, FILES, Feature, PEOPLE, SCREENS, Software},
     meet::GUESTS,
+    prepared,
 };
 use hub_rules::Automations;
 use hub_screens::Screens;
@@ -141,6 +142,8 @@ pub struct About {
     pub listen: SocketAddr,
     /// Holds the link to set up the hub until somebody has.
     pub setup_link_file: PathBuf,
+    /// Holds the secret for that link if an app has prepared this hub.
+    pub setup_secret_file: PathBuf,
     /// See [`crate::Config::any_password_in_browsers`].
     pub any_password_in_browsers: bool,
 }
@@ -148,6 +151,19 @@ pub struct About {
 impl About {
     pub fn link(&self, secret: String) -> HubLink {
         HubLink { addresses: self.addresses(), hub_key: self.key, secret, place: None, recovery_code: None }
+    }
+
+    /// The secret that an app has prepared this hub with.
+    pub fn prepared(&self) -> Option<String> {
+        let secret = std::fs::read_to_string(&self.setup_secret_file).ok()?;
+        Some(secret.trim().to_owned()).filter(|secret| prepared::is_secret(secret))
+    }
+
+    /// The hub has an owner, so nobody needs the link any more.
+    pub fn is_set_up(&self) {
+        for file in [&self.setup_link_file, &self.setup_secret_file] {
+            let _ = std::fs::remove_file(file);
+        }
     }
 
     /// Where apps can try to reach the hub now, best first. It changes with the network of this computer.
@@ -159,7 +175,13 @@ impl About {
 impl App {
     pub async fn hub_info(&self) -> Result<HubInfo, ApiError> {
         let hub = self.vault.hub().await?;
-        Ok(HubInfo { name: hub.name, version: hub_release::VERSION.into(), claimed: hub.claimed })
+        let secret = if hub.claimed { None } else { self.about.prepared() };
+        Ok(HubInfo {
+            name: hub.name,
+            version: hub_release::VERSION.into(),
+            claimed: hub.claimed,
+            proof: secret.map(|secret| prepared::proof(&secret, &self.about.key)),
+        })
     }
 
     /// See [`sign_ins::devices_changed`].

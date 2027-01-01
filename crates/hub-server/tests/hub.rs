@@ -15,10 +15,33 @@ use hub_client::{
         Role, SavePlace,
     },
 };
+use hub_crypto::secret::new_secret;
 use hub_home::rooms::Kept;
 use hub_server::{Config, Maintenance, WayBack};
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
+
+/// As with a memory card: the app has put a secret there before the hub started for the first time.
+#[tokio::test]
+async fn an_app_recognizes_the_hub_that_it_has_prepared() {
+    let (secret, other) = (new_secret(), new_secret());
+    let hub = TestHub::start_with(|config| {
+        std::fs::write(config.data.as_ref().unwrap().join("setup-secret.txt"), &secret).unwrap();
+    })
+    .await;
+    let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    assert!(found.prepared_link(&other).is_none());
+    let link = found.prepared_link(&secret).unwrap();
+    assert_eq!(found.inspect(&link).await.unwrap().purpose, LinkPurpose::Claim);
+    assert_eq!(hub.setup_link().secret, link.secret);
+
+    // Once somebody owns it, it says nothing about the secret any more.
+    owner(&hub).await;
+    assert!(!hub.folder.path().join("setup-secret.txt").exists());
+    let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    assert!(found.info().proof.is_none() && found.prepared_link(&secret).is_none());
+    assert_eq!(refusal(found.inspect(&link).await.unwrap_err()), ProblemCode::LinkNotValid);
+}
 
 #[tokio::test]
 async fn setting_up_signing_in_and_inviting() {

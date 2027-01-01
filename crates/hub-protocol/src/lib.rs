@@ -51,6 +51,7 @@ mod place;
 pub mod plan;
 pub mod plugins;
 mod posts;
+pub mod prepared;
 mod problem;
 pub mod projects;
 mod reader;

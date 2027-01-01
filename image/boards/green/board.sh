@@ -32,7 +32,9 @@ get_sources() {
     patches="$work/ha/buildroot-external/board/nabucasa/green/patches"
 }
 
-# Makes the two parts that the chip reads from fixed places, before there are any partitions.
+# Makes the two parts that the chip reads from fixed places, before there are any partitions. With the patches, the first
+# one looks for the second on a card before it takes the one in the Green, as in what Nabu Casa ships. So a card always
+# starts, also one with something else on it, after the hub has moved into the Green.
 boot_loader() { # <folder for the result>
     get rockchip-linux/rkbin "$rkbin" "$work/rkbin" "/$memory" "/$firmware"
     git clone -q --depth 1 --branch "$u_boot" https://github.com/u-boot/u-boot "$work/u-boot"

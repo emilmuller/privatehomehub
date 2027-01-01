@@ -1,8 +1,9 @@
 #!/bin/sh
-# Installs the hub from the programs that came with the card. The screen, if there is one, shows the link that makes
-# somebody the owner. Until somebody has used it, whoever stands in front of the computer can take it.
+# Installs the hub from the programs that came with the card. If the app has put a secret onto the card, it recognizes the
+# hub by that and makes its user the owner. Otherwise, the screen shows a link for it. Until somebody has used that,
+# whoever stands in front of the computer can take the hub.
 set -e
-programs=/usr/lib/homehub/programs options=/media/setup/options.txt
+programs=/usr/lib/homehub/programs setup=/media/setup
 said=$(mktemp)
 trap 'rm -f "$said"' EXIT
 show() {
@@ -12,10 +13,17 @@ show() {
 echo "Installing the hub. This takes a few minutes." > "$said"
 show
 words=
-if [ -s "$options" ]; then words=$(tr -d '\r' < "$options"); fi
+if [ -s "$setup/options.txt" ]; then words=$(tr -d '\r' < "$setup/options.txt"); fi
+if [ -s "$setup/owner.txt" ]; then words="--setup-secret $setup/owner.txt $words"; fi
 set -f
 # Each word of it is an option.
 # shellcheck disable=SC2086
 "$programs/homehub-server" install $words > "$said"
 show
+# Somebody may put the card into another computer again, and then the app says that there is a hub on it.
+if mount -o remount,rw "$setup"; then
+    rm -f "$setup/owner.txt"
+    date -u +%FT%TZ > "$setup/installed.txt" || true
+    mount -o remount,ro "$setup" || true
+fi
 rm -rf "$programs"

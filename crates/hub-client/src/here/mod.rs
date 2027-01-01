@@ -13,7 +13,8 @@ use std::{
     time::Duration,
 };
 
-use hub_protocol::Me;
+use hub_crypto::secret::new_secret;
+use hub_protocol::{Me, prepared::is_secret};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -181,6 +182,39 @@ impl Known {
     /// Whether they get in with a code.
     pub fn has_code(&self) -> bool {
         self.saved.as_ref().is_some_and(SavedSession::has_code)
+    }
+}
+
+/// The secret of the hub that this device prepares, see [`hub_protocol::prepared`], as it stands in a file. Whoever closes
+/// the app before that hub has started still finds it afterwards.
+pub struct Prepared(PathBuf);
+
+impl Prepared {
+    /// `folder` is where the app keeps its own files.
+    pub fn of(folder: &Path) -> Self {
+        Self(folder.join("new-hub.txt"))
+    }
+
+    pub fn secret(&self) -> Option<String> {
+        fs::read_to_string(&self.0).ok().filter(|secret| is_secret(secret))
+    }
+
+    /// The one that there is, or a new one.
+    pub fn make(&self) -> io::Result<String> {
+        if let Some(secret) = self.secret() {
+            return Ok(secret);
+        }
+        let secret = new_secret();
+        if let Some(folder) = self.0.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::write(&self.0, &secret)?;
+        Ok(secret)
+    }
+
+    /// The hub has an owner now.
+    pub fn forget(&self) {
+        let _ = fs::remove_file(&self.0);
     }
 }
 

@@ -96,8 +96,10 @@ impl Welcome {
             let words = "This is a recovery code for an account. The recovery key for your backups has 14 groups.";
             return self.complain(Ask::RecoveryKey, words, window, cx);
         }
+        let used = link.clone();
         let restore = async move { hub.restore(&link, place, Secret::new(key)).await };
-        self.wait_for(restore, window, cx, |this, (hub, restored), window, cx| {
+        self.wait_for(restore, window, cx, move |this, (hub, restored), window, cx| {
+            this.forget_prepared(&used);
             this.form.set(Ask::RecoveryKey, "", window, cx);
             // It is the hub that broke, so the app may know who sits here. Their password works in any case, while the
             // backup can be older than their PIN.

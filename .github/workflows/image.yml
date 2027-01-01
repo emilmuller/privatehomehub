@@ -15,6 +15,8 @@ on:
     paths: ["image/**", ".github/workflows/image.yml"]
 
 permissions:
+  # For the web app, see programs.yml.
+  actions: read
   contents: read
 
 concurrency:
@@ -22,58 +24,28 @@ concurrency:
   group: image-${{ inputs.programs || 'try' }}-${{ inputs.programs && github.run_id }}
   cancel-in-progress: true
 
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: 0
-  # As people get it, except that it has to be here soon and not run fast.
-  CARGO_PROFILE_RELEASE_LTO: "off"
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 64
-  CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
-  HOMEHUB_VERSION: 0.0.0-test
-
 jobs:
+  programs:
+    if: "!inputs.programs"
+    uses: ./.github/workflows/programs.yml
+
   green:
+    needs: programs
+    if: ${{ !cancelled() && needs.programs.result != 'failure' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/download-artifact@v7
-        if: inputs.programs
         with:
-          name: ${{ inputs.programs }}
+          name: ${{ inputs.programs || 'hub-arm64' }}
           path: package
       - name: Unpack the hub
-        if: inputs.programs
         run: |
           mkdir programs
           tar --zstd -C programs -xf package/private-home-hub-hub-*.tar.zst
           ls -l programs
-
-      # Older programs are good enough to try a change of the system around them.
-      - uses: actions/cache/restore@v5
-        if: "!inputs.programs"
-        id: programs
-        with:
-          path: programs
-          key: hub-for-card-${{ hashFiles('Cargo.lock', 'crates/**') }}
-          restore-keys: hub-for-card-
-
-      - name: Build the hub
-        if: ${{ !inputs.programs && steps.programs.outputs.cache-matched-key == '' }}
-        run: |
-          cargo build --release --locked --bin homehub-server --bin homehub-background --bin homehub-smart-home
-          mkdir -p programs
-          cp target/release/homehub-{server,background,smart-home} programs/
-          strip programs/*
-          rm -rf target
-
-      # Right away, because the card may still fail.
-      - uses: actions/cache/save@v5
-        if: ${{ !inputs.programs && steps.programs.outputs.cache-matched-key == '' }}
-        with:
-          path: programs
-          key: ${{ steps.programs.outputs.cache-primary-key }}
 
       - name: Make the card
         run: |
@@ -82,7 +54,7 @@ jobs:
 
       - name: Try it
         id: try
-        run: docker run --rm --privileged -v "$PWD:/repo" -w /repo debian:trixie image/try.sh out/green.img logs
+        run: docker run --rm --privileged -v "$PWD:/repo" -w /repo debian:trixie image/try.sh out/green.img logs programs
 
       # Whoever looks for the reason of a failure wants to start it too.
       - name: Pack it

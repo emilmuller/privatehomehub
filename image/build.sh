@@ -47,10 +47,16 @@ packages=(
     # Starts it, and goes back to the version before if a new one doesn't start.
     linux-image-arm64 initramfs-tools zstd systemd-boot systemd-boot-efi systemd-repart
     systemd systemd-sysv systemd-resolved systemd-timesyncd systemd-zram-generator udev dbus libpam-systemd
-    dosfstools e2fsprogs iproute2 kmod
+    # These three also for the move from the card, see system/usr/lib/homehub/move-in.
+    dosfstools e2fsprogs fdisk
+    iproute2 kmod
     ca-certificates unattended-upgrades apt-utils
     # Devices that are new talk with Bluetooth, if there is some.
     bluez
+    # The hub asks these for disks that somebody plugs in, such as for backups.
+    udisks2 polkitd exfatprogs
+    # For the assistant, when a page on the internet has to be used and not only read.
+    chromium chromium-sandbox fonts-liberation fonts-noto-color-emoji
     # For whoever wants to look around.
     openssh-server less nano procps usbutils
 )
@@ -66,6 +72,7 @@ mmdebstrap --variant=minbase --format=directory --include="$(IFS=,; echo "${pack
 say "Putting the hub into it"
 mkdir -p "$root/usr/share/homehub" "$root/usr/lib/homehub/device-tree/$(dirname "$device_tree")" "$root/boot/efi" "$root/media/setup"
 cp -r "$here/setup" "$root/usr/share/homehub/setup"
+printf '{"board": "%s"}\n' "$board" > "$root/usr/share/homehub/setup/card.json"
 cp -r "$programs" "$root/usr/lib/homehub/programs"
 chmod -R u=rwX,go=rX "$root/usr/lib/homehub/programs"
 cp "$work/board.dtb" "$root/usr/lib/homehub/device-tree/$device_tree"

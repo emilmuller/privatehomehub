@@ -7,7 +7,7 @@ use hub_app::{Account, OfflineHelp};
 use hub_client::protocol::Role;
 use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, close_dialog, dialog_buttons, open_dialog, row, row_icon};
 
-use crate::{desk, welcome::Welcome};
+use crate::desk;
 
 pub fn init(cx: &mut App) {
     cx.set_global(OfflineHelp(show));
@@ -27,7 +27,7 @@ impl Render for Help {
             true => "Restore your home from a backup onto another computer. You need the recovery key.",
             false => "The hub's owner can restore your home from a backup onto another computer.",
         };
-        let restore = (is_owner && Welcome::can_make_hub()).then(|| {
+        let restore = is_owner.then(|| {
             Button::new("restore", "Restore").on_click(|_, window, cx| {
                 close_dialog(window, cx);
                 desk::restore_home(cx);

@@ -40,6 +40,10 @@ You can also uninstall the app in the Windows settings.
 
 There is no public release yet. Releases will come with an installer, `PrivateHomeHubSetup.exe`, and update automatically. See [Updates](docs/architecture.md#updates).
 
+### Install on a Home Assistant Green
+
+The hub runs from a microSD card, so Home Assistant stays as it is and starts again when you remove the card. In the app, select **Set up a new hub**, then **Home Assistant Green**, and follow the steps. Every release will have the file for the card, `PrivateHomeHub-HomeAssistantGreen.img.xz`. Until then, the workflow "Card for small computers" makes it, see [A card with everything on it](image/README.md).
+
 ### Install on a small server
 
 The hub needs no screen and no fast computer. With its database it uses about 450 MB of memory, plus more if photo search is turned on. A 64-bit Raspberry Pi or a small PC is enough. Build on a faster computer, for example on Ubuntu or Debian for 64-bit ARM:

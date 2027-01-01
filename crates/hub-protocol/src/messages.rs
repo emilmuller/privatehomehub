@@ -11,6 +11,9 @@ pub struct HubInfo {
     pub version: String,
     /// False until the first person has set the hub up.
     pub claimed: bool,
+    /// Until then, whoever prepared this hub can tell by this that it is theirs, see [`crate::prepared`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
 }
 
 /// What somebody may do on the hub. None of them lets anybody see what is private to somebody else.

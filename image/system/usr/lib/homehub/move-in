@@ -1,0 +1,101 @@
+#!/bin/sh
+# Moves the whole system from the card into the storage of the computer, which is faster and lasts longer. Everything that
+# was there is gone then, such as Home Assistant.
+#
+#   move-in                    Shows what would be deleted
+#   move-in --delete <disk>    Does it, and turns the computer off. It starts from its own storage once the card is out
+#   move-in --undo             On the card: the hub on it runs again, as it was before the move
+#
+# The card keeps everything, so it is the way back. But the hub on it doesn't run any more until somebody says so,
+# because two hubs that go different ways with the same keys would disturb each other.
+set -eu
+moved=/etc/homehub/moved
+new=/run/move-in/new old=/run/move-in/old
+
+say() { printf '%s\n' "$*"; }
+fail() { say "$*" >&2; exit 1; }
+
+if [ "${1:-}" = --undo ]; then
+    rm -f "$moved"
+    systemctl start private-home-hub
+    exit
+fi
+[ ! -e "$moved" ] || fail "The hub on this card has moved already"
+
+from=$(lsblk -ndo PKNAME "$(findmnt -no SOURCE /)")
+[ "$(cat "/sys/block/$from/device/type" 2> /dev/null)" = SD ] || fail "This computer didn't start from a card"
+to=
+for disk in /sys/block/mmcblk*; do
+    if [ "$(cat "$disk/device/type" 2> /dev/null)" = MMC ]; then to=$(basename "$disk"); fi
+done
+[ -n "$to" ] || fail "This computer has no storage of its own"
+
+if [ "${1:-}" != --delete ]; then
+    say "This deletes everything on $to:"
+    lsblk -o NAME,SIZE,FSTYPE,PARTLABEL "/dev/$to"
+    say "To do it: move-in --delete $to"
+    exit
+fi
+[ "${2:-}" = "$to" ] || fail "The storage of this computer is $to"
+needs=$(df --output=used -B1M / | tail -1) has=$(($(blockdev --getsize64 "/dev/$to") / 1048576))
+# What is before the system, and some space to live in.
+[ "$has" -gt $((needs * 5 / 4 + 1024)) ] || fail "The hub has ${needs} MB, which is too much for $to with its ${has} MB"
+! findmnt -rno SOURCE | grep -q "^/dev/$to" || fail "$to is being used"
+! systemctl is-active -q apt-daily-upgrade apt-daily || fail "Debian is installing updates. Try again in some minutes"
+
+say "Stopping the hub"
+systemctl stop apt-daily-upgrade.timer apt-daily.timer private-home-hub
+again() {
+    umount -q -R "$new" "$old" || true
+    systemctl start apt-daily-upgrade.timer apt-daily.timer private-home-hub
+    say "The hub wasn't moved. It runs from the card as before" >&2
+}
+trap again EXIT
+
+say "Deleting what is on $to"
+blkdiscard -qf "/dev/$to" || wipefs -qa "/dev/$to"
+# The same parts as on the card, each with a name of its own for Linux, and the last one as big as it gets.
+sfdisk --dump "/dev/$from" | awk -F', *' '
+    /^(label|unit|sector-size):/ { print }
+    /^\/dev\// { line[++n] = $0 }
+    END {
+        for (i = 1; i <= n; i++) {
+            sub(/^[^:]*: */, "", line[i]); gsub(/, *(uuid|attrs)=[^,]*/, "", line[i])
+            if (i == n) sub(/, *size= *[0-9]+/, "", line[i])
+            print line[i]
+        }
+    }' | sfdisk -q --wipe always "/dev/$to"
+udevadm settle
+# What the chip reads first is before the parts, and in the first one.
+dd if="/dev/$from" of="/dev/$to" bs=32K skip=1 seek=1 count=511 conv=fsync status=none
+
+part() { lsblk -rno PATH,PARTLABEL "/dev/$1" | awk -v name="$2" '$2 == name { print $1 }'; }
+id() { blkid -s PARTUUID -o value "$1"; }
+mkfs.vfat -F 32 -n START "$(part "$to" START)" > /dev/null
+mkfs.vfat -n HOMEHUB "$(part "$to" HOMEHUB)" > /dev/null
+mkfs.ext4 -qF -L homehub "$(part "$to" homehub)"
+
+say "Copying the system and your data"
+mkdir -p "$new" "$old"
+# Only what is on the card, and nothing that is mounted somewhere on it.
+mount --bind / "$old"
+mount -o noatime "$(part "$to" homehub)" "$new"
+cp -a "$old/." "$new/"
+mount "$(part "$to" START)" "$new/boot/efi"
+cp -r /boot/efi/. "$new/boot/efi/"
+mount "$(part "$to" HOMEHUB)" "$new/media/setup"
+cp -r /media/setup/. "$new/media/setup/"
+for name in START HOMEHUB homehub; do
+    sed -i "s/$(id "$(part "$from" "$name")")/$(id "$(part "$to" "$name")")/g" \
+        "$new/etc/fstab" "$new/etc/kernel/cmdline" "$new"/boot/efi/loader/entries/*.conf
+done
+umount -R "$new" "$old"
+
+say "Checking the copy"
+e2fsck -fn "$(part "$to" homehub)" > /dev/null 2>&1 || fail "The copy on $to isn't right"
+mkdir -p "$(dirname "$moved")"
+date -u +%FT%TZ > "$moved"
+sync
+trap - EXIT
+say "The hub has moved. This computer turns off now. Then take the card out, and connect the power again"
+systemctl poweroff

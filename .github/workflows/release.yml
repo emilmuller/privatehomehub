@@ -14,6 +14,8 @@ on:
         description: "Version, such as 0.2.0. Empty for a test build"
 
 permissions:
+  # Only because image.yml can also take the web app from an earlier run. It doesn't do that here.
+  actions: read
   contents: write
   # For the proof that this workflow has built a file, and from what.
   id-token: write

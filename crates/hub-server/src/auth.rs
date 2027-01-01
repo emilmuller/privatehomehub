@@ -283,7 +283,7 @@ async fn register_finish(
     }
     app.live.tell(To::Everyone, ACCOUNTS);
     if link.purpose == LinkPurpose::Claim {
-        let _ = std::fs::remove_file(&app.about.setup_link_file);
+        app.about.is_set_up();
         tracing::info!("The hub now belongs to {username}");
     }
     signed_in(&app, token).await

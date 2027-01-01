@@ -11,7 +11,10 @@ use hub_keeper::{KEEPER, SERVER, Step, Update, file_name, files_of_hub, programs
 use hub_release::{Part, VERSION, version};
 use jiff::Timestamp;
 
-use crate::{Config, SETUP_LINK_FILE, StartByItself, control::is_ready, programs::LEFT_OUT, run::TROUBLE_FILE, stop};
+use crate::{
+    Config, SETUP_LINK_FILE, SETUP_SECRET_FILE, StartByItself, control::is_ready, programs::LEFT_OUT,
+    run::TROUBLE_FILE, stop, write_private,
+};
 
 /// The first start gets and makes the database, which takes a while on a small computer with a slow connection.
 const PATIENCE: Duration = Duration::from_secs(15 * 60);
@@ -33,7 +36,7 @@ pub enum Installed {
 }
 
 /// How somebody wants their hub.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Wishes {
     /// A new hub also starts whenever the computer does.
     pub automatic: bool,
@@ -42,6 +45,8 @@ pub struct Wishes {
     pub for_this_user: bool,
     /// Replaces the programs of a hub that is here without a way back, for one that is broken.
     pub force: bool,
+    /// An app has prepared a new hub with this secret, see `hub_protocol::prepared`.
+    pub setup_secret: Option<String>,
 }
 
 /// Puts the programs in place, starts the hub, and waits until it is there. `say` hears what is going on, in words for
@@ -59,7 +64,7 @@ async fn install_service(config: &Config, wishes: Wishes, say: impl Fn(&str)) ->
     ensure_administrator()?;
     let Some(arguments) = Config { data: None, ..config.clone() }.arguments()? else { bail!(NOT_WITH_DATABASE) };
     let programs = hub_service::programs_folder()?;
-    is_free(&programs, wishes)?;
+    is_free(&programs, &wishes)?;
     std::fs::create_dir_all(&programs)?;
     let new = tempfile::tempdir_in(&programs)?;
     say(INSTALLING);
@@ -78,8 +83,9 @@ async fn install_service(config: &Config, wishes: Wishes, say: impl Fn(&str)) ->
     }
     let data = hub_service::data_folder()?;
     blocking(move || hub_service::enter(arguments.as_deref(), automatic)).await?;
-    let update = put_in_place(new.path(), &programs, &data, wishes)?;
+    let update = put_in_place(new.path(), &programs, &data, &wishes)?;
     drop(new);
+    keep_secret(&data, &wishes)?;
     let folder = data.clone();
     blocking(move || hub_service::give_programs(&programs).and_then(|()| hub_service::give_data(&folder))).await?;
 
@@ -94,7 +100,7 @@ async fn install_for_this_user(config: &Config, wishes: Wishes, say: impl Fn(&st
     #[cfg(unix)]
     ensure!(!hub_service::is_administrator(), "Don't run this as root. Run it as the user who will run the hub");
     let (programs, data) = (programs_folder()?, config.data()?);
-    is_free(&programs, wishes)?;
+    is_free(&programs, &wishes)?;
     std::fs::create_dir_all(&programs)?;
     let new = tempfile::tempdir_in(&programs)?;
     say(INSTALLING);
@@ -105,10 +111,11 @@ async fn install_for_this_user(config: &Config, wishes: Wishes, say: impl Fn(&st
         say(STOPPING);
         stop_kept(&programs, &data).await?;
     }
-    let update = put_in_place(new.path(), &programs, &data, wishes)?;
+    let update = put_in_place(new.path(), &programs, &data, &wishes)?;
 
     say(if update.is_some() { TRYING } else { STARTING });
     let _ = std::fs::remove_file(data.join(TROUBLE_FILE));
+    keep_secret(&data, &wishes)?;
     let hub = StartByItself::in_folder(&programs, config)?.context(NOT_WITH_DATABASE)?;
     match wishes.automatic {
         // One that was here already stays the way its owner set it.
@@ -120,8 +127,18 @@ async fn install_for_this_user(config: &Config, wishes: Wishes, say: impl Fn(&st
     wait(&data, update.as_ref()).await
 }
 
+/// Gives a new hub the secret that an app has prepared it with. One that is here already knows who it belongs to.
+fn keep_secret(data: &Path, wishes: &Wishes) -> anyhow::Result<()> {
+    let Some(secret) = &wishes.setup_secret else { return Ok(()) };
+    if data.join("postgres").exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(data)?;
+    write_private(&data.join(SETUP_SECRET_FILE), secret).context("Couldn't save the setup secret")
+}
+
 /// Fails while the hub that is here tries another version. Its data may still have to be brought back.
-fn is_free(programs: &Path, wishes: Wishes) -> anyhow::Result<()> {
+fn is_free(programs: &Path, wishes: &Wishes) -> anyhow::Result<()> {
     let is_updating =
         Update::of(programs, "hub").state().is_some_and(|state| matches!(state.step, Step::Trying | Step::GoneBack));
     ensure!(
@@ -134,7 +151,7 @@ fn is_free(programs: &Path, wishes: Wishes) -> anyhow::Result<()> {
 /// Puts the new programs in the place of those that are there. If there is a home already, they wait next to them instead
 /// and the keeper tries them, as in an update that the hub has found itself. So everything can go back, also when the
 /// new version is older or somebody else has made it.
-fn put_in_place(new: &Path, programs: &Path, data: &Path, wishes: Wishes) -> anyhow::Result<Option<Update>> {
+fn put_in_place(new: &Path, programs: &Path, data: &Path, wishes: &Wishes) -> anyhow::Result<Option<Update>> {
     let update = Update::of(programs, "hub");
     let is_there = |program| programs.join(file_name(program)).exists();
     let is_update = !wishes.force && is_there(SERVER) && is_there(KEEPER) && data.join("postgres").exists();

@@ -27,7 +27,7 @@ use super::{
 pub static PACKAGES: OnceLock<PathBuf> = OnceLock::new();
 
 /// Where people get the program that prepares a memory card.
-const IMAGER: &str = "https://www.raspberrypi.com/software/";
+pub(super) const IMAGER: &str = "https://www.raspberrypi.com/software/";
 
 /// A hub that is being put in place.
 pub struct Making {
@@ -59,16 +59,9 @@ impl Part {
 pub const STARTS_BY_ITSELF: bool = false;
 
 impl Welcome {
-    /// Whether the app can make a home at all.
-    pub fn can_make_hub() -> bool {
-        hub_setup::has_hub_for_here()
-    }
-
     pub(super) fn make_hub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.wants_backup = false;
-        // There is nothing to choose for whoever builds the app: only the hub next to it.
-        let step = if hub_setup::has_hub_for_others() { Step::Where } else { Step::Here };
-        self.go_to(step, window, cx);
+        self.go_to(Step::Where, window, cx);
     }
 
     /// From the page that says that the hub can't be reached, which is where Back leads.
@@ -204,7 +197,7 @@ impl Welcome {
     }
 
     /// Goes on with the hub that runs now.
-    fn meet(
+    pub(super) fn meet(
         &mut self,
         hub: impl Future<Output = Result<(Hub, Option<(HubLink, hub_client::protocol::LinkDetails)>), Error>>
         + Send
@@ -269,29 +262,39 @@ impl Welcome {
         }
     }
 
-    fn stumble(&mut self, words: impl Into<SharedString>, reason: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn stumble(&mut self, words: impl Into<SharedString>, reason: Option<String>, cx: &mut Context<Self>) {
         self.trouble = Some(Trouble { at: None, words: words.into(), reason: reason.map(Into::into) });
         cx.notify();
     }
 
     /// Where the hub is to live.
     pub(super) fn places(&self, cx: &mut Context<Self>) -> Div {
+        let green = cx.listener(|this, _, window, cx| this.go_to(Step::Card(None), window, cx));
         let small = cx.listener(|this, _, window, cx| this.go_to(Step::There, window, cx));
         let here = cx.listener(|this, _, window, cx| this.go_to(Step::Here, window, cx));
         let text = "The hub is the program that stores your home's data. It runs on a computer you own.";
-        let doors = [
+        // Whoever builds the app has only the hub next to it, which is for this computer.
+        let small = hub_setup::has_hub_for_others().then(|| {
             Door::new("small", "Another computer", "Such as a Raspberry Pi. Best if it's always on")
                 .icon(Icon::Chip)
-                .on_click(small),
-            Door::new("here", "This computer", "Available when this computer is on").icon(Icon::Laptop).on_click(here),
-        ];
+                .on_click(small)
+        });
+        let green = Door::new("green", "Home Assistant Green", "With a microSD card. Home Assistant isn't deleted")
+            .icon(Icon::Home)
+            .on_click(green);
+        let here = hub_setup::has_hub_for_here().then(|| {
+            Door::new("here", "This computer", "Available when this computer is on").icon(Icon::Laptop).on_click(here)
+        });
+        let doors = [small, Some(green), here].into_iter().flatten();
         column()
             .child(heading("Where do you want to install the hub?", text, cx))
             .child(self.notice(cx))
             .child(
-                div().flex().flex_col().gap(px(10.)).children(
-                    doors.into_iter().enumerate().map(|(turn, door)| div().child(door).appears(("place", turn))),
-                ),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .children(doors.enumerate().map(|(turn, door)| div().child(door).appears(("place", turn)))),
             )
             .child(
                 div().text_caption(&cx.style()).child("You can move the hub and its data to another computer later."),
@@ -439,7 +442,7 @@ impl Welcome {
     }
 }
 
-fn numbered<const N: usize>(steps: [&'static str; N], cx: &Context<Welcome>) -> Div {
+pub(super) fn numbered<const N: usize>(steps: [&'static str; N], cx: &Context<Welcome>) -> Div {
     let style = cx.style();
     div().flex().flex_col().gap(px(14.)).children(steps.into_iter().enumerate().map(|(turn, words)| {
         let number = div()
@@ -462,7 +465,9 @@ fn numbered<const N: usize>(steps: [&'static str; N], cx: &Context<Welcome>) -> 
     }))
 }
 
-async fn meet_new(link: HubLink) -> Result<(Hub, Option<(HubLink, hub_client::protocol::LinkDetails)>), Error> {
+pub(super) async fn meet_new(
+    link: HubLink,
+) -> Result<(Hub, Option<(HubLink, hub_client::protocol::LinkDetails)>), Error> {
     let hub = Hub::from_link(&link).await?;
     let details = hub.inspect(&link).await?;
     Ok((hub, Some((link, details))))

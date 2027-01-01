@@ -121,6 +121,8 @@ impl Welcome {
             Step::Here => "here",
             Step::There => "there",
             Step::Prepare => "prepare",
+            Step::Card(_) => "card",
+            Step::Arrives => "arrives",
             Step::Making(_) => "making",
             Step::SetUp { .. } => "set-up",
             Step::Backups { .. } => "backups",
@@ -150,6 +152,8 @@ impl Welcome {
             Step::Here => self.here(cx),
             Step::There => self.there(cx),
             Step::Prepare => self.prepare(cx),
+            Step::Card(found) => self.card(*found, cx),
+            Step::Arrives => self.arrives(cx),
             Step::Making(making) => self.making(making, cx),
             Step::SetUp { .. } => self.set_up(cx),
             Step::Backups { found, .. } => self.backups(found.as_deref(), cx),
@@ -265,6 +269,7 @@ impl Welcome {
             Some(trouble) => trouble.words.clone(),
             None => explain(&Error::Unreachable),
         };
+        let restore = cx.listener(|this, _, window, cx| this.restore_lost_hub(window, cx));
         column()
             .child(heading(title, words, cx))
             .child(self.failure(cx))
@@ -278,12 +283,11 @@ impl Welcome {
                     .child(div().flex_1().min_w_0().child("Retrying. You'll be signed in when the hub responds.")),
             )
             .children(self.new_hub(cx))
-            .child(div().flex().flex_wrap().items_center().gap(px(16.)).pt(px(4.)).child(another).children(
-                Self::can_make_hub().then(|| {
-                    let restore = cx.listener(|this, _, window, cx| this.restore_lost_hub(window, cx));
-                    Link::new("restore", "Restore from backup", restore)
-                }),
-            ))
+            .child(div().flex().flex_wrap().items_center().gap(px(16.)).pt(px(4.)).child(another).child(Link::new(
+                "restore",
+                "Restore from backup",
+                restore,
+            )))
     }
 
     /// Leads to the new hub on this computer.
@@ -310,11 +314,14 @@ impl Welcome {
             } else if self.left_new_hub().is_some_and(|new| new.key() == hub.key()) {
                 let go_back = cx.listener(|this, _, window, cx| this.go_back(window, cx));
                 Door::new(("door", index), "New hub", "On this computer").on_click(go_back)
-            } else if hub_client::local_hub() == Some(hub.key()) && Self::can_make_hub() {
+            } else if hub_client::local_hub() == Some(hub.key()) && hub_setup::has_hub_for_here() {
                 // Installing it again brings its link, and only an administrator can do that.
                 let take = cx.listener(|this, _, window, cx| this.go_to(Step::Here, window, cx));
                 Door::new(("door", index), "New hub", "On this computer").on_click(take)
-            } else if let Some(address) = hub.address().filter(|_| Self::can_make_hub()) {
+            } else if let Some(link) = self.link_of_prepared(hub) {
+                let open = cx.listener(move |this, _, window, cx| this.meet_prepared(link.clone(), window, cx));
+                Door::new(("door", index), "Your new hub", "Ready to set up").on_click(open)
+            } else if let Some(address) = hub.address().filter(|_| hub_setup::has_hub_for_others()) {
                 // Whoever can sign in to its computer owns it, so that works as well as the link.
                 let take = cx.listener(move |this, _, window, cx| this.take_over(&address, window, cx));
                 Door::new(("door", index), "New hub", "Not set up yet").on_click(take)
@@ -355,7 +362,7 @@ impl Welcome {
                     .flex()
                     .justify_between()
                     .child(Link::new("link", "Enter a link or address", use_link))
-                    .children(Self::can_make_hub().then(|| Link::new("no-hub", "Set up a new hub", no_hub))),
+                    .child(Link::new("no-hub", "Set up a new hub", no_hub)),
             );
         }
         page.child(
@@ -364,9 +371,10 @@ impl Welcome {
                 .hint("Paste your invitation, or enter the hub's address, such as 192.168.1.20."),
         )
         .child(self.go_on("Continue", cx))
-        .children((!has_door && Self::can_make_hub()).then(|| {
-            Door::new("no-hub", "No hub yet?", "Use this computer as your hub").icon(Icon::Add).on_click(no_hub)
-        }))
+        .children(
+            (!has_door)
+                .then(|| Door::new("no-hub", "No hub yet?", "Set up a new one").icon(Icon::Add).on_click(no_hub)),
+        )
     }
 
     fn set_up(&self, cx: &mut Context<Self>) -> Div {
