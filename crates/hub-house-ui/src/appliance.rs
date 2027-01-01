@@ -162,6 +162,11 @@ pub fn why_offline(appliance: &Device, all: &[Device]) -> Option<String> {
     })
 }
 
+/// Where the first of these is that is in a room.
+fn room_of(parts: &[Uuid], all: &[Device]) -> Option<Uuid> {
+    parts.iter().find_map(|id| all.iter().find(|device| device.id == *id)?.room_id)
+}
+
 struct Form {
     house: Entity<House>,
     /// The one that somebody edits. None for a new one.
@@ -218,10 +223,13 @@ impl Form {
         }
     }
 
-    /// People often call a plug what is plugged in.
+    /// People often call a plug what is plugged in. Otherwise, such as with “Smart plug”, the type says more.
     fn begin_with(&mut self, part: &Device, window: &mut Window, cx: &mut Context<Self>) {
         (self.parts, self.first) = (vec![part.id], vec![part.id]);
         self.chosen = Type::guess(&part.name);
+        if self.chosen.is_none() {
+            self.suggested = part.name.clone().into();
+        }
         self.name.update(cx, |name, cx| name.set_value(part.name.clone(), window, cx));
     }
 
@@ -259,8 +267,17 @@ impl Form {
 
     /// Where it will be.
     fn room(&self, all: &[Device]) -> Option<Uuid> {
-        let of = |id: &Uuid| all.iter().find(|device| device.id == *id)?.room_id;
-        if self.is_room_chosen { self.room } else { self.parts.iter().find_map(of).or(self.room) }
+        if self.is_room_chosen { self.room } else { room_of(&self.parts, all).or(self.room) }
+    }
+
+    /// Devices in this room are the likely ones. It doesn't change with what somebody ticks, which would move the list away
+    /// under the pointer.
+    fn likely_room(&self, all: &[Device]) -> Option<Uuid> {
+        match &self.before {
+            Some(one) => one.room_id,
+            None if self.is_room_chosen => self.room,
+            None => self.room.or_else(|| room_of(&self.first, all)),
+        }
     }
 
     /// What is still missing before it can be saved.
@@ -400,8 +417,9 @@ impl Form {
     /// All plugs, switches and bulbs, those first that are likely.
     fn devices(&self, all: &[Device], cx: &mut Context<Self>) -> Div {
         let style = cx.style();
-        let here = self.before.as_ref().map_or_else(|| self.room(all), |one| one.room_id);
-        let mut able: Vec<&Device> = all.iter().filter(|one| one.can_be_part() && !one.hidden).collect();
+        let here = self.likely_room(all);
+        let is_shown = |one: &&Device| one.can_be_part() && (!one.hidden || self.first.contains(&one.id));
+        let mut able: Vec<&Device> = all.iter().filter(is_shown).collect();
         let is_far = |one: &Device| match self.first.contains(&one.id) {
             true => 0,
             // One that has a place already is less likely.
