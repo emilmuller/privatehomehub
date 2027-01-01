@@ -5,11 +5,15 @@ use std::{
     time::Duration,
 };
 
+use futures::future::join_all;
 use gpui_kit::{App, Context, Entity, SharedString, Window};
-use hub_app::{Account, AskHub, Loaded, failure, keep, online};
-use hub_client::protocol::house::{ChangeDevice, Command, Device, FLOORS, HOUSE, Layout, ROOMS, Room, UseDevice};
+use hub_app::{Account, AskHub, Loaded, can_undo, failure, keep, online};
+use hub_client::{
+    Session,
+    protocol::house::{ChangeDevice, Command, Device, FLOORS, HOUSE, Layout, ROOMS, Room, UseDevice},
+};
 use hub_ui::Sure;
-use hub_views::house::{self, SETTLES, ToSend, Wishes, question, with_ids};
+use hub_views::house::{self, SETTLES, ToSend, Wishes, back, question, with_ids};
 use uuid::Uuid;
 
 /// How long words about something that did not work stay.
@@ -181,16 +185,37 @@ impl House {
 
     /// For everybody at home.
     pub fn change(&mut self, id: Uuid, change: ChangeDevice, cx: &mut Context<Self>) {
+        self.change_all(vec![(id, change)], cx);
+    }
+
+    /// The same for several devices. Ctrl+Z undoes it for all of them at once.
+    pub fn change_all(&mut self, changes: Vec<(Uuid, ChangeDevice)>, cx: &mut Context<Self>) {
+        let all = self.devices().unwrap_or_default();
         let session = Account::session(cx);
-        cx.ask(async move { session.change_device(id, &change).await }, move |this, answer, cx| {
-            if let Err(error) = answer {
-                let words = failure(&error, cx);
-                this.trouble.insert(id, words);
-                cx.notify();
+        let changes = changes.into_iter().map(|(id, change)| {
+            let (session, back) = (session.clone(), back(&all, id, &change));
+            async move { (id, session.change_device(id, &change).await, back) }
+        });
+        cx.ask(join_all(changes.collect::<Vec<_>>()), |this, answers, cx| {
+            let mut undo = Vec::new();
+            for (id, answer, back) in answers {
+                match answer {
+                    Ok(_) => undo.extend(back),
+                    Err(error) => drop(this.trouble.insert(id, failure(&error, cx))),
+                }
             }
+            if !undo.is_empty() {
+                can_undo(async move |session| all_back(&session, undo).await, cx);
+            }
+            cx.notify();
         })
         .detach();
     }
+}
+
+async fn all_back(session: &Session, devices: Vec<(Uuid, ChangeDevice)>) -> Result<(), hub_client::Error> {
+    let back = devices.iter().map(|(id, change)| session.change_device(*id, change));
+    join_all(back).await.into_iter().try_for_each(|answer| answer.map(drop))
 }
 
 /// Lets a device do something, after asking if it has to be on purpose.
