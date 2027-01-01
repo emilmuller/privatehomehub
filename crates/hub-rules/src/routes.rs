@@ -37,6 +37,7 @@ pub fn router(gate: Gate, automations: Automations) -> Router {
         .route("/house/rooms/{id}/heating", put(heat))
         .route("/house/automations/old", get(waiting))
         .route("/house/automations/old/{id}", delete(dismiss))
+        .route("/house/automations/old/{id}/set-up", post(set_up))
         .route("/house/automations", get(list).post(save))
         .route("/house/automations/check", post(check))
         .route("/house/automations/preview", post(preview))
@@ -143,6 +144,10 @@ async fn heat(
 /// Those of Home Assistant that nobody has set up here yet.
 async fn waiting(State(all): State<Automations>, Asks(who): Asks) -> Reply<Vec<WaitingAutomation>> {
     Ok(Json(all.waiting(&who).await?))
+}
+
+async fn set_up(State(all): State<Automations>, Asks(who): Asks, Path(id): Path<Uuid>) -> Reply<Automation> {
+    Ok(Json(all.set_up(&who, id).await?))
 }
 
 async fn dismiss(

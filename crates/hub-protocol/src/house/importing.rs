@@ -160,6 +160,9 @@ pub struct WaitingAutomation {
     /// What a thermostat was made of, if all of that is here as well. Then nobody has to write anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heating: Option<SetRoomHeating>,
+    /// What the hub can make of it without the assistant, in words for people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub does: Option<String>,
     /// The names of its devices that moved here and haven't answered since. Nobody knows yet what they can do.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits_for: Vec<String>,

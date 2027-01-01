@@ -150,6 +150,7 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                 // Everything here is called after its name.
                 Ask::InCode if rooms.layout.rooms.iter().any(|room| room.name == "Bedroom") => json!(InCode {
                     parts: [(format!("{device}/1"), "heater".into()), (format!("{device}/2"), "sensor".into())].into(),
+                    types: "/** Heater */\nexport declare const heater: Plug;\n".into(),
                     rooms: rooms.layout.rooms.iter().map(|room| (room.id, room.name.to_lowercase())).collect(),
                     ..InCode::default()
                 }),
@@ -174,7 +175,11 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                         part: Some(format!("{device}/{part}")),
                         ..Meaning::default()
                     };
-                    old[1].means = vec![means("switch.heater", 1), means("sensor.bed", 2), means("fan.ceiling", 9)];
+                    old[1].means = vec![means("switch.heater", 1)];
+                    old[1].code = "- alias: Night\n  triggers: [{trigger: time, at: '22:00:00'}]\n  actions: \
+                                   [{action: switch.turn_off, target: {entity_id: switch.heater}}]"
+                        .into();
+                    old[2].means = vec![means("switch.heater", 1), means("sensor.bed", 2), means("fan.ceiling", 9)];
                     json!(Imported::All { automations: old, appliances })
                 }
                 Ask::Saved { service, .. } => {
@@ -255,6 +260,7 @@ fn in_backup(content: &[u8]) -> InBackup {
         ],
         automations: vec![
             old("automation.1", "Hall light", OldKind::Automation),
+            old("automation.2", "Night", OldKind::Automation),
             old("climate.bed", "Bedroom", OldKind::Thermostat),
         ],
         others: vec![
@@ -696,17 +702,17 @@ async fn a_home_moves_here_from_home_assistant() {
     // What it did there waits for somebody to set it up, and what nobody wants doesn't come back.
     let waiting = anna.waiting_automations().await.unwrap();
     let names: Vec<&str> = waiting.iter().map(|one| &*one.name).collect();
-    assert_eq!(names, ["Hall light", "Bedroom"]);
+    assert_eq!(names, ["Hall light", "Night", "Bedroom"]);
     anna.dismiss_waiting_automation(waiting[0].id).await.unwrap();
     let again = emil.upload_backup(&file, |_, _| {}).await.unwrap();
     assert_eq!(links(emil.look_into_backup(again).await.unwrap())[0], Link::Connected);
     emil.finish_import(again, &nothing_else).await.unwrap();
     let waiting = emil.waiting_automations().await.unwrap();
-    assert_eq!(waiting.iter().map(|one| &*one.name).collect::<Vec<_>>(), ["Bedroom"]);
+    assert_eq!(waiting.iter().map(|one| &*one.name).collect::<Vec<_>>(), ["Night", "Bedroom"]);
     assert_eq!(emil.plugins().await.unwrap().added.len(), 1);
 
     // Its thermostat is set up like there, once what it measured with is here too.
-    assert_eq!(waiting[0].heating, None);
+    assert_eq!(waiting[1].heating, None);
     say.send(News::Changed { rows: vec![sensor(device)] }).unwrap();
     let sensor = when(&emil, "The sensor being there", |device| device.name == "Sensor").await;
     let waiting = emil.waiting_automations().await.unwrap();
@@ -716,9 +722,22 @@ async fn a_home_moves_here_from_home_assistant() {
         target: Some(18.),
         ..SetRoomHeating::default()
     };
-    assert_eq!(waiting[0].heating.as_ref(), Some(&setup));
+    assert_eq!(waiting[1].heating.as_ref(), Some(&setup));
     emil.heat_room(sensor.room_id.unwrap(), &setup).await.unwrap();
+
+    // What is simple, the hub writes anew itself. It waits again when somebody deletes that.
+    let does = "Turns off “Heater” at 22:00.";
+    assert_eq!(waiting[0].does.as_deref(), Some(does));
+    let set_up = emil.set_up_waiting_automation(waiting[0].id).await.unwrap();
+    assert_eq!((&*set_up.name, &*set_up.about, set_up.audience), ("Night", does, Audience::Home));
+    let inside = emil.automation(set_up.id).await.unwrap();
+    assert!(inside.code.ends_with("whenever(at(\"22:00\"), () => heater.turnOff());\n"), "{}", inside.code);
     assert!(emil.waiting_automations().await.unwrap().is_empty());
+    emil.delete_automation(set_up.id).await.unwrap();
+    assert_eq!(emil.waiting_automations().await.unwrap()[0].does.as_deref(), Some(does));
+    emil.dismiss_waiting_automation(waiting[0].id).await.unwrap();
+    let refused = emil.set_up_waiting_automation(waiting[0].id).await.unwrap_err();
+    assert!(matches!(refusal(refused), ProblemCode::NotFound));
 
     // If the sign-in from there isn't accepted, the plugin stays, and a backup with one that is makes it work.
     let import = async || {

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use hub_protocol::house::{FinishImport, ImportState, InBackup, NewImport, WaitingAutomation};
+use hub_protocol::house::{Automation, FinishImport, ImportState, InBackup, NewImport, WaitingAutomation};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -36,6 +36,11 @@ impl Session {
     /// [`OLD_AUTOMATIONS`](hub_protocol::house::OLD_AUTOMATIONS).
     pub async fn waiting_automations(&self) -> Result<Vec<WaitingAutomation>, Error> {
         self.get("/house/automations/old").await
+    }
+
+    /// Has the hub make an automation of one that it [understands](WaitingAutomation::does) itself.
+    pub async fn set_up_waiting_automation(&self, id: Uuid) -> Result<Automation, Error> {
+        self.post(&format!("/house/automations/old/{id}/set-up"), &()).await
     }
 
     /// Nobody wants it here.

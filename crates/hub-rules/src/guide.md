@@ -52,6 +52,8 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
   `import { upstairs } from "floors"`. `bedroom.devices.of(Light)` and `upstairs.devices.of(Light)` are what is there now, and
   they change when somebody moves a device. Use them when a person means a room or a floor and not single devices. Read them
   inside the function, like a value. A home doesn't need rooms: if what you need is missing, name the devices.
+- **One button for several lamps** is `toggleAll(upstairs.devices.of(Light))` or `toggleAll([deskLamp, shelfLamp])`. It turns all of
+  them off if one is on, and all of them on otherwise. With `toggle()` on each, they would go different ways.
 - **Read a value with `()`,** and inside the function: `() => door.isOpen()`. Outside of it you get the value once and the
   rule never hears of a change.
 - **A value is unknown while a device is offline.** A `computed` or `keep` that reads it then does nothing. Use

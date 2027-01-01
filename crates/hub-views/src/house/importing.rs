@@ -228,14 +228,40 @@ fn waiting_kind(one: &WaitingAutomation) -> &'static str {
     }
 }
 
-/// The same with what keeps somebody from setting it up.
+/// What it does, if the hub has understood it, or what it is and what keeps somebody from setting it up.
 pub fn about_waiting(one: &WaitingAutomation) -> String {
+    if let Some(does) = &one.does {
+        let off =
+            if one.is_on { "" } else { " It was turned off in Home Assistant, so it stays off until you turn it on." };
+        return format!("{does}{off}");
+    }
     let kind = waiting_kind(one);
     match &one.waits_for[..] {
         [] => kind.into(),
         [_] => format!("{kind} · {} hasn't been online since the import", waits_for(one)),
         _ => format!("{kind} · {} haven't been online since the import", waits_for(one)),
     }
+}
+
+/// What all of them have in common, and who sets them up.
+pub fn about_all_waiting(all: &[WaitingAutomation]) -> String {
+    let by_hub = all.iter().filter(|one| one.does.is_some()).count();
+    let rooms = all.iter().filter(|one| one.does.is_none() && one.kind == OldKind::Thermostat).count();
+    let by_assistant = all.len() - by_hub - rooms;
+    let mut words = "These don't run on your hub yet.".to_owned();
+    words += match (by_hub > 0, by_assistant > 0) {
+        (true, true) => {
+            " The hub has understood those that say what they do and can set them up right away. The assistant can write \
+             the others."
+        }
+        (true, false) => " The hub has understood what they do and can set them up right away.",
+        (false, true) => " The assistant can write them for it.",
+        (false, false) => "",
+    };
+    if rooms > 0 {
+        words += " A virtual thermostat becomes the heating of its room.";
+    }
+    words
 }
 
 /// What to do before. Nobody knows what a device can do that hasn't said anything yet.
@@ -335,11 +361,30 @@ mod tests {
             kind: OldKind::Thermostat,
             is_on: true,
             heating: None,
+            does: None,
             waits_for: names.iter().map(|&name| name.into()).collect(),
         };
         assert_eq!(about_waiting(&of(&[])), "Virtual thermostat");
         assert_eq!(about_waiting(&of(&["Plug"])), "Virtual thermostat · “Plug” hasn't been online since the import");
         assert_eq!(turn_on_first(&of(&["Plug", "Air"])), "Turn on “Plug” and “Air” first");
+    }
+
+    #[test]
+    fn says_what_the_hub_can_set_up_itself() {
+        let of = |kind, does: Option<&str>| WaitingAutomation {
+            id: uuid::Uuid::nil(),
+            name: "Hall".into(),
+            kind,
+            is_on: does.is_none(),
+            heating: None,
+            does: does.map(Into::into),
+            waits_for: vec![],
+        };
+        let known = of(OldKind::Automation, Some("Turns off “Lamp” at 22:00."));
+        assert!(about_waiting(&known).starts_with("Turns off “Lamp” at 22:00. It was turned off in Home Assistant"));
+        let (script, room) = (of(OldKind::Script, None), of(OldKind::Thermostat, None));
+        assert!(!about_all_waiting(&[known.clone(), room]).contains("assistant"));
+        assert!(about_all_waiting(&[known, script]).contains("can write the others"));
     }
 
     #[test]

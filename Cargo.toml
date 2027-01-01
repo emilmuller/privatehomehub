@@ -148,6 +148,7 @@ hub-import-ui = { path = "crates/hub-import-ui" }
 hub-index = { path = "crates/hub-index" }
 hub-instructions-ui = { path = "crates/hub-instructions-ui" }
 hub-internet = { path = "crates/hub-internet" }
+hub-rewrite = { path = "crates/hub-rewrite" }
 hub-rules = { path = "crates/hub-rules" }
 hub-safe = { path = "crates/hub-safe" }
 hub-repeat-ui = { path = "crates/hub-repeat-ui" }
@@ -346,6 +347,8 @@ landlock = "0.4.8"
 libc = "0.2.192"
 liblzma = { version = "0.4.9", features = ["static"] }
 mime_guess = "2.0.5"
+minijinja = { version = "3.1.0", features = ["fuel", "serde"] }
+minijinja-contrib = { version = "3.1.0", features = ["pycompat"] }
 # Finds the router at home. Also part of iroh.
 netdev = "0.48.1"
 nom-exif = "3.8.0"

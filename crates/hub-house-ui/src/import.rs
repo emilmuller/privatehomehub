@@ -4,16 +4,17 @@
 
 use std::{
     path::PathBuf,
+    rc::Rc,
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, SharedString, Window, div, px, relative};
-use hub_app::{Account, AskHub, CONNECTIONS, Loaded, Offer, ask_file, failure, go_to, keep, online_aside};
+use hub_app::{Account, AskHub, CONNECTIONS, Loaded, Offer, ask_file, failure, go_to, keep, on_change, online_aside};
 use hub_client::{
     Error, Progress, Session,
-    protocol::house::{FinishImport, InBackup, OLD_AUTOMATIONS, OldKind, WaitingAutomation},
+    protocol::house::{APPLIANCES, FinishImport, InBackup, OLD_AUTOMATIONS, OldKind, WaitingAutomation},
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Cheer, FormGroup, FormOption, Icon, Kind, Notice, Smooth, StyledText, Tone, cheer,
@@ -21,11 +22,12 @@ use hub_ui::{
     steps,
 };
 use hub_views::house::importing::{
-    self as told, Found, FoundKind, after_import, ask_to_set_up, before_import, import_button, in_backup,
+    self as told, Found, FoundKind, about_all_waiting, after_import, ask_to_set_up, before_import, import_button,
+    in_backup,
 };
 use uuid::Uuid;
 
-use crate::{automations::AUTOMATION, heating, page::show_automations, signs};
+use crate::{automations::AUTOMATION, heating, page::show_automations, signs, state::House};
 
 const WIDTH: f32 = 480.;
 
@@ -424,14 +426,32 @@ impl Render for Form {
 /// What Home Assistant did automatically and nobody has set up here yet.
 pub struct Waiting {
     all: Loaded<Vec<WaitingAutomation>>,
+    /// The devices that are here and answer. What the hub can do with one of these depends on them.
+    there: Vec<(Uuid, SharedString)>,
+    fetch: Rc<dyn Fn(&mut Context<Self>)>,
 }
 
 impl Waiting {
     pub fn of(cx: &mut App) -> Entity<Self> {
         keep(cx, |cx| {
-            let fetch = |session: Session| async move { session.waiting_automations().await };
-            Loaded::follow(cx, &[OLD_AUTOMATIONS], |this: &mut Self| &mut this.all, fetch);
-            Self { all: Loaded::Loading }
+            let call = |session: Session| async move { session.waiting_automations().await };
+            let fetch: Rc<dyn Fn(&mut Context<Self>)> = Rc::new(Loaded::fetcher(|this: &mut Self| &mut this.all, call));
+            fetch(cx);
+            on_change(cx, &[OLD_AUTOMATIONS, APPLIANCES], |this, cx| this.fetch.clone()(cx));
+            let house = House::of(cx);
+            cx.observe(&house, |this, house, cx| {
+                let devices = house.read(cx).devices().unwrap_or_default();
+                let answers = devices.into_iter().filter(|device| device.reachable);
+                let there = answers.map(|device| (device.id, device.name.into())).collect();
+                if this.there != there {
+                    this.there = there;
+                    if this.all.ready().is_some_and(|all| !all.is_empty()) {
+                        this.fetch.clone()(cx);
+                    }
+                }
+            })
+            .detach();
+            Self { all: Loaded::Loading, there: Vec::new(), fetch }
         })
     }
 
@@ -449,13 +469,44 @@ impl Waiting {
         .detach();
     }
 
+    /// Has the hub set up those of them that it has understood, one after the other, and then the assistant the others.
+    fn set_up(&mut self, which: Vec<Uuid>, rest: Option<String>, cx: &mut Context<Self>) {
+        if let Some(all) = self.all.ready_mut() {
+            all.retain(|one| !which.contains(&one.id));
+        }
+        cx.notify();
+        let session = Account::session(cx);
+        let work = async move {
+            for id in which {
+                session.set_up_waiting_automation(id).await?;
+            }
+            Ok(())
+        };
+        cx.ask(work, |this: &mut Self, answer: Result<(), Error>, cx| {
+            if let Err(error) = answer {
+                hub_app::say_here(failure(&error, cx), cx);
+                // What isn't set up is still waiting.
+                this.fetch.clone()(cx);
+            }
+        })
+        .detach();
+        if let Some(rest) = rest {
+            hub_chat_ui::ask(rest, cx);
+        }
+    }
+
     /// Below the automations of the hub. Nothing if there is none.
     pub fn list(cx: &mut App) -> Option<Div> {
         let this = Self::of(cx);
         let all = this.read(cx).all.ready().filter(|all| !all.is_empty())?.clone();
         let set_up_all = (all.len() > 1).then(|| {
-            Button::new("set-up-all", "Set up all").icon(Icon::Assistant).on_click(|_, _, cx| {
-                hub_chat_ui::ask("Set up all the automations from Home Assistant.".into(), cx);
+            let known: Vec<Uuid> = all.iter().filter(|one| one.does.is_some()).map(|one| one.id).collect();
+            let rest = known.len() < all.len();
+            let rest = rest.then(|| "Set up all the automations from Home Assistant.".to_owned());
+            let icon = if rest.is_some() { Icon::Assistant } else { Icon::Named(AUTOMATION) };
+            let this = this.clone();
+            Button::new("set-up-all", "Set up all").icon(icon).on_click(move |_, _, cx| {
+                this.update(cx, |this, cx| this.set_up(known.clone(), rest.clone(), cx));
             })
         });
         let rows = all.iter().enumerate().map(|(index, one)| {
@@ -465,7 +516,11 @@ impl Waiting {
             let is_open = one.kind == OldKind::Thermostat && !one.waits_for.is_empty();
             let set_up = set_up.needs(is_open.then(|| told::turn_on_first(one)));
             let heats = one.heating.clone().and_then(|setup| Some((heating::room_for(&setup, cx)?, setup)));
+            let by_hub = one.does.is_some().then(|| this.clone());
             let set_up = match heats {
+                _ if let Some(this) = by_hub => set_up
+                    .icon(Icon::Named(AUTOMATION))
+                    .on_click(move |_, _, cx| this.update(cx, |this, cx| this.set_up(vec![id], None, cx))),
                 Some((room, setup)) => set_up.icon(Icon::Named("thermostat")).on_click(move |_, window, cx| {
                     heating::open(room, Some(setup.clone()), window, cx);
                 }),
@@ -479,13 +534,7 @@ impl Waiting {
             row(row_icon(Icon::Named(icon), cx), one.name.clone(), told::about_waiting(one), actions, index == 0, cx)
         });
         let rows: Vec<_> = rows.collect();
-        let words = match all.iter().any(|one| one.kind == OldKind::Thermostat) {
-            true => {
-                "These don't run on your hub yet. The assistant can write the automations for it, and a virtual \
-                 thermostat becomes the heating of its room."
-            }
-            false => "These don't run on your hub yet. The assistant can write them for it.",
-        };
+        let words = about_all_waiting(&all);
         Some(section_with("From Home Assistant", words, set_up_all, cx).child(Card::new().flush().children(rows)))
     }
 }

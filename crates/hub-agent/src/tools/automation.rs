@@ -328,18 +328,21 @@ fn waiting(all: &[WaitingAutomation]) -> String {
 }
 
 /// One of them, with how to go about it.
-fn old(one: &OldAutomation) -> String {
+fn old(one: &OldAutomation, written: Option<&str>) -> String {
     let means = one.means.iter().map(|meaning| format!("- `{}`: {}", meaning.name, meaning.what));
     let means = means.collect::<Vec<_>>().join("\n");
     let means = if means.is_empty() { means } else { format!("\n\nWhat the names in it are:\n{means}") };
     let on =
         if one.is_on { "" } else { " It was turned off there, so turn it off here as well after you've saved it." };
+    let written = written.map_or_else(String::new, |code| {
+        format!("\n\nThe hub has understood all of it and would write this. Save it as it is if nobody wants more:\n\n```ts\n{code}```")
+    });
     format!(
         "# “{}” from Home Assistant\nIt doesn't run here.{on}\n\n```yaml\n{}\n```{means}\n\n## Setting it up here\nWrite \
          what it does for people, not how it did it: often one `keep` is enough where it needed several triggers. Its devices \
          usually have the same names here. If one is missing, such as one that needs a plugin that nobody has added yet, \
          don't take another one instead: say which one is missing and leave this waiting. Name it in `replaces` of \
-         save_automation, together with others that the same automation does. Tell people what is different from before.",
+         save_automation, together with others that the same automation does. Tell people what is different from before.{written}",
         one.name,
         one.code.trim()
     )
@@ -396,9 +399,9 @@ impl Job for OpenAutomations {
         };
         let known = find(&all, &name)?;
         if known.is_none()
-            && let Some((_, one)) = automations.waiting_one(&who, name.trim()).await?
+            && let Some((_, one, written)) = automations.waiting_one(&who, name.trim()).await?
         {
-            return Ok(Output::new(old(&one), Audience::Home));
+            return Ok(Output::new(old(&one, written.as_deref()), Audience::Home));
         }
         let one = there(&all, &name)?;
         let inside = automations.look(&who, one.id).await?;
@@ -602,7 +605,7 @@ impl Job for SaveAutomationJob {
         let mut replaces = Vec::new();
         for name in &input.replaces {
             let old = automations.waiting_one(&who, name.trim()).await?;
-            let (old, _) = old.ok_or_else(|| Failure(format!("Nothing called “{name}” waits from Home Assistant")))?;
+            let (old, ..) = old.ok_or_else(|| Failure(format!("Nothing called “{name}” waits from Home Assistant")))?;
             replaces.push(old);
         }
         let code = code(work, &input, before.as_ref()).await?;
