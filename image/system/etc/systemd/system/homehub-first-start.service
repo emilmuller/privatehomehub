@@ -1,6 +1,8 @@
 [Unit]
 Description=Install the hub at the first start
 ConditionPathExists=/usr/lib/homehub/programs
+# Somebody only wants to look at what is wrong, see direct.cmd.
+ConditionKernelCommandLine=!homehub.stay
 # It downloads the database, and without the right time no connection is safe.
 Wants=network-online.target systemd-time-wait-sync.service time-sync.target
 After=network-online.target time-sync.target

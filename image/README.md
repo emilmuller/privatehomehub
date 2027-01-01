@@ -60,6 +60,10 @@ then starts from it. It can't start `systemd-boot`, so it starts our own U-Boot 
 | The network doesn't work, the Green has too little storage, or another problem that shows before something is deleted | The hub runs from the stick, and Home Assistant starts when somebody turns the Green off and on |
 | The power goes while the hub is being installed | The Green starts from the stick, which begins again |
 
+If it hangs, `start-from-stick --direct` starts Linux from the stick without our U-Boot and `systemd-boot`. Then the hub
+doesn't get installed, and nothing in the Green changes. Whoever has put a key on the stick can sign in and look for the
+reason. The next start is Home Assistant again.
+
 ## Parts of the card
 
 | What | Why |

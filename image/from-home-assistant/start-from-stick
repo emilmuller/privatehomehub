@@ -4,6 +4,8 @@
 # does, at the latest when the computer is turned off and on.
 #
 #   start-from-stick           Does it and restarts
+#   start-from-stick --direct  Starts Linux from the stick without our U-Boot and doesn't install anything, to find out
+#                              why the other way doesn't work, see direct.cmd
 #   start-from-stick --undo    Home Assistant starts as before, without looking at the stick
 #
 # With two folders after that, it uses those instead of looking for the stick and for what starts Home Assistant, and
@@ -11,8 +13,11 @@
 set -eu
 fail() { echo "$*" >&2; exit 1; }
 
-undo=
-if [ "${1:-}" = --undo ]; then undo=yes; shift; fi
+undo='' direct=''
+case "${1:-}" in
+    --undo) undo=yes; shift ;;
+    --direct) direct=yes; shift ;;
+esac
 if [ $# = 2 ]; then
     stick=$1 start=$2
 else
@@ -38,16 +43,17 @@ fi
 put() { cp "$1" "$start/homehub.new" && sync && mv "$start/homehub.new" "$start/$2" && sync; }
 
 if [ -n "$undo" ]; then
-    rm -f "$start/homehub-once"
+    rm -f "$start/homehub-once" "$start/homehub-direct"
     [ ! -f "$start/boot-ha.scr" ] || mv "$start/boot-ha.scr" "$start/boot.scr"
     sync
     exit
 fi
-for one in boot.scr u-boot.img from-home-assistant/once.scr; do
+for one in boot.scr u-boot.img from-home-assistant/once.scr ${direct:+from-home-assistant/direct.scr}; do
     [ -s "$stick/$one" ] || fail "This stick can't start this computer"
 done
 [ -f "$start/boot-ha.scr" ] || put "$start/boot.scr" boot-ha.scr
 put "$stick/from-home-assistant/once.scr" boot.scr
+if [ -n "$direct" ]; then : > "$start/homehub-direct"; else rm -f "$start/homehub-direct"; fi
 : > "$start/homehub-once"
 sync
 echo "This computer starts from the stick now"

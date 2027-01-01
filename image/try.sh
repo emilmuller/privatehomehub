@@ -166,6 +166,33 @@ if [ "$way" = stick ]; then
     : > "$logs/console.log"
 fi
 
+if [ "$way" = stick ]; then
+    say "Linux starts from the stick without our U-Boot, and nothing gets installed"
+    at_start() { sh "$work/stick-start/from-home-assistant/start-from-stick" "$@" "$work/stick-start" "$work/ha-start"; }
+    at_start --direct
+    mcopy -o -i "$boot" "$work"/ha-start/homehub-* ::/
+    # The same script for this computer, which describes itself.
+    tail -c +73 "$work/stick-start/from-home-assistant/direct.scr" \
+        | sed 's/^\( *if load .*\) [^ ]*\.dtb;/\1 none;/; s/console=[^ ]*//g; s/homehub\.stay/& console=ttyAMA0/' > "$work/direct.cmd"
+    pack_script "$work/direct.cmd" "$work/direct.scr"
+    mcopy -o -i "$start" "$work/direct.scr" ::/from-home-assistant/
+    turn_on
+    wait_for 600 "sign-in" on true
+    on 'grep homehub.stay /proc/cmdline && bootctl status 2> /dev/null | head -5; systemctl is-system-running --wait' || true
+    on grep -q homehub.stay /proc/cmdline || fail "it has started in another way"
+    on '! systemctl is-active homehub-move-in homehub-first-start && [ -e /media/setup/own-storage.txt ]' \
+        || fail "it installs the hub"
+    nothing_has_failed
+    : > "$logs/console.log"
+    on systemctl reboot || true
+    wait_for 300 "start of Home Assistant after that" starts_home_assistant
+    turn_off
+    at_start
+    [ ! -e "$work/ha-start/homehub-direct" ] || fail "it would start that way again"
+    mcopy -o -i "$boot" "$work/ha-start/homehub-once" ::/
+    : > "$logs/console.log"
+fi
+
 say "Starting it for the first time"
 turn_on
 if [ "$way" = stick ]; then

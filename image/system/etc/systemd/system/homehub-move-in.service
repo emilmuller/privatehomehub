@@ -2,6 +2,8 @@
 Description=Install on the computer's own storage instead of the card, if the app has asked for it
 ConditionPathExists=/media/setup/own-storage.txt
 ConditionPathExists=/usr/lib/homehub/programs
+# Somebody only wants to look at what is wrong, see direct.cmd.
+ConditionKernelCommandLine=!homehub.stay
 Before=homehub-first-start.service
 
 [Service]

@@ -8,16 +8,21 @@ setenv ha_disk ${devnum}
 setenv ha_part ${distro_bootpart}
 if test -e ${ha_type} ${ha_disk}:${ha_part} homehub-once; then
     fatrm ${ha_type} ${ha_disk}:${ha_part} homehub-once
+    setenv ha_runs boot.scr
+    if test -e ${ha_type} ${ha_disk}:${ha_part} homehub-direct; then
+        fatrm ${ha_type} ${ha_disk}:${ha_part} homehub-direct
+        setenv ha_runs from-home-assistant/direct.scr
+    fi
     usb start
     # Some sticks only answer the second time. START is always the second part.
     for stick in 0 1 2 3 again 0 1 2 3; do
         if test ${stick} = again; then
             usb reset
-        elif load usb ${stick}:2 ${kernel_addr_r} boot.scr; then
+        elif load usb ${stick}:2 ${scriptaddr} ${ha_runs}; then
             setenv devtype usb
             setenv devnum ${stick}
             setenv distro_bootpart 2
-            source ${kernel_addr_r}
+            source ${scriptaddr}
         fi
     done
 fi

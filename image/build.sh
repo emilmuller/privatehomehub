@@ -112,6 +112,7 @@ for linux in "$root"/boot/vmlinuz-*; do
 done
 cp -a "$root/boot/efi" "$work/start"
 cp -r "$work/boot-loader/start/." "$work/start/"
+if [ -n "$(type -t make_direct_start)" ]; then make_direct_start "$work/start"; fi
 umount "$root/boot/efi" "$root/dev" "$root/proc"
 trap 'rm -rf "$work"' EXIT
 cp -a "$work/start/." "$root/boot/efi"

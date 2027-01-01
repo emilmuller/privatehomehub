@@ -65,6 +65,17 @@ boot_loader() { # <folder for the result>
     cp "$here/from-home-assistant/start-from-stick" "$1/start/from-home-assistant/"
 }
 
+# For a look at what is wrong when a Green with Home Assistant OS doesn't get along with our U-Boot, see direct.cmd.
+make_direct_start() { # <folder with what is in START>
+    local entry file="$work/direct.cmd"
+    entry=$(ls "$1"/loader/entries/*.conf)
+    of_entry() { sed -n "s/^$1  *//p" "$entry"; }
+    sed "s|@LINUX@|$(of_entry linux)|; s|@INITRD@|$(of_entry initrd)|; s|@DEVICE_TREE@|$(of_entry devicetree)|
+        s|@OPTIONS@|$(of_entry options)|" "$here/from-home-assistant/direct.cmd" > "$file"
+    ! grep '@[A-Z_]*@' "$file"
+    pack_script "$file" "$1/from-home-assistant/direct.scr"
+}
+
 # Packs a script for U-Boot.
 pack_script() { # <script> <file for the result>
     "$work/u-boot/tools/mkimage" -q -A arm64 -T script -C none -d "$1" "$2" > /dev/null
