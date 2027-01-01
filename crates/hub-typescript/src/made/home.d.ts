@@ -671,6 +671,16 @@ export interface Mode<T extends string> extends Observable<T> {
  *     export const houseMode = new Mode("House", ["Normal", "Vacation", "Guests"]);
  */
 export declare const Mode: new <const T extends string>(name: string, modes: readonly [T, ...T[]]) => Mode<T>;
+type All = [AdjustableBlind, Appliance, BatteryPowered, Blind, Button, ColorLight, ContactSensor, Cover, DimmableLight, Fan, Gate, Heater, HumiditySensor, Light, LightSensor, Lock, MediaPlayer, MotionSensor, MultiMode, Plug, PowerMeter, RainSensor, Scene, Sensor, SmokeAlarm, Switch, TemperatureSensor, Thermostat, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor];
+type KindsOf<T, Of = All> = Of extends [infer Kind, ...infer Others] ? (T extends Kind ? Kind : unknown) & KindsOf<T, Others> : unknown;
+/** A function or a class of a file for everyone. Its name is there to be read in a mistake. */
+interface OnlyItsDevicesAndValuesCanBeUsedHere {
+  readonly why: "An automation for some people and one for everyone run apart from each other";
+}
+/** What something in a file for everyone is for a file that only some people can see. */
+type Borrowed<T> = T extends Device ? Device & KindsOf<T> : T extends Mode<infer Name> ? State<Name> & {
+  readonly modes: readonly Name[];
+} : T extends Observable<infer Of> ? State<Of> : T extends Readable<infer Of> ? Readable<Of> : OnlyItsDevicesAndValuesCanBeUsedHere;
 /** Everybody at home, by name. The hub fills this in, so that a name that nobody has is an error. */
 interface People {}
 type Person = keyof People extends never ? string : keyof People;
@@ -718,4 +728,4 @@ export declare class RoomThermostat extends Thermostat implements MultiMode {
   readonly limits: readonly [Temperature, Temperature];
   constructor(room: Room | string, { sensors, heatWith, coolWith, target }: RoomClimate);
 }
-export type { AtOptions, Changed, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Observable, ObservableMap, ObservableSet, OnceOptions, People, Reaction, Readable, Room, RoomClimate, RunContext, Scope, State, Subscription, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };
+export type { AtOptions, Borrowed, Changed, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Observable, ObservableMap, ObservableSet, OnceOptions, OnlyItsDevicesAndValuesCanBeUsedHere, People, Reaction, Readable, Room, RoomClimate, RunContext, Scope, State, Subscription, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };

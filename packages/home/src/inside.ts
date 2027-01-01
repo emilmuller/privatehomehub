@@ -4,6 +4,7 @@ import { wake } from "./prelude.ts";
 import { place } from "./clock.ts";
 import { connect, overview, startFile, stopFile, stopFiles } from "./engine.ts";
 import type { Command, Host } from "./host.ts";
+import { borrow, borrowed, lend, lentNow } from "./others.ts";
 import { act } from "./publish.ts";
 import { calledInCode, describeDevices, deviceAs, gone, happened, hear, namesFor, type Told } from "./real.ts";
 import { arrange, floorAs, roomAs } from "./rooms.ts";
@@ -12,12 +13,12 @@ import { answered } from "./state.ts";
 export { Wait } from "../../observable/src/inside.ts";
 export { implement } from "./kinds.ts";
 export {
-  act, answered, arrange, calledInCode, connect, describeDevices, deviceAs, floorAs, gone, happened, hear, namesFor, overview, place, roomAs, startFile, stopFile, wake, type Host, type Told,
+  act, answered, arrange, borrow, borrowed, calledInCode, connect, describeDevices, deviceAs, floorAs, gone, happened, hear, lend, lentNow, namesFor, overview, place, roomAs, startFile, stopFile, wake, type Host, type Told,
 };
 export type { Reason, RuleNow } from "./engine.ts";
 export { RULES } from "./file.ts";
 
-const TELLS = ["order", "claim", "letGo", "publish", "withdraw", "save", "tell", "log", "wait", "unwait", "offset", "all"] as const satisfies (keyof Host)[];
+const TELLS = ["order", "claim", "letGo", "publish", "withdraw", "lend", "save", "tell", "log", "wait", "unwait", "offset", "all"] as const satisfies (keyof Host)[];
 /** `undefined` and `null` are not the same to a claim, and JSON has only one of them. */
 const UNKNOWN = { unknown: true };
 
@@ -34,7 +35,7 @@ export function connectTo(call: (what: string, given: string) => string | undefi
 const does = {
   act: (row: string, command: Command) => act(row, command),
   answered: (order: number, problem: string | null) => answered(order, problem ?? undefined),
-  arrange, calledInCode, describeDevices, gone, happened, hear, namesFor, overview, stopFiles, wake,
+  arrange, borrow, calledInCode, describeDevices, gone, happened, hear, lend, lentNow, namesFor, overview, stopFiles, wake,
   place: (to: { latitude: number; longitude: number } | null) => place.set(to ?? undefined),
 };
 

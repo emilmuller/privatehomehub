@@ -2004,12 +2004,19 @@ function pack(value) {
 		$: known[0],
 		of: value instanceof Color ? value.hex : Number(value)
 	};
-	return typeof value === "function" || typeof value === "symbol" ? void 0 : value;
+	if (typeof value === "function" || typeof value === "symbol") return void 0;
+	return inEach(value, pack);
 }
 function unpack(packed) {
 	const name = packed?.$;
 	const known = WRITTEN.find(([known]) => known === name);
-	return known ? new known[1](packed.of) : packed;
+	return known ? new known[1](packed.of) : inEach(packed, unpack);
+}
+/** Lists and plain objects can have such values in them. */
+function inEach(value, change) {
+	if (Array.isArray(value)) return value.map(change);
+	if (typeof value !== "object" || value === null || Object.getPrototypeOf(value) !== Object.prototype) return value;
+	return Object.fromEntries(Object.entries(value).map(([name, one]) => [name, change(one)]));
 }
 /** The unit of an amount, for whoever shows it. */
 const unitOf = (value) => WRITTEN.find(([, kind]) => value instanceof kind)?.[2];
@@ -2068,6 +2075,8 @@ var File = class {
 	/** What was saved and is still in the file. */
 	#used = /* @__PURE__ */ new Set();
 	#savers = [];
+	/** What files elsewhere use of it. */
+	#lent = /* @__PURE__ */ new Set();
 	/** What it gives to others, by name. */
 	exports = {};
 	constructor(name, version, saved) {
@@ -2141,6 +2150,12 @@ var File = class {
 	/** An observable that was made while the file started. Later ones are only there for a moment. */
 	keep(kept) {
 		this.#kept?.push(kept);
+	}
+	/** Tells of each change of something that it exports, until it ends. */
+	lend(name, value, tell) {
+		if (this.#lent.has(name)) return;
+		this.#lent.add(name);
+		this.#savers.push(new Saver(value, tell));
 	}
 	add(resident) {
 		this.#residents.add(resident);
@@ -2302,6 +2317,14 @@ const rowOf = (state) => rows.get(state);
 /** What people can set of a virtual device, or a value of the home's own. */
 const offered = /* @__PURE__ */ new WeakMap();
 const offer = (state, claimed) => void offered.set(state[NODE], claimed);
+/** Where others set this value. */
+function offeredAs(state) {
+	const own = offered.get(state[NODE]);
+	return own && {
+		row: own.row,
+		state: own.state
+	};
+}
 const isVirtual = (state) => offered.has(state[NODE]);
 /**
 * What the host has to know to keep this state equal to something. A file decides about what it has made itself, and that
@@ -2496,6 +2519,7 @@ const keys = /* @__PURE__ */ new WeakMap();
 /** Where the code of a virtual device says that it belongs. */
 const said = /* @__PURE__ */ new WeakMap();
 const hasKeys = (device, its) => void keys.set(device, its);
+const keysOf = (device) => keys.get(device) ?? [];
 const belongsIn = (device, room) => void said.set(device, room);
 /** The id of that room, if it is still there. */
 const saidRoom = (device) => {
@@ -3100,7 +3124,10 @@ const known = /* @__PURE__ */ new Map();
 /** Changes when there is another device, or when one is something else. */
 const news = new Source(0, void 0);
 const readNews = accessor(news, readable);
-/** Takes in what the host says about some devices. Returns the names in code that stand for another object from now on. */
+/**
+* Takes in what the host says about some devices. Returns the names in code that stand for another object from now on, and
+* the id for those without a name.
+*/
 function hear(told) {
 	const isNew = [];
 	let hasOtherParts = false;
@@ -3113,7 +3140,7 @@ function hear(told) {
 		];
 		if (real) real.hear(one);
 		else known.set(one.id, real = new Real(one));
-		if (real.device !== before || name !== one.as) isNew.push(one.as);
+		if (real.device !== before || name !== one.as) isNew.push(one.as || one.id);
 		hasOtherParts ||= real.madeOf !== parts;
 	}
 	if (isNew.length || hasOtherParts) news.set(news.latest + 1);
@@ -3177,6 +3204,22 @@ function deviceAs(name) {
 		as: name,
 		rows: []
 	}).device;
+}
+/** The device with this id, also if it isn't there yet. */
+function deviceWith(id) {
+	let real = known.get(id);
+	if (!real) known.set(id, real = new Real({
+		id,
+		name: "",
+		as: "",
+		rows: []
+	}));
+	return real.device;
+}
+/** What others know a device by, a real or a virtual one. */
+function idOf(device) {
+	for (const real of known.values()) if (real.device === device) return real.id;
+	return keysOf(device)[0];
 }
 /** A name in code for each new device that no other one has. */
 function namesFor(names, taken) {
@@ -3407,6 +3450,14 @@ function steps(value) {
 	const size = 10 ** (Math.floor(Math.log10(Math.abs(value) || 1)) - 1);
 	return { step: Number.isInteger(value) ? Math.max(1, size) : size };
 }
+/** How people and other files set a value of the home's own. */
+const orderOf = (options) => (next) => options ? {
+	do: "mode",
+	to: next
+} : typeof next === "boolean" ? { do: next ? "on" : "off" } : {
+	do: "target",
+	to: Number(next)
+};
 /** Shows a value of the home's own: a switch for yes or no, and otherwise something to choose or to set. */
 function publishValue(file, key, value, options) {
 	const row = `${file}/${key}`;
@@ -3420,13 +3471,7 @@ function publishValue(file, key, value, options) {
 		file,
 		row,
 		state: options ? "mode" : "value",
-		order: (next) => options ? {
-			do: "mode",
-			to: next
-		} : typeof next === "boolean" ? { do: next ? "on" : "off" } : {
-			do: "target",
-			to: Number(next)
-		}
+		order: orderOf(options)
 	});
 	takers.set(row, ({ do: name, to: given }) => {
 		const before = untracked(() => now(value));
@@ -3684,4 +3729,4 @@ var LightSensor = class extends Device {};
 var Sensor = class extends Device {};
 /** Anything else that says yes or no. */
 var YesNoSensor = class extends Device {};
-export { keep as $, event as $t, Vacuum as A, sun as At, publishValue as B, Wait as Bt, RainSensor as C, same as Cn, kilowatts as Ct, Switch as D, watts as Dt, SmokeAlarm as E, unitOf as Et, implement as F, rememberConditions as Ft, gone as G, clock as Gt, describeDevices as H, scope as Ht, once as I, onActivity as It, namesFor as J, readable as Jt, happened as K, computed as Kt, whenever as L, onError as Lt, WaterSensor as M, connect as Mt, WhiteLight as N, host as Nt, TemperatureSensor as O, at as Ot, YesNoSensor as P, OwnReaction as Pt, OwnKeep as Q, becameTrue as Qt, act as R, DISPOSE as Rt, PowerMeter as S, freeze as Sn, kilowattHours as St, Sensor as T, report as Tn, percent as Tt, deviceAs as U, within as Ut, calledInCode as V, currentRun as Vt, devices as W, accessor as Wt, floorAs as X, OwnEvent as Xt, arrange as Y, Happening as Yt, roomAs as Z, anyOf as Zt, Lock as _, refuseInComputed as _n, color as _t, Button as a, Derived as an, fileAt as at, MultiMode as b, untracked as bn, fahrenheit as bt, Cover as c, Source as cn, Color as ct, Fan as d, Watcher$1 as dn, LightTemperature as dt, every as en, answered as et, Gate as f, batch as fn, Percent as ft, LightSensor as g, look as gn, celsius as gt, Light as h, isWatched as hn, TemperatureDifference as ht, Blind as i, milliseconds as in, currentFile as it, Valve as j, time as jt, Thermostat as k, place as kt, Device as l, UnknownValueError as ln, Energy as lt, HumiditySensor as m, enqueue as mn, Temperature as mt, Appliance as n, Alarm as nn, File as nt, ColorLight as o, Failure as on, files as ot, Heater as p, depends as pn, Power as pt, hear as q, observable as qt, BatteryPowered as r, Timer as rn, RULES as rt, ContactSensor as s, NODE as sn, register as st, AdjustableBlind as t, listen as tn, rowOf as tt, DimmableLight as u, Value as un, Illuminance as ut, MediaPlayer as v, settle as vn, degrees as vt, Scene as w, isCancelled as wn, lux as wt, Plug as x, valueOf as xn, kelvin as xt, MotionSensor as y, unknown as yn, degreesFahrenheit as yt, plain as z, Run as zt };
+export { namesFor as $, within as $t, Vacuum as A, untracked as An, kilowattHours as At, now as B, sun as Bt, RainSensor as C, depends as Cn, TemperatureDifference as Ct, Switch as D, refuseInComputed as Dn, degreesFahrenheit as Dt, SmokeAlarm as E, look as En, degrees as Et, implement as F, report as Fn, unitOf as Ft, describeDevices as G, rememberConditions as Gt, plain as H, connect as Ht, once as I, unpack as It, devices as J, DISPOSE as Jt, deviceAs as K, onActivity as Kt, whenever as L, watts as Lt, WaterSensor as M, freeze as Mn, lux as Mt, WhiteLight as N, same as Nn, pack as Nt, TemperatureSensor as O, settle as On, fahrenheit as Ot, YesNoSensor as P, isCancelled as Pn, percent as Pt, idOf as Q, scope as Qt, act as R, at as Rt, PowerMeter as S, batch as Sn, Temperature as St, Sensor as T, isWatched as Tn, color as Tt, publishValue as U, host as Ut, orderOf as V, time as Vt, calledInCode as W, OwnReaction as Wt, happened as X, Wait as Xt, gone as Y, Run as Yt, hear as Z, currentRun as Zt, Lock as _, NODE as _n, Energy as _t, Button as a, Happening as an, answered as at, MultiMode as b, Value as bn, Percent as bt, Cover as c, becameTrue as cn, realState as ct, Fan as d, listen as dn, RULES as dt, accessor as en, arrange as et, Gate as f, Alarm as fn, currentFile as ft, LightSensor as g, Failure as gn, Color as gt, Light as h, Derived as hn, register as ht, Blind as i, readable as in, keep as it, Valve as j, valueOf as jn, kilowatts as jt, Thermostat as k, unknown as kn, kelvin as kt, Device as l, event as ln, rowOf as lt, HumiditySensor as m, milliseconds as mn, files as mt, Appliance as n, computed as nn, roomAs as nt, ColorLight as o, OwnEvent as on, belongsTo as ot, Heater as p, Timer as pn, fileAt as pt, deviceWith as q, onError as qt, BatteryPowered as r, observable as rn, OwnKeep as rt, ContactSensor as s, anyOf as sn, offeredAs as st, AdjustableBlind as t, clock as tn, floorAs as tt, DimmableLight as u, every as un, File as ut, MediaPlayer as v, Source as vn, Illuminance as vt, Scene as w, enqueue as wn, celsius as wt, Plug as x, Watcher$1 as xn, Power as xt, MotionSensor as y, UnknownValueError as yn, LightTemperature as yt, isValue as z, place as zt };

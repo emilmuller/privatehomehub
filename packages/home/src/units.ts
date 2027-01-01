@@ -197,13 +197,21 @@ const WRITTEN: readonly (readonly [name: string, kind: new (number: never) => ob
 export function pack(value: unknown): unknown {
   const known = WRITTEN.find(([, kind]) => value instanceof kind);
   if (known) return { $: known[0], of: value instanceof Color ? value.hex : Number(value) };
-  return typeof value === "function" || typeof value === "symbol" ? undefined : value;
+  if (typeof value === "function" || typeof value === "symbol") return undefined;
+  return inEach(value, pack);
 }
 
 export function unpack(packed: unknown): unknown {
   const name = (packed as { $?: unknown } | null)?.$;
   const known = WRITTEN.find(([known]) => known === name);
-  return known ? new known[1]((packed as { of: never }).of) : packed;
+  return known ? new known[1]((packed as { of: never }).of) : inEach(packed, unpack);
+}
+
+/** Lists and plain objects can have such values in them. */
+function inEach(value: unknown, change: (value: unknown) => unknown): unknown {
+  if (Array.isArray(value)) return value.map(change);
+  if (typeof value !== "object" || value === null || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  return Object.fromEntries(Object.entries(value).map(([name, one]) => [name, change(one)]));
 }
 
 /** The unit of an amount, for whoever shows it. */

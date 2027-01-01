@@ -1,4 +1,4 @@
-import { Bt as Wait, Et as unitOf, F as implement, Ft as rememberConditions, G as gone, H as describeDevices, It as onActivity, J as namesFor, K as happened, Lt as onError, Mt as connect$1, Nt as host, Pt as OwnReaction, Q as OwnKeep, R as act, U as deviceAs, V as calledInCode, X as floorAs, Y as arrange, Yt as Happening, Z as roomAs, an as Derived, at as fileAt, dn as Watcher, et as answered, gn as look, it as currentFile, kt as place, nn as Alarm, nt as File, on as Failure, ot as files, q as hear, rt as RULES, sn as NODE, tt as rowOf, un as Value, xn as valueOf, z as plain } from "./shared.js";
+import { $ as namesFor, B as now, En as look, F as implement, Ft as unitOf, G as describeDevices, Gt as rememberConditions, H as plain, Ht as connect$1, It as unpack, K as deviceAs, Kt as onActivity, Nt as pack, Q as idOf, R as act, Ut as host, V as orderOf, W as calledInCode, Wt as OwnReaction, X as happened, Xt as Wait, Y as gone, Z as hear, _n as NODE, an as Happening, at as answered, bn as Value, ct as realState, dt as RULES, en as accessor, et as arrange, fn as Alarm, ft as currentFile, gn as Failure, hn as Derived, in as readable, jn as valueOf$1, kn as unknown, l as Device, lt as rowOf, mt as files, nt as roomAs, ot as belongsTo, pt as fileAt, q as deviceWith, qt as onError, rt as OwnKeep, st as offeredAs, tt as floorAs, ut as File, vn as Source, xn as Watcher, z as isValue, zt as place } from "./shared.js";
 // ../observable/src/explain.ts
 /**
 * Says what something comes from, down to the values that your code sets. An app can show it as a picture:
@@ -14,7 +14,7 @@ function explain(what) {
 		for (const watcher of watchers) watcher.stop();
 	}
 	function describe(thing) {
-		const value = thing instanceof Value ? thing : valueOf(thing);
+		const value = thing instanceof Value ? thing : valueOf$1(thing);
 		const key = value ?? thing;
 		let found = known.get(key);
 		if (!found) known.set(key, found = value ? ofValue(value) : ofOther(thing));
@@ -256,6 +256,68 @@ function reasonOf({ kind, label, of, value, error, since, changesAt, because }) 
 		...causes.length && { because: causes.map(reasonOf) }
 	};
 }
+// src/others.ts
+const valueOf = (it) => {
+	const value = pack(it);
+	return value === void 0 ? {} : { value };
+};
+/** What a file gives under these names. From now on, the host hears of each change. Undefined if the file doesn't run. */
+function lend(name, names) {
+	const file = [...files()].find((file) => file.name === name);
+	if (!file) return void 0;
+	const all = {};
+	for (const name of names) {
+		const it = file.exports[name];
+		if (it instanceof Device) {
+			const device = idOf(it);
+			if (device) all[name] = { device };
+		} else if (isValue(it)) {
+			file.lend(name, it[NODE], (value) => host().lend(file.name, name, valueOf(value)));
+			const { label } = it[NODE];
+			const { modes } = it;
+			all[name] = {
+				...valueOf(now(it)),
+				...label && { label },
+				...offeredAs(it),
+				...modes && { modes }
+			};
+		}
+	}
+	return all;
+}
+const given = /* @__PURE__ */ new Map();
+const tellers = /* @__PURE__ */ new Map();
+/** What a file of an engine elsewhere gives to the files here. Comes again when that file has started again. */
+function borrow(file, all) {
+	given.set(file, all);
+	for (const [name, lent] of Object.entries(all)) if (!("device" in lent)) lentNow(file, name, lent);
+}
+/** One of its values is another one now. */
+function lentNow(file, name, value) {
+	tellers.get(`${file}/${name}`)?.(value);
+}
+/** What a file here gets when it imports this. */
+function borrowed(file, name) {
+	const lent = given.get(file)?.[name];
+	if (!lent) return void 0;
+	if ("device" in lent) return deviceWith(lent.device);
+	const { label, row, state: part, modes } = lent;
+	let state;
+	let tell;
+	if (row && part) {
+		({state, tell} = realState(row, part, label ?? name, orderOf(modes)));
+		belongsTo(state, row, part);
+	} else {
+		const source = new Source(unknown, label);
+		state = accessor(source, readable);
+		tell = (value) => source.set(value);
+	}
+	if (modes) Object.assign(state, { modes });
+	const hear = ({ value }) => tell(value === void 0 ? unknown : unpack(value));
+	hear(lent);
+	tellers.set(`${file}/${name}`, hear);
+	return state;
+}
 // src/inside.ts
 const TELLS = [
 	"order",
@@ -263,6 +325,7 @@ const TELLS = [
 	"letGo",
 	"publish",
 	"withdraw",
+	"lend",
 	"save",
 	"tell",
 	"log",
@@ -285,11 +348,14 @@ const does = {
 	act: (row, command) => act(row, command),
 	answered: (order, problem) => answered(order, problem ?? void 0),
 	arrange,
+	borrow,
 	calledInCode,
 	describeDevices,
 	gone,
 	happened,
 	hear,
+	lend,
+	lentNow,
 	namesFor,
 	overview,
 	stopFiles,
@@ -300,4 +366,4 @@ const does = {
 function take(what, given) {
 	return JSON.stringify(does[what](...JSON.parse(given))) ?? "null";
 }
-export { RULES, Wait, act, answered, arrange, calledInCode, connect, connectTo, describeDevices, deviceAs, floorAs, gone, happened, hear, implement, namesFor, overview, place, roomAs, startFile, stopFile, take, wake };
+export { RULES, Wait, act, answered, arrange, borrow, borrowed, calledInCode, connect, connectTo, describeDevices, deviceAs, floorAs, gone, happened, hear, implement, lend, lentNow, namesFor, overview, place, roomAs, startFile, stopFile, take, wake };

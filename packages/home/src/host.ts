@@ -81,6 +81,8 @@ export interface Host {
   /** A virtual device is there, or has changed. */
   publish(file: string, rows: Row[], values: Shown[]): void;
   withdraw(file: string, keys: string[]): void;
+  /** A value that `lend` in `others.ts` gave to files elsewhere has changed. */
+  lend(file: string, name: string, lent: { value?: unknown }): void;
   /** Keeps a value over a restart. */
   save(file: string, name: string, value: unknown): void;
   tell(file: string, whom: string, words: string): void;

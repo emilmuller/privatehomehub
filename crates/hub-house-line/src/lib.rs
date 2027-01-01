@@ -320,6 +320,9 @@ pub struct RuleFile {
     /// Who that is. Files with the same belong to each other.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seen_by: Option<String>,
+    /// The names of what it gives to other files.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exports: Vec<String>,
 }
 
 impl RuleFile {

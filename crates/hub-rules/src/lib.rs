@@ -35,7 +35,7 @@ use hub_protocol::{
         SaveAutomation, UseDevice,
     },
 };
-use hub_typescript::{Checker, Compiled, OfHome, Problem, compile};
+use hub_typescript::{Checker, Compiled, OfHome, Problem, Rules, compile};
 use hub_vault::Vault;
 use parking_lot::RwLock;
 use serde_json::Value;
@@ -319,15 +319,13 @@ impl Automations {
             Err(why) => return Ok(CheckedAutomation { unchecked: Some(why), ..checked }),
         };
         // Those that it uses, and those that use it: a change can be fine here and break something there.
-        let uses: HashMap<&str, Vec<String>> = files
-            .iter()
-            .map(|(name, code)| (*name, compile(code, |_| true).map(|compiled| compiled.imports).unwrap_or_default()))
-            .collect();
+        let uses: HashMap<&str, Compiled> =
+            files.iter().map(|(name, code)| (*name, compile(code, |_| true).unwrap_or_default())).collect();
         let mut needed: BTreeSet<&str> = [file].into();
         let mut last = 0;
         while last != needed.len() {
             last = needed.len();
-            for (name, imports) in &uses {
+            for (name, Compiled { imports, .. }) in &uses {
                 let is_used = |other: &String| needed.contains(other.as_str());
                 if imports.iter().any(is_used) {
                     needed.insert(name);
@@ -339,9 +337,16 @@ impl Automations {
                 }
             }
         }
+        // One for everyone runs apart from those that only some people can see, and gives them less.
+        let lends = |name: &str| {
+            let of_everyone = |kept: &Kept| kept.audience == Audience::Home && kept.row.file == name;
+            audience != Audience::Home && name != file && all.iter().any(of_everyone)
+        };
         let check = async |files: &HashMap<&str, &str>| {
             let some = needed.iter().filter_map(|name| Some((*name, *files.get(name)?)));
-            checker.check(some, &here).await
+            let (lenders, own): (Vec<_>, Vec<_>) = some.partition(|(name, _)| lends(name));
+            let lender = |(name, code)| (name, code, uses.get(name).map(|its| its.exports.clone()).unwrap_or_default());
+            checker.check(Rules { files: own, lenders: lenders.into_iter().map(lender).collect() }, &here).await
         };
         match check(&files).await {
             Ok(found) => {
@@ -810,7 +815,7 @@ fn compiled(mut all: Vec<(Option<Uuid>, Row)>) -> Vec<Running> {
 /// Those that can run, for the smart home.
 fn files(running: &[Running]) -> Vec<RuleFile> {
     let file = |Running { owner, row, compiled }: &Running| {
-        let Compiled { code, imports, devices, rooms, floors, .. } = compiled.as_ref().ok()?;
+        let Compiled { code, imports, devices, rooms, floors, exports, .. } = compiled.as_ref().ok()?;
         Some(RuleFile {
             name: row.file.clone(),
             version: blake3::hash(row.code.as_bytes()).to_hex()[..16].to_owned(),
@@ -821,6 +826,7 @@ fn files(running: &[Running]) -> Vec<RuleFile> {
             floors: floors.clone(),
             is_private: owner.is_some(),
             seen_by: owner.map(|owner| owner.to_string()),
+            exports: exports.clone(),
         })
     };
     running.iter().filter_map(file).collect()

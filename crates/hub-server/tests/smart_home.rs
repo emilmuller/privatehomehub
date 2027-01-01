@@ -822,7 +822,10 @@ async fn automations_are_kept_and_run() {
     assert_eq!(refusal(emil.automation(uses.id).await.unwrap_err()), ProblemCode::NotFound);
     let why = hide(&emil, guests.id).await.unwrap_err().to_string();
     assert!(why.contains("someone else") && !why.contains("Coffee"), "{why}");
-    assert!(runs(&asked).iter().any(|file| file.name == "coffee" && file.is_private));
+    let now = runs(&asked);
+    let file = |name: &str| now.iter().find(|file| file.name == name).unwrap();
+    assert!(file("coffee").is_private && file("coffee").seen_by.is_some());
+    assert_eq!((file("guests").audience(), &*file("guests").exports), (None, &["guests".to_owned()][..]));
     anna.delete_automation(uses.id).await.unwrap();
     hide(&emil, guests.id).await.unwrap();
     assert!(anna.automations().await.unwrap().iter().all(|one| one.id != guests.id));

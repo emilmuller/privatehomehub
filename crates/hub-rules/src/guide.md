@@ -59,7 +59,8 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
 - **Say why in a comment** if the code doesn't. A `label` is what people read about a rule in the app, so write it for them.
   A condition for `whenever` always needs one.
 - **One automation for one purpose,** so that people can turn it off without losing something else. Use the values of
-  another one with `import { house } from "./house"`. The name of its file is in the list.
+  another one with `import { house } from "./house"`. The name of its file is in the list. An automation for only some people
+  gets the devices and values of one for everyone that way, but not its functions and classes, because the two run apart.
 - **What could hurt somebody is not for rules:** opening a door or a gate, or turning off an alarm. They can close and lock.
 - **A heater that nobody watches** needs a limit in the same file, such as a temperature or at most two hours. And it needs
   `keep(heater.isOn, …, { failSafe: "off" })`, like everything that must not stay on when nobody controls it. It goes off when

@@ -3,11 +3,11 @@ import { afterEach, test } from "node:test";
 
 import {
   celsius, computed, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
-  Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Switch, watts, type Temperature, type TemperatureSensor,
-  type BatteryPowered, Device, tell,
+  Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Switch, watts, Temperature, type TemperatureSensor,
+  type BatteryPowered, type Borrowed, Device, tell,
 } from "../src/index.ts";
 import {
-  act, answer, arrange, claims, describeDevices, deviceAs, floorAs, gone, happened, hear, logged, namesFor, ordered, overview, published, roomAs, row, run, saved, stopFile,
+  act, answer, arrange, borrow, borrowed, claims, describeDevices, deviceAs, floorAs, gone, happened, hear, lend, lent, lentNow, logged, namesFor, ordered, overview, published, roomAs, row, run, saved, stopFile,
   told, unheard, values,
 } from "./pretend.ts";
 
@@ -405,4 +405,53 @@ test("mistakes are said where they are, and what works goes on", () => {
   assert.deepEqual([rule.label, rule.times, rule.problem], ["Broken one", 1, "Nobody thought of this"]);
   assert.throws(() => run("worse", () => { keep(it.isOn, () => true); throw new Error("Stops in the middle"); }), /Stops in the middle/);
   assert.equal(claims.size, 0);
+});
+
+test("a file elsewhere gets the devices and values of another file, and nothing more", () => {
+  hear([
+    { id: "plug", name: "Plug", as: "plug", rows: [row("plug/1", "Plug", "switch", { is_on: false, can: ["on", "off"] })] },
+    { id: "sensor", name: "Sensor", as: "sensor", rows: [row("sensor/1", "Sensor", "sensor", { what: "temperature", value: 20, unit: "°C" })] },
+  ]);
+  const [plug, sensor] = [deviceAs("plug") as Switch, deviceAs("sensor") as TemperatureSensor];
+  const house = run("house", () => {
+    const mode = new Mode("House", ["Normal", "Vacation"]);
+    const warm = observable(celsius(21), { label: "Warm enough" });
+    const isAway = computed(() => mode() === "Vacation", { label: "Away" });
+    const limits = observable([celsius(5), celsius(25)]);
+    return { mode, warm, isAway, limits, heating: new RoomThermostat(roomAs("bedroom"), { sensors: [sensor], heatWith: [plug], target: celsius(18) }), help: () => 1, number: 1 };
+  });
+  const given = JSON.parse(JSON.stringify(lend("house", Object.keys(house)))) as ReturnType<typeof lend>;
+  assert.deepEqual(Object.keys(given!), ["mode", "warm", "isAway", "limits", "heating"]);
+  assert.equal(lend("nobody", ["mode"]), undefined);
+  borrow("house", given!);
+  const at = (name: string) => borrowed("house", name);
+  const mode = at("mode") as Borrowed<typeof house.mode>;
+  const warm = at("warm") as Borrowed<typeof house.warm>;
+  const isAway = at("isAway") as Borrowed<typeof house.isAway>;
+  assert.deepEqual([mode(), [...mode.modes], isAway(), Number(warm())], ["Normal", ["Normal", "Vacation"], false, 21]);
+  assert.ok((at("limits") as Borrowed<typeof house.limits>)()[1]! > warm());
+  assert.ok(warm() instanceof Temperature);
+  assert.equal("set" in (isAway as object), false);
+  assert.equal(at("help"), undefined);
+  const heating = at("heating") as Borrowed<typeof house.heating>;
+  hear([{ id: "house/heating", name: "Bedroom", as: "", rows: [published.get("house/heating")!] }]);
+  assert.ok(at("heating") instanceof Thermostat);
+  assert.notEqual(at("heating"), house.heating);
+  assert.ok(heating);
+
+  // It asks for what it wants, and hears what has come of it.
+  mode.set("Vacation");
+  assert.deepEqual([ordered.at(-1)!.row, ordered.at(-1)!.command, mode(), mode.expected()], ["house/mode", { do: "mode", to: "Vacation" }, "Normal", "Vacation"]);
+  lent.length = 0;
+  act("house/mode", { do: "mode", to: "Vacation" });
+  assert.deepEqual(lent.map(([name, value]) => `${name}: ${value}`), ["house/mode: Vacation", "house/isAway: true"]);
+  for (const [name, value] of lent) lentNow("house", name.split("/")[1]!, { value });
+  answer();
+  assert.deepEqual([mode(), mode.expected(), isAway()], ["Vacation", "Vacation", true]);
+  lentNow("house", "mode", {});
+  assert.equal(mode.ifUnknown("Normal"), "Normal", "nobody says so any more");
+  stopFile("house");
+  lent.length = 0;
+  house.warm.set(celsius(3));
+  assert.deepEqual(lent, [], "it has ended");
 });

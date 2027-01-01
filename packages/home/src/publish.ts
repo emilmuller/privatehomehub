@@ -11,10 +11,10 @@ import { table, withoutParents, type Spec } from "./table.ts";
 import { Amount, Color, percent, Percent, Temperature, celsius, unitOf } from "./units.ts";
 import { wordsOf } from "./words.ts";
 
-const isValue = (value: unknown): value is Accessor => typeof value === "function" && NODE in value;
+export const isValue = (value: unknown): value is Accessor => typeof value === "function" && NODE in value;
 
 /** The value of an observable, or undefined while it's unknown or its function fails. */
-function now(value: Accessor): unknown {
+export function now(value: Accessor): unknown {
   try {
     return (value as unknown as { ifUnknown(fallback: undefined): unknown }).ifUnknown(undefined);
   } catch {
@@ -148,6 +148,10 @@ function steps(value: number | Temperature | Percent): Details {
   return { step: Number.isInteger(value) ? Math.max(1, size) : size };
 }
 
+/** How people and other files set a value of the home's own. */
+export const orderOf = (options: readonly string[] | undefined) => (next: unknown): Command =>
+  options ? { do: "mode", to: next } : typeof next === "boolean" ? { do: next ? "on" : "off" } : { do: "target", to: Number(next) };
+
 /** Shows a value of the home's own: a switch for yes or no, and otherwise something to choose or to set. */
 export function publishValue(file: string, key: string, value: Accessor, options: readonly string[] | undefined): () => void {
   const row = `${file}/${key}`;
@@ -158,8 +162,7 @@ export function publishValue(file: string, key: string, value: Accessor, options
     return true;
   };
   offer(value, {
-    file, row, state: options ? "mode" : "value",
-    order: (next) => (options ? { do: "mode", to: next } : typeof next === "boolean" ? { do: next ? "on" : "off" } : { do: "target", to: Number(next) }),
+    file, row, state: options ? "mode" : "value", order: orderOf(options),
   });
   takers.set(row, ({ do: name, to: given }) => {
     const before = untracked(() => now(value));

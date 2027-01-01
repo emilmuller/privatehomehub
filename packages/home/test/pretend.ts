@@ -10,6 +10,7 @@ export const published = new Map<string, Row>();
 export const values = new Map<string, Shown[]>();
 export const saved = new Map<string, Record<string, unknown>>();
 export const told: string[] = [];
+export const lent: [name: string, value: unknown][] = [];
 export const logged: string[] = [];
 
 const host: Host = {
@@ -23,6 +24,7 @@ const host: Host = {
     for (const row of rows) published.set(row.key, structuredClone(row));
     if (rows[0]) values.set(rows[0].key, structuredClone(shown));
   },
+  lend: (file, name, { value }) => void lent.push([`${file}/${name}`, value]),
   withdraw: (_file, keys) => keys.forEach((key) => published.delete(key)),
   save(file, name, value) {
     const all = saved.get(file) ?? {};

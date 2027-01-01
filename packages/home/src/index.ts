@@ -12,6 +12,7 @@ export {
   Light, LightSensor, Lock, MediaPlayer, MotionSensor, MultiMode, Plug, PowerMeter, RainSensor, Scene, Sensor, SmokeAlarm, Switch,
   TemperatureSensor, Thermostat, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor, type Kind,
 } from "./kinds.ts";
+export type { Borrowed, OnlyItsDevicesAndValuesCanBeUsedHere } from "./others.ts";
 export { Mode, observable, type Observable, type ValueOptions } from "./own.ts";
 export { tell, type People } from "./people.ts";
 export { devices, type Devices } from "./real.ts";

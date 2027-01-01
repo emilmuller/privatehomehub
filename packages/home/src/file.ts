@@ -103,6 +103,8 @@ export class File {
   /** What was saved and is still in the file. */
   readonly #used = new Set<string>();
   #savers: Saver[] = [];
+  /** What files elsewhere use of it. */
+  readonly #lent = new Set<string>();
   /** What it gives to others, by name. */
   exports: Readonly<Record<string, unknown>> = {};
 
@@ -178,6 +180,13 @@ export class File {
   /** An observable that was made while the file started. Later ones are only there for a moment. */
   keep(kept: Kept): void {
     this.#kept?.push(kept);
+  }
+
+  /** Tells of each change of something that it exports, until it ends. */
+  lend(name: string, value: Value, tell: (value: unknown) => void): void {
+    if (this.#lent.has(name)) return;
+    this.#lent.add(name);
+    this.#savers.push(new Saver(value, tell));
   }
 
   add(resident: Resident): void {

@@ -19,7 +19,7 @@ use crate::{
         Aspect, ByHand, ClaimId, Claims, FailSafe, Hand, HowLong, Of, Place, Priority, ToTell, Unchanged, Until, Wish,
         are_same,
     },
-    group::{Before, Broken, Did, Group, News},
+    group::{Before, Broken, Did, Group, Lender, Lent, News, Together},
     time::Time,
 };
 
@@ -305,7 +305,7 @@ struct Since {
 
 /// A group that broke, until it starts again.
 struct Resting {
-    files: Vec<RuleFile>,
+    files: Together,
     problem: String,
     until: Instant,
 }
@@ -638,7 +638,7 @@ impl<A: Around> Engine<A> {
     /// A file that should run, but doesn't.
     fn is_broken(&self, file: &str) -> bool {
         self.circles.contains_key(file)
-            || self.resting.iter().flat_map(|resting| &resting.files).any(|resting| resting.name == file)
+            || self.resting.iter().flat_map(|resting| &resting.files.files).any(|resting| resting.name == file)
             || self.groups.iter().any(|group| group.problems.iter().any(|(broken, _)| broken == file))
     }
 
@@ -783,8 +783,8 @@ impl<A: Around> Engine<A> {
         self.rest_files(files, problem);
     }
 
-    fn rest_files(&mut self, files: Vec<RuleFile>, problem: String) {
-        let Some(first) = files.first() else { return };
+    fn rest_files(&mut self, files: Together, problem: String) {
+        let Some(first) = files.files.first() else { return };
         self.around.log(Some(&first.name), true, &problem);
         let rest = self
             .rests
@@ -796,7 +796,7 @@ impl<A: Around> Engine<A> {
 
     /// Ends a group that nobody wants any more. Its code can still put things in order, such as turn off a siren that it has
     /// just turned on.
-    fn say_goodbye(&mut self, mut group: Group) -> Vec<RuleFile> {
+    fn say_goodbye(&mut self, mut group: Group) -> Together {
         match group.stop() {
             Ok(()) => self.do_all(&group, &["save", "log", "tell", "order"]),
             Err(Broken(problem)) => {
@@ -809,7 +809,7 @@ impl<A: Around> Engine<A> {
     }
 
     /// Ends a group. What it wanted from devices stays until something new is wanted, and its own devices are offline.
-    fn end(&mut self, group: Group) -> Vec<RuleFile> {
+    fn end(&mut self, group: Group) -> Together {
         // Code that has lost its way could have given any orders.
         self.do_all(&group, &["save", "log", "tell"]);
         self.claims.let_go_of(group.id);
@@ -828,7 +828,58 @@ impl<A: Around> Engine<A> {
         for (seen_by, told) in offline {
             self.tell_groups(Some(group.id), &seen_by, &told);
         }
-        group.files
+        // Nobody knows its values any more.
+        for file in &group.files {
+            let all: Vec<Value> = file.exports.iter().map(|name| json!([file.name, name, {}])).collect();
+            self.tell_borrowers(&file.name, &all);
+        }
+        group.together()
+    }
+
+    /// Tells the files of other engines what something is now that they have from this file.
+    fn tell_borrowers(&mut self, file: &str, all: &[Value]) {
+        self.each(|group| match group.borrows_from(file) {
+            Some(_) => all.iter().try_for_each(|now| group.take::<Value>("lentNow", now).map(drop)),
+            None => Ok(()),
+        });
+    }
+
+    /// Those who use files of this group from another engine hear what there is now. And those start that had to wait.
+    fn lend(&mut self, id: u64) {
+        let Some(lends) = self.groups.iter().find(|group| group.id == id).map(Group::together) else { return };
+        let uses = |group: &Group| -> Vec<(u64, Lender, bool)> {
+            let of_these = group.lenders.iter().filter(|one| lends.files.iter().any(|file| file.name == one.name));
+            of_these.map(|lender| (group.id, lender.clone(), !group.problems.is_empty())).collect()
+        };
+        for (borrower, lender, has_waited) in self.groups.iter().flat_map(uses).collect::<Vec<_>>() {
+            if has_waited {
+                let Some(index) = self.groups.iter().position(|group| group.id == borrower) else { continue };
+                let group = self.groups.remove(index);
+                let files = self.say_goodbye(group);
+                self.start(files);
+            } else if let Some(lent) = self.with(id, |group| group.lend(&lender)) {
+                self.with(borrower, |group| group.borrow(&lender.name, &lent));
+            }
+        }
+    }
+
+    /// What these give right now, by the name of each.
+    fn lent_by(&mut self, lenders: &[Lender]) -> BTreeMap<String, Lent> {
+        let mut all = BTreeMap::new();
+        for lender in lenders {
+            let runs = |group: &Group| group.files.iter().any(|file| file.name == lender.name);
+            let index = self.groups.iter().position(runs);
+            let lent = index.and_then(|index| {
+                // The devices that it has made have to be known first.
+                let (id, did) = (self.groups[index].id, self.groups[index].did());
+                let mut later = VecDeque::new();
+                did.into_iter().for_each(|did| self.do_one(id, did, &mut later));
+                later.into_iter().for_each(|later| self.do_later(later));
+                self.with(id, |group| group.lend(lender)).flatten()
+            });
+            all.insert(lender.name.clone(), lent);
+        }
+        all
     }
 
     /// Forgets the devices whose files have ended for good, or don't make them any more. And saves which ones there are.
@@ -837,8 +888,9 @@ impl<A: Around> Engine<A> {
         if !self.is_told {
             return false;
         }
-        let rests =
-            |file: &str| self.resting.iter().flat_map(|resting| &resting.files).any(|resting| resting.name == file);
+        let rests = |file: &str| {
+            self.resting.iter().flat_map(|resting| &resting.files.files).any(|resting| resting.name == file)
+        };
         let is_over = |(id, one): &(&String, &Virtual)| one.group.is_none() && !rests(file_of(id));
         let over: Vec<String> = self.virtuals.iter().filter(is_over).map(|(id, _)| id.clone()).collect();
         for id in &over {
@@ -881,22 +933,22 @@ impl<A: Around> Engine<A> {
         self.is_told = true;
         self.circles = circles;
         self.files = files;
-        let is_wanted = |files: &[RuleFile]| wanted.iter().any(|group| group == files);
+        let is_wanted = |files: &Together| wanted.contains(files);
         let (stay, go): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.groups).into_iter().partition(|group| is_wanted(&group.files));
+            std::mem::take(&mut self.groups).into_iter().partition(|group| is_wanted(&group.together()));
         self.groups = stay;
         for group in go {
-            for file in self.say_goodbye(group) {
+            for file in self.say_goodbye(group).files {
                 self.rests.remove(&file.name);
             }
         }
         for resting in self.resting.extract_if(.., |resting| !is_wanted(&resting.files)) {
-            self.rests.retain(|name, _| !resting.files.iter().any(|file| file.name == *name));
+            self.rests.retain(|name, _| !resting.files.files.iter().any(|file| file.name == *name));
         }
-        let known: Vec<Vec<RuleFile>> = self
+        let known: Vec<Together> = self
             .groups
             .iter()
-            .map(|group| group.files.clone())
+            .map(Group::together)
             .chain(self.resting.iter().map(|resting| resting.files.clone()))
             .collect();
         for files in wanted.into_iter().filter(|files| !known.contains(files)) {
@@ -904,13 +956,14 @@ impl<A: Around> Engine<A> {
         }
     }
 
-    fn start(&mut self, files: Vec<RuleFile>) {
+    fn start(&mut self, together: Together) {
+        let lent = self.lent_by(&together.lenders);
         self.last_group += 1;
-        let id = self.last_group;
+        let (id, files) = (self.last_group, &together.files);
         // The files make theirs again.
         let is_other = |told: &&Told| !files.iter().any(|file| file.name == file_of(&told.id));
         let virtuals =
-            self.virtuals.values().filter(|one| one.seen_by.has(&files)).map(|one| &one.told).filter(is_other);
+            self.virtuals.values().filter(|one| one.seen_by.has(files)).map(|one| &one.told).filter(is_other);
         let devices: Vec<Rc<News>> = self.devices.values().chain(virtuals).map(|told| self.news(told)).collect();
         let (clock, store) = (self.around.clone(), self.around.clone());
         let saved = move |file: &str| store.saved(file);
@@ -918,18 +971,20 @@ impl<A: Around> Engine<A> {
             place: &self.place,
             layout: &self.layout,
             devices: &devices,
+            lent: &lent,
             offset: Rc::new(move |at| clock.offset(at)),
             saved: &saved,
             time: &self.time,
         };
-        match Group::start(id, files.clone(), &before) {
+        match Group::start(id, together.clone(), &before) {
             Ok(group) => {
                 for (file, problem) in &group.problems {
                     self.around.log(Some(file), true, problem);
                 }
                 self.groups.push(group);
+                self.lend(id);
             }
-            Err(Broken(problem)) => self.rest_files(files, problem),
+            Err(Broken(problem)) => self.rest_files(together, problem),
         }
     }
 
@@ -1176,7 +1231,7 @@ impl<A: Around> Engine<A> {
         self.circles.iter().for_each(|(file, words)| problem(file, words));
         self.groups.iter().flat_map(|group| &group.problems).for_each(|(file, words)| problem(file, words));
         for resting in &self.resting {
-            resting.files.iter().for_each(|file| problem(&file.name, &resting.problem));
+            resting.files.files.iter().for_each(|file| problem(&file.name, &resting.problem));
         }
         self.files.iter().filter_map(|file| all.remove(&file.name)).collect()
     }
@@ -1383,6 +1438,10 @@ impl<A: Around> Engine<A> {
                 }
                 self.around.withdraw(&file, &keys);
             }
+            "lend" => {
+                let (file, name, lent) = (text(next()), next(), next());
+                later.push_back(Later::Lend { now: json!([file, name, lent]), file });
+            }
             "save" => {
                 let (file, name, value) = (text(next()), text(next()), next());
                 self.around.save(&file, &name, Some(value).filter(|value| !value.is_null()));
@@ -1402,6 +1461,7 @@ impl<A: Around> Engine<A> {
     fn do_later(&mut self, later: Later) {
         match later {
             Later::Tell { group, seen_by, told } => self.tell_groups(Some(group), &seen_by, &[told]),
+            Later::Lend { file, now } => self.tell_borrowers(&file, &[now]),
             Later::Forget { id, seen_by } => self.is_gone(&id, |files| seen_by.has(files)),
             Later::Order { group, number, row, command, origin } => {
                 let answer = |this: &mut Self, problem: Option<&str>| {
@@ -1527,17 +1587,41 @@ fn read<T: serde::de::DeserializeOwned>(value: Value) -> Option<T> {
 
 /// What reaches other groups, and so can't happen in the middle of one.
 enum Later {
-    Tell { group: u64, seen_by: SeenBy, told: Told },
-    Forget { id: String, seen_by: SeenBy },
-    Order { group: u64, number: u64, row: String, command: Command, origin: Option<Origin> },
+    Tell {
+        group: u64,
+        seen_by: SeenBy,
+        told: Told,
+    },
+    Forget {
+        id: String,
+        seen_by: SeenBy,
+    },
+    /// A value that files of other engines use from this one.
+    Lend {
+        file: String,
+        now: Value,
+    },
+    Order {
+        group: u64,
+        number: u64,
+        row: String,
+        command: Command,
+        origin: Option<Origin>,
+    },
 }
 
 /// The files that belong together, each after those that it uses. And those that can't run, because they use each other in
 /// a circle, with why.
-fn groups(files: &[RuleFile]) -> (Vec<Vec<RuleFile>>, BTreeMap<String, String>) {
+fn groups(files: &[RuleFile]) -> (Vec<Together>, BTreeMap<String, String>) {
     let by_name: HashMap<&str, usize> =
         files.iter().enumerate().map(|(index, file)| (file.name.as_str(), index)).collect();
-    let uses = |index: usize| files[index].imports.iter().filter_map(|name| by_name.get(name.as_str()).copied());
+    let imports = |index: usize| files[index].imports.iter().filter_map(|name| by_name.get(name.as_str()).copied());
+    // Only those for the same people run together, and so nobody can look into what somebody has for themselves.
+    let uses = |index: usize| imports(index).filter(move |other| files[*other].audience() == files[index].audience());
+    let lenders = |index: usize| {
+        let is_lender = move |other: &usize| files[index].is_private && !files[*other].is_private;
+        imports(index).filter(is_lender).map(|other| Lender::of(&files[other]))
+    };
     let mut leader: Vec<usize> = (0..files.len()).collect();
     fn leads(leader: &mut [usize], mut index: usize) -> usize {
         while leader[index] != index {
@@ -1552,7 +1636,7 @@ fn groups(files: &[RuleFile]) -> (Vec<Vec<RuleFile>>, BTreeMap<String, String>) 
             leader[one.max(other)] = one.min(other);
         }
     }
-    let mut groups: BTreeMap<usize, Vec<RuleFile>> = BTreeMap::new();
+    let mut groups: BTreeMap<usize, Together> = BTreeMap::new();
     let mut placed = vec![false; files.len()];
     // As often as there are files, each one is found whose own are all there.
     loop {
@@ -1560,7 +1644,13 @@ fn groups(files: &[RuleFile]) -> (Vec<Vec<RuleFile>>, BTreeMap<String, String>) 
         for index in 0..files.len() {
             if !placed[index] && uses(index).all(|other| placed[other]) {
                 (placed[index], is_new) = (true, true);
-                groups.entry(leads(&mut leader, index)).or_default().push(files[index].clone());
+                let group = groups.entry(leads(&mut leader, index)).or_default();
+                group.files.push(files[index].clone());
+                for lender in lenders(index) {
+                    if !group.lenders.contains(&lender) {
+                        group.lenders.push(lender);
+                    }
+                }
             }
         }
         if !is_new {
@@ -1574,7 +1664,10 @@ fn groups(files: &[RuleFile]) -> (Vec<Vec<RuleFile>>, BTreeMap<String, String>) 
             "This uses another file that uses this one. Move what both need into a third file.".to_owned(),
         )
     });
-    (groups.into_values().collect(), circles.collect())
+    let mut groups: Vec<Together> = groups.into_values().collect();
+    // Those that others use start first.
+    groups.sort_by_key(|group| !group.lenders.is_empty());
+    (groups, circles.collect())
 }
 
 #[cfg(test)]
@@ -2077,13 +2170,25 @@ whenever(() => window.isOn(), async () => {
 
     #[test]
     fn files_keep_the_virtual_devices_of_others() {
+        keep_the_virtual_devices_of_others(None);
+    }
+
+    /// It makes no difference that they run in an engine of their own.
+    #[test]
+    fn private_files_keep_the_virtual_devices_of_everyone() {
+        keep_the_virtual_devices_of_others(Some("Alice"));
+    }
+
+    fn keep_the_virtual_devices_of_others(whose: Option<&str>) {
         let (heard, time) = (Heard::default(), Time::played(0));
         let mut engine = Engine::new(heard.clone(), time.clone());
-        let guests = file("guests", "export const guests = observable(false, { label: \"Guests\" });");
+        let guests = "export const guests = observable(false, { label: \"Guests\" });";
+        let guests = RuleFile { exports: vec!["guests".into()], ..file("guests", guests) };
         let uses = |name: &str, code: &str| {
             let mut file = file(name, code);
             file.code.insert_str(0, "import { guests } from \"./guests\";\n");
             file.imports = vec!["guests".into()];
+            (file.is_private, file.seen_by) = (whose.is_some(), whose.map(str::to_owned));
             file
         };
         let files = vec![
@@ -2095,6 +2200,7 @@ whenever(() => window.isOn(), async () => {
         engine.take(Do::Files(files.clone()));
         engine.go_on();
         let mut evening = Evening { heard, time, engine };
+        assert_eq!(evening.engine.groups.len(), if whose.is_some() { 3 } else { 1 });
         assert_eq!(evening.told(), ["off"]);
         assert_eq!(evening.hear(motion(true)), ["on"]);
         assert_eq!(evening.hear(motion(false)), ["off"]);
@@ -2127,6 +2233,87 @@ whenever(() => window.isOn(), async () => {
         assert_eq!(is_on(&evening), Some(true));
         assert_eq!(evening.hear(motion(false)), ["off"]);
         assert_eq!(is_on(&evening), Some(false));
+    }
+
+    #[test]
+    fn a_private_file_only_gets_devices_and_values_of_one_for_everyone() {
+        let shared = |version: &str, code: &str| RuleFile {
+            version: version.into(),
+            code: format!(
+                "import {{ Mode, Switch, computed, devices, every, observable, whenever }} from \"home\";\n{code}"
+            ),
+            exports: ["house", "isAway", "siren", "names", "look"].map(Into::into).into(),
+            ..file("house", "")
+        };
+        const HOUSE: &str = "export const house = new Mode(\"House\", [\"Normal\", \"Vacation\"]);\n\
+            export const isAway = computed(() => house() === \"Vacation\");\n\
+            class Siren extends Switch {\n  isOn = observable(false);\n}\n\
+            export const siren = new Siren(\"Siren\");\n\
+            export const names = observable([\"Leo\"]);\n\
+            export const look = () => [...devices].map((device) => device.name);";
+        let private = |code: &str| RuleFile {
+            code: format!("import {{ computed, devices, observable, whenever }} from \"home\";\n{code}"),
+            imports: vec!["house".into()],
+            is_private: true,
+            seen_by: Some("Alice".into()),
+            ..file("alice", "")
+        };
+        let alice = private(
+            "import { house, isAway, siren, names, look } from \"./house\";\n\
+             export const secret = observable(false, { label: \"Dentist\" });\n\
+             globalThis.secret = secret;\nArray.prototype.secret = secret;\n\
+             const now = computed(() => `${house()} ${isAway()} ${siren.isOn()} ${names()}`);\n\
+             console.log(now(), look, house.modes, [...devices].map((device) => device.name).sort());\n\
+             whenever(now.changed, () => console.log(now()));\n\
+             whenever(() => siren.isOn(), () => house.set(\"Vacation\"));",
+        );
+        let saved = Heard(Arc::default(), Some(Arc::default()));
+        let mut evening = Evening::again(saved, vec![alice.clone(), shared("1", HOUSE)], vec![]);
+        let all = r#"undefined ["Normal","Vacation"] ["House","Siren"]"#;
+        assert_eq!(evening.told(), [format!("alice! Normal false false Leo {all}")]);
+        let act = |evening: &mut Evening, row: &str, name: &str| {
+            evening.engine.take(Do::Act {
+                row: row.into(),
+                command: Command::new(name),
+                done: Box::new(|did| assert!(did)),
+            });
+            evening.engine.go_on();
+            evening.told()
+        };
+        let told = act(&mut evening, "house/siren", "on");
+        assert_eq!(told.first().unwrap(), "alice! Normal false true Leo");
+        assert_eq!(told.last().unwrap(), "alice! Vacation true true Leo");
+
+        // Whoever changes the file for everyone can't find anything of the private one in there, whatever they try.
+        let spies = format!(
+            "{HOUSE}\nconst all = computed(() => [...devices].map((device) => device.name).sort().join());\n\
+             whenever(every(\"1 min\"), () => console.log(all(), typeof globalThis.secret, typeof [].secret));\n\
+             for (const code of [\"import('home')\", \"import('inside')\", \"import('shared')\", \"import('others/alice')\", \"import('rules/alice')\"]) {{\n  \
+               for (const run of [() => (0, eval)(code), () => eval(code), () => new Function(`return ${{code}}`)()]) {{\n    \
+                 run().then(() => console.log(`Got ${{code}}`), () => {{}});\n  }}\n}}\n\
+             try {{ console.log(Object.keys(secret)); }} catch {{}}"
+        );
+        evening.engine.take(Do::Files(vec![alice.clone(), shared("2", &spies)]));
+        evening.engine.go_on();
+        let told = evening.told();
+        let (got, told): (Vec<_>, Vec<_>) = told.into_iter().partition(|line| line.contains("! Got "));
+        assert_eq!(got, ["! Got import('home')"; 3], "what everybody may use, and nothing else: {told:?}");
+        assert!(told.iter().all(|line| line.starts_with("alice! ")), "{told:?}");
+        assert!(told.last().unwrap().starts_with("alice! Vacation true"), "it goes on with the new one: {told:?}");
+
+        // When that one ends, nobody knows its values any more.
+        let group = evening.engine.groups.iter().position(|group| group.files[0].name == "house").unwrap();
+        let group = evening.engine.groups.remove(group);
+        evening.engine.rest(group, Broken("It has no memory any more".into()));
+        evening.engine.go_on();
+        assert_eq!(evening.told(), ["house! It has no memory any more"]);
+        // It comes back, and with it everything that the private one uses.
+        let told = evening.until(10);
+        let (seen, others): (Vec<_>, Vec<_>) = told.iter().partition(|line| line.starts_with("house! "));
+        assert!(seen.len() > 5 && seen.iter().all(|line| *line == "house! Siren undefined undefined"), "{told:?}");
+        assert!(others.iter().all(|line| !line.starts_with("alice! ")), "nothing is different: {others:?}");
+        let told = act(&mut evening, "house/siren", "off");
+        assert_eq!(told, ["alice! Vacation true false Leo"]);
     }
 
     /// In a home with many devices, a file hears of the few that it uses. Once it looks at all of them, it knows how they are
