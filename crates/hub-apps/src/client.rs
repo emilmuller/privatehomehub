@@ -1,13 +1,13 @@
 //! Finds out who an app is. Its id is the address of its description, so the website there vouches for it.
 
-use std::time::Duration;
+use std::{net::IpAddr, time::Duration};
 
 use futures::StreamExt;
 use hub_internet::{check_public, only_public_internet};
 use hub_protocol::clean_name;
+use hub_web::visitors::Visitors;
 use reqwest::{Client as Http, Url, header::ACCEPT, redirect::Policy};
 use serde::Deserialize;
-use tokio::sync::Semaphore;
 
 const LARGEST: usize = 64 * 1024;
 
@@ -15,7 +15,7 @@ pub struct Clients {
     http: Http,
     only_public: bool,
     /// Anybody who reaches the hub can make it look up an app, but only a few at a time.
-    at_once: Semaphore,
+    at_once: Visitors,
 }
 
 /// An app, as its website describes it.
@@ -49,16 +49,17 @@ impl Clients {
             .redirect(Policy::none())
             .referer(false);
         let http = if only_public { only_public_internet(http) } else { http };
-        Ok(Self { http: http.build()?, only_public, at_once: Semaphore::new(8) })
+        Ok(Self { http: http.build()?, only_public, at_once: Visitors::new(16, 2) })
     }
 
     /// The error is for the person who looks at the page.
-    pub async fn find(&self, client_id: &str) -> Result<Client, String> {
+    pub async fn find(&self, client_id: &str, place: IpAddr) -> Result<Client, String> {
         let url = self.address(client_id).ok_or(
             "This app doesn't identify itself in a supported way. Its client ID has to be the URL of its metadata. \
              You can connect it with an app password instead, which you create in Private Home Hub.",
         )?;
         let website = url.host_str().unwrap_or_default().to_owned();
+        let _visit = self.at_once.enter(place).ok_or("Too many apps are trying to connect. Try again in a moment.")?;
         let text = self.fetch(url).await.map_err(|error| {
             tracing::info!("The description of the app {client_id} cannot be read: {error}");
             format!("The hub couldn't load the details of this app from {website}. Try again in a moment.")
@@ -75,7 +76,6 @@ impl Clients {
     }
 
     async fn fetch(&self, url: Url) -> anyhow::Result<String> {
-        let _turn = self.at_once.acquire().await?;
         let response = self.http.get(url).header(ACCEPT, "application/json").send().await?;
         anyhow::ensure!(response.status() == 200, "the website responded with {}", response.status());
         let mut text = Vec::new();

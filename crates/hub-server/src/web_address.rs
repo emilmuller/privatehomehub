@@ -365,6 +365,13 @@ impl AtAddress {
             // Different ways of not working are one trouble, and it began with the first.
             let is_same = matches!(state, AddressState::Works) == matches!(now.state, AddressState::Works);
             let since = if is_same { now.since } else { Timestamp::now() };
+            // Without the address, because people send the log to others.
+            match &state {
+                AddressState::Works => tracing::info!("The web address works"),
+                AddressState::Fails { .. } => tracing::warn!("The web address doesn't lead to the hub"),
+                _ if !is_same => tracing::warn!("The web address doesn't work at the moment"),
+                _ => {}
+            }
             *now = Now { state, since, expires };
         }
         self.0.live.tell(To::Everyone, AWAY);

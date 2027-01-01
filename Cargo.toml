@@ -37,6 +37,7 @@ hub-dates = { path = "crates/hub-dates" }
 hub-dav = { path = "crates/hub-dav" }
 hub-disk = { path = "crates/hub-disk" }
 hub-earth = { path = "crates/hub-earth" }
+hub-events = { path = "crates/hub-events" }
 hub-gpu = { path = "crates/hub-gpu" }
 hub-crypto = { path = "crates/hub-crypto" }
 hub-thread = { path = "crates/hub-thread" }

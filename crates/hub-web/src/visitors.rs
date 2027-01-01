@@ -1,4 +1,5 @@
-//! People who are not signed in and keep a connection open. Anybody on the internet can do that, so there is an end to it.
+//! People who are not signed in and keep a connection open, or something of theirs waiting here. Anybody on the internet can
+//! do that, so there is an end to it, and nobody takes the room of all the others.
 
 use std::{
     collections::HashMap,

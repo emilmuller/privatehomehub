@@ -174,7 +174,7 @@ fn way(trust: Trust, name: Option<AwayKey>) -> Result<Arc<Way>, Error> {
 }
 
 fn unreachable(error: hub_web_way::WayError) -> Error {
-    tracing::debug!(%error, "the hub does not answer");
+    tracing::warn!(%error, "the page did not get to its hub");
     Error::Unreachable
 }
 

@@ -364,6 +364,30 @@ fn a_lamp_that_shines_all_over_has_its_own_paint() -> Result<()> {
 }
 
 #[test]
+fn a_lantern_has_its_bulb_between_its_bars() -> Result<()> {
+    let [_, mut flat] = homes()?;
+    flat.paints.insert("iron".into(), flat.paints["oak"].clone());
+    flat.floors[0].lamps = serde_json::from_value(serde_json::json!([
+        { "name": "Lantern", "kind": "lantern", "at": [[4, 2, 1.5]], "size": 0.3, "paint": "iron" },
+    ]))?;
+    let model = Model::new(&flat);
+    let around = |paint: &str| {
+        let corners = painted(&model, paint).flat_map(|(corners, _)| corners);
+        corners.fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), at| (low.min(at), high.max(at)))
+    };
+    let (box_, bulb) = (around("iron"), around("bulb"));
+    assert!(bulb.0.cmpgt(box_.0).all() && bulb.1.cmplt(box_.1).all(), "{bulb:?} isn't in {box_:?}");
+    // Only thin bars stand in front of the bulb.
+    for (corners, _) in painted(&model, "iron").filter(|(corners, _)| corners.iter().all(|at| at.y < bulb.0.y)) {
+        let [low, high] = [Vec3::min, Vec3::max].map(|pick| corners.into_iter().reduce(pick).unwrap_or_default());
+        let beside_it = low.z < bulb.1.z && high.z > bulb.0.z;
+        assert!(!beside_it || high.x - low.x < 0.01, "{low} to {high} covers the bulb");
+    }
+    assert_eq!(model.lights.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn stairs_end_at_the_edge_of_the_floor() -> Result<()> {
     let [_, mut flat] = homes()?;
     flat.paints.insert("step".into(), flat.paints["oak"].clone());

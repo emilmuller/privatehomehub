@@ -1,11 +1,13 @@
 //! An app asks to be let in, in a browser. The page only shows a code. Whoever wants the app in types that code into
 //! Private Home Hub, sees who is asking and what for, and decides there.
 
+use std::net::SocketAddr;
+
 use axum::{
     Extension, Json, Router,
-    extract::{Path, Query, State},
+    extract::{ConnectInfo, Path, Query, State},
     http::{
-        HeaderName, StatusCode,
+        HeaderMap, HeaderName, StatusCode,
         header::{CONTENT_SECURITY_POLICY, LOCATION, REFERRER_POLICY},
     },
     response::{Html, IntoResponse, Response},
@@ -14,6 +16,7 @@ use axum::{
 use data_encoding::BASE64URL_NOPAD;
 use hub_crypto::secret::new_secret;
 use hub_protocol::apps::Allowed;
+use hub_web::visitors::place;
 use reqwest::Url;
 use serde::Serialize;
 
@@ -39,11 +42,13 @@ impl Asked {
 async fn ask(
     State(apps): State<Apps>,
     Extension(Reached(issuer)): Extension<Reached>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Query(asked): Query<Vec<(String, String)>>,
 ) -> Response {
-    let asked = Asked(asked);
+    let (asked, place) = (Asked(asked), place(from, &headers));
     let client_id = asked.get("client_id").unwrap_or_default();
-    let client = match apps.0.clients.find(client_id).await {
+    let client = match apps.0.clients.find(client_id, place).await {
         Ok(client) => client,
         Err(words) => return stop(&words),
     };
@@ -75,13 +80,9 @@ async fn ask(
     }
     wish.challenge = challenge.into();
 
-    let hub = match apps.0.vault.hub().await {
-        Ok(hub) => hub.name,
-        Err(error) => return hub_web::ApiError::from(error).into_response(),
-    };
     let (name, website) = (wish.name.clone(), wish.website.clone());
-    match apps.0.requests.add(wish) {
-        Some((page, code)) => show_code(&hub, &name, &website, &code, &page),
+    match apps.0.requests.add(wish, place) {
+        Some((page, code)) => show_code(&name, &website, &code, &page),
         None => stop("Too many apps are waiting for approval. Try again in ten minutes."),
     }
 }
@@ -130,12 +131,13 @@ async fn waiting(State(apps): State<Apps>, Path(page): Path<String>) -> Response
     }
 }
 
-fn show_code(hub: &str, name: &str, website: &str, code: &str, page: &str) -> Response {
+/// Anybody on the internet can open this page, so it doesn't say whose hub it is.
+fn show_code(name: &str, website: &str, code: &str, page: &str) -> Response {
     let nonce = new_secret();
     // Every value is put in once, so what an app calls itself cannot bring in another placeholder.
     let html = fill(
         include_str!("connect.html"),
-        &[("nonce", &nonce), ("hub", hub), ("name", name), ("website", website), ("code", code), ("page", page)],
+        &[("nonce", &nonce), ("name", name), ("website", website), ("code", code), ("page", page)],
     );
     let policy = format!(
         "default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; connect-src 'self'; \

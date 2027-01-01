@@ -98,6 +98,12 @@ impl Door {
         self.place()
     }
 
+    /// Done once the hub is connected to a relay, so that devices find it from anywhere.
+    pub fn online(&self) -> impl Future<Output = ()> + Send + use<> {
+        let endpoint = self.endpoint.clone();
+        async move { endpoint.online().await }
+    }
+
     /// Rings when the hub can be found somewhere else than before.
     pub fn moved(&self) -> Arc<Notify> {
         self.moved.clone()

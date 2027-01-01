@@ -1,0 +1,231 @@
+What somebody may change in a browser, which may be on a computer that others use too. A test asks about everything that
+changes something and is not in `is_lasting` of `hub-web`, so whoever adds a feature decides here. It belongs in
+`is_lasting` if it could let a person, a program, an AI model or another home in for longer than the browser stays signed
+in, if it shows a secret, or if nobody could make up for it later.
+
+# All of it, because it is about what people keep in the hub, and others at home see and undo it
+/.well-known
+/albums
+/assistant
+/attachments
+/background
+/calendar
+/calendars
+/changes
+/chats
+/circles
+/contacts
+/customizations
+/features
+/files
+/folders
+/home
+/lent
+/mail
+/map
+/old-chats
+/papers
+/photos
+/places
+/posts
+/screens
+/talk
+/things
+/to-dos
+/trash
+/uploads
+/wall
+/wiki
+
+# It only looks, tries or stops something
+POST /access
+POST /access/now
+POST /ai/conversations/{id}/stop
+POST /ai/models
+POST /ai/own/models
+POST /ai/sharing/check
+PUT /ai/sharing/check/{id}
+DELETE /ai/troubles
+POST /data
+POST /hub/updates/look
+POST /hub/web-address/look
+POST /links/inspect
+POST /search
+POST /search/closest
+POST /search/entry
+POST /search/models/offers
+
+# It takes a right away, or turns something down
+DELETE /accounts/services/{id}
+DELETE /accounts/{id}
+DELETE /accounts/{id}/parts/{part}
+POST /ai/permissions/remove
+DELETE /apps/{id}
+DELETE /auth/code
+POST /auth/lock
+POST /auth/sign-out
+DELETE /backups/home
+DELETE /computers/arriving/{id}
+DELETE /connectors/{id}
+DELETE /devices/{id}
+DELETE /emergency-access/contacts/{person}
+POST /emergency-access/contacts/{person}/deny
+DELETE /emergency-access/to/{person}
+DELETE /homes/invitations/{id}
+DELETE /homes/received/{id}
+DELETE /homes/{id}
+DELETE /homes/{id}/shares/{share}
+DELETE /passkeys/{id}
+DELETE /people/{id}/account
+DELETE /people/{id}/carers
+DELETE /people/{id}/devices/{device}
+DELETE /people/{id}/requests/{request}
+DELETE /plugins/{id}
+DELETE /recovery/contacts/{person}
+DELETE /recovery/requests/{id}
+DELETE /shares/{area}/{item}/homes/{home}
+DELETE /shares/{area}/{item}/link
+
+# It waits for a yes, on one of their own devices or from somebody else
+POST /ai/calls/{id}/answer
+POST /computers/arrive
+POST /computers/arrive/{id}
+POST /computers/arrive/{id}/number
+POST /computers/arriving/{id}/choose
+POST /emergency-access/to/{person}
+
+# It is part of signing in, or of an invitation that somebody already has
+POST /auth/approval
+POST /auth/confirm
+POST /auth/login/code
+POST /auth/login/finish
+POST /auth/login/start
+POST /auth/passkey/finish
+POST /auth/passkey/start
+POST /auth/register/finish
+POST /auth/register/start
+PUT /hub/way
+POST /setup/backups
+POST /setup/restore
+
+# Other apps and other homes ask for these at doors of their own
+POST /card
+POST /changed
+POST /goodbye
+POST /meet
+POST /oauth/revoke
+POST /oauth/token
+POST /ready
+
+# It brings in only what belongs to the person, and they can end it from any device
+POST /accounts
+POST /accounts/begin
+POST /accounts/find
+POST /accounts/finish
+POST /accounts/{id}/parts/{part}
+POST /ai/websites
+PATCH,DELETE /ai/websites/{id}
+POST /ai/websites/{id}/cancel
+POST /ai/websites/{id}/done
+POST /sources
+POST,DELETE /sources/{id}
+POST /sources/{id}/look
+
+# It goes to people and homes that have access already
+PUT /shares/{area}/{item}/audience
+PUT /shares/{area}/{item}/homes/{home}
+
+# They talk to the assistant, or say how it works for them
+POST /ai/computer/asked/{id}
+POST /ai/computer/calls/{id}
+POST /ai/computer/commands
+POST /ai/computer/news/{conversation}
+PUT /ai/computer/parcels/{id}
+POST /ai/computer/ready
+POST /ai/computers/{id}/ask
+POST /ai/computers/{id}/keep
+POST /ai/conversations
+POST /ai/conversations/bring
+PATCH,DELETE /ai/conversations/{id}
+POST /ai/conversations/{id}/browser
+POST /ai/conversations/{id}/continue
+POST /ai/conversations/{id}/messages
+POST /ai/conversations/{id}/pieces/{call}
+POST /ai/conversations/{id}/undo
+POST /ai/documents/{file}
+PUT /ai/autonomy
+PUT /ai/autonomy/area
+PUT /ai/autonomy/household
+PUT /ai/effort
+POST /ai/ideas/look
+POST /ai/ideas/{id}/answer
+POST /ai/ideas/{id}/undo
+PUT /ai/in-view
+POST /ai/messages
+PUT /ai/model
+POST /ai/notifications/read
+POST /ai/programs/picture
+POST /ai/projects
+PATCH,DELETE /ai/projects/{id}
+POST /ai/projects/{id}/things
+DELETE /ai/projects/{id}/things/{thing}
+DELETE /ai/queued/{id}
+PUT /ai/ready
+POST /ai/schedules
+POST /ai/schedules/bring
+PATCH,DELETE /ai/schedules/{id}
+PUT /ai/sees
+POST /ai/tidy
+PUT /ai/uses
+PUT /ai/uses/home
+POST /notices/bring-back
+POST /notices/press
+POST /notices/take-back
+POST /notices/wave-off
+
+# They take care of the home or the hub, and can change it back
+POST /ai/restore-points/{id}/restore
+POST /backups/run
+POST /backups/{id}/bring-back
+PUT /devices/{id}/name
+POST,DELETE /house/adding
+POST /house/adding/{id}/air
+POST /house/appliances
+PATCH,DELETE /house/appliances/{id}
+POST /house/automations
+POST /house/automations/check
+POST /house/automations/old/{id}/set-up
+DELETE /house/automations/old/{id}
+POST /house/automations/preview
+POST /house/automations/versions/{id}/restore
+DELETE /house/automations/{id}
+POST /house/automations/{id}/devices/{device}/do
+POST /house/floors
+PATCH,DELETE /house/floors/{id}
+POST /house/import
+PATCH,DELETE /house/import/{id}
+POST /house/import/{id}/finish
+POST /house/import/{id}/look
+POST /house/rooms
+PATCH,DELETE /house/rooms/{id}
+PUT /house/rooms/{id}/heating
+POST /house/updates
+PATCH,DELETE /house/{id}
+POST /house/{id}/do
+POST,DELETE /house/{id}/update
+PUT /hub/name
+PUT /hub/start-by-itself
+PUT /hub/updates/automatic
+POST /hub/updates/install
+POST /people
+DELETE /people/{id}
+POST /people/{id}/account/restore
+PUT /people/{id}/at-home
+PUT /people/{id}/birthday
+PUT,DELETE /people/{id}/face
+PUT /people/{id}/name
+PUT,DELETE /people/{id}/picture
+PUT /people/{id}/ways
+POST /restore-points
+DELETE /restore-points/{id}
+POST /restore-points/{id}/restore

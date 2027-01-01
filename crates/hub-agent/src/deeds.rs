@@ -2627,6 +2627,32 @@ mod ",
     }
 
     #[test]
+    fn somebody_thought_about_all_that_a_browser_can_change() {
+        let (mut areas, mut fine) = (BTreeSet::new(), BTreeSet::new());
+        for line in include_str!("deeds/in_browsers.txt").lines() {
+            if let Some((methods, path)) = line.split_once(" /").filter(|_| !line.starts_with('#')) {
+                fine.extend(methods.split(',').map(|method| format!("{method} {}", plain(&format!("/{path}")))));
+            } else if line.starts_with('/') {
+                areas.insert(line);
+            }
+        }
+        let area = |path: &str| path.split('/').nth(1).map(|area| format!("/{area}")).unwrap_or_default();
+        let changes: BTreeSet<_> = answered().into_iter().filter(|route| !route.starts_with("GET ")).collect();
+        let is_lasting = |route: &str| {
+            route.split_once(' ').is_some_and(|(method, path)| hub_web::is_lasting(method, &format!("/v1{path}")))
+        };
+        let in_areas = |route: &&String| areas.contains(area(route).as_str());
+        let twice: Vec<_> = changes.iter().filter(|route| is_lasting(route) && fine.contains(*route)).collect();
+        assert!(twice.is_empty(), "these are in `is_lasting` already: {twice:#?}");
+        let refused: Vec<_> = changes.iter().filter(in_areas).filter(|route| is_lasting(route)).collect();
+        assert!(refused.is_empty(), "some of this area is in `is_lasting`, so list the rest one by one: {refused:#?}");
+        let gone: Vec<_> = fine.difference(&changes).collect();
+        assert!(gone.is_empty(), "the hub does not answer these any more: {gone:#?}");
+        let open: Vec<_> = changes.difference(&fine).filter(|route| !is_lasting(route) && !in_areas(route)).collect();
+        assert!(open.is_empty(), "may somebody do this in a browser? Read in_browsers.txt: {open:#?}");
+    }
+
+    #[test]
     fn requests_are_put_together() {
         let id = Uuid::from_u128(7);
         let made = find("people.rename").unwrap().request(given(json!({ "id": id, "name": "Leo" })), "UTC").unwrap();
