@@ -1,0 +1,54 @@
+name: Try lamps
+
+# Only on this branch: opens the app on a real Windows with a test home, uses lamps on smart plugs with a real mouse and
+# keyboard, and puts the pictures of it into the log.
+on:
+  push:
+    branches: ["claude/project-thread-5vlj29"]
+    paths: [".github/workflows/lamps.yml", ".github/try/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          cargo build --locked --bin homehub --bin homehub-test-home --bin hub-pretend-house
+          mkdir programs && cp target/debug/{homehub,homehub-test-home,hub-pretend-house}.exe programs/
+          cp target/debug/*.dll programs/ || true
+          ls -la programs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs
+          path: programs
+          retention-days: 2
+
+  try:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/get-postgres.sh
+      - uses: actions/download-artifact@v7
+        with:
+          name: programs
+          path: programs
+      - run: pip install --quiet uiautomation pyautogui pillow
+      - shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - run: python -u .github/try/lamps.py
