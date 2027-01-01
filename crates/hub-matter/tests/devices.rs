@@ -1,14 +1,14 @@
 //! A controller with devices that only exist in memory. They speak real Matter.
 
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 use hub_matter::{
-    Attribute, Controller, Heard, Keys, MatterError, State, Value, Where,
+    Attribute, Controller, Heard, Keys, MatterError, Pace, State, Value, Where,
     pretend::{Fault, Model, Network, Pretend},
 };
 use tokio::{
     sync::mpsc::{UnboundedReceiver, unbounded_channel},
-    time::{Instant, timeout},
+    time::{Instant, sleep, timeout},
 };
 
 const PLUG: u16 = 0x010A;
@@ -29,6 +29,14 @@ fn house() -> House {
     let (say, heard) = unbounded_channel();
     let controller = Controller::start(&keys, wire, say).unwrap();
     House { network, keys, controller, heard }
+}
+
+/// Which device has just connected.
+fn is_connected(heard: &Heard) -> Option<u64> {
+    match heard {
+        Heard::Contact { node, contact } if contact.state == State::Connected => Some(*node),
+        _ => None,
+    }
 }
 
 impl House {
@@ -180,6 +188,50 @@ async fn a_silent_device_holds_up_nobody() {
     house.controller.place(1, Some(broken.place));
     house.until_connected(1).await;
     house.controller.command((1, 1, ON_OFF, 1), Value::NOTHING, false).await.unwrap();
+}
+
+/// Messages to a device that sleeps are repeated only after a long time, and the first ones may have been lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_says_that_it_is_there_is_connected_at_once() {
+    let mut house = house();
+    let mut sleepers = Vec::new();
+    for (node, fault) in [(5, Fault::Silent), (6, Fault::Mute)] {
+        let mut model = Model::switched("Sleeper", PLUG);
+        model.pace = Pace { idle: Some(20_000), ..Pace::default() };
+        let device = Pretend::start(&house.network, &house.keys, node, model).unwrap();
+        device.fault(fault);
+        house.controller.follow(node, None);
+        house.controller.place(node, Some(device.place));
+        sleepers.push(device);
+    }
+    sleep(Duration::from_secs(1)).await;
+    let began = Instant::now();
+    for device in &sleepers {
+        device.fault(Fault::None);
+        house.controller.place(device.node, Some(device.place));
+    }
+    let mut connected = BTreeSet::new();
+    while connected.len() < 2 {
+        connected.insert(house.until(is_connected).await);
+    }
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+}
+
+/// Somebody turns a lamp off and on again with the switch on the wall.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_was_without_power_for_a_moment_is_connected_again() {
+    let mut house = house();
+    let _lamp = house.add(8, Model::switched("Lamp", PLUG));
+    house.until_connected(8).await;
+    sleep(Duration::from_secs(3)).await;
+
+    let began = Instant::now();
+    let lamp = Pretend::start(&house.network, &house.keys, 8, Model::switched("Lamp", PLUG)).unwrap();
+    house.controller.place(8, Some(lamp.place));
+    house.until_connected(8).await;
+    assert!(began.elapsed() < Duration::from_secs(15), "{:?}", began.elapsed());
+    lamp.set(1, ON_OFF, 0, true.into());
+    house.until_on(8, true).await;
 }
 
 /// Such as one that a border router used to reach, which is gone.

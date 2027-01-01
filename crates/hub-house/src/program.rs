@@ -231,8 +231,8 @@ async fn keep_antenna(home: &SmartHome, house: &House, named: Option<&str>, ende
                 (wait, last_problem) = (FIRST_WAIT, String::new());
                 let mut state = network.state();
                 tokio::select! {
-                    () = async { while state.changed().await.is_ok() {} } => tracing::warn!("The antenna is gone"),
-                    () = is_over(ended.clone()) => return network.leave().await,
+                    () = say_role(&mut state) => tracing::warn!("The antenna is gone"),
+                    () = is_over(ended.clone()) => return network.stop().await,
                 }
             }
             Err(error) => {
@@ -249,6 +249,22 @@ async fn keep_antenna(home: &SmartHome, house: &House, named: Option<&str>, ende
             // Somebody may have just connected it.
             () = home.wants_thread() => wait = FIRST_WAIT,
             () = is_over(ended.clone()) => return,
+        }
+    }
+}
+
+/// Writes down what this home is in the Thread network, which explains much when devices can't be reached. Ends when the
+/// antenna is gone.
+async fn say_role(state: &mut watch::Receiver<hub_thread::State>) {
+    let mut before = None;
+    while state.changed().await.is_ok() {
+        let state = state.borrow_and_update();
+        let now = Some((state.role, state.short_address));
+        if before != now {
+            before = now;
+            let children = state.neighbors.iter().filter(|neighbor| neighbor.is_child).count();
+            let (role, place) = (state.role, format!("{:04x}", state.short_address));
+            tracing::info!(?role, place, routers = state.routers.len(), children, "Role in the Thread network");
         }
     }
 }

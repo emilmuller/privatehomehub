@@ -25,6 +25,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - When you turn on a lamp or set the heating yourself, automations leave it alone for a while. The device shows until when, and you can resume the automation sooner. It works the same at the switch on the wall.
 - A heater that an automation controls doesn't stay on when nobody is in control: it turns off if its sensor is silent for 15 minutes, and within half an hour after the automation or the hub has stopped. When everything works again, the automation continues. If you delete the automation, the heater turns off immediately.
 - If a device hasn't answered for a day, administrators see a message with all devices that are offline. For a sensor that would warn you of smoke, gas or water, the message comes after 2 hours.
+- After a restart of the hub, sensors, buttons and blinds with a battery are connected again sooner. A lamp that someone switched off at the wall for a moment is connected again within seconds.
 - Backups now contain your smart home: its devices, the recorded history and the keys of the Matter and Thread networks. After a restore, you don't have to add your devices again.
 - Widgets for single devices: put a lamp, the heating or a sensor on the desktop or on Home. The widget shows how it is right now, and you can control it there. Larger widgets have more controls and a graph of the last day.
 - Posts: when something follows from a post or a note, the assistant now offers to do it more often, such as adding milk to the shopping list.
