@@ -126,11 +126,14 @@ fn paints(model: &Model, home: &Home) -> Vec<f32> {
             Pattern::RoofTiles => 5.,
             Pattern::Concrete => 6.,
             Pattern::Grass => 7.,
+            Pattern::Stone => 8.,
+            Pattern::Leaves => 9.,
         };
         let mut row = linear(&paint.colour).to_vec();
         row.push(paint.shine);
         row.extend(linear(paint.second.as_deref().unwrap_or(&paint.colour)));
         row.extend([pattern, paint.size.x, paint.size.y, paint.turned.to_radians(), paint.clear]);
+        row.extend([paint.from.x, paint.from.y, 0., 0.]);
         row
     };
     model.paints.iter().flat_map(paint).collect()

@@ -7,7 +7,7 @@ use glam::{Quat, Vec2, Vec3};
 use crate::{
     area::Area,
     fixtures,
-    home::{Bars, Lamp, LampKind, Opening, OpeningKind, Shape, Thing},
+    home::{Bars, Column, Hand, Lamp, LampKind, Opening, OpeningKind, Shape, Thing},
     model::{FaceKind, Light, Look, Model, PieceKind, Post, Sheet, Sunk},
 };
 
@@ -153,10 +153,10 @@ pub(crate) fn sweep(model: &mut Model, frame: Frame, profile: &[Vec2], look: Loo
 
 /// Something round: radius and height of its outline, from the bottom to the top.
 pub(crate) fn turned(model: &mut Model, frame: Frame, outline: &[Vec2], look: Look) {
-    turned_part(model, frame, outline, [0., 360.], look);
+    turned_part(model, frame, outline, ([0., 360.], 1.), look);
 }
 
-fn turned_part(model: &mut Model, frame: Frame, outline: &[Vec2], part: [f32; 2], look: Look) {
+fn turned_part(model: &mut Model, frame: Frame, outline: &[Vec2], (part, oval): ([f32; 2], f32), look: Look) {
     let widest = outline.iter().map(|point| point.x).fold(0., f32::max);
     let [from, to] = part.map(f32::to_radians);
     let steps = (((widest * 90.).sqrt() * 9.).clamp(8., 72.) * (to - from).abs() / TAU).ceil().max(2.) as usize;
@@ -164,8 +164,8 @@ fn turned_part(model: &mut Model, frame: Frame, outline: &[Vec2], part: [f32; 2]
         let edge = |step: usize| {
             let angle = (to - from) * step as f32 / steps as f32;
             let (sin, cos) = (from + angle).sin_cos();
-            let normal = Vec2::new(cos, sin);
-            (normal * radius, normal, angle * widest)
+            let normal = Vec2::new(cos, sin / oval).normalize();
+            (Vec2::new(cos, sin * oval) * radius, normal, angle * widest)
         };
         (0..=steps).map(edge).collect()
     });
@@ -217,6 +217,20 @@ pub(crate) fn opening(
     if outer {
         bar(model, 0., wide - 2. * thick, low, thick);
     }
+    if !outer && opening.kind == OpeningKind::Door {
+        // The boards on the wall around it, on both sides.
+        let (broad, flat) = (0.06, 0.016);
+        for side in [-1., 1.] {
+            let front = side * (deep as f32 + flat) / 2.;
+            let size = Vec3::new(broad, flat, high - low + broad - 0.015);
+            for right in [-1., 1.] {
+                let right = right * (wide / 2. + broad / 2. - 0.015);
+                block(model, at(right, low).moved(0., front, 0.), size, look, true);
+            }
+            let size = Vec3::new(wide - 0.03, flat, broad);
+            block(model, at(0., high - 0.015).moved(0., front, 0.), size, look, true);
+        }
+    }
     let inside = [low + if outer { thick } else { 0.005 }, high - thick];
     if let Some(leaf) = &opening.leaf {
         let look = Look::new(leaf, piece);
@@ -250,19 +264,29 @@ pub(crate) fn opening(
     let free = wide - 2. * thick - between * (count - 1) as f32;
     for index in 0..count {
         let pane = free * opening.panes.get(index).copied().unwrap_or(total) / total;
-        let edge = 0.03;
-        // Each pane has a narrow frame of its own, a little further out.
+        // Each pane has a narrow frame of its own, a little further out. One that can be opened has a wider frame that is
+        // further in, and a handle.
+        let sash = opening.opens.iter().find(|sash| sash.pane == index);
+        let (edge, thick, out) = if sash.is_some() { (0.05, 0.08, -0.022) } else { (0.022, 0.06, 0.012) };
         for side in [0., 1.] {
             let right = from + edge / 2. + side * (pane - edge);
-            block(
-                model,
-                at(right, inside[0]).moved(0., 0.012, 0.),
-                Vec3::new(edge, 0.06, inside[1] - inside[0]),
-                look,
-                true,
-            );
-            let z = inside[0] + side * (inside[1] - inside[0] - edge);
-            block(model, at(from + pane / 2., z).moved(0., 0.012, 0.), Vec3::new(pane, 0.06, edge), look, true);
+            let high = inside[1] - inside[0];
+            block(model, at(right, inside[0]).moved(0., out, 0.), Vec3::new(edge, thick, high), look, true);
+            let z = inside[0] + side * (high - edge);
+            let size = Vec3::new(pane - 2. * edge, thick, edge);
+            block(model, at(from + pane / 2., z).moved(0., out, 0.), size, look, true);
+        }
+        if let Some(sash) = sash {
+            let right = match sash.handle {
+                Hand::Left => from + edge / 2.,
+                Hand::Right => from + pane - edge / 2.,
+            };
+            let high = if opening.from > 0.3 { (inside[0] + inside[1]) / 2. } else { low + 1.05 };
+            let look = Look::new("handle", piece);
+            let front = at(right, high).moved(0., out - thick / 2., 0.);
+            block(model, front.moved(0., -0.005, 0.), Vec3::new(0.026, 0.01, 0.06), look, true);
+            block(model, front.moved(0., -0.022, 0.02), Vec3::new(0.016, 0.026, 0.02), look, true);
+            block(model, front.moved(0., -0.041, -0.075), Vec3::new(0.018, 0.012, 0.115), look, true);
         }
         let corner = |right: f32, z: f32| at(from + right, z).at;
         let glass = [corner(0., inside[0]), corner(pane, inside[0]), corner(pane, inside[1]), corner(0., inside[1])];
@@ -366,11 +390,11 @@ impl Place<'_> {
                 }
                 block(model, frame, *size, Look::new(paint, piece), cut);
             }
-            Shape::Turned { outline, paint, part } => {
+            Shape::Turned { outline, paint, part, oval } => {
                 let widest = outline.iter().copied().fold(Vec2::ZERO, Vec2::max);
                 let size = Vec3::new(widest.x * 2., widest.x * 2., widest.y);
                 let (piece, _) = self.piece(model, thing, frame, size);
-                turned_part(model, frame, outline, part.unwrap_or([0., 360.]), Look::new(paint, piece));
+                turned_part(model, frame, outline, (part.unwrap_or([0., 360.]), *oval), Look::new(paint, piece));
             }
             Shape::Rod { along, thick, paint, bend } => {
                 let (piece, _) = self.piece(model, thing, frame, Vec3::ZERO);
@@ -388,30 +412,36 @@ impl Place<'_> {
                 let look = Look::new(paint, self.rest);
                 stairs(model, [*from, *to].map(|at| frame.point(at.x, at.y, at.z)), *wide, *steps, *open, look);
             }
-            Shape::Railing { along, high, bars, paint, until } => {
+            Shape::Railing { along, high, bars, paint, rail, until } => {
                 let along = along.iter().map(|at| frame.point(at.x, at.y, at.z)).collect::<Vec<_>>();
                 let until = until.map(|until| frame.at.z + until);
                 let look = Look::new(paint, self.rest);
                 for post in posts(thing, self.level) {
                     // There is only one where several railings meet, and it is as high as the highest of them.
+                    // It is as wide as it takes for all of them to end in it.
                     let all = model.posts.iter_mut().filter(|other| other.meets(&post)).collect::<Vec<_>>();
+                    let back = frame.turn.inverse();
+                    let places = all.iter().map(|other| (back * (other.foot - frame.at)).truncate());
+                    let (from, to) = places.fold((Vec2::MAX, Vec2::MIN), |(from, to), at| (from.min(at), to.max(at)));
                     let drawn = all.iter().any(|other| other.drawn);
                     let low = all.iter().map(|other| other.foot.z).fold(post.foot.z, f32::min);
                     let top = all.iter().map(|other| other.top).fold(post.top, f32::max);
                     all.into_iter().for_each(|other| other.drawn = true);
                     if !drawn {
-                        let frame = Frame { at: post.foot.truncate().extend(low), ..frame };
-                        block(model, frame, Vec3::new(POST, POST, top - low), look, false);
+                        let (middle, size) = ((from + to) / 2., to - from + POST);
+                        let frame = frame.moved(middle.x, middle.y, low - frame.at.z);
+                        block(model, frame, size.extend(top - low), look, false);
                     }
                 }
-                railing(model, &along, *high, until, *bars, look);
+                let rail = rail.as_deref().map_or(look, |rail| Look { paint: rail, ..look });
+                railing(model, &along, *high, until, *bars, [look, rail]);
             }
-            Shape::Cupboards { size, columns, paint, top, base, handles } => {
+            Shape::Cupboards { size, columns, paint, top, base, handles, grooves } => {
                 // Its back is at its place, so its middle is in front of that.
                 let middle = frame.moved(0., -size.y / 2., 0.);
                 let (piece, cut) = self.piece(model, thing, if hangs { frame } else { middle }, *size);
                 let paints = [top.as_deref(), handles.as_deref()];
-                cupboards(model, frame, *size, columns, *base, Look::new(paint, piece), paints, cut);
+                cupboards(model, frame, *size, (columns, *grooves), *base, Look::new(paint, piece), paints, cut);
             }
             Shape::Toilet { paint } => fixtures::toilet(model, frame, Look::new(paint, self.rest)),
             Shape::Basin { size, round, rim, paint, drain } => {
@@ -435,9 +465,9 @@ impl Place<'_> {
                 let look = Look::new(paint, known.unwrap_or(self.rest));
                 fixtures::tap(model, frame, *high, *reach, *square, look);
             }
-            Shape::Shower { high, square, paint } => {
+            Shape::Shower { high, square, hand, paint } => {
                 let piece = (self.hangs_on)(frame.at).map_or(self.rest, |(_, wall)| wall);
-                fixtures::shower(model, frame, *high, *square, Look::new(paint, piece));
+                fixtures::shower(model, frame, *high, *square, *hand, Look::new(paint, piece));
             }
             Shape::Oven { size, paint, trim } => {
                 let (piece, _) = self.piece(model, thing, frame, Vec3::new(size.x, 0.02, size.y));
@@ -486,26 +516,31 @@ impl Place<'_> {
             let mut at = *at + lift;
             let plane = (self.ceiling)(at.truncate());
             let on_ceiling = matches!(lamp.kind, LampKind::Ceiling | LampKind::Spot | LampKind::Bar);
-            if let Some(ceiling) = self.ceiling_at(at).filter(|_| on_ceiling) {
+            // What is clearly below the ceiling hangs on something else, such as a beam.
+            let beside = |ceiling: &f32| on_ceiling && at.z > ceiling - 0.05;
+            let snaps = self.ceiling_at(at).filter(beside);
+            if let Some(ceiling) = snaps {
                 at.z = ceiling - 0.001;
             }
             let on_wall = matches!(lamp.kind, LampKind::Wall | LampKind::Ring | LampKind::Strip);
             let piece = if on_wall { (self.hangs_on)(at).map_or(self.rest, |(_, wall)| wall) } else { self.rest };
             let look = Look::new(&lamp.paint, piece);
             let shines = Look { shines: Some(id), ..Look::new("bulb", piece) };
+            // A lamp that shines all over has its own colour and pattern.
+            let glows = if lamp.paint.is_empty() { shines } else { Look { shines: Some(id), ..look } };
             let radius = size / 2.;
             let lathe = |points: &[(f32, f32)]| points.iter().map(|&(x, y)| Vec2::new(x, y)).collect::<Vec<_>>();
             let mut frame = Frame::new(at, lamp.turned);
-            if let Some(plane) = plane.filter(|_| on_ceiling) {
+            if let Some(plane) = plane.filter(|_| snaps.is_some()) {
                 frame.turn = Quat::from_rotation_arc(Vec3::Z, Vec3::new(-plane.x, -plane.y, 1.).normalize());
             }
             match lamp.kind {
                 LampKind::Ceiling => {
                     let dome = (0..=8).map(|step| (step as f32 / 8. * TAU / 4.).sin_cos());
                     let dome = dome.map(|(sin, cos)| (radius * sin, -radius * 0.45 * cos)).collect::<Vec<_>>();
-                    turned(model, frame, &lathe(&dome), shines);
+                    turned(model, frame, &lathe(&dome), glows);
                     // One sees it from above when the ceiling is gone.
-                    turned(model, frame, &lathe(&[(radius, 0.), (0., 0.)]), shines);
+                    turned(model, frame, &lathe(&[(radius, 0.), (0., 0.)]), glows);
                     bulbs.push(at - Vec3::Z * radius * 0.6);
                 }
                 LampKind::Spot => {
@@ -540,14 +575,15 @@ impl Place<'_> {
                     turned(model, frame, &lathe(&outside), look);
                     turned(model, frame, &lathe(&inside.collect::<Vec<_>>()), look);
                     let bulb = frame.moved(0., 0., size * 0.34);
-                    ball(model, bulb, radius * 0.22, shines);
+                    ball(model, bulb, radius * 0.22, 1., shines);
                     bulbs.push(bulb.at);
                     self.cord(model, at + Vec3::Z * size * 0.95, piece);
                 }
                 LampKind::Ball => {
-                    ball(model, frame, radius, shines);
+                    let high = lamp.high.unwrap_or(1.);
+                    ball(model, frame, radius, high, glows);
                     bulbs.push(at);
-                    self.cord(model, at + Vec3::Z * radius, piece);
+                    self.cord(model, at + Vec3::Z * (radius * high), piece);
                 }
                 LampKind::Wall => {
                     block(model, frame, Vec3::new(size * 0.4, size * 0.4, size), look, false);
@@ -580,7 +616,7 @@ impl Place<'_> {
                         &lathe(&[(radius - 0.008, high), (radius - 0.008, low)]),
                         Look { paint: "white", ..look },
                     );
-                    ball(model, frame.moved(0., 0., low + 0.18), 0.05, shines);
+                    ball(model, frame.moved(0., 0., low + 0.18), 0.05, 1., shines);
                     bulbs.push(frame.point(0., 0., low + 0.18));
                 }
                 LampKind::Ring => {
@@ -652,7 +688,7 @@ fn symbol(model: &mut Model, frame: Frame, index: usize, look: Look) {
     };
     match index {
         0 => {
-            turned_part(model, flat, &ring(0.011 - LINE, 0.011), [125., 415.], look);
+            turned_part(model, flat, &ring(0.011 - LINE, 0.011), ([125., 415.], 1.), look);
             line(model, 0., 0.003, 0.0125);
         }
         1 => {
@@ -661,37 +697,67 @@ fn symbol(model: &mut Model, frame: Frame, index: usize, look: Look) {
         }
         _ => {
             turned(model, flat, &ring(0.011 - LINE, 0.011), look);
-            turned_part(model, flat, &ring(0., 0.011 - LINE * 0.5), [-90., 90.], look);
+            turned_part(model, flat, &ring(0., 0.011 - LINE * 0.5), ([-90., 90.], 1.), look);
         }
     }
 }
 
-fn ball(model: &mut Model, frame: Frame, radius: f32, look: Look) {
+fn ball(model: &mut Model, frame: Frame, radius: f32, high: f32, look: Look) {
     let steps = if radius > 0.1 { 24 } else { 12 };
     let outline = (0..=steps)
         .map(|step| (step as f32 / steps as f32 * TAU / 2.).sin_cos())
-        .map(|(sin, cos)| Vec2::new(radius * sin, -radius * cos));
+        .map(|(sin, cos)| Vec2::new(radius * sin, -radius * high * cos));
     turned(model, frame, &outline.collect::<Vec<_>>(), look);
 }
 
 fn stairs(model: &mut Model, [from, to]: [Vec3; 2], wide: f32, steps: u32, open: bool, look: Look) {
-    let steps = steps.max(1);
+    // The last step is the floor they lead to.
+    let steps = steps.max(2);
     let far = (to - from).truncate();
-    let (length, rise) = (far.length() / steps as f32, (to.z - from.z) / steps as f32);
+    let (length, rise) = (far.length() / (steps - 1) as f32, (to.z - from.z) / steps as f32);
     let direction = far.normalize_or(Vec2::X);
     let turned = direction.y.atan2(direction.x).to_degrees() - 90.;
-    for step in 0..steps {
-        let at = from.truncate() + direction * length * (step as f32 + 0.5);
+    for step in 0..steps - 1 {
+        // Open steps reach over the ones below them.
+        let nose = if open { 0.03 } else { 0. };
+        let at = from.truncate() + direction * (length * (step as f32 + 0.5) - nose / 2.);
         let top = from.z + rise * (step + 1) as f32;
         let thick = if open { 0.045 } else { rise };
-        let deep = length + if open { 0.03 } else { 0. };
+        let deep = length + nose;
+        // They end at the boards on both sides.
+        let wide = if open { wide - 2. * SIDE } else { wide };
         block(model, Frame::new(at.extend(top - thick), turned), Vec3::new(wide, deep, thick), look, false);
     }
     if open {
-        let across = Vec3::new(-direction.y, direction.x, 0.) * (wide / 2. - 0.03);
+        // The boards reach from one floor to the other, and a little above the front edges of the steps.
+        let long = f64::from(far.length());
+        let [low, high, first] = [from.z, to.z, from.z + rise].map(f64::from);
+        let line = |along: f64, lift: f64| [along, first + (high - first) * along / long + lift];
+        let board = Area::of(vec![line(0., -0.25), line(long, -0.25), line(long, 0.05), line(0., 0.05)]);
+        let board = board.and(&Area::of(vec![[0., low], [long, low], [long, high], [0., high]]));
+        let across = Vec3::new(direction.y, -direction.x, 0.);
         for side in [-1., 1.] {
-            let down = Vec3::Z * 0.1;
-            bar(model, from + across * side - down * 0.4, to + across * side - down * 1.6, 0.05, 0.2, look);
+            let at = from.with_z(0.) + across * (side * (wide - SIDE) / 2. + SIDE / 2.);
+            slab(model, &board, Sheet { at, right: direction.extend(0.), up: Vec3::Z, under: false }, SIDE, look);
+        }
+    }
+}
+
+/// How thick the boards on both sides of open stairs are.
+const SIDE: f32 = 0.05;
+
+/// A board of any outline. The sheet is its front.
+fn slab(model: &mut Model, area: &Area, sheet: Sheet, thick: f32, look: Look) {
+    let back = -sheet.right.cross(sheet.up) * thick;
+    model.flat(area, sheet, look);
+    model.flat(area, Sheet { at: sheet.at + back, under: !sheet.under, ..sheet }, look);
+    for line in area.lines() {
+        let next = || line.iter().cycle().skip(1);
+        let turns = line.iter().zip(next()).map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum::<f64>();
+        for (from, to) in line.iter().zip(next()) {
+            let [from, to] = if turns > 0. { [from, to] } else { [to, from] };
+            let [from, to] = [from, to].map(|at| sheet.at + sheet.right * at[0] as f32 + sheet.up * at[1] as f32);
+            model.quad([from, from + back, to + back, to], look);
         }
     }
 }
@@ -700,7 +766,7 @@ const POST: f32 = 0.08;
 
 /// Where the posts of a railing are: at its ends and corners, and between them if its bars don't stand by themselves.
 pub(crate) fn posts(thing: &Thing, level: f32) -> Vec<Post> {
-    let Shape::Railing { along, high, bars, until, .. } = &thing.shape else { return Vec::new() };
+    let Shape::Railing { along, high, bars, until, rail, .. } = &thing.shape else { return Vec::new() };
     let frame = Frame::new(thing.at + Vec3::Z * level, thing.turned);
     let along = along.iter().map(|at| frame.point(at.x, at.y, at.z)).collect::<Vec<_>>();
     let parts = along.windows(2).flat_map(|two| {
@@ -710,15 +776,16 @@ pub(crate) fn posts(thing: &Thing, level: f32) -> Vec<Post> {
         let down = if (to.z - from.z).abs() > 0.1 { 0.1 } else { 0. };
         (0..=count).map(move |index| {
             let at = from.lerp(to, index as f32 / count as f32);
-            // A little higher than the handrails that end at it.
-            let top = until.map_or(at.z + high + 0.045, |until| level + thing.at.z + until);
+            // A little higher than the handrails that end at it, unless they lie on it.
+            let above = if rail.is_some() { 0. } else { 0.045 };
+            let top = until.map_or(at.z + high + above, |until| level + thing.at.z + until);
             Post { foot: at - Vec3::Z * down, top: top.max(at.z + 0.02), drawn: false }
         })
     });
     parts.collect()
 }
 
-fn railing(model: &mut Model, along: &[Vec3], high: f32, until: Option<f32>, bars: Bars, look: Look) {
+fn railing(model: &mut Model, along: &[Vec3], high: f32, until: Option<f32>, bars: Bars, [look, rail]: [Look; 2]) {
     for two in along.windows(2) {
         let (from, to) = (two[0], two[1]);
         let long = from.distance(to);
@@ -736,13 +803,19 @@ fn railing(model: &mut Model, along: &[Vec3], high: f32, until: Option<f32>, bar
                 let level = |at: Vec3| at.truncate().extend(until - 0.02);
                 bar(model, level(from), level(to), 0.06, 0.04, look);
             }
-            None => bar(model, from + Vec3::Z * high, to + Vec3::Z * high, 0.06, 0.04, look),
+            None if rail.paint == look.paint => {
+                bar(model, from + Vec3::Z * high, to + Vec3::Z * high, 0.06, 0.04, look)
+            }
+            None => {
+                let (lift, beyond) = (Vec3::Z * (high + 0.014), (to - from) / long * 0.07);
+                bar(model, from + lift - beyond, to + lift + beyond, 0.14, 0.028, rail);
+            }
         }
         match bars {
             Bars::Upright => {
                 // On stairs it is a little above the steps.
-                let low = if (to.z - from.z).abs() > 0.1 { 0.08 } else { 0.02 };
-                bar(model, from + Vec3::Z * low, to + Vec3::Z * low, 0.04, 0.04, look);
+                let (low, plate) = if (to.z - from.z).abs() > 0.1 { (0.08, 0.04) } else { (0.01, 0.02) };
+                bar(model, from + Vec3::Z * low, to + Vec3::Z * low, 0.04, plate, look);
                 let count = (long / 0.115).round().max(1.);
                 for index in 1..count as usize {
                     let at = share(long * index as f32 / count) + Vec3::Z * low;
@@ -753,11 +826,14 @@ fn railing(model: &mut Model, along: &[Vec3], high: f32, until: Option<f32>, bar
                 }
             }
             Bars::Boards | Bars::Closed => {
-                let (board, step) = if bars == Bars::Boards { (0.045, 0.068) } else { (0.12, 0.122) };
-                let count = ((high - 0.08) / step) as usize;
+                let (board, step) = if bars == Bars::Boards { (0.046, 0.076) } else { (0.12, 0.122) };
+                let count = ((high - 0.04) / step) as usize;
+                // They go past the post at a corner, up to the ones of the next side.
+                let beyond = (to - from) / long * (POST / 2. + 0.02);
+                let beside = direction.perp().extend(0.) * (POST / 2. + 0.01);
                 for index in 0..count {
-                    let lift = Vec3::Z * (0.05 + step * (index as f32 + 0.5));
-                    bar(model, from + lift, to + lift, 0.02, board, look);
+                    let lift = beside + Vec3::Z * (0.03 + step * (index as f32 + 0.5));
+                    bar(model, from + lift - beyond, to + lift + beyond, 0.02, board, look);
                 }
             }
         }
@@ -769,7 +845,7 @@ fn cupboards(
     model: &mut Model,
     frame: Frame,
     size: Vec3,
-    columns: &[u32],
+    (columns, grooves): (&[Column], bool),
     base: f32,
     look: Look,
     [top, handles]: [Option<&str>; 2],
@@ -790,18 +866,30 @@ fn cupboards(
     let body = Vec3::new(size.x, size.y - front, size.z - base - plate);
     // The joints between the fronts show the body, so that is darker.
     block(model, frame.moved(0., front / 2., base), body, Look { paint: "joints", ..look }, cut);
-    let wide = size.x / columns.len().max(1) as f32;
-    for (index, rows) in columns.iter().enumerate() {
-        let high = body.z / (*rows).max(1) as f32;
-        for row in 0..*rows {
-            let x = -size.x / 2. + wide * (index as f32 + 0.5);
-            let at = frame.moved(x, -size.y / 2. + front / 2., base + high * row as f32 + 0.002);
+    let all = columns.iter().map(Column::wide).sum::<f32>().max(1e-3);
+    let mut left = -size.x / 2.;
+    for column in columns {
+        const GROOVE: f32 = 0.024;
+        let wide = size.x * column.wide() / all;
+        let rows = column.rows();
+        // Drawers that are as high as each other share the groove above them.
+        let groove = |row: usize| {
+            let open = grooves && rows.get(row + 1).is_none_or(|above| rows[row] > above * 1.3);
+            if open { GROOVE } else { 0. }
+        };
+        let spare = body.z - (0..rows.len()).map(groove).sum::<f32>();
+        let mut low = base;
+        for (row, share) in rows.iter().enumerate() {
+            let high = spare * share / rows.iter().sum::<f32>();
+            let at = frame.moved(left + wide / 2., -size.y / 2. + front / 2., low + 0.002);
             block(model, at, Vec3::new(wide - 0.005, front, high - 0.006), look, cut);
             if let Some(paint) = handles {
                 let at = at.moved(0., -front / 2. - 0.01, high - 0.024);
                 block(model, at, Vec3::new((wide * 0.36).min(0.5), 0.02, 0.014), Look { paint, ..look }, cut);
             }
+            low += high + groove(row);
         }
+        left += wide;
     }
     for side in [-1., 1.] {
         let at = frame.moved(side * (size.x / 2. + 0.0005), 0., base);

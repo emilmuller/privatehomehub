@@ -125,6 +125,8 @@ pub struct Model {
     pub(crate) sunk: Vec<Sunk>,
     /// The posts of all railings.
     pub(crate) posts: Vec<Post>,
+    /// The paints one can see through.
+    clear: Vec<String>,
 }
 
 /// A post of a railing. Several railings may end at the same one.
@@ -209,7 +211,8 @@ impl<'a> Look<'a> {
 
 impl Model {
     pub fn new(home: &Home) -> Self {
-        let mut model = Self::default();
+        let clear = home.paints.iter().filter(|(_, paint)| paint.clear > 0.).map(|(name, _)| name.clone()).collect();
+        let mut model = Self { clear, ..Self::default() };
         crate::build::home(&mut model, home);
         let clear = |model: &Self, triangle: &[u32; 3]| {
             let face = &model.faces[model.corners[triangle[0] as usize].face as usize];
@@ -240,6 +243,8 @@ impl Model {
     pub(crate) fn face(&mut self, look: Look, size: Vec2) -> u32 {
         let paint = self.paint(look.paint);
         let Look { piece, kind, grain, shines, blocks, .. } = look;
+        let through = kind == FaceKind::Plain && self.clear.iter().any(|name| name == look.paint);
+        let kind = if through { FaceKind::Clear } else { kind };
         let (spot, points, lamps) = ([0; 2], [0; 2], [None; LAMPS]);
         self.faces.push(Face { paint, piece, kind, size, grain, spot, points, lamps, shines, blocks });
         (self.faces.len() - 1) as u32

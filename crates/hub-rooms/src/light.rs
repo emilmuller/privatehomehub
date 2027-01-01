@@ -24,8 +24,8 @@ const ABOVE: f32 = 1.5;
 /// How bright the ground outside is for somebody inside, in relation to the sky. The sun shines on it.
 const GROUND: f32 = 1.7;
 /// Eyes get used to the dark. So a room far away from its windows looks less dark than it is, and no room is ever black.
-const USED: f32 = 0.5;
-const BRIGHT: f32 = 4.2;
+const USED: f32 = 0.3;
+const BRIGHT: f32 = 2.25;
 const LEAST: f32 = 0.85;
 /// How bright an ordinary lamp is.
 const LAMP: f32 = 2.6;
@@ -153,13 +153,14 @@ impl Model {
             for (point, (one, two)) in first.iter().zip(second).enumerate() {
                 let (x, y) = (point % wide, point / wide);
                 let at = (face.spot[1] as usize - 1 + y) * self.picture[0] as usize + face.spot[0] as usize - 1 + x;
+                let inside =
+                    scene.sheets[index].spots[point].as_ref().map_or(one.room != Vec3A::ZERO, |spot| spot.inside);
                 let day = one.day + two.day;
+                let day = if inside { day } else { shade(day) };
                 picture.layers[0][at] = day.to_array().map(packed);
                 let lamp = |index: usize| packed(one.lamps[index] + two.lamps[index]);
                 picture.layers[1][at] = [lamp(0), lamp(1), lamp(2)];
                 picture.layers[2][at] = [lamp(3), lamp(4), lamp(5)];
-                let inside =
-                    scene.sheets[index].spots[point].as_ref().map_or(one.room != Vec3A::ZERO, |spot| spot.inside);
                 let room = if inside { used(one.room + rooms[index][point].room, day) } else { day };
                 picture.layers[3][at] = room.to_array().map(packed);
             }
@@ -259,6 +260,13 @@ fn used(room: Vec3A, above: Vec3A) -> Vec3A {
     let most = (bright.powi(3) + least.powi(3)).cbrt();
     let colour = room / strength(room) * bright + above / strength(above) * least;
     colour * (most / (bright + least))
+}
+
+/// What eyes make of the shade outside. The sun on everything around it makes it bright too, which only the sun itself
+/// could tell, and that moves.
+fn shade(day: Vec3A) -> Vec3A {
+    let strength = day.dot(Vec3A::splat(1. / 3.)).max(1e-6);
+    day / strength * strength.sqrt().max(strength)
 }
 
 /// The point of a triangle that is closest to another one, as shares of its corners, and how far away that is.
@@ -471,7 +479,7 @@ impl Scene<'_> {
                         grey(self.paints[usize::from(self.model.faces[face].paint)], 0.75) * GROUND
                     }
                     None if direction.z > -0.05 => Vec3A::new(0.97, 0.99, 1.03) * (0.75 + 0.25 * direction.z.max(0.)),
-                    None => Vec3A::new(0.27, 0.3, 0.2) * GROUND,
+                    None => Vec3A::new(0.28, 0.285, 0.255) * GROUND,
                 };
                 pane += light * (here * there / (far * far).max(0.01));
             }

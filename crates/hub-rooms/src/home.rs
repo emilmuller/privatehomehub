@@ -57,10 +57,16 @@ pub struct Room {
     pub ceiling: Option<String>,
     /// The paint of the strip along the floor, if there is one.
     pub skirting: Option<String>,
+    /// The paint of the moulding along the ceiling, if there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cornice: Option<String>,
     /// A balcony or terrace: it has a floor but no walls.
     pub outside: bool,
     /// How thick the floor of a balcony is.
     pub thick: f32,
+    /// How much lower than the floor a balcony or terrace is, such as by a step.
+    #[serde(skip_serializing_if = "zero")]
+    pub lower: f32,
 }
 
 /// The wall that is closest to a point has another paint.
@@ -84,14 +90,37 @@ pub struct Opening {
     pub to: f32,
     /// How wide the panes are in relation to each other, from left to right as seen from inside.
     pub panes: Vec<f32>,
+    /// Which of the panes can be opened.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<Sash>,
     pub frame: String,
     /// Where the end of the door is when it stands open. Without it, the door is closed.
     pub open: Option<Vec2>,
     /// The paint of the door itself, if it isn't made of glass.
     pub leaf: Option<String>,
+    /// The paint of the sides of the wall around it. Without it, they are like the ceiling.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lining: Option<String>,
     /// The paint of the board on its lower side that reaches a little into the room.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sill: Option<String>,
+}
+
+/// A pane that can be opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sash {
+    /// Its place among the panes. The first one is 0.
+    pub pane: usize,
+    /// The side its handle is on, as seen from inside.
+    pub handle: Hand,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hand {
+    Left,
+    Right,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +182,9 @@ pub enum Shape {
         /// Only a part of the way around, from one angle to another in degrees, such as the curved window of a stove.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part: Option<[f32; 2]>,
+        /// How deep it is in relation to how wide it is, for something oval.
+        #[serde(default = "alike")]
+        oval: f32,
     },
     /// Tubes and pipes through these points.
     Rod {
@@ -163,7 +195,8 @@ pub enum Shape {
         #[serde(default)]
         bend: f32,
     },
-    /// Stairs from their lowest to their highest edge, in straight pieces. `at` counts for all points.
+    /// Stairs from the front of their first step to the edge of the floor they lead to, which is their last step. `at`
+    /// counts for both points.
     Stairs {
         from: Vec3,
         to: Vec3,
@@ -174,12 +207,15 @@ pub enum Shape {
         #[serde(default)]
         open: bool,
     },
-    /// A railing or fence along these points.
+    /// A railing or fence along these points. Boards are on the left of its posts.
     Railing {
         along: Vec<Vec3>,
         high: f32,
         bars: Bars,
         paint: String,
+        /// The paint of its handrail, if that is a board of its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rail: Option<String>,
         /// Its bars end at this height instead, such as below a ceiling. Then it has no handrail.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<f32>,
@@ -187,8 +223,8 @@ pub enum Shape {
     /// Cupboards with fronts, their back against a wall: `rows` of drawers or doors above each other in every column.
     Cupboards {
         size: Vec3,
-        /// How many drawers or doors are above each other, for each column from left to right.
-        columns: Vec<u32>,
+        /// From left to right.
+        columns: Vec<Column>,
         paint: String,
         top: Option<String>,
         /// How high it stands above the floor, with a dark base below it.
@@ -197,6 +233,9 @@ pub enum Shape {
         /// The paint of the handles, if it has any.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         handles: Option<String>,
+        /// Whether one opens them at a groove above the fronts, as in a kitchen without handles.
+        #[serde(default)]
+        grooves: bool,
     },
     /// It hangs on the wall at its place.
     Toilet { paint: String },
@@ -227,6 +266,9 @@ pub enum Shape {
         high: f32,
         #[serde(default)]
         square: bool,
+        /// The side of the small head and its hose, as seen from the front.
+        #[serde(default = "right")]
+        hand: Hand,
         paint: String,
     },
     /// The front of an oven on a cupboard, with how wide and high it is.
@@ -246,6 +288,33 @@ pub enum Shape {
     Pane { size: Vec2, paint: String },
     /// A round pane on a wall.
     Disc { radius: f32, paint: String },
+}
+
+fn alike() -> f32 {
+    1.
+}
+
+/// The drawers and doors above each other in a row of cupboards.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Column {
+    /// So many, all as high as each other, in a column that is as wide as the others.
+    Alike(u32),
+    /// How wide the column is, and how high its fronts are from the bottom up, both in relation to the others.
+    Sized { wide: f32, rows: Vec<f32> },
+}
+
+impl Column {
+    pub(crate) fn wide(&self) -> f32 {
+        if let Self::Sized { wide, .. } = self { *wide } else { 1. }
+    }
+
+    pub(crate) fn rows(&self) -> Vec<f32> {
+        match self {
+            Self::Alike(count) => vec![1.; (*count).max(1) as usize],
+            Self::Sized { rows, .. } => rows.clone(),
+        }
+    }
 }
 
 impl Default for Shape {
@@ -274,6 +343,9 @@ pub struct Lamp {
     /// Where the bulbs are. The height counts from the floor.
     pub at: Vec<Vec3>,
     pub size: f32,
+    /// How high a ball is in relation to its size, if it isn't round.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub high: Option<f32>,
     /// Where it looks when it is on a wall, like [`Thing::turned`].
     pub turned: f32,
     pub paint: String,
@@ -317,6 +389,9 @@ pub struct Paint {
     pub pattern: Pattern,
     /// How large a plank, tile or board is.
     pub size: Vec2,
+    /// Where the first one begins, to the right and up.
+    #[serde(skip_serializing_if = "nowhere")]
+    pub from: Vec2,
     /// In degrees, for what lies on the floor.
     pub turned: f32,
     /// From 0 for cloth to 1 for a mirror.
@@ -340,4 +415,20 @@ pub enum Pattern {
     RoofTiles,
     Concrete,
     Grass,
+    /// Large tiles that look like cloudy stone, with joints one hardly sees.
+    Stone,
+    /// Hedges, bushes and wild meadows. The size is how large the parts are that are lighter or darker.
+    Leaves,
+}
+
+fn right() -> Hand {
+    Hand::Right
+}
+
+fn zero(far: &f32) -> bool {
+    *far == 0.
+}
+
+fn nowhere(from: &Vec2) -> bool {
+    *from == Vec2::ZERO
 }
