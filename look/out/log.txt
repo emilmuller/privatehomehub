@@ -17,3 +17,4 @@
 04:49:26 did 14-menu.ps1: 0
 04:49:49 did 15-menu.ps1: 0
 04:51:02 did 16-build.sh: 0
+04:51:39 did 17-rank.ps1: 0
