@@ -5,16 +5,17 @@ use std::collections::HashMap;
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Task, Window, div, px,
+    AnyElement, App, Context, Entity, EventEmitter, ExternalPaths, Focusable, SharedString, Subscription, Task, Window,
+    div, px,
 };
-use hub_app::{AccessChip, Account, AskHub, Loaded, can_undo, failure, seen_by_means, visible_to};
+use hub_app::{AccessChip, Account, AskHub, DraggedFiles, Loaded, can_undo, failure, seen_by_means, visible_to};
 use hub_client::{
     Session,
     protocol::{
         Audience,
         ai::AiStatus,
         search::Named,
-        wiki::{AppliesTo, SaveWikiPage, WikiPage, WikiSource},
+        wiki::{AppliesTo, SaveWikiPage, WikiFileCopy, WikiPage, WikiSource},
     },
 };
 use hub_ui::{
@@ -31,7 +32,13 @@ use hub_views::{
 };
 use uuid::Uuid;
 
-use crate::{deeds::can_undo_change, guide::Told, reading::SKILL_FILE, source};
+use crate::{
+    deeds::can_undo_change,
+    guide::Told,
+    pictures::{Writes, drop_files, drop_from_hub, paste, with_pictures},
+    reading::SKILL_FILE,
+    source,
+};
 
 /// What a page is called that has no name yet.
 pub const NEW_PAGE: &str = "New page";
@@ -56,6 +63,8 @@ pub struct Editor {
     name: Entity<InputState>,
     about: Entity<TextareaState>,
     text: Entity<TextareaState>,
+    /// Those that are new in it.
+    pictures: Vec<WikiFileCopy>,
     is_private: bool,
     sources: Vec<WikiSource>,
     is_busy: bool,
@@ -66,7 +75,7 @@ pub struct Editor {
 }
 
 /// What is to be written for these people, before there is anything.
-fn nothing(of: Audience) -> SaveWikiPage {
+pub fn nothing(of: Audience) -> SaveWikiPage {
     SaveWikiPage {
         of,
         id: None,
@@ -183,6 +192,7 @@ impl Editor {
             name,
             about,
             text,
+            pictures: Vec::new(),
             is_private: false,
             sources,
             is_busy: false,
@@ -226,10 +236,10 @@ impl Editor {
         if self.is_busy {
             return;
         }
-        let (before, now) = (self.before.clone(), self.now(cx));
+        let (before, now) = (self.before.clone(), with_pictures(self.now(cx), self.pictures.clone()));
         (self.is_busy, self.trouble) = (true, None);
         let session = Account::session(cx);
-        cx.ask(async move { session.save_wiki_page(&now).await }, |this, answer, cx| {
+        cx.ask(async move { session.save_wiki_page_with(&now).await }, |this, answer, cx| {
             this.is_busy = false;
             match answer {
                 Ok(saved) => {
@@ -424,6 +434,16 @@ impl Editor {
     }
 }
 
+impl Writes for Editor {
+    fn writes(&mut self) -> Option<(Entity<TextareaState>, &mut Vec<WikiFileCopy>)> {
+        Some((self.text.clone(), &mut self.pictures))
+    }
+
+    fn has_trouble(&mut self, words: SharedString) {
+        self.trouble = Some(words);
+    }
+}
+
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -453,10 +473,14 @@ impl Render for Editor {
             None => "Edit page",
         };
         let toolbar = Toolbar::new(title).inner().right(cancel).right(save);
-        let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Couldn't save").text(words));
+        let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, words));
         let is_writing = self.text.focus_handle(cx).is_focused(window);
         let label = if is_skill { SKILL_FILE } else { "Text" };
+        let this = cx.weak_entity();
         let text = div()
+            .id("text-with-pictures")
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| drop_files(this, paths, window, cx)))
+            .on_drop(cx.listener(|this, files: &DraggedFiles, window, cx| drop_from_hub(this, files, window, cx)))
             .flex()
             .flex_col()
             .gap(px(5.))
@@ -467,12 +491,19 @@ impl Render for Editor {
                     .border_1()
                     .border_color(if is_writing { c.accent } else { c.field_edge })
                     .bg(if is_writing { c.field_focused } else { c.field })
-                    .child(Textarea::new(&self.text).appearance(false).text_reading(&style).aria_label(label)),
+                    .child(
+                        Textarea::new(&self.text).appearance(false).text_reading(&style).aria_label(label).on_paste(
+                            move |item, window, cx| {
+                                this.update(cx, |this, cx| paste(this, item, window, cx)).unwrap_or(false)
+                            },
+                        ),
+                    ),
             )
             .child(div().px(CARD_EDGE).text_caption(&style).child(if is_skill {
-                "Markdown works: ## for a heading, - for a list, 1. for steps."
+                "Markdown works: ## for a heading, - for a list, 1. for steps. To add a picture, paste or drop it here."
             } else {
-                "Markdown works: ## for a heading, - for a list, [[Page name]] for a link to another page."
+                "Markdown works: ## for a heading, - for a list, [[Page name]] for a link to another page. To add a \
+                 picture, paste or drop it here."
             }));
         let about = LongField::new(&self.about, if is_skill { "Description" } else { "Summary" }).grows();
         let about = div().w_full().child(about).children(is_skill.then(|| form_words(ABOUT_THE_DESCRIPTION, cx)));
@@ -489,19 +520,16 @@ impl Render for Editor {
                 });
             })
         });
+        let name = Field::new(&self.name, "Name").bare().large();
+        // The assistant picks a skill by its description, so that is a part of what somebody writes.
+        let (first, about) = if is_skill { (Some(about), None) } else { (None, Some(about)) };
         let content = div().id("wiki-editor").size_full().scrolls().px(PAGE_EDGE).pt(px(20.)).pb(px(48.)).child(
             page_column()
                 .gap(px(16.))
                 .child(smooth("trouble").in_gap(px(16.)).children(trouble))
-                .child(
-                    FormGroup::new()
-                        .child(Field::new(&self.name, "Name").bare().large())
-                        .child(about)
-                        .children(place)
-                        .child(whose)
-                        .children(private),
-                )
+                .child(FormGroup::new().child(name).children(first))
                 .child(text)
+                .child(FormGroup::new().child(whose).children(place).children(about).children(private))
                 .children(sources),
         );
         screen(toolbar, content, cx)

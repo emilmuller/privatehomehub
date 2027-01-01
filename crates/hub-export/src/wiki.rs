@@ -5,7 +5,7 @@
 //! from each line to its source.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fmt::Write,
     iter,
     path::{Path, PathBuf},
@@ -16,7 +16,9 @@ use hub_client::{
     protocol::{
         Audience, Bytes,
         skills::SkillFolder,
-        wiki::{AppliesTo, LinePart, WikiCard, WikiFileCopy, WikiPage, WikiSource, WikiValueNow, with_notes},
+        wiki::{
+            AppliesTo, LinePart, WikiCard, WikiFileCopy, WikiPage, WikiSource, WikiValueNow, pictures_in, with_notes,
+        },
     },
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -81,7 +83,7 @@ impl Export<'_> {
                 // Beside the page, in a folder with its name.
                 for file in &page.files {
                     let folder = root.join(place.path()).with_extension("");
-                    let content = self.session.wiki_file(card.of, card.id, &file.path).await?;
+                    let content = self.session.wiki_file(card.of, card.id, &file.path, None).await?;
                     self.write(below(&folder, &file.path), &content).await?;
                     files.push(WikiFileCopy { path: file.path.clone(), content: Bytes(content) });
                 }
@@ -330,7 +332,16 @@ fn with_links(page: &WikiPage, line: usize, place: &Place, places: &Places) -> S
         LinePart::Value { is: Some(WikiValueNow::Text(now)), .. } => now.clone(),
         LinePart::Value { asks, .. } => format!("`= {asks}`"),
     };
-    page.parts(&page.lines[line]).into_iter().map(in_markdown).collect()
+    let text: String = page.parts(&page.lines[line]).into_iter().map(in_markdown).collect();
+    // What belongs to a page is beside it, in a folder with its name.
+    let folder = place.path().file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let has = |path: &&str| !page.card.is_skill() && page.files.iter().any(|file| file.path == **path);
+    let pictures: BTreeSet<String> = pictures_in(&text).filter(has).map(str::to_owned).collect();
+    pictures.iter().fold(text, |text, path| {
+        let steps = iter::once(&*folder).chain(path.split('/')).map(|step| utf8_percent_encode(step, IN_A_LINK));
+        let there = steps.map(|step| step.to_string()).collect::<Vec<_>>().join("/");
+        text.replace(&format!("]({path}"), &format!("]({there}"))
+    })
 }
 
 /// What the lines call each source: its title in short, or who said it, and no two the same.

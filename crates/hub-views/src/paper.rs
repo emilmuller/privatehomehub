@@ -71,6 +71,12 @@ impl Sheet {
         Self { has_title: false, ..Self::new(title, body) }
     }
 
+    /// Puts a picture where the text only names it, such as `![Boiler](boiler.jpg)`. `kind` is what it is written as.
+    pub fn with_picture(self, name: &str, kind: &str, content: &[u8]) -> Self {
+        let there = format!("src=\"data:{kind};base64,{}\"", BASE64_STANDARD.encode(content));
+        Self { body: self.body.replace(&format!("src=\"{}\"", escaped(name)), &there), ..self }
+    }
+
     /// A key or code that somebody keeps on paper, such as `ABCD-EFGH`. Every group gets a place of its own, so that nobody
     /// loses track while typing it. `about` says what it is for. [`Sheet::table`] and [`Sheet::steps`] add what else to
     /// know on the day somebody needs it.
@@ -157,6 +163,7 @@ table{border-collapse:collapse}td,th{border:.2mm solid #bbb;padding:1.5mm 2.5mm;
 tr{break-inside:avoid}a{color:inherit}pre{white-space:pre-wrap;font-size:9.5pt}\
 blockquote{margin:0 0 3mm;padding-left:4mm;border-left:.6mm solid #bbb;color:#444}\
 @page wide{size:landscape;margin:8mm}.wide{page:wide}\
+p img{max-width:100%;max-height:110mm;border-radius:2mm}\
 .whole{display:block;margin:auto;max-width:100%;max-height:97vh;object-fit:contain;break-after:page}\
 .whole:last-of-type{break-after:auto}\
 /* As much as A4 and Letter both have room for. */\
@@ -236,6 +243,13 @@ mod tests {
         assert_eq!(page.matches("<span class=\"group\">").count(), 3, "{page}");
         assert!(page.contains("<th>Bucket name</th><td>our &lt;home&gt;</td>"), "{page}");
         assert!(page.contains("<ol><li>Install it again.</li><li>Enter the key.</li></ol>"), "{page}");
+    }
+
+    #[test]
+    fn a_picture_in_a_text_is_in_the_file() {
+        let sheet = Sheet::markdown("Boiler", "It is old.\n\n![Boiler](boiler-1.jpg)");
+        let page = sheet.with_picture("boiler-1.jpg", "image/jpeg", b"b").page();
+        assert!(page.contains("<img src=\"data:image/jpeg;base64,Yg==\" alt=\"Boiler\""), "{page}");
     }
 
     #[test]

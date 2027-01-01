@@ -4,11 +4,12 @@ use hub_protocol::{
     screens::{Look, Touch},
     tables::{RowOrigin, TableChange, TableChanged},
     wiki::{
-        AppliesTo, BringWikiPage, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage,
-        SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
+        AppliesTo, BringWikiPage, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage,
+        SaveWithPictures, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource,
+        WikiTopic,
     },
 };
-use reqwest::Method;
+use reqwest::{Method, RequestBuilder};
 use uuid::Uuid;
 
 use crate::{Error, Session, calendar::here, hub::read, time_zone};
@@ -47,10 +48,17 @@ impl Session {
         Ok(send.await?.json().await?)
     }
 
-    /// What is in a file that belongs to a page.
-    pub async fn wiki_file(&self, of: Audience, page: Uuid, path: &str) -> Result<Vec<u8>, Error> {
+    /// What is in a file that belongs to a page, as it is now or was in an earlier version.
+    pub async fn wiki_file(
+        &self,
+        of: Audience,
+        page: Uuid,
+        path: &str,
+        version: Option<u32>,
+    ) -> Result<Vec<u8>, Error> {
         let address = format!("/wiki/{of}/pages/{page}/file");
-        let response = self.send(Method::GET, &address, |request| request.query(&[("path", path)])).await?;
+        let asked = move |request: RequestBuilder| request.query(&[("path", path)]).query(&[("version", version)]);
+        let response = self.send(Method::GET, &address, asked).await?;
         Ok(response.bytes().await?.to_vec())
     }
 
@@ -68,6 +76,11 @@ impl Session {
 
     /// Makes a page, or changes one. What others did at the same time stays.
     pub async fn save_wiki_page(&self, change: &SaveWikiPage) -> Result<SavedWikiPage, Error> {
+        self.post(&here("/wiki/pages"), change).await
+    }
+
+    /// The same, with pictures that its text shows.
+    pub async fn save_wiki_page_with(&self, change: &SaveWithPictures) -> Result<SavedWikiPage, Error> {
         self.post(&here("/wiki/pages"), change).await
     }
 

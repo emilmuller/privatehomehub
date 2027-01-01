@@ -479,7 +479,7 @@ async fn everything_comes_along_to_another_hub() {
     let skill = pages.iter().find(|page| page.name == "Plan a week").unwrap();
     assert_eq!(skill.applies_to, Some(AppliesTo::Never));
     assert_eq!(there.wiki_page(skill.of, skill.id).await.unwrap().origin, Some(origin));
-    assert_eq!(there.wiki_file(skill.of, skill.id, "scripts/plan.py").await.unwrap(), b"print('Fish')");
+    assert_eq!(there.wiki_file(skill.of, skill.id, "scripts/plan.py", None).await.unwrap(), b"print('Fish')");
     // The other hub may still do it, so it does nothing here before somebody turns it on.
     let tasks = there.ai().schedules().await.unwrap();
     let [task] = tasks.as_slice() else { panic!("{tasks:?}") };

@@ -1,5 +1,7 @@
 //! What can be done with a page, from the list and from the page itself.
 
+use std::rc::Rc;
+
 use gpui_kit::{App, SharedString, Window};
 use hub_app::{
     Account, ToShare, ask_hub, ask_where_to, can_undo, did_not_work, gone, online, open_tab, open_window, print_when,
@@ -20,13 +22,14 @@ use hub_views::wiki::{
 };
 use uuid::Uuid;
 
-use crate::{guide::Told, page::Here, thing_at};
+use crate::{guide::Told, page::Here, pictures::kind_of, thing_at};
 
 #[derive(Clone, Copy)]
 enum Deed {
     OpenTab,
     OpenWindow,
     Share,
+    History,
     Download,
     Print,
     Rename,
@@ -43,13 +46,14 @@ impl Deed {
                 Self::OpenTab,
                 Self::OpenWindow,
                 Self::Share,
+                Self::History,
                 Self::Print,
                 Self::Rename,
                 Self::TurnAlways,
                 Self::Delete,
             ],
-            Some(Told::Instructions) => &[Self::Share, Self::Print, Self::Rename, Self::Delete],
-            Some(Told::Skill) => &[Self::Share, Self::Download, Self::Print, Self::Rename, Self::Delete],
+            Some(Told::Instructions) => &[Self::Share, Self::History, Self::Print, Self::Rename, Self::Delete],
+            Some(Told::Skill) => &[Self::Share, Self::History, Self::Download, Self::Print, Self::Rename, Self::Delete],
         }
     }
 
@@ -59,6 +63,7 @@ impl Deed {
             Self::OpenWindow => Picked::from("Open in new window").icon(Icon::Apart),
             Self::Share if Told::of(card).is_none() => Picked::from("Share").icon(Icon::Named("share")).divided(),
             Self::Share => Picked::from("Share").icon(Icon::Named("share")),
+            Self::History => Picked::from("Version history").icon(Icon::History),
             Self::Download => Picked::from("Download").icon(Icon::Download),
             Self::Print => Picked::from("Print").icon(Icon::Named("printer")).keys(shortcut("Ctrl+P")),
             Self::Rename => Picked::from("Rename").icon(Icon::Named("rename")).keys(shortcut("F2")),
@@ -67,12 +72,13 @@ impl Deed {
         }
     }
 
-    fn run(self, subject: &Subject, window: &mut Window, cx: &mut App) {
+    fn run(self, subject: &Subject, show_history: Option<&ShowHistory>, window: &mut Window, cx: &mut App) {
         let card = subject.main();
         match self {
             Self::OpenTab => open_tab(thing(card), window, cx),
             Self::OpenWindow => open_window(thing(card), cx),
             Self::Share => share_page(card, window, cx),
+            Self::History => show_history.into_iter().for_each(|show| show(window, cx)),
             Self::Download => download(card, cx),
             Self::Print => print_page(subject, cx),
             Self::Rename => rename(subject, window, cx),
@@ -82,22 +88,41 @@ impl Deed {
     }
 }
 
-/// For the three dots over a page, and for a right click on it in the list. What it is called and whether it is there is
-/// about all of its parts, and the rest about the first one.
+/// Shows the earlier versions beside a page.
+pub type ShowHistory = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// For a right click on a page in the list. What it is called and whether it is there is about all of its parts, and the
+/// rest about the first one.
 pub fn deeds(subject: &Subject) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + use<>) {
-    let all = Deed::all(subject.main());
+    all_deeds(subject, None)
+}
+
+/// For the three dots over a page, which has its earlier versions beside it.
+pub fn deeds_on_page(
+    subject: &Subject,
+    show_history: ShowHistory,
+) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + use<>) {
+    all_deeds(subject, Some(show_history))
+}
+
+fn all_deeds(
+    subject: &Subject,
+    show_history: Option<ShowHistory>,
+) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + use<>) {
+    let can_do = |deed: &Deed| !matches!(deed, Deed::History) || show_history.is_some();
+    let all: Rc<[Deed]> = Deed::all(subject.main()).iter().copied().filter(can_do).collect();
     let options = all.iter().map(|deed| deed.option(subject.main())).collect();
     let subject = subject.clone();
     let run = move |index: usize, window: &mut Window, cx: &mut App| {
         if let Some(deed) = all.get(index) {
-            deed.run(&subject, window, cx);
+            deed.run(&subject, show_history.as_ref(), window, cx);
         }
     };
     (options, run)
 }
 
 /// Saves a skill on this computer the way other programs take it: its folder with the `SKILL.md`, as a zip file.
-pub fn download(card: &WikiCard, cx: &mut App) {
+fn download(card: &WikiCard, cx: &mut App) {
     let (session, of, page) = (Account::session(cx), card.of, card.id);
     let folder = session.clone();
     let folder = online(cx, async move { folder.skill_folder(of, page).await });
@@ -129,16 +154,25 @@ pub fn print_page(subject: &Subject, cx: &mut App) {
         for (of, id) in parts {
             pages.push(session.wiki_page(of, id).await?);
         }
-        Ok(on_paper(&pages))
+        let mut sheet = on_paper(&pages);
+        for page in &pages {
+            for file in &page.files {
+                if let Some(kind) = kind_of(&file.path) {
+                    let content = session.wiki_file(page.card.of, page.card.id, &file.path, None).await?;
+                    sheet = sheet.with_picture(&file.path, kind, &content);
+                }
+            }
+        }
+        Ok(sheet)
     };
     print_when(sheet, cx);
 }
 
 /// For the three dots over a part of a page that is not the first.
-pub fn part_deeds<ShowHistory: Fn(&mut Window, &mut App) + Clone>(
+pub fn part_deeds<Show: Fn(&mut Window, &mut App) + Clone>(
     card: &WikiCard,
-    show_history: ShowHistory,
-) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + use<ShowHistory>) {
+    show_history: Show,
+) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + use<Show>) {
     let options = vec![
         Picked::from("Share").icon(Icon::Named("share")),
         Picked::from("Version history").icon(Icon::History),

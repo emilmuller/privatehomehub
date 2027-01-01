@@ -41,7 +41,6 @@ use crate::{
     overview::Overview,
     pages::Pages,
     reading::Leads,
-    sign::sign,
     tables::{AllTables, TablePage},
     whole::Whole,
 };
@@ -722,7 +721,8 @@ impl WikiPages {
             .on_drag(DraggedPage(held), |DraggedPage(subject), at, _, cx| {
                 cx.new(|_| Held { name: subject.main().name.clone().into(), at })
             })
-            .child(sign(card, px(17.), cx))
+            // Its name begins where that of a folder does.
+            .when(!is_result, |this| this.child(div().flex_none().size(wide(16.))))
             .child(
                 div()
                     .flex_1()

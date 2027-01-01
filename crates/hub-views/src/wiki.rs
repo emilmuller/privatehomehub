@@ -72,6 +72,12 @@ pub fn target<'a>(url: &str, targets: &'a [Target]) -> Option<&'a Target> {
     targets.get(url.strip_prefix(SCHEME)?.parse::<usize>().ok()?)
 }
 
+/// The picture that a line shows, if that is all it does: its words, and how the page names it.
+pub fn picture(line: &str) -> Option<(&str, &str)> {
+    let (words, path) = line.trim().strip_prefix("![")?.strip_suffix(')')?.split_once("](")?;
+    (!words.contains('[') && !path.contains(['(', ')', ' '])).then_some((words, path))
+}
+
 /// The file of the page that a link in its text names by the path, as in a `SKILL.md`.
 pub fn linked_file<'a>(page: &'a WikiPage, url: &str) -> Option<&'a str> {
     let path = url.split('#').next()?.trim_start_matches("./").replace("%20", " ");
@@ -284,8 +290,8 @@ impl Work<'_> {
     /// The numbers of the sources, small and raised.
     fn notes(&mut self, line: &WikiLine) -> String {
         let Some(numbers) = self.numbers else { return String::new() };
-        // Such as the rule of a table, which would be none any more.
-        if !line.text.contains(char::is_alphanumeric) {
+        // Such as the rule of a table, which would be none any more. And a picture says itself what it shows.
+        if !line.text.contains(char::is_alphanumeric) || picture(&line.text).is_some() {
             return String::new();
         }
         let mut shown = Vec::new();
