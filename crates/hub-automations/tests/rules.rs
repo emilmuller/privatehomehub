@@ -539,7 +539,10 @@ fn a_rule_about_a_lamp_goes_to_what_controls_it() {
         orders.into_iter().map(|(_, row, command, _)| format!("{row} {command}")).collect::<Vec<_>>()
     };
     // Two bulbs behind a plug, and one of them is gone.
-    rules.hear([floor_lamp(&[&socket(true), &bulb("one", true, true), &bulb("two", true, false)]), vec![motion(false)]].concat());
+    rules.hear(
+        [floor_lamp(&[&socket(true), &bulb("one", true, true), &bulb("two", true, false)]), vec![motion(false)]]
+            .concat(),
+    );
     rules.files(vec![file("floor", &[], &["floorLamp", "hallMotion"], FLOOR)]);
     home.after(&rules);
     assert_eq!(home.problems(), "");

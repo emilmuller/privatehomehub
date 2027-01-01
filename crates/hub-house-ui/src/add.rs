@@ -19,8 +19,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Cheer, CopyButton, Field, FormGroup, FormOption, Icon, Link, Notice, StyledText, Sure, Tone, cheer,
-    close_dialog, close_dialog_then, dialog_buttons, dialog_content, open_dialog, open_one_beside, progress_ring, smooth,
+    ActiveStyle, Button, Cheer, CopyButton, Field, FormGroup, FormOption, Icon, Link, Notice, StyledText, Sure, Tone,
+    cheer, close_dialog, close_dialog_then, dialog_buttons, dialog_content, open_dialog, open_one_beside,
+    progress_ring, smooth,
 };
 use hub_views::house::{self, AddStep, CodeKind, StepState, add_steps, grouped, kind_of_code, new_device};
 use uuid::Uuid;

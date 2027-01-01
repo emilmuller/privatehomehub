@@ -148,11 +148,7 @@ async fn remove_floor(State(plugins): State<Plugins>, me: SignedIn, Path(id): Pa
     Ok(Json(DeletedBy { change: Doer::change() }))
 }
 
-async fn add_appliance(
-    State(plugins): State<Plugins>,
-    me: SignedIn,
-    Body(new): Body<NewAppliance>,
-) -> Reply<Device> {
+async fn add_appliance(State(plugins): State<Plugins>, me: SignedIn, Body(new): Body<NewAppliance>) -> Reply<Device> {
     is_adult(&me)?;
     Ok(Json(plugins.add_appliance(new).await?))
 }

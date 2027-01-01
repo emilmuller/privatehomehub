@@ -94,8 +94,7 @@ pub fn with_ids(mut devices: Vec<Device>) -> Vec<Device> {
 /// What people would look for in a room, by name. One for each real device, because some have several parts, and without
 /// the settings of automations.
 pub fn things(all: &[Device]) -> Vec<&Device> {
-    let is_thing =
-        |device: &&Device| !device.hidden && device.kind != DeviceKind::Setting && device.part_of.is_none();
+    let is_thing = |device: &&Device| !device.hidden && device.kind != DeviceKind::Setting && device.part_of.is_none();
     let mut things: Vec<&Device> = all.iter().filter(is_thing).collect();
     let mut known = HashSet::new();
     // What people know it by.

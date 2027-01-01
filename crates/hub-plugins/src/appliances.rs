@@ -8,9 +8,7 @@ use std::collections::HashSet;
 
 use hub_home::{Doer, Home, Preview};
 use hub_house_line::{Appliance, Guest};
-use hub_protocol::house::{
-    APPLIANCE, ChangeAppliance, Device, DeviceKind, KINDS_OF_APPLIANCES, NewAppliance, OWN,
-};
+use hub_protocol::house::{APPLIANCE, ChangeAppliance, Device, DeviceKind, KINDS_OF_APPLIANCES, NewAppliance, OWN};
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
@@ -168,12 +166,13 @@ pub async fn all(home: &Home) -> Result<Vec<Appliance>> {
     )
     .fetch_all(&mut *home.connection().await?)
     .await?;
-    let appliance = |(id, name, kind, what, parts, plugins, keys): (_, _, String, _, Vec<Uuid>, Vec<Uuid>, Vec<String>)| {
-        let keys = parts.into_iter().zip(plugins).zip(keys);
-        let key = |((part, plugin), key)| if plugin == OWN { key } else { Guest::key(part) };
-        let kind = serde_json::from_value(kind.into()).unwrap_or_default();
-        Appliance { id, name, kind, what, parts: keys.map(key).collect() }
-    };
+    let appliance =
+        |(id, name, kind, what, parts, plugins, keys): (_, _, String, _, Vec<Uuid>, Vec<Uuid>, Vec<String>)| {
+            let keys = parts.into_iter().zip(plugins).zip(keys);
+            let key = |((part, plugin), key)| if plugin == OWN { key } else { Guest::key(part) };
+            let kind = serde_json::from_value(kind.into()).unwrap_or_default();
+            Appliance { id, name, kind, what, parts: keys.map(key).collect() }
+        };
     Ok(rows.into_iter().map(appliance).collect())
 }
 

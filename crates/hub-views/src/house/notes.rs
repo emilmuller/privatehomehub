@@ -130,10 +130,7 @@ pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
     // Only those that the hub talks with itself: a plugin that is offline says so on its own.
     let is_news = |device: &Device| Timestamp::now().duration_since(device.changed_at) < OLD_NEWS;
     let is_gone = |device: &&Device| {
-        !device.reachable
-            && !device.hidden
-            && !device.details.is_updating
-            && !is_offline_with_appliance(device, all)
+        !device.reachable && !device.hidden && !device.details.is_updating && !is_offline_with_appliance(device, all)
     };
     let gone = all.iter().filter(is_gone).filter(|device| device.plugin == OWN);
     let gone = once_each(gone.filter(|device| is_news(device)).collect());

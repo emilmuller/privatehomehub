@@ -104,7 +104,10 @@ impl Visitor {
             heard,
             failed: 0,
             problem,
-            way: (!parts.is_empty()).then(|| Fact::new("Controlled by", names(parts.iter().collect()))).into_iter().collect(),
+            way: (!parts.is_empty())
+                .then(|| Fact::new("Controlled by", names(parts.iter().collect())))
+                .into_iter()
+                .collect(),
         }
     }
 }
@@ -177,8 +180,11 @@ impl SmartHome {
             return None;
         }
         let what = if row.kind == DeviceKind::Light { "Bulb" } else { "Plug" };
-        let taken: BTreeSet<&String> = devices.values().filter_map(|device| device.known.in_code.as_ref())
-            .chain(guests.values().filter_map(|guest| guest.known.in_code.as_ref())).collect();
+        let taken: BTreeSet<&String> = devices
+            .values()
+            .filter_map(|device| device.known.in_code.as_ref())
+            .chain(guests.values().filter_map(|guest| guest.known.in_code.as_ref()))
+            .collect();
         // Such as `treePlug` for the plug of a `tree`, and `windowPlug2` for a `windowPlug`.
         let base = if in_code.ends_with(what) { in_code.clone() } else { format!("{in_code}{what}") };
         let mut names = std::iter::once(base.clone()).chain((2..).map(|number| format!("{base}{number}")));
@@ -268,7 +274,8 @@ impl SmartHome {
     pub(crate) fn assemble(&self) {
         let devices = self.0.devices.lock();
         let mut guests = self.0.guests.all.lock();
-        let of = |visitor: &Visitor| visitor.known.appliance.iter().flat_map(|one| one.parts.clone()).collect::<Vec<_>>();
+        let of =
+            |visitor: &Visitor| visitor.known.appliance.iter().flat_map(|one| one.parts.clone()).collect::<Vec<_>>();
         let keys: BTreeSet<String> = guests.values().flat_map(of).collect();
         let rows: Vec<Row> = keys.iter().filter_map(|key| row_of(key, &devices, &guests)).collect();
         self.parts_are_now(&mut guests, &rows, &[], Timestamp::now());
@@ -278,7 +285,8 @@ impl SmartHome {
     pub(crate) async fn order_appliance(&self, row: &str, command: &Command) -> Option<Result<(), SmartHomeError>> {
         let (now, later) = {
             let guests = self.0.guests.all.lock();
-            let visitor = part_of(row).and_then(|(id, _)| guests.get(&id)).filter(|one| one.known.appliance.is_some())?;
+            let visitor =
+                part_of(row).and_then(|(id, _)| guests.get(&id)).filter(|one| one.known.appliance.is_some())?;
             let (row, parts) = (&visitor.known.guest.row, visitor.made_of());
             let Some(all) = appliance::split_now(row, &parts, command, true) else {
                 let why = if parts.is_empty() { "isn't controlled by any device" } else { "can't do this" };

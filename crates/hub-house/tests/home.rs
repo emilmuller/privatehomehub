@@ -553,10 +553,8 @@ async fn a_heater_turns_itself_off_without_the_hub() {
     let folder = tempfile::tempdir().unwrap();
     let home = Home::open(folder.path(), &[(7, "Heater"), (8, "Old heater")]);
     home.home.start_rules().unwrap();
-    let _plugs = [
-        home.add(7, Model::switched("Plug", PLUG).counts_down()),
-        home.add(8, Model::switched("Old plug", PLUG)),
-    ];
+    let _plugs =
+        [home.add(7, Model::switched("Plug", PLUG).counts_down()), home.add(8, Model::switched("Old plug", PLUG))];
     let heater = home.until("Heater", |row| row.reachable).await;
     home.until("Old heater", |row| row.reachable).await;
     const WARM: &str = r#"import { keep } from "home";
@@ -858,7 +856,10 @@ async fn smart_bulbs_behind_a_plug_are_one_lamp() {
     };
     // The plug first, and the bulbs once they are there.
     let (own, key) = (home.home.clone(), lamp.key.clone());
-    let done = tokio::spawn(async move { own.order(&key, &Command::to("level", 30)).await.map_err(|error| error.to_string()) });
+    let done =
+        tokio::spawn(
+            async move { own.order(&key, &Command::to("level", 30)).await.map_err(|error| error.to_string()) },
+        );
     let (number, device, command) = wish().await;
     assert_eq!((device, command), (1, Command::new("on")));
     home.home.hear_guests(guests(true, false), true).unwrap();
@@ -877,17 +878,28 @@ async fn smart_bulbs_behind_a_plug_are_one_lamp() {
     // The bulbs go off one after the other, and the lamp once.
     let bulbs = |upper: bool, lower: bool| {
         let bulb = |id, is_on, level| one(id, "light", is_on, true, Some(level));
-        home.home.hear_guests(vec![one(1, "switch", true, true, None), bulb(2, upper, 20.), bulb(3, lower, 80.)], true).unwrap();
+        home.home
+            .hear_guests(vec![one(1, "switch", true, true, None), bulb(2, upper, 20.), bulb(3, lower, 80.)], true)
+            .unwrap();
     };
     bulbs(true, true);
     home.until("Floor lamp", |row| row.level == Some(50.)).await;
     let (own, key) = (home.home.clone(), lamp.key.clone());
-    let done = tokio::spawn(async move { own.order(&key, &Command::new("off")).await.map_err(|error| error.to_string()) });
+    let done =
+        tokio::spawn(async move { own.order(&key, &Command::new("off")).await.map_err(|error| error.to_string()) });
     let wanted = [wish().await, wish().await];
     bulbs(false, true);
-    assert!(home.home.follow().0.iter().any(|row| row.key == lamp.key && row.is_on == Some(true) && row.level == Some(50.)));
+    assert!(
+        home.home.follow().0.iter().any(|row| row.key == lamp.key && row.is_on == Some(true) && row.level == Some(50.))
+    );
     bulbs(false, false);
-    assert!(home.home.follow().0.iter().any(|row| row.key == lamp.key && row.is_on == Some(false) && row.level == Some(50.)));
+    assert!(
+        home.home
+            .follow()
+            .0
+            .iter()
+            .any(|row| row.key == lamp.key && row.is_on == Some(false) && row.level == Some(50.))
+    );
     wanted.into_iter().for_each(|(number, ..)| home.home.guest_did(number, None));
     done.await.unwrap().unwrap();
 

@@ -38,14 +38,7 @@ pub fn part_of(area: Area) -> PartOf {
         Area::Assistant => part(&["instructions", "skill"], &[], &[]),
         Area::SmartHome => part(
             &["automation", "device", "appliance", "room", "floor"],
-            &[
-                "house_automations",
-                "house_rooms",
-                "house_floors",
-                "house_places",
-                "house_appliances",
-                "house_parts",
-            ],
+            &["house_automations", "house_rooms", "house_floors", "house_places", "house_appliances", "house_parts"],
             &[],
         ),
         Area::App => part(&["app menu"], &["screens", "customizations", "elements"], &["home page"]),

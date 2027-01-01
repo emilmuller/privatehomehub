@@ -784,7 +784,9 @@ impl SmartHome {
                 let guest = self.0.guests.all.lock().get(&id).map(|guest| guest.known.guest.row.name.clone());
                 return guest.map_or(Ok(()), |name| cannot(&name));
             };
-            let Some(order) = matter::stays_on(&device.values, endpoint, time) else { return cannot(&device.known.name) };
+            let Some(order) = matter::stays_on(&device.values, endpoint, time) else {
+                return cannot(&device.known.name);
+            };
             (device.known.node, order)
         };
         let Some(matter) = self.0.matter.read().clone() else { return Ok(()) };

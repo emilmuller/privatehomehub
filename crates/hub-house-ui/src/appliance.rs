@@ -10,9 +10,9 @@ use hub_client::{
     protocol::house::{ChangeAppliance, Device, DeviceKind, NewAppliance, Role as Does},
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Choice, Field, FormGroup, FormOption, Icon, Kind, Link, Notice, Picked, Reachable, StyledText,
-    Tone, close_dialog, close_dialog_then, dialog_buttons, dialog_content_above, form_block, form_clickable, form_name, high,
-    motion::Appears, open_dialog, region, smooth,
+    ActiveStyle, Button, CARD_EDGE, Choice, Field, FormGroup, FormOption, Icon, Kind, Link, Notice, Picked, Reachable,
+    StyledText, Tone, close_dialog, close_dialog_then, dialog_buttons, dialog_content_above, form_block,
+    form_clickable, form_name, high, motion::Appears, open_dialog, region, smooth,
 };
 use hub_views::house::{self, TYPES, Type, appliances_before, effect, groups, made_of, noun};
 use uuid::Uuid;
@@ -39,7 +39,8 @@ pub fn can_show_as(device: &Device, cx: &mut App) -> bool {
 
 /// Opens the window for a new one. It can begin with what controls it, such as a plug, and be in a room.
 pub fn open_new(part: Option<&Device>, room: Option<Uuid>, window: &mut Window, cx: &mut App) {
-    let (part, title) = (part.cloned(), if part.is_some() { "Show as lamp or appliance" } else { "New lamp or appliance" });
+    let (part, title) =
+        (part.cloned(), if part.is_some() { "Show as lamp or appliance" } else { "New lamp or appliance" });
     let make = move |window: &mut Window, cx: &mut App| {
         cx.new(|cx| {
             let mut form = Form::new(None, window, cx);
@@ -448,9 +449,7 @@ impl Form {
             false => 2 - u8::from(here.is_some() && one.room_id == here),
         };
         // A plug says less about itself than a lamp that is one already.
-        able.sort_by_key(|one| {
-            (is_far(one), one.room.clone(), one.kind == DeviceKind::Light, one.name.to_lowercase())
-        });
+        able.sort_by_key(|one| (is_far(one), one.room.clone(), one.kind == DeviceKind::Light, one.name.to_lowercase()));
         let asked = self.search.read(cx).value().to_lowercase();
         let has_search = able.len() > MANY;
         let count = able.len();

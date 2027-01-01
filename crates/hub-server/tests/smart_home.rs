@@ -25,7 +25,8 @@ use hub_client::{
     },
 };
 use hub_house_line::{
-    Appliance, Ask, Door, FileNow, Floor, Guest, GuestNow, News, PreviewRow, Row, RuleFile, RuleLine, RulesNow, RulesPreview,
+    Appliance, Ask, Door, FileNow, Floor, Guest, GuestNow, News, PreviewRow, Row, RuleFile, RuleLine, RulesNow,
+    RulesPreview,
 };
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;

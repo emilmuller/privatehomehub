@@ -77,9 +77,11 @@ pub fn see(appliance: &Row, parts: &[&Row]) -> Row {
     if by_hand.is_some() {
         can.push(AUTOMATIC.into());
     }
-    let limit = |of: fn(&Row) -> Option<f64>, pick: fn(f64, f64) -> f64| same.iter().filter_map(|part| of(part)).reduce(pick);
+    let limit =
+        |of: fn(&Row) -> Option<f64>, pick: fn(f64, f64) -> f64| same.iter().filter_map(|part| of(part)).reduce(pick);
     // What goes through its plug is all that it needs.
-    let (through, own) = (power.iter().filter_map(|part| part.details.power), main.iter().filter_map(|part| part.details.power));
+    let (through, own) =
+        (power.iter().filter_map(|part| part.details.power), main.iter().filter_map(|part| part.details.power));
     let watts = through.reduce(f64::max).or_else(|| own.reduce(|one, other| one + other));
     let mut now = Row {
         key: appliance.key.clone(),
@@ -211,7 +213,11 @@ mod tests {
     fn bulb(key: &str, is_on: bool, level: f64, reachable: bool) -> Row {
         let details = json!({ "warmest": 2200, "coolest": if key == "a" { 4000 } else { 6500 }, "warmth": 2700 });
         let can = ["on", "off", "level", "warmth"];
-        row(key, "light", json!({ "is_on": is_on, "level": level, "reachable": reachable, "can": can, "details": details }))
+        row(
+            key,
+            "light",
+            json!({ "is_on": is_on, "level": level, "reachable": reachable, "can": can, "details": details }),
+        )
     }
 
     fn plug(is_on: bool, watts: f64) -> Row {
@@ -242,7 +248,10 @@ mod tests {
         assert_eq!((lamp.is_on, lamp.level), (Some(true), Some(51.)), "those that are on count");
         assert_eq!((lamp.details.warmest, lamp.details.coolest), (Some(2200.), Some(6500.)));
         assert_eq!(told(&lamp, &parts, Command::new("off"), true), "a off, b off, c off");
-        assert_eq!(told(&lamp, &parts, Command::to("warmth", 5000.), true), "a warmth 4000.0, b warmth 5000.0, c warmth 5000.0");
+        assert_eq!(
+            told(&lamp, &parts, Command::to("warmth", 5000.), true),
+            "a warmth 4000.0, b warmth 5000.0, c warmth 5000.0"
+        );
     }
 
     #[test]

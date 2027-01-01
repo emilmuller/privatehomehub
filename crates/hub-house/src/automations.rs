@@ -186,7 +186,11 @@ impl Doors {
 enum Errand {
     Order(Order),
     /// It turns itself off after this time, unless it hears this again.
-    StayOn { file: String, row: String, time: Duration },
+    StayOn {
+        file: String,
+        row: String,
+        time: Duration,
+    },
 }
 
 impl Errand {
@@ -771,7 +775,14 @@ impl SmartHome {
         if self.0.rules.cannot.lock().insert((file.to_owned(), row.to_owned())) {
             let (at, words) = (Timestamp::now(), error.to_string());
             let file = Some(file.to_owned());
-            self.0.rules.note(RuleLine { at, file, is_problem: true, words, row: Some(row.into()), ..RuleLine::default() });
+            self.0.rules.note(RuleLine {
+                at,
+                file,
+                is_problem: true,
+                words,
+                row: Some(row.into()),
+                ..RuleLine::default()
+            });
         }
     }
 

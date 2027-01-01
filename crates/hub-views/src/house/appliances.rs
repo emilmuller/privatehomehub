@@ -34,10 +34,28 @@ pub const TYPES: [Type; 16] = {
         new("Ceiling lamp", Light, Some("ceiling_lamp"), "ceiling-lamp", &["ceiling", "taklampe"]),
         new("Pendant lamp", Light, Some("pendant_lamp"), "pendant-lamp", &["pendant", "chandelier", "pendel"]),
         new("Floor lamp", Light, Some("floor_lamp"), "floor-lamp", &["floor lamp", "standing lamp", "gulvlampe"]),
-        new("Table lamp", Light, Some("table_lamp"), "table-lamp", &["table", "desk", "bedside", "bordlampe", "nattlampe"]),
+        new(
+            "Table lamp",
+            Light,
+            Some("table_lamp"),
+            "table-lamp",
+            &["table", "desk", "bedside", "bordlampe", "nattlampe"],
+        ),
         new("Wall lamp", Light, Some("wall_lamp"), "wall-lamp", &["wall", "sconce", "vegglampe"]),
-        new("String lights", Light, Some("string_lights"), "string-lights", &["string", "fairy", "lyslenke", "lysslynge"]),
-        new("Christmas tree", Light, Some("christmas_tree"), "christmas-tree", &["christmas tree", "xmas tree", "juletre"]),
+        new(
+            "String lights",
+            Light,
+            Some("string_lights"),
+            "string-lights",
+            &["string", "fairy", "lyslenke", "lysslynge"],
+        ),
+        new(
+            "Christmas tree",
+            Light,
+            Some("christmas_tree"),
+            "christmas-tree",
+            &["christmas tree", "xmas tree", "juletre"],
+        ),
         new("Other lamp", Light, None, "idea", &["lamp", "light", "lys"]),
         new("Fan", Fan, None, "fan", &["fan", "ventilator", "vifte"]),
         new("Heater", Switch, Some("heater"), "heater", &["heater", "radiator", "panelovn", "ovn"]),
@@ -105,7 +123,11 @@ pub fn effect(kind: DeviceKind, ids: &[Uuid], all: &[Device]) -> String {
         (several, []) => format!("The {it} controls {} together.", listed(several)),
         (_, power) => {
             let (is, turns) = if power.len() == 1 { ("supplies", "turns") } else { ("supply", "turn") };
-            format!("The {it} controls {}. {} {is} the power and {turns} on automatically.", listed(&main), listed(power))
+            format!(
+                "The {it} controls {}. {} {is} the power and {turns} on automatically.",
+                listed(&main),
+                listed(power)
+            )
         }
     };
     let they_move = if parts.len() == 1 { "It moves" } else { "They move" };
@@ -155,10 +177,7 @@ mod tests {
         let all = [one(0, "Plug", "switch"), one(1, "Left", "light"), one(2, "Right", "light")];
         let of = |ids: &[Uuid]| effect(DeviceKind::Light, ids, &all);
         assert_eq!(of(&[]), "Select the plug, switch or bulbs that control this lamp.");
-        assert_eq!(
-            of(&ids[..1]),
-            "The lamp turns on and off with “Plug”. It moves to the page of the lamp."
-        );
+        assert_eq!(of(&ids[..1]), "The lamp turns on and off with “Plug”. It moves to the page of the lamp.");
         assert!(of(&ids[1..]).starts_with("The lamp controls “Left” and “Right” together. They move"));
         let power = "The lamp controls “Left” and “Right”. “Plug” supplies the power and turns on automatically. They";
         assert!(of(&ids).starts_with(power));
