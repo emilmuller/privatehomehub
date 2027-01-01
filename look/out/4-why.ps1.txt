@@ -1,0 +1,68 @@
+
+   Id ProcessName StartTime          
+   -- ----------- ---------          
+13436 homehub     1/1/2027 4:24:48 AM
+ 1220 postgres    1/1/2027 4:24:34 AM
+ 2116 postgres    1/1/2027 4:24:34 AM
+ 3276 postgres    1/1/2027 4:24:25 AM
+ 3356 postgres    1/1/2027 4:24:34 AM
+ 5816 postgres    1/1/2027 4:24:25 AM
+ 6316 postgres    1/1/2027 4:24:34 AM
+ 7776 postgres    1/1/2027 4:24:24 AM
+ 7860 postgres    1/1/2027 4:24:25 AM
+ 8128 postgres    1/1/2027 4:24:24 AM
+ 8496 postgres    1/1/2027 4:24:34 AM
+ 9324 postgres    1/1/2027 4:24:24 AM
+ 9928 postgres    1/1/2027 4:24:34 AM
+ 9992 postgres    1/1/2027 4:24:34 AM
+10124 postgres    1/1/2027 4:24:34 AM
+11808 postgres    1/1/2027 4:24:24 AM
+12200 postgres    1/1/2027 4:24:24 AM
+
+
+--- errors
+                    at_home: false,
+                    own: false,
+                    plan: false,
+                },
+                sends_to: [
+                    "Claude",
+                ],
+                by: None,
+                text: "The assistant uses Claude Sonnet 5.6. Messages are sent to Claude.",
+            },
+        },
+        growing: [],
+        unread: 2,
+        read: 1798777485840570,
+        options: ChatOptions {
+            pinned: false,
+            mute: None,
+        },
+        gone: false,
+        is_new: false,
+        has_other_rules: false,
+        keeper: HubKey(aqdbHvnptofu9kcHhG4JeRIja3-rLwejflgKO3a80_8),
+        waits_for: None,
+        locked: None,
+        at: 2027-01-01T04:24:57.647767Z,
+    },
+)
+
+Caused by:
+    deadline has elapsed
+--- memory
+
+
+FreePhysicalMemory     : 13130512
+TotalVisibleMemorySize : 16771836
+
+
+
+
+Name         Free
+----         ----
+C     23639076864
+D    208918958080
+
+
