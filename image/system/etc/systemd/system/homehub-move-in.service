@@ -1,0 +1,13 @@
+[Unit]
+Description=Install on the computer's own storage instead of the card, if the app has asked for it
+ConditionPathExists=/media/setup/own-storage.txt
+ConditionPathExists=/usr/lib/homehub/programs
+Before=homehub-first-start.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/homehub/move-in --first
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

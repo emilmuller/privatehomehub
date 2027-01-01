@@ -1,8 +1,13 @@
 # A card with everything on it
 
 `build.sh` makes one file that somebody writes onto a microSD card. A small computer that starts from the card is a hub:
-no system to install, no commands to type. What was on the computer before stays as it is, and starts again when the card
-is taken out.
+no system to install, no commands to type. There are two ways, and the app asks which one:
+
+- **From the card.** What was on the computer before stays as it is, and starts again when the card is taken out. That is
+  good for trying a hub, but databases write a lot, and a card is slow and doesn't last forever.
+- **In the computer.** The card only brings the system: before there is a hub, it copies itself into the storage of the
+  computer, deletes what was there, such as Home Assistant, and restarts from there. Then it is no longer needed. The app
+  asks for it with an empty file `own-storage.txt` on the card. If it doesn't work, the hub runs from the card.
 
 The app helps with that under "Set up a new hub", "Home Assistant Green": it recognizes the card while it is in the
 computer with the app (`card.json`), and writes a secret onto it (`owner.txt`). The new hub shows on the network that it
@@ -21,11 +26,11 @@ Nobody looks after the system, so it does that itself:
   `10-homehub-keep.install` puts the files of the last good one aside first.
 - If everything hangs, a timer in the chip restarts the computer.
 
-The card is good for trying a hub. Databases write a lot, and a card is slow and doesn't last forever, so a hub that
-stays moves into the storage of the computer: `/usr/lib/homehub/move-in` shows what would be deleted there, and with
-`--delete` it copies everything and turns the computer off. Without the card, the hub goes on from there. The card keeps
-its copy, but the hub on it stays off until somebody runs `move-in --undo`, because there must never be two. The Green
-still looks at a card first after that, so a card with Home Assistant OS brings Home Assistant back.
+A hub that already runs from a card can still move into the computer: `/usr/lib/homehub/move-in` shows what would be
+deleted there, and with `--delete` it copies everything and turns the computer off. Without the card, the hub goes on
+from there. The card keeps its copy, but the hub on it stays off until somebody runs `move-in --undo`, because there
+must never be two. The Green still looks at a card first after that, so a card with Home Assistant OS brings Home
+Assistant back.
 
 Somebody who develops the hub can sign in to it from their computer: `scripts/on-hub.ps1 card` puts a key onto the card.
 The same script then replaces the hub, goes back and shows the logs.
@@ -48,6 +53,7 @@ boot loader is built. Everything else is the same for all of them.
 
 `try.sh` starts the card on a simulated computer, waits until the hub has installed itself, restarts it with a new
 version of Linux, and then with one that is broken. Then it moves everything into the computer and starts it without the
-card. The workflow "Card for small computers" does both after every change in this folder. The workflow "Release" does
+card. With `own`, it tries the other way, where the card only brings the system. The workflow "Card for small computers"
+does all of it after every change in this folder. The workflow "Release" does
 the same with the programs of each version. What only the real board can show is whether its own boot loader and
 hardware description work.

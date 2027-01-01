@@ -2,13 +2,15 @@
 # Starts a finished card on a simulated computer and checks what nobody wants to find out at home: that the hub installs
 # itself, that it belongs to the app that has prepared the card, that the system uses the whole card, that whoever
 # develops the hub can replace it from another computer, that Linux goes back by itself when a new version doesn't start,
-# and that everything can move from the card into the computer.
+# and that everything can move from the card into the computer. With `own`, the app has asked for that before the first
+# start, so the card only brings the hub into the computer.
 #
 # The simulated computer is another one than the board, so this doesn't try what the board's own U-Boot and description
 # do. Everything after that is the same.
 set -euo pipefail
 
-usage="usage: try.sh <card> <folder for what the computer says> <folder with the programs of the hub>"
+usage="usage: try.sh <card> <folder for what the computer says> <folder with the programs of the hub> [own]"
+way=${4:-card}
 card=$(realpath "${1:?$usage}") logs=$(realpath "${2:?$usage}") programs=$(realpath "${3:?$usage}")
 here=$(dirname "$(realpath "$0")")
 work=$(mktemp -d)
@@ -51,6 +53,7 @@ echo '--unlisted --homes-only-here' | mcopy -i "$work/card@@$(offset HOMEHUB)" -
 secret=$(head -c 32 /dev/urandom | basenc --base64url -w 0 | tr -d =)
 printf %s "$secret" | mcopy -i "$work/card@@$(offset HOMEHUB)" - ::/owner.txt
 mtype -i "$work/card@@$(offset HOMEHUB)" ::/card.json
+[ "$way" != own ] || mcopy -i "$work/card@@$(offset HOMEHUB)" /dev/null ::/own-storage.txt
 entry=$(mdir -b -i "$start" ::/loader/entries)
 mcopy -i "$start" "$entry" "$work/entry"
 sed -i '/^devicetree/d; s/console=[^ ]*//g; s/^options.*/& console=ttyAMA0/' "$work/entry"
@@ -58,7 +61,9 @@ mcopy -o -i "$start" "$work/entry" "$entry"
 
 # The storage inside the computer, with something on it that nobody needs any more.
 truncate -s 32G "$work/own"
-mkfs.ext4 -qF -L hassos-data "$work/own"
+printf '%s\n' label:gpt 'size=64M, name=hassos-boot' 'size=1G, name=hassos-system0' 'name=hassos-data' \
+    | sfdisk -q "$work/own"
+mkfs.ext4 -qF -L hassos-data -E "offset=$((1100 * 1024 * 1024))" "$work/own" 20G
 # A disk that somebody plugs in, as it comes from the shop.
 truncate -s 1G "$work/disk"
 mkfs.vfat -n BACKUP "$work/disk" > /dev/null
@@ -102,10 +107,17 @@ restart() {
 
 say "Starting it for the first time"
 turn_on
-wait_for 600 "sign-in" on true
+if [ "$way" = own ]; then
+    least=28
+    is_inside() { on 'grep -qx MMC "/sys/block/$(lsblk -ndo PKNAME "$(findmnt -no SOURCE /)")/device/type"'; }
+    wait_for 2400 "start from the computer's own storage" is_inside
+else
+    least=14
+    wait_for 600 "sign-in" on true
+fi
 trap '[ -z "$computer" ] || { on journalctl -b --no-pager > "$logs/journal.log" || true; kill "$computer"; }; rm -rf "$work"' EXIT
 on 'cat /etc/debian_version; uname -r; df -h / | tail -1; bootctl status --no-pager | head -30' || true
-[ "$(on df --output=size -BG / | tail -1 | tr -dc 0-9)" -ge 14 ] || fail "the system doesn't use the whole card"
+[ "$(on df --output=size -BG / | tail -1 | tr -dc 0-9)" -ge "$least" ] || fail "the system doesn't use the whole storage"
 is_installed() { on '! test -e /usr/lib/homehub/programs'; }
 wait_for 1500 "installed hub" is_installed
 on 'ls /opt/private-home-hub/bin; systemctl --failed --no-legend --no-pager'
@@ -118,6 +130,27 @@ link=$(on 'cat "$(find /var/lib /opt -name setup-link.txt | head -1)"' | sed 's|
 # The code has no padding, which basenc complains about after it has written everything.
 (basenc --base64url -d <<< "$link" 2> /dev/null || true) | grep -qF "$secret" || fail "the hub doesn't use the secret of the app"
 on 'ls /media/setup; test -s /media/setup/installed.txt && ! test -e /media/setup/owner.txt' || fail "the card doesn't say that there is a hub on it"
+
+key() { on 'cat "$(find /var/lib/private-home-hub -name hub-key.txt)"'; }
+runs() { on systemctl is-active --quiet private-home-hub; }
+
+if [ "$way" = own ]; then
+    say "Starting without the card"
+    ! mdir -b -i "$start" ::/EFI > /dev/null 2>&1 || fail "the card still starts"
+    mdir -b -i "$work/card@@$(offset HOMEHUB)" ::/ | tee /dev/stderr | grep -q installed.txt \
+        || fail "the card doesn't say that it has been used"
+    ! mdir -b -i "$work/card@@$(offset HOMEHUB)" ::/ | grep -qE 'owner|own-storage' || fail "the secret is still on the card"
+    hub=$(key)
+    on poweroff || true
+    wait "$computer" || true
+    turn_on without the card
+    wait_for 600 "sign-in without the card" on true
+    wait_for 600 "the hub" runs
+    [ "$(key)" = "$hub" ] || fail "it's another hub"
+    [ -z "$(on systemctl --failed --no-legend)" ] || fail "something in the system has failed"
+    say "All of it works"
+    exit
+fi
 
 say "What the hub uses"
 # As the hub asks for it, see disks.rs in hub-service.
@@ -158,7 +191,6 @@ wait_for 600 "the hub after that" on 'systemctl is-active --quiet private-home-h
 
 say "Moving from the card into the computer"
 on /usr/lib/homehub/move-in
-key() { on 'cat "$(find /var/lib/private-home-hub -name hub-key.txt)"'; }
 hub=$(key)
 on /usr/lib/homehub/move-in --delete mmcblk9 && fail "it deletes a disk that isn't there"
 # It may turn off before it has said so.
@@ -172,7 +204,6 @@ turn_on without the card
 wait_for 600 "sign-in without the card" on true
 on 'findmnt /; df -h /; cat /etc/fstab; ls /media/setup'
 [ "$(on df --output=size -BG / | tail -1 | tr -dc 0-9)" -ge 28 ] || fail "the system doesn't use the whole storage"
-runs() { on systemctl is-active --quiet private-home-hub; }
 wait_for 600 "the hub" runs
 [ "$(key)" = "$hub" ] || fail "it's another hub"
 [ -z "$(on systemctl --failed --no-legend)" ] || fail "something in the system has failed"

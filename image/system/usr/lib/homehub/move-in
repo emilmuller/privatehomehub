@@ -5,15 +5,43 @@
 #   move-in                    Shows what would be deleted
 #   move-in --delete <disk>    Does it, and turns the computer off. It starts from its own storage once the card is out
 #   move-in --undo             On the card: the hub on it runs again, as it was before the move
+#   move-in --first            Does it before there is a hub, if the app has put own-storage.txt onto the card. Then the
+#                              computer starts again from its own storage, with or without the card. See
+#                              homehub-move-in.service
 #
-# The card keeps everything, so it is the way back. But the hub on it doesn't run any more until somebody says so,
-# because two hubs that go different ways with the same keys would disturb each other.
+# A card with a hub on it keeps everything, so it is the way back. But that hub doesn't run any more until somebody says
+# so, because two hubs that go different ways with the same keys would disturb each other.
 set -eu
-moved=/etc/homehub/moved
+moved=/etc/homehub/moved setup=/media/setup
 new=/run/move-in/new old=/run/move-in/old
+# Before the first start, nobody has stopped anything, and the hub isn't there yet.
+hub=private-home-hub first=
+if [ "${1:-}" = --first ]; then hub='' first=yes; fi
 
-say() { printf '%s\n' "$*"; }
+say() {
+    printf '%s\n' "$*"
+    # Most people have no screen on it, but whoever has one sees what it does.
+    if [ -n "$first" ]; then
+        mkdir -p /run/issue.d
+        printf '%s\n' "$*" > /run/issue.d/homehub.issue
+        agetty --reload || true
+    fi
+}
 fail() { say "$*" >&2; exit 1; }
+is_updating() { systemctl list-units --no-legend --state=activating 'apt-daily*.service' | grep -q .; }
+# The light of the computer blinks while it writes, and does what it did before after that.
+blink() { # <on or off>
+    modprobe -q ledtrig-timer || true
+    for light in /sys/class/leds/*user*; do
+        [ -w "$light/trigger" ] || continue
+        if [ "$1" = on ]; then
+            sed -n 's/.*\[\(.*\)\].*/\1/p' "$light/trigger" > /run/move-in/light
+            echo timer > "$light/trigger" && echo 100 > "$light/delay_on" && echo 100 > "$light/delay_off"
+        elif [ -s /run/move-in/light ]; then
+            cat /run/move-in/light > "$light/trigger"
+        fi || true
+    done
+}
 
 if [ "${1:-}" = --undo ]; then
     rm -f "$moved"
@@ -30,29 +58,43 @@ for disk in /sys/block/mmcblk*; do
 done
 [ -n "$to" ] || fail "This computer has no storage of its own"
 
-if [ "${1:-}" != --delete ]; then
+if [ -z "$first" ] && [ "${1:-}" != --delete ]; then
     say "This deletes everything on $to:"
     lsblk -o NAME,SIZE,FSTYPE,PARTLABEL "/dev/$to"
     say "To do it: move-in --delete $to"
     exit
 fi
-[ "${2:-}" = "$to" ] || fail "The storage of this computer is $to"
+[ -n "$first" ] || [ "${2:-}" = "$to" ] || fail "The storage of this computer is $to"
 needs=$(df --output=used -B1M / | tail -1) has=$(($(blockdev --getsize64 "/dev/$to") / 1048576))
 # What is before the system, and some space to live in.
 [ "$has" -gt $((needs * 5 / 4 + 1024)) ] || fail "The hub has ${needs} MB, which is too much for $to with its ${has} MB"
 ! findmnt -rno SOURCE | grep -q "^/dev/$to" || fail "$to is being used"
-! systemctl is-active -q apt-daily-upgrade apt-daily || fail "Debian is installing updates. Try again in some minutes"
+systemctl stop apt-daily-upgrade.timer apt-daily.timer
+if [ -n "$first" ]; then
+    while is_updating; do sleep 5; done
+elif is_updating; then
+    systemctl start apt-daily-upgrade.timer apt-daily.timer
+    fail "Debian is installing updates. Try again in some minutes"
+fi
 
-say "Stopping the hub"
-systemctl stop apt-daily-upgrade.timer apt-daily.timer private-home-hub
+mkdir -p "$new" "$old"
+# This part of the card goes away after a minute when nobody is in it.
+cd "$setup"
 again() {
     umount -q -R "$new" "$old" || true
-    systemctl start apt-daily-upgrade.timer apt-daily.timer private-home-hub
-    say "The hub wasn't moved. It runs from the card as before" >&2
+    blink off
+    # shellcheck disable=SC2086
+    systemctl start apt-daily-upgrade.timer apt-daily.timer $hub
+    say "The hub isn't on this computer's own storage. It runs from the card" >&2
 }
 trap again EXIT
+if [ -n "$hub" ]; then
+    say "Stopping the hub"
+    systemctl stop "$hub"
+fi
+blink on
 
-say "Deleting what is on $to"
+say "Deleting what is on $to. Don't turn this computer off"
 blkdiscard -qf "/dev/$to" || wipefs -qa "/dev/$to"
 # The same parts as on the card, each with a name of its own for Linux, and the last one as big as it gets.
 sfdisk --dump "/dev/$from" | awk -F', *' '
@@ -75,16 +117,18 @@ mkfs.vfat -F 32 -n START "$(part "$to" START)" > /dev/null
 mkfs.vfat -n HOMEHUB "$(part "$to" HOMEHUB)" > /dev/null
 mkfs.ext4 -qF -L homehub "$(part "$to" homehub)"
 
-say "Copying the system and your data"
-mkdir -p "$new" "$old"
+say "Copying everything to $to. Don't turn this computer off"
 # Only what is on the card, and nothing that is mounted somewhere on it.
 mount --bind / "$old"
 mount -o noatime "$(part "$to" homehub)" "$new"
 cp -a "$old/." "$new/"
 mount "$(part "$to" START)" "$new/boot/efi"
 cp -r /boot/efi/. "$new/boot/efi/"
+# What U-Boot remembers is about the card.
+rm -f "$new/boot/efi/ubootefi.var"
 mount "$(part "$to" HOMEHUB)" "$new/media/setup"
-cp -r /media/setup/. "$new/media/setup/"
+cp -r "$setup/." "$new/media/setup/"
+rm -f "$new/media/setup/own-storage.txt"
 for name in START HOMEHUB homehub; do
     sed -i "s/$(id "$(part "$from" "$name")")/$(id "$(part "$to" "$name")")/g" \
         "$new/etc/fstab" "$new/etc/kernel/cmdline" "$new"/boot/efi/loader/entries/*.conf
@@ -93,6 +137,21 @@ umount -R "$new" "$old"
 
 say "Checking the copy"
 e2fsck -fn "$(part "$to" homehub)" > /dev/null 2>&1 || fail "The copy on $to isn't right"
+if [ -n "$first" ]; then
+    # Without this, a card doesn't start any more, so the computer takes its own storage, also while the card is in it.
+    rm -rf /boot/efi/EFI
+    sync
+    trap - EXIT
+    # The app sees that the card is used. What was on it for the new hub is in the computer now.
+    mount -o remount,rw "$setup"
+    rm -f "$setup/own-storage.txt" "$setup/owner.txt"
+    date -u +%FT%TZ > "$setup/installed.txt"
+    sync
+    say "Starting from $to"
+    systemctl reboot
+    # The hub must not be installed on the card now.
+    sleep infinity
+fi
 mkdir -p "$(dirname "$moved")"
 date -u +%FT%TZ > "$moved"
 sync

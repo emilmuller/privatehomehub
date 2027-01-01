@@ -20,6 +20,7 @@ set -f
 # shellcheck disable=SC2086
 "$programs/homehub-server" install $words > "$said"
 show
+ls "$setup" > /dev/null
 # Somebody may put the card into another computer again, and then the app says that there is a hub on it.
 if mount -o remount,rw "$setup"; then
     rm -f "$setup/owner.txt"

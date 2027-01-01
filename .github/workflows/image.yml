@@ -49,16 +49,10 @@ jobs:
 
       - name: Make the card
         run: |
-          mkdir -p out logs
+          mkdir -p out
           docker run --rm --privileged -v "$PWD:/repo" -w /repo debian:trixie image/build.sh green programs out/green.img
 
-      - name: Try it
-        id: try
-        run: docker run --rm --privileged -v "$PWD:/repo" -w /repo debian:trixie image/try.sh out/green.img logs programs
-
-      # Whoever looks for the reason of a failure wants to start it too.
       - name: Pack it
-        if: success() || steps.try.conclusion == 'failure'
         run: |
           df -h .
           # Every program that writes cards can read this.
@@ -66,17 +60,54 @@ jobs:
           sudo mv out/green.img.xz out/PrivateHomeHub-HomeAssistantGreen.img.xz
           ls -l out
 
+      # Only good once everything below has passed. Whoever looks for the reason of a failure wants to start it too.
       - uses: actions/upload-artifact@v7
-        if: success() || steps.try.conclusion == 'failure'
         with:
-          name: ${{ steps.try.conclusion == 'failure' && 'card-that-failed' || 'card-for-green' }}
+          name: card-for-green
           path: out/*
           retention-days: 14
           compression-level: 0
 
+  try:
+    needs: green
+    if: ${{ !cancelled() && needs.green.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { way: card, name: run from the card }
+          - { way: own, name: install on the computer's own storage }
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.programs || 'hub-arm64' }}
+          path: package
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: card-for-green
+          path: out
+
+      - name: Unpack both
+        run: |
+          mkdir programs logs
+          tar --zstd -C programs -xf package/private-home-hub-hub-*.tar.zst
+          xz -d -T0 --stdout out/*.img.xz | cp --sparse=always /dev/stdin out/green.img
+          rm out/*.xz
+
+      - name: Try it
+        run: |
+          docker run --rm --privileged -v "$PWD:/repo" -w /repo debian:trixie \
+            image/try.sh out/green.img logs programs ${{ matrix.way }}
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: logs
+          name: logs-${{ matrix.way }}
           path: logs/*
           retention-days: 7

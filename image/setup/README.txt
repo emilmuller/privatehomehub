@@ -7,6 +7,10 @@ you can enter in the app.
 Put the card into the computer that should run your hub, connect it to your router with a cable, and turn it on. The
 first start takes a few minutes, because it downloads the database.
 
+The hub runs from this card, and what was on the computer stays as it is. To install the hub on the computer's own
+storage instead, add an empty file named own-storage.txt here before the first start. That deletes everything that is
+stored on that computer, such as Home Assistant, and you can remove the card afterwards.
+
 If you want to sign in to its Linux with SSH, save your public key here as ssh-key.pub before the first start. Sign in
 as root.
 

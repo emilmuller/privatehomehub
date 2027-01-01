@@ -97,7 +97,7 @@ mount --bind /dev "$root/dev"
 mount -t tmpfs -o mode=755 start "$root/boot/efi"
 trap 'umount "$root/boot/efi" "$root/dev" "$root/proc" || true; rm -rf "$work"' EXIT
 run systemctl enable -q systemd-networkd systemd-resolved systemd-timesyncd systemd-time-wait-sync \
-    homehub-first-start homehub-key
+    homehub-first-start homehub-key homehub-move-in
 # Nobody is there to answer what it asks at the first start.
 run systemctl mask -q systemd-firstboot
 run systemctl disable -q ssh.service ssh.socket
