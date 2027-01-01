@@ -22,9 +22,18 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
 - **What somebody sets by hand comes first,** in the app or at the switch on the wall. It stays until the result is the same
   again, and for heating 3 hours at most, for a lamp that was turned on until 04:00. The app shows it. If something else is
   better for this device, say so: `keep(plug.isOn, …, { byHand: "30 min" })`, `"22:00"` or `"next change"`.
+- **When automations want something else for one device,** the older one decides. If a person says what matters more, use
+  `{ priority: "high" }`. It comes before all others, such as a mode of the house, and also before what they do once, like
+  `lamp.turnOff()` at night. `"low"` is for what counts when nobody else wants anything. By hand still comes first. Look at
+  what the other automations do with the device before you save, and change their `priority` if that is what is meant.
+- **For a while after something,** ask for how long it hasn't been so: `keep(lamp.isOn, () => !isStill())` with
+  `const isStill = sensor.hasMotion.hasBeenFalseFor("5 min")`. Each motion begins the time anew, and it's right after a
+  restart too. Code that waits with `delayAsync` would need more for both.
 - **`whenever` does something each time.** With an event, such as `button.pressed` or `at("07:00")`, or with a condition
   that becomes true. A condition that is true already runs right away, also after a restart. Use `.becameTrue` for only the
   next time.
+- **All devices of a kind** are in `devices` from `"home"`, not from `"devices"`, and it also has those that come later:
+  `for (const light of devices.of(Light)) light.turnOff();`
 - **Read a value with `()`,** and inside the function: `() => door.isOpen()`. Outside of it you get the value once and the
   rule never hears of a change.
 - **A value is unknown while a device is offline.** A `computed` or `keep` that reads it then does nothing. Use
@@ -62,6 +71,23 @@ whenever(() => washerPlug.power() > watts(20), async () => {
   await delayAsync("3 min");
   if (washerPlug.power() < watts(5)) tell("everyone", "The washing machine is done");
 }, { label: "Washing machine" });
+```
+
+Somebody can change, turn off or delete an automation while it waits. It ends right there, so what must not stay as it is
+belongs in `finally`. Nothing can wait in there:
+
+```ts
+import { delayAsync, whenever } from "home";
+import { gardenValve, waterButton } from "devices";
+
+whenever(waterButton.pressed, async () => {
+  gardenValve.open();
+  try {
+    await delayAsync("20 min");
+  } finally {
+    gardenValve.close();
+  }
+});
 ```
 
 A virtual device is a class. It shows up in the app like any other device, with its history, and other rules can use it:

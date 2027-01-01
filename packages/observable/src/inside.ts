@@ -5,6 +5,6 @@ export { report } from "./errors.ts";
 export { Happening, listen, OwnEvent, type Listener, type Truth } from "./events.ts";
 export { change, Derived, enqueue, Failure, NODE, refuseInComputed, settle, Source, ValueWatcher, valueOf, type Value } from "./graph.ts";
 export { rememberConditions } from "./reactions.ts";
-export { currentRun, Wait, type Cancellable, type Run } from "./runs.ts";
+export { currentRun, Wait, within, type Cancellable, type Run } from "./runs.ts";
 export { milliseconds, Timer, type Stoppable } from "./time.ts";
 export { accessor, readable, type Accessor } from "./values.ts";

@@ -68,7 +68,8 @@ impl Automations {
         if who.is_child {
             return Err(RulesError::Refused("Ask a parent to do this".into()));
         }
-        let query = "update house_old_automations set done_at = now(), automation = $2 where id = $1 and done_at is null";
+        let query =
+            "update house_old_automations set done_at = now(), automation = $2 where id = $1 and done_at is null";
         let query = sqlx::query(query).bind(id).bind(by);
         let done = query.execute(&mut *self.0.family.connection().await?).await?;
         if done.rows_affected() == 0 {

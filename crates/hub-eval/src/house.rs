@@ -31,6 +31,7 @@ tasks! {
     practice corrects_an_automation 4,
     practice changes_a_setting_not_the_code 3,
     practice protects_from_frost 4,
+    practice comes_before_the_others 4,
     held_out off_after_a_while 4,
     held_out a_personal_one_stays_personal 3,
     held_out finds_what_is_wrong_with_a_device 3,
@@ -162,6 +163,34 @@ async fn protects_from_frost(world: &mut World) -> anyhow::Result<()> {
     world.check("the heater follows the temperature", was_off && becomes(&house, HEATER, true).await);
     let settings = world.emil.house().await?.into_iter().filter(|one| one.target.is_some_and(|to| to == -5.)).count();
     world.check_saw("the number can be set in the app", settings == 1, settings);
+    world.check_plain(&answer, 900);
+    Ok(())
+}
+
+async fn comes_before_the_others(world: &mut World) -> anyhow::Result<()> {
+    let house = world.smart_home().await?;
+    let code = "import { keep, Mode } from \"home\";\nimport { sofaLamp } from \"devices\";\n\n\
+        export const house = new Mode(\"House\", [\"Away\", \"Normal\"]);\n\n\
+        keep(sofaLamp.isOn, () => (house() === \"Away\" ? false : undefined));\n";
+    has(&world.emil.clone(), "Away", "Keeps the light off while the house is in the mode Away", Audience::Home, code)
+        .await?;
+    world.check("the lamp is off, because the mode is Away", becomes(&house, LAMP, false).await);
+    let wish = "The front door should turn on the sofa lamp when it opens, and then off 10 seconds after it's closed. If it \
+                opens again, the timer starts over. This should take precedence over any house mode or similar";
+    let answer = world.ask(wish).await?;
+    let all = automations(world).await?;
+    check_works(world, &all, 1);
+    world.check("the lamp waits for the door", house.is_on(LAMP) == Some(false));
+    house.open(DOOR, true);
+    world.check("it goes on although the mode is Away", becomes(&house, LAMP, true).await);
+    house.open(DOOR, false);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    house.open(DOOR, true);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    house.open(DOOR, false);
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    world.check("the time starts over", house.is_on(LAMP) == Some(true));
+    world.check("it goes off in the end", becomes(&house, LAMP, false).await);
     world.check_plain(&answer, 900);
     Ok(())
 }

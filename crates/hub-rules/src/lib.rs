@@ -234,8 +234,8 @@ impl Automations {
             (.., None) => (AutomationState::Unknown, None),
         };
         // It runs, and still something in it fails.
-        let problem =
-            problem.or_else(|| now.rules(&row.file).into_iter().find_map(|rule| rule.problem).filter(|_| row.is_on));
+        let problem = problem
+            .or_else(|| now.rules(&row.file, |_| None).into_iter().find_map(|rule| rule.problem).filter(|_| row.is_on));
         Automation {
             id: row.automation,
             file: row.file.clone(),
@@ -258,6 +258,7 @@ impl Automations {
         let all = self.all(who).await?;
         let kept = all.iter().find(|kept| kept.row.automation == id).ok_or(RulesError::NotFound)?;
         let (now, row) = (Now::of(self).await, &kept.row);
+        let name = |file: &str| all.iter().find(|kept| kept.row.file == file).map(|kept| kept.row.name.clone());
         let versions = store::versions(&kept.home, id).await?.into_iter().map(|row| AutomationVersion {
             id: row.id,
             name: row.name,
@@ -272,7 +273,7 @@ impl Automations {
             automation: self.shown(kept, &now),
             code: row.code.clone(),
             mistakes: self.mistakes(&all, kept.audience, &row.file, &row.code).await?.mistakes,
-            rules: now.rules(&row.file),
+            rules: now.rules(&row.file, name),
             own: now.own(&row.file).into_iter().map(|(_, device)| device).collect(),
             did: now.did(&row.file),
             versions: versions.collect(),
@@ -822,7 +823,7 @@ mod tests {
 
     #[test]
     fn the_examples_in_the_guide_can_run() {
-        assert_eq!(examples().len(), 3);
+        assert_eq!(examples().len(), 4);
         for code in examples() {
             compile(code, |_| false).unwrap_or_else(|mistakes| panic!("{mistakes:?} in\n{code}"));
         }
@@ -832,12 +833,14 @@ mod tests {
     #[ignore = "gets the TypeScript compiler from the internet"]
     async fn the_examples_in_the_guide_are_right() {
         const DEVICES: &str = "import type { BatteryPowered, Button, DimmableLight, MotionSensor, Plug, PowerMeter, \
-            TemperatureSensor } from \"home\";
+            TemperatureSensor, Valve } from \"home\";
             export declare const hallLamp: DimmableLight;
             export declare const hallSensor: MotionSensor;
             export declare const bedroomButton: Button & BatteryPowered;
             export declare const readingLamp: DimmableLight;
             export declare const washerPlug: Plug & PowerMeter;
+            export declare const gardenValve: Valve;
+            export declare const waterButton: Button;
             export declare const bathroomHeater: Plug;
             export declare const bathroomSensor: TemperatureSensor;";
         let folder = tempfile::tempdir().unwrap();

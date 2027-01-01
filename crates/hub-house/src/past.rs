@@ -32,6 +32,8 @@ const MOST_DAYS: u32 = 30;
 const LONGEST: Duration = Duration::from_secs(20);
 /// So many values of one series are looked at. A plug that says its power each second has more in a week.
 const MOST_VALUES: usize = 200_000;
+/// Looks at so much of the time before, because a rule may ask since when something has been the way it is.
+const LEAD: SignedDuration = SignedDuration::from_hours(24);
 /// The engine needs half a megabyte of it.
 const STACK: usize = 4 * 1024 * 1024;
 
@@ -113,11 +115,29 @@ impl SmartHome {
         let from = to - SignedDuration::from_hours(24 * i64::from(days.clamp(1, MOST_DAYS)));
         let mut devices: Vec<Recorded> = self.0.devices.lock().values().filter_map(Recorded::of).collect();
         devices.extend(self.0.guests.all.lock().values().filter_map(Recorded::of_guest));
-        let (mut first, mut then) = (Vec::new(), Vec::new());
+        let (mut first, mut since, mut then) = (Vec::new(), BTreeMap::new(), Vec::new());
+        let early = from - LEAD;
         for device in devices {
-            let (begin, changes) = device.past(&self.0.history, from, to)?;
+            let (mut begin, changes) = device.past(&self.0.history, early, to)?;
+            since.extend(begin.rows.iter().map(|row| (row.key.clone(), early.as_millisecond())));
+            for (at, change) in changes {
+                match change {
+                    change if at > from.as_millisecond() => then.push((at, change)),
+                    Then::Said(told) => {
+                        for row in &told.rows {
+                            let is_same = |before: &&Row| {
+                                before.key == row.key && (before.is_on, &before.state) == (row.is_on, &row.state)
+                            };
+                            if !begin.rows.iter().any(|before| is_same(&before)) {
+                                since.insert(row.key.clone(), at);
+                            }
+                        }
+                        begin = told;
+                    }
+                    _ => {}
+                }
+            }
             first.push(begin);
-            then.extend(changes);
         }
         let (saved, set) = self.kept(from, to)?;
         then.extend(set);
@@ -128,6 +148,7 @@ impl SmartHome {
             from: from.as_millisecond(),
             to: to.as_millisecond(),
             devices: first,
+            since,
             then,
             place: rules.place(),
             offset: Arc::new(move |at| offset(&zone, at)),

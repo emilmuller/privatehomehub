@@ -2,7 +2,7 @@
 // connected is nowhere in here.
 
 import { computed, scope, type Event, type Readable, type Reaction, type Scope } from "../../observable/src/index.ts";
-import { currentRun } from "../../observable/src/inside.ts";
+import { currentRun, report, within } from "../../observable/src/inside.ts";
 import { currentFile, register, type File, type Resident } from "./file.ts";
 import { keep, type Keep } from "./keep.ts";
 import { publish } from "./publish.ts";
@@ -78,6 +78,8 @@ class Virtual implements Resident {
   readonly scope: Scope;
   readonly #device: Device;
   #stop: (() => void) | undefined = undefined;
+  #leaveRun: () => void;
+  #isOver = false;
 
   constructor(device: Device) {
     this.#device = device;
@@ -85,7 +87,10 @@ class Virtual implements Resident {
     register(device, this);
     this.file?.add(this);
     // A device that was made in the middle of a rule ends with what has made it.
-    currentRun()?.add({ cancel: () => this.dispose() });
+    const run = currentRun();
+    const part = { cancel: () => within(run!, () => this.end()) };
+    run?.add(part);
+    this.#leaveRun = () => run?.remove(part);
   }
 
   get ownKey(): string {
@@ -105,7 +110,20 @@ class Virtual implements Resident {
     this.#stop = undefined;
   }
 
+  /** What has made it ends. The class can have more to do then, in a `dispose` of its own. */
+  end(): void {
+    if (this.#isOver) return;
+    try {
+      this.#device.dispose();
+    } catch (error) {
+      report(error);
+    }
+    this.dispose();
+  }
+
   dispose(): void {
+    this.#isOver = true;
+    this.#leaveRun();
     this.scope.cancel();
     this.leave();
     this.file?.remove(this);

@@ -16,7 +16,7 @@ export interface Explanation {
   readonly error?: unknown;
   /** When the value has changed last, or when a reaction has started what it is doing. */
   readonly since?: Date;
-  /** When the value may change just because of the time, such as that of `hasBeenTrueFor("5 min")`. */
+  /** When the value may change just because of the time, such as that of `hasBeenTrueFor("5 min")`, or when an event happens. */
   readonly changesAt?: Date;
   /** For a reaction. */
   readonly state?: Reaction["state"];
@@ -82,7 +82,8 @@ export function explain(what: Readable<any> | Event<any> | Reaction): Explanatio
   function ofOther(thing: unknown): Explanation {
     if (thing instanceof Happening) {
       const { kind, label, from } = thing;
-      return { kind, label, of: thing, because: from.map(describe) };
+      const next = thing.nextAt();
+      return { kind, label, of: thing, ...(next !== undefined && { changesAt: new Date(next) }), because: from.map(describe) };
     }
     if (thing instanceof OwnReaction) {
       const { label, state, trigger } = thing;
