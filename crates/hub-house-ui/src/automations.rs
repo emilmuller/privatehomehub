@@ -448,7 +448,8 @@ impl AutomationPage {
         let since = rule.keeps.as_ref().and_then(|keeps| keeps.since);
         let since = since.map(|since| format!("Since {}", words::since(since)));
         let next = rule.keeps.as_ref().and_then(|keeps| keeps.changes_at);
-        let next = next.map(|next| format!("Next change {}", words::when(next)));
+        let next = next.map(|next| format!("Next change: {}", words::when(next)));
+        let next = next.or_else(|| Some(format!("Next run: {}", words::when(told::next_run(rule)?))));
         let line = [ran, since, next].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let device = rule.keeps.as_ref().and_then(|keeps| House::of(cx).read(cx).device(keeps.device?));
         let by_hand = device.and_then(|device| {
@@ -488,6 +489,7 @@ impl AutomationPage {
                     .child(div().flex_none().text_strong(&style).child(told::doing(rule, region()))),
             )
             .when(!line.is_empty(), |this| this.child(div().text_caption(&style).child(line)))
+            .children(told::decided_by(rule).map(|words| div().text_caption(&style).text_color(c.text).child(words)))
             .children(by_hand.map(|words| div().text_caption(&style).text_color(c.text).child(words)))
             .children(
                 rule.problem.clone().map(|problem| div().text_caption(&style).text_color(c.critical).child(problem)),

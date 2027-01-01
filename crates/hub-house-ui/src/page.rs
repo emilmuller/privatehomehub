@@ -8,7 +8,7 @@ use gpui_kit::{
     Pixels, Point, Role, SharedString, Task, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, CONNECTIONS, Hit, Loaded, Reference, could_not_load, go_to, go_to_and, keep_in, kept,
+    AccessChip, Account, CONNECTIONS, Go, Hit, Loaded, Reference, could_not_load, go_to, go_to_and, keep_in, kept,
 };
 use hub_client::protocol::{
     house::{self as house_model, Device, DeviceKind, Floor, Layout},
@@ -957,6 +957,12 @@ pub fn show_automation(id: Uuid, cx: &mut App) {
 /// The page of a room, from anywhere in the app.
 pub fn show_room(id: Uuid, cx: &mut App) {
     show_place(Place::Room(id), cx);
+}
+
+/// How to open an automation that somebody hears of elsewhere, such as in the chat in which the assistant has made it.
+pub fn opens(thing: &Reference, _: &App) -> Option<Go> {
+    let id = thing.is("home", "automation")?;
+    Some(Rc::new(move |_, cx| show_automation(id, cx)))
 }
 
 /// The page of a room or a floor, from anywhere in the app.
