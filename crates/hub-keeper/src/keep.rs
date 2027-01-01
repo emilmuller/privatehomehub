@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -139,7 +140,7 @@ fn keep_with(programs: &Path, arguments: &[String], quit: &Quit, mut breaks: Bre
             return Ok(Asked::Stop);
         }
         let since = Instant::now();
-        let ended = match start(&programs.join(file_name(SERVER)), arguments) {
+        let ended = match start(&programs.join(file_name(SERVER)), arguments, &Environment::new()) {
             Ok((mut hub, input)) => {
                 quit.hold(input);
                 let proven = if is_new { update.watch(&mut hub, PATIENCE) } else { Ok(()) };
@@ -229,11 +230,19 @@ fn is_asked(stop: &Path, quit: &Quit) -> bool {
     quit.is_asked() || stop.exists() && remove(stop).is_ok()
 }
 
+/// What a program finds in its environment, next to what is in this one's.
+pub type Environment = BTreeMap<String, String>;
+
 /// Whoever starts a program has to hold on to its input, because waiting for it closes that as well.
-pub(crate) fn start(program: &Path, arguments: &[String]) -> io::Result<(Child, Option<ChildStdin>)> {
+pub(crate) fn start(
+    program: &Path,
+    arguments: &[String],
+    environment: &Environment,
+) -> io::Result<(Child, Option<ChildStdin>)> {
     let mut command = Command::new(program);
     command
         .env(HAS_SMART_HOME, "yes")
+        .envs(environment)
         .arg(KEPT)
         .args(arguments)
         .stdin(Stdio::piped())

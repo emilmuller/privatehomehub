@@ -101,9 +101,9 @@ fn open(asked: Vec<OsString>) -> Result<()> {
     {
         start(&home.program, &[], &[])?;
     }
-    if let Some(Program { environment, log, .. }) = current.smart_home {
+    if let Some(Program { log, .. }) = current.smart_home {
         // It ends at once if there is one already.
-        let arguments = vec![SMART_HOME.to_owned()];
+        let (arguments, environment) = (vec![SMART_HOME.to_owned()], BTreeMap::new());
         start(&Program { program: this.clone(), arguments, environment, log }, &[], &[])?;
     }
     if asked.first().is_some_and(|first| first == HOME) {
@@ -133,7 +133,9 @@ fn keep_smart_home(folder: &Path, goes_on: impl Fn() -> bool) -> Result<()> {
                 // Only one at a time can have the antenna.
                 drop(runs.take());
                 runs = current.smart_home.map(|wanted| {
-                    let beside = Beside::keep(wanted.program.clone(), wanted.arguments.clone());
+                    let (program, arguments, environment) =
+                        (wanted.program.clone(), wanted.arguments.clone(), wanted.environment.clone());
+                    let beside = Beside::keep(program, arguments, environment);
                     (wanted, beside)
                 });
             }
@@ -217,11 +219,11 @@ mod tests {
         // Like the real one, it ends when nobody holds its input any more.
         let write = |version: &str| {
             let program = folder.join(version);
-            let words = format!("#!/bin/sh\necho \"{version} $*\" >> {0}\ncat\necho end >> {0}\n", said.display());
+            let words = format!("#!/bin/sh\necho \"{version} $* $A\" >> {0}\ncat\necho end >> {0}\n", said.display());
             fs::write(&program, words).unwrap();
             fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
             let current = serde_json::json!({ "app": { "program": "/app" },
-                "smart_home": { "program": program, "arguments": ["--data=/data"] } });
+                "smart_home": { "program": program, "arguments": ["--data=/data"], "environment": { "A": version } } });
             fs::write(folder.join(CURRENT), current.to_string()).unwrap();
         };
         let says = |words: &str| {
@@ -236,17 +238,17 @@ mod tests {
         let goes_on = || !is_over.load(Relaxed) && begin.elapsed() < Duration::from_secs(60);
         thread::scope(|scope| {
             scope.spawn(|| keep_smart_home(&folder, goes_on).unwrap());
-            says("old --kept --data=/data\n");
+            says("old --kept --data=/data old\n");
             // There is one already.
             keep_smart_home(&folder, || panic!("a second one")).unwrap();
             fs::write(folder.join(CHANGES), "").unwrap();
-            says("old --kept --data=/data\nend\n");
+            says("old --kept --data=/data old\nend\n");
             write("new");
             fs::remove_file(folder.join(CHANGES)).unwrap();
-            says("old --kept --data=/data\nend\nnew --kept --data=/data\n");
+            says("old --kept --data=/data old\nend\nnew --kept --data=/data new\n");
             is_over.store(true, Relaxed);
         });
-        says("old --kept --data=/data\nend\nnew --kept --data=/data\nend\n");
+        says("old --kept --data=/data old\nend\nnew --kept --data=/data new\nend\n");
         fs::remove_dir_all(folder).unwrap();
     }
 
