@@ -19,7 +19,7 @@ fail() { echo "FAILED: $*" >&2; tail -c 3000 "$logs/console.log" >&2; exit 1; }
 
 say "Getting what runs it"
 apt-get update -q
-apt-get install -yq --no-install-recommends bc bison ca-certificates device-tree-compiler flex gcc git jq \
+apt-get install -yq --no-install-recommends bc bison ca-certificates device-tree-compiler fdisk flex gcc git jq \
     libc6-dev libgnutls28-dev libssl-dev make mtools openssh-client python3-dev python3-pyelftools python3-setuptools \
     qemu-efi-aarch64 qemu-system-arm swig uuid-dev > /dev/null
 
