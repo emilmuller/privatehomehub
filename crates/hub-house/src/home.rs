@@ -30,6 +30,7 @@ use crate::{
     automations::{APP, Rules, Wanted, told},
     firmware::{ForOne, Shelf},
     guests::{Guests, Visitor},
+    happened,
     house::{Around, Node, OWN_NUMBERS},
     importing::Import,
     matter::{self, Order, Values},
@@ -42,8 +43,6 @@ use crate::{
 pub(crate) const KEEP_EVERY: Duration = Duration::from_secs(60);
 /// Whoever looks at a device doesn't need its values more often.
 const TELL_EVERY: Duration = Duration::from_secs(1);
-/// So many of the last things that happened at a device are at hand. The history has all of them.
-pub(crate) const HAPPENED: usize = 50;
 /// What a device is called that has not said anything yet.
 pub(crate) const NEW: &str = "New device";
 /// The value in the history that says whether a device was there.
@@ -203,9 +202,7 @@ impl Device {
     }
 
     fn remember(&mut self, happened: Happened) {
-        self.happened.push_back(happened);
-        let too_many = self.happened.len().saturating_sub(HAPPENED);
-        self.happened.drain(..too_many);
+        happened::add(&mut self.happened, happened);
     }
 
     /// Looks at the device as the hub sees it, and says what is different.

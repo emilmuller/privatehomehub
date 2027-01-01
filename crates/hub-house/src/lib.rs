@@ -24,6 +24,7 @@ mod backup;
 mod firmware;
 mod foreign;
 mod guests;
+mod happened;
 mod home;
 mod house;
 mod importing;

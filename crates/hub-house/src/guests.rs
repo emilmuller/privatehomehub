@@ -26,7 +26,8 @@ use uuid::Uuid;
 use crate::{
     SmartHome, SmartHomeError,
     automations::{APP, reading},
-    home::{CONNECTED, HAPPENED, KEEP_EVERY, capitalized, refused},
+    happened,
+    home::{CONNECTED, KEEP_EVERY, capitalized, refused},
     store::Store,
 };
 
@@ -232,9 +233,7 @@ impl Visitor {
     }
 
     pub fn remember(&mut self, happened: Happened) {
-        self.happened.push_back(happened);
-        let too_many = self.happened.len().saturating_sub(HAPPENED);
-        self.happened.drain(..too_many);
+        happened::add(&mut self.happened, happened);
         self.is_untold = true;
     }
 }

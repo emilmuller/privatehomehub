@@ -28,8 +28,8 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    SmartHome, SmartHomeError,
-    home::{CONNECTED, Device, HAPPENED, Inner, NEW, NO_LONGER, capitalized, part_of, refused},
+    SmartHome, SmartHomeError, happened,
+    home::{CONNECTED, Device, Inner, NEW, NO_LONGER, capitalized, part_of, refused},
 };
 
 /// So many of the last things that the rules of a file did are kept.
@@ -613,9 +613,7 @@ impl SmartHome {
             Wanted { command, by: APP, problem: problem.as_deref() }.happened(&id.to_string(), 0, at);
         self.0.history.record(&series, at, Reading::Parts(happened.value.to_string().into()));
         if let Some(made) = self.0.rules.made.lock().values_mut().find(|made| made.id == id) {
-            made.happened.push_back(happened);
-            let too_many = made.happened.len().saturating_sub(HAPPENED);
-            made.happened.drain(..too_many);
+            happened::add(&mut made.happened, happened);
             made.is_untold = true;
         }
         Some(problem.map_or(Ok(()), refused))
