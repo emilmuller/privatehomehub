@@ -684,6 +684,8 @@ pub async fn furnish(home: &Home) -> Result<(), HomeError> {
         ("house_old_appliances", &["*"]),
     ])
     .await?;
+    // What a device does and whether it is on is news for everybody, and not each tenth of a degree.
+    home.measures("house_devices", &["value", "details"]).await?;
     home.follows_elsewhere(&["house_devices"], &["device"]).await
 }
 

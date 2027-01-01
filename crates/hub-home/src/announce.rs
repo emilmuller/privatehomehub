@@ -14,8 +14,10 @@ use crate::{
     undo,
 };
 
-/// The first one says which tables changed, and the other one which rows.
+/// The first one says which tables changed, the second one in which of them only what is measured, and the last one which
+/// rows.
 const TABLES: &str = "hub";
+const MEASURED: &str = "hub_measured";
 const ROWS: &str = "hub_rows";
 
 /// Tells for each statement which table changed, and which ids its rows mention, so that whoever keeps up with single rows
@@ -27,6 +29,9 @@ const ROWS: &str = "hub_rows";
 ///
 /// What does not matter to the search is in `hub.unsearched`. If nothing else has changed, no rows are named.
 ///
+/// What a machine writes every few seconds, such as a temperature, is in `hub.measured`. If nothing else has changed, the
+/// message about the table says so, see [`Live::tell_measured`].
+///
 /// PostgreSQL leaves out what it has said already in the same transaction, so a thousand new rows are one message about
 /// their table. All of this has its own schema, to stay out of the way of what the AI makes.
 const TELL: &str = "
@@ -37,8 +42,17 @@ const TELL: &str = "
         primary key (tab, col)
     );
     comment on table hub.unsearched is 'Columns that cannot be found with the search, or whole tables if the column is a star.';
+    create table if not exists hub.measured (
+        tab text not null,
+        col text not null,
+        primary key (tab, col)
+    );
+    comment on table hub.measured is 'Columns that are measured, and can be another number every few seconds.';
     create or replace function hub.say(whose uuid, what text) returns void language sql as $$
         select pg_notify('hub', whose || ' ' || what)
+    $$;
+    create or replace function hub.say_measured(whose uuid, what text) returns void language sql as $$
+        select pg_notify('hub_measured', whose || ' ' || what)
     $$;
     create or replace function hub.say_ids(whose uuid, ids text[]) returns void language plpgsql as $$
     begin
@@ -76,6 +90,7 @@ const TELL: &str = "
     create or replace function hub.tell_rows() returns trigger language plpgsql as $$
     declare
         quiet text[] := hub.quiet_in(tg_table_name);
+        measured text[] := (select array_agg(col) from hub.measured where tab = tg_table_name);
         one record;
     begin
         -- Nested, because PostgreSQL only knows the rows that this kind of statement has.
@@ -102,16 +117,37 @@ const TELL: &str = "
                 end loop;
             end if;
         elsif tg_op = 'UPDATE' then
-            for one in with after as (select seen_by as whose, to_jsonb(r) as r from new_rows r),
-                     before as (select seen_by as whose, to_jsonb(r) as r from old_rows r),
-                     different as (
-                         (select * from after except select * from before) union all
-                         (select * from before except select * from after)
-                     )
-                select whose from different group by 1
-            loop
-                perform hub.say(one.whose, tg_table_name);
-            end loop;
+            if measured is null then
+                for one in with after as (select seen_by as whose, to_jsonb(r) as r from new_rows r),
+                         before as (select seen_by as whose, to_jsonb(r) as r from old_rows r),
+                         different as (
+                             (select * from after except select * from before) union all
+                             (select * from before except select * from after)
+                         )
+                    select whose from different group by 1
+                loop
+                    perform hub.say(one.whose, tg_table_name);
+                end loop;
+            else
+                for one in with after as (select seen_by as whose, to_jsonb(r) as r from new_rows r),
+                         before as (select seen_by as whose, to_jsonb(r) as r from old_rows r),
+                         different as (
+                             (select * from after except select * from before) union all
+                             (select * from before except select * from after)
+                         ),
+                         but_measured as (
+                             (select whose, r - measured from after except select whose, r - measured from before) union all
+                             (select whose, r - measured from before except select whose, r - measured from after)
+                         )
+                    select whose, whose in (select b.whose from but_measured b) as is_more from different group by 1
+                loop
+                    if one.is_more then
+                        perform hub.say(one.whose, tg_table_name);
+                    else
+                        perform hub.say_measured(one.whose, tg_table_name);
+                    end if;
+                end loop;
+            end if;
             if quiet is not null then
                 for one in with after as (select seen_by as whose, to_jsonb(r) - quiet as r from new_rows r),
                          before as (select seen_by as whose, to_jsonb(r) - quiet as r from old_rows r),
@@ -188,6 +224,14 @@ pub(crate) async fn leave_out(connection: &mut PgConnection, table: &str, column
     Ok(())
 }
 
+/// Says that these columns are measured, and no others of this table.
+pub(crate) async fn measure(connection: &mut PgConnection, table: &str, columns: &[&str]) -> Result<()> {
+    let only_these = "with others as (delete from hub.measured where tab = $1 and col <> all($2::text[]))
+        insert into hub.measured (tab, col) select $1, unnest($2::text[]) on conflict do nothing";
+    sqlx::query(only_these).bind(table).bind(columns).execute(connection).await?;
+    Ok(())
+}
+
 /// PostgreSQL delivers messages in the order in which the transactions were finished, so this one comes after all that is
 /// written already.
 pub(crate) async fn send_mark(connection: &mut PgConnection, mark: Uuid) -> sqlx::Result<()> {
@@ -241,6 +285,8 @@ fn pass_on(channel: &str, news: &str, live: &Live) {
         let ids: Vec<Uuid> = news.split(',').filter_map(|id| id.parse().ok()).collect();
         let ids = (!news.is_empty()).then(|| ids.into());
         live.tell_rows(Rows { of, ids });
+    } else if channel == MEASURED {
+        live.tell_measured(of, news);
     } else {
         live.tell(of, news);
         // The apps know everybody whom somebody can reach by one name, wherever that is written down.
@@ -254,6 +300,6 @@ async fn connect(pool: &PgPool) -> sqlx::Result<PgListener> {
     let mut listener = PgListener::connect_with(pool).await?;
     // Whoever calls this has to know that something was missed.
     listener.eager_reconnect(false);
-    listener.listen_all([TABLES, ROWS]).await?;
+    listener.listen_all([TABLES, MEASURED, ROWS]).await?;
     Ok(listener)
 }

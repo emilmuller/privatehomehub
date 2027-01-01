@@ -7,7 +7,11 @@ use std::{
 use futures::{StreamExt, stream::select};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, Global, Task};
-use hub_client::{Contact, protocol::Changed};
+use hub_client::{
+    Contact,
+    protocol::{Changed, Extent},
+};
+use hub_tasks::Instant;
 use hub_ui::Coming;
 use jiff::Timestamp;
 
@@ -23,6 +27,10 @@ use crate::{
 pub(crate) struct News(Option<(hub_client::News, Task<()>)>);
 
 impl EventEmitter<Changed> for News {}
+
+/// How old a measured number can be where it is one thing among many, such as a temperature on a page that the assistant
+/// made. Those that show the device itself follow its topic, and have it right away.
+const MEASURED: Duration = Duration::from_secs(60);
 
 /// Somebody wants what did not load to be fetched again.
 struct Again;
@@ -184,11 +192,58 @@ pub fn on_change_of<V: 'static>(
 /// is done waits, and is one change afterwards.
 pub fn on_any_change<V: 'static>(cx: &mut Context<V>, then: impl FnMut(&mut V, &mut Context<V>) -> Task<()> + 'static) {
     let turns = Turns::new(then);
-    on_news(cx, move |_, changed, cx| {
-        if !changed.is_only_itself() {
-            turns.take(cx);
+    on_far_reaching(cx, Duration::ZERO, |_, _| true, move |cx| turns.take(cx));
+}
+
+/// Runs `then` this long after something has changed that can matter to anything, if the view is still `interested`. All
+/// until then are one. If it is only something measured, it can take a minute.
+pub(crate) fn on_far_reaching<V: 'static>(
+    cx: &mut Context<V>,
+    after: Duration,
+    interested: impl Fn(&mut V, &Changed) -> bool + 'static,
+    then: impl Fn(&mut Context<V>) + 'static,
+) {
+    let (then, waits) = (Rc::new(then), Waits::default());
+    on_news(cx, move |this, changed, cx| {
+        let after = match changed.extent() {
+            Extent::OnlyItself => return,
+            Extent::Measured => MEASURED,
+            Extent::Anything => after,
+        };
+        if !interested(this, changed) {
+            return;
         }
+        if after.is_zero() {
+            waits.0.take();
+            return then(cx);
+        }
+        let then = then.clone();
+        waits.ask(after, cx, move |cx| then(cx));
     });
+}
+
+/// Something that happens later, and only once, however often somebody asks for it until then.
+#[derive(Clone, Default)]
+struct Waits(Rc<Cell<Option<(Instant, Task<()>)>>>);
+
+impl Waits {
+    fn ask<V: 'static>(&self, after: Duration, cx: &mut Context<V>, then: impl FnOnce(&mut Context<V>) + 'static) {
+        let due = Instant::now() + after;
+        let before = self.0.take().filter(|(sooner, _)| *sooner <= due);
+        let next = before.unwrap_or_else(|| {
+            let waits = self.clone();
+            let task = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(after).await;
+                // It is this one, which has to go on until it is done.
+                if let Some((_, this)) = waits.0.take() {
+                    this.detach();
+                }
+                let _ = this.update(cx, |_, cx| then(cx));
+            });
+            (due, task)
+        });
+        self.0.set(Some(next));
+    }
 }
 
 /// Draws the view again every minute, for as long as it is there. How long ago something was has to grow by itself, and

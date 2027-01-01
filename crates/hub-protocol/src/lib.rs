@@ -84,7 +84,7 @@ pub use home_photos::*;
 pub use key::HubKey;
 pub use known::{Extra, List};
 pub use link::{HubLink, LinkError};
-pub use live::Changed;
+pub use live::{Changed, Extent};
 pub use messages::*;
 pub use names::{
     NameError, clean_name, file_name, free_name, is_device, normalize_password, normalize_username, numbered, renamed,

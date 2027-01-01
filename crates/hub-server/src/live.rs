@@ -41,7 +41,10 @@ async fn changes(
             let changed = match changed {
                 hub_live::Changed::Everything => Changed::EVERYTHING,
                 hub_live::Changed::Topics(topics) => {
-                    Changed { topics: Some(topics.iter().map(|topic| topic.to_string()).collect()) }
+                    Changed {
+                        topics: Some(topics.iter().map(|topic| topic.to_string()).collect()),
+                        measured: topics.measured().iter().map(|topic| topic.to_string()).collect(),
+                    }
                 }
             };
             // Signing out a device ends what it hears at once.

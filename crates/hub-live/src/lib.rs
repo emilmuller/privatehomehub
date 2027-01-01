@@ -6,11 +6,14 @@
 //! - Tables in the databases of the family and of each person speak for themselves, and so do the ones the AI makes. The
 //!   topic is the name of the table, see `hub_home::Home::announce`.
 //! - Everything else calls [`Live::tell`] after it has changed something.
+//! - A thermometer has another number every few seconds. So whoever only shows such a number among other things, or works
+//!   something out from it, needs to know that nothing else has changed, see [`Live::tell_measured`].
 //!
 //! Parts of the hub that keep up with single rows of those databases, such as the search, use [`Live::listen_to_rows`].
 
 use std::{
     collections::{BTreeSet, HashMap},
+    ops::Deref,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -19,9 +22,12 @@ use std::{
 };
 
 use parking_lot::{Mutex, RwLock};
-use tokio::sync::broadcast::{
-    self,
-    error::{RecvError, TryRecvError},
+use tokio::{
+    sync::broadcast::{
+        self,
+        error::{RecvError, TryRecvError},
+    },
+    time::Instant,
 };
 use uuid::Uuid;
 
@@ -61,6 +67,8 @@ struct Told {
     count: u64,
     /// The number of the last one for each of them and each topic. Without a topic it was about everything.
     last: HashMap<(Concerns, Option<Arc<str>>), u64>,
+    /// Since when something else is measured there than at the last count.
+    measured: HashMap<(Concerns, Arc<str>), Instant>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -75,11 +83,37 @@ impl Told {
     fn note(&mut self, whom: &Whom, topic: Option<Arc<str>>) {
         self.count += 1;
         let concerned = match whom {
-            Whom::To(To::Everyone) => vec![Concerns::Everyone],
-            Whom::To(To::User(id)) => vec![Concerns::User(*id)],
+            Whom::To(to) => vec![to.concerned()],
             Whom::People(people) => people.iter().map(|person| Concerns::Person(*person)).collect(),
         };
-        self.last.extend(concerned.into_iter().map(|one| ((one, topic.clone()), self.count)));
+        for one in concerned {
+            if let Some(topic) = &topic {
+                self.measured.remove(&(one, topic.clone()));
+            }
+            self.last.insert((one, topic.clone()), self.count);
+        }
+    }
+
+    fn note_measured(&mut self, to: To, topic: Arc<str>) {
+        self.measured.entry((to.concerned(), topic)).or_insert_with(Instant::now);
+    }
+
+    /// Counts what has been measured for long enough.
+    fn catch_up(&mut self) {
+        let due = self.measured.extract_if(|_, since| since.elapsed() >= MEASURED_COUNTS_AFTER);
+        for ((one, topic), _) in due {
+            self.count += 1;
+            self.last.insert((one, Some(topic)), self.count);
+        }
+    }
+}
+
+impl To {
+    fn concerned(self) -> Concerns {
+        match self {
+            Self::Everyone => Concerns::Everyone,
+            Self::User(id) => Concerns::User(id),
+        }
     }
 }
 
@@ -99,6 +133,8 @@ pub struct Rows {
 #[derive(Debug, Clone)]
 enum Topic {
     One(Arc<str>),
+    /// Only what is measured there.
+    Measured(Arc<str>),
     Everything,
     /// The hub is about to stop.
     Goodbye,
@@ -107,9 +143,48 @@ enum Topic {
 /// What changed since the last time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Changed {
-    Topics(BTreeSet<Arc<str>>),
+    Topics(Topics),
     /// So much, or nobody knows. After going back to a restore point, for example.
     Everything,
+}
+
+/// The names of all that have changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Topics {
+    all: BTreeSet<Arc<str>>,
+    /// Those of them where only what is measured has changed.
+    measured: BTreeSet<Arc<str>>,
+}
+
+impl Topics {
+    pub fn measured(&self) -> &BTreeSet<Arc<str>> {
+        &self.measured
+    }
+
+    fn add(&mut self, topic: Arc<str>) {
+        self.measured.remove(&topic);
+        self.all.insert(topic);
+    }
+
+    fn add_measured(&mut self, topic: Arc<str>) {
+        if self.all.insert(topic.clone()) {
+            self.measured.insert(topic);
+        }
+    }
+}
+
+impl Deref for Topics {
+    type Target = BTreeSet<Arc<str>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.all
+    }
+}
+
+impl<Name: Into<Arc<str>>> FromIterator<Name> for Topics {
+    fn from_iter<All: IntoIterator<Item = Name>>(all: All) -> Self {
+        Self { all: all.into_iter().map(Into::into).collect(), measured: BTreeSet::new() }
+    }
 }
 
 impl Changed {
@@ -124,6 +199,9 @@ impl Changed {
 
 /// One change rarely comes alone. This is how long to wait for the others.
 const TOGETHER: Duration = Duration::from_millis(25);
+
+/// Until then, what somebody has worked out from something measured is still good enough, see [`Live::moment`].
+const MEASURED_COUNTS_AFTER: Duration = Duration::from_secs(60);
 
 /// An app that is further behind than this is told that everything changed.
 const MOST_WAITING: usize = 1024;
@@ -147,6 +225,15 @@ impl Live {
         self.send(Whom::To(to), Topic::One(topic.into()));
     }
 
+    /// Says that something is measured there every few seconds and that it is another number now, such as a temperature, and
+    /// that nothing else is different. Whoever shows the numbers themselves looks right away, as always.
+    pub fn tell_measured(&self, to: To, topic: &str) {
+        tracing::debug!(?to, topic, "measured");
+        let topic: Arc<str> = topic.into();
+        self.told.lock().note_measured(to, topic.clone());
+        let _ = self.topics.send((Whom::To(to), Topic::Measured(topic)));
+    }
+
     /// Has the apps look at this once more although nothing in it is different, such as after a part of the hub could not
     /// answer.
     pub fn look_again(&self, to: To, topic: &str) {
@@ -160,7 +247,7 @@ impl Live {
 
     fn send(&self, whom: Whom, topic: Topic) {
         let about = match &topic {
-            Topic::One(topic) => Some(topic.clone()),
+            Topic::One(topic) | Topic::Measured(topic) => Some(topic.clone()),
             Topic::Everything | Topic::Goodbye => None,
         };
         // Whoever hears of it finds the new moment.
@@ -171,9 +258,12 @@ impl Live {
     /// The moment for what this account can see, except for these topics. Whoever keeps something that a part of the hub said
     /// takes it before asking, and may only show it as long as the moment is the same. After that it can say something that
     /// is private now.
+    ///
+    /// Something that is only measured counts after a minute, or the moment would never stay the same.
     pub fn moment(&self, user: Uuid, person: Option<Uuid>, but: &[&str]) -> Moment {
         let circles = self.circles.read();
-        let told = self.told.lock();
+        let mut told = self.told.lock();
+        told.catch_up();
         let counts = |((concerns, topic), _): &(&(Concerns, Option<Arc<str>>), &u64)| {
             is_for((user, person), *concerns, &circles) && topic.as_deref().is_none_or(|topic| !but.contains(&topic))
         };
@@ -310,12 +400,11 @@ impl Listening {
         if !self.is_for_us(&whom) {
             return;
         }
-        match (topic, self.heard.get_or_insert_with(|| Changed::Topics(BTreeSet::new()))) {
-            (Topic::One(topic), Changed::Topics(topics)) => {
-                topics.insert(topic);
-            }
+        match (topic, self.heard.get_or_insert_with(|| Changed::Topics(Topics::default()))) {
+            (Topic::One(topic), Changed::Topics(topics)) => topics.add(topic),
+            (Topic::Measured(topic), Changed::Topics(topics)) => topics.add_measured(topic),
             (Topic::Everything, heard) => *heard = Changed::Everything,
-            (Topic::One(_) | Topic::Goodbye, _) => {}
+            (Topic::One(_) | Topic::Measured(_) | Topic::Goodbye, _) => {}
         }
     }
 }
@@ -325,7 +414,7 @@ mod tests {
     use super::*;
 
     fn topics(names: &[&str]) -> Changed {
-        Changed::Topics(names.iter().map(|name| Arc::from(*name)).collect())
+        Changed::Topics(names.iter().copied().collect())
     }
 
     #[tokio::test(start_paused = true)]
@@ -336,6 +425,48 @@ mod tests {
             live.tell(To::Everyone, topic);
         }
         assert_eq!(listening.next().await, Some(topics(&["events", "people"])));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_only_measured_says_so() {
+        let live = Live::default();
+        let mut listening = live.listen(Uuid::from_u128(1), None);
+        live.tell_measured(To::Everyone, "devices");
+        live.tell(To::Everyone, "events");
+        let Some(Changed::Topics(heard)) = listening.next().await else { panic!("not everything") };
+        assert_eq!(heard.iter().map(|topic| &**topic).collect::<Vec<_>>(), ["devices", "events"]);
+        assert_eq!(heard.measured().iter().map(|topic| &**topic).collect::<Vec<_>>(), ["devices"]);
+        for (first, then) in [
+            (Live::tell as fn(&Live, To, &str), Live::tell_measured as fn(&Live, To, &str)),
+            (Live::tell_measured, Live::tell),
+        ] {
+            first(&live, To::Everyone, "devices");
+            then(&live, To::Everyone, "devices");
+            assert_eq!(listening.next().await, Some(topics(&["devices"])), "a lamp was turned on as well");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_moment_changes_once_a_minute_with_what_is_measured() {
+        let live = Live::default();
+        let moment = || live.moment(Uuid::from_u128(12), None, &[]);
+        let before = moment();
+        for _ in 0..5 {
+            live.tell_measured(To::Everyone, "devices");
+            tokio::time::advance(Duration::from_secs(10)).await;
+            assert_eq!(moment(), before);
+        }
+        // Nothing comes after it, and still it counts.
+        tokio::time::advance(Duration::from_secs(10)).await;
+        let after = moment();
+        assert_ne!(after, before);
+        tokio::time::advance(Duration::from_secs(600)).await;
+        assert_eq!(moment(), after);
+        live.tell_measured(To::Everyone, "devices");
+        live.tell(To::Everyone, "devices");
+        let after = moment();
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert_eq!(moment(), after, "that was in the last count already");
     }
 
     #[tokio::test(start_paused = true)]

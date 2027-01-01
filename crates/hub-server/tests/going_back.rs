@@ -92,7 +92,7 @@ async fn a_new_device_sees_what_another_one_brings_back() {
         while let Some(changed) = changes.next().await {
             // Other news come before the messages are in the archive, or not at all.
             if changed.topics.is_some() && changed.concerns(&[ARCHIVE]) {
-                new.chats.hear(&Changed { topics: Some(vec![ARCHIVE.into()]) });
+                new.chats.hear(&Changed { topics: Some(vec![ARCHIVE.into()]), ..Changed::EVERYTHING });
             }
         }
     };

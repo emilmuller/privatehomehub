@@ -104,7 +104,7 @@ const WHO: &str = "
 ";
 
 /// What is about the whole database, and not about anybody's rows.
-const NOBODYS: &[&str] = &["logins", "touched", "unkept", "unsearched"];
+const NOBODYS: &[&str] = &["logins", "measured", "touched", "unkept", "unsearched"];
 
 #[derive(FromRow)]
 struct Table {
@@ -306,7 +306,7 @@ const REST: &str = "
         end loop;
     end
     $$;
-    grant select on hub.unkept, hub.unsearched to public;
+    grant select on hub.measured, hub.unkept, hub.unsearched to public;
     grant usage on schema public to public";
 
 /// Takes all of that away, together with everything that the hub writes down for itself. What is in the tables is lost.

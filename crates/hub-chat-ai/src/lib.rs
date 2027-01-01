@@ -127,10 +127,11 @@ impl ChatAi {
         let mut changes = self.0.live.listen(self.0.messenger.me().account, None);
         while let Some(changed) = changes.next().await {
             let changed = match changed {
-                hub_live::Changed::Topics(topics) => {
-                    Changed { topics: Some(topics.iter().map(|topic| topic.to_string()).collect()) }
-                }
-                hub_live::Changed::Everything => Changed { topics: None },
+                hub_live::Changed::Topics(topics) => Changed {
+                    topics: Some(topics.iter().map(|topic| topic.to_string()).collect()),
+                    measured: topics.measured().iter().map(|topic| topic.to_string()).collect(),
+                },
+                hub_live::Changed::Everything => Changed::EVERYTHING,
             };
             self.0.messenger.hear(&changed);
             if changed.concerns(&[POSITIONS, CHATS, CONTACTS])

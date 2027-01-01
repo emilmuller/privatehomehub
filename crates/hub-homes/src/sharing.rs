@@ -468,7 +468,7 @@ impl Homes {
             tokio::time::sleep(PAUSE).await;
             topics = match &changed {
                 Changed::Everything => None,
-                Changed::Topics(topics) => Some(topics.clone()),
+                Changed::Topics(topics) => Some(BTreeSet::clone(topics)),
             };
             concerned = match changed {
                 Changed::Everything => None,

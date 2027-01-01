@@ -18,7 +18,7 @@ use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, Role, SharedStr
 use hub_client::{
     Session,
     protocol::{
-        Audience,
+        Audience, Extent,
         access::{Access, KeptIn, SharedAs, Standing},
         homes,
         search::Named,
@@ -429,7 +429,8 @@ impl Standings {
     fn of(cx: &mut App) -> Entity<Self> {
         keep(cx, |cx| {
             on_news(cx, |this: &mut Self, changed, cx| {
-                if !changed.is_only_itself() {
+                // No number that is measured decides who may do what.
+                if changed.extent() == Extent::Anything {
                     this.all_may_differ(cx);
                 }
             });

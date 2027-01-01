@@ -1,13 +1,13 @@
-use std::{cell::Cell, future::Future, rc::Rc, time::Duration};
+use std::{future::Future, rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, Task, Window, div, px};
-use hub_client::{Error, Session};
+use hub_client::{Error, Session, protocol::Changed};
 use hub_ui::{Button, Notice, Tone, progress_ring};
 
 use crate::{
     Account, AskHub, failure,
-    news::{Turns, fetch_again, on_news},
+    news::{Turns, fetch_again, on_far_reaching},
     on_change,
 };
 
@@ -56,24 +56,11 @@ impl<T: Send + 'static> Loaded<T> {
         let there = place.clone();
         let fetch = Rc::new(Self::fetcher(place, call));
         fetch(cx);
-        let waits = Rc::new(Cell::new(false));
-        on_news(cx, move |this, changed, cx| {
-            if changed.concerns(topics) {
-                return fetch(cx);
-            }
-            let is_worth_it = !changed.is_only_itself() && there(this).ready().is_some_and(&any);
-            // Many changes in a row are one.
-            if !is_worth_it || waits.replace(true) {
-                return;
-            }
-            let (fetch, waits) = (fetch.clone(), waits.clone());
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(A_MOMENT).await;
-                waits.set(false);
-                let _ = this.update(cx, |_, cx| fetch(cx));
-            })
-            .detach();
-        });
+        let closely = fetch.clone();
+        on_change(cx, topics, move |_, cx| fetch(cx));
+        let interested =
+            move |this: &mut V, changed: &Changed| !changed.concerns(topics) && there(this).ready().is_some_and(&any);
+        on_far_reaching(cx, A_MOMENT, interested, move |cx| closely(cx));
     }
 
     /// Fetches it and puts it in place every time it is called, for a page that decides itself when that is. While an answer

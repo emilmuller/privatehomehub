@@ -328,6 +328,16 @@ impl Home {
         Ok(())
     }
 
+    /// Says that these columns are measured, so they can be another number every few seconds. What only shows such a number
+    /// among other things is then worked out again once a minute and not each time, see [`Live::tell_measured`]. Names all
+    /// of a table at once.
+    pub async fn measures(&self, table: &str, columns: &[&str]) -> Result<()> {
+        if !self.is_owner() {
+            return Ok(());
+        }
+        announce::measure(&mut *self.connection().await?, table, columns).await
+    }
+
     /// Sends this id to whoever listens to [`Live::listen_to_rows`], behind everything that was written until now. Once it
     /// arrives, they have heard of all that.
     pub async fn send_mark(&self, mark: Uuid) -> Result<()> {
