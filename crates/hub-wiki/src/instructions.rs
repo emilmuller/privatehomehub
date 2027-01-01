@@ -22,7 +22,7 @@ use hub_protocol::wiki::{AppliesTo, Instruction, Topic, WikiCard, WikiPage, Wiki
 use uuid::Uuid;
 
 use crate::{
-    Person, Result, Wiki, WikiError, Wikis,
+    MEMOS, Person, Result, Wiki, WikiError, Wikis,
     edit::{Draft, NewLine, Why},
     mind::in_one_text,
     page::{Cited, Cover, Line, PAGE, PageRow, Seen, Sight, Source, without_empty_headings},
@@ -175,9 +175,7 @@ impl Wiki {
         );
         let rows: Vec<PageRow> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(user).fetch_all(&self.pool).await?;
         let rows = rows.into_iter().filter_map(|row| Some((row.cover.applies_to()?, row)));
-        let rows: Vec<(AppliesTo, PageRow)> = rows
-            .filter(|(applies_to, _)| applies_to.is_only_by_people() || *applies_to == AppliesTo::Everything)
-            .collect();
+        let rows: Vec<(AppliesTo, PageRow)> = rows.filter(|(applies_to, _)| applies_to.is_instruction()).collect();
         let ids: Vec<Uuid> = rows.iter().map(|(_, row)| row.id).collect();
         let seen = self.seen(self.lines_on(&ids).await?, Sight::All, false).await?;
         let earlier: Vec<(Uuid, i32, Option<Uuid>)> =
@@ -308,8 +306,9 @@ impl Wiki {
         };
         let who = Person { id: who, name: said.said_by_name.clone() };
         let instruction = self.add_instruction(&who, applies_to, &in_one_line(words), Some(&said)).await?;
-        // The page has it, so nobody has to look for another place for it.
+        // The page has it, so nobody has to look for another place for it, and it is no memory besides.
         self.worked_in(&[memo]).await?;
+        self.all.changed(self.audience, MEMOS, [memo]);
         Ok(instruction)
     }
 

@@ -413,6 +413,7 @@ impl Draft {
         if !self.is_changed {
             return Ok(self.version - 1);
         }
+        self.follow_pictures().await?;
         if self.lines.len() > MOST_LINES {
             return Err(refused("The page is too long. Split it into several pages that link to each other"));
         }

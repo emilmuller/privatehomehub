@@ -35,6 +35,7 @@ use crate::{
     account::{Account, WorksFor},
     backs::Back,
     clock,
+    notes::{self, Used},
 };
 
 /// Until the rules of a new version have looked at the devices.
@@ -365,7 +366,11 @@ impl Job for OpenAutomations {
             let list = if list.is_empty() { "There are none yet." } else { &list };
             let waiting = waiting(&automations.waiting(&who).await?);
             let guide = automations.guide().await?;
-            return Ok(format!("{guide}\n\n# The automations of this home\n{list}{waiting}").into());
+            let told = Output::from(format!("{guide}\n\n# The automations of this home\n{list}{waiting}"));
+            return Ok(match notes::all_about(work, Used::Automations).await? {
+                Some(notes) => notes.before(work, told),
+                None => told,
+            });
         };
         let known = find(&all, &name)?;
         if known.is_none()
@@ -396,7 +401,11 @@ impl Job for OpenAutomations {
         if !inside.mistakes.is_empty() {
             text.push_str(&format!("\n\n## What is wrong in the code\n{}", mistakes(&inside.code, &inside.mistakes)));
         }
-        Ok(Output::new(text, one.audience))
+        let told = Output::new(text, one.audience);
+        Ok(match notes::about(work, Used::Automations).await? {
+            Some(notes) => notes.before(work, told),
+            None => told,
+        })
     }
 }
 
@@ -529,6 +538,9 @@ impl Job for SaveAutomationJob {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         let automations = &account.hub.automations;
+        if input.code.is_some() || !input.edits.is_empty() {
+            notes::before_a_change(work, Used::Automations).await?;
+        }
         let known = find(&automations.list(&who(account).await?).await?, &input.name)?;
         let place = match (&known, &input.place) {
             (Some(known), _) => known.audience,

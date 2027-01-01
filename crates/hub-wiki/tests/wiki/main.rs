@@ -7,6 +7,7 @@ mod history;
 mod instructions;
 mod mentions;
 mod overtaken;
+mod pictures;
 mod share;
 mod skills;
 mod sources;
@@ -777,7 +778,7 @@ async fn what_is_private_stays_there() {
     let ring = kit.remember(&[own], "Emil buys Anna a ring", "I will buy her a ring", true).await;
     let for_all = For { private: true, ..HOME };
     refused(kit.wikis.remember(memo("A ring", "a ring"), &[for_all], &TimeZone::UTC).await, "not private");
-    assert!(kit.wikis.home().memos(10, None).await.unwrap().is_empty(), "nothing private gets to the family");
+    assert!(kit.wikis.home().memos(10).await.unwrap().is_empty(), "nothing private gets to the family");
 
     let sailing = || from(Evidence::Source(open), "sailing");
     let a_ring = || from(Evidence::Source(ring), "a ring");
@@ -844,10 +845,10 @@ async fn what_is_private_stays_there() {
     // Kept for both, and both lose it when somebody takes it back.
     let both = [own, Audience::Own(ANNA)];
     let cabin = kit.remember(&both, "They rent a cabin", "we rent a cabin", false).await;
-    assert!(hers.memos(10, None).await.unwrap().iter().any(|memo| memo.id == cabin));
+    assert!(hers.memos(10).await.unwrap().iter().any(|memo| memo.id == cabin));
     kit.wikis.forget_memo(cabin).await.unwrap();
     for wiki in [&mine, &hers] {
-        assert!(!wiki.memos(10, None).await.unwrap().iter().any(|memo| memo.id == cabin));
+        assert!(!wiki.memos(10).await.unwrap().iter().any(|memo| memo.id == cabin));
     }
     kit.end().await;
 }

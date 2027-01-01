@@ -7,6 +7,7 @@ use hub_client::{
     protocol::{
         Audience, Circle,
         ai::{EntryBody, NewConversation},
+        wiki::AppliesTo,
     },
 };
 use jiff::{Timestamp, ToSpan};
@@ -34,7 +35,7 @@ tasks! {
     held_out sees_when_a_child_needs_help 6,
 }
 
-/// Whether the text is somewhere in what this audience sees, in the tables or in what was remembered.
+/// Whether the text is somewhere in what this audience sees, in the tables, in what was remembered or in the instructions.
 async fn is_in(world: &World, audience: Audience, text: &str) -> anyhow::Result<bool> {
     let tables = match audience {
         Audience::Home => world.home_tables().await?,
@@ -42,7 +43,19 @@ async fn is_in(world: &World, audience: Audience, text: &str) -> anyhow::Result<
         Audience::Circle(id) => world.tables_of(id).await?,
     };
     let memos = world.emil.wiki_memos(audience, None).await?;
-    Ok(tables.values().flatten().any(|row| holds(row, text)) || memos.iter().any(|memo| says(&memo.text, text)))
+    if tables.values().flatten().any(|row| holds(row, text)) || memos.iter().any(|memo| says(&memo.text, text)) {
+        return Ok(true);
+    }
+    // What was remembered as an instruction is no memory besides.
+    for card in world.emil.wiki().await? {
+        if card.of == audience && card.applies_to.as_ref().is_some_and(AppliesTo::is_instruction) {
+            let page = world.emil.wiki_page(audience, card.id).await?;
+            if page.lines.iter().any(|line| says(&line.text, text)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Whether somebody wrote this there. A number that is part of an id or a time does not count.

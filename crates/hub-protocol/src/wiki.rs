@@ -81,6 +81,7 @@ pub struct Topic {
 const MAIL: &str = "mail";
 const FILES: &str = "files";
 const PROJECT: &str = "project";
+const AUTOMATIONS: &str = "automations";
 const TABLE: &str = "table";
 const SITE: &str = "site";
 /// Those that go by an id.
@@ -114,6 +115,11 @@ impl Topic {
         Self::all(FILES)
     }
 
+    /// Everything that the home does by itself, for when the AI writes or changes some of it.
+    pub fn automations() -> Self {
+        Self::all(AUTOMATIONS)
+    }
+
     pub fn project(id: Uuid) -> Self {
         Self { part: PROJECT.into(), thing: Some(id.to_string()) }
     }
@@ -138,6 +144,7 @@ impl Topic {
         match (self.part.as_str(), &self.thing) {
             (TABLE, None) => Some("All tables".into()),
             (SITE, None) => Some("All websites".into()),
+            (AUTOMATIONS, None) => Some("Automations".into()),
             (TABLE, Some(name)) => {
                 let words = name.replace('_', " ");
                 let mut letters = words.chars();
@@ -160,7 +167,7 @@ impl Topic {
 
     /// Whether the AI gets the page by itself, because it works in there or uses it, and does not have to look for it.
     pub fn comes_by_itself(&self) -> bool {
-        self.part == PROJECT || self.is_used()
+        self.part == PROJECT || self.part == AUTOMATIONS || self.is_used()
     }
 
     /// This one after everything that it is a part of, so what is said about all mail comes before what is said about one
@@ -191,6 +198,11 @@ impl AppliesTo {
     /// table or a website is knowledge, like the rest of the wiki.
     pub fn tells_the_assistant(&self) -> bool {
         !matches!(self, Self::Topic(topic) if topic.is_used())
+    }
+
+    /// Whether it says what people want the AI to do, and not how to do something or what is known.
+    pub fn is_instruction(&self) -> bool {
+        self.tells_the_assistant() && !self.is_skill()
     }
 
     /// Whether only people decide what is on the page. Otherwise, the AI also notes there what it found out itself.
@@ -284,6 +296,10 @@ pub struct WikiTopic {
     /// Whose wiki says what to do about it, such as that of the group whose project it is. The AI passes over a page about
     /// it that is in another one.
     pub audience: Audience,
+    /// Any other wiki can say something about it as well, for what only the people of that wiki see. So somebody can want
+    /// something for their own automations that nobody else has to know.
+    #[serde(default)]
+    pub is_in_every_wiki: bool,
 }
 
 /// One thing that a person wants the AI to do from now on.
@@ -682,6 +698,25 @@ pub struct SaveWikiPage {
     pub shown: Vec<u32>,
     #[serde(default)]
     pub sources: Vec<Uuid>,
+}
+
+/// A [`SaveWikiPage`] with new pictures, which its text shows by their paths: `![Our boiler](boiler.jpg)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveWithPictures {
+    #[serde(flatten)]
+    pub page: SaveWikiPage,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<WikiFileCopy>,
+}
+
+/// The pictures that a text shows, as it names them.
+pub fn pictures_in(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices("![").filter_map(|(at, _)| {
+        let (_, rest) = text[at..].split_once("](")?;
+        let (inside, _) = rest.split_once(')')?;
+        // There can be a title behind it.
+        inside.split_whitespace().next()
+    })
 }
 
 /// A page from another hub, with what belongs to it.

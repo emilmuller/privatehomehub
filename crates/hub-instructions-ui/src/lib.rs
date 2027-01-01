@@ -7,13 +7,13 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
-use hub_app::{AccessChip, Account, AskHub, Loaded, Standings, ThereFor, can_undo, failure, seen_by_button};
+use hub_app::{AccessChip, Account, AskHub, Loaded, Standings, ThereFor, audiences, can_undo, failure, seen_by_button};
 use hub_client::{
     Error, Session, WikiChange,
     protocol::{
         Audience,
         search::Named,
-        wiki::{AppliesTo, Instruction, InstructionIn, NewInstruction, SavedWikiPage, WikiLine, WikiPage},
+        wiki::{AppliesTo, Instruction, InstructionIn, NewInstruction, SavedWikiPage, Topic, WikiLine, WikiPage},
     },
 };
 use hub_elements_ui::links::safe_links;
@@ -29,6 +29,11 @@ use uuid::Uuid;
 use standing::below;
 pub use standing::on_their_own;
 
+/// What the instructions about automations do, wherever they are shown.
+pub const ABOUT_AUTOMATIONS: &str = "Your assistant follows these when it creates or changes an automation. Existing \
+                                     automations stay the same. If not everyone at home can see an instruction, it \
+                                     applies only to automations for the same people.";
+
 /// The instructions for one thing, to read, to add to and to change. Goes into any page.
 pub struct Instructions {
     /// What is shown together. A new one applies to the first.
@@ -43,6 +48,13 @@ pub struct Instructions {
     is_busy: bool,
     trouble: Option<SharedString>,
     _typing: Subscription,
+}
+
+/// Everyone that this person can share something with, after the one that is asked for a new instruction.
+pub fn everyone_after(first: Audience, cx: &App) -> Vec<Audience> {
+    let mut whose = audiences(cx);
+    whose.sort_by_key(|of| *of != first);
+    whose
 }
 
 /// Somebody changes a line.
@@ -110,9 +122,19 @@ impl Instructions {
         }
     }
 
+    /// For automations. Everyone at home has most of them together, so new ones are for everyone at first.
+    pub fn for_automations(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::of(vec![Topic::automations().into()], everyone_after(Audience::Home, cx), window, cx)
+    }
+
     /// The pages with what is shown, once they are here.
     pub fn pages(&self) -> Option<&[WikiPage]> {
         self.pages.ready().map(Vec::as_slice)
+    }
+
+    pub fn has_any(&self) -> bool {
+        let pages = self.pages().unwrap_or_default();
+        pages.iter().any(|page| page.lines.iter().any(|line| !line.text.trim().is_empty()))
     }
 
     /// Asks the hub for a change. What is on the pages by then comes by itself.

@@ -1,5 +1,5 @@
 //! What is known about using something, such as a website or a table: what people say about it, and what the AI noted
-//! itself when it used it before.
+//! itself when it used it before. What people say about automations comes the same way, when the AI works on one.
 //!
 //! Each of these things has a page in the wiki, see [`Topic::is_used`]. Nobody has to look for it: the AI gets the page the
 //! moment it uses the thing, once in a conversation, and again when the page has changed. What it noted is a hint that it
@@ -34,6 +34,8 @@ pub enum Used<'a> {
     Site(&'a str),
     /// All tables that this SQL names, in the database of these people.
     Tables(Audience, &'a str),
+    /// One of the automations of the home, or a new one.
+    Automations,
 }
 
 /// What the AI has not heard yet in this conversation.
@@ -85,7 +87,7 @@ pub async fn before_a_change(work: &Work, used: Used<'_>) -> Result<(), Failure>
 /// The same, also for an app of somebody else.
 pub async fn all_about(work: &Work, used: Used<'_>) -> Result<Option<Notes>, Failure> {
     let mut notes = Notes { text: String::new(), secrecy: Secrecy::Open, is_asked: false, marks: Vec::new() };
-    for (shelf, topics) in pages(work, used).await? {
+    for (shelf, topics) in pages(work, &used).await? {
         let topics: Vec<AppliesTo> = topics.into_iter().map(Topic::into).collect();
         for told in shelf.wiki.instructions(&topics, shelf.sight).await? {
             let mark = mark(&told);
@@ -98,7 +100,7 @@ pub async fn all_about(work: &Work, used: Used<'_>) -> Result<Option<Notes>, Fai
             if !notes.text.is_empty() {
                 notes.text += "\n\n";
             }
-            notes.text += &in_words(work, &shelf, &told);
+            notes.text += &in_words(work, &shelf, &told, scope(&used, shelf.audience));
         }
     }
     Ok((!notes.text.is_empty()).then_some(notes))
@@ -120,7 +122,7 @@ pub async fn worth_noting(work: &Work, topic: &Topic) -> Result<Option<String>, 
 }
 
 /// Where there can be a page about it, and what that is about: everything of this kind first.
-async fn pages(work: &Work, used: Used<'_>) -> Result<Vec<(Shelf, Vec<Topic>)>, Failure> {
+async fn pages(work: &Work, used: &Used<'_>) -> Result<Vec<(Shelf, Vec<Topic>)>, Failure> {
     let account = &work.account;
     match used {
         Used::Site(address) => {
@@ -129,8 +131,12 @@ async fn pages(work: &Work, used: Used<'_>) -> Result<Vec<(Shelf, Vec<Topic>)>, 
             let shelves = account.shelves(&work.secrecy()).await?;
             Ok(shelves.into_iter().map(|shelf| (shelf, topics.clone())).collect())
         }
+        Used::Automations => {
+            let shelves = account.shelves(&work.secrecy()).await?;
+            Ok(shelves.into_iter().map(|shelf| (shelf, vec![Topic::automations()])).collect())
+        }
         Used::Tables(database, sql) => {
-            let Some(shelf) = account.shelf_beside(database).await? else { return Ok(Vec::new()) };
+            let Some(shelf) = account.shelf_beside(*database).await? else { return Ok(Vec::new()) };
             let known = shelf.wiki.topics_with_a_page(&Topic::table("")).await?;
             let names: Vec<String> = known.iter().filter_map(Topic::as_table).map(str::to_owned).collect();
             let named: Vec<Topic> = names_in(sql, names.iter()).iter().map(|name| Topic::table(name)).collect();
@@ -145,8 +151,21 @@ fn mark(told: &Told) -> String {
     format!("[About using “{}”, id {}, version {}]", told.card.name, told.card.id, told.version)
 }
 
-fn in_words(work: &Work, shelf: &Shelf, told: &Told) -> String {
-    let mut text = format!("{}\n{}", mark(told), caution(&work.account, shelf));
+/// What those who wrote it mean it for, if that is not everything that the AI uses.
+fn scope(used: &Used<'_>, audience: Audience) -> &'static str {
+    match (used, audience) {
+        (Used::Automations, Audience::Private) => {
+            "Only for automations that nobody else sees. In one that others see, leave these out and don't mention them.\n"
+        }
+        (Used::Automations, Audience::Circle(_)) => {
+            "Only for automations of this group. In one that others see, leave these out and don't mention them.\n"
+        }
+        _ => "",
+    }
+}
+
+fn in_words(work: &Work, shelf: &Shelf, told: &Told, scope: &str) -> String {
+    let mut text = format!("{}\n{}{scope}", mark(told), caution(&work.account, shelf));
     if !told.asked.trim().is_empty() {
         text += &format!("{}\n", told.asked.trim_end());
     }

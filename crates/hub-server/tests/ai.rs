@@ -77,6 +77,7 @@ use hub_client::{
     },
 };
 use hub_home::Asking;
+use hub_house_line::Door;
 use hub_pretend_mail::{Letter, PretendMail, Skills};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -3582,6 +3583,87 @@ async fn it_learns_how_to_use_a_table_that_people_change_too() {
     let about = TableChange::Explain { column: None, about: "Who does what at home".into() };
     assert_eq!(anna.change_wiki_table(of, "chores", &about).await.unwrap().deed, None);
     assert_eq!(rows().await.card.about, "Who does what at home");
+    hub.running.stop().await.unwrap();
+}
+
+/// What people want for automations comes with these, and not into every conversation. Somebody can want something only for
+/// their own.
+#[tokio::test]
+async fn it_writes_automations_the_way_people_want() {
+    const SHORT: &str = "Keep the names of automations short";
+    const QUIET: &str = "Turn nothing on after ten";
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    // Without a smart home there is nothing that could run them. This one has no devices.
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(async move {
+        let mut caller = door.wait().await.unwrap();
+        while let Some((_, reply)) = caller.next().await {
+            reply.send(Ok(Value::Null));
+        }
+    });
+    let to_do: Arc<Mutex<Vec<(&'static str, Value)>>> = Arc::default();
+    let calls = to_do.clone();
+    let model = model(&emil, 100_000, move |_| {
+        let calls = std::mem::take(&mut *calls.lock());
+        Say { text: "Fine.".into(), calls, ..Say::default() }
+    })
+    .await;
+    let ai = emil.ai();
+    let tell = async |id: Uuid, words: &str, name: &'static str, input: Value| {
+        *to_do.lock() = vec![(name, input)];
+        ai.say(id, words).await.unwrap();
+        let done = until(&ai, id, "a result", |details| {
+            let is_done = details.conversation.state == ConversationState::Idle && details.queued.is_empty();
+            is_done || details.conversation.state == ConversationState::Waiting
+        });
+        if let Some(call) = done.await.calls.first() {
+            ai.answer(call.id, &Answer::AllowOnce).await.unwrap();
+        }
+        results(&until_idle(&ai, id).await).pop().unwrap()
+    };
+
+    // Said in a chat, it is for everyone at home, unless the person wants it only for themselves. It is no memory besides.
+    let id = new_chat(&ai).await;
+    let said = json!({ "text": SHORT, "quote": "keep their names short", "applies_to": "automations" });
+    let (text, failed) = tell(id, "When you write automations, keep their names short", "remember", said).await;
+    assert!(!failed, "{text}");
+    let about = AppliesTo::from(Topic::automations());
+    let wish = NewInstruction { of: Audience::Private, applies_to: about.clone(), text: QUIET.into() };
+    emil.instruct(&wish).await.unwrap();
+    let on = async |who: &Session, of| {
+        let page = who.wiki_instructions(of, &about).await.unwrap();
+        page.map_or_else(Vec::new, |page| page.lines.into_iter().map(|line| line.text).collect())
+    };
+    assert_eq!(on(&anna, Audience::Home).await, [SHORT]);
+    assert_eq!((on(&emil, Audience::Private).await, on(&anna, Audience::Private).await), (vec![QUIET.into()], vec![]));
+    assert!(emil.wiki_memos(None, None).await.unwrap().is_empty());
+
+    // Each comes with who it is for, once in every conversation.
+    let id = new_chat(&ai).await;
+    let (text, _) = tell(id, "Turn off the lights at night", "open_automations", json!({})).await;
+    let at = |words: &str| text.find(words).unwrap_or_else(|| panic!("no “{words}” in {text}"));
+    let (everyone, own, scope) = (at(SHORT), at(QUIET), at("Only for automations that nobody else sees"));
+    assert!(scope < own && (everyone < scope) == (everyone < own), "{text}");
+    let (text, _) = tell(id, "Again", "open_automations", json!({})).await;
+    assert!(!text.contains(SHORT) && !text.contains(QUIET), "{text}");
+
+    // Without looking first, nothing is saved yet.
+    let id = new_chat(&ai).await;
+    let save = || json!({ "name": "Lights", "about": "Nothing yet", "code": "const a = 1;", "why": "To try it", "only_try": true });
+    let (text, failed) = tell(id, "Make one for the lights", "save_automation", save()).await;
+    assert!(failed && text.contains(SHORT), "{text}");
+    assert!(!tell(id, "Go on", "save_automation", save()).await.0.contains(SHORT));
+
+    // Whoever talks about something else has nothing of it in there.
+    let before = model.seen.lock().len();
+    let id = new_chat(&ai).await;
+    ai.say(id, "Good morning").await.unwrap();
+    until_idle(&ai, id).await;
+    let seen = model.seen.lock()[before..].iter().map(|seen| format!("{seen:?}")).collect::<String>();
+    assert!(!seen.is_empty() && !seen.contains(SHORT) && !seen.contains(QUIET));
     hub.running.stop().await.unwrap();
 }
 

@@ -25,8 +25,9 @@ pub struct RememberInput {
     /// The id of the open question that this answers, if there is one.
     #[serde(default)]
     answers: Option<Uuid>,
-    /// Only for what you should do from now on, as an order to you: “everything”, or what it is about, such as “mail”, the
-    /// address of one mail account, or “project/” and the id of a project.
+    /// Only for what you should do from now on, as an order to you: what it is about, such as “mail”, the address of one
+    /// mail account, “automations” for how you write those, “project/” and the id of a project, or “everything” if
+    /// nothing else fits. What is about automations is for everyone at home, unless visible_to says private.
     #[serde(default)]
     applies_to: Option<String>,
 }
@@ -36,6 +37,7 @@ pub struct RememberInput {
 async fn spot(work: &Work, input: &RememberInput) -> Result<Option<Spot>, Failure> {
     if let Some(words) = &input.applies_to
         && let Some(topic) = instructions::topic_of(&work.account, words).await
+        && !(topic.is_in_every_wiki && input.visible_to.is_some())
     {
         return Ok(Some(topic.audience.into()));
     }

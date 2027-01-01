@@ -12,7 +12,7 @@ use hub_protocol::{
     screens::{Look, Touch},
     tables::{RowOrigin, TableChange, TableChanged},
     wiki::{
-        AppliesTo, BringWikiPage, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaidIn, SaveWikiPage,
+        AppliesTo, BringWikiPage, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaidIn, SaveWithPictures,
         SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
     },
 };
@@ -62,7 +62,7 @@ pub fn router(gate: Gate, wikis: Wikis, home: Home) -> Router {
         .route("/wiki/memos/posts", get(memos_from_posts))
         .route("/wiki/questions", get(questions))
         .route("/wiki/settle", post(settle))
-        .route("/wiki/pages", post(save))
+        .route("/wiki/pages", post(save).layer(DefaultBodyLimit::max(LARGEST_PAGE)))
         .route("/wiki/pages/bring", post(bring).layer(DefaultBodyLimit::max(LARGEST_PAGE)))
         .route("/wiki/topics", get(topics))
         .route("/wiki/instructions", get(instructions).post(instruct))
@@ -121,6 +121,7 @@ async fn page(
 #[derive(Deserialize)]
 struct WhichFile {
     path: String,
+    version: Option<u32>,
 }
 
 /// A file that belongs to a page.
@@ -128,10 +129,10 @@ async fn file(
     State(wikis): State<Wikis>,
     me: SignedIn,
     Path((of, id)): Path<(Audience, Uuid)>,
-    Query(WhichFile { path }): Query<WhichFile>,
+    Query(WhichFile { path, version }): Query<WhichFile>,
 ) -> Result<impl IntoResponse> {
     let wiki = wikis.of(of, me.user_id, me.person_id).await?;
-    Ok(([(CONTENT_TYPE, "application/octet-stream")], wiki.file(id, &path, Sight::All).await?.bytes))
+    Ok(([(CONTENT_TYPE, "application/octet-stream")], wiki.file(id, &path, version, Sight::All).await?.bytes))
 }
 
 /// Where whoever looks is, for times.
@@ -202,10 +203,10 @@ async fn save(
     State(home): State<Home>,
     me: SignedIn,
     Query(here): Query<Here>,
-    Body(change): Body<SaveWikiPage>,
+    Body(change): Body<SaveWithPictures>,
 ) -> Result<Json<SavedWikiPage>> {
-    let wiki = wikis.of(change.of, me.user_id, me.person_id).await?;
-    let SavedWikiPage { page, both } = wiki.save(&person(&home, &me).await?, &change).await?;
+    let wiki = wikis.of(change.page.of, me.user_id, me.person_id).await?;
+    let SavedWikiPage { page, both } = wiki.save_with_pictures(&person(&home, &me).await?, change).await?;
     Ok(Json(SavedWikiPage { page: here.shown(&wiki, page, &me).await, both }))
 }
 
@@ -336,7 +337,7 @@ async fn memos(
     Query(Memos { of, shared, before }): Query<Memos>,
 ) -> Result<Json<Vec<WikiMemo>>> {
     Ok(Json(match of {
-        Some(of) => wikis.of(of, me.user_id, me.person_id).await?.memos(AT_ONCE, before).await?,
+        Some(of) => wikis.of(of, me.user_id, me.person_id).await?.memories(None, AT_ONCE, before).await?,
         None => wikis.memos((me.user_id, me.person_id), shared, AT_ONCE, before).await?,
     }))
 }

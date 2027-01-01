@@ -38,6 +38,12 @@ impl Topics for Agents {
         Box::pin(async move {
             let mut topics = projects::topics(&*self.account(user, person).await?).await?;
             topics.push(put_away::topic());
+            topics.push(WikiTopic {
+                applies_to: Topic::automations().into(),
+                name: "Automations".into(),
+                audience: Audience::Home,
+                is_in_every_wiki: true,
+            });
             Ok(topics)
         })
     }
@@ -158,8 +164,8 @@ pub async fn may_add(work: &Work, shelf: &Shelf, words: &str, said: &NewMemo) ->
     }
     // Without the names of what there is, because the conversation may not know all of it yet.
     Err(Failure(
-        "It can apply to: everything, mail, the address of one mail account, posts, a project as in project/ and its id, a \
-         website as in site/example.com, a table as in table/chores"
+        "It can apply to: everything, mail, the address of one mail account, posts, files, automations, a project as in \
+         project/ and its id, a website as in site/example.com, a table as in table/chores"
             .into(),
     ))
 }
