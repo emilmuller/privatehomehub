@@ -81,6 +81,9 @@ pub struct LogQuery {
     /// Only older ones.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub before: Option<Timestamp>,
+    /// How many at once. The hub decides without it, and never gives more than that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub most: Option<usize>,
 }
 
 /// The newest lines of a log that somebody asked for.

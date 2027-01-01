@@ -56,6 +56,7 @@ impl Logs {
     /// Reads from the disk, so it must not hold up anything else.
     pub fn read(&self, query: &LogQuery) -> LogPage {
         let wanted = query.with.trim().to_lowercase();
+        let most = query.most.unwrap_or(PAGE).clamp(1, PAGE);
         let fits = |line: &LogLine| {
             query.before.is_none_or(|before| line.at < before)
                 && (!query.problems || line.level.is_problem())
@@ -68,14 +69,14 @@ impl Logs {
             let mut day: Vec<_> = lines_of(&text).filter(&fits).collect();
             day.append(&mut lines);
             lines = day;
-            if lines.len() > PAGE {
+            if lines.len() > most {
                 break;
             }
         }
-        let has_earlier = lines.len() > PAGE;
+        let has_earlier = lines.len() > most;
         if has_earlier {
             // Whoever asks for what is before these would otherwise miss those of the same moment.
-            let mut first = lines.len() - PAGE;
+            let mut first = lines.len() - most;
             while first > 0 && lines[first - 1].at == lines[first].at {
                 first -= 1;
             }
@@ -172,6 +173,8 @@ mod tests {
         assert_eq!(about.lines.len(), 2);
         let before = logs.read(&LogQuery { before: Some(all.lines[1].at), ..LogQuery::default() });
         assert_eq!(words(&before), ["Before midnight"]);
+        let last = logs.read(&LogQuery { most: Some(1), ..LogQuery::default() });
+        assert_eq!((words(&last), last.has_earlier), (vec![warned], true));
         let other = logs.read(&LogQuery { part: LogPart::SmartHome, ..LogQuery::default() });
         assert_eq!(words(&other), ["The antenna answers"]);
     }

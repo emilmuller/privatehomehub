@@ -36,6 +36,7 @@ use crate::{
     backs::Back,
     clock,
     notes::{self, Used},
+    secrecy::Secrecy,
 };
 
 /// Until the rules of a new version have looked at the devices.
@@ -366,7 +367,9 @@ impl Job for OpenAutomations {
             let list = if list.is_empty() { "There are none yet." } else { &list };
             let waiting = waiting(&automations.waiting(&who).await?);
             let guide = automations.guide().await?;
-            let told = Output::from(format!("{guide}\n\n# The automations of this home\n{list}{waiting}"));
+            // What a personal one is called can already say something about somebody.
+            let secrecy = all.iter().fold(Secrecy::Open, |secrecy, one| secrecy.and(one.audience.into()));
+            let told = Output::new(format!("{guide}\n\n# The automations of this home\n{list}{waiting}"), secrecy);
             return Ok(match notes::all_about(work, Used::Automations).await? {
                 Some(notes) => notes.before(work, told),
                 None => told,

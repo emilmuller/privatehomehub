@@ -71,7 +71,8 @@ impl HubLogs {
         .detach();
         let levels = Rc::new(Levels::default());
         let shown = cx.new(|cx| {
-            let mut state = EditorState::new(window, cx).soft_wrap(true).line_number(false).indent_guides(false);
+            let state = EditorState::new(window, cx).soft_wrap(true).line_number(false).indent_guides(false);
+            let mut state = state.scroll_beyond_last_line(Some(0));
             state.create_line_decorations_collection(levels.clone(), cx);
             state
         });

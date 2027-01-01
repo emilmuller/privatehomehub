@@ -2011,6 +2011,17 @@ pub static DEEDS: &[Deed] = &[
         "The computer that the hub runs on: what it is, how long it has been on, and how busy, full and warm it is, now \
          and during the last 24 hours. Look here when the hub is slow. Only for administrators.",
     ),
+    deed(
+        "hub.logs",
+        "GET",
+        "/hub/computer/logs?part&problems&with&before&most",
+        Looks,
+        "{ part?: \"hub\" | \"smart-home\" | \"keeper\" /* keeper: startup and updates */, problems?: boolean /* only \
+         warnings and errors */, with?: string /* only lines with this */, before?: string /* the time of a line, for \
+         older ones */, most?: number /* begin with 100 */ }",
+        "What the programs of the hub have written down in the last 14 days, the newest lines. Look here when something \
+         of the hub or the smart home doesn't work and nothing else says why. Only for administrators.",
+    ),
     deed("hub.look_for_updates", "POST", "/hub/updates/look", Mine, "", "Looks now whether there is a newer version. Only for administrators.")
         .harmless(),
     deed(
