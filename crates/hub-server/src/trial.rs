@@ -43,16 +43,15 @@ const KNOWN: &str = "updates/troubles.json";
 const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     // The hub asks in the name of the assistant, which cannot see the accounts themselves.
     ("hub-accounts", &["/accounts/services"]),
-    ("hub-add-ons", &["/add-ons"]),
     (
         "hub-agent",
         &["/ai/status", "/ai/conversations", "/ai/schedules", "/ai/ideas", "/ai/permissions", "/ai/notifications"],
     ),
     ("hub-apps", &["/apps"]),
+    ("hub-attachments", &["/attachments"]),
     ("hub-calendar", &["/calendars", "/calendar/providers"]),
     ("hub-changes", &["/activity?time_zone=UTC", "/changes?time_zone=UTC"]),
     ("hub-contacts", &["/contacts"]),
-    ("hub-facts", &["/facts?person=00000000-0000-0000-0000-000000000000"]),
     ("hub-features", &["/features"]),
     // Asking for the day makes the AI write about it. What it is made of comes from the others.
     ("hub-day", &[]),
@@ -86,6 +85,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-plugins", &["/house", "/plugins"]),
     ("hub-posts", &["/posts"]),
     ("hub-projects", &["/ai/projects"]),
+    ("hub-rules", &["/house/automations"]),
     ("hub-screens", &["/screens", "/arrangement", "/customizations"]),
     ("hub-sources", &["/sources"]),
     // Its tasks are on the page To-do, which belongs to the screens, and the mail shows them as well.

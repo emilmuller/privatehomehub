@@ -22,7 +22,7 @@ use hub_server::{Config, Hub};
 use uuid::Uuid;
 
 use crate::{
-    add_ons, calendar, chats,
+    calendar, chats, children,
     family::{form, invite, sign_in},
     fork, newer, posts, pretend_ai, projects,
 };
@@ -40,6 +40,7 @@ pub async fn start(first: &Config, address: SocketAddr, data: &Path, is_fork: bo
     config.data = Some(hub_data.clone());
     config.listen = self::address(address);
     config.apps_listen.set_port(first.apps_listen.port() + 1);
+    config.web_listen.set_port(first.web_listen.port() + 1);
     config.database_url = None;
     config.postgres_programs = config.postgres_programs.or_else(|| programs(&data.join("postgres/programs")));
     config.models.get_or_insert_with(|| data.join("models"));
@@ -179,7 +180,10 @@ async fn move_in(
     share_photos(&kari, bob, home.id, &data.join("samples")).await.context("the friends could not share photos")?;
     share_plans(&kari, bob, home.id, data).await.context("the friends could not share their plans")?;
     posts::between_friends(bob, &kari, &nils).await.context("the friends could not write posts")?;
-    add_ons::send_plants(&kari, home.id).await.context("the friends could not send a page")?;
+    let (emma, rose) = (sign_in(bobs_hub, "emma").await?, sign_in(bobs_hub, "rose").await?);
+    children::ask(&emma, bob, &rose, &nils, data).await.context("Emma could not ask for permission")?;
+    emma.sign_out().await?;
+    rose.sign_out().await?;
     kari.sign_out().await?;
     nils.sign_out().await?;
     Ok(())

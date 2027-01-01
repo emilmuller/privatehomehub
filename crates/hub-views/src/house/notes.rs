@@ -1,8 +1,11 @@
 //! What is worth knowing about the house without looking at every device: that something is wrong, that a door is open,
 //! that lamps are on.
 
-use hub_protocol::house::{Command, Danger, Device, DeviceKind};
+use std::collections::HashSet;
+
+use hub_protocol::house::{Command, Danger, Device, DeviceKind, OWN};
 use hub_words::{Region, many};
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use super::words;
@@ -27,6 +30,8 @@ pub struct Note {
     pub devices: Vec<Uuid>,
     /// What somebody may want to do about it: what to press, and what every one of the devices does then.
     pub act: Option<(&'static str, Command)>,
+    /// There is new software for them.
+    pub is_update: bool,
 }
 
 /// Such as `Kitchen window`. Many homes have more than one thing called “Window”.
@@ -46,6 +51,16 @@ fn in_its_room(device: &Device) -> String {
 /// Below this many percent, a battery is about to be empty.
 const LOW: f64 = 15.;
 
+/// A device that has been offline for longer than this isn't news. It may be in the cellar until summer.
+const OLD_NEWS: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+/// One for each real device, because some have several parts.
+fn once_each(mut devices: Vec<&Device>) -> Vec<&Device> {
+    let mut known = HashSet::new();
+    devices.retain(|device| device.details.inside.is_none_or(|inside| known.insert(inside)));
+    devices
+}
+
 /// Most important first. Hidden devices count only when there is danger.
 pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
     let is = |device: &Device, whats: &[&str]| device.what.as_deref().is_some_and(|what| whats.contains(&what));
@@ -54,8 +69,14 @@ pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
     };
     let is_on = |device: &Device| device.is_on == Some(true);
     let ids = |devices: &[&Device]| devices.iter().map(|device| device.id).collect();
-    let note =
-        |weight, icon, words, devices: &[&Device]| Note { weight, icon, words, devices: ids(devices), act: None };
+    let note = |weight, icon, words, devices: &[&Device]| Note {
+        weight,
+        icon,
+        words,
+        devices: ids(devices),
+        act: None,
+        is_update: false,
+    };
     let mut notes = Vec::new();
 
     for device in all {
@@ -93,14 +114,30 @@ pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
         let icon = if open.iter().all(|device| is(device, &["window"])) { "window-pane" } else { "door" };
         notes.push(note(Weight::Mind, icon, words, &open));
     }
-    let low =
-        find(&|device| is(device, &["battery"]) && (device.value.is_some_and(|value| value < LOW) || is_on(device)));
+    // Some have a battery that is a device of its own, and others say it with everything else.
+    let is_empty = |left: Option<f64>| left.is_some_and(|left| left < LOW);
+    let is_own = |device: &Device| !is(device, &["battery"]) && is_empty(device.details.battery);
+    let low = find(&|device| is(device, &["battery"]) && (is_empty(device.value) || is_on(device)) || is_own(device));
+    let low = once_each(low);
     if !low.is_empty() {
         let words = match low.as_slice() {
+            [one] if is_own(one) => format!("{}: battery low", in_its_room(one)),
             [one] => format!("{} is low", in_its_room(one)),
             all => format!("{} are low", many(all.len(), "battery", "batteries")),
         };
         notes.push(note(Weight::Mind, "battery", words, &low));
+    }
+    // Only those that the hub talks with itself: a plugin that is offline says so on its own.
+    let is_news = |device: &Device| Timestamp::now().duration_since(device.changed_at) < OLD_NEWS;
+    let is_gone = |device: &&Device| !device.reachable && !device.hidden && !device.details.is_updating;
+    let gone = all.iter().filter(is_gone).filter(|device| device.plugin == OWN);
+    let gone = once_each(gone.filter(|device| is_news(device)).collect());
+    if !gone.is_empty() {
+        let words = match gone.as_slice() {
+            [one] => format!("{} is offline", in_its_room(one)),
+            all => format!("{} are offline", many(all.len(), "device", "devices")),
+        };
+        notes.push(note(Weight::Mind, "unlink", words, &gone));
     }
 
     let lamps = find(&|device| device.kind == DeviceKind::Light && is_on(device));
@@ -123,6 +160,15 @@ pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
     });
     if let [guard, ..] = guards.as_slice() {
         notes.push(note(Weight::Fine, "shield", words::how(guard, region), &[guard]));
+    }
+    let new = all.iter().filter(|device| device.details.update.is_some() && !device.hidden);
+    let new = once_each(new.collect());
+    if !new.is_empty() {
+        let words = match new.as_slice() {
+            [one] => format!("Update available for {}", one.name),
+            all => format!("{} available", many(all.len(), "device update", "device updates")),
+        };
+        notes.push(Note { is_update: true, ..note(Weight::Fine, "download", words, &new) });
     }
     notes
 }
@@ -151,11 +197,13 @@ pub fn warmth(devices: &[&Device]) -> Option<(f64, String)> {
 
 /// How warm it is inside: every room counts once, however many thermometers it has. What is in no room may be outside.
 pub fn warmth_inside(all: &[Device]) -> Option<(f64, String)> {
-    let mut rooms: Vec<&str> = all.iter().filter_map(|device| device.room.as_deref()).collect();
+    // Two rooms can have the same name.
+    let room_of = |device: &Device| device.room.clone().map(|name| (name, device.room_id));
+    let mut rooms: Vec<_> = all.iter().filter_map(room_of).collect();
     rooms.sort_unstable();
     rooms.dedup();
-    let of = |room: &str| {
-        let here: Vec<&Device> = all.iter().filter(|device| device.room.as_deref() == Some(room)).collect();
+    let of = |room| {
+        let here: Vec<&Device> = all.iter().filter(|device| room_of(device).as_ref() == Some(&room)).collect();
         warmth(&here)
     };
     let known: Vec<(f64, String)> = rooms.into_iter().filter_map(of).collect();
@@ -216,6 +264,30 @@ mod tests {
         assert_eq!(warmth.as_deref(), Some("21.5°"));
         assert_eq!(at_home(&all, &Region::from_locale("en-US")).warmth.as_deref(), Some("70.7°"));
         assert_eq!((words.as_str(), is_danger), ("Water: Bathroom\nFront door is unlocked", true));
+    }
+
+    #[test]
+    fn it_says_what_needs_somebody() {
+        let inside = uuid::Uuid::from_u128(1);
+        let part = |name: &str, more: serde_json::Value| {
+            let mut about = json!({ "name": name, "changed_at": Timestamp::now(), "plugin": OWN });
+            about.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            device(about)
+        };
+        let low = json!({ "details": { "battery": 9, "inside": inside } });
+        let all = [
+            part("Weather station", low.clone()),
+            part("Weather station humidity", low),
+            part("Plug", json!({ "reachable": false, "details": { "inside": uuid::Uuid::from_u128(2) } })),
+            part("Lamp of a plugin", json!({ "reachable": false, "plugin": uuid::Uuid::from_u128(4) })),
+            part(
+                "Fan heater",
+                json!({ "reachable": false, "changed_at": "2026-06-01T00:00:00Z", "details": { "inside": uuid::Uuid::from_u128(3) } }),
+            ),
+        ];
+        let notes = notes(&all, &Region::from_locale("nb-NO"));
+        let said: Vec<&str> = notes.iter().map(|note| note.words.as_str()).collect();
+        assert_eq!(said, ["Weather station: battery low", "Plug is offline"]);
     }
 
     #[test]

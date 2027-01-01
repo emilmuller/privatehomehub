@@ -9,14 +9,15 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
+use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task, Window};
 use hub_app::{
-    Account, AskHub, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, on_change, online, run_with,
+    Account, AskHub, InTab, Loaded, can_restore, failure, is_somebody_here, keep, on_ai_news, on_change, online,
     set_badges,
 };
 use hub_client::{
     Error,
     protocol::{
+        Audience,
         ai::{
             AiEvent, AiStatus, Conversation, ConversationChange, ConversationState, Notification,
             computers::KnownComputer,
@@ -29,7 +30,7 @@ use hub_views::conversations::{self, Conversations};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{ASSISTANT, news::old_news, page::window_of};
+use crate::{ASSISTANT, deleting, news::old_news, page::window_of};
 
 pub struct Assistant {
     status: Loaded<AiStatus>,
@@ -45,8 +46,8 @@ pub struct Assistant {
     /// Those that have something to read since somebody looked at them the last time.
     unseen: HashSet<Uuid>,
     pages: Vec<(InTab, Weak<Cell<InView>>)>,
-    /// The chat that somebody has in front of them, as far as the hub knows.
-    looked_at: Option<Uuid>,
+    /// The chats that somebody has in front of them, as far as the hub knows.
+    looked_at: Vec<Uuid>,
     _looks: Task<()>,
 }
 
@@ -72,19 +73,10 @@ impl EventEmitter<Trouble> for Assistant {}
 impl Assistant {
     pub fn listening(cx: &mut App) -> Entity<Self> {
         keep(cx, |cx| {
-            let mut events = follow(cx, Account::session(cx).ai().events());
-            let hears = cx.spawn(async move |this, cx| {
-                while let Some(event) = events.recv().await {
-                    let heard = this.update(cx, |this: &mut Self, cx| {
-                        this.apply(event.clone(), cx);
-                        cx.emit(event);
-                    });
-                    if heard.is_err() {
-                        break;
-                    }
-                }
+            on_ai_news(cx, |this: &mut Self, event, cx| {
+                this.apply(event.clone(), cx);
+                cx.emit(event.clone());
             });
-            run_with(hears, cx);
             Loaded::follow(
                 cx,
                 projects::TOPICS,
@@ -110,7 +102,7 @@ impl Assistant {
                 old_news: old_news(cx),
                 unseen: HashSet::new(),
                 pages: Vec::new(),
-                looked_at: None,
+                looked_at: Vec::new(),
                 _looks: looks,
             };
             this.load(cx);
@@ -156,7 +148,7 @@ impl Assistant {
         match &event {
             AiEvent::Reload => {
                 // The hub has forgotten it together with the last connection.
-                self.looked_at = None;
+                self.looked_at.clear();
                 self.load(cx);
                 self.load_projects(cx);
                 self.load_computers(cx);
@@ -175,7 +167,13 @@ impl Assistant {
             AiEvent::ComputersChanged => return self.load_computers(cx),
             AiEvent::Notification { notification } => return self.hear(notification.clone(), cx),
             AiEvent::NotificationsRead { ids } => return self.news_read(ids, cx),
-            AiEvent::Conversation { conversation } => self.put(conversation.clone(), cx),
+            AiEvent::Conversation { conversation } => {
+                // The hub says of each computer what it is used for.
+                if self.begins_or_ends(conversation) {
+                    self.load_computers(cx);
+                }
+                self.put(conversation.clone(), cx);
+            }
             AiEvent::ConversationDeleted { conversation } => {
                 if let Loaded::Ready(all) = &mut self.conversations {
                     all.retain(|other| other.id != *conversation);
@@ -188,6 +186,22 @@ impl Assistant {
     }
 
     /// Puts a conversation where it belongs by its time.
+    /// Whether something on a computer begins or ends with this.
+    fn begins_or_ends(&self, now: &Conversation) -> bool {
+        let works = |talk: &Conversation| talk.state == ConversationState::Working;
+        let known = self.conversations.ready().and_then(|all| all.iter().find(|known| known.id == now.id));
+        now.places().next().is_some()
+            && known.is_none_or(|known| works(known) != works(now) || !known.places().eq(now.places()))
+    }
+
+    /// Shows who can use a computer before the hub says it too.
+    pub(crate) fn computer_is_open_to(&mut self, id: Uuid, to: Audience, cx: &mut Context<Self>) {
+        if let Some(known) = self.computers.ready_mut().and_then(|all| all.iter_mut().find(|known| known.id == id)) {
+            known.open_to = to;
+        }
+        cx.notify();
+    }
+
     pub(crate) fn put(&mut self, conversation: Conversation, cx: &mut Context<Self>) {
         let about = conversation.id;
         let is_seen = self.is_seen(InView::Chat(about), cx);
@@ -197,8 +211,8 @@ impl Assistant {
         if is_news && !is_waiting {
             self.unseen.insert(about);
         }
-        if let Some(chat) = self.looked_at.filter(|id| is_news && *id == about) {
-            self.nudge_about_chat(chat, cx);
+        if is_news && self.looked_at.contains(&about) {
+            self.nudge_about_chat(about, cx);
         }
         cx.notify();
     }
@@ -275,32 +289,35 @@ impl Assistant {
         view
     }
 
-    /// What is in front of somebody right now.
-    fn in_view(&self, cx: &App) -> InView {
-        let mut pages = self.pages.iter().filter(|(tab, _)| tab.is_in_front(cx));
-        let seen = pages.find_map(|(_, page)| page.upgrade()).map(|page| page.get());
-        seen.filter(|_| is_somebody_here(cx)).unwrap_or_default()
+    /// What is in front of somebody right now: a chat, and what is open next to it.
+    fn in_view(&self, cx: &App) -> Vec<InView> {
+        if !is_somebody_here(cx) {
+            return Vec::new();
+        }
+        let pages = self.pages.iter().filter(|(tab, _)| tab.is_in_front(cx));
+        pages.filter_map(|(_, page)| page.upgrade()).map(|page| page.get()).collect()
     }
 
     pub(crate) fn is_seen(&self, what: InView, cx: &App) -> bool {
-        self.in_view(cx) == what
+        self.in_view(cx).contains(&what)
     }
 
     /// Whoever comes back to a chat has seen what is new in it. And the hub sends nobody a notification about what they
     /// have in front of them, on no other device either.
     fn look(&mut self, cx: &mut Context<Self>) {
-        let now = match self.in_view(cx) {
+        let chats = self.in_view(cx).into_iter().filter_map(|seen| match seen {
             InView::Chat(id) => Some(id),
             _ => None,
-        };
-        if let Some(id) = now {
-            self.was_seen(id, cx);
+        });
+        let now: Vec<Uuid> = chats.collect();
+        for id in &now {
+            self.was_seen(*id, cx);
         }
         if now != self.looked_at {
-            self.looked_at = now;
+            self.looked_at.clone_from(&now);
             let ai = Account::session(cx).ai();
             // Without a connection, the hub knows that nobody looks.
-            online(cx, async move { ai.looks_at(now).await }).detach();
+            online(cx, async move { ai.looks_at(&now).await }).detach();
         }
     }
 
@@ -359,13 +376,34 @@ impl Assistant {
         cx.notify();
     }
 
-    pub(crate) fn delete(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    /// Deletes a chat, after a question if the assistant remembers something from it.
+    pub(crate) fn ask_to_delete(&self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let ai = Account::session(cx).ai();
+        let memories = self.ask(async move { ai.memories(id).await }, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let memories = memories.await?;
+            this.update_in(cx, |this, window, cx| match memories.is_empty() {
+                true => this.delete(id, false, cx),
+                false => {
+                    let title = this.conversation(id).map(|chat| chat.title.clone()).filter(|title| !title.is_empty());
+                    let title = title.unwrap_or_else(|| "New chat".into());
+                    deleting::ask(id, title.into(), memories, window, cx);
+                }
+            })
+            .ok()
+        })
+        .detach();
+    }
+
+    /// Undo restores the memories as well.
+    pub(crate) fn delete(&mut self, id: Uuid, with_memories: bool, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         // It leaves the list on all devices when the hub says that it is gone.
-        let deleted = self.ask(async move { ai.delete(id).await }, cx);
+        let deleted = self.ask(async move { ai.delete(id, with_memories).await }, cx);
         cx.spawn(async move |_, cx| {
             let DeletedBy { change } = deleted.await?;
-            cx.update(|cx| can_restore("Chat deleted", change, cx));
+            let words = if with_memories { "Chat deleted with its memories" } else { "Chat deleted" };
+            cx.update(|cx| can_restore(words, change, cx));
             Some(())
         })
         .detach();

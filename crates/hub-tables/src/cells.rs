@@ -1,6 +1,7 @@
 //! The rows of a query as people read them. A program words them itself, but a query on a page of the wiki has only this.
 
 use hub_home::sql::{self, Table};
+use hub_protocol::tables::TableCard;
 use jiff::civil::{Date, DateTime, Time};
 use serde_json::Value;
 
@@ -36,9 +37,7 @@ pub fn shown(table: &Table) -> Vec<Shown<'_>> {
 
 /// What people read instead of the name of a table or a column: `next_service` is “Next service”.
 pub fn title(name: &str) -> String {
-    let words = name.replace('_', " ");
-    let mut letters = words.trim().chars();
-    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+    TableCard::title_of(name)
 }
 
 /// A value of this type beside others in a table.
@@ -155,6 +154,10 @@ fn short(number: f64) -> String {
 /// Several values, or one that has parts of its own.
 fn in_a_row(kind: &str, value: &Value, room: Room) -> String {
     let inside = kind.strip_suffix("[]").unwrap_or("TEXT");
+    // The row knows the first day, and this only sees one value.
+    if let Some(repeats) = hub_dates::repeats_in(value, None).filter(|repeats| !repeats.words.is_empty()) {
+        return repeats.words;
+    }
     match value {
         Value::Null => String::new(),
         Value::String(text) => written(inside, text, room),
@@ -219,6 +222,7 @@ mod tests {
             ("TEXT[]", "{Emma,\"Leo Berg\",NULL}", "Emma, Leo Berg"),
             ("DATE[]", "{2026-12-04}", "4 December 2026"),
             ("JSONB", "[\"red\", 3]", "red, 3"),
+            ("JSONB", "{\"type\": \"rule\", \"rule\": \"FREQ=WEEKLY;BYDAY=SU\"}", "Every Sunday"),
             ("TEXT", " as it is ", "as it is"),
         ] {
             assert_eq!(written(kind, text, Room::Enough), words, "{kind} {text}");

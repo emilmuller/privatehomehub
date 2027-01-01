@@ -380,6 +380,12 @@ impl Window {
                     || nested.layout.is_none()
                     || !matches!(nested.paint, PaintStatus::Painted { .. })
                 {
+                    #[cfg(feature = "profiler")]
+                    crate::fast::why::note_around(id, || {
+                        let name = view_entity(&nested.id).map(crate::fast::why::type_of);
+                        let name = name.unwrap_or("a view");
+                        format!("{name} in it changed, and can't be built on its own")
+                    });
                     return None;
                 }
                 // A splice skips the ancestor's prepaint. If that prepaint
@@ -413,18 +419,29 @@ impl Window {
             index += nested.nested + 1;
         }
         if gaps.is_empty() {
+            #[cfg(feature = "profiler")]
+            crate::fast::why::note_around(id, || "nothing in it says that it changed".into());
             return None;
         }
 
         let indices: SmallVec<[usize; 4]> = gaps.iter().map(|&(gap, _)| gap).collect();
         if self.deferred_beside_gaps_changed(previous, &indices) {
+            #[cfg(feature = "profiler")]
+            crate::fast::why::note_around(id, || "something on top of it changed as well".into());
             return None;
         }
 
         let kept_states = cx.states_outside_gaps(
             &record.dependencies.states,
             indices.iter().map(|&gap| &records[gap].dependencies),
-        )?;
+        );
+        let Some(kept_states) = kept_states else {
+            #[cfg(feature = "profiler")]
+            crate::fast::why::note_around(id, || {
+                "what changed in it shares a state with the rest of it".into()
+            });
+            return None;
+        };
         let offset_readers = self.copied_offset_readers(previous, indices.iter().copied());
         // What a gap built where it was asked for stays, because it doesn't
         // ask again.
@@ -450,6 +467,8 @@ impl Window {
         let engine = self.layout_engine.as_mut().unwrap();
         let transient_before = engine.transient_count();
         if !engine.try_keep_retained(&kept) {
+            #[cfg(feature = "profiler")]
+            crate::fast::why::note_around(id, || "its layout wasn't kept".into());
             return None;
         }
 
@@ -465,7 +484,8 @@ impl Window {
             let laid_out = if is_reached {
                 self.lay_out_gap(gap, cx)
             } else {
-                self.cached_gap(gap, cx).map(|gap| (gap, GapLayout::Unchanged))
+                self.cached_gap(gap, cx)
+                    .map(|gap| (gap, GapLayout::Unchanged))
             };
             let Some((gap, gap_layout)) = laid_out else {
                 rebuild_ancestor = true;
@@ -489,7 +509,9 @@ impl Window {
         }
         if rebuild_ancestor || self.fonts_stale() {
             #[cfg(feature = "profiler")]
-            crate::fast::why::note_around(id, || "something in it is laid out in another way".into());
+            crate::fast::why::note_around(id, || {
+                "something in it is laid out in another way".into()
+            });
             // The view around them is built after all; the views built so
             // far are taken over by their elements there, not built twice.
             self.layout_engine.as_mut().unwrap().release_kept(&kept);
@@ -1388,6 +1410,7 @@ impl Window {
             gap_writes,
         } = spliced;
         let writes_before = cx.entities.write_generation();
+        let recording = cx.begin_recording_dependencies();
         let record = &self.rendered_frame.retained.records[*previous];
         let paint_range = record.paint_range.clone();
         let own_hovers = record.own_hovers.clone();
@@ -1466,6 +1489,9 @@ impl Window {
         // write until then.
         let [layout_writes, prepaint_writes] = gap_writes;
         let writes_now = cx.entities.write_generation();
+        // What the gaps read as they were painted, as in `finish_retained_paint`. Without it, the next splice would find
+        // fewer reads here than in the gaps that it takes out, and build this view.
+        let read_by_gaps = cx.finish_recording_dependencies(recording).all;
         let record = &mut self.next_frame.retained.records[*index];
         record.own_dependencies = record
             .own_dependencies
@@ -1475,6 +1501,7 @@ impl Window {
             .with_own_writes(writes_before, writes_now);
         record.dependencies = record
             .dependencies
+            .union(&read_by_gaps)
             .with_own_writes(writes_before, writes_now);
         record.paint_range = start..end;
         record.paint = PaintStatus::Painted { source: None };

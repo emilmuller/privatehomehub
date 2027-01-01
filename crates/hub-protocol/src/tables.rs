@@ -1,14 +1,17 @@
 //! The tables of the databases, as the wiki shows them.
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::Audience;
+use crate::{Audience, Person, wiki::WikiSource};
 
-/// A table without its rows.
+/// A table without its rows. Somebody sees it once, although everyone at home, each group and each person have a table of
+/// this name in a database of their own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableCard {
-    pub of: Audience,
+    /// Who has rows in it, the most people first. If nobody of the hub has made it, it is everybody who has such a table.
+    pub seen_by: Vec<Audience>,
     /// As the database calls it, such as `boiler_services`.
     pub name: String,
     /// The same for people.
@@ -19,9 +22,41 @@ pub struct TableCard {
     pub rows: u64,
     /// Every hub has it, and an app of its own to change what is in there, such as the calendar for events.
     pub is_from_hub: bool,
-    /// The page of the wiki that says how to use it.
-    #[serde(default)]
-    pub page: Option<Uuid>,
+    /// What a row of it is, such as `event`, if it is one from the hub that people have a use for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+impl TableCard {
+    /// Whether the hub keeps it for itself.
+    pub fn is_system(&self) -> bool {
+        self.is_from_hub && self.kind.is_none()
+    }
+}
+
+impl TableCard {
+    /// What people read instead of the name of a table or a column: `next_service` is “Next service”.
+    pub fn title_of(name: &str) -> String {
+        let words = name.replace('_', " ");
+        let mut letters = words.trim().chars();
+        letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+    }
+
+    /// The other way around: what the database calls a column with this title. Empty if there is no letter in it.
+    pub fn name_of(title: &str) -> String {
+        /// PostgreSQL cuts off the rest.
+        const LONGEST: usize = 63;
+        let letters: String =
+            title.chars().map(|letter| if letter.is_alphanumeric() { letter } else { ' ' }).collect::<String>();
+        let name = letters.to_lowercase().split_whitespace().collect::<Vec<_>>().join("_");
+        let end = name.floor_char_boundary(LONGEST);
+        let name = name[..end].trim_end_matches('_');
+        // A name that begins with a number is hard to write in a statement.
+        match name.chars().next() {
+            Some(first) if first.is_numeric() && name.len() < LONGEST => format!("_{name}"),
+            _ => name.to_owned(),
+        }
+    }
 }
 
 /// A part of a table, with everything that somebody needs to change it.
@@ -32,7 +67,16 @@ pub struct TableRows {
     pub rows: Vec<TableRow>,
     /// How many there are with what somebody looks for, on all pages.
     pub count: u64,
+    /// Whether rows can be added and removed. In other tables, only [own](TableColumn::is_own) columns can be changed.
     pub can_change: bool,
+    #[serde(default)]
+    pub can_add_columns: bool,
+    /// Whether each row is about a thing, such as a person or a car. What was added to one is a [`Field`] of it.
+    #[serde(default)]
+    pub is_about_things: bool,
+    /// Everybody who has a table of this name, the most people first. A new row or column is for one of them.
+    #[serde(default)]
+    pub of: Vec<Audience>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +93,13 @@ pub struct TableColumn {
     /// The database fills it in if nobody does.
     #[serde(default)]
     pub has_default: bool,
+    /// Somebody at home or the assistant has added it, so it can be renamed and removed. An app of the hub has a use for
+    /// the others.
+    #[serde(default)]
+    pub is_own: bool,
+    /// Who can see what is in it, if that isn't everybody who sees the table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub only: Vec<Audience>,
     /// What can stand here, if there are only a few things. For a [`Thing`](ColumnKind::Thing) there can be others too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<TableCell>,
@@ -72,6 +123,8 @@ pub enum ColumnKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableRow {
+    /// Who can see it.
+    pub of: Audience,
     /// What tells it from all others. Empty if nothing does, and then nobody can change it.
     pub key: Vec<String>,
     pub cells: Vec<TableCell>,
@@ -87,12 +140,38 @@ pub struct TableCell {
     /// This is only its beginning, because it is very long.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_cut: bool,
+    /// Who can see it, if that isn't everybody who sees the row, such as what somebody has noted about a person for themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<Audience>,
+    /// What the same column says for other people.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<TableCell>,
 }
 
 impl TableCell {
     pub fn reads(&self) -> &str {
         self.reads.as_deref().or(self.is.as_deref()).unwrap_or_default()
     }
+}
+
+/// Where some values of a row are from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowOrigin {
+    /// The columns with these values, as people read them. Empty if it is all of the row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<String>,
+    /// What says so. Nothing if nobody has named anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<WikiSource>,
+    /// The words there that say it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub quote: String,
+    /// Who wrote it into the table, or for whom the assistant did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Person>,
+    #[serde(default)]
+    pub by_assistant: bool,
+    pub at: Timestamp,
 }
 
 /// Which rows of a table somebody wants to see.
@@ -141,6 +220,89 @@ pub enum TableChange {
         column: Option<String>,
         about: String,
     },
+    AddColumn {
+        title: String,
+        #[serde(default)]
+        about: String,
+        kind: ColumnKind,
+    },
+    RenameColumn {
+        column: String,
+        title: String,
+    },
+    /// With everything that is in it.
+    RemoveColumn {
+        column: String,
+    },
+}
+
+/// One value of a thing, such as the shoe size of a person: a column of the row that the thing has in a table. Whatever
+/// people and the assistant have added is shown like this, so no app has to know it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Field {
+    /// Who sees it. The same thing can have rows in the databases of several groups.
+    pub of: Audience,
+    pub table: String,
+    pub column: TableColumn,
+    pub is: TableCell,
+}
+
+/// Something in the databases that somebody may see, such as a person or a car.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamedThing {
+    pub id: Uuid,
+    pub kind: String,
+    pub name: String,
+}
+
+/// All of a thing that somebody may see.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThingFields {
+    pub fields: Vec<Field>,
+    /// The titles of other fields that things of this kind have, for whoever adds one.
+    #[serde(default)]
+    pub others: Vec<String>,
+}
+
+/// A new or another value for a field of a thing. The field is made if there is none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetField {
+    pub of: Audience,
+    pub title: String,
+    /// The way somebody has written it. Nothing removes it.
+    pub is: Option<String>,
+    /// Of a new one. Otherwise the value says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ColumnKind>,
+    /// The field that this was until now, for other people or with another title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<FieldBefore>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldBefore {
+    pub of: Audience,
+    pub table: String,
+    pub column: String,
+    /// What stood there, so that nothing gets lost that somebody else wrote in the meantime.
+    pub is: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TableCard;
+
+    #[test]
+    fn a_title_becomes_a_name_and_the_other_way_around() {
+        for (title, name) in
+            [("Shoe size", "shoe_size"), ("  Skostørrelse (EU) ", "skostørrelse_eu"), ("2nd phone", "_2nd_phone")]
+        {
+            assert_eq!(TableCard::name_of(title), name);
+        }
+        assert_eq!(TableCard::title_of("shoe_size"), "Shoe size");
+        assert_eq!(TableCard::title_of("_2nd_phone"), "2nd phone");
+        assert_eq!(TableCard::name_of("–"), "");
+    }
 }
 
 /// What came of a change by hand.

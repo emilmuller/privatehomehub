@@ -111,6 +111,90 @@ pub fn arrange(things: &[((f32, f32), Words)], scale: Scale) -> (Vec<Place>, usi
     (places, lanes.len())
 }
 
+/// Things that share their words, because they are on at the same time and there is no room for the words of each. Most
+/// are alone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Together {
+    pub bars: Vec<Bar>,
+    /// How many of its bars are below each other.
+    pub lanes: usize,
+    /// Where all of them are, and their words.
+    pub place: Place,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bar {
+    /// Which of the things it is.
+    pub thing: usize,
+    pub lane: usize,
+    pub left: f32,
+    pub width: f32,
+}
+
+/// The same as [`arrange`] with room for only so many lanes. If that is not enough, all of it goes into one: things at the
+/// same time are next to each other there with their names in one line, and words are cut off or left out where there is
+/// next to no room for them.
+pub fn arrange_within(lanes: usize, things: &[((f32, f32), Words)], scale: Scale) -> (Vec<Together>, usize) {
+    let (places, taken) = arrange(things, scale);
+    if taken > lanes {
+        return (in_one_lane(things, scale), 1);
+    }
+    let alone = |(thing, place): (usize, Place)| {
+        let bar = Bar { thing, lane: 0, left: place.left, width: place.width };
+        Together { bars: vec![bar], lanes: 1, place }
+    };
+    (places.into_iter().enumerate().map(alone).collect(), taken)
+}
+
+fn in_one_lane(things: &[((f32, f32), Words)], scale: Scale) -> Vec<Together> {
+    /// Less than this says nothing.
+    const SHORTEST: f32 = 40.;
+    let mut bars: Vec<Bar> = things
+        .iter()
+        .enumerate()
+        .map(|(thing, ((from, until), _))| {
+            let left = scale.x(*from);
+            Bar { thing, lane: 0, left, width: (scale.x(*until) - left).max(LEAST) }
+        })
+        .collect();
+    bars.sort_by(|one, other| one.left.total_cmp(&other.left));
+    let mut groups: Vec<Vec<Bar>> = Vec::new();
+    let end = |group: &[Bar]| group.iter().map(|bar| bar.left + bar.width).fold(0., f32::max);
+    for bar in bars {
+        match groups.last_mut().filter(|group| bar.left < end(group)) {
+            Some(group) => group.push(bar),
+            None => groups.push(vec![bar]),
+        }
+    }
+    let begins: Vec<f32> = groups.iter().map(|group| group[0].left).collect();
+    let mut taken = 0.;
+    let together = groups.into_iter().enumerate().map(|(index, mut bars)| {
+        let mut lanes: Vec<Vec<(f32, f32)>> = Vec::new();
+        for bar in &mut bars {
+            bar.lane = into_lane(&mut lanes, (bar.left, bar.left + bar.width));
+        }
+        let left = bars[0].left;
+        let width = end(&bars) - left;
+        let is_alone = bars.len() == 1;
+        let sum = |wide: fn(&Words) -> f32| bars.iter().map(|bar| wide(&things[bar.thing].1)).sum::<f32>();
+        let (name, with_time) = (sum(|words| words.name), sum(|words| words.with_time));
+        let next = begins.get(index + 1).map_or(scale.width, |next| next - GAP);
+        let (before, after) = (left - taken - GAP, next - left - width - GAP);
+        let (side, room) = match () {
+            () if name == 0. || is_alone && name <= width => (Side::Within, 0.),
+            () if with_time <= after => (Side::After, with_time),
+            () if with_time <= before => (Side::Before, with_time),
+            () if after.max(before) < if is_alone { SHORTEST.max(width) } else { SHORTEST } => (Side::Within, 0.),
+            () if after >= before => (Side::After, after),
+            () => (Side::Before, before),
+        };
+        taken = left + width + if side == Side::After { GAP + room } else { 0. };
+        let has_time = side != Side::Within || with_time <= width;
+        Together { bars, lanes: lanes.len(), place: Place { lane: 0, left, width, words: side, has_time, room } }
+    });
+    together.collect()
+}
+
 /// The first lane that has nothing there yet.
 fn into_lane(lanes: &mut Vec<Vec<(f32, f32)>>, (from, until): (f32, f32)) -> usize {
     let is_free = |lane: &Vec<(f32, f32)>| lane.iter().all(|(a, b)| until + GAP <= *a || *b + GAP <= from);
@@ -165,6 +249,31 @@ mod tests {
         let (places, lanes) =
             arrange(&[((8., 8.5), words(200.)), ((9., 10.), words(60.)), ((11., 12.), words(60.))], DAY);
         assert_eq!((lanes, places[0].lane, places[1].lane, places[2].lane), (2, 0, 1, 0));
+    }
+
+    #[test]
+    fn words_find_room_in_one_lane() {
+        let seen = |lanes: usize, things: &[_]| -> Vec<(Vec<usize>, Side, f32)> {
+            let (groups, _) = arrange_within(lanes, things, DAY);
+            let things = |group: &Together| group.bars.iter().map(|bar| bar.thing).collect();
+            groups.iter().map(|group| (things(group), group.place.words, group.place.room)).collect()
+        };
+        // Half an hour is 50 wide. The second one has more room before it than after it.
+        let things = [((11., 12.), words(60.)), ((8., 8.5), words(200.)), ((8.7, 10.), words(60.))];
+        assert_eq!(seen(2, &things)[1], (vec![1], Side::After, 200.), "there is a second lane for the long name");
+        let one = [(vec![1], Side::Before, 96.), (vec![2], Side::Within, 0.), (vec![0], Side::Within, 0.)];
+        assert_eq!(seen(1, &things), one);
+    }
+
+    #[test]
+    fn what_is_on_at_the_same_time_shares_its_words() {
+        let things = [((9., 15.), words(80.)), ((9., 10.), words(70.)), ((17., 18.), words(60.))];
+        let (groups, lanes) = arrange_within(1, &things, DAY);
+        assert_eq!((lanes, groups.len(), groups[0].lanes), (1, 2, 2));
+        let bars: Vec<_> = groups[0].bars.iter().map(|bar| (bar.thing, bar.lane, bar.left, bar.width)).collect();
+        assert_eq!(bars, [(0, 0, 200., 600.), (1, 1, 200., 100.)]);
+        assert_eq!((groups[0].place.words, groups[0].place.room), (Side::After, 150.));
+        assert_eq!(arrange_within(2, &things, DAY).0.len(), 3, "each has its own words where there is room");
     }
 
     #[test]

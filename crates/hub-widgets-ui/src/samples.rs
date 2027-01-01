@@ -5,11 +5,11 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Pixels, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Pixels, SharedString, Window, div, px};
 use hub_client::protocol::front::Wish;
 use hub_day_ui::Front;
 use hub_screens_ui::Brought;
-use hub_ui::{ActiveStyle, Button, Kind as Look, StyledText, TILE_RADIUS, on_desktop};
+use hub_ui::{ActiveStyle, Button, Kind as Look, Reachable, StyledText, TILE_RADIUS, high, on_desktop};
 
 use crate::{
     face::Face,
@@ -39,6 +39,10 @@ fn put(kind: &Kind, extent: Extent, cx: &mut App) -> Option<(bool, Rc<dyn Fn(&mu
     Some((is_there, Rc::new(turn_over)))
 }
 
+/// How high the line with the name is, and the room above it.
+const NAME: f32 = 24.;
+const ABOVE_NAME: Pixels = px(8.);
+
 /// One of them, with `name` below it.
 pub fn sample(face: &Entity<Face>, kind: &Kind, extent: Extent, name: SharedString, cx: &mut App) -> AnyElement {
     let style = cx.style();
@@ -49,12 +53,14 @@ pub fn sample(face: &Entity<Face>, kind: &Kind, extent: Extent, name: SharedStri
         div().relative().w(room.width).h(room.height).rounded(TILE_RADIUS).bg(style.colors.card).child(face.clone());
     let below = div()
         .flex()
+        .flex_none()
         .items_center()
         .justify_between()
         .gap(px(6.))
+        .h(high(NAME))
         .pl(px(4.))
         .child(div().min_w_0().truncate().text_note(&style).child(name.clone()));
-    let whole = div().flex().flex_col().flex_none().w(room.width).gap(px(8.));
+    let whole = div().flex().flex_col().flex_none().w(room.width).gap(ABOVE_NAME);
     let Some((is_there, press)) = put else {
         let cover = div().absolute().inset_0().block_mouse_except_scroll();
         return whole.child(sample.child(cover)).child(below).into_any_element();
@@ -63,8 +69,7 @@ pub fn sample(face: &Entity<Face>, kind: &Kind, extent: Extent, name: SharedStri
     // It only shows how it will look, so all of it does the same as the button.
     let cover = div()
         .id(id("cover"))
-        .role(Role::Button)
-        .aria_label(format!("{name}. {}", if is_there { "Remove" } else { "Add" }))
+        .announced(format!("{name}. {}", if is_there { "Remove" } else { "Add" }))
         .absolute()
         .inset_0()
         .block_mouse_except_scroll()
@@ -100,15 +105,16 @@ impl Offer {
         // One list says enough about all of them, if it is one that everybody has.
         let is_brought = |kind: &Kind| matches!(kind, Kind::Brought { .. });
         let list = kinds.iter().find(|kind| is_brought(kind) && kind.is_for_all(cx)).cloned();
-        kinds.retain(|kind| !is_brought(kind));
+        // Somebody who hasn't chosen anything yet has no use for a list of all lamps, either.
+        kinds.retain(|kind| !is_brought(kind) && !matches!(kind, Kind::Device(_)));
         let after_wall = kinds.iter().position(|kind| *kind == Kind::Wall).map_or(0, |at| at + 1);
         kinds.splice(after_wall..after_wall, list);
         kinds.retain(|kind| !widgets.read(cx).shows(kind));
-        kinds.sort_by_key(|kind| kind.extents()[0] != Extent::Small);
+        kinds.sort_by_key(|kind| kind.extents(cx)[0] != Extent::Small);
         let mut widths = Vec::new();
         let mut offers = Vec::new();
         for kind in kinds {
-            let (extent, Some(name)) = (kind.extents()[0], kind.name(cx)) else { continue };
+            let (extent, Some(name)) = (kind.extents(cx)[0], kind.name(cx)) else { continue };
             widths.push(extent.room().width);
             if fits(&widths) {
                 let face = cx.new(|cx| Face::new(kind.clone(), extent.room(), cx));
@@ -139,6 +145,11 @@ impl Offer {
 
     pub fn width(&self) -> Pixels {
         self.extent.room().width
+    }
+
+    /// How high each of them is, with its name. The first extent of a kind is never a large one.
+    pub fn height() -> Pixels {
+        Extent::Small.room().height + ABOVE_NAME + high(NAME)
     }
 
     /// Puts it on the desktop, or takes it away again.

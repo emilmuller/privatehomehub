@@ -1,5 +1,8 @@
 use bytes::Bytes;
-use hub_protocol::skills::{AddSkills, AddedSkill, FoundSkills, LookForSkills, Package};
+use hub_protocol::{
+    Audience,
+    skills::{AddSkills, AddedSkill, FoundSkills, LookForSkills, Package, SkillFolder},
+};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -28,5 +31,16 @@ impl Session {
     /// Makes a page in the wiki of everything that somebody has picked.
     pub async fn add_skills(&self, package: Uuid, picked: &AddSkills) -> Result<Vec<AddedSkill>, Error> {
         self.post(&format!("/packages/{package}/add"), picked).await
+    }
+
+    /// The skill on this page as a folder with a `SKILL.md`, the way other programs take it.
+    pub async fn skill_folder(&self, of: Audience, page: Uuid) -> Result<SkillFolder, Error> {
+        self.get(&format!("/wiki/{of}/pages/{page}/skill")).await
+    }
+
+    /// The same folder in one file.
+    pub async fn skill_zip(&self, of: Audience, page: Uuid) -> Result<Vec<u8>, Error> {
+        let response = self.send(Method::GET, &format!("/wiki/{of}/pages/{page}/skill.zip"), |request| request).await?;
+        Ok(response.bytes().await?.to_vec())
     }
 }

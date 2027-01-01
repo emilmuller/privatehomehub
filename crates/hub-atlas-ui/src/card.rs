@@ -3,15 +3,17 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClipboardItem, Context, FocusHandle, Pixels, Point, Role, SharedString, WeakEntity,
-    Window, div, px,
+    Anchor, AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Pixels, Point, Role, SharedString,
+    WeakEntity, Window, div, px,
 };
 use hub_app::{ask_for_whom, for_whom};
 use hub_calendar_ui::{open_event, when};
 use hub_client::protocol::{Audience, SavedPlace, ShownIn};
+use hub_fields_ui::{Details, add_to};
 use hub_map::Spot;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, Picked, StyledText, menu, open_menu, progress_ring, region, side_heading,
+    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Reachable, StyledText, menu, open_menu, progress_ring, region,
+    side_heading,
 };
 use hub_views::map::short_address;
 use uuid::Uuid;
@@ -33,6 +35,7 @@ pub enum Act {
     ChangeIcon(Uuid),
     /// Everywhere besides the map.
     ShowIn(Uuid, ShownIn),
+    AddDetail(Uuid),
     Remove(Uuid),
     Copy,
 }
@@ -49,17 +52,32 @@ pub struct Card {
     page: WeakEntity<MapPage>,
     /// What it was about when it was drawn last. It still shows that while it closes.
     about: Option<About>,
+    /// What people and the assistant have added to the place, if it is saved.
+    details: Option<(Uuid, Entity<Details>)>,
     focus: FocusHandle,
 }
 
 impl Card {
     pub fn new(page: WeakEntity<MapPage>, cx: &mut Context<Self>) -> Self {
-        Self { page, about: None, focus: cx.focus_handle() }
+        Self { page, about: None, details: None, focus: cx.focus_handle() }
     }
 
     /// From here Tab leads to its buttons.
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+    }
+
+    fn details(&mut self, cx: &mut Context<Self>) -> Option<Entity<Details>> {
+        let Some(About::Place(shown)) = &self.about else { return None };
+        let id = shown.saved?;
+        if self.details.as_ref().is_none_or(|(known, _)| *known != id) {
+            let name = shown.place.name.clone();
+            let details = cx.new(|cx| Details::new(id, name, cx).quiet());
+            cx.observe(&details, |_, _, cx| cx.notify()).detach();
+            self.details = Some((id, details));
+        }
+        let (_, details) = self.details.as_ref()?;
+        (!details.read(cx).is_empty()).then(|| details.clone())
     }
 }
 
@@ -70,8 +88,10 @@ impl Render for Card {
         if is_open && let Some(about) = page.read_with(cx, |page, _| page.about_shown()).ok().flatten() {
             self.about = Some(about);
         }
+        let details = self.details(cx);
         let about = self.about.as_ref();
-        let content = about.and_then(|about| page.update(cx, |page, cx| page.card(about, is_open, cx)).ok().flatten());
+        let draw = |about| page.update(cx, |page, cx| page.card(about, is_open, details, cx)).ok().flatten();
+        let content = about.and_then(draw);
         div()
             .track_focus(&self.focus)
             .on_key_down(move |event, window, cx| {
@@ -95,6 +115,7 @@ fn changes(id: Uuid, saved: Option<&SavedPlace>) -> Vec<(Picked, Act)> {
     vec![
         (Picked::from("Rename").icon(Icon::Named("rename")), Act::Rename(id)),
         (Picked::from("Change icon").icon(Icon::Smile), Act::ChangeIcon(id)),
+        (Picked::from("Add detail").icon(Icon::Add), Act::AddDetail(id)),
         shown_in("Show in Weather", Icon::Named("weather"), ShownIn::WEATHER),
         shown_in("Show in world clock", Icon::Clock, ShownIn::CLOCK),
         (Picked::from("Remove").icon(Icon::Delete), Act::Remove(id)),
@@ -143,6 +164,7 @@ impl MapPage {
             (Act::Rename(id), _) => self.rename(id, window, cx),
             (Act::ChangeIcon(id), _) => self.ask_for_icon(id, window, cx),
             (Act::ShowIn(id, shown_in), _) => self.show_in(id, shown_in, cx),
+            (Act::AddDetail(id), About::Place(shown)) => add_to(id, shown.place.name.clone(), window, cx),
             (Act::Remove(id), _) => self.remove(id, cx),
             (Act::Copy, About::Place(shown)) => {
                 let place = &shown.place;
@@ -187,9 +209,15 @@ impl MapPage {
     }
 
     /// Without `is_open` it is closing, and only to look at.
-    fn card(&self, about: &About, is_open: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn card(
+        &self,
+        about: &About,
+        is_open: bool,
+        details: Option<Entity<Details>>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         match about {
-            About::Place(shown) => Some(self.about(shown, is_open, cx)),
+            About::Place(shown) => Some(self.about(shown, is_open, details, cx)),
             About::Person(who) => self.about_somebody(*who, cx),
         }
     }
@@ -250,7 +278,13 @@ impl MapPage {
         Some(card.child(self.head(face, name, Some(ends), cx)).child(words).child(buttons).into_any_element())
     }
 
-    fn about(&self, shown: &Shown, is_open: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn about(
+        &self,
+        shown: &Shown,
+        is_open: bool,
+        details: Option<Entity<Details>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let place = &shown.place;
@@ -309,6 +343,7 @@ impl MapPage {
             .p(px(14.))
             .child(self.head(sign, place.name.clone().into(), kind, cx))
             .child(facts)
+            .children(details)
             .children(self.events_there(shown, cx))
             .child(buttons)
             .into_any_element()
@@ -329,6 +364,7 @@ impl MapPage {
                 .py(px(5.))
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(style.colors.subtle_hover))
+                .reachable(cx)
                 .on_click(move |_, window, cx| open_event(occurrence.clone(), window, cx))
                 .child(div().text_strong(&style).truncate().child(event.title.clone()))
                 .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(when(&event.when)))

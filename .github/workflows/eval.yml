@@ -1,0 +1,48 @@
+name: Eval
+
+# Builds the program that measures how well the assistant does (hub-eval), so that nobody has to build on a computer that
+# people use. It is started by hand, on any branch. The measuring itself needs a key, so it never runs here.
+#
+# Other programs to try there are built the same way: enter their packages, such as `hub-desktop hub-test-home`.
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Packages with the programs"
+        default: hub-eval
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  # The assistant looks up in there how the hub works, and the folder that it was built from is not on that computer.
+  HOMEHUB_PACK_SOURCE: 1
+  # It should run on a Windows without the libraries of the compiler, too.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+
+jobs:
+  build:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        shell: bash
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          read -ra packages <<< "$PACKAGES"
+          cargo build --locked "${packages[@]/#/--package=}" --bins --target x86_64-pc-windows-msvc
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.packages == 'hub-eval' && 'hub-eval' || 'programs' }}-${{ github.sha }}
+          path: target/x86_64-pc-windows-msvc/debug/*.exe
+          retention-days: 3

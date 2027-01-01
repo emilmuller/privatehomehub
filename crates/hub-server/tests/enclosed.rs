@@ -10,7 +10,7 @@ use hub_client::{
     Session,
     protocol::{
         Audience, Bytes, ChangeFile, Destination, File, FileKind, NewAlbum, NewUpload, PreviewSize, ProblemCode,
-        Replaces, UploadState,
+        Replaces, SameName, UploadState,
     },
 };
 use uuid::Uuid;
@@ -110,7 +110,8 @@ async fn pictures_go_where_their_document_goes() {
     anna.change_file(manual.id, &share).await.unwrap();
     assert_eq!(ids(&emil, "boiler pipes").await, both);
     assert_eq!(emil.content(first.id, 0..u64::MAX).await.unwrap(), picture(3)[..]);
-    assert!(emil.file(first.id).await.unwrap().has_preview);
+    // Their previews are made once more, for everyone who can see them now.
+    inside(&emil, manual.id, &[pipes, "Picture 2.jpg"]).await;
 
     // A copy of the document has pictures of its own, and a copy of a picture is a photo.
     let copy = emil.copy_file(manual.id, to(Audience::Private)).await.unwrap();
@@ -133,6 +134,8 @@ async fn pictures_go_where_their_document_goes() {
         modified_at: None,
         replaces: Some(Replaces { file: manual.id, content: Bytes(blake3::hash(&content).as_bytes().to_vec()) }),
         history: None,
+        unsorted: false,
+        same_name: SameName::Both,
     };
     let UploadState::Send { upload, .. } = anna.begin_upload(&new).await.unwrap() else { panic!("it is new") };
     let path = device.path().join("changed.html");

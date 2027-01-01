@@ -1,5 +1,4 @@
-//! What is different on each device. The program that shows these pages says it once, before anything else, see
-//! [`crate::init`].
+//! What is different on each device. The program that shows these pages says it once, before anything else, see [`is`].
 
 use std::{rc::Rc, sync::OnceLock};
 
@@ -34,25 +33,45 @@ pub struct Device {
     pub hub_here: Option<HubHere>,
 }
 
-/// A hub that this computer runs as a service. Only the computer can change how that starts.
+/// A hub that this computer runs as a service. Only the computer can change how that starts, and
+/// who gets through its firewall.
 pub struct HubHere {
     /// Whether it starts with the computer. None if this is not the computer of that hub.
     pub starts: fn(HubKey) -> Option<bool>,
     /// Changes that. False if it did not work. Somebody who has just refused it does not need to hear that.
     pub start: fn(bool) -> bool,
+    /// Lets visitors from the internet through the firewall of the computer, in the same way.
+    pub let_in: fn() -> bool,
 }
 
 static DEVICE: OnceLock<Device> = OnceLock::new();
 
-/// Says which device this is. Only the first one counts.
-pub(crate) fn is(device: Device) {
+/// Says which device this is. Only the first one counts. The app does it before it knows what somebody opened it for:
+/// already while it installs itself, it asks which pages there are.
+pub fn is(device: Device) {
     if DEVICE.set(device).is_err() {
         tracing::error!("this program is on one device already");
     }
 }
 
+#[cfg(not(test))]
 pub(crate) fn device() -> &'static Device {
     DEVICE.get().expect("the program says which device this is before it shows anything")
+}
+
+/// Tests are about what all devices have in common.
+#[cfg(test)]
+pub(crate) fn device() -> &'static Device {
+    DEVICE.get_or_init(|| Device {
+        settings: &[],
+        without: &[],
+        has_home: |_| true,
+        open_hub: |_| {},
+        search: None,
+        leaves: || Rc::new(|_| Vec::new()),
+        stand_on_wall: None,
+        hub_here: None,
+    })
 }
 
 /// A new version of the app that somebody can change to now.

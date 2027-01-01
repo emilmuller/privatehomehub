@@ -21,8 +21,8 @@ It is for whoever adds a feature that works between homes, for forks, and for an
 |---|---|
 | Information about something that exists | Add an optional field. Say what its absence means. |
 | A new kind of thing that can be shared | Choose an area name, which is also the name of the feature. Older homes see that the thing is there, its name, and that their hub doesn't support it. |
-| A new request | Give it a path that starts with the name of its feature, such as `/v1/add-ons` or `/v1/io.github.anna.recipes/today`, and announce the feature. |
-| Something inside a message or a post, such as a poll | Add an [extra](#extras). |
+| A new request | Give it a path that starts with the name of its feature, such as `/v1/posts` or `/v1/io.github.anna.recipes/today`, and announce the feature. |
+| Something inside a message or a post, such as a route | Add an [extra](#extras). |
 | A new kind of message | Add content with a `text`, see [Messages](#messages). |
 | A new part of a page | Add it. Older hubs leave it out and say that something is missing. |
 | A new rule for who may change a chat | List its name in [`needs`](#chats). |
@@ -131,7 +131,6 @@ When a feature becomes a part of this page, it gets a name without a dot. A hub 
 | `files` | Files and folders |
 | `calendars` | `/v1/calendars/{id}/…` is CalDAV (RFC 4791) for a calendar that was shared. What is new in an event is a property with `X-` |
 | `screens` | Pages that the assistant builds, see [Pages](#pages) |
-| `add-ons` | Copies of pages, see [Add-ons](#add-ons) |
 | `posts` | See [Posts](#posts) |
 | `talk` | Hearts and comments, see [Comments](#comments) |
 | `chats` | See [Chats](#chats) |
@@ -152,7 +151,7 @@ Everything that was shared is a `thing`: an album, a folder or a file. It gives 
 | `POST …/files?about=…` | Adds a file. `about` is JSON with `name`, `mime` and `size`, and the body is the content |
 | `POST …/folders`, `PATCH` and `DELETE …/files/{file}` | For homes with the access `edit` |
 
-A file has at least `id`, `taken_at` and `added_at`. An unknown `kind` is shown as a file that can be downloaded.
+A file has at least `id`, `taken_at` and `added_at`. An unknown `kind` is shown as a file that can be downloaded. `is_cover` is true for the photo that is the cover of the album. Without one, the cover is the newest photo.
 
 ## Posts
 
@@ -175,44 +174,22 @@ Something in a message or a post that isn't on this page is an extra:
 
 ```json
 {
-  "text": "Where do we eat?",
+  "text": "See you at the cabin",
   "extras": [
-    { "name": "io.github.anna.polls", "text": "Poll: pizza or tacos?", "data": { "options": ["Pizza", "Tacos"] } }
+    { "name": "io.github.anna.routes", "text": "Route: 3 h 10 min", "data": { "to": [60.53, 8.21] } }
   ]
 }
 ```
 
 `text` is required and says what it is or contains, with at most 2000 characters. `data` is anything, at most 32 KB. There can be 10 extras in one message or post. A hub that knows the name shows it in its own way, and all others show `text` in a box with a note that their version doesn't support it.
 
+A `poll` has `{ "options": ["Pizza", "Tacos"], "several" }` as its `data`, with 2 to 12 options of at most 100 characters. The question is the text of the message, and `several` says that everybody can choose more than one. `text` contains the options, one per line. A vote is content of its own, `{ "type": "vote", "message", "options": [1], "text": "" }`, with the places of the options that somebody chooses, counted from 0. It replaces their earlier vote, and an empty list takes it away.
+
 ## Pages
 
 `POST /v1/screens/{id}` with `{ "touch", "name" }` runs a page in the home that it belongs to and returns what it shows: `{ "parts": [ … ], "state": { … } }`. Each part names its kind in `part`.
 
 Unknown parts, lines without anything that is known, and unknown colors are left out, and a line at the end says that something is missing. What can't be read in a button takes away the button and nothing else.
-
-## Add-ons
-
-`POST /v1/add-ons` with `{ "note", "package" }` sends a copy of a page. `note` has at most 1000 characters, and `package` at most 512 KB:
-
-| Field | |
-|---|---|
-| `format` | 1. A hub that knows only older ones says that it needs an update |
-| `id` | The same for every version of a page. A newer version replaces the one that is waiting |
-| `name`, `icon`, `about` | For people |
-| `program` | The code, in the language of the pages that the assistant builds |
-| `elements` | The elements that it uses: `name`, `tag`, `program` and `example` |
-| `tables` | What it saves: `name`, `columns`, `key`, `unique`, `indexes` and `refers`. A column has `name`, `holds`, `many`, `required`, `at_first` and `one_of` |
-| `kinds` | What it calls its own things, such as `plant` |
-| `needs` | What it uses of the home: `area` is `people`, `birthdays`, `calendar` or `to_dos`, and `changes` says whether it also edits them |
-| `libraries` | What its programs import from npm, one list for each program |
-
-- A package never has data of the home that sends it, and nothing that anybody saved on the page.
-- Tables are described and never written as SQL. The hub that gets a package creates them itself.
-- The hub shows people what a package needs, runs it only after somebody said yes, and gives it access to that and nothing else. What the code says about itself doesn't count.
-- A hub refuses the whole package if it doesn't know a value of `area`, `holds`, `at_first` or `when_deleted`. Something new that an older hub can't ignore needs a new `format`.
-- A hub can send the same package twice.
-
-`POST /v1/add-ons/requests` with `{ "id", "title", "missing", "idea" }` says what somebody would like to have, so that people in the other home can send it if they have built it, or build it. `title` has at most 120 characters, `missing` and `idea` have at most 2000 each, and both can be empty. Another text with the same `id` replaces the first one. There is no answer to it. Whoever builds it sends an add-on.
 
 ## Chats
 
@@ -222,7 +199,7 @@ One hub keeps each chat: the one of the person who started a group, and in a cha
 |---|---|
 | `GET /v1/chats` | Chats that this hub keeps with somebody from the other home, `{ "chat", "version" }` |
 | `POST /v1/chats` | Starts a chat. The ID is the start of the SHA-256 hash of the key of the keeper and `seed`, so nobody can take the ID of another chat |
-| `GET /v1/chats/people` | Keys of people who can be written to |
+| `GET /v1/chats/people` | Keys of people who can be written to, and in `assistant` the account of the home's assistant |
 | `POST /v1/chats/{id}/visit` | Says how far the hub is and what is new with its people, and gets everything after that |
 | `POST /v1/chats/{id}/letters` | Sends a message or a change of the group |
 | `POST /v1/chats/{id}/now` | Something that only matters now: somebody is typing, a signal of a call, a position |

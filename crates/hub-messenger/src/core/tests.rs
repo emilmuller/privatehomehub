@@ -1,11 +1,18 @@
 //! What devices of different versions make of the same chat, without a hub and without a network.
 
 use hub_crypto::account::AccountKey;
-use hub_protocol::chats::{ChatMember, LetterKind, Sealed};
+use hub_protocol::{
+    Extra,
+    chats::{ChatMember, LetterKind, Sealed},
+};
 use serde_json::json;
 
 use super::*;
-use crate::{state::ChatKind, view::Body};
+use crate::{
+    content::{LONGEST_OPTION, MOST_OPTIONS, POLL, Poll, Text},
+    state::ChatKind,
+    view::{Body, ChatView, PollView},
+};
 
 /// As much of a hub as a single chat needs.
 struct Office {
@@ -41,6 +48,7 @@ impl Office {
             era: None,
             seed: None,
             away: vec![],
+            is_locked: false,
             members: members.collect(),
             options: ChatOptions::default(),
         }
@@ -172,6 +180,10 @@ fn role(core: &Core, chat: Uuid, who: &Core) -> MemberRole {
     core.row(chat).unwrap().state.member(who.me()).unwrap().role
 }
 
+fn core_chat(core: &mut Core) -> Arc<ChatView> {
+    core.view(true).chats[0].clone()
+}
+
 fn bodies(core: &mut Core) -> Vec<Body> {
     core.view(true).chats[0].messages.iter().map(|message| message.body.clone()).collect()
 }
@@ -283,4 +295,97 @@ fn what_nobody_here_knows_is_there_in_words() {
     // Another device of Eve may know more, so nothing is lost on the way there.
     let exact = eve.items[&office.chat].values().filter_map(|item| item.exact.as_ref());
     assert!(exact.into_iter().any(|all| all["mood"] == 1 && all["extras"][1] == 5));
+}
+
+#[test]
+fn everybody_has_one_vote_and_can_change_it() {
+    let (mut office, [mut bob, mut eve]) = group(["Bob", "Eve"]);
+    let ask = |several| Poll { options: vec!["Pizza".into(), "Tacos".into(), "Fish".into()], several };
+    office.say(&mut bob, Content::Text(Text::poll("What do we eat?".into(), &ask(false))));
+    office.catch_up(&mut eve);
+    let poll = |core: &mut Core| {
+        let message = core.view(true).chats[0].messages.last().unwrap().clone();
+        let Body::Text { text, poll: Some(poll), unknown, .. } = message.body else { panic!("{:?}", message.body) };
+        assert_eq!((text.as_str(), unknown.len()), ("What do we eat?", 0));
+        (message.id, poll)
+    };
+    let chosen = |poll: &PollView| poll.options.iter().map(|(_, people)| people.len()).collect::<Vec<_>>();
+    let vote = |message, options: Vec<usize>| Content::Vote { message, options, text: String::new() };
+
+    let (message, before) = poll(&mut eve);
+    assert_eq!((chosen(&before), before.voters()), (vec![0, 0, 0], 0));
+    assert_eq!(before.after_click(eve.me(), 1), [1]);
+    office.say(&mut eve, vote(message, vec![1]));
+    office.catch_up(&mut bob);
+    office.say(&mut bob, vote(message, vec![1]));
+    let both = poll(&mut bob).1;
+    assert_eq!((chosen(&both), both.voters()), (vec![0, 2, 0], 2));
+    assert_eq!(both.in_words(&core_chat(&mut bob)), "• Pizza\n• Tacos: Eve, Bob\n• Fish");
+
+    // Another one takes the place of the first, and nobody gets two by asking for them, or one that there is not.
+    office.say(&mut bob, vote(message, vec![0, 2, 7]));
+    assert_eq!(chosen(&poll(&mut bob).1), [1, 1, 0]);
+    // The same again takes it away.
+    let none = poll(&mut bob).1.after_click(bob.me(), 0);
+    office.say(&mut bob, vote(message, none));
+    assert_eq!(chosen(&poll(&mut bob).1), [0, 1, 0]);
+
+    office.say(&mut bob, Content::Text(Text::poll("What do we eat?".into(), &ask(true))));
+    let (message, before) = poll(&mut bob);
+    office.say(&mut bob, vote(message, vec![0]));
+    assert_eq!(before.after_click(bob.me(), 2), [2]);
+    let two = poll(&mut bob).1.after_click(bob.me(), 2);
+    office.say(&mut bob, vote(message, two));
+    let after = poll(&mut bob).1;
+    assert_eq!((chosen(&after), after.voters()), (vec![1, 0, 1], 1));
+}
+
+#[test]
+fn a_poll_that_makes_no_sense_is_only_words() {
+    let extra = |options: serde_json::Value| Extra {
+        name: POLL.into(),
+        text: "Poll".into(),
+        data: json!({ "options": options }),
+    };
+    assert!(Poll::read(&extra(json!(["Yes", "No"]))).is_some());
+    let many: Vec<String> = (0..=MOST_OPTIONS).map(|n| n.to_string()).collect();
+    for nonsense in [
+        json!([]),
+        json!(["Yes"]),
+        json!(["Yes", " "]),
+        json!("Yes"),
+        json!(many),
+        json!(["Yes", "x".repeat(LONGEST_OPTION + 1)]),
+    ] {
+        assert_eq!(Poll::read(&extra(nonsense)), None);
+    }
+    // The longest one still fits into what other versions read.
+    let options = (0..MOST_OPTIONS).map(|n| format!("{n:0>width$}", width = LONGEST_OPTION)).collect();
+    let longest = Text::poll("Which?".into(), &Poll { options, several: true });
+    assert_eq!(Extra::checked(longest.extras.clone()).len(), 1);
+}
+
+/// A child can be in a chat that it needs permission for, and has to know which one it asks about.
+#[test]
+fn a_chat_says_who_is_in_it_before_the_device_is() {
+    let mut all = people(&["Bob", "Kari", "Eve"]);
+    let [bob, kari, eve] = [0, 1, 2].map(|one: usize| all[one].me());
+    let show = |office: &Office, core: &mut Core| {
+        let chat = Chat { is_locked: true, ..office.chat() };
+        core.set_chats(vec![chat]).unwrap();
+        core_chat(core)
+    };
+
+    let two = all[0].start(ChatKind::Direct, "", "", &[eve], false).unwrap();
+    let office = Office::open(&mut all[0], two);
+    let chat = show(&office, &mut all[2]);
+    assert_eq!((chat.kind, chat.title.as_str(), chat.locked.clone()), (ChatKind::Direct, "Bob", Some(vec![bob])));
+
+    // What the group is called is only said in the chat.
+    let friends = all[0].start(ChatKind::Group, "Friends", "", &[kari, eve], false).unwrap();
+    let mut office = Office::open(&mut all[0], friends);
+    let chat = show(&office, &mut all[2]);
+    assert_eq!((chat.kind, chat.title.as_str(), chat.members.len()), (ChatKind::Group, "Bob, Kari", 3));
+    office.catch_up(&mut all[2]);
+    assert_eq!(core_chat(&mut all[2]).title, "Friends");
 }

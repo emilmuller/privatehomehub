@@ -22,6 +22,7 @@ mod awaiting;
 mod care;
 mod codes;
 mod content;
+mod deleted;
 mod digest;
 mod doubts;
 mod drafts;
@@ -34,6 +35,7 @@ mod inviting;
 mod journal;
 mod logos;
 mod looks;
+mod moving;
 mod noticing;
 mod original;
 mod page;
@@ -68,7 +70,7 @@ use hub_accounts::{Account, Accounts};
 use hub_ai::{Message, Reply, ToolDefinition};
 use hub_calendar::{CalendarError, Calendars};
 use hub_contacts::{Contacts, ContactsError};
-use hub_files::{Files, FilesError};
+use hub_files::{Files, FilesError, Viewer};
 use hub_home::{Asking, Home, HomeError, Journal};
 use hub_index::{Audience, Index};
 use hub_internet::Internet;
@@ -77,7 +79,7 @@ use hub_logos::Logos;
 use hub_papers::{Papers, PapersError};
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
-    Destination, Era,
+    Destination, Era, Keep, Kept,
     ai::{AiChoice, Schedule},
     mail::{
         AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindThreads, MAIL, MailFile, Mailbox,
@@ -700,16 +702,21 @@ impl Mail {
     }
 
     /// Keeps something among the files of the person.
-    pub async fn keep_file(
-        &self,
-        reader: Reader,
-        mail: Uuid,
-        index: u32,
-        to: Destination,
-    ) -> Result<hub_protocol::File> {
+    pub async fn keep_file(&self, reader: Reader, mail: Uuid, index: u32, keep: Keep) -> Result<Kept> {
         let (file, content) = self.file(reader, mail, index).await?;
         let is_mine = self.open(reader).await?.mail(mail).await?.is_mine;
-        self.keep(reader, file.name, file.mime, content, to, is_mine).await
+        if keep.unsorted {
+            let me = self.keeper(reader, is_mine).await?;
+            return Ok(self.0.setup.files.keep_at(&me, keep.to, file.name, file.mime, content).await?);
+        }
+        let file = self.keep(reader, file.name, file.mime, content, keep.to, is_mine).await?;
+        Ok(Kept { file, was_there: false })
+    }
+
+    /// Whoever keeps something of a mail that somebody else may have written.
+    async fn keeper(&self, reader: Reader, is_mine: bool) -> Result<Viewer> {
+        let me = self.0.setup.files.viewer(reader.user, reader.person, false).await?;
+        Ok(if is_mine { me } else { me.handing_on() })
     }
 
     async fn keep(
@@ -721,10 +728,8 @@ impl Mail {
         to: Destination,
         is_mine: bool,
     ) -> Result<hub_protocol::File> {
-        let files = &self.0.setup.files;
-        let me = files.viewer(reader.user, reader.person, false).await?;
-        let me = if is_mine { me } else { me.handing_on() };
-        Ok(files.add(&me, to, name, mime, content).await?)
+        let me = self.keeper(reader, is_mine).await?;
+        Ok(self.0.setup.files.add(&me, to, name, mime, content).await?)
     }
 
     /// The content of a file of the hub.

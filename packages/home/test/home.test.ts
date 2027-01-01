@@ -1,0 +1,219 @@
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+
+import {
+  celsius, computed, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
+  Button, ColorLight, DimmableLight, Switch, watts, type Temperature, type BatteryPowered, Device, tell,
+} from "../src/index.ts";
+import {
+  act, answer, claims, describeDevices, deviceAs, gone, happened, hear, logged, namesFor, ordered, overview, published, row, run, saved, stopFile,
+  told, values,
+} from "./pretend.ts";
+
+afterEach(() => {
+  for (const { file } of overview()) stopFile(file);
+  ordered.length = logged.length = 0;
+  saved.clear();
+  assert.equal(published.size, 0, "nothing is left of a file that ended");
+  assert.equal(claims.size, 0);
+});
+
+const lamp = (is_on: boolean, more = {}) => ({
+  id: "lamp", name: "Sofa lamp", as: "sofaLamp",
+  rows: [row("lamp/1", "Sofa lamp", "light", { is_on, level: 40, can: ["on", "off", "level"], ...more })],
+});
+
+test("a lamp says what it is and does what it's asked", async () => {
+  hear([lamp(false)]);
+  const it = deviceAs("sofaLamp") as DimmableLight;
+  assert.ok(it instanceof Light && it instanceof Switch && it instanceof DimmableLight);
+  assert.ok(!((it as unknown) instanceof ColorLight));
+  assert.equal(it.isOn(), false);
+  assert.ok(it.level().equals(percent(40)));
+
+  const done = it.turnOnAsync();
+  assert.deepEqual(ordered.map(({ row, command }) => [row, command.do]), [["lamp/1", "on"]]);
+  assert.equal(it.isOn(), false, "only the lamp decides what is true");
+  assert.equal(it.isOn.expected(), true);
+  answer();
+  await done;
+  assert.equal(it.isOn.expected(), false, "it has answered, and didn't say that it is on");
+  hear([lamp(true)]);
+  assert.equal(it.isOn(), true);
+  assert.equal(deviceAs("sofaLamp"), it, "it stays the same object");
+
+  const failed = it.turnOffAsync();
+  answer("It didn't answer.");
+  await assert.rejects(failed, /It didn't answer/);
+
+  hear([lamp(true, { reachable: false })]);
+  assert.equal(it.isOn.ifUnknown(false), false);
+  assert.equal(it.isReachable(), false);
+});
+
+test("a device can be several things, and have parts", () => {
+  hear([
+    { id: "plug", name: "Heater", as: "heater", rows: [
+      row("plug/1", "Heater", "switch", { what: "outlet", is_on: true, can: ["on", "off"], details: { inside: "plug", power: 1200 } }),
+    ] },
+    { id: "remote", name: "Hall remote", as: "hallRemote", rows: [1, 2].map((number) =>
+      row(`remote/${number}`, `Hall remote ${number}`, "other", { what: "button", details: { inside: "remote", battery: 80 } })) },
+  ]);
+  const heater = deviceAs("heater") as Plug & PowerMeter;
+  assert.ok(heater instanceof Plug && (heater as unknown) instanceof PowerMeter);
+  assert.ok(heater.power().equals(watts(1200)));
+  heater.toggle();
+  assert.equal(ordered.at(-1)?.command.do, "off");
+
+  const remote = deviceAs("hallRemote") as unknown as { button1: Button; button2: Button } & BatteryPowered;
+  let presses = 0;
+  run("remote", () => ({ rule: whenever(remote.button2.pressed, () => presses++) }));
+  happened("remote", "remote/2", "pressed");
+  happened("remote", "remote/1", "pressed");
+  assert.equal(presses, 1);
+  assert.ok(remote.battery().equals(percent(80)));
+  assert.deepEqual(devices.of(Button).map(({ name }) => name), ["Hall remote 1", "Hall remote 2"]);
+
+  assert.equal(
+    describeDevices([{ id: "remote", name: "Hall remote", as: "hallRemote", rows: [1, 2].map((number) => row(`${number}`, "", "other", { what: "button" })) }]),
+    'import type { Button, Device } from "home";\n\n/** Hall remote */\nexport declare const hallRemote: Device & { readonly button1: Button; readonly button2: Button };\n',
+  );
+  assert.deepEqual(namesFor(["Stikk stue", "Stikk stue", "2. etasje", "Rom Åse", "new"], []), ["stikkStue", "stikkStue2", "device2Etasje", "romÅse", "new2"]);
+});
+
+test("rules see devices that come later, and one that is gone doesn't stop a file", () => {
+  const { lights } = run("lights", () => ({ lights: computed(() => devices.of(Light).map(({ name }) => name).join()) }));
+  let seen = "";
+  run("other", () => ({ rule: whenever(lights.changed, (now) => void (seen = now)) }));
+  hear([{ id: "new", name: "New lamp", as: "newLamp", rows: [row("new/1", "New lamp", "light", { is_on: false, can: ["on", "off"] })] }]);
+  assert.match(seen, /New lamp/);
+  gone(["new"]);
+  assert.doesNotMatch(seen, /New lamp/);
+  assert.equal((deviceAs("newLamp") as Light).name, "New lamp");
+});
+
+test("a keep claims a state, and lets go of it with its file", () => {
+  hear([lamp(false)]);
+  const it = deviceAs("sofaLamp") as DimmableLight;
+  const { guests } = run("evening", () => {
+    const guests = observable(false, { label: "We have guests" });
+    keep(it.isOn, guests, { label: "Light for guests" });
+    return { guests };
+  });
+  assert.deepEqual([...claims.values()].map(({ file, row, state, wanted }) => [file, row, state, wanted?.do]), [["evening", "lamp/1", "isOn", "off"]]);
+  assert.equal(published.get("evening/guests")?.name, "We have guests");
+  assert.ok(act("evening/guests", { do: "on" }));
+  assert.equal(guests(), true);
+  assert.equal([...claims.values()][0]?.wanted?.do, "on");
+  assert.equal(published.get("evening/guests")?.is_on, true);
+
+  const [{ rules }] = overview() as [ReturnType<typeof overview>[0]];
+  assert.equal(rules.length, 1);
+  const { kind, label, keeps, because } = rules[0]!;
+  assert.deepEqual([kind, label, keeps?.row, keeps?.label, keeps?.value], ["keep", "Light for guests", "lamp/1", "Sofa lamp: Is on", true]);
+  assert.deepEqual(because, []);
+});
+
+test("a keep can say how long a hand counts, and what is safe", () => {
+  hear([lamp(false)]);
+  const it = deviceAs("sofaLamp") as DimmableLight;
+  run("warm", () => ({ rule: keep(it.isOn, () => true, { byHand: "30 min", failSafe: "off" }) }));
+  assert.deepEqual([...claims.values()].map(({ byHand, failSafe }) => [byHand, failSafe]), [[1_800_000, "off"]]);
+  assert.throws(() => keep(it.level, () => percent(40), { failSafe: "off" }), /only for the isOn/);
+});
+
+test("a file goes on after a restart where it was", () => {
+  let runs = 0;
+  const file = () => {
+    const isAway = observable(false);
+    const house = new Mode("House", ["Normal", "Vacation"]);
+    const warm = observable(celsius(21));
+    whenever(() => house() === "Vacation", () => runs++, { label: "Vacation" });
+    whenever(() => !isAway(), () => runs += 100, { label: "Home again" });
+    return { isAway, house, warm };
+  };
+  const first = run("house", file);
+  assert.equal(runs, 100);
+  first.house.set("Vacation");
+  first.isAway.set(true);
+  first.warm.set(fahrenheit(50));
+  assert.equal(runs, 101);
+  assert.throws(() => first.house.set("Party" as never), /isn't a mode/);
+  assert.ok(first.house instanceof (Mode as unknown as Function));
+
+  const again = run("house", file);
+  assert.equal(again.house(), "Vacation");
+  assert.ok(again.warm().equals(celsius(10)));
+  assert.equal(runs, 101, "nothing has become true just because of the restart");
+  again.isAway.set(false);
+  assert.equal(runs, 201);
+  assert.deepEqual(published.get("house/house")?.details.modes, ["Normal", "Vacation"]);
+  assert.equal(published.get("house/warm")?.target, 10);
+  act("house/warm", { do: "target", to: 19 });
+  assert.equal(again.warm().celsius, 19);
+});
+
+test("settings go up and down in steps that make sense", () => {
+  run("steps", () => ({
+    bright: observable(percent(40)), warm: observable(celsius(21)), most: observable(1500), minutes: observable(45),
+    times: observable(0), share: observable(0.25),
+  }));
+  const steps = (key: string) => {
+    const { step, least, most } = published.get(`steps/${key}`)!.details;
+    return [step, least, most];
+  };
+  assert.deepEqual(steps("bright"), [5, 0, 100]);
+  assert.deepEqual(["warm", "most", "minutes", "times", "share"].map((key) => steps(key)[0]), [0.5, 100, 1, 1, 0.01]);
+});
+
+test("a virtual thermostat is a thermostat like any other", () => {
+  hear([{ id: "heater", name: "Floor", as: "floor", rows: [row("floor/1", "Floor", "switch", { what: "outlet", is_on: false, can: ["on", "off"] })] }]);
+  const floor = deviceAs("floor") as Plug;
+  class VirtualThermostat extends Thermostat {
+    readonly temperature = observable<Temperature>(unknown);
+    readonly targetTemperature = observable(celsius(21));
+    readonly isHeating = computed(() => this.temperature() < this.targetTemperature());
+
+    constructor(name: string, heater: Switch) {
+      super(name);
+      this.keep(heater.isOn, this.isHeating);
+    }
+  }
+  const { bathroom } = run("bathroom", () => ({ bathroom: new VirtualThermostat("Bathroom floor", floor) }));
+  assert.ok(bathroom instanceof Thermostat && bathroom instanceof Device);
+  assert.ok(!((bathroom as unknown) instanceof Light));
+  const shown = () => published.get("bathroom/bathroom")!;
+  assert.deepEqual([shown().kind, shown().target, shown().value, shown().can], ["climate", 21, undefined, ["target"]]);
+  assert.equal([...claims.values()][0]?.wanted, undefined, "nobody knows how warm it is, so the heater stays as it is");
+  bathroom.temperature.set(celsius(18));
+  assert.deepEqual([shown().value, shown().state, shown().unit], [18, "heating", "°C"]);
+  assert.equal([...claims.values()][0]?.wanted?.do, "on");
+  assert.ok(act("bathroom/bathroom", { do: "target", to: 17 }));
+  assert.equal([...claims.values()][0]?.wanted?.do, "off");
+  assert.deepEqual(values.get("bathroom/bathroom")?.map(({ name, value }) => [name, value]), [["Temperature", 18], ["Target temperature", 17], ["Is heating", false]]);
+  assert.deepEqual(devices.of(Thermostat), [bathroom]);
+
+  bathroom.dispose();
+  assert.equal(claims.size, 0);
+  assert.deepEqual(devices.of(Thermostat), []);
+});
+
+test("mistakes are said where they are, and what works goes on", () => {
+  hear([lamp(false)]);
+  const it = deviceAs("sofaLamp") as DimmableLight;
+  const isOn = observable(false);
+  run("broken", () => ({
+    first: whenever(isOn, () => { throw new Error("Nobody thought of this"); }, { label: "Broken one" }),
+    second: whenever(isOn, () => it.turnOn(), { label: "On again" }),
+    third: whenever(isOn, () => tell("everyone", "It's on"), { label: "Says so" }),
+  }));
+  isOn.set(true);
+  assert.equal(ordered.length, 1);
+  assert.equal(ordered[0]!.origin?.file, "broken");
+  assert.deepEqual(told, ["everyone: It's on"]);
+  assert.match(logged.join(), /Nobody thought of this/);
+  const rule = overview()[0]!.rules[0]!;
+  assert.deepEqual([rule.label, rule.times, rule.problem], ["Broken one", 1, "Nobody thought of this"]);
+  assert.throws(() => run("worse", () => { keep(it.isOn, () => true); throw new Error("Stops in the middle"); }), /Stops in the middle/);
+  assert.equal(claims.size, 0);
+});

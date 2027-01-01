@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, Focusable, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Point, SharedString, Task, WeakEntity, Window, div, px,
+    MouseDownEvent, Pixels, Point, Role, SharedString, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{Account, ask_for_whom, can_undo, seen_by_icon, seen_by_means, visible_to, words::short_time};
 use hub_client::protocol::{
@@ -16,7 +16,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, AskName, Asked, AssistantIcon, Button, Field, FileIcon, FormGroup, Icon, IconChoice, Labeled,
-    LongField, Notice, PAGE_EDGE, Picked, Picture, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog,
+    LongField, Notice, PAGE_EDGE, Picked, Picture, Reachable, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog,
     dialog_buttons, dialog_content, form_name, form_row, form_words, high, in_order, menu, open_dialog, open_menu,
     smooth,
 };
@@ -74,7 +74,7 @@ pub(crate) fn ask_other_name(
         act(name, cx);
         Task::ready(Ok(()))
     };
-    AskName::new(title, "Name", "Save").now(now).ask(save, |(), _, _| {}, window, cx);
+    AskName::new(title, "Name", "Rename").now(now).ask(save, |(), _, _| {}, window, cx);
 }
 
 impl Page {
@@ -263,6 +263,7 @@ impl Page {
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))
             .text_title(&style)
+            .as_button(format!("Rename {}", project.name), cx)
             .on_click(cx.listener(move |this, _, window, cx| this.rename_project(id, window, cx)))
             .child(project.name.clone());
         let more =
@@ -320,6 +321,13 @@ impl Page {
             true => details.into_any_element(),
             false => self.chats_of_project(project, cx),
         };
+        // Others have the project, but nobody else has these chats.
+        let is_shared = project.audience != Audience::Private;
+        let whose = (is_shared && !shows_details).then(|| {
+            let name = div().text_strong(&cx.style()).child("Your chats");
+            let chip = access::of_chat(None, cx);
+            div().flex().items_center().gap(px(10.)).px(px(6.)).pb(px(8.)).child(name).child(chip)
+        });
         div()
             .id("project-chats")
             .size_full()
@@ -330,7 +338,7 @@ impl Page {
             .px(PAGE_EDGE)
             .pt(px(18.))
             .pb(px(20.))
-            .child(div().w_full().max_w(px(WIDEST)).flex().flex_col().children(choice).child(content))
+            .child(div().w_full().max_w(px(WIDEST)).flex().flex_col().children(choice).children(whose).child(content))
             .into_any_element()
     }
 
@@ -397,6 +405,8 @@ impl Page {
         });
         div()
             .id(("chat-row", number))
+            .role(Role::Button)
+            .aria_label(title(&chat.title))
             .flex()
             .items_center()
             .gap(px(12.))
@@ -406,6 +416,7 @@ impl Page {
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.show(id, cx);
                 this.write(window, cx);
@@ -497,7 +508,7 @@ impl NewProjectForm {
         })
         .detach();
         let about = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder("For example: We travel with two kids and don't eat fish.")
+            TextareaState::new(window, cx).placeholder("Such as: We travel with two kids and don't eat fish.")
         });
         cx.subscribe(&assistant, |this, _, Trouble(words), cx| {
             if this.is_busy {

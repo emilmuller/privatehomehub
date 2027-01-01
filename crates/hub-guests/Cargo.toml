@@ -7,13 +7,15 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-futures.workspace = true
+axum = { workspace = true, features = ["ws"] }
+bytes.workspace = true
 hub-line.workspace = true
 hub-meet.workspace = true
 hub-protocol.workspace = true
+hub-primitives.workspace = true
 hub-relay.workspace = true
-iroh.workspace = true
-iroh-relay.workspace = true
+hub-web.workspace = true
+hub-web-pages.workspace = true
 jiff.workspace = true
 parking_lot.workspace = true
 serde_json.workspace = true
@@ -22,7 +24,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-axum.workspace = true
+futures.workspace = true
 hub-call.workspace = true
 hub-icons.workspace = true
 hub-sockets.workspace = true
@@ -30,7 +32,7 @@ hub-sound.workspace = true
 hub-video.workspace = true
 serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
-tower-http = { workspace = true, features = ["fs"] }
+tokio-tungstenite.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

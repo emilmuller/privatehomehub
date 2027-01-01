@@ -5,7 +5,8 @@ use hub_protocol::{
     skills::{AddedSkill, Adding, InstructionsOffer, Package, SkillOffer},
     wiki::{AppliesTo, WikiOrigin},
 };
-use hub_wiki::{Brought, PageFile, Person, Wiki, WikiError};
+use hub_wiki::{Brought, Known, PageFile, Person, Wiki, WikiError};
+use serde_json::Map;
 
 use crate::{
     Error, Opened, Placed, link,
@@ -15,16 +16,16 @@ use crate::{
 
 /// Makes a page of it. If there is one already from the same place, it becomes the newer one.
 pub async fn add(wiki: &Wiki, who: &Person, what: Brought) -> Result<AddedSkill, WikiError> {
-    let known = match &what.origin {
-        Some(origin) => {
-            let all = wiki.brought().await?.into_iter();
-            all.filter(|known| link::is_same(&known.origin.from, &origin.from)).collect()
-        }
-        None => Vec::new(),
+    let all = if what.origin.is_some() { wiki.brought().await? } else { Vec::new() };
+    let is_it = |known: &Known| {
+        let is_named_the_same = known.name.to_lowercase() == what.name.to_lowercase();
+        what.origin.as_ref().is_some_and(|origin| match origin.from.as_str() {
+            "" => is_named_the_same && known.origin.digest == origin.digest,
+            // A link leads to one thing only. Many files have the same name, such as `SKILL.md`.
+            from => link::is_same(&known.origin.from, from) && (from.contains("://") || is_named_the_same),
+        })
     };
-    // A link leads to one thing only. Many files have the same name, such as `SKILL.md`.
-    let is_it = |name: &str, from: &str| from.contains("://") || name.to_lowercase() == what.name.to_lowercase();
-    let Some(known) = known.into_iter().find(|known| is_it(&known.name, &known.origin.from)) else {
+    let Some(known) = all.into_iter().find(is_it) else {
         let name = wiki.free_name(&what.name).await?;
         let page = wiki.bring(who, Brought { name: name.clone(), ..what }).await?;
         return Ok(AddedSkill { page, name, how: Adding::New });
@@ -56,27 +57,22 @@ fn skill(opened: &Opened, skill: &SkillOffer) -> Brought {
         let bytes = opened.files.get(&at(home, path))?.clone();
         Some(PageFile { path: path.clone(), bytes })
     };
-    let mut about = skill.about.trim().to_owned();
-    if skill.is_only_on_request {
-        about = format!("Only when someone asks for it: {about}");
-    }
-    let mut text = skill.text.trim().to_owned();
-    if let Some(needs) = &skill.needs {
-        text = format!("{text}\n\nThis skill needs: {}", needs.trim());
-    }
+    let origin = WikiOrigin {
+        // A text that they have pasted is from nowhere, and what stands at its top belongs to it all the same.
+        from: from(opened, home, &skill.name).unwrap_or_default(),
+        version: skill.version.clone().or(opened.package.version.clone()).unwrap_or_default(),
+        digest: digest(&opened.files, home),
+        license: skill.license.clone(),
+        head: skill.head.clone(),
+    };
     Brought {
         page: None,
         name: words(&skill.name),
-        about,
-        text,
-        applies_to: AppliesTo::WhenItFits,
+        about: skill.about.trim().to_owned(),
+        text: skill.text.trim().to_owned(),
+        applies_to: if skill.is_only_on_request { AppliesTo::WhenAsked } else { AppliesTo::WhenItFits },
         files: skill.files.iter().filter_map(|one| file(&one.path)).collect(),
-        origin: from(opened, home, &skill.name).map(|from| WikiOrigin {
-            from,
-            version: skill.version.clone().or(opened.package.version.clone()).unwrap_or_default(),
-            digest: digest(&opened.files, home),
-            license: skill.license.clone(),
-        }),
+        origin: Some(origin),
     }
 }
 
@@ -94,6 +90,7 @@ fn written(opened: &Opened, one: &InstructionsOffer) -> Brought {
             version: opened.package.version.clone().unwrap_or_default(),
             digest: digest(&whole, &one.path),
             license: None,
+            head: Map::new(),
         }),
     }
 }

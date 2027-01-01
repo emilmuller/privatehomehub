@@ -249,6 +249,12 @@ pub fn source_of(occurrence: &Occurrence, calendars: &[Calendar]) -> Option<Sour
     })
 }
 
+/// Whether what is under the titles in this calendar is where something is. For a day that the hub works out, it is
+/// anything worth a second line, such as the wind or what a holiday is called there.
+pub fn says_where(calendar: &Calendar) -> bool {
+    calendar.details.content.has_events()
+}
+
 /// The screen that fills this calendar, if one does.
 pub fn screen_of(calendar: &Calendar) -> Option<Uuid> {
     match &calendar.details.content {
@@ -257,13 +263,17 @@ pub fn screen_of(calendar: &Calendar) -> Option<Uuid> {
     }
 }
 
-/// Whether one of them is filled by something that the AI made. That can show anything the hub knows, so nobody can say
-/// which changes matter to it.
+/// Whether one of them is filled by something that the AI made.
 pub fn shows_what_ai_made(calendars: &[Calendar]) -> bool {
-    calendars.iter().any(|calendar| match &calendar.details.content {
+    calendars.iter().any(is_made_by_ai)
+}
+
+/// That can show anything the hub knows, so nobody can say which changes matter to it. To-do is a program as well.
+pub fn is_made_by_ai(calendar: &Calendar) -> bool {
+    match &calendar.details.content {
         CalendarContent::Live { view } => view != "calendar_birthdays",
         _ => screen_of(calendar).is_some(),
-    })
+    }
 }
 
 #[cfg(test)]

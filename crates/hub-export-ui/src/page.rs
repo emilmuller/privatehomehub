@@ -3,7 +3,8 @@ use gpui_kit::{AnyElement, Context, Entity, Pixels, Window, div, px, relative};
 use hub_app::keep;
 use hub_export::{Outcome, Progress};
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, row, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, row, row_icon,
+    smooth,
 };
 use std::path::Path;
 
@@ -16,14 +17,17 @@ use crate::{
 const GAP: Pixels = px(16.);
 
 /// What is in the copy, and as what.
-const WHAT: [(Icon, &str, &str); 8] = [
+const WHAT: [(Icon, &str, &str); 11] = [
     (Icon::Photos, "Photos, videos and files", "In the same folders as here"),
     (Icon::Calendar, "Calendars", "Calendar files (.ics)"),
     (Icon::Phone, "Contacts", "vCard files (.vcf)"),
     (Icon::Named("list"), "Lists, projects and other data", "Tables for any spreadsheet (.csv)"),
     (Icon::Named("messages"), "Messages", "Text files, with the photos and files that were sent"),
     (Icon::Assistant, "Chats with the assistant", "Text files (.md)"),
+    (Icon::Clock, "Scheduled tasks", "A text file (.md)"),
     (Icon::Named("book"), "Wiki", "Text files (.md), with links and sources"),
+    (Icon::Idea, "Instructions and skills", "Text files (.md), with a folder and a SKILL.md for each skill"),
+    (Icon::Named("mail"), "Labels, rules and templates for email", "A text file (.md)"),
     (Icon::Named("posts"), "Posts and notes", "Text files (.md), with photos, hearts and comments"),
 ];
 
@@ -42,7 +46,7 @@ impl Page {
         let style = cx.style();
         let shared = self.exporter.read(cx).shared;
         let rows = WHAT.into_iter().enumerate().map(|(index, (icon, name, how))| {
-            let front = icon.size(px(24.)).text_color(style.colors.accent_text);
+            let front = row_icon(icon, cx);
             row(front, name, how, Vec::new(), index == 0, cx)
         });
         let rows: Vec<_> = rows.collect();
@@ -54,7 +58,7 @@ impl Page {
             });
         });
         let everyone = row(
-            Icon::People.size(px(24.)).text_color(style.colors.accent_text),
+            row_icon(Icon::People, cx),
             "Include what everyone at home shares",
             "Otherwise only what's private to you",
             vec![turn.into_any_element()],
@@ -70,9 +74,9 @@ impl Page {
             .child(Card::new().flush().children(rows))
             .child(Card::new().flush().child(everyone))
             .child(div().px(CARD_EDGE).text_caption(&style).text_color(style.colors.text_secondary).child(
-                "You can import the export into another hub. Not included yet: scheduled tasks, skills, connected \
-                 accounts and settings. Email stays with your email provider. The files aren't encrypted, so save \
-                 them somewhere safe.",
+                "You can import the export into another hub. Not included: connected accounts and homes, groups and \
+                 settings. Email stays with your email provider. The files aren't encrypted, so save them somewhere \
+                 safe.",
             ))
             .child(div().flex().child(save))
             .into_any_element()

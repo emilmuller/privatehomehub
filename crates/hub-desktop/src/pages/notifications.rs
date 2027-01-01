@@ -5,18 +5,39 @@ use hub_app::{
     shows_live, tell_about, tells_about,
 };
 use hub_colors::Hue;
-use hub_ui::{ActiveStyle, Card, Icon, Pictured, StyledText, high, logo, on_off, page, row};
+use hub_ui::{ActiveStyle, Card, Icon, Link, Pictured, StyledText, high, logo, on_off, page, row, row_icon};
 
 pub const NOTIFICATIONS: Section =
     Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(|_| Notifications).into())
         .seen(Seen::App)
         .setting()
+        .also("mute, sounds, alerts, turn off sound, popups, stop bothering me, varsler")
         .parts(&[
+            Part::of(DO_NOT_DISTURB, Icon::Moon)
+                .also("quiet hours, quiet at night, focus, silent, sleep, stille, ikke forstyrr"),
             Part::of("Live activities", Icon::Named("live-activities")),
             Part::of("Show in notifications", Icon::Bell),
         ]);
 
-/// What this computer tells about. How that looks and sounds, and quiet hours, are up to the system.
+const DO_NOT_DISTURB: &str = "Do not disturb";
+
+/// Who keeps notifications quiet at some times, and where somebody chooses these. Linux has no such place that all
+/// desktops share.
+const QUIET: (&str, Option<(&str, &str)>) = if cfg!(windows) {
+    (
+        "Windows can silence notifications at night or while you use an app in full screen. This app follows it, for calls too.",
+        Some(("Open Windows settings", "ms-settings:notifications")),
+    )
+} else if cfg!(target_os = "macos") {
+    (
+        "macOS can silence notifications at night or while you work. This app follows it.",
+        Some(("Open System Settings", "x-apple.systempreferences:com.apple.Focus-Settings.extension")),
+    )
+} else {
+    ("Your system can silence notifications at night or while you work. This app follows it.", None)
+};
+
+/// What this computer tells about. How that looks and sounds, and when it is quiet, are up to the system.
 struct Notifications;
 
 const KINDS: [(About, Icon, &str, &str); 7] = [
@@ -48,9 +69,9 @@ const LIVE: [(LiveAbout, Icon, &str, &str); 4] = [
 ];
 
 const LIVE_IS: &str = if cfg!(target_os = "windows") {
-    "Shown in a small pill above the taskbar while you use other apps. It's hidden in full screen and in screenshots."
+    "Shown at the bottom of this app's windows, and in a small pill above the taskbar while you use other apps. The pill is hidden in full screen and in screenshots."
 } else {
-    "Shown in a small pill at the bottom of the screen while you use other apps."
+    "Shown at the bottom of this app's windows, and in a small pill at the bottom of the screen while you use other apps."
 };
 
 /// How much of it there is to read, as Signal calls it.
@@ -64,6 +85,14 @@ const HIDDEN_ANYWAY: &str = if cfg!(windows) {
 };
 
 impl Notifications {
+    fn quiet(cx: &App) -> impl IntoElement + use<> {
+        let (words, place) = QUIET;
+        let open = place.map(|(name, url)| Link::new("quiet", name, move |_, _, cx: &mut App| cx.open_url(url)));
+        let icon = row_icon(Icon::Moon, cx);
+        let open = open.into_iter().map(IntoElement::into_any_element).collect();
+        Card::new().flush().child(row(icon, DO_NOT_DISTURB, words, open, true, cx))
+    }
+
     fn revealing(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let example = Says::from("Emma", "See you at five!", "New message");
         let options =
@@ -75,7 +104,7 @@ impl Notifications {
             cx.notify();
         });
         let title = "Show in notifications";
-        let icon = Icon::Eye.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let icon = row_icon(Icon::Eye, cx);
         let choice = Pictured::new("reveals", title, options.into(), selected, move |index, window, cx| {
             pick(&index, window, cx);
         });
@@ -133,7 +162,7 @@ fn choice<T: Copy + 'static>(
         this.update(cx, |_, cx| cx.notify());
     };
     let pick = on_off(name, name, is_on(about, cx), cx, turned);
-    row(icon.size(px(24.)), name, words, vec![pick.into_any_element()], index == 0, cx).into_any_element()
+    row(row_icon(icon, cx), name, words, vec![pick.into_any_element()], index == 0, cx).into_any_element()
 }
 
 impl Render for Notifications {
@@ -156,12 +185,13 @@ impl Render for Notifications {
             .text_body(&style)
             .text_color(style.colors.text)
             .child(Card::new().flush().children(rows))
+            .child(Self::quiet(cx))
             .child(Self::revealing(cx))
             .child(
                 Card::new()
                     .flush()
                     .child(row(
-                        Icon::Named("live-activities").size(px(24.)),
+                        row_icon(Icon::Named("live-activities"), cx),
                         "Live activities",
                         LIVE_IS,
                         vec![],

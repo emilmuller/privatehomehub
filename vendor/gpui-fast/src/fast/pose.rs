@@ -84,6 +84,16 @@ impl Pose {
         Self { opacity, ..self }
     }
 
+    /// What is laid out in there is shown in these bounds.
+    fn before(self, shown: Bounds<Pixels>, around: Point<Pixels>) -> Bounds<Pixels> {
+        // Hardly anything is left of what is smaller.
+        let scale = self.scale.max(0.05);
+        Bounds {
+            origin: around + (shown.origin - self.moved - around) / scale,
+            size: shown.size.map(|length| length / scale),
+        }
+    }
+
     fn parts(self) -> [f32; 4] {
         [self.scale, self.moved.x.0, self.moved.y.0, self.opacity]
     }
@@ -105,7 +115,7 @@ const CLOSE: [f32; 4] = [0.0005, 0.05, 0.05, 0.002];
 enum Around {
     /// As a share of its own size.
     Share(Point<f32>),
-    /// The one closest to the middle of these bounds.
+    /// The one of these bounds that is closest to it, such as where its arrow touches a button.
     Near(Bounds<Pixels>),
 }
 
@@ -120,10 +130,12 @@ pub fn posed(id: impl Into<ElementId>, child: impl IntoElement) -> Posed {
         id: id.into(),
         child: child.into_any_element(),
         at: (Pose::REST, Glide::AtOnce),
+        starts: None,
         comes: None,
         goes: None,
         around: Around::Share(point(0.5, 0.5)),
         swells: None,
+        comes_into_view: false,
     }
 }
 
@@ -132,25 +144,59 @@ pub struct Posed {
     id: ElementId,
     child: AnyElement,
     at: (Pose, Glide),
+    starts: Option<Pose>,
     comes: Option<(Pose, Glide)>,
     goes: Option<Goes>,
     around: Around,
     swells: Option<(Pixels, Glide)>,
+    comes_into_view: bool,
 }
 
 /// What an element does when it is taken away.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Goes {
     to: Pose,
     glide: Glide,
+    when: When,
+}
+
+/// When an element goes in its own way. It is gone at once otherwise.
+#[derive(Clone)]
+enum When {
+    Always,
     /// Only while the element around it is there.
-    is_part: bool,
+    IsPart,
+    Allowed(MayLeave),
+}
+
+/// Belongs to a page that knows why something isn't on it any more. What was deleted leaves in its own way, but what was
+/// scrolled out of view, or was on the page before, doesn't.
+#[derive(Clone, Default)]
+pub struct MayLeave(Rc<Cell<u64>>);
+
+impl MayLeave {
+    /// Whether what isn't there in this frame any more may leave in its own way. Say it in each frame in which it's true,
+    /// so nothing does once the page itself is gone.
+    pub fn set(&self, may_leave: bool, window: &Window) {
+        self.0.set(if may_leave {
+            window.next_frame.poses.number
+        } else {
+            0
+        });
+    }
 }
 
 impl Posed {
     /// The pose it has now, and how it gets there from the one before.
     pub fn at(mut self, pose: Pose, glide: Glide) -> Self {
         self.at = (pose, glide);
+        self
+    }
+
+    /// Is in this pose now, whatever it was before, and goes on from there. For something that is laid out in another
+    /// place from one frame to the next and has to be seen going there. Only say it in the frame in which it begins.
+    pub fn starts(mut self, from: Pose) -> Self {
+        self.starts = Some(from);
         self
     }
 
@@ -166,7 +212,7 @@ impl Posed {
         self.goes = Some(Goes {
             to,
             glide,
-            is_part: false,
+            when: When::Always,
         });
         self
     }
@@ -177,7 +223,17 @@ impl Posed {
         self.goes = Some(Goes {
             to,
             glide,
-            is_part: true,
+            when: When::IsPart,
+        });
+        self
+    }
+
+    /// The same, but the page decides in the frame in which it is taken away.
+    pub fn goes_if(mut self, allowed: &MayLeave, to: Pose, glide: Glide) -> Self {
+        self.goes = Some(Goes {
+            to,
+            glide,
+            when: When::Allowed(allowed.clone()),
         });
         self
     }
@@ -188,7 +244,8 @@ impl Posed {
         self
     }
 
-    /// Grows out of something in the window, such as the button that opens it, and shrinks back into it.
+    /// Grows out of something in the window, such as the button that opens it, and shrinks back into it. The point of that
+    /// which is closest stays where it is, so an arrow stays at its button.
     pub fn out_of(mut self, bounds: Bounds<Pixels>) -> Self {
         self.around = Around::Near(bounds);
         self
@@ -199,6 +256,32 @@ impl Posed {
         self.swells = Some((by, glide));
         self
     }
+
+    /// While it moves, it is also painted where it would be cut off in its place, such as at the edge of a list. For
+    /// something that comes from far away or changes its size a lot, so that more of it is in view on the way.
+    pub fn comes_into_view(mut self) -> Self {
+        self.comes_into_view = true;
+        self
+    }
+
+    /// What has to be painted of it now, if that is more than what is in view where it was laid out.
+    fn paints(
+        &self,
+        going: &Going,
+        bounds: Bounds<Pixels>,
+        window: &Window,
+    ) -> Option<ContentMask<Pixels>> {
+        let clip = window.content_mask().bounds;
+        if !self.comes_into_view || !going.moves || bounds.is_contained_within(&clip) {
+            return None;
+        }
+        let around = self.around.point(bounds);
+        let now = Pose::of(going.now.map(|part| part.position));
+        let bounds = clip
+            .union(&now.before(clip, around))
+            .union(&going.to.before(clip, around));
+        Some(ContentMask { bounds })
+    }
 }
 
 impl Around {
@@ -208,11 +291,13 @@ impl Around {
                 bounds.origin + point(bounds.size.width * share.x, bounds.size.height * share.y)
             }
             Self::Near(other) => {
-                let middle = other.center();
-                point(
-                    middle.x.clamp(bounds.left(), bounds.right()),
-                    middle.y.clamp(bounds.top(), bounds.bottom()),
-                )
+                let within = |at: Point<Pixels>, bounds: Bounds<Pixels>| {
+                    point(
+                        at.x.clamp(bounds.left(), bounds.right()),
+                        at.y.clamp(bounds.top(), bounds.bottom()),
+                    )
+                };
+                within(within(other.center(), bounds), other)
             }
         }
     }
@@ -320,7 +405,12 @@ fn still(pose: Pose) -> [SpringState; 4] {
 type Kept = Rc<RefCell<Going>>;
 
 /// What a posed element knows about itself between its layout and its paint.
-pub struct Placed(Kept, Option<HitboxId>);
+pub struct Placed {
+    kept: Kept,
+    hitbox: Option<HitboxId>,
+    /// If more of it is painted than what is in view.
+    paints: Option<ContentMask<Pixels>>,
+}
 
 /// How an element answers to a press.
 struct Swells {
@@ -392,13 +482,33 @@ impl Element for Posed {
                 }
                 (None, None) => Rc::new(RefCell::new(Going::new(self.at.0))),
             };
+            if let Some(from) = self.starts {
+                let mut going = kept.borrow_mut();
+                let is_down = going.is_down.clone();
+                *going = Going {
+                    is_down,
+                    ..Going::new(from)
+                };
+                going.send(self.at.0, self.at.1);
+            }
             (kept.clone(), kept)
         });
         let hitbox = self
             .swells
             .map(|_| window.insert_hitbox(bounds, HitboxBehavior::Normal).id);
-        self.child.prepaint(window, cx);
-        Placed(kept, hitbox)
+        let paints = self.paints(&kept.borrow(), bounds, window);
+        let mut prepaint = |window: &mut Window| {
+            self.child.prepaint(window, cx);
+        };
+        match paints {
+            Some(paints) => paint_all_in(paints, window, prepaint),
+            None => prepaint(window),
+        }
+        Placed {
+            kept,
+            hitbox,
+            paints,
+        }
     }
 
     fn paint(
@@ -407,7 +517,11 @@ impl Element for Posed {
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
-        Placed(kept, hitbox): &mut Placed,
+        Placed {
+            kept,
+            hitbox,
+            paints,
+        }: &mut Placed,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -424,23 +538,48 @@ impl Element for Posed {
         let span = Rc::new(Span {
             id: id.expect("it has an id").clone(),
             going: kept.clone(),
-            goes: self.goes,
+            goes: self.goes.take(),
             around: self.around.point(bounds),
             at: self.at,
             width: bounds.size.width,
             swells,
             clip: window.content_mask(),
+            is_cut_later: paints.is_some(),
             scale_factor: window.scale_factor(),
         });
+        let mut paint = |window: &mut Window| match *paints {
+            Some(paints) => paint_all_in(paints, window, |window| self.child.paint(window, cx)),
+            None => self.child.paint(window, cx),
+        };
         if crate::fast::layers::paint::inside_layer(window) {
             let begins = window.next_frame.scene.len();
-            self.child.paint(window, cx);
+            paint(window);
             span.show_in_layer(begins, window);
             return;
         }
         push_mark(window, Some(span));
-        self.child.paint(window, cx);
+        paint(window);
         push_mark(window, None);
+    }
+}
+
+/// Paints more than what is in view. Only what is in view can be hit, as before.
+fn paint_all_in(paints: ContentMask<Pixels>, window: &mut Window, paint: impl FnOnce(&mut Window)) {
+    let in_view = window.content_mask().bounds;
+    let around = window.next_frame.poses.can_be_hit;
+    let can_be_hit = around.map_or(in_view, |around| around.intersect(&in_view));
+    window.next_frame.poses.can_be_hit = Some(can_be_hit);
+    window.content_mask_stack.push(paints);
+    paint(window);
+    window.content_mask_stack.pop();
+    window.next_frame.poses.can_be_hit = around;
+}
+
+/// The part of `mask` in which something can be hit.
+pub(crate) fn can_be_hit(mask: ContentMask<Pixels>, window: &Window) -> ContentMask<Pixels> {
+    match window.next_frame.poses.can_be_hit {
+        Some(bounds) => mask.intersect(&ContentMask { bounds }),
+        None => mask,
     }
 }
 
@@ -482,6 +621,8 @@ struct Span {
     swells: Option<Swells>,
     /// What it is cut to however large it is.
     clip: ContentMask<Pixels>,
+    /// More of it was painted, so it also has to be cut to that where it was laid out.
+    is_cut_later: bool,
     scale_factor: f32,
 }
 
@@ -504,6 +645,11 @@ impl Span {
         going.send(at.scaled(at.scale * share), swells.glide);
     }
 
+    /// Whether what was painted looks different in this pose.
+    fn changes(&self, pose: Pose) -> bool {
+        pose != Pose::REST || self.is_cut_later
+    }
+
     /// Shows what was painted since `begins` in its pose. A scroll layer keeps what is painted into it and is moved as a
     /// whole, so there is nothing of it in the frame that could get its pose at the end. What still moves asks for frames
     /// like any other animation. The box is painted without its layer then.
@@ -514,7 +660,7 @@ impl Span {
             let mut going = self.going.borrow_mut();
             (going.step(now), going.moves)
         };
-        if pose != Pose::REST {
+        if self.changes(pose) {
             let scene = &mut window.next_frame.scene;
             let painted = begins..scene.len();
             Change::new(self, pose).apply_to_all(scene, painted, |_, _| {});
@@ -569,19 +715,29 @@ impl At {
 /// The posed elements of a frame.
 #[derive(Default)]
 pub(crate) struct FramePoses {
+    /// Counts the frames.
+    number: u64,
     pub(crate) marks: Vec<PoseMark>,
     layer: usize,
     /// What isn't there any more, by its marks in the last frame, and what it kept.
     leaving: Vec<(Range<usize>, Vec<(GlobalElementId, TypeId)>)>,
     /// What was in these elements or was one of them is gone at once.
     exchanged: Vec<GlobalElementId>,
+    /// While more is painted than what is in view.
+    can_be_hit: Option<Bounds<Pixels>>,
 }
 
 impl FramePoses {
+    /// Begins a frame after this one.
+    pub(crate) fn follow(&mut self, last: &Self) {
+        self.number = last.number + 1;
+    }
+
     pub(crate) fn clear(&mut self) {
         self.marks.clear();
         self.leaving.clear();
         self.exchanged.clear();
+        self.can_be_hit = None;
         self.layer = 0;
     }
 }
@@ -658,7 +814,7 @@ pub(crate) fn find_leaving(window: &mut Window) {
         // What is in it goes with it.
         let end = end_of(marks, begins);
         index = end;
-        let Some(goes) = span.goes else { continue };
+        let Some(goes) = &span.goes else { continue };
         // What floats above everything isn't painted between the marks of what it belongs to, but its id tells.
         let ids = &span.id.ids;
         let goes_along = gone
@@ -669,14 +825,22 @@ pub(crate) fn find_leaving(window: &mut Window) {
             continue;
         }
         let going = &mut *span.going.borrow_mut();
-        if !going.is_leaving {
+        let was_leaving = going.is_leaving;
+        if !was_leaving {
             going.is_leaving = true;
             going.send(goes.to, goes.glide);
         }
         let around = &ids[..ids.len() - 1];
         let mut states = window.next_frame.accessed_element_states.iter();
-        let is_alone = goes.is_part && !states.any(|(id, _)| *id.ids == *around);
-        if !going.moves || is_alone || span.scale_factor != window.scale_factor() {
+        let may_go = match &goes.when {
+            When::Always => true,
+            When::IsPart => states.any(|(id, _)| *id.ids == *around),
+            // It is on its way since an earlier frame.
+            When::Allowed(MayLeave(last)) => {
+                was_leaving || last.get() == window.next_frame.poses.number
+            }
+        };
+        if !going.moves || !may_go || span.scale_factor != window.scale_factor() {
             continue;
         }
         let kept = window.rendered_frame.accessed_element_states.iter();
@@ -777,7 +941,7 @@ pub(crate) fn apply(window: &mut Window, mut note: impl FnMut(usize, &PaintOpera
         let Some(span) = &mark.begins else {
             let (begun, span, pose): (usize, &Rc<Span>, Pose) =
                 open.pop().expect("poses lie inside each other");
-            if pose == Pose::REST {
+            if !span.changes(pose) {
                 continue;
             }
             let painted = begun..mark.at.operations;
@@ -933,5 +1097,27 @@ impl Change {
 
     fn edges(&self, edges: &mut Edges<ScaledPixels>) {
         *edges = edges.map(|width| *width * self.scale);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::size;
+
+    #[test]
+    fn it_grows_out_of_the_side_that_faces_it() {
+        let at = |x: f32, y: f32, width: f32, height: f32| Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(width), px(height)),
+        };
+        let around = |bounds| Around::Near(at(100., 50., 80., 30.)).point(bounds);
+        // Below, above and beside the button, where the tip of its arrow is.
+        assert_eq!(around(at(40., 92., 200., 90.)), point(px(140.), px(80.)));
+        assert_eq!(around(at(40., -60., 200., 98.)), point(px(140.), px(50.)));
+        assert_eq!(around(at(192., 20., 200., 90.)), point(px(180.), px(65.)));
+        // Moved aside, because the window has no room, and on top of it.
+        assert_eq!(around(at(150., 92., 200., 90.)), point(px(150.), px(80.)));
+        assert_eq!(around(at(90., 40., 200., 90.)), point(px(140.), px(65.)));
     }
 }

@@ -18,8 +18,8 @@
         return good;
     };
 
-    const request = (address, { method = 'GET', headers = {}, query, json: value, form, body, user, seconds } = {}) => {
-        const answer = hub('request', { address, method, headers, query, json: value, form, body, user, seconds });
+    const request = (address, { method = 'GET', headers = {}, json: value, ...more } = {}) => {
+        const answer = hub('request', { address, method, headers, json: value, ...more });
         answer.ok = answer.status >= 200 && answer.status < 300;
         answer.json = () => {
             try {
@@ -36,6 +36,39 @@
         throw new OutsideError(known[answer.status] ?? `The service returned an error (${answer.status})`);
     };
 
+    // Like a browser that nobody has used yet. It keeps cookies, and goes on until there is a page or an address that only an
+    // app understands.
+    const browser = () => {
+        const jar = new Map();
+        const host_of = address => address.match(/^https?:\/\/([^/?#:]+)/)?.[1].toLowerCase();
+        const take = (host, cookie) => {
+            const [pair, ...rules] = cookie.split(';').map(part => part.trim());
+            const [name] = pair.split('=', 1);
+            const rule = wanted => rules.find(it => it.toLowerCase().startsWith(`${wanted}=`))?.slice(wanted.length + 1);
+            const domain = rule('domain')?.replace(/^\./, '').toLowerCase();
+            const is_over = rule('max-age') <= 0 || Date.parse(rule('expires')) < Date.now();
+            const place = domain && `.${host}`.endsWith(`.${domain}`) ? domain : host;
+            if (is_over) jar.delete(`${place} ${name}`);
+            else jar.set(`${place} ${name}`, { pair, fits: at => at === host || !!domain && `.${at}`.endsWith(`.${place}`) });
+        };
+        return {
+            open(address, more = {}) {
+                for (let step = 0; step < 20; step++) {
+                    const host = host_of(address);
+                    if (!host) return { status: 200, ok: true, address, text: '' };
+                    const cookie = [...jar.values()].filter(it => it.fits(host)).map(it => it.pair).join('; ');
+                    const headers = { ...more.headers, ...(cookie && { cookie }) };
+                    const answer = request(address, { ...more, headers, one_step: true });
+                    answer.cookies.forEach(cookie => take(host, cookie));
+                    if (!answer.next) return answer;
+                    // What was sent there isn't for the next one.
+                    [address, more] = [answer.next, {}];
+                }
+                throw new OutsideError('It redirects too many times');
+            },
+        };
+    };
+
     const rows = list => [list].flat(Infinity).filter(Boolean);
 
     Object.assign(globalThis, {
@@ -43,6 +76,8 @@
         request,
         get: (address, more) => good(request(address, more)),
         post: (address, value, more) => good(request(address, { method: 'POST', json: value, ...more })),
+        browser,
+        proof: () => hub('proof', null),
         socket: (address, { headers = {} } = {}) => {
             const line = hub('connect', { address, headers });
             return {
@@ -67,6 +102,7 @@
 
         // From now on the setting has the new value, and the program sees only its mark.
         keep: (name, value) => { settings[name] = hub('keep', { name, value: value ?? null }); },
+        try_later: (seconds, why) => { throw Object.assign(new OutsideError(why), { again: seconds }); },
         ask_for: (setting, why) => { throw Object.assign(new Asks(why), { setting }); },
         wait: seconds => hub('wait', { seconds }),
         today: () => hub('today', null),
@@ -87,7 +123,7 @@
                 if (error instanceof Asks) return json({ asks: { setting: error.setting, why: error.message } });
                 // `throw new Error("The door is blocked")` is for people. Everything else is a mistake.
                 const plain = error instanceof OutsideError || Object.getPrototypeOf(error ?? 0) === Error.prototype;
-                if (plain && error.message) return json({ refused: error.message });
+                if (plain && error.message) return json({ refused: error.message, again: error.again });
                 throw error;
             }
         },

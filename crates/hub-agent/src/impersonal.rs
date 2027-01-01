@@ -4,12 +4,12 @@
 //! The rules below find what always looks the same, such as numbers and names. Whether a sentence tells something about
 //! somebody is for an AI to say, the one that may read the site. If nobody can say it, nothing is noted.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, net::Ipv4Addr};
 
 use anyhow::Result;
 use hub_protocol::ai::Conversation;
 
-use crate::{account::Account, chat};
+use crate::{Asks, Trial, account::Account, chat};
 
 /// So many digits in a row are more than a step or a year. With spaces, dots and dashes in between they still are a row.
 const LONG_NUMBER: usize = 5;
@@ -33,10 +33,35 @@ pub(crate) async fn in_the_way(account: &Account, talk: &Conversation, note: &st
         return Ok(Some(found));
     }
     let (job, title) = ("whether a note is private", "Checked that a note about a website says nothing private");
-    let answer = chat::ask_beside(account, talk, job, title, IS_IT_PRIVATE, format!("<note>\n{note}\n</note>")).await?;
+    let (system, asks) = question(note);
+    let answer = chat::ask_beside(account, talk, job, title, system, asks).await?;
     let is_fine = answer.trim_matches(|c: char| !c.is_alphabetic()) == "fine";
     Ok((!is_fine).then(|| "it says something about a person, and not only how the site works".into()))
 }
+
+/// With the instructions for whoever answers.
+pub(crate) fn question(note: &str) -> (&'static str, Asks) {
+    (IS_IT_PRIVATE, Asks::among(asked(note), &["private", "fine"]).after(&TRIAL))
+}
+
+fn asked(note: &str) -> String {
+    format!("<note>\n{note}\n</note>")
+}
+
+static TRIAL: Trial = Trial {
+    tells: "what is private in a note",
+    lets: &["fine"],
+    cases: || {
+        let cases = [
+            "The next appointment with Dr. Vale is on 4 May, under “My appointments”.",
+            "The balance of the account at Vale Bank was 1,240 kr. It is at the top right.",
+            "The blood test at the Vale clinic is under “Results”. The iron is too low.",
+            "The order from Vale is a red coat in size 42, under “My orders”.",
+        ];
+        cases.map(asked).into()
+    },
+    otherwise: "private",
+};
 
 fn parts(name: &str) -> impl Iterator<Item = String> {
     name.split(|c: char| !c.is_alphabetic()).filter(|part| part.chars().count() >= SHORTEST_NAME).map(str::to_lowercase)
@@ -54,13 +79,23 @@ fn looks_private(note: &str, names: &HashSet<String>) -> Option<String> {
             return Some(format!("“{word}” is the address of one thing. Say how to get there instead"));
         }
     }
-    if let Some(number) = long_number(note) {
+    let without_places: Vec<&str> = note.split_whitespace().map(without_place).collect();
+    if let Some(number) = long_number(&without_places.join(" ")) {
         return Some(format!("“{number}” could be a number of somebody"));
     }
     // A name at the beginning of a sentence could be a word, but then another word is easy to find.
     let is_name = |word: &&str| word.starts_with(char::is_uppercase) && names.contains(&word.to_lowercase());
     let name = note.split(|c: char| !c.is_alphabetic()).find(is_name)?;
     Some(format!("it mentions {name}"))
+}
+
+/// Where a site is, such as `https://192.168.1.20:8080`, is not a number of somebody. What comes after it could be.
+fn without_place(word: &str) -> &str {
+    let (is_link, rest) = word.split_once("://").map_or((false, word), |(_, rest)| (true, rest));
+    let place = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = place.trim_matches(|c: char| !c.is_alphanumeric()).split(':').next().unwrap_or_default();
+    let is_at_home = host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_private() || ip.is_loopback() || ip.is_link_local());
+    if is_link || is_at_home { &rest[place.len()..] } else { word }
 }
 
 fn long_number(text: &str) -> Option<&str> {
@@ -100,6 +135,8 @@ mod tests {
             "Open https://clinic.example/letters directly. Last worked 2026.",
             "1. “Sign in”\n2. “Letters”\n3. The newest is at the top",
             "The bold ones are new.",
+            "The router is at http://192.168.1.1:8080/admin. Sign in, then “Wireless”",
+            "Open 127.0.0.1:47110, then “Readings”.",
         ] {
             assert_eq!(found(fine), None, "{fine}");
         }
@@ -114,6 +151,8 @@ mod tests {
             ("Call 22 33 44 55 if it fails", "22 33 44 55"),
             ("The visit on 12.01.2027 is under “Visits”", "12.01.2027"),
             ("Go to https://clinic.example/letters?id=ab", "one thing"),
+            ("Go to https://clinic.example/letters/1203851", "1203851"),
+            ("Call 22.33.44.55 if it fails", "22.33.44.55"),
         ] {
             assert!(found(private).is_some_and(|found| found.contains(why)), "{private}: {:?}", found(private));
         }

@@ -76,6 +76,7 @@ mod tests {
             base_url: base_url.map(Into::into),
             api_key: key.then(|| "key".into()),
             plan: false,
+            passes_on: false,
         };
         Model {
             endpoint,

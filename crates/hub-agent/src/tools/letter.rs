@@ -134,7 +134,7 @@ async fn keep(work: &Work, pictures: &[usize], text: bool) -> Result<Vec<Uuid>, 
     let me = viewer(work).await?.handing_on();
     let mut ids = vec![];
     for (name, mime, content) in found {
-        ids.push(work.account.hub.files.add(&me, to, name, mime, content).await?.id);
+        ids.push(work.account.hub.files.keep_at(&me, to, name, mime, content).await?.file.id);
     }
     Ok(ids)
 }
@@ -182,6 +182,7 @@ fn line(proposal: &Proposal) -> String {
     let (kind, day) = match &proposal.what {
         Suggested::Event(details) => ("Event", Some(details.when.start().to_string())),
         Suggested::Task(task) => ("Task", task.due.map(|due| format!("due {due}"))),
+        Suggested::Contact(_) => ("Contact", None),
     };
     let state = match proposal.state {
         ProposalState::Waiting => None,
@@ -196,6 +197,7 @@ fn line(proposal: &Proposal) -> String {
     let already = proposal.already.as_ref().map(|title| match proposal.what {
         Suggested::Event(_) => format!("“{title}” is in the calendar on that day already"),
         Suggested::Task(_) => format!("“{title}” is on a list of To-do already"),
+        Suggested::Contact(_) => format!("“{title}” is in their contacts already"),
     });
     let all =
         [Some(format!("{kind} “{}”", proposal.what.title())), day, proposal.repeats.clone(), doubt, already, state];

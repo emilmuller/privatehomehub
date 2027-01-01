@@ -76,6 +76,7 @@ pub(crate) struct StateInner {
     pub(crate) follow_state: FollowState,
     pub(crate) version: crate::fast::dependencies::StateVersion,
     pub(crate) fast_measure: crate::fast::list_measure::DeferredMeasure,
+    pub(crate) follow: crate::fast::list_follow::Follow,
 }
 
 #[derive(Clone, Copy)]
@@ -331,6 +332,7 @@ impl ListState {
             follow_state: FollowState::default(),
             version: crate::fast::dependencies::StateVersion::default(),
             fast_measure: crate::fast::list_measure::DeferredMeasure::default(),
+            follow: crate::fast::list_follow::Follow::default(),
         })))
     }
 
@@ -403,6 +405,7 @@ impl ListState {
         state.set_scroll_anchor(None, crate::fast::layers::lists::Scroll::Jump);
         state.scrollbar_drag_start_height = None;
         state.items = Self::unmeasured_items(count, size_hint);
+        state.follow.reset();
     }
 
     /// Remeasure all items while preserving proportional scroll position.
@@ -501,6 +504,16 @@ impl ListState {
         Some(scroll_top >= scroll_max)
     }
 
+    /// Whether the list is scrolled so far that nothing of the item `item` is in sight anymore, nor of those before it.
+    /// A view that only asks this isn't built again for every step of a scroll, as it is with
+    /// [`Self::logical_scroll_top`].
+    pub fn is_past(&self, item: usize) -> bool {
+        let state = self.0.borrow();
+        let is_past = state.logical_scroll_top().item_ix > item;
+        crate::fast::layers::invalidate::note_past_read(&state.version, item, is_past);
+        is_past
+    }
+
     /// Inform the list state that the items in `old_range` have been replaced
     /// by `count` new items that must be recalculated.
     pub fn splice(&self, old_range: Range<usize>, count: usize) {
@@ -529,6 +542,7 @@ impl ListState {
             }
         });
         state.items = replace_item_range(&state.items, old_range.clone(), replacements);
+        state.follow.spliced(&old_range, spliced_count);
 
         if let Some(anchor) = state.scroll_anchor.as_mut() {
             if anchor.provisional && old_range.start <= anchor.position.item_ix {
@@ -1032,7 +1046,7 @@ impl StateInner {
         start.height + logical_scroll_top.offset_in_item
     }
 
-    fn list_offset_at_y(&self, y: Pixels) -> ListOffset {
+    pub(crate) fn list_offset_at_y(&self, y: Pixels) -> ListOffset {
         let (start, ..) = self
             .items
             .find::<ListItemSummary, _>((), &Height(y), Bias::Right);
@@ -1157,7 +1171,8 @@ impl StateInner {
         let mut max_item_width = px(0.);
         let mut scroll_top = self.logical_scroll_top();
 
-        if self.follow_state.is_following()
+        let glides = self.glides();
+        if (self.follow_state.is_following() && !glides)
             || self.scroll_anchor.is_some_and(|anchor| anchor.pending_end)
         {
             scroll_top = ListOffset {
@@ -1269,7 +1284,8 @@ impl StateInner {
         if !provisional && backfill > -scroll_top.offset_in_item {
             let forward_layout_count = item_layouts.len();
             let forward_focused = rendered_focused_item;
-            while backfill > px(0.) {
+            let mut look = crate::fast::list_follow::Look::new(self, available_height, glides);
+            while backfill > px(0.) || look.goes_on(backfill) {
                 cursor.prev();
                 if let Some(item) = cursor.item() {
                     let item_index = cursor.start().0;
@@ -1284,6 +1300,7 @@ impl StateInner {
                     let ready = self.is_item_ready(item_index, cx);
                     provisional |= !ready;
                     backfill -= element_size.height;
+                    look.found(item_index, &mut backfill, self, window);
                     measured_items.push_front(item.with_measurement(element_size, ready));
                     item_layouts.push_front(ItemLayout {
                         index: item_index,
@@ -1305,14 +1322,27 @@ impl StateInner {
                 item_layouts.drain(..item_layouts.len() - forward_layout_count);
                 rendered_focused_item = forward_focused;
             } else {
+                look.ends(&mut backfill);
                 scroll_top = ListOffset {
                     item_ix: cursor.start().0,
                     offset_in_item: -backfill,
                 };
+                let behind = look.behind(self, &scroll_top);
+                if !glides {
+                    self.begins_to_glide(behind);
+                }
 
                 match (self.alignment, reached_end) {
                     (ListAlignment::Top, _) | (ListAlignment::Bottom, false) => {
                         scroll_top.offset_in_item = scroll_top.offset_in_item.max(px(0.));
+                        self.set_scroll_anchor(
+                            Some(scroll_top),
+                            crate::fast::layers::lists::Scroll::Jump,
+                        );
+                    }
+                    (ListAlignment::Bottom, true)
+                        if behind != px(0.) && scroll_top.offset_in_item >= px(0.) =>
+                    {
                         self.set_scroll_anchor(
                             Some(scroll_top),
                             crate::fast::layers::lists::Scroll::Jump,
@@ -1430,6 +1460,7 @@ impl StateInner {
                 ListMeasuringBehavior::Measure(true) | ListMeasuringBehavior::Visible => {}
             }
 
+            self.counts_growth(window);
             let mut layout_response = self.layout_items(
                 Some(item_width),
                 bounds.size.height,
@@ -1438,6 +1469,17 @@ impl StateInner {
                 window,
                 cx,
             );
+
+            if self.goes_along(window) {
+                layout_response = self.layout_items(
+                    Some(item_width),
+                    bounds.size.height,
+                    &padding,
+                    render_item,
+                    window,
+                    cx,
+                );
+            }
 
             // Avoid honoring autoscroll requests from elements other than our children.
             window.take_autoscroll();
@@ -1751,6 +1793,7 @@ impl Element for List {
             state.measuring_behavior.reset();
         }
 
+        crate::fast::list_follow::begin(state, self.sizing_behavior, bounds, padding, window, cx);
         crate::fast::layers::lists::begin_list(window, cx, state, bounds);
         let mut autoscroll = true;
         crate::fast::list_measure::begin_prepaint(
@@ -1792,6 +1835,7 @@ impl Element for List {
         state.last_layout_bounds = Some(bounds);
         state.last_padding = Some(padding);
         crate::fast::list_measure::end_prepaint(state, window);
+        crate::fast::list_follow::end(state, layout.scroll_top, window, cx);
         ListPrepaintState { hitbox, layout }
     }
 
@@ -1817,6 +1861,7 @@ impl Element for List {
         let scroll_top = prepaint.layout.scroll_top;
         let hitbox_id = prepaint.hitbox.id;
         let mut fast_wheel = crate::fast::page_wheel::ListWheelScroll::new(window);
+        crate::fast::list_follow::go_on(&self.state, current_view, window);
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
                 crate::fast::page_wheel::ListWheelScroll::accumulate(&mut fast_wheel, event.delta);

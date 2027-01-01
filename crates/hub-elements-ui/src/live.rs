@@ -11,8 +11,8 @@ use futures::{channel::oneshot, future::BoxFuture};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, AsyncApp, Context, Entity, Pixels, Point, ScrollHandle, SharedString, Size, Task,
-    Window, div, px,
+    AnyView, AnyWindowHandle, App, AsyncApp, ClipboardItem, Context, Entity, Pixels, Point, ScrollHandle, SharedString,
+    Size, Task, Window, div, px,
 };
 use hub_app::{
     Account, Loaded, ToShare, failure, go_to_screen_called, gone, on_any_change, on_fetch_again, online, open_address,
@@ -23,7 +23,7 @@ use hub_client::{
     protocol::{
         Problem, ProblemCode,
         homes::THINGS,
-        screens::{Act, Agreed, Button as ButtonPart, Doing, Look, Part, Question, Shares, Subject, Touch},
+        screens::{Act, Agreed, Button as ButtonPart, Doing, FieldKind, Look, Part, Question, Shares, Subject, Touch},
     },
 };
 use hub_runner_ui::Runner;
@@ -31,6 +31,7 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Icon, InView, Kind, Notice, OnGlass, PAGE_EDGE, PAGE_WIDTH, Scrolls, StyledText, Sure,
     Tone, glass, motion::Appears, open_dialog, page_column, wide,
 };
+use hub_words::shortened;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -94,6 +95,9 @@ pub enum Room {
     Widget,
 }
 
+/// So many letters of what was copied are enough to know that it is the right thing.
+const MOST_COPIED: usize = 60;
+
 /// How long everything on a widget stays where it is after somebody has ticked something. They may want to tick the next
 /// one as well, or take it back.
 const STAYS: Duration = Duration::from_millis(2600);
@@ -125,6 +129,10 @@ pub struct Live {
     pub(crate) problems: Vec<String>,
     /// Somebody moves a slider. The hub is asked again once it has answered.
     slides: bool,
+    /// How many looks are on their way that follow what somebody has just picked or written.
+    follows: usize,
+    /// A button that was pressed before what it does could follow that. It is pressed once it does.
+    held: Option<String>,
     /// What somebody said after it, when the conversation went on.
     answer: Option<SharedString>,
     /// What it shows did not come from the hub just now.
@@ -143,8 +151,6 @@ pub struct Live {
     said: Option<Said>,
     /// What is wrong with the program, for the AI that repairs it.
     broken: Option<String>,
-    /// See [`Self::from_elsewhere`].
-    is_from_elsewhere: bool,
     /// Whether people read what is wrong.
     shows_problem: bool,
     /// Counts what was said, so that a new one stays for its full time.
@@ -171,7 +177,11 @@ impl Trouble {
         Self { words: words.into(), tone, is_known: false }
     }
 
-    fn canceled() -> Self {
+    pub fn of(error: &Error, cx: &mut App) -> Self {
+        Self::new(failure(error, cx), Tone::Critical)
+    }
+
+    pub fn canceled() -> Self {
         Self { is_known: true, ..Self::new("Canceled", Tone::Caution) }
     }
 
@@ -269,6 +279,8 @@ impl Live {
             round: 0,
             problems: Vec::new(),
             slides: false,
+            follows: 0,
+            held: None,
             answer: None,
             is_picture: false,
             ticked: HashMap::new(),
@@ -279,7 +291,6 @@ impl Live {
             came: HashMap::new(),
             said: None,
             broken: None,
-            is_from_elsewhere: false,
             shows_problem: false,
             sayings: 0,
         };
@@ -294,11 +305,6 @@ impl Live {
         this.look = Loaded::Ready(look);
         this.is_picture = true;
         this
-    }
-
-    /// It is of another home, and nobody here has added it. The assistant cannot change it.
-    pub fn from_elsewhere(self) -> Self {
-        Self { is_from_elsewhere: true, ..self }
     }
 
     pub fn rename(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -332,7 +338,33 @@ impl Live {
 
     /// Asks the hub what the screen looks like now.
     fn look_again(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        let answer = self.fetch(Touch::default(), None, cx);
+        let resumes = self.shown == 0 && self.state.is_empty();
+        self.fetch_look(Touch { resumes, ..Touch::default() }, cx)
+    }
+
+    /// Shows it with what somebody has just picked or set.
+    fn look_with_this(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        self.follows += 1;
+        let look = self.fetch_look(Touch { picks: true, ..Touch::default() }, cx);
+        cx.spawn(async move |this, cx| {
+            look.await;
+            let _ = this.update(cx, |this, cx| {
+                this.follows -= 1;
+                if this.follows > 0 || this.held.is_none() {
+                    return;
+                }
+                cx.notify();
+                // What it would do is not what they see.
+                if this.seen != this.state {
+                    this.held = None;
+                    this.say("Couldn't apply your changes".into(), Tone::Critical, cx);
+                }
+            });
+        })
+    }
+
+    fn fetch_look(&mut self, touch: Touch, cx: &mut Context<Self>) -> Task<()> {
+        let answer = self.fetch(touch, None, cx);
         // Nobody has asked for anything there. What it showed before stays to be seen.
         if self.program.room == Room::Widget {
             return cx.spawn(async move |_, _| drop(answer.await));
@@ -372,7 +404,7 @@ impl Live {
 
     /// If somebody has to say yes first, they are asked in this window, and nothing has happened before they do.
     fn fetch(&mut self, touch: Touch, asks_in: Option<AnyWindowHandle>, cx: &mut Context<Self>) -> Task<Outcome> {
-        let acts = touch.act.is_some();
+        let (acts, resumes) = (touch.act.is_some(), touch.resumes);
         let (mut asked, mut answer) = self.send_on(touch.clone(), cx);
         cx.spawn(async move |this, cx| {
             loop {
@@ -382,7 +414,15 @@ impl Live {
                 }
                 let question = answered.as_ref().ok().and_then(|look| look.asks.clone());
                 let Some(question) = question else {
-                    let taken = this.update(cx, |this, cx| this.take(asked, acts, answered, cx));
+                    let taken = this.update(cx, |this, cx| {
+                        if let Ok(look) = &answered
+                            && resumes
+                            && this.state.is_empty()
+                        {
+                            this.state = look.state.clone();
+                        }
+                        this.take(asked, acts, answered, cx)
+                    });
                     return taken.unwrap_or(Ok(None));
                 };
                 // A widget has no room for a question. It is asked on the page, where they press it again.
@@ -444,7 +484,7 @@ impl Live {
                 } else {
                     // The screen says so itself, and offers to have it fixed.
                     self.broken = Some(problem.title);
-                    Trouble::new("This screen has an error", Tone::Critical)
+                    Trouble::new("This page has an error", Tone::Critical)
                 }
             }
             error if self.is_picture && is_out_of_reach(&error) => {
@@ -538,7 +578,32 @@ impl Live {
     }
 
     /// The same for a button, which says what it does and may have a way back.
-    pub(crate) fn press_button(&mut self, button: &ButtonPart, window: &mut Window, cx: &mut Context<Self>) {
+    /// Presses the button at this place, once it says what follows from everything that somebody has just written, also in
+    /// the field that they come from.
+    pub(crate) fn press_button(
+        &mut self,
+        place: &str,
+        button: &ButtonPart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (page, forms) = (cx.weak_entity(), self.forms.values().cloned().collect::<Vec<_>>());
+        let (place, button) = (place.to_owned(), button.clone());
+        window.defer(cx, move |window, cx| {
+            forms.iter().for_each(|form| form.update(cx, |form, cx| form.changed(window, cx)));
+            let _ = page.update(cx, |page, cx| match page.follows {
+                0 => page.press_now(&button, window, cx),
+                _ => page.held = Some(place),
+            });
+        });
+    }
+
+    /// Whether this button was pressed a moment ago and can do now what it should.
+    pub(crate) fn is_held(&mut self, place: &str) -> bool {
+        self.follows == 0 && self.held.take_if(|held| held == place).is_some()
+    }
+
+    pub(crate) fn press_now(&mut self, button: &ButtonPart, window: &mut Window, cx: &mut Context<Self>) {
         let label = Some(SharedString::from(button.label.clone()));
         self.press_with(&button.press, Press { label, undo: button.undo.as_ref(), ..Press::default() }, window, cx);
     }
@@ -598,12 +663,16 @@ impl Live {
             }
             Act::Set { to, forget } => {
                 self.state.retain(|name, _| !forget.contains(name));
-                self.remember(to.clone(), cx);
+                // What was filled in goes along, like with every other act.
+                self.remember(to.clone().into_iter().chain(values).collect(), cx);
             }
             Act::Form(form) => {
                 let title = form.title.clone().or_else(|| form.button.clone()).unwrap_or_default();
                 let page = cx.weak_entity();
                 let form = (**form).clone();
+                // The days to repeat something on lie beside each other.
+                let repeats = form.fields.iter().any(|field| field.kind == FieldKind::Repeat);
+                let width = if repeats { 490. } else { 440. };
                 let make = move |window: &mut Window, cx: &mut App| {
                     let view = cx.new(|cx| FormView::new(form, Place::Dialog, page, window, cx));
                     match view.read(cx).focus(cx) {
@@ -611,7 +680,7 @@ impl Live {
                         None => view.into(),
                     }
                 };
-                open_dialog(title, px(440.), make, window, cx);
+                open_dialog(title, px(width), make, window, cx);
             }
             Act::Ask(words) => {
                 let on = label.map(String::from).unwrap_or_default();
@@ -623,16 +692,13 @@ impl Live {
                     open_address(address, cx);
                 }
             }
-            Act::LinkOf { address, from } => {
-                if is_safe(address) {
-                    let words = format!("“{from}” is from another home and wants to open this address:\n\n{address}");
-                    let address = address.clone();
-                    let open = move |cx: &mut App| open_address(&address, cx);
-                    Sure::ask("Open this link?", words, "Open", "Cancel", open, window, cx);
-                }
-            }
             Act::Share { id, name } => share(ToShare::new(THINGS, id, name.clone()), window, cx),
             Act::Open(thing) => open_thing(thing, window, cx),
+            Act::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                // The label can say anything, so they see what it is.
+                self.say(format!("Copied “{}”", shortened(text, MOST_COPIED)).into(), Tone::Success, cx);
+            }
         }
     }
 
@@ -704,7 +770,7 @@ impl Live {
     /// Changes what the screen remembers and shows it again.
     pub(crate) fn remember(&mut self, changes: Map<String, Value>, cx: &mut Context<Self>) {
         self.state.extend(changes);
-        self.look_again(cx).detach();
+        self.look_with_this(cx).detach();
         cx.notify();
     }
 
@@ -718,7 +784,7 @@ impl Live {
     }
 
     fn follow_slide(&mut self, cx: &mut Context<Self>) {
-        let (told, answer) = (self.state.clone(), self.look_again(cx));
+        let (told, answer) = (self.state.clone(), self.look_with_this(cx));
         cx.spawn(async move |this, cx| {
             answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -852,21 +918,14 @@ impl Live {
             cx.notify();
         });
         let what = match self.program.room {
-            Room::Page => "Part of this screen has an error",
+            Room::Page => "Part of this page has an error",
             Room::Between | Room::Added | Room::Widget => "This has an error",
         };
-        let (who, fix) = match self.is_from_elsewhere {
-            true => ("The home that sent it can send a new version.", None),
-            false => {
-                let fix = Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix);
-                ("The assistant can fix it.", Some(fix))
-            }
-        };
-        let buttons =
-            div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).children(fix).child(
-                Button::new("details", "Details").unfolds(self.shows_problem).kind(Kind::Subtle).on_click(unfold),
-            );
-        let notice = Notice::new(Tone::Caution, what).text(who).child(buttons).children(details);
+        let fix = Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix);
+        let unfold = Button::new("details", "Details").unfolds(self.shows_problem).kind(Kind::Subtle).on_click(unfold);
+        let buttons = div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).child(fix).child(unfold);
+        let notice =
+            Notice::new(Tone::Caution, what).text("The assistant can fix it.").child(buttons).children(details);
         // What somebody just pressed stays where it is, so it comes below, unless nobody would see it there.
         let line = match self.program.room {
             Room::Page => div().pb(px(18.)),

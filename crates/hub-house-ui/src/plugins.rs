@@ -92,7 +92,7 @@ impl PluginList {
                 Button::new(key("again"), "Sign in again").on_click(move |_, window, cx| form::change(&of, window, cx)),
             ),
             PluginState::Working if plugin.devices > 0 => {
-                Some(Button::new(key("see"), "View").kind(Kind::Subtle).on_click(|_, _, cx| go_to(HOUSE.id, cx)))
+                Some(Button::new(key("see"), "View").on_click(|_, _, cx| go_to(HOUSE.id, cx)))
             }
             _ => None,
         };

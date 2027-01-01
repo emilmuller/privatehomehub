@@ -331,11 +331,17 @@ fn show(mail: &Mail, zone: &TimeZone, longest: usize, with_quoted: bool) -> Stri
 
 /// A conversation, by its id or by that of a mail in it. That one is shown with everything that it repeats. It stays unread
 /// for the person.
+async fn thread(work: &Work, id: Uuid) -> Result<Option<Thread>, Failure> {
+    perhaps(&work.account, "GET", format!("/mail/threads/{id}"), None::<&()>).await
+}
+
+/// The newest email of a conversation, for whatever needs a single one.
+pub(super) async fn newest(work: &Work, id: Uuid) -> Result<Option<Uuid>, Failure> {
+    Ok(thread(work, id).await?.and_then(|thread| thread.mails.last().map(|mail| mail.id)))
+}
+
 pub(super) async fn read(work: &Work, id: Uuid, asked: &Asked<'_>, zone: &TimeZone) -> Result<Option<Opened>, Failure> {
-    let path = format!("/mail/threads/{id}");
-    let Some(thread): Option<Thread> = perhaps(&work.account, "GET", path, None::<&()>).await? else {
-        return Ok(None);
-    };
+    let Some(thread) = thread(work, id).await? else { return Ok(None) };
     let room = if asked.count == 1 { OF_A_CONVERSATION } else { asked.room() };
     let meant = thread.mails.iter().position(|mail| mail.id == id && thread.line.id != id);
     // The newest ones matter most.

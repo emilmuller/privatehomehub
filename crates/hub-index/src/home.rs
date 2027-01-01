@@ -1,10 +1,11 @@
-//! What is in the database of the family and in the private one of each person.
+//! What the family has in the database, and what each person has for themselves.
 //!
 //! The AI makes tables there that nobody has thought of yet, so this looks at how the tables are connected instead of
 //! knowing any of them. An entity is a thing, together with its details in other tables and with what it is linked to. A
 //! row with an id of its own is a thing too, such as one item of a packing list, and belongs to what it refers to.
 //!
-//! A feature keeps out what nobody looks for with `Home::leave_out_of_search`.
+//! A feature keeps out what nobody looks for with `Home::leave_out_of_search`. Everything else is written the way people read
+//! it, whichever table it is in: `Every Sunday` instead of `FREQ=WEEKLY;BYDAY=SU`.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -12,14 +13,103 @@ use std::{
 };
 
 use futures::future::BoxFuture;
-use hub_home::{Home, HomeConnection, PrivateHomes};
+use hub_home::{
+    Home, HomeConnection, PrivateHomes,
+    rooms::{AllTables, WITH_OTHERS},
+};
 use hub_search::{Key, Part, Thing};
-use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
+use hub_words::plain;
+use jiff::{
+    Timestamp,
+    civil::{Date, DateTime, Time},
+    tz::TimeZone,
+};
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, PgConnection};
 use uuid::Uuid;
 
 use crate::{Across, Audience, Only, Source, version_of};
+
+/// All that some people see, also in the tables that the AI has made for them.
+pub(crate) struct Seen {
+    pub connection: HomeConnection,
+    pub tables: Vec<Table>,
+    /// What only stands here because everybody knows it, such as the people at home. It belongs to others.
+    others: HashSet<Uuid>,
+}
+
+impl Seen {
+    pub async fn open(home: &Home) -> anyhow::Result<Self> {
+        let mut hub = home.connection().await?;
+        let others = "select id from entities where seen_by <> hub.writes()";
+        let others: Vec<Uuid> = sqlx::query_scalar(others).fetch_all(&mut *hub).await?;
+        let left_out: Vec<(String, String)> =
+            sqlx::query_as("select tab, col from hub.unsearched").fetch_all(&mut *hub).await?;
+        drop(hub);
+        let all = home.all_tables().await?;
+        let mut connection = all.home.connection().await?;
+        let mut tables = tables(&mut connection, &all, |table| home.is_from_hub(table)).await?;
+        for (table, left_out) in left_out {
+            let columns = tables.iter_mut().filter(|one| one.name == table).flat_map(|one| &mut one.columns);
+            columns
+                .filter(|column| left_out == "*" || left_out == column.name)
+                .for_each(|column| column.left_out = true);
+        }
+        Ok(Self { connection, tables, others: others.into_iter().collect() })
+    }
+
+    /// Those of these that are theirs. Other words for the same row are no other version of it. The wiki remembers which one
+    /// a line rests on, and would take it for something new.
+    pub async fn things(&mut self, ids: &[Uuid], zone: &TimeZone) -> anyhow::Result<Vec<Thing>> {
+        let whole = |(thing, says): (Thing, Says)| {
+            let kept = Thing { parts: vec![Part::from(together(&says.kept))], ..thing };
+            Thing { version: version_of(&kept), parts: vec![Part::from(together(&says.words))], ..kept }
+        };
+        Ok(self.read(ids, zone).await?.into_iter().map(whole).collect())
+    }
+
+    /// Without what they only know the name of. When they have written something down about a thing of others, such as the
+    /// shoe size of a child, it is one of theirs as well.
+    async fn theirs(&mut self, mut ids: Vec<Uuid>) -> anyhow::Result<Vec<Uuid>> {
+        let of_others: Vec<Uuid> = ids.iter().filter(|id| self.others.contains(id)).copied().collect();
+        if of_others.is_empty() {
+            return Ok(ids);
+        }
+        let details = self.tables.iter().filter(|table| table.has_things() && !WITH_OTHERS.contains(&&*table.name));
+        let details = details.map(|table| format!("select id from {} where id = any($1)", table.from));
+        let known: HashSet<Uuid> = self.look(details.collect(), &of_others).await?.into_iter().collect();
+        ids.retain(|id| !self.others.contains(id) || known.contains(id));
+        Ok(ids)
+    }
+
+    /// The same without their parts, and what the database says about each.
+    async fn read(&mut self, ids: &[Uuid], zone: &TimeZone) -> anyhow::Result<Vec<(Thing, Says)>> {
+        let ids = self.theirs(ids.to_vec()).await?;
+        let mut found: BTreeMap<Uuid, Vec<(&Table, Row)>> = BTreeMap::new();
+        for (table, id, mut row) in rows(&mut self.connection, &self.tables, &ids).await? {
+            if self.others.contains(&id) && WITH_OTHERS.contains(&&*table.name) {
+                row.retain(|column, _| ["id", "kind", "name"].contains(&column.as_str()));
+            }
+            found.entry(id).or_default().push((table, row));
+        }
+        let links = links(&mut self.connection, &ids).await?;
+        let mentioned: HashSet<Uuid> =
+            found.values().flatten().flat_map(|(table, row)| refers_to(table, row)).collect();
+        let mentioned: Vec<Uuid> = mentioned.into_iter().collect();
+        let names = names(&mut self.connection, &self.tables, &mentioned).await?;
+        let one = |(id, rows): (Uuid, Vec<_>)| thing(id, &rows, links.get(&id), &names, zone);
+        Ok(found.into_iter().filter_map(one).collect())
+    }
+
+    /// Looks through several tables at once, with the ids as `$1`.
+    async fn look(&mut self, queries: Vec<String>, ids: &[Uuid]) -> anyhow::Result<Vec<Uuid>> {
+        if queries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = sqlx::query_scalar(AssertSqlSafe(queries.join(" union "))).bind(ids);
+        Ok(query.fetch_all(&mut *self.connection).await?)
+    }
+}
 
 /// See the module above.
 pub struct HomeSource {
@@ -37,6 +127,14 @@ pub(crate) const PAPERWORK: [&str; 7] =
 /// What columns with a name in them are usually called.
 const NAMES: [&str; 8] = ["name", "title", "label", "what", "item", "task", "subject", "text"];
 
+/// Columns of the hub that hold one of a few words that programs know, such as `carbon_dioxide`.
+const CODES: [&str; 5] = ["kind", "what", "state", "status", "type"];
+
+/// The columns with the day from which the repeats of a row are counted, the best first. The first one is for that alone, and
+/// says nothing to people.
+const FIRST_DAYS: [&str; 4] = [COUNTED_FROM, "starts", "due", "day"];
+const COUNTED_FROM: &str = "first_due";
+
 /// What columns are usually called that say when something is, the best first.
 const TIMES: [&str; 8] = ["starts", "at", "due", "day", "date", "written", "when", "until"];
 
@@ -45,12 +143,16 @@ const AT_ONCE: usize = 500;
 
 pub(crate) struct Table {
     pub name: String,
+    /// What to read it from, for SQL.
+    pub from: String,
     pub columns: Vec<Column>,
 }
 
 pub(crate) struct Column {
     pub name: String,
     pub kind: String,
+    /// It can only hold one of a few words, which are written for programs.
+    has_codes: bool,
     /// The table whose id is in it.
     refers_to: Option<String>,
     pub left_out: bool,
@@ -114,7 +216,7 @@ impl HomeSource {
     }
 
     /// `None` for somebody who keeps nothing yet.
-    async fn connect(&self, audience: Audience) -> anyhow::Result<Option<HomeConnection>> {
+    async fn open(&self, audience: Audience) -> anyhow::Result<Option<Seen>> {
         let home = match audience {
             Audience::Home => self.home.clone(),
             Audience::Own(id) => match self.private_homes.open_if_there(id).await? {
@@ -122,11 +224,9 @@ impl HomeSource {
                 None => return Ok(None),
             },
         };
-        Ok(Some(home.connection().await?))
+        Seen::open(&home).await.map(Some)
     }
 
-    /// Ask for it before taking a connection. While somebody waits to make a restore point, nobody gets a second one, and
-    /// both would wait for each other.
     async fn zone(&self) -> anyhow::Result<TimeZone> {
         let zone = self.home.time_zone().await?;
         Ok(zone.and_then(|zone| TimeZone::get(&zone).ok()).unwrap_or(TimeZone::UTC))
@@ -134,12 +234,12 @@ impl HomeSource {
 
     async fn all(&self, audience: Audience) -> anyhow::Result<Vec<(Uuid, u64)>> {
         let zone = self.zone().await?;
-        let Some(mut connection) = self.connect(audience).await? else { return Ok(Vec::new()) };
-        let tables = tables(&mut connection).await?;
-        let ids: Vec<String> = tables
+        let Some(mut seen) = self.open(audience).await? else { return Ok(Vec::new()) };
+        let ids: Vec<String> = seen
+            .tables
             .iter()
             .filter(|table| table.has_things() && !table.has_details())
-            .map(|table| format!("select id from {}", quoted(&table.name)))
+            .map(|table| format!("select id from {}", table.from))
             .collect();
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -147,24 +247,18 @@ impl HomeSource {
         // The ids of this hub count up with time.
         let query =
             format!("select id from ({}) all_of_them (id) where id is not null order by id desc", ids.join(" union "));
-        let ids: Vec<Uuid> = sqlx::query_scalar(AssertSqlSafe(query)).fetch_all(&mut *connection).await?;
+        let ids: Vec<Uuid> = sqlx::query_scalar(AssertSqlSafe(query)).fetch_all(&mut *seen.connection).await?;
         let mut all = Vec::with_capacity(ids.len());
         for some in ids.chunks(AT_ONCE) {
-            let things = self.things(&mut connection, &tables, some, &zone).await?;
+            let things = self.things(&mut seen, some, &zone).await?;
             all.extend(things.iter().map(|thing| (thing.key.id, thing.version)));
         }
         Ok(all)
     }
 
     /// Without what other sources tell about.
-    async fn things(
-        &self,
-        connection: &mut PgConnection,
-        tables: &[Table],
-        ids: &[Uuid],
-        zone: &TimeZone,
-    ) -> anyhow::Result<Vec<Thing>> {
-        let mut things = things(connection, tables, ids, zone).await?;
+    async fn things(&self, seen: &mut Seen, ids: &[Uuid], zone: &TimeZone) -> anyhow::Result<Vec<Thing>> {
+        let mut things = seen.things(ids, zone).await?;
         things.retain(|thing| !self.told.contains(&&*thing.kind));
         Ok(things)
     }
@@ -175,6 +269,10 @@ impl Source for HomeSource {
         Self::NAME
     }
 
+    fn wording(&self) -> u64 {
+        WORDING
+    }
+
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
         Box::pin(self.all(audience))
     }
@@ -182,18 +280,16 @@ impl Source for HomeSource {
     fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
         Box::pin(async move {
             let zone = self.zone().await?;
-            let Some(mut connection) = self.connect(audience).await? else { return Ok(Vec::new()) };
-            let tables = tables(&mut connection).await?;
-            self.things(&mut connection, &tables, ids, &zone).await
+            let Some(mut seen) = self.open(audience).await? else { return Ok(Vec::new()) };
+            self.things(&mut seen, ids, &zone).await
         })
     }
 
     fn read_out(&self, audience: Audience, id: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Thing>>> {
         Box::pin(async move {
             let zone = self.zone().await?;
-            let Some(mut connection) = self.connect(audience).await? else { return Ok(None) };
-            let tables = tables(&mut connection).await?;
-            let mut read = read(&mut connection, &tables, &[id], &zone).await?;
+            let Some(mut seen) = self.open(audience).await? else { return Ok(None) };
+            let mut read = seen.read(&[id], &zone).await?;
             read.retain(|(thing, _)| !self.told.contains(&&*thing.kind));
             let read = read.pop();
             Ok(read.map(|(thing, says)| Thing { parts: says.into_parts(), ..thing }))
@@ -202,20 +298,20 @@ impl Source for HomeSource {
 
     fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
         Box::pin(async move {
-            let Some(mut connection) = self.connect(audience).await? else { return Ok(Vec::new()) };
-            let tables = tables(&mut connection).await?;
-            let there = tables.iter().filter(|table| table.has_things() && !table.has_details());
+            let Some(mut seen) = self.open(audience).await? else { return Ok(Vec::new()) };
+            let there = seen.tables.iter().filter(|table| table.has_things() && !table.has_details());
             // What another source tells about is not here, even if it has an entity to be linked with.
             let there = there.map(|table| {
                 let kind = if table.name == "entities" { "kind".into() } else { as_text(&table.name) };
-                format!("select id from {} where id = any($1) and {kind} <> all($2)", quoted(&table.name))
+                format!("select id from {} where id = any($1) and {kind} <> all($2)", table.from)
             });
             let there: Vec<String> = there.collect();
             if there.is_empty() {
                 return Ok(Vec::new());
             }
             let there = sqlx::query_scalar(AssertSqlSafe(there.join(" union "))).bind(ids).bind(&self.told);
-            Ok(there.fetch_all(&mut *connection).await?)
+            let there: Vec<Uuid> = there.fetch_all(&mut *seen.connection).await?;
+            seen.theirs(there).await
         })
     }
 
@@ -233,41 +329,39 @@ impl Source for HomeSource {
 
     fn mention<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
         Box::pin(async move {
-            let Some(mut connection) = self.connect(audience).await? else { return Ok(Vec::new()) };
-            let tables = tables(&mut connection).await?;
+            let Some(mut seen) = self.open(audience).await? else { return Ok(Vec::new()) };
             let mut mention = Vec::new();
-            for table in tables.iter().filter(|table| table.has_things()) {
+            for table in seen.tables.iter().filter(|table| table.has_things()) {
                 for column in table.columns.iter().filter(|column| column.names_another()) {
-                    let (table, column) = (quoted(&table.name), quoted(&column.name));
+                    let (table, column) = (&table.from, quoted(&column.name));
                     mention.push(format!("select id from {table} where {column} = any($1)"));
                 }
             }
-            if has_links(&mut connection).await? {
+            if has_links(&mut seen.connection).await? {
                 mention.push("select from_id from links where to_id = any($1)".into());
                 mention.push("select to_id from links where from_id = any($1)".into());
             }
-            look(&mut connection, mention, ids).await
+            seen.look(mention, ids).await
         })
     }
 
     fn connected(&self, audience: Audience, id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<Uuid>>> {
         Box::pin(async move {
-            let Some(mut connection) = self.connect(audience).await? else { return Ok(Vec::new()) };
-            let tables = tables(&mut connection).await?;
+            let Some(mut seen) = self.open(audience).await? else { return Ok(Vec::new()) };
             let mut connected = Vec::new();
-            for table in tables.iter().filter(|table| table.connects()) {
+            for table in seen.tables.iter().filter(|table| table.connects()) {
                 for (from, to) in table.ids().flat_map(|from| table.ids().map(move |to| (from, to))) {
                     if from.name != to.name {
-                        let (table, from, to) = (quoted(&table.name), quoted(&from.name), quoted(&to.name));
+                        let (table, from, to) = (&table.from, quoted(&from.name), quoted(&to.name));
                         connected.push(format!("select {to} from {table} where {from} = any($1) and {to} is not null"));
                     }
                 }
             }
-            if has_links(&mut connection).await? {
+            if has_links(&mut seen.connection).await? {
                 connected.push("select from_id from links where to_id = any($1)".into());
                 connected.push("select to_id from links where from_id = any($1)".into());
             }
-            look(&mut connection, connected, &[id]).await
+            seen.look(connected, &[id]).await
         })
     }
 
@@ -290,39 +384,6 @@ impl Source for HomeSource {
             Ok(self.still_there(audience, &named).await?.into_iter().map(|id| (id, 1.0)).collect())
         })
     }
-}
-
-pub(crate) async fn things(
-    connection: &mut PgConnection,
-    tables: &[Table],
-    ids: &[Uuid],
-    zone: &TimeZone,
-) -> anyhow::Result<Vec<Thing>> {
-    let read = read(connection, tables, ids, zone).await?;
-    let whole = |(thing, says): (Thing, Says)| {
-        let mut thing = Thing { parts: vec![Part::from(says.together())], ..thing };
-        thing.version = version_of(&thing);
-        thing
-    };
-    Ok(read.into_iter().map(whole).collect())
-}
-
-/// Things without their parts, and what the database says about each.
-async fn read(
-    connection: &mut PgConnection,
-    tables: &[Table],
-    ids: &[Uuid],
-    zone: &TimeZone,
-) -> anyhow::Result<Vec<(Thing, Says)>> {
-    let mut found: BTreeMap<Uuid, Vec<(&Table, Row)>> = BTreeMap::new();
-    for (table, id, row) in rows(connection, tables, ids).await? {
-        found.entry(id).or_default().push((table, row));
-    }
-    let links = links(connection, ids).await?;
-    let mentioned: HashSet<Uuid> = found.values().flatten().flat_map(|(table, row)| refers_to(table, row)).collect();
-    let names = names(connection, tables, &mentioned.into_iter().collect::<Vec<_>>()).await?;
-    let one = |(id, rows): (Uuid, Vec<_>)| thing(id, &rows, links.get(&id), &names, zone);
-    Ok(found.into_iter().filter_map(one).collect())
 }
 
 fn thing(
@@ -355,7 +416,9 @@ fn thing(
             within.push(table.name.replace('_', " "));
         }
         at = at.or_else(|| when(row, zone));
-        for column in table.columns.iter().filter(|column| !column.name.ends_with("time_zone")) {
+        let first = FIRST_DAYS.iter().find_map(|name| row.get(*name)?.as_str()?.get(..10)?.parse().ok());
+        let said = |column: &&Column| !column.left_out && !column.name.ends_with("time_zone");
+        for column in table.columns.iter().filter(said) {
             let value = row.get(&column.name);
             let is_title = entity.is_none() && value.and_then(Value::as_str) == Some(&title);
             if PAPERWORK.contains(&column.name.as_str()) || is_title {
@@ -364,16 +427,20 @@ fn thing(
             match column.other(row).and_then(|id| names.get(&id)) {
                 // Who won, and not only that somebody has to do with it.
                 Some(name) => says.name(&column.name, name),
-                None => says.write(&column.name, value),
+                None => says.write(
+                    &column.name,
+                    value,
+                    &Reads { kind: &column.kind, has_codes: column.has_codes, first, zone },
+                ),
             }
         }
     }
     if let Some((_, row)) = entity {
-        says.write("", row.get("attributes"));
+        says.write("", row.get("attributes"), &Reads { kind: "jsonb", has_codes: false, first: None, zone });
     }
     let mut with: BTreeSet<Uuid> = rows.iter().flat_map(|(table, row)| refers_to(table, row)).collect();
     if let Some(links) = links {
-        says.0.extend(links.lines.iter().map(|link| (String::new(), link.clone())));
+        links.lines.iter().for_each(|link| says.add("", link));
         with.extend(&links.others);
     }
     let thing = Thing {
@@ -400,21 +467,20 @@ async fn has_links(connection: &mut PgConnection) -> sqlx::Result<bool> {
     .await
 }
 
-/// Looks through several tables at once, with the ids as `$1`.
-async fn look(connection: &mut PgConnection, queries: Vec<String>, ids: &[Uuid]) -> anyhow::Result<Vec<Uuid>> {
-    if queries.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(sqlx::query_scalar(AssertSqlSafe(queries.join(" union "))).bind(ids).fetch_all(connection).await?)
-}
-
 /// How the database looks right now. The AI can change it at any time.
-pub(crate) async fn tables(connection: &mut PgConnection) -> sqlx::Result<Vec<Table>> {
+async fn tables(
+    connection: &mut PgConnection,
+    all: &AllTables,
+    is_from_hub: impl Fn(&str) -> bool,
+) -> sqlx::Result<Vec<Table>> {
+    // PostgreSQL writes `state in ('open', 'done')` as `CHECK ((state = ANY (ARRAY['open'::text, 'done'::text])))`.
     let columns: Vec<(String, String, String, Option<String>, bool)> = sqlx::query_as(
         "select c.relname::text, a.attname::text, format_type(a.atttypid, null),
                 (select k.confrelid::regclass::text from pg_constraint k
                  where k.conrelid = c.oid and k.contype = 'f' and k.conkey = array[a.attnum] limit 1),
-                exists (select from hub.unsearched u where u.tab = c.relname and u.col in ('*', a.attname))
+                exists (select from pg_enum e where e.enumtypid = a.atttypid) or exists (
+                    select from pg_constraint k where k.conrelid = c.oid and k.contype = 'c'
+                        and k.conkey = array[a.attnum] and pg_get_constraintdef(k.oid) like '%= ANY (ARRAY[%')
          from pg_class c join pg_attribute a on a.attrelid = c.oid
          where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') and not c.relispartition
              and a.attnum > 0 and not a.attisdropped and has_table_privilege(c.oid, 'select')
@@ -423,12 +489,13 @@ pub(crate) async fn tables(connection: &mut PgConnection) -> sqlx::Result<Vec<Ta
     .fetch_all(connection)
     .await?;
     let mut tables: Vec<Table> = Vec::new();
-    for (table, name, kind, refers_to, left_out) in columns {
-        let column =
-            Column { name, kind, refers_to: refers_to.map(|name| name.trim_matches('"').to_owned()), left_out };
+    for (table, name, kind, refers_to, has_choices) in columns {
+        let refers_to = refers_to.map(|name| name.trim_matches('"').to_owned());
+        let has_codes = has_choices || CODES.contains(&&*name) && is_from_hub(&table);
+        let column = Column { left_out: all.is_for_the_hub(&name), name, kind, has_codes, refers_to };
         match tables.last_mut() {
             Some(last) if last.name == table => last.columns.push(column),
-            _ => tables.push(Table { name: table, columns: vec![column] }),
+            _ => tables.push(Table { from: all.from(&table), name: table, columns: vec![column] }),
         }
     }
     // Links have ids too, but what they say belongs to the things at their ends.
@@ -446,12 +513,12 @@ async fn rows<'a>(
         .enumerate()
         .filter(|(_, table)| table.has_things())
         .map(|(n, table)| {
-            let left_out: Vec<String> =
-                table.columns.iter().filter(|column| column.left_out).map(|column| as_text(&column.name)).collect();
+            let left_out = table.columns.iter().filter(|column| column.left_out && column.name != COUNTED_FROM);
+            let left_out: Vec<String> = left_out.map(|column| as_text(&column.name)).collect();
             format!(
                 "select {n}, t.id, to_jsonb(t) - array[{}]::text[] from {} t where t.id = any($1)",
                 left_out.join(", "),
-                quoted(&table.name)
+                table.from
             )
         })
         .collect();
@@ -552,52 +619,202 @@ fn when(row: &Row, home: &TimeZone) -> Option<Timestamp> {
     Some(time.to_zoned_datetime(zone.unwrap_or_else(|| home.clone())).ok()?.timestamp())
 }
 
-/// What the database says about something: what each piece is called, if it has a name, and what it says.
+/// Pieces of a text: what each of them is called, if it has a name, and what it says.
+type Pieces = Vec<(String, String)>;
+
+/// What the database says about something.
 #[derive(Default)]
-struct Says(Vec<(String, String)>);
+struct Says {
+    /// The way that people read it, and the AI too.
+    words: Pieces,
+    /// The way that the database has it. It only tells whether something has changed, so how it is written has to stay as
+    /// it is.
+    kept: Pieces,
+}
+
+/// What there is to know about a value before it can be read.
+struct Reads<'a> {
+    /// The type of the column that it is in.
+    kind: &'a str,
+    has_codes: bool,
+    /// The day from which its repeats are counted.
+    first: Option<Date>,
+    /// Of the home.
+    zone: &'a TimeZone,
+}
 
 impl Says {
-    /// Writes down what another thing has to do with this one, such as who won a game.
-    fn name(&mut self, column: &str, other: &str) {
-        self.0.push((column.trim_end_matches("_id").replace('_', " "), other.to_owned()));
-    }
-
-    /// Writes down what is in a column, if it says anything to people.
-    fn write(&mut self, name: &str, value: Option<&Value>) {
-        let name = name.replace('_', " ");
-        let mut say = |value: &str| self.0.push((name.clone(), value.to_owned()));
-        match value {
-            Some(Value::String(text)) if text.trim().is_empty() || text.parse::<Uuid>().is_ok() => {}
-            Some(Value::String(text)) => match text.parse::<DateTime>() {
-                Ok(time) if text.contains('T') => say(&time.strftime("%Y-%m-%d %H:%M").to_string()),
-                _ => say(text.trim()),
-            },
-            Some(Value::Number(number)) => say(&number.to_string()),
-            Some(Value::Bool(is_so)) => say(if *is_so { "yes" } else { "no" }),
-            Some(Value::Array(all)) => all.iter().for_each(|value| self.write(&name, Some(value))),
-            // One of several, such as the phone number at work.
-            Some(Value::Object(one)) if one.len() == 2 && one.contains_key("label") && one.contains_key("value") => {
-                let label = one["label"].as_str().filter(|label| !label.trim().is_empty());
-                self.write(label.unwrap_or(&name), one.get("value"));
-            }
-            Some(Value::Object(all)) => all.iter().for_each(|(name, value)| self.write(name, Some(value))),
-            Some(Value::Null) | None => {}
+    fn add(&mut self, name: &str, text: &str) {
+        for pieces in [&mut self.words, &mut self.kept] {
+            pieces.push((name.to_owned(), text.to_owned()));
         }
     }
 
-    /// All of it in one text, for the search and the AI.
-    fn together(&self) -> String {
-        let line = |(name, value): &(String, String)| match name.as_str() {
-            "" => value.clone(),
-            name if value.len() > 80 => format!("{name}:\n{value}"),
-            name => format!("{name}: {value}"),
-        };
-        self.0.iter().map(line).collect::<Vec<_>>().join("\n").trim().to_owned()
+    /// Writes down what another thing has to do with this one, such as who won a game.
+    fn name(&mut self, column: &str, other: &str) {
+        self.add(&column.trim_end_matches("_id").replace('_', " "), other);
+    }
+
+    /// Writes down what is in a column, if it says anything to people.
+    fn write(&mut self, name: &str, value: Option<&Value>, reads: &Reads) {
+        if let Some(value) = value {
+            reads.write(name, value, &mut self.words);
+            keep(name, value, &mut self.kept);
+        }
     }
 
     fn into_parts(self) -> Vec<Part> {
         let part =
             |(name, text): (String, String)| Part { name: (!name.is_empty()).then_some(name), ..Part::from(text) };
-        self.0.into_iter().map(part).collect()
+        self.words.into_iter().map(part).collect()
+    }
+}
+
+/// All of it in one text, for the search and the AI.
+fn together(pieces: &Pieces) -> String {
+    let line = |(name, value): &(String, String)| match name.as_str() {
+        "" => value.clone(),
+        name if value.len() > 80 => format!("{name}:\n{value}"),
+        name => format!("{name}: {value}"),
+    };
+    pieces.iter().map(line).collect::<Vec<_>>().join("\n").trim().to_owned()
+}
+
+impl Reads<'_> {
+    /// Whoever changes what this writes counts up [`WORDING`]. Days and times stay `2026-12-24 18:00`. The app writes them the
+    /// way that whoever reads them is used to, and everything else in the hub understands them.
+    fn write(&self, name: &str, value: &Value, words: &mut Pieces) {
+        if let Some(repeats) = hub_dates::repeats_in(value, self.first) {
+            if !repeats.words.is_empty() {
+                let name = match name {
+                    "" | "repeat" | "rule" | "rrule" | "recurrence" => "repeats".to_owned(),
+                    name => name.replace('_', " "),
+                };
+                // Whoever looks for what is done weekly also finds “Every Sunday”.
+                let name = [Some(name.as_str()), repeats.often].into_iter().flatten().collect::<Vec<_>>().join(" ");
+                words.push((name, repeats.words));
+            }
+            return;
+        }
+        let say = |text: String| (name.replace('_', " "), text);
+        match value {
+            Value::String(text) if text.trim().is_empty() || text.parse::<Uuid>().is_ok() => {}
+            Value::String(text) => words.push(say(self.text(text.trim()))),
+            Value::Number(number) => words.push(say(match number.as_f64() {
+                Some(digits) if number.is_f64() => plain(digits),
+                _ => number.to_string(),
+            })),
+            Value::Bool(is_so) => words.push(say(if *is_so { "yes" } else { "no" }.into())),
+            Value::Array(all) => all.iter().for_each(|value| self.write(name, value, words)),
+            Value::Object(all) => match labelled(all) {
+                Some((label, value)) => self.write(label.unwrap_or(name), value, words),
+                None => all.iter().for_each(|(name, value)| self.write(name, value, words)),
+            },
+            Value::Null => {}
+        }
+    }
+
+    fn text(&self, text: &str) -> String {
+        if let Some(time) = hub_dates::written_time(text, self.zone) {
+            return time.strftime("%Y-%m-%d %H:%M").to_string();
+        }
+        match text.parse::<Time>() {
+            Ok(time) if self.kind.starts_with("time ") => time.strftime("%H:%M").to_string(),
+            _ if self.has_codes => text.replace('_', " "),
+            _ => text.to_owned(),
+        }
+    }
+}
+
+/// Counts up whenever [`Reads::write`] writes something in another way.
+const WORDING: u64 = 1;
+
+/// One of several values, such as the phone number at work.
+fn labelled(all: &serde_json::Map<String, Value>) -> Option<(Option<&str>, &Value)> {
+    let (label, value) = (all.get("label")?, all.get("value")?);
+    (all.len() == 2).then(|| (label.as_str().filter(|label| !label.trim().is_empty()), value))
+}
+
+/// For [`Says::kept`].
+fn keep(name: &str, value: &Value, kept: &mut Pieces) {
+    let mut say = |text: &str| kept.push((name.replace('_', " "), text.to_owned()));
+    match value {
+        Value::String(text) if text.trim().is_empty() || text.parse::<Uuid>().is_ok() => {}
+        Value::String(text) => match text.parse::<DateTime>() {
+            Ok(time) if text.contains('T') => say(&time.strftime("%Y-%m-%d %H:%M").to_string()),
+            _ => say(text.trim()),
+        },
+        Value::Number(number) => say(&number.to_string()),
+        Value::Bool(is_so) => say(if *is_so { "yes" } else { "no" }),
+        Value::Array(all) => all.iter().for_each(|value| keep(name, value, kept)),
+        Value::Object(all) => match labelled(all) {
+            Some((label, value)) => keep(label.unwrap_or(name), value, kept),
+            None => all.iter().for_each(|(name, value)| keep(name, value, kept)),
+        },
+        Value::Null => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn values_are_written_the_way_people_read_them() {
+        let zone = TimeZone::get("Europe/Oslo").unwrap();
+        let reads =
+            |kind| Reads { kind, has_codes: kind == "code", first: Some(jiff::civil::date(2027, 1, 3)), zone: &zone };
+        for (kind, name, value, words) in [
+            (
+                "jsonb",
+                "repeat",
+                json!({ "type": "rule", "rule": "FREQ=WEEKLY;BYDAY=SU" }),
+                "repeats weekly: Every Sunday",
+            ),
+            ("jsonb", "repeat", json!({ "type": "rule", "rule": "FREQ=WEEKLY" }), "repeats weekly: Every Sunday"),
+            (
+                "jsonb",
+                "repeat",
+                json!({ "type": "rule", "rule": "FREQ=DAILY;INTERVAL=3", "after_done": true }),
+                "repeats: 3 days after completion",
+            ),
+            (
+                "text",
+                "watering_plan",
+                json!("FREQ=MONTHLY;BYMONTHDAY=1"),
+                "watering plan monthly: Every month on the 1st",
+            ),
+            ("text", "rule", json!("FREQ=SOMETIMES"), ""),
+            ("text", "rule", json!("No shoes inside"), "rule: No shoes inside"),
+            ("timestamp with time zone", "done_at", json!("2026-12-27T05:23:01.5+00:00"), "done at: 2026-12-27 06:23"),
+            ("timestamp without time zone", "starts", json!("2027-01-06T14:15:00"), "starts: 2027-01-06 14:15"),
+            ("date", "due", json!("2027-01-03"), "due: 2027-01-03"),
+            ("time without time zone", "time", json!("18:00:00"), "time: 18:00"),
+            ("text", "result", json!("03:45:12"), "result: 03:45:12"),
+            ("numeric", "cost", json!(3480.0), "cost: 3480"),
+            ("integer", "seats", json!(5), "seats: 5"),
+            ("code", "what", json!("carbon_dioxide"), "what: carbon dioxide"),
+            ("text", "network", json!("guest_net"), "network: guest_net"),
+            ("jsonb", "phones", json!([{ "label": "Work", "value": "+47 00 00 06 44" }]), "Work: +47 00 00 06 44"),
+            ("jsonb", "bike", json!({ "frame_size": 54.0, "has_lights": true }), "frame size: 54\nhas lights: yes"),
+            ("uuid", "event", json!(Uuid::nil()), ""),
+        ] {
+            let mut says = Says::default();
+            says.write(name, Some(&value), &reads(kind));
+            assert_eq!(together(&says.words), words, "{kind} {value}");
+        }
+    }
+
+    #[test]
+    fn a_version_stays_the_same_in_other_words() {
+        let mut says = Says::default();
+        let reads = Reads { kind: "jsonb", has_codes: false, first: None, zone: &TimeZone::UTC };
+        // In the order in which PostgreSQL gives the keys.
+        says.write("repeat", Some(&json!({ "rule": "FREQ=WEEKLY;BYDAY=SU", "type": "rule" })), &reads);
+        says.write("cost", Some(&json!(3480.0)), &reads);
+        // The first hubs wrote it like this, and lines of the wiki rest on it.
+        assert_eq!(together(&says.kept), "rule: FREQ=WEEKLY;BYDAY=SU\ntype: rule\ncost: 3480.0");
     }
 }

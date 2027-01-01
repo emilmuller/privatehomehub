@@ -7,18 +7,13 @@
 //! This crate only decides how such an endpoint is set up here. What goes over it is up to `hub-bridge`, for hubs of
 //! different homes, and `hub-away`, for devices that are not at home. Both can carry a [`Flow`].
 
-#[cfg_attr(target_family = "wasm", path = "bind_in_browser.rs")]
 mod bind;
 mod flow;
 mod room;
 
-use std::{
-    fmt,
-    net::{Ipv4Addr, SocketAddr},
-    sync::Arc,
-};
+use std::{fmt, net::SocketAddr, sync::Arc};
 
-pub use bind::bind;
+pub use bind::{bind, is_relay, tell_moves};
 pub use flow::{Flow, FlowSender, Flows, FlowsWith};
 use hub_protocol::Place;
 use iroh::{
@@ -26,23 +21,53 @@ use iroh::{
     endpoint::{Builder, QuicTransportConfig, QuicTransportConfigBuilder, presets::Empty},
 };
 use noq_proto::congestion::CubicConfig;
+use tokio::sync::watch;
 
 /// How far an endpoint may go to be found. `port` is the UDP port to use if it is free: others look there first, and
 /// people can open it in their router.
 #[derive(Debug, Clone)]
 pub enum Reach {
     /// Everywhere, with these relays.
-    Internet { relays: Relays, port: u16 },
+    Internet { relays: Chosen, port: u16 },
     /// Only others on the same computer, to try things out. Nothing leaves it.
     ThisComputer { port: u16 },
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Relays {
     /// The ones of the makers of iroh. Everybody may use them, slowly and without a promise.
     #[default]
     Public,
     Own(Vec<String>),
+}
+
+/// The relays that somebody chose. All copies are the same choice, so an endpoint that is open follows when they choose
+/// others.
+#[derive(Debug, Clone)]
+pub struct Chosen(watch::Sender<Relays>);
+
+impl From<Relays> for Chosen {
+    fn from(relays: Relays) -> Self {
+        Self(watch::Sender::new(relays))
+    }
+}
+
+impl Chosen {
+    pub fn now(&self) -> Relays {
+        self.0.borrow().clone()
+    }
+
+    pub fn choose(&self, relays: Relays) {
+        self.0.send_if_modified(|now| {
+            let is_new = *now != relays;
+            *now = relays;
+            is_new
+        });
+    }
+
+    pub fn changes(&self) -> watch::Receiver<Relays> {
+        self.0.subscribe()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -65,19 +90,15 @@ impl Reach {
         if is_here {
             Self::ThisComputer { port: 0 }
         } else {
-            Self::Internet { relays: Relays::Own(place.relays.clone()), port: 0 }
+            Self::Internet { relays: Relays::Own(place.relays.clone()).into(), port: 0 }
         }
     }
 
     fn relays(&self) -> Result<RelayMode, ReachError> {
-        Ok(match self {
-            Self::ThisComputer { .. } => RelayMode::Disabled,
-            Self::Internet { relays: Relays::Public, .. } => RelayMode::Default,
-            Self::Internet { relays: Relays::Own(relays), .. } => {
-                let relays = relays.iter().map(|url| url.parse::<RelayUrl>()).collect::<Result<Vec<_>, _>>();
-                RelayMode::custom(relays.map_err(ReachError::new)?)
-            }
-        })
+        match self {
+            Self::ThisComputer { .. } => Ok(RelayMode::Disabled),
+            Self::Internet { relays, .. } => mode(&relays.now()),
+        }
     }
 
     /// Everything that `endpoint` can be found by. It is connected to one of the relays, and that can be another one
@@ -93,19 +114,20 @@ impl Reach {
         Place { endpoint: *address.id.as_bytes(), relays, addresses: address.ip_addrs().copied().collect() }
     }
 
-    /// Where to look for an endpoint that has the same reach, if nothing is known of it but its name.
-    pub fn place_of(&self, endpoint: [u8; 32]) -> Place {
-        let addresses = match self {
-            Self::ThisComputer { port } => vec![(Ipv4Addr::LOCALHOST, *port).into()],
-            Self::Internet { .. } => vec![],
-        };
-        Place { endpoint, relays: self.relay_names(), addresses }
-    }
-
     fn relay_names(&self) -> Vec<String> {
         let relays: Vec<RelayUrl> = self.relays().map(|mode| mode.relay_map().urls()).unwrap_or_default();
         relays.iter().map(ToString::to_string).collect()
     }
+}
+
+fn mode(relays: &Relays) -> Result<RelayMode, ReachError> {
+    Ok(match relays {
+        Relays::Public => RelayMode::Default,
+        Relays::Own(relays) => {
+            let relays = relays.iter().map(|url| url.parse::<RelayUrl>()).collect::<Result<Vec<_>, _>>();
+            RelayMode::custom(relays.map_err(ReachError::new)?)
+        }
+    })
 }
 
 /// Lets connections carry calls, next to everything else and without waiting for it.
@@ -133,11 +155,6 @@ fn builder(
         .relay_mode(reach.relays()?))
 }
 
-/// The relays that everybody may use, for whoever knows nothing else of a hub.
-pub fn public_relays() -> Vec<String> {
-    Reach::Internet { relays: Relays::Public, port: 0 }.relay_names()
-}
-
 /// Where to call. Nothing if that is not a place on the internet.
 pub fn address(place: &Place) -> Option<EndpointAddr> {
     let id = EndpointId::from_bytes(&place.endpoint).ok()?;
@@ -150,9 +167,6 @@ pub fn address(place: &Place) -> Option<EndpointAddr> {
 pub fn close(endpoint: &Endpoint) {
     let endpoint = endpoint.clone();
     let closed = async move { endpoint.close().await };
-    #[cfg(target_family = "wasm")]
-    n0_future::task::spawn(closed);
-    #[cfg(not(target_family = "wasm"))]
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         runtime.spawn(closed);
     }

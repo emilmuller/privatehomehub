@@ -23,7 +23,7 @@ use crate::{
     drawing::Drawing,
     figures::{ready, with_figures},
     form::{FormView, Place},
-    icon,
+    icon, icon_of,
     live::{Live, Room},
     paint::{ink, paint},
 };
@@ -254,7 +254,9 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             | Part::Agenda { .. }
             | Part::Photos { .. }
             | Part::Files { .. }
-            | Part::Devices { .. } => {
+            | Part::Attachments { .. }
+            | Part::Devices { .. }
+            | Part::Automation { .. } => {
                 match self.page.own(path, part, self.window, self.cx) {
                     // Photos are enough by themselves, and devices bring their own paper. Everything else needs some.
                     Some(view) if self.on_card || matches!(part, Part::Photos { .. } | Part::Devices { .. }) => {
@@ -353,12 +355,17 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
         if is_chosen {
             return drawn.icon(Icon::Check).disabled(true);
         }
+        if self.page.is_held(path) {
+            let button = button.clone();
+            self.cx.defer_in(self.window, move |page, window, cx| page.press_now(&button, window, cx));
+        }
+        let place = path.to_owned();
         let drawn = drawn.kind(kind).on_click(self.cx.listener(move |page, _, window, cx| {
             cx.stop_propagation();
-            page.press_button(&pressed, window, cx);
+            page.press_button(&place, &pressed, window, cx);
         }));
-        match &button.icon {
-            Some(name) => drawn.icon(icon(name)),
+        match icon_of(button) {
+            Some(icon) => drawn.icon(icon),
             None => drawn,
         }
     }
@@ -499,7 +506,9 @@ fn kind_of(part: &Part) -> &'static str {
         Part::Agenda { .. } => "agenda",
         Part::Photos { .. } => "photos",
         Part::Files { .. } => "files",
+        Part::Attachments { .. } => "attachments",
         Part::Devices { .. } => "devices",
+        Part::Automation { .. } => "automation",
         Part::Drawing { .. } => "drawing",
         Part::Slider { .. } => "slider",
         Part::Design(_) => "design",

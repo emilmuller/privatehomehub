@@ -6,7 +6,7 @@ use hub_protocol::{
 };
 use hub_words::{count, dollars};
 
-use crate::models::troubles::why_absent;
+use crate::models::{troubles::why_absent, uses};
 
 /// Which model it was, how many milliseconds all of it took and what it cost, in a few words.
 pub fn in_short(made: &[Made], took: u64) -> Option<String> {
@@ -141,7 +141,10 @@ pub fn in_full(made: &[Made]) -> Vec<String> {
             count(sum.written),
         )
     };
-    let why = made.iter().filter_map(|one| one.instead.as_ref()).map(why_absent);
+    let why = made.iter().filter_map(|one| {
+        let for_this = |what| format!("Used {} for {}.", one.by.name, uses::name(what).to_lowercase());
+        one.instead.as_ref().map(why_absent).or_else(|| one.work.map(for_this))
+    });
     let mut whys: Vec<String> = Vec::new();
     for why in why {
         if !whys.contains(&why) {
@@ -153,7 +156,20 @@ pub fn in_full(made: &[Made]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use hub_protocol::ai::AiUse;
+
     use super::*;
+
+    #[test]
+    fn it_says_why_another_model_built_something() {
+        let by = |name: &str| AiChoice { name: name.into(), provider: "Claude".into(), ..AiChoice::default() };
+        let asked = Made { by: by("Sonnet"), ..Made::default() };
+        let built = Made { by: by("Opus"), work: Some(AiUse::Building), ..Made::default() };
+        let all = [asked, built.clone(), built];
+        assert_eq!(in_short(&all, 2000).as_deref(), Some("Sonnet and Opus · 2 s"));
+        let lines = in_full(&all);
+        assert_eq!((lines.len(), lines[0].as_str()), (3, "Used Opus for automations and pages."));
+    }
 
     #[test]
     fn it_says_whether_a_model_is_at_home() {

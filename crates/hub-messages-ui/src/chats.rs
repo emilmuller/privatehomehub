@@ -12,8 +12,8 @@ use std::{
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{
-    About, Account, Nudge, Or, Says, follow, is_home, keep, nudge, nudge_all, online, own_folder, run_with, set_badges,
-    shown_in, take_back, window_used_last,
+    About, Account, Nudge, Or, Says, catch_up, follow, is_home, keep, nudge, nudge_all, online, own_folder, run_with,
+    set_badges, shown_in, take_back, window_used_last,
 };
 use hub_client::{
     Chats as Client, Error,
@@ -198,7 +198,15 @@ impl Chats {
 
     fn count(&self, cx: &mut Context<Self>) {
         let each = self.view.unread_in_each().map(|(chat, unread)| (Some(page::window_of(chat)), unread));
-        set_badges(MESSAGES.id, each, cx);
+        match self.is_up_to_date() {
+            true => set_badges(MESSAGES.id, each, cx),
+            false => catch_up(MESSAGES.id, each, cx),
+        }
+    }
+
+    /// Whether what comes in now was written just now, and not while this computer was off or had no connection.
+    fn is_up_to_date(&self) -> bool {
+        self.online_since.is_some_and(|since| since.elapsed() > CATCH_UP)
     }
 
     /// Says what is new while the app is behind other windows or there is no time to look.
@@ -216,12 +224,11 @@ impl Chats {
             return;
         };
         self.told.insert(chat.id, number);
-        let is_news = self.online_since.is_some_and(|since| since.elapsed() > CATCH_UP);
         // Whoever looks at the app sees it there.
         if number <= chat.read || chat.options.is_muted(Timestamp::now()) || sees(chat.id, cx) {
             return;
         }
-        if is_news {
+        if self.is_up_to_date() {
             let news = in_the_corner(chat, last);
             return cx.defer(move |cx| nudge(news, cx));
         }
@@ -241,7 +248,7 @@ impl Chats {
 
     /// Others wait for the answer to this, and it is no message that would come up by itself.
     fn tell_asked(&mut self, view: &View, cx: &mut Context<Self>) {
-        let is_news = self.online_since.is_some_and(|since| since.elapsed() > CATCH_UP);
+        let is_news = self.is_up_to_date();
         let mut asked = HashSet::new();
         for chat in view.chats.iter().filter(|chat| !chat.gone) {
             for (home, words) in chat::asked(chat) {

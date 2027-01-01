@@ -24,9 +24,9 @@ impl Calendars {
     /// `None` if nobody has used those since the hub started, because then nothing can have changed there.
     pub async fn meetings(&self, whose: Option<Uuid>) -> Result<Option<Vec<(Uuid, Vec<MeetingTime>)>>> {
         let store = match whose {
-            None => Store::open(self.family.clone(), Audience::Home).await?,
+            None => Store::new(self.family.clone(), Audience::Home),
             Some(user) => match self.private.if_open(user) {
-                Some(private) => Store::open(private.home, Audience::Private).await?,
+                Some(private) => Store::new(private.home, Audience::Private),
                 None => return Ok(None),
             },
         };

@@ -10,25 +10,27 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, Point, ScrollHandle,
-    SharedString, Task, Window, actions, canvas, div, px,
+    Anchor, AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, Point, Rgba,
+    ScrollHandle, SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{
-    Account, AskHub, Loaded, PLACE_TOPICS, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in,
-    on_any_change, on_change, online, own_folder, search_field,
+    Account, AskHub, Loaded, PLACE_TOPICS, Print, add_to_do, all_kept, can_undo, did_not_work, failure, go_to_and,
+    gone, keep_in, on_any_change, on_change, online, own_folder, print, search_field,
 };
 use hub_client::protocol::{Audience, Person, calendar::*, colors::GRAY, to_dos::Source, weather::Forecast};
+use hub_fields_ui::add_to;
 use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Menu, Notice, Picked, Picture, Segmented, Tone, Toolbar, Tools, apart,
-    daylight::Days, list_folds, list_room, menu, open_menu, page_width, region, screen, smooth, status_bar, wide,
-    with_list,
+    daylight::Days, list_folds, list_room, menu, open_menu, page_width, region, screen, shortcut, smooth, status_bar,
+    wide, with_list,
 };
 use hub_views::calendar::{
     ahead::{self, done, source_of},
     changes::{empty, moved_when, place},
     moving::Pull,
-    page::{OnPage, View},
+    page::{OnPage, View, stays},
+    paper::{Entry, Shown},
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -44,6 +46,7 @@ use crate::{
     editor::Editor,
     inviting, layout,
     manage::CalendarEditor,
+    tasks,
     ticks::Ticks,
     tint::Tint,
     words,
@@ -59,6 +62,7 @@ const ROOM_FOR_VIEWS: f32 = 930.;
 /// News that come together are one reason to look again.
 const SOON: Duration = Duration::from_millis(250);
 const KEYS: &str = "Calendar";
+pub const PRINTER: Icon = Icon::Named("printer");
 
 /// How somebody left the calendar, only for that person: others may use the same computer. The view is still the same
 /// when the app starts again.
@@ -157,7 +161,8 @@ pub struct CalendarPage {
     pub pressed: Rc<Cell<Point<Pixels>>>,
     wanted: Option<Wanted>,
     focus: FocusHandle,
-    loaded: bool,
+    /// Until then, nobody knows what is on.
+    pub loaded: bool,
     trouble: Option<SharedString>,
     /// Why a calendar is not complete, such as one that comes from the internet.
     pub problems: HashMap<Uuid, SharedString>,
@@ -175,6 +180,7 @@ pub struct CalendarPage {
 enum Wanted {
     Occurrence(Box<Occurrence>),
     New,
+    Print,
     /// The form for something new, with this in it already.
     Edit(Box<EventDetails>),
 }
@@ -196,6 +202,7 @@ pub fn delete(
     let undo = Uuid::now_v7();
     let delete = DeleteEvent { scope, original: occurrence.original, undo: Some(undo) };
     let (title, guests, day) = (occurrence.title.clone(), occurrence.guests.clone(), occurrence.when.start().date());
+    let occurrence = occurrence.clone();
     let session = Account::session(cx);
     let has_guests = !guests.is_empty();
     let call = online(cx, async move {
@@ -210,6 +217,13 @@ pub fn delete(
             Ok(events) => {
                 let words = format!("Deleted {title}");
                 gone(words, move |session| async move { session.undo_event_change(undo).await }, cx);
+                for page in all_kept::<CalendarPage>(cx) {
+                    page.update(cx, |page, cx| {
+                        if page.take_out(&occurrence, scope, cx) {
+                            page.load(cx);
+                        }
+                    });
+                }
                 done(Ok(()), cx);
                 inviting::ask(events, title, &guests, day, cx);
             }
@@ -621,6 +635,7 @@ impl CalendarPage {
             Open,
             ShowDay,
             AddToDo(Source),
+            AddDetail(Uuid),
             Delete,
         }
         let mut options = vec![];
@@ -635,6 +650,9 @@ impl CalendarPage {
         if let Some(source) = source_of(occurrence, &self.known().calendars) {
             options.push((Do::AddToDo(source), Picked::from("Add to To-do").icon(Icon::Named("chores"))));
         }
+        if let Some(event) = occurrence.event {
+            options.push((Do::AddDetail(event), Picked::from("Add detail").icon(Icon::Add)));
+        }
         if self.is_editable(occurrence) {
             options.push((Do::Delete, Picked::from("Delete").icon(Icon::Delete).divided()));
         }
@@ -646,6 +664,7 @@ impl CalendarPage {
                 Do::Open => this.open(&occurrence, window, cx),
                 Do::ShowDay => this.open_day(this.zone.to_datetime(occurrence.starts_at).date(), cx),
                 Do::AddToDo(source) => add_to_do(source.clone(), occurrence.title.clone(), window, cx),
+                Do::AddDetail(event) => add_to(*event, occurrence.title.clone(), window, cx),
                 Do::Delete if occurrence.original.is_some() => {
                     let gone = occurrence.clone();
                     let then = move |this: &mut Self, scope, _: &mut Window, cx: &mut Context<Self>| {
@@ -684,10 +703,29 @@ impl CalendarPage {
         let done = move |answer: Result<(), SharedString>, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
                 this.not_moved = answer.err();
+                if this.not_moved.is_some() {
+                    // It's still there.
+                    this.load(cx);
+                }
                 cx.notify();
             });
         };
         delete(occurrence, scope, done, cx);
+        self.take_out(occurrence, scope, cx);
+    }
+
+    /// What somebody deletes is gone right away. The hub has the last word. Tells whether it was still there.
+    fn take_out(&mut self, gone: &Occurrence, scope: Scope, cx: &mut Context<Self>) -> bool {
+        let all = self.occurrences.iter();
+        let left: Vec<_> = all.filter(|one| stays(one, gone, scope)).cloned().collect();
+        if left.len() == self.occurrences.len() {
+            return false;
+        }
+        self.occurrences = Arc::new(left);
+        // An answer that is on its way still has it.
+        self.asked += 1;
+        cx.notify();
+        true
     }
 
     /// Moves an event to another day or time, as if it had been edited.
@@ -732,7 +770,14 @@ impl CalendarPage {
             async move {
                 let event = session.event(id).await?;
                 let details = EventDetails { when, ..event.details };
-                let edit = EditEvent { version: event.version, scope, original, undo: Some(undo), details };
+                let edit = EditEvent {
+                    version: event.version,
+                    scope,
+                    original,
+                    undo: Some(undo),
+                    details,
+                    attachments: Default::default(),
+                };
                 session.change_event(id, &edit).await
             },
             move |this, answer, cx| {
@@ -776,19 +821,17 @@ impl CalendarPage {
     }
 
     fn toolbar(&self, shows_list: bool, folds: bool, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
-        let (mut heading, detail) = self.heading();
-        if folds && self.view != View::Agenda {
-            // There is only room for a short name of the month, and which day it is stands below it.
-            heading = self.day.strftime("%b").to_string();
-        }
+        let (heading, detail) = self.heading();
         let view = View::ALL.iter().position(|view| *view == self.view).unwrap_or_default();
         let pick = cx.listener(|this, index: &usize, _, cx| this.show(View::ALL[*index], cx));
         let arrow = |id, icon, name, by| {
             Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.step(by, cx)))
         };
-        let mut toolbar = Toolbar::new(heading).inner();
-        if !folds {
-            toolbar = toolbar.goes_on(detail.trim().to_owned());
+        let mut toolbar = Toolbar::new(heading).goes_on(detail.trim().to_owned()).inner();
+        match self.view {
+            View::Day | View::Family => toolbar = toolbar.or_shorter(self.day.strftime("%-d %b").to_string()),
+            View::Week | View::Month => toolbar = toolbar.or_shorter(self.day.strftime("%b").to_string()),
+            View::Agenda => {}
         }
         let today = Button::new("today", "Today").on_click(cx.listener(|this, _, _, cx| this.go(this.today, cx)));
         let steps = Tools::new().tool(arrow("back", Icon::ChevronLeft, "Previous", -1));
@@ -807,7 +850,11 @@ impl CalendarPage {
             _ if folds || room < wide(ROOM_FOR_VIEWS) => {
                 toolbar.right(self.view_menu(view, false, cx)).right(steps).right(new)
             }
-            _ => toolbar.middle(views).right(steps).right(new),
+            _ => {
+                let print = Button::icon_only("print", PRINTER, "Print");
+                let print = print.on_click(cx.listener(|this, _, _, cx| this.print(cx)));
+                toolbar.middle(views).right(steps).right(print).right(new)
+            }
         }
     }
 
@@ -816,6 +863,7 @@ impl CalendarPage {
         let mut options: Vec<Picked> = View::ALL.iter().map(|view| Picked::from(view.name())).collect();
         options[view] = options[view].clone().chosen(true);
         options.push(Picked::from("Go to today").icon(Icon::Calendar).divided());
+        options.push(Picked::from("Print").icon(PRINTER).keys(shortcut("Ctrl+P")));
         let trigger = match is_all {
             true => {
                 options.push(Picked::from("New event").icon(Icon::Add));
@@ -828,9 +876,29 @@ impl CalendarPage {
             let _ = this.update(cx, |this, cx| match View::ALL.get(index) {
                 Some(view) => this.show(*view, cx),
                 None if index == View::ALL.len() => this.go(this.today, cx),
+                None if index == View::ALL.len() + 1 => this.print(cx),
                 None => this.new_event_now(window, cx),
             });
         })
+    }
+
+    /// The days as they are here, on paper.
+    pub fn print(&self, cx: &mut App) {
+        let tints = self.tints(cx);
+        let events = self.visible().into_iter().map(|what| {
+            let color = Rgba::from(tints.of(&what, cx).plain);
+            let [red, green, blue] = [color.r, color.g, color.b].map(|part| (part * 255.).round() as u8);
+            Entry { color: format!("#{red:02x}{green:02x}{blue:02x}"), doers: tasks::first_names(self, &what), what }
+        });
+        let events: Vec<_> = events.collect();
+        let shown = Shown { view: self.view, day: self.day, zone: &self.zone, region: region(), events: &events };
+        print(shown.sheet(), cx);
+    }
+
+    /// The same as soon as the days are here.
+    pub fn print_soon(&mut self, cx: &mut Context<Self>) {
+        self.wanted = Some(Wanted::Print);
+        cx.notify();
     }
 
     /// What is next, and how much there is.
@@ -915,6 +983,7 @@ impl Render for CalendarPage {
                 Some(Wanted::Edit(details)) if self.calendars.iter().all(|one| one.id != details.calendar) => {
                     self.wanted = Some(Wanted::Edit(details));
                 }
+                Some(Wanted::Print) => cx.defer_in(window, |this, _, cx| this.print(cx)),
                 Some(Wanted::New) => cx.defer_in(window, |this, window, cx| this.new_event_now(window, cx)),
                 Some(Wanted::Edit(details)) => {
                     cx.defer_in(window, move |this, window, cx| this.edit_new(*details, window, cx));
@@ -955,6 +1024,7 @@ impl Render for CalendarPage {
                     .on_action(cx.listener(|this, _: &ShowMonth, _, cx| this.show(View::Month, cx)))
                     .on_action(cx.listener(|this, _: &ShowAgenda, _, cx| this.show(View::Agenda, cx)))
                     .on_action(cx.listener(|this, _: &ShowFamily, _, cx| this.show(View::Family, cx)))
+                    .on_action(cx.listener(|this, _: &Print, _, cx| this.print(cx)))
                     .on_action(cx.listener(|this, _: &NewEvent, window, cx| this.new_event_now(window, cx)))
                     .flex_1()
                     .min_h_0()

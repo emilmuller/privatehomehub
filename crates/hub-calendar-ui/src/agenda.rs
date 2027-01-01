@@ -1,8 +1,10 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
 use hub_client::protocol::calendar::Occurrence;
-use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, empty_page, page_column, pt, region, wide};
-use hub_views::calendar::ahead::done;
+use hub_ui::{
+    ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, empty_page, page_column, progress_ring, pt, region, wide,
+};
+use hub_views::calendar::ahead::{done, says_where};
 use jiff::civil::Date;
 
 use crate::{
@@ -41,6 +43,10 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
         {
             days.insert(place, (day, vec![]));
         }
+    }
+    if days.is_empty() && !page.loaded {
+        let ring = progress_ring("loading", px(28.), cx);
+        return div().flex().justify_center().py(px(32.)).child(ring).into_any_element();
     }
     if days.is_empty() {
         let words = "Nothing is planned in the next six weeks. Type at the top to add an event.";
@@ -138,12 +144,14 @@ fn row(
     } else {
         format!("{} to {}", time(occurrence.starts_at), time(occurrence.ends_at))
     };
-    let calendar = page.calendar(occurrence.calendar).map(|calendar| calendar.details.name.clone());
+    let calendar = page.calendar(occurrence.calendar);
+    let is_place = calendar.is_none_or(says_where);
+    let calendar = calendar.map(|calendar| calendar.details.name.clone());
     event(SharedString::from(format!("agenda-{day}-{index}")), page, occurrence, tint, |_| 0, cx)
         .flex()
         .items_center()
         .gap(px(12.))
-        .min_h(px(32.))
+        .min_h(px(36.))
         .px(px(10.))
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))
@@ -167,7 +175,7 @@ fn row(
                         .when(done(occurrence) == Some(true), |this| this.line_through().text_color(c.text_tertiary))
                         .child(occurrence.title.clone()),
                 )
-                .when(done(occurrence).is_some(), |this| this.children(faces(page, occurrence, 20.))),
+                .when(done(occurrence).is_some(), |this| this.children(faces(page, occurrence))),
         )
         .when(!occurrence.location.is_empty(), |this| {
             this.child(
@@ -177,7 +185,7 @@ fn row(
                     .items_center()
                     .gap(px(4.))
                     .text_caption(&style)
-                    .child(Icon::Place.size(px(12.)))
+                    .children(is_place.then(|| Icon::Place.size(px(12.))))
                     .child(div().truncate().child(occurrence.location.clone())),
             )
         })

@@ -32,7 +32,8 @@ impl Place {
         match self {
             Self::Mine(AiUse::Assistant) => "Model for all your chats",
             Self::Mine(AiUse::Coding) => "Model for all your coding chats",
-            Self::Mine(AiUse::Tasks) => "Model for all your tasks",
+            Self::Mine(AiUse::Building) => "Model for your automations and pages",
+            Self::Mine(AiUse::Tasks) => "Model for your scheduled tasks",
             Self::Mine(AiUse::Suggestions) => "Model for all your suggestions",
             Self::Mine(AiUse::Reading) => "Model for your email and documents",
             Self::Mine(AiUse::Photos) => "Model for your private photos",
@@ -51,7 +52,7 @@ impl Place {
     fn effort_heading(self) -> Option<&'static str> {
         match self {
             // It is one choice for everything that somebody asks for.
-            Self::Mine(AiUse::Assistant | AiUse::Coding) => Some("Effort for all your chats and tasks"),
+            Self::Mine(AiUse::Assistant | AiUse::Coding) => Some("Effort for all your chats and scheduled tasks"),
             Self::Conversation(_) | Self::Chat(_) => Some("Effort for this chat"),
             Self::Mine(_) | Self::Home(_) | Self::Task(_) => None,
         }
@@ -92,6 +93,8 @@ pub struct Picker {
     pub offers: Vec<Offer>,
 }
 
+const NOTHING_AT_HOME: &str = "The chosen model is no longer available, and no other one runs at home";
+
 /// What there is to know about one place.
 struct Known<'a> {
     place: Place,
@@ -103,6 +106,8 @@ struct Known<'a> {
     models: &'a [AiChoice],
     hundred: &'a BTreeMap<String, f64>,
     effort: AiEffort,
+    /// Who writes the automations and pages that somebody asks for there.
+    builds: Option<&'a AiChoice>,
 }
 
 /// The model that one chat or task has of its own, and how hard it thinks there.
@@ -116,12 +121,13 @@ impl Picker {
     /// For everything but a chat between people. `work` is what the assistant does at that place. None as long as there is
     /// nothing to choose from.
     pub fn new(place: Place, work: AiUse, own: &Own, uses: &AiUses, is_in_charge: bool) -> Option<Self> {
-        let find = |all: &'_ [AiUseNow]| all.iter().position(|now| now.what == work);
-        let mine = &uses.own[find(&uses.own)?];
-        let home = &uses.home[find(&uses.home)?];
+        let find = |all: &[AiUseNow], work| all.iter().position(|now| now.what == work);
+        let mine = &uses.own[find(&uses.own, work)?];
+        let home = &uses.home[find(&uses.home, work)?];
         let own_model = own.model.as_ref().and_then(|name| uses.models.iter().find(|model| model.name == *name));
-        let of_its_own =
-            own_model.map(|model| AiUseNow { what: work, model: Some(model.clone()), chosen_by: ChosenBy::Person });
+        let instead = own.model.as_ref().and_then(|name| uses.instead.get(name));
+        let of_its_own = own_model.cloned().map(Some).or(instead.cloned());
+        let of_its_own = of_its_own.map(|model| AiUseNow { what: work, model, chosen_by: ChosenBy::Person });
         let (now, is_chosen, usual) = match place {
             Place::Mine(_) => {
                 let is_chosen = match work {
@@ -141,14 +147,23 @@ impl Picker {
                 (of_its_own.as_ref().unwrap_or(mine), of_its_own.is_some(), Some(mine))
             }
         };
-        now.model.as_ref()?;
+        if now.model.is_none() && uses.models.is_empty() {
+            return None;
+        }
         let models: Vec<AiChoice> = match place {
             // Nobody pays for what others share.
             Place::Home(_) => uses.models.iter().filter(|model| !model.own).cloned().collect(),
             _ => uses.models.clone(),
         };
         let effort = own.effort.unwrap_or(uses.effort);
-        let known = Known { place, now, is_chosen, usual, models: &models, hundred: &uses.hundred, effort };
+        // A model of its own does everything there.
+        let builds = match place {
+            Place::Mine(AiUse::Assistant) | Place::Conversation(_) | Place::Task(_) if of_its_own.is_none() => {
+                find(&uses.own, AiUse::Building).and_then(|place| uses.own[place].model.as_ref())
+            }
+            _ => None,
+        };
+        let known = Known { place, now, is_chosen, usual, models: &models, hundred: &uses.hundred, effort, builds };
         let can_choose = is_in_charge || !matches!(place, Place::Home(_));
         Some(known.picker(can_choose, true))
     }
@@ -166,6 +181,7 @@ impl Picker {
             models: &uses.models,
             hundred: &uses.hundred,
             effort: uses.effort,
+            builds: uses.builds.as_ref(),
         };
         Some(known.picker(true, is_in_charge))
     }
@@ -197,7 +213,9 @@ impl Picker {
 impl Known<'_> {
     fn picker(self, can_choose: bool, can_manage: bool) -> Picker {
         let effort_heading = self.place.effort_heading();
-        let runs = self.now.model.as_ref().map(where_it_runs).unwrap_or_default();
+        // What was meant for a model at home doesn't go anywhere else.
+        let runs = self.now.model.as_ref().map_or(NOTHING_AT_HOME.into(), where_it_runs);
+        let runs = self.and_builds(runs, self.now);
         let hint = if can_choose { runs } else { format!("{runs}. Only an administrator can change this") };
         let mut offers = Vec::new();
         if can_choose {
@@ -236,17 +254,27 @@ impl Known<'_> {
         Picker { model: self.now.model.clone(), effort, hint, offers }
     }
 
+    /// Says who writes the automations and pages, where it is not this one.
+    fn and_builds(&self, words: String, now: &AiUseNow) -> String {
+        let is_another = |builds: &&AiChoice| now.model.as_ref().is_some_and(|now| now.name != builds.name);
+        match self.builds.filter(is_another) {
+            Some(builds) => format!("{words}. {} writes automations and pages", builds.name),
+            None => words,
+        }
+    }
+
     fn usual(&self) -> Offer {
         let model = self.usual.and_then(|usual| usual.model.as_ref());
+        let note = match self.usual {
+            // What nobody has chosen has nothing else to say.
+            Some(usual) if usual.chosen_by == ChosenBy::Hub && !usual.what.is_small() => model.map(where_it_runs),
+            usual => usual.map(why),
+        };
         Offer {
             pick: Pick::Usual,
             heading: Some(self.place.heading()),
             name: model.map_or("Default".into(), |model| format!("Default: {}", model.name)),
-            // What nobody has chosen has nothing else to say.
-            note: match self.usual {
-                Some(usual) if usual.chosen_by == ChosenBy::Hub && !usual.what.is_small() => model.map(where_it_runs),
-                usual => usual.map(why),
-            },
+            note: note.zip(self.usual).map(|(note, usual)| self.and_builds(note, usual)),
             model: None,
             is_chosen: !self.is_chosen,
         }
@@ -268,6 +296,10 @@ pub fn why(usual: &AiUseNow) -> String {
         ChosenBy::Person => format!("Your model for {}", name(usual.what).to_lowercase()),
         ChosenBy::Default => "Your default model".into(),
         ChosenBy::Home => "Set for everyone at home".into(),
+        ChosenBy::Ranking => match usual.model.as_ref().is_some_and(|model| model.at_home) {
+            true => "Best local model".into(),
+            false => "Best model".into(),
+        },
         ChosenBy::Hub if usual.what.is_small() => "Model for small tasks".into(),
         ChosenBy::Hub => "Default model".into(),
     }
@@ -299,10 +331,13 @@ pub fn about_chat(uses: &AiInChat, is_between_homes: bool) -> String {
         if let Some(listens) = uses.listens.as_ref().filter(|listens| listens.name != now.name) {
             all.push(format!("{} decides whether to reply, and {} writes the reply.", listens.name, now.name));
         }
+        if let Some(builds) = uses.builds.as_ref().filter(|builds| builds.name != now.name) {
+            all.push(format!("{} writes the automations and pages that someone asks for.", builds.name));
+        }
     }
     all.push(match is_between_homes {
-        true => "Anyone from your home in this chat can change the model, and everyone sees who did.".into(),
-        false => "Anyone in this chat can change the model, and everyone sees who did.".into(),
+        true => "Anyone from your home in this chat can change the model. The chat shows who did.".into(),
+        false => "Anyone in this chat can change the model. The chat shows who did.".into(),
     });
     all.join(" ")
 }
@@ -335,6 +370,8 @@ mod tests {
             hundred: [("Opus".into(), 2.)].into(),
             models: vec![opus, qwen, mine],
             effort: AiEffort::High,
+            instead: BTreeMap::new(),
+            too_small_for: BTreeMap::new(),
         }
     }
 
@@ -364,6 +401,15 @@ mod tests {
         let next = chats.picked(&Pick::Model("Opus".into())).picked(&Pick::Effort(AiEffort::Medium));
         assert_eq!((next.label().as_str(), chosen(&next)), ("Opus", vec!["Opus", "Medium"]));
 
+        // Another one writes what goes on without the assistant, except where somebody has chosen a model.
+        let mut two = all.clone();
+        two.own.push(now(AiUse::Building, &opus, ChosenBy::Ranking));
+        let chat = |own| Picker::new(Place::Conversation(Uuid::nil()), AiUse::Assistant, &own, &two, false).unwrap();
+        assert_eq!(chat(Own::default()).hint, "Runs on your hub. Opus writes automations and pages");
+        let note = chat(Own::default()).offers.remove(0).note;
+        assert_eq!(note.as_deref(), Some("Your default model. Opus writes automations and pages"));
+        assert_eq!(chat(Own { model: Some("Qwen".into()), effort: None }).hint, "Runs on your hub");
+
         // One task, with and without a model of its own.
         let task = Place::Task(Uuid::nil());
         let usual = of(task, AiUse::Tasks, Own::default());
@@ -371,6 +417,22 @@ mod tests {
         assert_eq!(usual.offers[0].note.as_deref(), Some("Your default model"));
         let own = of(task, AiUse::Tasks, Own { model: Some("Opus".into()), effort: None });
         assert_eq!((own.label().as_str(), chosen(&own)), ("Opus", vec!["Opus"]));
+    }
+
+    #[test]
+    fn a_model_at_home_that_is_gone_can_be_replaced() {
+        let (opus, qwen) = (model("Opus", "Claude"), model("Qwen", "Ollama"));
+        let mut all = uses(vec![now(AiUse::Assistant, &opus, ChosenBy::Default)]);
+        let own = Own { model: Some("Llama".into()), effort: None };
+        let of =
+            |all: &AiUses| Picker::new(Place::Conversation(Uuid::nil()), AiUse::Assistant, &own, all, false).unwrap();
+        // One that ran elsewhere: the usual one goes on.
+        assert_eq!((of(&all).label().as_str(), chosen(&of(&all))[0]), ("Opus, High", "Default: Opus"));
+        all.instead = [("Llama".into(), Some(qwen))].into();
+        assert_eq!((of(&all).label().as_str(), chosen(&of(&all))[0]), ("Qwen, High", "Qwen"));
+        all.instead = [("Llama".into(), None)].into();
+        assert_eq!((of(&all).label().as_str(), chosen(&of(&all))), ("Choose a model", vec!["High"]));
+        assert_eq!((of(&all).hint.as_str(), of(&all).offers[0].name.as_str()), (NOTHING_AT_HOME, "Default: Opus"));
     }
 
     #[test]
@@ -392,6 +454,7 @@ mod tests {
             now: now(AiUse::Messages, &opus, ChosenBy::Hub),
             usual: now(AiUse::Messages, &opus, ChosenBy::Hub),
             listens: Some(qwen.clone()),
+            builds: Some(opus.clone()),
             effort: AiEffort::Medium,
             models: vec![opus, qwen.clone()],
             hundred: [("Opus".into(), 2.)].into(),
@@ -402,17 +465,23 @@ mod tests {
             about_chat(&chat, true),
             "What your home's assistant reads is sent to Claude, where the assistant's models run. Your home pays for this. \
              Qwen decides whether to reply, and Opus writes the reply. Anyone from your home in this chat can change the \
-             model, and everyone sees who did."
+             model. The chat shows who did."
         );
         let picker = Picker::in_chat(Uuid::nil(), &chat, false).unwrap();
         assert_eq!((picker.label().as_str(), chosen(&picker)), ("Opus", vec!["Default: Opus", "Medium"]));
+        assert_eq!(picker.hint, "Runs at Claude");
+        chat.builds = Some(model("Fable", "Claude"));
+        assert!(about_chat(&chat, true).contains("Fable writes the automations and pages that someone asks for."));
+        let hint = Picker::in_chat(Uuid::nil(), &chat, false).unwrap().hint;
+        assert_eq!(hint, "Runs at Claude. Fable writes automations and pages");
+        chat.builds = None;
         assert!(picker.offers.iter().all(|offer| offer.pick != Pick::Manage));
 
         (chat.now, chat.sends_to) = (now(AiUse::Messages, &qwen, ChosenBy::Person), vec![]);
         assert_eq!(
             about_chat(&chat, false),
             "What you write here stays at home, because the assistant's models run there. Anyone in this chat can change the \
-             model, and everyone sees who did."
+             model. The chat shows who did."
         );
         (chat.now.model, chat.gone) = (None, Some("Gemma".into()));
         assert!(about_chat(&chat, false).starts_with("Gemma is no longer available. The assistant can't reply"));

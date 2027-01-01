@@ -63,6 +63,9 @@ pub enum Body {
         /// Of the helper that this is the report of.
         #[serde(default, skip_serializing_if = "Effects::is_empty")]
         effects: Effects,
+        /// The conversation in which the AI wrote it. None if it is from the hub.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        written_by: Option<Uuid>,
     },
     /// What the AI should have in mind, by topic. A later one replaces the topics it contains. Not shown to people.
     Background { topics: Vec<(String, String)> },
@@ -129,6 +132,11 @@ pub struct Extras {
 }
 
 impl Body {
+    /// What only the hub says.
+    pub fn from_the_hub(text: String, note: String) -> Self {
+        Self::Notice { text, note, effects: Effects::default(), written_by: None }
+    }
+
     /// What search looks at.
     pub fn text(&self) -> String {
         match self {
@@ -219,6 +227,8 @@ pub struct Talk {
     /// Something from outside is the reason for it, such as a mail, also if it only goes on with what such a conversation
     /// began. Then the AI may do less without a yes, see [`crate::tools`].
     pub from_outside: bool,
+    /// It is a helper that begins with everything of the conversation that it works for, until this entry of it.
+    pub knows_until: Option<Uuid>,
 }
 
 impl Talk {
@@ -248,6 +258,7 @@ impl Talk {
         Self {
             source: None,
             from_outside: false,
+            knows_until: None,
             shown,
             head: None,
             secrecy,
@@ -309,6 +320,7 @@ struct TalkRow {
     used: Vec<String>,
     source: Option<Json<Topic>>,
     from_outside: bool,
+    knows_until: Option<Uuid>,
 }
 
 impl From<TalkRow> for Talk {
@@ -357,6 +369,7 @@ impl From<TalkRow> for Talk {
             used: row.used,
             source: row.source.map(|source| source.0),
             from_outside: row.from_outside,
+            knows_until: row.knows_until,
         }
     }
 }
@@ -368,9 +381,11 @@ pub struct NewHelper<'a> {
     pub effort: AiEffort,
     pub project: Option<Uuid>,
     pub secrecy: &'a Secrecy,
+    /// See [`Talk::knows_until`].
+    pub knows_until: Option<Uuid>,
 }
 
-/// How much a helper has done.
+/// How much was done in a conversation.
 #[derive(Debug, Clone, Default, FromRow)]
 pub struct HelperWork {
     id: Uuid,
@@ -390,6 +405,8 @@ pub struct Run {
     pub failures: i32,
     #[sqlx(try_from = "Option<SqlTimestamp>")]
     pub retry_at: RetryAt,
+    #[sqlx(try_from = "SqlTimestamp")]
+    pub started_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -443,6 +460,11 @@ pub struct StoredCall {
     pub extras: Extras,
     /// Since when it runs. None while it waits for a person.
     pub began_at: Option<Timestamp>,
+    /// Since when it waits for a person, and for how many milliseconds it did before.
+    pub waits_since: Option<Timestamp>,
+    pub waited: u64,
+    /// How often it was started. More than once if the hub stopped in the middle.
+    pub starts: i16,
 }
 
 /// A call that needs the person to sign in to a website.
@@ -471,6 +493,9 @@ struct CallRow {
     failed: bool,
     extras: Option<Json<Extras>>,
     began_at: Option<SqlTimestamp>,
+    waits_since: Option<SqlTimestamp>,
+    waited: i64,
+    starts: i16,
 }
 
 impl From<CallRow> for StoredCall {
@@ -486,6 +511,9 @@ impl From<CallRow> for StoredCall {
             failed: row.failed,
             extras: row.extras.map(|extras| extras.0).unwrap_or_default(),
             began_at: row.began_at.map(|began| began.to_jiff()),
+            waits_since: row.waits_since.map(|since| since.to_jiff()),
+            waited: row.waited.max(0) as u64,
+            starts: row.starts,
         }
     }
 }
@@ -502,10 +530,16 @@ pub struct Letter {
     /// The AI hears it when it goes on, but does not begin to work because of it.
     pub quiet: bool,
     pub replaces: Option<Uuid>,
+    /// What the AI has changed since then is undone.
+    pub undo: bool,
     /// It says something that only the person may know.
     pub private: bool,
     pub pressed: Option<String>,
     effects: Option<Json<Effects>>,
+    /// The device of the person.
+    pub written_on: Option<Uuid>,
+    /// The conversation in which the AI wrote it.
+    pub written_by: Option<Uuid>,
 }
 
 impl Letter {
@@ -516,6 +550,11 @@ impl Letter {
     /// What the helper did whose report this is.
     pub fn effects(&self) -> Effects {
         self.effects.as_ref().map(|effects| effects.0.clone()).unwrap_or_default()
+    }
+
+    /// Whether the AI hears it as soon as it has a moment.
+    pub fn is_for_now(&self) -> bool {
+        !self.later && !self.quiet
     }
 
     /// Somebody wants to be heard right now.
@@ -532,6 +571,8 @@ pub struct NewLetter {
     pub later: bool,
     pub quiet: bool,
     pub replaces: Option<Uuid>,
+    /// See [`hub_protocol::ai::NewMessage::undo`].
+    pub undo: bool,
     pub schedule: Option<Uuid>,
     /// It says something that only the person may know.
     pub private: bool,
@@ -539,6 +580,10 @@ pub struct NewLetter {
     pub pressed: Option<String>,
     /// What a helper did, with its report.
     pub effects: Effects,
+    /// The device of the person, if they wrote it.
+    pub written_on: Option<Uuid>,
+    /// The conversation in which the AI wrote it, if the AI did.
+    pub written_by: Option<Uuid>,
 }
 
 impl NewLetter {
@@ -551,11 +596,19 @@ impl NewLetter {
             later: false,
             quiet: false,
             replaces: None,
+            undo: false,
             schedule: None,
             private,
             pressed: None,
             effects: Effects::default(),
+            written_on: None,
+            written_by: None,
         }
+    }
+
+    /// The AI wrote it in this conversation.
+    pub fn written_by(self, talk: Uuid) -> Self {
+        Self { written_by: Some(talk), ..self }
     }
 }
 
@@ -656,7 +709,11 @@ const WHOLE: &str = "with recursive whole as (
         from whole join conversations c on c.id = whole.parent_id where is_part
     )";
 
-async fn talk(from: impl PgExecutor<'_>, id: Uuid) -> Result<Option<Talk>> {
+/// A call doesn't wait for a person any more.
+const HAS_WAITED: &str = "waits_since = null,
+    waited = waited + coalesce(extract(epoch from now() - waits_since) * 1000, 0)::bigint";
+
+pub async fn talk(from: impl PgExecutor<'_>, id: Uuid) -> Result<Option<Talk>> {
     let row: Option<TalkRow> =
         sqlx::query_as(AssertSqlSafe(format!("{TALKS} where c.id = $1"))).bind(id).fetch_optional(from).await?;
     Ok(row.map(Talk::from))
@@ -676,7 +733,7 @@ async fn path(from: impl PgExecutor<'_>, head: Option<Uuid>) -> Result<Vec<Entry
     Ok(rows.into_iter().map(|(id, at, body)| Entry { id, created_at: at.to_jiff(), body: body.0 }).collect())
 }
 
-async fn calls(from: impl PgExecutor<'_>, talk: Uuid) -> Result<Vec<StoredCall>> {
+pub async fn calls(from: impl PgExecutor<'_>, talk: Uuid) -> Result<Vec<StoredCall>> {
     let rows: Vec<CallRow> = sqlx::query_as("select * from calls where conversation_id = $1 order by position, id")
         .bind(talk)
         .fetch_all(from)
@@ -691,7 +748,7 @@ async fn letters(from: impl PgExecutor<'_>, talk: Uuid) -> Result<Vec<Letter>> {
 impl Books {
     pub async fn open(database: &AccountDatabase<'_>) -> anyhow::Result<Self> {
         let pool = database.pool();
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         sqlx::raw_sql(hub_postgres::trash::TABLES).execute(&pool).await?;
         Ok(Self { pool })
     }
@@ -717,13 +774,6 @@ impl Books {
              order by c.created_at, c.id"
         );
         let rows: Vec<TalkRow> = sqlx::query_as(AssertSqlSafe(query)).fetch_all(&self.pool).await?;
-        Ok(rows.into_iter().map(Talk::from).collect())
-    }
-
-    /// The helpers that were asked in a conversation, the oldest first.
-    pub async fn helpers_of(&self, id: Uuid) -> Result<Vec<Talk>> {
-        let query = format!("{TALKS} where c.parent_id = $1 and c.kind = 'helper' order by c.created_at, c.id");
-        let rows: Vec<TalkRow> = sqlx::query_as(AssertSqlSafe(query)).bind(id).fetch_all(&self.pool).await?;
         Ok(rows.into_iter().map(Talk::from).collect())
     }
 
@@ -770,6 +820,19 @@ impl Books {
         .fetch_one(&self.pool)
         .await?;
         self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    /// What a chat will be like that someone begins next. There is no trace of it.
+    pub async fn next_talk(&self, project: Option<Uuid>) -> Result<Talk> {
+        let mut tx = self.pool.begin().await?;
+        let id = sqlx::query_scalar("insert into conversations (kind, project_id) values ($1, $2) returning id")
+            .bind(word(ConversationKind::Chat))
+            .bind(project)
+            .fetch_one(&mut *tx)
+            .await?;
+        let talk = talk(&mut *tx, id).await?;
+        tx.rollback().await?;
+        talk.ok_or(sqlx::Error::RowNotFound)
     }
 
     /// A conversation gets to know what was said in another one. If that used a website for which an AI was chosen, it is
@@ -867,8 +930,9 @@ impl Books {
     pub async fn new_helper(&self, parent: Uuid, new: &NewHelper<'_>) -> Result<Talk> {
         let id = sqlx::query_scalar(
             "insert into conversations
-                 (kind, parent_id, title, model, effort, project_id, private, groups, from_outside, mainly_on)
-             values ('helper', $1, $2, $3, $4, $5, $6, $7,
+                 (kind, parent_id, title, model, effort, project_id, private, groups, head_id, knows_until, from_outside,
+                     mainly_on)
+             values ('helper', $1, $2, $3, $4, $5, $6, $7, $8, $8,
                  exists (select from conversations where id = $1 and from_outside),
                  (select mainly_on from conversations where id = $1)) returning id",
         )
@@ -879,10 +943,24 @@ impl Books {
         .bind(new.project)
         .bind(!new.secrecy.is_open())
         .bind(new.secrecy.groups())
+        .bind(new.knows_until)
         .fetch_one(&self.pool)
         .await?;
         self.knows_from(id, parent).await?;
         self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    /// The conversation whose instructions and tools this one has. For a helper that knows everything from the beginning,
+    /// that is the one that it works for: the provider still remembers what both read then, for a part of the price.
+    pub async fn made_like(&self, talk: &Talk) -> Result<Talk> {
+        let mut like = talk.clone();
+        let Some(lead) = talk.shown.parent.filter(|_| talk.knows_until.is_some()) else { return Ok(like) };
+        if let Some(lead) = self.talk(lead).await? {
+            let Conversation { kind, parent, task, calls, .. } = lead.shown;
+            like.shown = Conversation { kind, parent, task, calls, ..like.shown };
+            (like.used, like.about, like.source) = (lead.used, lead.about, lead.source);
+        }
+        Ok(like)
     }
 
     /// The helper of this conversation that has this title, and works in the same project.
@@ -915,8 +993,17 @@ impl Books {
         Ok(rows.into_iter().map(Talk::from).collect())
     }
 
-    /// How much the helpers of this conversation have done until now.
-    pub async fn work_of_helpers(&self, parent: Uuid) -> Result<HashMap<Uuid, HelperWork>> {
+    /// How many messages that begin like this one came in within the last hour, with those that nobody has read yet.
+    pub async fn messages_from(&self, id: Uuid, beginning: &str) -> Result<i64> {
+        let query = "select (select count(*) from entries where conversation_id = $1 and kind = 'notice'
+                     and created_at > now() - interval '1 hour' and starts_with(body->>'text', $2))
+                 + (select count(*) from inbox where conversation_id = $1 and notice
+                     and starts_with(content->0->>'text', $2))";
+        sqlx::query_scalar(query).bind(id).bind(beginning).fetch_one(&self.pool).await
+    }
+
+    /// How much was done in each of these conversations until now.
+    pub async fn work_of(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, HelperWork>> {
         let rows: Vec<HelperWork> = sqlx::query_as(
             "select c.id, r.steps, r.milliseconds, r.was_stopped, e.dollars from conversations c
                  cross join lateral (
@@ -930,9 +1017,9 @@ impl Books {
                      select coalesce(sum((body->'made'->>'dollars')::float8), 0) as dollars
                      from entries where conversation_id = c.id and kind = 'ai'
                  ) e
-             where c.kind = 'helper' and c.parent_id = $1",
+             where c.id = any($1)",
         )
-        .bind(parent)
+        .bind(ids)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(|row| (row.id, row)).collect())
@@ -973,6 +1060,31 @@ impl Books {
     /// Everything that leads to this entry, oldest first.
     pub async fn path(&self, head: Option<Uuid>) -> Result<Vec<Entry>> {
         path(&self.pool, head).await
+    }
+
+    /// What happened in this conversation after `known`, oldest first, without what is only between the hub and the AI. False
+    /// with all of it if `known` is no longer a part of the conversation.
+    pub async fn path_after(&self, talk: &Talk, known: Option<Uuid>) -> Result<(bool, Vec<Entry>)> {
+        let rows: Vec<(Uuid, SqlTimestamp, Option<Json<Body>>, Option<Uuid>)> = sqlx::query_as(
+            "with recursive path as (
+                 select id, parent_id, 0 as depth from entries where id = $1 and id is distinct from $3
+                 union all
+                 select e.id, e.parent_id, p.depth + 1 from entries e join path p on e.id = p.parent_id
+                 where e.id is distinct from $2 and e.id is distinct from $3
+             )
+             select id, e.created_at, case when e.kind in ('person', 'notice', 'ai', 'result') then e.body end, path.parent_id
+             from path join entries e using (id) order by depth desc",
+        )
+        .bind(talk.head)
+        .bind(known)
+        .bind(talk.knows_until)
+        .fetch_all(&self.pool)
+        .await?;
+        let goes_on = rows.first().is_some_and(|(.., before)| *before == known);
+        let entries = rows
+            .into_iter()
+            .filter_map(|(id, at, body, _)| Some(Entry { id, created_at: at.to_jiff(), body: body?.0 }));
+        Ok((goes_on, entries.collect()))
     }
 
     /// Adds entries at the end of a conversation.
@@ -1068,6 +1180,12 @@ impl Books {
                 .fetch_optional(&self.pool)
                 .await?;
         Ok(state.and_then(|state| from_word(&state)))
+    }
+
+    /// Whether some work on it was finished since then.
+    pub async fn was_done_since(&self, talk: Uuid, since: Timestamp) -> Result<bool> {
+        let query = "select exists (select from runs where conversation_id = $1 and state = 'done' and ended_at > $2)";
+        sqlx::query_scalar(query).bind(talk).bind(since.to_sqlx()).fetch_one(&self.pool).await
     }
 
     pub async fn start_run(&self, talk: Uuid, origin: Origin) -> Result<Run> {
@@ -1190,17 +1308,19 @@ impl Books {
     }
 
     pub async fn call_started(&self, id: Uuid) -> Result<()> {
-        sqlx::query("update calls set state = 'started', waits_for = null, began_at = now() where id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "update calls set state = 'started', waits_for = null, began_at = now(), starts = starts + 1 where id = $1",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
     pub async fn call_waits(&self, id: Uuid, waits_for: &WaitsFor) -> Result<()> {
         sqlx::query(
-            "update calls set state = 'waiting', waits_for = $2, answer = null,
-                 began_at = case when $3 then now() end where id = $1",
+            "update calls set state = 'waiting', waits_for = $2, answer = null, starts = 0,
+                 began_at = case when $3 then now() end, waits_since = case when not $3 then now() end where id = $1",
         )
         .bind(id)
         .bind(Json(waits_for))
@@ -1214,7 +1334,8 @@ impl Books {
     /// Shows somebody what this call would do, and keeps the changes until they have decided.
     pub async fn call_shows(&self, id: Uuid, preview: &WaitsFor, planned: &Planned) -> Result<()> {
         sqlx::query(
-            "update calls set state = 'waiting', waits_for = $2, planned = $3, answer = null, began_at = null
+            "update calls set state = 'waiting', waits_for = $2, planned = $3, answer = null, began_at = null,
+                 waits_since = now()
              where id = $1",
         )
         .bind(id)
@@ -1235,7 +1356,8 @@ impl Books {
     /// A call has stopped in the middle, because a connector needs something from somebody. `kept` is how it goes on.
     pub async fn call_stops(&self, id: Uuid, waits_for: &WaitsFor, kept: Option<&hub_connectors::Kept>) -> Result<()> {
         sqlx::query(
-            "update calls set state = 'waiting', waits_for = $2, planned = $3, answer = null, began_at = null
+            "update calls set state = 'waiting', waits_for = $2, planned = $3, answer = null, began_at = null,
+                 waits_since = now()
              where id = $1",
         )
         .bind(id)
@@ -1254,16 +1376,17 @@ impl Books {
     }
 
     pub async fn call_done(&self, id: Uuid, output: &str, failed: bool, extras: &Extras) -> Result<()> {
-        sqlx::query(
-            "update calls set state = 'done', waits_for = null, output = $2, failed = $3, extras = $4
-             where id = $1",
-        )
-        .bind(id)
-        .bind(output.replace('\0', ""))
-        .bind(failed)
-        .bind(Json(extras))
-        .execute(&self.pool)
-        .await?;
+        let query = format!(
+            "update calls set state = 'done', waits_for = null, output = $2, failed = $3, extras = $4, {HAS_WAITED}
+             where id = $1"
+        );
+        sqlx::query(AssertSqlSafe(query))
+            .bind(id)
+            .bind(output.replace('\0', ""))
+            .bind(failed)
+            .bind(Json(extras))
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -1291,14 +1414,11 @@ impl Books {
 
     /// Only the first answer counts, for example when a question was open on two devices.
     pub async fn answer_call(&self, id: Uuid, answer: &Value) -> Result<Option<Uuid>> {
-        sqlx::query_scalar(
-            "update calls set answer = $2 where id = $1 and state = 'waiting' and answer is null
-             returning conversation_id",
-        )
-        .bind(id)
-        .bind(Json(answer))
-        .fetch_optional(&self.pool)
-        .await
+        let query = format!(
+            "update calls set answer = $2, {HAS_WAITED} where id = $1 and state = 'waiting' and answer is null
+             returning conversation_id"
+        );
+        sqlx::query_scalar(AssertSqlSafe(query)).bind(id).bind(Json(answer)).fetch_optional(&self.pool).await
     }
 
     /// What waits until the person has signed in to a website, the oldest first.
@@ -1312,16 +1432,21 @@ impl Books {
         .await
     }
 
+    /// The calls that whoever manages a child has to allow.
+    pub async fn waiting_for_carers(&self) -> Result<Vec<Uuid>> {
+        let calls = "select id from calls where state = 'waiting' and answer is null
+                         and json_array_length(coalesce(waits_for->'decided_by', '[]')) > 0 order by id";
+        sqlx::query_scalar(calls).fetch_all(&self.pool).await
+    }
+
     /// Lets a call begin once more that waits for an answer, because there is something else to ask now, or nothing.
     /// Returns its conversation.
     pub async fn ask_anew(&self, id: Uuid) -> Result<Option<Uuid>> {
-        sqlx::query_scalar(
-            "update calls set state = 'new', waits_for = null where id = $1 and state = 'waiting' and answer is null
-             returning conversation_id",
-        )
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await
+        let query = format!(
+            "update calls set state = 'new', waits_for = null, {HAS_WAITED}
+             where id = $1 and state = 'waiting' and answer is null returning conversation_id"
+        );
+        sqlx::query_scalar(AssertSqlSafe(query)).bind(id).fetch_optional(&self.pool).await
     }
 
     /// Conversations that go on when this computer has done something.
@@ -1375,8 +1500,8 @@ impl Books {
         let content = without_nul(&letter.content)?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
-                 quiet, pressed, effects)
-             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11) returning id",
+                 quiet, pressed, effects, written_on, undo, written_by)
+             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning id",
         )
         .bind(talk)
         .bind(word(letter.origin))
@@ -1389,6 +1514,9 @@ impl Books {
         .bind(letter.quiet)
         .bind(&letter.pressed)
         .bind(Some(&letter.effects).filter(|effects| !effects.is_empty()).map(Json))
+        .bind(letter.written_on)
+        .bind(letter.undo)
+        .bind(letter.written_by)
         .fetch_one(connection)
         .await
     }
@@ -1403,6 +1531,16 @@ impl Books {
              where key = $2 and ($3 and conversation_id is null or conversation_id in (select id from whole)))"
         );
         sqlx::query_scalar(AssertSqlSafe(query)).bind(talk).bind(key).bind(for_good).fetch_one(&self.pool).await
+    }
+
+    /// The keys of everything that is allowed in a conversation, also for good, and begins like this.
+    pub async fn allowed_in(&self, talk: Uuid, start: &str) -> Result<Vec<String>> {
+        let query = format!(
+            "{WHOLE} select distinct key from permissions
+             where starts_with(key, $2) and (conversation_id is null or conversation_id in (select id from whole))
+             order by key"
+        );
+        sqlx::query_scalar(AssertSqlSafe(query)).bind(talk).bind(start).fetch_all(&self.pool).await
     }
 
     /// The conversation that people mean when they say something about this one: for a helper the one that it works for,
@@ -1454,6 +1592,17 @@ impl Books {
             .bind(place)
             .fetch_all(&self.pool)
             .await?;
+        Ok(kept.into_iter().collect())
+    }
+
+    /// What this program keeps in each of these places, if it does.
+    pub async fn kept_in(&self, places: &[&str], program: &str) -> Result<HashMap<String, String>> {
+        let kept: Vec<(String, String)> =
+            sqlx::query_as("select place, value from programs_keep where place = any($1) and program = $2")
+                .bind(places)
+                .bind(program)
+                .fetch_all(&self.pool)
+                .await?;
         Ok(kept.into_iter().collect())
     }
 

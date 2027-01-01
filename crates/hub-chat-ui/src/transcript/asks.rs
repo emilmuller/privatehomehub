@@ -4,7 +4,7 @@
 use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Empty, SharedString, Stateful, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Empty, Role, SharedString, Stateful, Window, div, px};
 use hub_app::{changed_things, kept};
 use hub_client::protocol::ai::{Answer, Call, RunsOn, SignIn, Viewers, WaitsFor};
 use hub_connectors_ui::sign_in_again;
@@ -28,7 +28,7 @@ impl Transcript {
         let note = call.waits_for.as_ref().and_then(asks::note).map(|note| quietly(note, cx));
         match call.waits_for {
             Some(WaitsFor::Preview { .. }) => self.planned(call, cx).into_any_element(),
-            Some(WaitsFor::Approval { .. }) => self.approval(index, call, cx),
+            Some(WaitsFor::Approval { .. }) => self.approval(index, call, note, cx),
             Some(WaitsFor::Form { form }) => {
                 card(id, cx).child(self.questions(id, form, window, cx)).into_any_element()
             }
@@ -72,11 +72,12 @@ impl Transcript {
     }
 
     /// Something that somebody has to allow, with what would happen then.
-    fn approval(&mut self, index: usize, call: Call, cx: &mut Context<Self>) -> AnyElement {
+    fn approval(&mut self, index: usize, call: Call, note: Option<Div>, cx: &mut Context<Self>) -> AnyElement {
         let id = call.id;
         // Each time that a task does its work is a chat of its own.
         let is_task = self.conversation().is_some_and(|chat| chat.task.is_some());
         let ways = call.waits_for.as_ref().map(|waits_for| asks::ways_to_allow(waits_for, is_task));
+        let refusal = call.waits_for.as_ref().map_or("Cancel", asks::refusal);
         let Some(WaitsFor::Approval { question, details, preview, code, look, .. }) = call.waits_for else {
             return Empty.into_any_element();
         };
@@ -125,6 +126,7 @@ impl Transcript {
             .children(things)
             .children(sample)
             .children(details)
+            .children(note)
             .child(
                 div()
                     .flex()
@@ -134,7 +136,7 @@ impl Transcript {
                     .children(ways)
                     .child(div().flex_1())
                     .children(more)
-                    .child(self.no(id, "Don't allow", cx)),
+                    .child(self.no(id, refusal, cx)),
             )
             .child(smooth("asked").in_gap(px(14.)).children(exactly))
             .into_any_element()
@@ -173,7 +175,7 @@ impl Transcript {
         let hint = if choices.is_empty() { "Type your reply below" } else { "Or type a reply below" };
         let choices = choices.into_iter().enumerate().map(|(place, choice)| {
             let words = SharedString::from(choice.clone());
-            choice_row(("choice", place), &style)
+            choice_row(("choice", place), words.clone(), &style)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.answer(call, Answer::Text { text: choice.clone() }, cx);
                 }))
@@ -274,7 +276,7 @@ impl Transcript {
         let names: HashMap<_, _> = ready.iter().map(|(id, _)| (*id, hands::own_name(*id, cx))).collect();
         let rank = |id: &Uuid| !names.get(id).is_some_and(|name| is_wanted(name));
         let row = |number: usize, icon: Icon, name: SharedString, note: SharedString| {
-            choice_row(("folder", number), &style)
+            choice_row(("folder", number), format!("{name}, {note}"), &style)
                 .child(icon.size(px(16.)).flex_none().text_color(c.text_secondary))
                 .child(div().min_w_0().truncate().text_body(&style).child(name))
                 .child(div().flex_1())
@@ -362,10 +364,12 @@ fn quietly(words: String, cx: &App) -> Div {
 }
 
 /// One of several answers to choose from.
-pub(crate) fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
+pub(crate) fn choice_row(id: impl Into<ElementId>, name: impl Into<SharedString>, style: &Style) -> Stateful<Div> {
     let c = &style.colors;
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(name)
         .flex()
         .items_center()
         .gap(px(12.))

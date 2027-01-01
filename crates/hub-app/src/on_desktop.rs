@@ -19,6 +19,8 @@ pub enum OnDesktop {
     },
     /// What a program without a widget says in a few words.
     Glance(Uuid),
+    /// A device of the smart home.
+    Device(Uuid),
 }
 
 #[derive(Clone, Copy)]

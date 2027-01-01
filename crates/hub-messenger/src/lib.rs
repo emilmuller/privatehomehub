@@ -17,6 +17,7 @@ mod group;
 mod growing;
 mod identity;
 mod messenger;
+mod person;
 pub mod pieces;
 mod post;
 mod signals;
@@ -25,14 +26,19 @@ mod store;
 mod view;
 mod whereabouts;
 
-pub use content::{AiMark, AiModels, Attachment, CallEnd, Content, Event, Preview, Text};
+pub use content::{
+    AiMark, AiModels, Attachment, CallEnd, Content, Event, LONGEST_OPTION, MOST_OPTIONS, Poll, Preview, Text,
+};
 pub use core::Wish;
 pub use identity::{Address, safety_number};
 pub use messenger::Messenger;
+pub use person::{open_as, seal_for};
 pub use post::{Post, PostError};
 pub use signals::Heard;
 pub use state::{AskedAi, ChatKind, Emblem, MeetingLink, MemberRole, Photo};
-pub use view::{Body, ChatView, Delivery, GroupView, HomeAi, HomeView, Kept, MemberView, Message, Quote, Reach, View};
+pub use view::{
+    Body, ChatView, Delivery, GroupView, HomeAi, HomeView, Kept, MemberView, Message, PollView, Quote, Reach, View,
+};
 pub use whereabouts::{ForAi, Position, Share, Sharing};
 
 #[derive(Debug, thiserror::Error)]

@@ -1,0 +1,1596 @@
+//! The thread in which all rules run, one after the other.
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    rc::Rc,
+    sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    time::{Duration, Instant},
+};
+
+use hub_house_line::{FileNow, Row, RuleFile};
+use hub_protocol::house::{Command, DeviceKind};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    Around, Order,
+    claims::{
+        Aspect, ByHand, ClaimId, Claims, FailSafe, Hand, HowLong, Of, Place, Priority, ToTell, Until, Wish, are_same,
+    },
+    group::{Before, Broken, Did, Group},
+    time::Time,
+};
+
+/// A group that broke starts again after this, and each time after twice as long.
+const FIRST_REST: Duration = Duration::from_secs(30);
+const LONGEST_REST: Duration = Duration::from_secs(3600);
+/// What is saved for no file in particular: what each device was told last, as `row state`, since when it has been the way
+/// it is, as `row since`, and the virtual devices.
+pub(crate) const OF_ALL: &str = "";
+const VIRTUALS: &str = "devices";
+const HANDS: &str = "hands";
+const SINCE: &str = "since";
+/// A device that was told something may say for this long what comes of it. Anything else was somebody at the device.
+const EFFECT: Duration = Duration::from_secs(15);
+/// The same for blinds and gates, which take their time.
+const EFFECT_OF_COVERS: Duration = Duration::from_secs(120);
+/// How long a device stays on without the hub, or without its rule, if that is fail-safe. It hears in time that it may go on,
+/// also if one or two of these messages are lost.
+const STAYS_ON: Duration = Duration::from_secs(30 * 60);
+const AGAIN: Duration = Duration::from_secs(10 * 60);
+/// How long it's off before it's told to go on again. One that turns itself off because it's too hot must not blink.
+const OFF_FOR: Duration = Duration::from_secs(5 * 60);
+const HOUR: i64 = 3_600_000;
+const DAY: i64 = 24 * HOUR;
+
+/// A device with all of its parts, as the rules see it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Told {
+    /// Stays the same for good.
+    pub id: String,
+    pub name: String,
+    /// What it is called in code.
+    #[serde(rename = "as")]
+    pub known_as: String,
+    pub rows: Vec<Row>,
+}
+
+/// A value of a virtual device, for its page and its history.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Shown {
+    pub key: String,
+    pub name: String,
+    pub value: Value,
+    #[serde(default)]
+    pub unit: Option<String>,
+}
+
+/// Which rule wanted something.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    pub file: String,
+    /// Where in the code that runs, such as `rules/evening:12:3`.
+    #[serde(default)]
+    pub at: Option<String>,
+}
+
+pub(crate) enum Do {
+    Files(Vec<RuleFile>),
+    Hear(Vec<Told>),
+    Gone(Vec<String>),
+    Happened { device: String, row: String, event: String },
+    Answered { order: u64, problem: Option<String> },
+    Place(Option<(f64, f64)>),
+    Act { row: String, command: Command, done: Answer<bool> },
+    ByHand { row: String, command: Command },
+    Automatic { row: String },
+    Overview(Answer<Vec<FileNow>>),
+    Describe { devices: Vec<Told>, done: Answer<String> },
+    Names { names: Vec<String>, taken: Vec<String>, done: Answer<Vec<String>> },
+}
+
+type Answer<T> = Box<dyn FnOnce(T) + Send>;
+
+/// The rules of a home while they run. They end when this is dropped.
+#[derive(Clone)]
+pub struct Automations(Sender<Do>);
+
+impl Automations {
+    /// Returns when the devices that the files have made before are there again. They are offline until their files run.
+    pub fn start(around: impl Around) -> std::io::Result<Self> {
+        let ((to, from), (ready, is_ready)) = (channel(), channel());
+        // The engine needs half a megabyte of it.
+        let thread = std::thread::Builder::new().name("rules".into()).stack_size(4 * 1024 * 1024);
+        thread.spawn(move || {
+            let engine = Engine::new(around, Time::default());
+            let _ = ready.send(());
+            engine.run(&from);
+        })?;
+        let _ = is_ready.recv();
+        Ok(Self(to))
+    }
+
+    fn send(&self, what: Do) {
+        if self.0.send(what).is_err() {
+            tracing::error!("The rules don't run any more");
+        }
+    }
+
+    /// All files that should run. The first one has the last word where several rules want something from one device.
+    pub fn files(&self, files: Vec<RuleFile>) {
+        self.send(Do::Files(files));
+    }
+
+    /// Devices that are new or have changed, with all of their parts.
+    pub fn hear(&self, devices: Vec<Told>) {
+        self.send(Do::Hear(devices));
+    }
+
+    pub fn gone(&self, devices: Vec<String>) {
+        self.send(Do::Gone(devices));
+    }
+
+    /// Something happened at a part of a device, such as `pressed`.
+    pub fn happened(&self, device: String, row: String, event: String) {
+        self.send(Do::Happened { device, row, event });
+    }
+
+    /// How it went with something that a rule wanted, see [`Around::order`].
+    pub fn answered(&self, order: u64, problem: Option<String>) {
+        self.send(Do::Answered { order, problem });
+    }
+
+    /// Where the home is: latitude and longitude.
+    pub fn place(&self, place: Option<(f64, f64)>) {
+        self.send(Do::Place(place));
+    }
+
+    /// Somebody wants something from a virtual device. Answers whether it knew what to do.
+    pub fn act(&self, row: String, command: Command, done: impl FnOnce(bool) + Send + 'static) {
+        self.send(Do::Act { row, command, done: Box::new(done) });
+    }
+
+    /// Somebody set something about a device, and it has done it.
+    pub fn by_hand(&self, row: String, command: Command) {
+        self.send(Do::ByHand { row, command });
+    }
+
+    /// The rules decide about a part of a device again, whatever somebody set by hand.
+    pub fn automatic(&self, row: String) {
+        self.send(Do::Automatic { row });
+    }
+
+    pub fn overview(&self, done: impl FnOnce(Vec<FileNow>) + Send + 'static) {
+        self.send(Do::Overview(Box::new(done)));
+    }
+
+    /// What TypeScript has to know about the devices: the types of the module `devices`.
+    pub fn describe(&self, devices: Vec<Told>, done: impl FnOnce(String) + Send + 'static) {
+        self.send(Do::Describe { devices, done: Box::new(done) });
+    }
+
+    /// Makes a name in code for each of these names that people gave.
+    pub fn names(&self, names: Vec<String>, taken: Vec<String>, done: impl FnOnce(Vec<String>) + Send + 'static) {
+        self.send(Do::Names { names, taken, done: Box::new(done) });
+    }
+}
+
+/// Whoever waits for the answer to an order.
+enum Waits {
+    Code { group: u64, number: u64, row: String },
+    Keep(Place),
+}
+
+impl Waits {
+    fn row(&self) -> &str {
+        match self {
+            Self::Code { row, .. } => row,
+            Self::Keep(place) => &place.row,
+        }
+    }
+}
+
+/// Something that a device is about to be told, see [`Order`].
+struct ToSend {
+    row: String,
+    command: Command,
+    stays_off: bool,
+    waits: Waits,
+    origin: Option<Origin>,
+}
+
+impl ToSend {
+    fn aspect(&self) -> Option<Aspect> {
+        Aspect::of(&self.command)
+    }
+}
+
+fn by_keep(ToTell { place, command, file, at }: ToTell) -> ToSend {
+    let origin = Some(Origin { file, at });
+    ToSend { row: place.row.clone(), command, stays_off: false, waits: Waits::Keep(place), origin }
+}
+
+/// A device that a file has made. It stays known while the file doesn't run, because the start of a program or a new
+/// version of the file is no news to the other files.
+struct Virtual {
+    /// The group that it is in, while that runs.
+    group: Option<u64>,
+    told: Told,
+}
+
+/// How a part of a device is, as far as that is true or false, and since when, in milliseconds since 1970.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Since {
+    is_on: Option<bool>,
+    state: Option<String>,
+    at: i64,
+}
+
+/// A group that broke, until it starts again.
+struct Resting {
+    files: Vec<RuleFile>,
+    problem: String,
+    until: Instant,
+}
+
+/// A part of a device that doesn't stay on without the hub.
+struct Watched {
+    /// Of the rule that says so.
+    place: Place,
+    file: String,
+    is_on: bool,
+    /// When to look at it again.
+    next: Instant,
+    /// Since when the file doesn't work.
+    broken_since: Option<Instant>,
+}
+
+pub(crate) struct Engine<A> {
+    around: Rc<A>,
+    time: Time,
+    files: Vec<RuleFile>,
+    groups: Vec<Group>,
+    resting: Vec<Resting>,
+    /// How long the files rested the last time, by the name of the first one.
+    rests: HashMap<String, Duration>,
+    /// Those that use each other in a circle.
+    circles: BTreeMap<String, String>,
+    devices: BTreeMap<String, Told>,
+    /// By the key of their first row.
+    virtuals: BTreeMap<String, Virtual>,
+    /// Without their values, as they are saved.
+    saved_virtuals: Vec<Told>,
+    /// Somebody has said what should run.
+    is_told: bool,
+    place: Value,
+    claims: Claims,
+    orders: HashMap<u64, Waits>,
+    /// When a part of a device was told something the last time.
+    told_at: HashMap<String, Instant>,
+    /// By the keys of the rows. A rule about the last five minutes has to be right from the start of this program.
+    since: HashMap<String, Since>,
+    /// As they are saved.
+    hands: Vec<Hand>,
+    /// As the app shows them.
+    by_hand: BTreeMap<String, ByHand>,
+    last_order: u64,
+    /// What the devices are told at the end of this round.
+    to_tell: Vec<ToSend>,
+    /// The parts of devices that don't stay on without the hub.
+    watched: BTreeMap<String, Watched>,
+    last_group: u64,
+    /// For questions about the library.
+    librarian: Option<Group>,
+}
+
+impl<A: Around> Engine<A> {
+    pub fn new(around: A, time: Time) -> Self {
+        let mut saved = around.saved(OF_ALL);
+        let saved_virtuals: Vec<Told> = saved.remove(VIRTUALS).and_then(read).unwrap_or_default();
+        for told in &saved_virtuals {
+            around.publish(file_of(&told.id), told.rows.clone(), Vec::new());
+        }
+        let hands: Vec<Hand> = saved.remove(HANDS).and_then(read).unwrap_or_default();
+        let virtuals = saved_virtuals.iter().map(|told| (told.id.clone(), Virtual { group: None, told: told.clone() }));
+        let mut since = HashMap::new();
+        let last = saved.into_iter().filter_map(|(key, value)| {
+            let (row, state) = key.rsplit_once(' ')?;
+            if state == SINCE {
+                since.extend(read(value).map(|known| (row.to_owned(), known)));
+                return None;
+            }
+            Some((Place { row: row.into(), state: state.into() }, serde_json::from_value(value).ok()?))
+        });
+        Self {
+            claims: Claims::new(last, hands.clone()),
+            around: Rc::new(around),
+            time,
+            files: Vec::new(),
+            groups: Vec::new(),
+            resting: Vec::new(),
+            rests: HashMap::new(),
+            circles: BTreeMap::new(),
+            devices: BTreeMap::new(),
+            virtuals: virtuals.collect(),
+            saved_virtuals,
+            is_told: false,
+            place: Value::Null,
+            orders: HashMap::new(),
+            told_at: HashMap::new(),
+            since,
+            hands,
+            by_hand: BTreeMap::new(),
+            last_order: 0,
+            to_tell: Vec::new(),
+            watched: BTreeMap::new(),
+            last_group: 0,
+            librarian: None,
+        }
+    }
+
+    fn run(mut self, from: &Receiver<Do>) {
+        loop {
+            let what = match self.next() {
+                Some(at) => from.recv_timeout(at.saturating_duration_since(self.time.now())),
+                None => from.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match what {
+                Ok(what) => self.take(what),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            self.go_on();
+        }
+    }
+
+    /// When there is something to do, although nobody says anything.
+    pub fn next(&self) -> Option<Instant> {
+        let look = self.is_told.then(|| self.claims.next_look(self.time.now(), self.time.clock())).flatten();
+        let next = self.groups.iter().filter_map(Group::next_timer).chain(look);
+        let next = next.chain(self.watched.values().map(|watched| watched.next));
+        next.chain(self.resting.iter().map(|resting| resting.until)).min()
+    }
+
+    /// Does all that is due by now, and what comes of it.
+    pub fn go_on(&mut self) {
+        let now = self.time.now();
+        self.each(|group| group.wake(now));
+        // Until the files are there, nobody would hear that something set by hand is over.
+        if self.is_told {
+            for (row, file) in self.claims.look(now, self.time.clock()) {
+                let words = "is off to be safe, because a sensor doesn't answer";
+                self.around.log(Some(&file), true, &format!("{} {words}", self.name_of(&row)));
+            }
+        }
+        let (over, rest) = std::mem::take(&mut self.resting).into_iter().partition(|resting| resting.until <= now);
+        self.resting = rest;
+        for Resting { files, .. } in over {
+            self.start(files);
+        }
+        self.watch(now);
+        self.settle();
+    }
+
+    /// A heater must not stay on when nobody controls it any more. So a device with such a rule only stays on for a while,
+    /// and hears in time that it may go on. One that went off because the hub was gone for longer goes on again.
+    fn watch(&mut self, now: Instant) {
+        let mut before = std::mem::take(&mut self.watched);
+        for FailSafe { place, file, may_be_on } in self.claims.fail_safe() {
+            let Some(is_on) = self.is_on(&place.row) else { continue };
+            let known = before.remove(&place.row).filter(|known| known.is_on == is_on).map(|known| known.next);
+            let next = match known {
+                Some(next) if next > now => next,
+                // It may have only just been told to go on.
+                None if !is_on => now + OFF_FOR,
+                _ if is_on => {
+                    if may_be_on {
+                        self.around.stay_on(&file, &place.row, STAYS_ON);
+                    }
+                    now + AGAIN
+                }
+                _ => {
+                    self.claims.is_off(&place);
+                    now + OFF_FOR
+                }
+            };
+            self.watched.insert(place.row.clone(), Watched { place, file, is_on, next, broken_since: None });
+        }
+        // No rule says so any more, and the device is still on.
+        for (row, mut watched) in before.into_iter().filter(|(_, watched)| watched.is_on) {
+            if self.is_on(&row) != Some(true) {
+                continue;
+            }
+            if self.is_broken(&watched.file) {
+                let since = *watched.broken_since.get_or_insert(now);
+                watched.next = since + STAYS_ON;
+                if watched.next <= now {
+                    watched.next = now + AGAIN;
+                    let words = "is off to be safe, because this automation doesn't work";
+                    self.around.log(Some(&watched.file), true, &format!("{} {words}", self.name_of(&row)));
+                    let (command, origin) = (Command::new("off"), Origin { file: watched.file.clone(), at: None });
+                    let waits = Waits::Keep(watched.place.clone());
+                    self.to_tell.push(ToSend {
+                        row: row.clone(),
+                        command,
+                        stays_off: false,
+                        waits,
+                        origin: Some(origin),
+                    });
+                }
+            } else if watched.next <= now {
+                // Somebody has changed or deleted the automation. What it turned on stays as it is, like with any other.
+                self.around.stay_on(&watched.file, &row, STAYS_ON);
+                watched.next = now + AGAIN;
+            }
+            self.watched.insert(row, watched);
+        }
+    }
+
+    fn row(&self, key: &str) -> Option<&Row> {
+        self.devices.values().flat_map(|told| &told.rows).find(|row| row.key == key)
+    }
+
+    /// Whether a part of a device is on, if it answers.
+    fn is_on(&self, row: &str) -> Option<bool> {
+        self.row(row).filter(|row| row.reachable)?.is_on
+    }
+
+    fn name_of(&self, row: &str) -> &str {
+        self.row(row).map_or("A device", |row| &row.name)
+    }
+
+    /// A file that should run, but doesn't.
+    fn is_broken(&self, file: &str) -> bool {
+        self.circles.contains_key(file)
+            || self.resting.iter().flat_map(|resting| &resting.files).any(|resting| resting.name == file)
+            || self.groups.iter().any(|group| group.problems.iter().any(|(broken, _)| broken == file))
+    }
+
+    pub fn take(&mut self, what: Do) {
+        match what {
+            Do::Files(files) => self.change(files),
+            Do::Hear(devices) => self.hear(devices),
+            Do::Gone(ids) => {
+                self.each(|group| group.take::<Value>("gone", &json!([ids])).map(drop));
+                for id in &ids {
+                    let Some(told) = self.devices.remove(id) else { continue };
+                    self.claims.gone(|row| told.rows.iter().any(|one| one.key == row));
+                    self.told_at.retain(|row, _| !told.rows.iter().any(|one| one.key == *row));
+                    self.forget_since(&told);
+                }
+            }
+            Do::Happened { device, row, event } => {
+                self.each(|group| group.take::<Value>("happened", &json!([device, row, event])).map(drop));
+            }
+            Do::Answered { order, problem } => {
+                let Some(waits) = self.orders.remove(&order) else { return };
+                self.told_at.insert(waits.row().to_owned(), self.time.now());
+                match waits {
+                    Waits::Code { group, number, .. } => {
+                        self.with(group, |group| group.take::<Value>("answered", &json!([number, problem])).map(drop));
+                    }
+                    Waits::Keep(place) if problem.is_some() => self.claims.failed(place),
+                    Waits::Keep(_) => {}
+                }
+            }
+            Do::Place(place) => {
+                self.place = place.map_or(
+                    Value::Null,
+                    |(latitude, longitude)| json!({ "latitude": latitude, "longitude": longitude }),
+                );
+                let place = self.place.clone();
+                self.each(|group| group.take::<Value>("place", &json!([place])).map(drop));
+            }
+            Do::Act { row, command, done } => {
+                let does = self.act(&row, &command);
+                if let Some(power) = self.power_of_lamp(&row, &command) {
+                    self.act(&row, &power);
+                }
+                done(does);
+            }
+            Do::ByHand { row, command } => {
+                self.told_at.insert(row.clone(), self.time.now());
+                if let Some(power) = self.power_of_lamp(&row, &command) {
+                    self.by_hand(&row, &power);
+                }
+                self.by_hand(&row, &command);
+            }
+            Do::Automatic { row } => self.claims.automatic(&row),
+            Do::Overview(done) => done(self.overview()),
+            Do::Describe { devices, done } => done(self.ask("describeDevices", &json!([devices]))),
+            Do::Names { names, taken, done } => done(self.ask("namesFor", &json!([names, taken]))),
+        }
+    }
+
+    /// Asks the library something that has nothing to do with the files.
+    fn ask<T: serde::de::DeserializeOwned + Default>(&mut self, what: &str, given: &Value) -> T {
+        if self.librarian.is_none() {
+            self.librarian =
+                Group::empty().inspect_err(|Broken(why)| tracing::error!(why, "The library doesn't start")).ok();
+        }
+        let answer = self.librarian.as_mut().map(|group| group.take(what, given));
+        match answer {
+            Some(Ok(answer)) => answer,
+            Some(Err(Broken(why))) => {
+                tracing::error!(what, why, "The library didn't answer");
+                self.librarian = None;
+                T::default()
+            }
+            None => T::default(),
+        }
+    }
+
+    /// Does something with each group. Those that break rest for a while.
+    fn each<T>(&mut self, mut work: impl FnMut(&mut Group) -> Result<T, Broken>) {
+        for mut group in std::mem::take(&mut self.groups) {
+            match work(&mut group) {
+                Ok(_) => self.groups.push(group),
+                Err(broken) => self.rest(group, broken),
+            }
+        }
+    }
+
+    fn with<T>(&mut self, id: u64, work: impl FnOnce(&mut Group) -> Result<T, Broken>) -> Option<T> {
+        let index = self.groups.iter().position(|group| group.id == id)?;
+        match work(&mut self.groups[index]) {
+            Ok(answer) => Some(answer),
+            Err(broken) => {
+                let group = self.groups.remove(index);
+                self.rest(group, broken);
+                None
+            }
+        }
+    }
+
+    fn rest(&mut self, group: Group, Broken(problem): Broken) {
+        let files = self.end(group);
+        self.rest_files(files, problem);
+    }
+
+    fn rest_files(&mut self, files: Vec<RuleFile>, problem: String) {
+        let Some(first) = files.first() else { return };
+        self.around.log(Some(&first.name), true, &problem);
+        let rest = self
+            .rests
+            .entry(first.name.clone())
+            .and_modify(|rest| *rest = (*rest * 2).min(LONGEST_REST))
+            .or_insert(FIRST_REST);
+        self.resting.push(Resting { until: self.time.now() + *rest, files, problem });
+    }
+
+    /// Ends a group that nobody wants any more. Its code can still put things in order, such as turn off a siren that it has
+    /// just turned on.
+    fn say_goodbye(&mut self, mut group: Group) -> Vec<RuleFile> {
+        match group.stop() {
+            Ok(()) => self.do_all(&group, &["save", "log", "tell", "order"]),
+            Err(Broken(problem)) => {
+                self.do_all(&group, &["save"]);
+                let file = group.files.first().map(|file| file.name.clone());
+                self.around.log(file.as_deref(), true, &format!("It didn't end as it should: {problem}"));
+            }
+        }
+        self.end(group)
+    }
+
+    /// Ends a group. What it wanted from devices stays until something new is wanted, and its own devices are offline.
+    fn end(&mut self, group: Group) -> Vec<RuleFile> {
+        // Code that has lost its way could have given any orders.
+        self.do_all(&group, &["save", "log", "tell"]);
+        self.claims.let_go_of(group.id);
+        let mut offline = Vec::new();
+        for one in self.virtuals.values_mut().filter(|one| one.group == Some(group.id)) {
+            one.group = None;
+            one.told = without_values(&one.told);
+            offline.push(one.told.clone());
+        }
+        for told in &offline {
+            self.around.publish(file_of(&told.id), told.rows.clone(), Vec::new());
+        }
+        self.orders.retain(|_, waits| !matches!(waits, Waits::Code { group: id, .. } if *id == group.id));
+        if !offline.is_empty() {
+            self.tell_groups(Some(group.id), &offline);
+        }
+        group.files
+    }
+
+    /// Forgets the devices whose files have ended for good, or don't make them any more. And saves which ones there are.
+    fn sweep(&mut self) {
+        if !self.is_told {
+            return;
+        }
+        let rests =
+            |file: &str| self.resting.iter().flat_map(|resting| &resting.files).any(|resting| resting.name == file);
+        let is_over = |(id, one): &(&String, &Virtual)| one.group.is_none() && !rests(file_of(id));
+        let over: Vec<String> = self.virtuals.iter().filter(is_over).map(|(id, _)| id.clone()).collect();
+        for id in &over {
+            let Some(Virtual { told, .. }) = self.virtuals.remove(id) else { continue };
+            self.forget_since(&told);
+            self.around.withdraw(file_of(id), &told.rows.into_iter().map(|row| row.key).collect::<Vec<_>>());
+        }
+        if !over.is_empty() {
+            self.each(|group| group.take::<Value>("gone", &json!([over])).map(drop));
+        }
+        let now: Vec<Told> = self.virtuals.values().map(|one| without_values(&one.told)).collect();
+        if now != self.saved_virtuals {
+            self.around.save(OF_ALL, VIRTUALS, Some(json!(now)));
+            self.saved_virtuals = now;
+        }
+    }
+
+    /// Runs these files from now on, and leaves those alone that are the same as before.
+    fn change(&mut self, files: Vec<RuleFile>) {
+        let (wanted, circles) = groups(&files);
+        self.is_told = true;
+        self.circles = circles;
+        self.files = files;
+        let is_wanted = |files: &[RuleFile]| wanted.iter().any(|group| group == files);
+        let (stay, go): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.groups).into_iter().partition(|group| is_wanted(&group.files));
+        self.groups = stay;
+        for group in go {
+            for file in self.say_goodbye(group) {
+                self.rests.remove(&file.name);
+            }
+        }
+        for resting in self.resting.extract_if(.., |resting| !is_wanted(&resting.files)) {
+            self.rests.retain(|name, _| !resting.files.iter().any(|file| file.name == *name));
+        }
+        let known: Vec<Vec<RuleFile>> = self
+            .groups
+            .iter()
+            .map(|group| group.files.clone())
+            .chain(self.resting.iter().map(|resting| resting.files.clone()))
+            .collect();
+        for files in wanted.into_iter().filter(|files| !known.contains(files)) {
+            self.start(files);
+        }
+    }
+
+    fn start(&mut self, files: Vec<RuleFile>) {
+        self.last_group += 1;
+        let id = self.last_group;
+        let all = self.devices.values().chain(self.virtuals.values().map(|one| &one.told));
+        let devices: Vec<Value> = all.map(|told| self.with_since(told)).collect();
+        let (clock, store) = (self.around.clone(), self.around.clone());
+        let saved = move |file: &str| store.saved(file);
+        let before = Before {
+            place: &self.place,
+            devices: &devices,
+            offset: Rc::new(move |at| clock.offset(at)),
+            saved: &saved,
+            time: &self.time,
+        };
+        match Group::start(id, files.clone(), &before) {
+            Ok(group) => {
+                for (file, problem) in &group.problems {
+                    self.around.log(Some(file), true, problem);
+                }
+                self.groups.push(group);
+            }
+            Err(Broken(problem)) => self.rest_files(files, problem),
+        }
+    }
+
+    fn hear(&mut self, devices: Vec<Told>) {
+        for device in &devices {
+            let is_new = |row: &&Row| {
+                let before =
+                    self.devices.get(&device.id).and_then(|before| before.rows.iter().find(|one| one.key == row.key));
+                row.reachable && before.is_none_or(|before| !before.reachable)
+            };
+            let back: Vec<_> = device.rows.iter().filter(is_new).map(|row| row.key.clone()).collect();
+            back.iter().for_each(|row| self.claims.is_back(row));
+        }
+        for (row, command) in self.at_the_device(&devices) {
+            self.by_hand(&row, &command);
+        }
+        let lamps = devices.iter().flat_map(|device| &device.rows).filter(|row| self.has_gone_on(row));
+        let looks: Vec<_> = lamps.flat_map(|lamp| self.claims.looks(lamp)).map(by_keep).collect();
+        self.to_tell.extend(looks);
+        self.tell_groups(None, &devices);
+        self.devices.extend(devices.into_iter().map(|device| (device.id.clone(), device)));
+    }
+
+    /// Notes since when the parts of a device are the way they are. Being gone for a while changes nothing about that.
+    fn note_since(&mut self, told: &Told) {
+        let at = self.time.clock();
+        for row in told.rows.iter().filter(|row| row.reachable && (row.is_on.is_some() || row.state.is_some())) {
+            let known = self.since.get(&row.key);
+            if known.is_some_and(|known| (known.is_on, &known.state) == (row.is_on, &row.state)) {
+                continue;
+            }
+            let since = Since { is_on: row.is_on, state: row.state.clone(), at };
+            self.around.save(OF_ALL, &format!("{} {SINCE}", row.key), Some(json!(since)));
+            self.since.insert(row.key.clone(), since);
+        }
+    }
+
+    /// It has been the way it is for longer than this was there to see it.
+    pub fn has_been_so(&mut self, since: &BTreeMap<String, i64>) {
+        for (row, at) in since {
+            if let Some(known) = self.since.get_mut(row) {
+                known.at = known.at.min(*at);
+            }
+        }
+    }
+
+    fn forget_since(&mut self, told: &Told) {
+        for row in told.rows.iter().filter(|row| self.since.remove(&row.key).is_some()) {
+            self.around.save(OF_ALL, &format!("{} {SINCE}", row.key), None);
+        }
+    }
+
+    /// A device the way the library hears of it.
+    fn with_since(&self, told: &Told) -> Value {
+        let of = |row: &Row| Some((row.key.clone(), json!(self.since.get(&row.key)?.at)));
+        let mut value = json!(told);
+        value[SINCE] = told.rows.iter().filter_map(of).collect::<serde_json::Map<_, _>>().into();
+        value
+    }
+
+    /// Whether this is a lamp that has just gone on, or has come back with the electricity.
+    fn has_gone_on(&self, row: &Row) -> bool {
+        let is_on = |row: &Row| row.reachable && row.is_on == Some(true);
+        let before = || self.devices.values().flat_map(|told| &told.rows).find(|one| one.key == row.key);
+        row.kind == DeviceKind::Light && is_on(row) && before().is_some_and(|before| !is_on(before))
+    }
+
+    /// What somebody has set at the devices themselves, such as with a switch on the wall. Everything that rules want and
+    /// that is new, although nobody here has told the device anything.
+    fn at_the_device(&mut self, devices: &[Told]) -> Vec<(String, Command)> {
+        let now = self.time.now();
+        self.told_at.retain(|_, at| now - *at < EFFECT_OF_COVERS);
+        let mut set = Vec::new();
+        for device in devices {
+            let Some(before) = self.devices.get(&device.id) else { continue };
+            for row in device.rows.iter().filter(|row| row.reachable) {
+                let Some(before) = before.rows.iter().find(|one| one.key == row.key && one.reachable) else { continue };
+                let effect = effect_of(row.kind);
+                let is_effect = self.told_at.get(&row.key).is_some_and(|at| now - *at < effect);
+                if is_effect || self.orders.values().any(|waits| waits.row() == row.key) {
+                    continue;
+                }
+                for aspect in self.claims.wanted(&row.key).filter_map(Aspect::of) {
+                    if let (Some(before), Some(now)) = (aspect.now(before), aspect.now(row))
+                        && !are_same(&before, &now)
+                    {
+                        set.push((row.key.clone(), now));
+                    }
+                }
+            }
+        }
+        set
+    }
+
+    /// Whoever sets how a lamp looks turns it on as well, or off with a brightness of 0. Only rules don't, see
+    /// [`Order::stays_off`].
+    fn power_of_lamp(&self, row: &str, command: &Command) -> Option<Command> {
+        let mut all =
+            self.devices.values().chain(self.virtuals.values().map(|one| &one.told)).flat_map(|told| &told.rows);
+        let is_lamp = all.any(|one| one.key == row && one.kind == DeviceKind::Light);
+        let is_look = is_lamp && Aspect::of(command).is_some_and(Aspect::is_look);
+        let is_dark = command.name == "level" && command.to.as_f64().is_some_and(|level| level <= 0.);
+        is_look.then(|| Command::new(if is_dark { "off" } else { "on" }))
+    }
+
+    fn by_hand(&mut self, row: &str, command: &Command) {
+        let known = self.devices.values().flat_map(|told| &told.rows).find(|one| one.key == row);
+        let kind = known.map(|row| row.kind).unwrap_or_default();
+        let (around, clock) = (self.around.clone(), self.time.clock());
+        self.claims
+            .by_hand(row, command, self.time.now(), |rule| until(rule, kind, command, clock, |at| around.offset(at)));
+    }
+
+    /// Keeps and shows what is set by hand, if that has changed.
+    fn look_at_hands(&mut self) {
+        let of =
+            |row: &str| self.devices.values().flat_map(|told| &told.rows).find(|one| one.key == row && one.reachable);
+        self.claims.agree(self.time.now(), |row| of(row).map(|row| (row.clone(), effect_of(row.kind))));
+        let hands = self.claims.hands(self.is_told);
+        if hands != self.hands {
+            self.around.save(OF_ALL, HANDS, (!hands.is_empty()).then(|| json!(hands)));
+            self.hands = hands;
+        }
+        if !self.is_told {
+            return;
+        }
+        let shown = self.claims.shown();
+        for row in self.by_hand.keys().filter(|row| !shown.contains_key(*row)) {
+            self.around.by_hand(row, None);
+        }
+        for (row, by_hand) in &shown {
+            if self.by_hand.get(row) != Some(by_hand) {
+                self.around.by_hand(row, Some(by_hand.clone()));
+            }
+        }
+        self.by_hand = shown;
+    }
+
+    /// Tells the groups about devices, except the one that has made them. A file that uses one that is something else now
+    /// starts again with it.
+    fn tell_groups(&mut self, except: Option<u64>, devices: &[Told]) {
+        let mut again = Vec::new();
+        devices.iter().for_each(|told| self.note_since(told));
+        let given = json!([devices.iter().map(|told| self.with_since(told)).collect::<Vec<_>>()]);
+        self.each(|group| {
+            if Some(group.id) == except {
+                return Ok(());
+            }
+            let changed: Vec<String> = group.take("hear", &given)?;
+            if group.files.iter().flat_map(|file| &file.devices).any(|name| changed.contains(name)) {
+                again.push(group.id);
+            }
+            Ok(())
+        });
+        for id in again {
+            let Some(index) = self.groups.iter().position(|group| group.id == id) else { continue };
+            let group = self.groups.remove(index);
+            let files = self.end(group);
+            // The devices have to be known first.
+            self.devices
+                .extend(devices.iter().filter(|_| except.is_none()).map(|device| (device.id.clone(), device.clone())));
+            self.start(files);
+        }
+    }
+
+    fn act(&mut self, row: &str, command: &Command) -> bool {
+        self.maker(row)
+            .flatten()
+            .and_then(|group| self.with(group, |group| group.take("act", &json!([row, command]))))
+            .unwrap_or(false)
+    }
+
+    /// Whether a `keep` wants something of this part of a device right now.
+    pub fn decides(&self, row: &str, aspect: Aspect) -> bool {
+        self.claims.wanted(row).any(|command| Aspect::of(command) == Some(aspect))
+    }
+
+    /// The group with the virtual device that a row is a part of. `None` inside if it doesn't run.
+    fn maker(&self, row: &str) -> Option<Option<u64>> {
+        self.virtuals.values().find(|one| one.told.rows.iter().any(|one| one.key == row)).map(|one| one.group)
+    }
+
+    fn overview(&mut self) -> Vec<FileNow> {
+        let mut all: BTreeMap<String, FileNow> = BTreeMap::new();
+        for file in &self.files {
+            all.insert(file.name.clone(), FileNow { file: file.name.clone(), ..FileNow::default() });
+        }
+        let mut found: Vec<(u64, FileNow)> = Vec::new();
+        self.each(|group| {
+            let id = group.id;
+            found.extend(group.take::<Vec<FileNow>>("overview", &json!([]))?.into_iter().map(|now| (id, now)));
+            Ok(())
+        });
+        for (group, mut now) in found {
+            for rule in &mut now.rules {
+                let claim = rule["claim"].as_u64().map(|number| ClaimId { group, number });
+                if let Some(file) = claim.and_then(|claim| self.claims.instead_of(claim)) {
+                    rule["decidedBy"] = file.into();
+                }
+            }
+            all.insert(now.file.clone(), now);
+        }
+        let mut problem = |file: &str, words: &str| {
+            if let Some(now) = all.get_mut(file) {
+                now.problem = Some(words.to_owned());
+            }
+        };
+        self.circles.iter().for_each(|(file, words)| problem(file, words));
+        self.groups.iter().flat_map(|group| &group.problems).for_each(|(file, words)| problem(file, words));
+        for resting in &self.resting {
+            resting.files.iter().for_each(|file| problem(&file.name, &resting.problem));
+        }
+        self.files.iter().filter_map(|file| all.remove(&file.name)).collect()
+    }
+
+    /// Does what the rules want, until none of them wants anything more.
+    fn settle(&mut self) {
+        // A rule that answers another one could go on forever, and people want to change things meanwhile.
+        const ROUNDS: usize = 100;
+        for _ in 0..ROUNDS {
+            let ids: Vec<u64> = self.groups.iter().map(|group| group.id).collect();
+            let mut later = VecDeque::new();
+            for id in ids {
+                let Some(index) = self.groups.iter().position(|group| group.id == id) else { continue };
+                let did = self.groups[index].did();
+                for did in did {
+                    self.do_one(id, did, &mut later);
+                }
+            }
+            let has_news = !later.is_empty();
+            for later in later {
+                self.do_later(later);
+            }
+            let there: HashSet<&str> = self
+                .devices
+                .values()
+                .flat_map(|told| &told.rows)
+                .filter(|row| row.reachable)
+                .map(|row| row.key.as_str())
+                .collect();
+            let (tell, save) = self.claims.settle(|row| there.contains(row));
+            for (Place { row, state }, command) in save {
+                self.around.save(OF_ALL, &format!("{row} {state}"), command.map(|command| json!(command)));
+            }
+            self.to_tell.extend(tell.into_iter().map(by_keep));
+            self.tell_devices();
+            if !has_news {
+                self.look_at_hands();
+                return self.sweep();
+            }
+        }
+        tracing::warn!("The rules keep answering each other");
+    }
+
+    /// Has the devices do what came together in one round. A lamp first hears how it should look and then goes on, so that
+    /// nobody is dazzled at night.
+    fn tell_devices(&mut self) {
+        let mut all = std::mem::take(&mut self.to_tell);
+        let lamps: Vec<Row> = {
+            let rows = self.devices.values().flat_map(|told| &told.rows).filter(|row| row.kind == DeviceKind::Light);
+            rows.filter(|row| all.iter().any(|one| one.row == row.key)).cloned().collect()
+        };
+        for lamp in lamps {
+            let (mut of_lamp, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|one| one.row == lamp.key);
+            all = rest;
+            let has = |of_lamp: &[ToSend], name: &str| of_lamp.iter().any(|one| one.command.name == name);
+            let goes_on = has(&of_lamp, "on") && !has(&of_lamp, "off");
+            if goes_on {
+                let looks = self.claims.looks(&lamp).into_iter().map(by_keep);
+                let looks: Vec<_> =
+                    looks.filter(|look| !of_lamp.iter().any(|one| one.aspect() == look.aspect())).collect();
+                of_lamp.extend(looks);
+            }
+            for one in &mut of_lamp {
+                let is_look = one.aspect().is_some_and(Aspect::is_look);
+                // Some lamps don't listen while they are off, and these go on right away with the right brightness.
+                one.stays_off = is_look && !(goes_on && one.aspect() == Some(Aspect::Level));
+            }
+            // One that blinks does so in its own order.
+            if goes_on || !has(&of_lamp, "on") {
+                of_lamp.sort_by_key(|one| match one.command.name.as_str() {
+                    "off" => 0,
+                    "level" => 2,
+                    "on" => 3,
+                    _ => 1,
+                });
+            }
+            all.extend(of_lamp);
+        }
+        for ToSend { row, command, stays_off, waits, origin } in all {
+            self.last_order += 1;
+            self.orders.insert(self.last_order, waits);
+            self.around.order(Order { id: self.last_order, row, command, stays_off, origin });
+        }
+    }
+
+    /// What a group did before it ended, as far as it is still of interest.
+    fn do_all(&mut self, group: &Group, of_interest: &[&str]) {
+        let mut later = VecDeque::new();
+        for did in group.did() {
+            if of_interest.contains(&did.what.as_str()) {
+                self.do_one(group.id, did, &mut later);
+            }
+        }
+        later.into_iter().for_each(|later| self.do_later(later));
+    }
+
+    fn do_one(&mut self, group: u64, Did { what, given }: Did, later: &mut VecDeque<Later>) {
+        let mut given = given.into_iter();
+        let mut next = || given.next().unwrap_or_default();
+        let text = |value: Value| value.as_str().map(str::to_owned).unwrap_or_default();
+        match what.as_str() {
+            "order" => {
+                let (number, row, command, origin) =
+                    (next().as_u64().unwrap_or_default(), text(next()), next(), next());
+                let Some(command) = read::<Command>(command) else { return };
+                later.push_back(Later::Order {
+                    group,
+                    number,
+                    row,
+                    command,
+                    origin: serde_json::from_value(origin).ok(),
+                });
+            }
+            "claim" => {
+                #[derive(Deserialize)]
+                struct Asked {
+                    file: String,
+                    at: Option<String>,
+                    row: String,
+                    state: String,
+                    #[serde(default, rename = "byHand")]
+                    by_hand: Option<HowLong>,
+                    #[serde(default)]
+                    priority: Priority,
+                    #[serde(default, rename = "failSafe")]
+                    fail_safe: Option<String>,
+                }
+                let (number, of, wanted) = (next().as_u64().unwrap_or_default(), next(), next());
+                let Some(of) = read::<Asked>(of) else { return };
+                let wish = match wanted {
+                    Value::Null => Wish::Nothing,
+                    unknown if unknown.get("unknown").is_some() => Wish::Unknown,
+                    command => read(command).map_or(Wish::Unknown, Wish::Wants),
+                };
+                let order = (self.files.iter().position(|file| file.name == of.file).unwrap_or(usize::MAX), number);
+                let place = Place { row: of.row, state: of.state };
+                let is_fail_safe = of.fail_safe.is_some();
+                let of = Of { file: of.file, at: of.at, by_hand: of.by_hand, priority: of.priority, is_fail_safe };
+                self.claims.set(ClaimId { group, number }, order, of, place, wish, self.time.now());
+            }
+            "letGo" => self.claims.let_go(ClaimId { group, number: next().as_u64().unwrap_or_default() }),
+            "publish" => {
+                let (file, rows, values) = (text(next()), next(), next());
+                let rows: Vec<Row> = read(rows).unwrap_or_default();
+                let values = read(values).unwrap_or_default();
+                let Some(first) = rows.first() else { return };
+                let told = Told {
+                    id: first.key.clone(),
+                    name: first.name.clone(),
+                    known_as: String::new(),
+                    rows: rows.clone(),
+                };
+                let is_news = self.virtuals.get(&told.id).is_none_or(|known| known.told != told);
+                self.virtuals.insert(told.id.clone(), Virtual { group: Some(group), told: told.clone() });
+                if is_news {
+                    later.push_back(Later::Tell { group, told });
+                }
+                self.around.publish(&file, rows, values);
+            }
+            "withdraw" => {
+                let file = text(next());
+                let keys: Vec<String> = serde_json::from_value(next()).unwrap_or_default();
+                if let Some(first) = keys.first()
+                    && self.virtuals.remove(first).is_some()
+                {
+                    later.push_back(Later::Forget { id: first.clone() });
+                }
+                self.around.withdraw(&file, &keys);
+            }
+            "save" => {
+                let (file, name, value) = (text(next()), text(next()), next());
+                self.around.save(&file, &name, Some(value).filter(|value| !value.is_null()));
+            }
+            "tell" => {
+                let (file, whom, words) = (text(next()), text(next()), text(next()));
+                self.around.tell(&file, &whom, &words);
+            }
+            "log" => {
+                let (file, level, words) = (next(), text(next()), text(next()));
+                self.around.log(file.as_str(), level == "error", &words);
+            }
+            _ => tracing::warn!(what, "The library wants something that nobody knows"),
+        }
+    }
+
+    fn do_later(&mut self, later: Later) {
+        match later {
+            Later::Tell { group, told } => self.tell_groups(Some(group), &[told]),
+            Later::Forget { id } => self.each(|group| group.take::<Value>("gone", &json!([[id]])).map(drop)),
+            Later::Order { group, number, row, command, origin } => {
+                let answer = |this: &mut Self, problem: Option<&str>| {
+                    this.with(group, |group| group.take::<Value>("answered", &json!([number, problem])).map(drop));
+                };
+                if let Some(maker) = self.maker(&row) {
+                    let did = self.act(&row, &command);
+                    let why = if maker.is_some() {
+                        "It doesn't know how to do that."
+                    } else {
+                        "The file that makes this device doesn't run."
+                    };
+                    return answer(self, (!did).then_some(why));
+                }
+                let known = self.devices.values().flat_map(|told| &told.rows).find(|one| one.key == row);
+                match known {
+                    None => answer(self, Some("This device isn't there any more.")),
+                    // Somebody could stand under the gate. The types don't have these, and this is for everything else.
+                    Some(known) if known.careful.contains(&command.name) => {
+                        answer(self, Some("Only people can do this."))
+                    }
+                    Some(known) if self.claims.forbids(&row, &command) => {
+                        let words = format!("{} isn't changed, because another automation has priority", known.name);
+                        let file = origin.as_ref().map(|origin| origin.file.as_str());
+                        self.around.log(file, false, &words);
+                        answer(self, Some("Another automation has priority for this device."))
+                    }
+                    Some(_) => {
+                        self.claims.is_told(&row, &command);
+                        let waits = Waits::Code { group, number, row: row.clone() };
+                        self.to_tell.push(ToSend { row, command, stays_off: false, waits, origin });
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// For how long whatever a device says may be what comes of the last thing that it was told.
+pub(crate) fn effect_of(kind: DeviceKind) -> Duration {
+    if kind == DeviceKind::Cover { EFFECT_OF_COVERS } else { EFFECT }
+}
+
+/// How long something holds that was set by hand at this moment. A rule may say so. If not, it depends on what is likely:
+/// somebody wants it warmer for the evening, and has forgotten the lamp in the cellar by the next day.
+fn until(rule: Option<&HowLong>, kind: DeviceKind, command: &Command, now: i64, offset: impl Fn(i64) -> i32) -> Until {
+    let next = |minutes: i64, after: i64| {
+        let shown = |at: i64| at + i64::from(offset(at)) * 60_000;
+        let day = shown(now + after).div_euclid(DAY) * DAY;
+        let today = day + minutes * 60_000;
+        let next = if today > shown(now + after) { today } else { today + DAY };
+        // The clocks may change until then.
+        Until::Time(next - i64::from(offset(next - i64::from(offset(next)) * 60_000)) * 60_000)
+    };
+    match rule {
+        Some(HowLong::For(time)) => return Until::Time(now + time.max(&0)),
+        Some(HowLong::Until(time)) => {
+            let parts = time
+                .split_once(':')
+                .and_then(|(hours, minutes)| Some((hours.parse::<i64>().ok()?, minutes.parse::<i64>().ok()?)));
+            return parts.map_or(Until::Change, |(hours, minutes)| next(hours * 60 + minutes, 0));
+        }
+        None => {}
+    }
+    match (kind, Aspect::of(command)) {
+        (DeviceKind::Climate, _) | (_, Some(Aspect::Target)) => Until::Time(now + 3 * HOUR),
+        // Nobody wants a lamp that turns on in the middle of the night, or a blind that moves.
+        (_, Some(Aspect::Power)) if command.name == "off" => Until::Change,
+        (DeviceKind::Cover | DeviceKind::Valve | DeviceKind::Setting, _) => Until::Change,
+        _ => next(4 * 60, 3 * HOUR),
+    }
+}
+
+/// Each device has the name of its file and a slash at the beginning.
+fn file_of(key: &str) -> &str {
+    key.split('/').next().unwrap_or_default()
+}
+
+/// What it is, but not how it is.
+fn without_values(told: &Told) -> Told {
+    let rows = told.rows.iter().map(|Row { key, name, kind, what, can, careful, details, .. }| Row {
+        key: key.clone(),
+        name: name.clone(),
+        kind: *kind,
+        what: what.clone(),
+        can: can.clone(),
+        careful: careful.clone(),
+        details: details.clone(),
+        reachable: false,
+        ..Row::default()
+    });
+    Told { id: told.id.clone(), name: told.name.clone(), known_as: told.known_as.clone(), rows: rows.collect() }
+}
+
+/// Both sides are made together, so something that can't be read is a mistake in one of them.
+fn read<T: serde::de::DeserializeOwned>(value: Value) -> Option<T> {
+    T::deserialize(&value)
+        .inspect_err(|error| tracing::error!(%error, %value, "The library said something that isn't clear"))
+        .ok()
+}
+
+/// What reaches other groups, and so can't happen in the middle of one.
+enum Later {
+    Tell { group: u64, told: Told },
+    Forget { id: String },
+    Order { group: u64, number: u64, row: String, command: Command, origin: Option<Origin> },
+}
+
+/// The files that belong together, each after those that it uses. And those that can't run, because they use each other in
+/// a circle, with why.
+fn groups(files: &[RuleFile]) -> (Vec<Vec<RuleFile>>, BTreeMap<String, String>) {
+    let by_name: HashMap<&str, usize> =
+        files.iter().enumerate().map(|(index, file)| (file.name.as_str(), index)).collect();
+    let uses = |index: usize| files[index].imports.iter().filter_map(|name| by_name.get(name.as_str()).copied());
+    let mut leader: Vec<usize> = (0..files.len()).collect();
+    fn leads(leader: &mut [usize], mut index: usize) -> usize {
+        while leader[index] != index {
+            leader[index] = leader[leader[index]];
+            index = leader[index];
+        }
+        index
+    }
+    for index in 0..files.len() {
+        for other in uses(index) {
+            let (one, other) = (leads(&mut leader, index), leads(&mut leader, other));
+            leader[one.max(other)] = one.min(other);
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<RuleFile>> = BTreeMap::new();
+    let mut placed = vec![false; files.len()];
+    // As often as there are files, each one is found whose own are all there.
+    loop {
+        let mut is_new = false;
+        for index in 0..files.len() {
+            if !placed[index] && uses(index).all(|other| placed[other]) {
+                (placed[index], is_new) = (true, true);
+                groups.entry(leads(&mut leader, index)).or_default().push(files[index].clone());
+            }
+        }
+        if !is_new {
+            break;
+        }
+    }
+    let left = files.iter().zip(&placed).filter(|(_, is_placed)| !**is_placed);
+    let circles = left.map(|(file, _)| {
+        (
+            file.name.clone(),
+            "This uses another file that uses this one. Move what both need into a third file.".to_owned(),
+        )
+    });
+    (groups.into_values().collect(), circles.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::Map;
+
+    use super::*;
+
+    /// Writes down what devices are told.
+    #[derive(Clone, Default)]
+    struct Heard(Arc<Mutex<Vec<String>>>);
+
+    impl Around for Heard {
+        fn order(&self, order: Order) {
+            self.0.lock().unwrap().push(order.command.name);
+        }
+        fn stay_on(&self, file: &str, row: &str, time: Duration) {
+            self.0.lock().unwrap().push(format!("{file}: {row} for {} min", time.as_secs() / 60));
+        }
+        fn publish(&self, _: &str, _: Vec<Row>, _: Vec<Shown>) {}
+        fn withdraw(&self, _: &str, _: &[String]) {}
+        fn saved(&self, _: &str) -> Map<String, Value> {
+            Map::new()
+        }
+        fn save(&self, _: &str, _: &str, _: Option<Value>) {}
+        fn by_hand(&self, _: &str, _: Option<ByHand>) {}
+        fn tell(&self, _: &str, _: &str, _: &str) {}
+        fn log(&self, file: Option<&str>, _: bool, words: &str) {
+            self.0.lock().unwrap().push(format!("{}! {words}", file.unwrap_or_default()));
+        }
+        fn offset(&self, _: i64) -> i32 {
+            0
+        }
+    }
+
+    /// Runs one file while time is only played.
+    struct Evening {
+        heard: Heard,
+        time: Time,
+        engine: Engine<Heard>,
+    }
+
+    impl Evening {
+        fn new(file: RuleFile, devices: Vec<Told>) -> Self {
+            Self::with(vec![file], devices)
+        }
+
+        fn with(files: Vec<RuleFile>, devices: Vec<Told>) -> Self {
+            let (heard, time) = (Heard::default(), Time::played(0));
+            let mut engine = Engine::new(heard.clone(), time.clone());
+            engine.take(Do::Hear(devices));
+            engine.take(Do::Files(files));
+            engine.go_on();
+            Self { heard, time, engine }
+        }
+
+        /// A device says something else.
+        fn hear(&mut self, device: Told) -> Vec<String> {
+            self.engine.take(Do::Hear(vec![device]));
+            self.engine.go_on();
+            self.told()
+        }
+
+        /// What devices were told until this minute.
+        fn until(&mut self, minute: i64) -> Vec<String> {
+            let end = minute * 60_000;
+            while let Some(next) = self.engine.next().map(|at| self.time.clock_at(at)).filter(|next| *next <= end) {
+                self.time.jump(next);
+                self.engine.go_on();
+            }
+            self.time.jump(end);
+            self.told()
+        }
+
+        fn told(&mut self) -> Vec<String> {
+            for order in self.engine.orders.keys().copied().collect::<Vec<_>>() {
+                self.engine.take(Do::Answered { order, problem: None });
+            }
+            std::mem::take(&mut *self.heard.0.lock().unwrap())
+        }
+    }
+
+    fn switch(name: &str, is_on: bool, reachable: bool) -> Told {
+        let row = Row {
+            key: format!("{name}/1"),
+            name: name.into(),
+            kind: DeviceKind::Switch,
+            is_on: Some(is_on),
+            can: vec!["on".into(), "off".into()],
+            reachable,
+            ..Row::default()
+        };
+        Told { id: name.into(), name: name.into(), known_as: name.into(), rows: vec![row] }
+    }
+
+    const STAYS: &str = "warm: heater/1 for 30 min";
+
+    /// A heater that is on while the window is closed.
+    fn heater(rest_of_file: &str) -> Evening {
+        let code = format!(
+            "import {{ keep }} from \"home\";\nimport {{ heater, window }} from \"devices\";\n\
+            keep(heater.isOn, () => !window.isOn(), {{ failSafe: \"off\" }});\n{rest_of_file}"
+        );
+        let file = RuleFile {
+            name: "warm".into(),
+            version: "1".into(),
+            code,
+            devices: vec!["heater".into(), "window".into()],
+            ..RuleFile::default()
+        };
+        let mut evening = Evening::new(file, vec![switch("heater", false, true), switch("window", false, true)]);
+        assert_eq!(evening.told(), ["on"]);
+        // It hears that it may stay on, and then again and again.
+        assert_eq!(evening.hear(switch("heater", true, true)), [STAYS]);
+        assert!(evening.until(9).is_empty());
+        assert_eq!(evening.until(20), [STAYS, STAYS]);
+        evening
+    }
+
+    #[test]
+    fn a_heater_does_not_stay_on_without_the_hub() {
+        let mut evening = heater("");
+        assert!(evening.hear(switch("heater", true, false)).is_empty());
+        assert!(evening.until(80).is_empty());
+        // It turned itself off, and goes on again, but not at once.
+        assert!(evening.hear(switch("heater", false, true)).is_empty());
+        assert!(evening.until(84).is_empty());
+        assert_eq!(evening.until(85), ["on"]);
+        assert_eq!(evening.hear(switch("heater", true, true)), [STAYS]);
+        evening.until(86);
+        // Somebody turns it off, and that is how it stays.
+        assert!(evening.hear(switch("heater", false, true)).is_empty());
+        assert!(evening.until(200).is_empty());
+    }
+
+    #[test]
+    fn a_heater_goes_off_when_a_sensor_is_silent() {
+        let mut evening = heater("");
+        assert!(evening.hear(switch("window", false, false)).is_empty());
+        assert_eq!(evening.until(34), [STAYS]);
+        assert_eq!(evening.until(35), ["warm! heater is off to be safe, because a sensor doesn't answer", "off"]);
+        // It didn't hear that, and then it isn't told that it may stay on either.
+        assert!(evening.until(60).is_empty());
+        assert!(evening.hear(switch("heater", false, true)).is_empty());
+        assert!(evening.until(90).is_empty());
+        assert_eq!(evening.hear(switch("window", false, true)), ["on"]);
+    }
+
+    #[test]
+    fn a_heater_goes_off_when_its_automation_breaks() {
+        let mut evening = heater("");
+        // It has broken several times before, so it rests for an hour.
+        evening.engine.rests.insert("warm".into(), LONGEST_REST);
+        let group = evening.engine.groups.remove(0);
+        evening.engine.rest(group, Broken("No memory left".into()));
+        evening.engine.go_on();
+        assert_eq!(evening.until(49), ["warm! No memory left"]);
+        let words = "warm! heater is off to be safe, because this automation doesn't work";
+        assert_eq!(evening.until(50), [words, "off"]);
+        assert!(evening.hear(switch("heater", false, true)).is_empty());
+        assert!(evening.until(79).is_empty());
+        assert_eq!(evening.until(80), ["on"]);
+    }
+
+    #[test]
+    fn a_heater_stays_on_when_somebody_deletes_its_automation() {
+        let mut evening = heater("");
+        evening.engine.take(Do::Files(Vec::new()));
+        assert_eq!(evening.until(30), [STAYS]);
+        assert!(evening.hear(switch("heater", false, true)).is_empty());
+        assert!(evening.until(90).is_empty());
+    }
+
+    /// A rule in the middle of a wait, and everything else that an automation can have.
+    const BUSY: &str = r#"import { at, computed, delayAsync, devices, keep, observable, Switch, whenever } from "home";
+import { heater, horn, window } from "devices";
+
+class Siren extends Switch {
+  isOn = observable(false);
+  dispose() {
+    super.dispose();
+    console.log("the siren is gone");
+  }
+}
+
+export const isOut = observable(false, { label: "Nobody is here" });
+export const siren = new Siren("Siren");
+const isOpen = computed(() => window.isOn() && !isOut());
+keep(heater.isOn, isOpen);
+whenever(at("23:00"), () => heater.turnOff());
+whenever(() => window.isOn(), async () => {
+  for (const one of devices.of(Switch)) whenever(() => one.isOn(), () => {}, { label: "One is on" });
+  horn.turnOn();
+  try {
+    await delayAsync("5 min");
+  } finally {
+    horn.turnOff();
+    await delayAsync("1 min");
+    console.log("nobody waits for this");
+  }
+}, { label: "Alarm" });
+"#;
+
+    fn busy(version: &str) -> RuleFile {
+        let devices = ["heater", "horn", "window"].map(Into::into).to_vec();
+        RuleFile { name: "busy".into(), version: version.into(), code: BUSY.into(), devices, ..RuleFile::default() }
+    }
+
+    #[test]
+    fn nothing_is_left_of_an_automation_that_is_gone() {
+        let devices = [("heater", false), ("horn", false), ("window", true)];
+        let mut evening = Evening::new(busy("1"), devices.map(|(name, is_on)| switch(name, is_on, true)).to_vec());
+        assert_eq!(evening.told(), ["on", "on"]);
+        for version in ["2", "3"] {
+            let engine = evening.engine.groups[0].is_there();
+            assert!(engine.upgrade().is_some() && evening.engine.next().is_some());
+            evening.engine.take(Do::Files(vec![busy(version)]));
+            assert!(engine.upgrade().is_none(), "the engine of the version before is still there");
+            evening.engine.go_on();
+            // The old one puts things in order, and the new one begins anew. The heater is on already.
+            assert_eq!(evening.told(), ["busy! the siren is gone", "off", "on"]);
+        }
+        let engine = evening.engine.groups[0].is_there();
+        evening.engine.take(Do::Files(Vec::new()));
+        evening.engine.go_on();
+        assert_eq!(evening.told(), ["busy! the siren is gone", "off"]);
+        assert!(engine.upgrade().is_none());
+        assert_eq!(Rc::strong_count(&evening.engine.around), 1);
+        let Engine {
+            files, groups, resting, rests, virtuals, saved_virtuals, orders, watched, to_tell, claims, ..
+        } = &evening.engine;
+        assert!(files.is_empty() && groups.is_empty() && resting.is_empty() && rests.is_empty());
+        assert!(virtuals.is_empty() && saved_virtuals.is_empty() && orders.is_empty());
+        assert!(watched.is_empty() && to_tell.is_empty() && claims.has_none());
+        assert_eq!(evening.engine.next(), None, "there is still a timer");
+        // Whatever happens now, it is nobody's business.
+        assert!(evening.hear(switch("window", false, true)).is_empty());
+        assert!(evening.hear(switch("window", true, true)).is_empty());
+        assert!(evening.until(2 * 24 * 60).is_empty());
+    }
+
+    #[test]
+    fn an_automation_that_never_ends_is_ended() {
+        let code = r#"import { delayAsync, whenever } from "home";
+import { heater, window } from "devices";
+whenever(() => window.isOn(), async () => {
+  try {
+    await delayAsync("5 min");
+  } finally {
+    for (;;) heater.turnOn();
+  }
+}, { label: "Lost" });
+"#;
+        let file = RuleFile { code: code.into(), ..busy("1") };
+        let mut evening = Evening::new(file, vec![switch("heater", false, true), switch("window", true, true)]);
+        evening.engine.take(Do::Files(Vec::new()));
+        evening.engine.go_on();
+        let told = evening.told();
+        let said = "busy! It didn't end as it should: This gave more than 1000 commands at once, so it was stopped.";
+        assert_eq!(told.iter().take(5).collect::<Vec<_>>(), [said]);
+        assert!(evening.engine.groups.is_empty() && evening.engine.orders.is_empty());
+    }
+
+    #[test]
+    fn how_long_something_holds_that_was_set_by_hand() {
+        // 1 January 1970, 21:00 at home.
+        let (now, offset) = (20 * HOUR, |_| 60);
+        let usual = |kind, name: &str| until(None, kind, &Command::new(name), now, offset);
+        assert_eq!(usual(DeviceKind::Light, "on"), Until::Time(27 * HOUR));
+        assert_eq!(usual(DeviceKind::Light, "off"), Until::Change);
+        assert_eq!(usual(DeviceKind::Cover, "open"), Until::Change);
+        assert_eq!(usual(DeviceKind::Climate, "target"), Until::Time(now + 3 * HOUR));
+        // Shortly before four, it's until the next day.
+        assert_eq!(until(None, DeviceKind::Light, &Command::new("on"), 26 * HOUR, offset), Until::Time(51 * HOUR));
+        let rule = |rule| until(Some(&rule), DeviceKind::Light, &Command::new("off"), now, offset);
+        assert_eq!(rule(HowLong::For(HOUR)), Until::Time(now + HOUR));
+        assert_eq!(rule(HowLong::Until("22:30".into())), Until::Time(21 * HOUR + HOUR / 2));
+        assert_eq!(rule(HowLong::Until("21:00".into())), Until::Time(44 * HOUR));
+        assert_eq!(rule(HowLong::Until("next change".into())), Until::Change);
+    }
+
+    fn motion(is_on: bool) -> Told {
+        let mut told = switch("hall", is_on, true);
+        (told.rows[0].kind, told.rows[0].what, told.rows[0].can) = (DeviceKind::Sensor, Some("motion".into()), vec![]);
+        told
+    }
+
+    fn file(name: &str, code: &str) -> RuleFile {
+        let devices = ["lamp", "hall"].into_iter().filter(|name| code.contains(*name)).collect::<Vec<_>>();
+        let code = format!(
+            "import {{ every, keep, whenever }} from \"home\";\nimport {{ {} }} from \"devices\";\n{code}",
+            devices.join(", ")
+        );
+        let devices = devices.into_iter().map(str::to_owned).collect();
+        RuleFile { name: name.into(), version: "1".into(), code, devices, ..RuleFile::default() }
+    }
+
+    /// The lamp is on while somebody moves, and for five minutes after that.
+    fn with_motion(options: &str) -> RuleFile {
+        file("light", &format!("keep(lamp.isOn, () => !hall.hasMotion.hasBeenFalseFor(\"5 min\")(){options});"))
+    }
+
+    #[test]
+    fn a_light_stays_on_for_five_minutes_after_the_last_motion() {
+        let mut evening = Evening::new(with_motion(""), vec![switch("lamp", false, true), motion(false)]);
+        assert_eq!(evening.told(), ["on"], "nobody knows yet whether somebody was there a minute ago");
+        evening.hear(switch("lamp", true, true));
+        assert_eq!(evening.until(10), ["off"]);
+        evening.hear(switch("lamp", false, true));
+        assert_eq!(evening.hear(motion(true)), ["on"]);
+        evening.hear(switch("lamp", true, true));
+        evening.until(12);
+        evening.hear(motion(false));
+        assert!(evening.until(16).is_empty());
+        // Any motion begins the five minutes anew.
+        evening.hear(motion(true));
+        evening.hear(motion(false));
+        assert!(evening.until(20).is_empty());
+        assert_eq!(evening.until(21), ["off"]);
+        evening.hear(switch("lamp", false, true));
+
+        // It is saved again, and the sensor is gone for a moment. Nobody has moved.
+        evening.until(40);
+        let again = RuleFile { version: "2".into(), ..with_motion(", { label: \"Light\" }") };
+        evening.engine.take(Do::Files(vec![again]));
+        evening.engine.go_on();
+        assert!(evening.told().is_empty());
+        let mut gone = motion(false);
+        gone.rows[0].reachable = false;
+        evening.hear(gone);
+        evening.until(41);
+        assert!(evening.hear(motion(false)).is_empty());
+        assert!(evening.until(60).is_empty());
+    }
+
+    #[test]
+    fn a_rule_with_priority_decides_before_all_others() {
+        let others = || {
+            let mode = file("away", "keep(lamp.isOn, () => false);");
+            vec![mode, file("night", "whenever(every(\"30 min\"), () => lamp.turnOff());")]
+        };
+        let at_29 = |light: RuleFile| {
+            let mut files = others();
+            files.push(light);
+            let mut evening = Evening::with(files, vec![switch("lamp", false, true), motion(false)]);
+            evening.until(29);
+            (evening.hear(motion(true)), evening)
+        };
+        let (told, mut evening) = at_29(with_motion(""));
+        assert!(told.is_empty(), "the older one decides");
+        let decided_by = |evening: &mut Evening| -> Vec<Option<String>> {
+            let all = evening.engine.overview();
+            let rules = all.iter().flat_map(|file| &file.rules).filter(|rule| rule["kind"] == "keep");
+            rules.map(|rule| rule["decidedBy"].as_str().map(str::to_owned)).collect()
+        };
+        assert_eq!(decided_by(&mut evening), [None, Some("away".into())]);
+
+        let (told, mut evening) = at_29(with_motion(", { priority: \"high\" }"));
+        assert_eq!(told, ["on"]);
+        assert_eq!(decided_by(&mut evening), [Some("light".into()), None]);
+        evening.hear(switch("lamp", true, true));
+        assert_eq!(evening.until(31), ["night! lamp isn't changed, because another automation has priority"]);
+        evening.hear(motion(false));
+        assert_eq!(evening.until(36), ["off"]);
+        evening.hear(switch("lamp", false, true));
+        evening.hear(motion(true));
+        evening.hear(switch("lamp", true, true));
+        // Somebody turns it off by hand, and no rule is stronger than that.
+        evening.engine.take(Do::ByHand { row: "lamp/1".into(), command: Command::new("off") });
+        evening.engine.go_on();
+        evening.hear(switch("lamp", false, true));
+        assert!(evening.until(59).is_empty());
+    }
+}

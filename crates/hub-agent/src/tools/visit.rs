@@ -6,6 +6,7 @@
 
 use hub_protocol::{
     ai::{Answer, SignIn, WaitsFor, WebsiteRight},
+    children::ChildArea,
     wiki::Topic,
 };
 use hub_words::shortened;
@@ -78,6 +79,7 @@ impl Job for VisitSite {
                                  everything that you need there and name all of it, so that they sign in once. Then use \
                                  the page with browser_use. browser_sites lists where they have signed in before.";
     const CHANGES: bool = true;
+    const CARE: Option<ChildArea> = Some(ChildArea::Websites);
 
     fn title(input: &Self::Input) -> String {
         let site = Some(&*input.site).filter(|site| site.contains(['.', ':'])).and_then(hub_sites::host);
@@ -108,6 +110,20 @@ impl Job for VisitSite {
             || known.goes_alone()
             || is_still_in(work, &known).await?;
         Ok(is_in.then_some(request))
+    }
+
+    /// Only for a website that they have never used here.
+    async fn care(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        let site = match place(work, &input.site).await? {
+            Some(Place { known: Some(_), .. }) => return Self::permission(work, input).await,
+            Some(Place { address, .. }) => hub_sites::readable(&hub_sites::site(&address).unwrap_or_default()),
+            None => return Err(Failure("Ask which website it is".into())),
+        };
+        Ok(Some(Request {
+            question: format!("Sign in to {site}?"),
+            details: input.why.trim().into(),
+            ..Request::default()
+        }))
     }
 
     async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {

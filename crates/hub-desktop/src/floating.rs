@@ -258,8 +258,8 @@ impl<V: Render> Render for Around<V> {
             .text_body(&style)
             .text_color(style.colors.text)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| close(kind, window, cx))
+            .child(glides())
             .child(self.inside.clone())
             .children(menu_layer(window, cx))
-            .child(glides())
     }
 }

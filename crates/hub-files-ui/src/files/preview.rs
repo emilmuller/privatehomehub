@@ -170,7 +170,8 @@ impl Explorer {
             _ if pages.is_some() => div().size_full().children(pages).into_any_element(),
             (Some(it), _) => {
                 let corners = Corners { bottom_left: radius, bottom_right: radius, ..Default::default() };
-                let picture = whole(&it, true, corners, &self.pictures, window, cx);
+                let long = Some(px(width.max(height)));
+                let picture = whole(&it, long, corners, &self.pictures, window, cx);
                 let play = it.video.then(|| self.play_button(&file, cx));
                 div().relative().size_full().child(picture).children(play).into_any_element()
             }

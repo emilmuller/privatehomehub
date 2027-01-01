@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use hub_app::{For, PICTURES, ask_file, awaited, on_awaited};
 use hub_calls::{Behind, Look, Scene};
-use hub_ui::{ActiveStyle, Button, Icon, Notice, StyledText, Tone, on_off, open_beside, smooth};
+use hub_ui::{ActiveStyle, Button, Icon, Notice, Reachable, StyledText, Tone, on_off, open_beside, smooth};
 
 use crate::{
     Calls,
@@ -170,6 +170,7 @@ impl Effects {
                 .opacity(0.)
                 .group_hover("tile", |this| this.opacity(1.))
                 .hover(|this| this.bg(hsla(0., 0., 0., 0.85)))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.remove(&own, cx);

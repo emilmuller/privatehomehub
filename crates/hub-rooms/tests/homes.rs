@@ -1,0 +1,104 @@
+//! Builds made-up homes: a cottage with rooms under its roof, and a flat with one room and a slanted corner.
+
+use anyhow::Result;
+use glam::Vec3;
+use hub_rooms::{Care, FaceKind, Home, Model, PieceKind};
+
+fn homes() -> Result<[Home; 2]> {
+    let [cottage, flat] = [include_str!("../homes/cottage.json"), include_str!("../homes/flat.json")];
+    Ok([serde_json::from_str(cottage)?, serde_json::from_str(flat)?])
+}
+
+/// The corners of all triangles of a paint, and which way they look.
+fn painted<'a>(model: &'a Model, paint: &'a str) -> impl Iterator<Item = ([Vec3; 3], Vec3)> + 'a {
+    let is_it = move |triangle: &&[u32; 3]| {
+        let face = &model.faces[model.corners[triangle[0] as usize].face as usize];
+        model.paints[usize::from(face.paint)] == paint
+    };
+    model.triangles.iter().filter(is_it).map(|triangle| {
+        let [a, b, c] = triangle.map(|index| model.corners[index as usize].at);
+        ([a, b, c], (b - a).cross(c - a) / 2.)
+    })
+}
+
+#[test]
+fn every_paint_is_known_and_every_corner_is_somewhere() -> Result<()> {
+    for home in homes()? {
+        let model = Model::new(&home);
+        for paint in &model.paints {
+            assert!(home.paints.contains_key(paint), "there is no paint called {paint:?}");
+        }
+        assert!(model.corners.iter().all(|corner| corner.at.is_finite()));
+        assert!(model.triangles.len() > 500);
+        for (index, triangle) in model.triangles.iter().enumerate() {
+            let face = &model.faces[model.corners[triangle[0] as usize].face as usize];
+            assert_eq!(face.kind == FaceKind::Clear, index >= model.clear_from, "what is clear comes last");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_floor_is_as_large_as_the_rooms() -> Result<()> {
+    let [cottage, flat] = homes()?;
+    let floor = |home: &Home, paint: &str| {
+        painted(&Model::new(home), paint).map(|(_, area)| area.z).filter(|area| *area > 0.).sum::<f32>()
+    };
+    // The bathroom, and the sill of its door as thick as the wall. The base of the kitchen has another paint.
+    let bathroom = 2.2 * 2.0;
+    assert!((floor(&flat, "tiles") - bathroom).abs() < 0.2, "{}", floor(&flat, "tiles"));
+    let oak = floor(&cottage, "oak");
+    // The living room and the rooms under the roof, without the hole above the stairs.
+    let expected = 8.5 * 3.15 + 1.0 * 3.35 + (3.95 + 4.45) * 5.8 - 3.5 * 1.0;
+    assert!((oak - expected).abs() < 1., "{oak} instead of {expected}");
+    Ok(())
+}
+
+#[test]
+fn walls_have_windows_and_end_at_the_roof() -> Result<()> {
+    let [cottage, _] = homes()?;
+    let model = Model::new(&cottage);
+    // The front below the roof: a gate of 0.95 x 2.1 m and a window of 1.6 x 0.95 m are missing.
+    let front = painted(&model, "facade")
+        .filter(|(corners, area)| area.y < -1e-6 && corners.iter().all(|at| at.y.abs() < 0.01));
+    let front = front.map(|(_, area)| -area.y).sum::<f32>();
+    let high = 0.4 + 2.65 + 0.475;
+    assert!((front - (9. * high - 0.95 * 2.1 - 1.6 * 0.95)).abs() < 0.1, "{front}");
+    let highest = painted(&model, "facade").flat_map(|(corners, _)| corners).map(|at| at.z).fold(0., f32::max);
+    assert!((highest - 5.75).abs() < 0.02, "the wall below the ridge ends at {highest}");
+    let ceiling =
+        painted(&model, "ceiling").filter(|(corners, area)| area.z < 0. && corners.iter().all(|at| at.z > 2.7));
+    let slanted = ceiling.filter(|(_, area)| area.y.abs() > 0.1).count();
+    assert!(slanted >= 4, "the ceiling follows the roof");
+    Ok(())
+}
+
+#[test]
+fn walls_can_be_cut_one_by_one() -> Result<()> {
+    let [_, flat] = homes()?;
+    let model = Model::new(&flat);
+    let outer = model.pieces.iter().filter(|piece| matches!(piece.kind, PieceKind::Outer(_)));
+    assert_eq!(outer.count(), 5, "one for each side of the house");
+    assert!(model.pieces.iter().any(|piece| piece.kind == PieceKind::Inner && piece.rooms.len() >= 2));
+    Ok(())
+}
+
+#[test]
+fn a_lamp_lights_its_own_room() -> Result<()> {
+    let [_, flat] = homes()?;
+    let mut model = Model::new(&flat);
+    let picture = model.shine(&flat, Care { sky: 12, lamps: 4, again: 6 });
+    let lamp = model.lights.iter().position(|light| light.name == "Bathroom").map(|index| index as u8);
+    // How bright a lamp is in the middle of a floor.
+    let bright = |paint: &str| {
+        let is_floor =
+            |face: &&hub_rooms::Face| model.paints[usize::from(face.paint)] == paint && face.size.min_element() > 1.;
+        let face = model.faces.iter().find(is_floor)?;
+        let layer = face.lamps.iter().position(|other| *other == lamp)?;
+        let [x, y] = [0, 1].map(|axis| face.spot[axis] + face.points[axis] / 2);
+        Some(picture.layers[1 + layer / 3][(y * picture.size[0] + x) as usize][layer % 3])
+    };
+    assert!(bright("tiles").is_some_and(|bright| bright > 60), "{:?}", bright("tiles"));
+    assert!(bright("oak").is_none_or(|bright| bright < 30), "{:?}", bright("oak"));
+    Ok(())
+}

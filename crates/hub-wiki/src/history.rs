@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use hub_protocol::{
     Person as Known,
-    wiki::{WikiChange, WikiEdit},
+    wiki::{AppliesTo, WikiChange, WikiEdit},
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     Result, Sight, Wiki,
     page::{LINE, Line, short},
-    text::{heading, plain},
+    text::{heading, plain, with_queries},
 };
 
 /// As many as somebody takes in at a glance.
@@ -38,6 +38,8 @@ pub(crate) struct Edit {
     pub former_folder: Option<String>,
     pub new_name: String,
     pub new_folder: String,
+    former_use: Option<String>,
+    new_use: Option<String>,
     pub change: Option<Uuid>,
     pub person: Option<Uuid>,
     pub is_assistant: bool,
@@ -74,6 +76,18 @@ impl Edit {
     pub fn signed(&self) -> Option<Known> {
         self.by_person.map(|id| Known { id, name: self.by_name.clone() })
     }
+
+    /// What the page is for since then.
+    pub fn applies_to(&self) -> Option<AppliesTo> {
+        self.new_use.as_deref()?.parse().ok()
+    }
+
+    /// When the assistant used the skill until then and since then, if this changed that.
+    pub fn used(&self) -> Option<(AppliesTo, AppliesTo)> {
+        let former = self.former_use.as_deref()?.parse().ok().filter(AppliesTo::is_skill)?;
+        let new = self.applies_to().filter(AppliesTo::is_skill)?;
+        (former != new).then_some((former, new))
+    }
 }
 
 impl Wiki {
@@ -82,6 +96,7 @@ impl Wiki {
         let edits = self.edits(Which::Page(page), most, sight).await?;
         let mut changes = self.what_changed(&edits, sight).await?;
         let edits = edits.into_iter().map(|edit| {
+            let new_use = edit.used().map(|(_, new)| new);
             let moved_to = edit.moved_to.and_then(|to| to.parse().ok());
             let mut changes = changes.remove(&(edit.page, edit.version)).unwrap_or_default();
             let more = changes.len().saturating_sub(MOST_CHANGES);
@@ -98,6 +113,7 @@ impl Wiki {
                 is_gone: edit.is_gone && moved_to.is_none(),
                 former_name: edit.former_name,
                 former_folder: edit.former_folder,
+                new_use,
                 changes,
                 more: more as u32,
             }
@@ -112,9 +128,18 @@ impl Wiki {
             Which::Among(changes) => (None, None, Some(changes)),
         };
         Ok(sqlx::query_as(
-            "select e.page, p.name, e.version, e.by_person, e.by_name, e.why, e.at, p.gone_at is not null as is_gone,
+            // The reason for a change may say what somebody has deleted.
+            "select e.page, p.name, e.version, e.by_person, e.by_name, e.at, p.gone_at is not null as is_gone,
+                    case when not exists (
+                        select from sources d where d.deleted_at is not null and (
+                            exists (select from edit_sources s
+                                    where s.source = d.id and s.page = e.page and s.version = e.version)
+                            or exists (select from line_sources s join lines l on l.id = s.line
+                                       where s.source = d.id and l.page = e.page and e.version in (l.made_in, l.gone_in)))
+                    ) then e.why else '' end as why,
                     p.moved_to, nullif(b.name, e.name) as former_name, nullif(b.folder, e.folder) as former_folder,
-                    e.name as new_name, e.folder as new_folder, e.change, e.person, e.is_assistant, e.is_move,
+                    e.name as new_name, e.folder as new_folder, b.applies_to as former_use, e.applies_to as new_use,
+                    e.change, e.person, e.is_assistant, e.is_move,
                     e.undone_by, e.undone_at, b.page is null as is_first,
                     not exists (select from lines l where l.page = e.page and l.made_in <= e.version
                                     and (l.gone_in is null or l.gone_in > e.version)) as is_last
@@ -159,15 +184,20 @@ impl Wiki {
         let by_id: HashMap<Uuid, &Line> = seen.iter().map(|line| (line.id, line)).collect();
         let way = |line: &Line| ways.get(&line.id).copied().unwrap_or_default();
         let replaced: HashMap<Uuid, i32> = seen.iter().filter_map(|line| Some((way(line).1?, line.made_in))).collect();
-        let words = |line: &Line| Some(short(&plain(&line.text))).filter(|words| !words.is_empty());
+        let some = |words: String| Some(short(&words)).filter(|words| !words.is_empty());
+        let words = |line: &Line| some(plain(&line.text));
 
         let mut all: HashMap<(Uuid, i32), Vec<WikiChange>> = HashMap::new();
         for line in seen.iter().filter(|line| heading(&line.text).is_none()) {
             let (gone_in, instead_of) = way(line);
-            let before = instead_of.and_then(|before| by_id.get(&before)).and_then(|before| words(before));
+            let before = instead_of.and_then(|before| by_id.get(&before));
             let after = words(line);
-            if before != after {
-                all.entry((line.page, line.made_in)).or_default().push(WikiChange { before, after: after.clone() });
+            let mut change = WikiChange { before: before.and_then(|before| words(before)), after: after.clone() };
+            if let Some(before) = before.filter(|_| change.before == change.after) {
+                (change.before, change.after) = (some(with_queries(&before.text)), some(with_queries(&line.text)));
+            }
+            if change.before != change.after {
+                all.entry((line.page, line.made_in)).or_default().push(change);
             }
             // What took its place says so already.
             if let Some(gone_in) = gone_in

@@ -43,6 +43,8 @@ struct Books {
     access: Vec<String>,
     grants: Vec<String>,
     has_ended: bool,
+    /// Whether the calendar takes none of the keys that are given out.
+    is_closed: bool,
     /// What somebody leaves selected on the page.
     allows: &'static str,
     given_back: Vec<String>,
@@ -75,7 +77,9 @@ async fn token(State(google): State<Google>, body: String) -> Response {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_grant" }))).into_response();
     }
     let access = format!("key-{}", google.grants.len());
-    google.access.push(access.clone());
+    if !google.is_closed {
+        google.access.push(access.clone());
+    }
     google.mail.set_password(EMAIL, &access);
     let claims = BASE64URL_NOPAD.encode(json!({ "email": EMAIL, "aud": "our-hub" }).to_string().as_bytes());
     let mut answer = json!({
@@ -156,6 +160,7 @@ async fn google() -> (Google, String, TestHub, Session, Uuid) {
         access: vec![],
         grants: vec![],
         has_ended: false,
+        is_closed: false,
         allows: BOTH,
         given_back: vec![],
     }));
@@ -246,7 +251,6 @@ fn event(calendar: Uuid, title: &str, day: i8) -> EventDetails {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     }
 }
@@ -318,6 +322,18 @@ async fn signs_in_on_the_page_of_the_service() {
     let again = sign_in(&anna, &calendars, Some(account)).await.unwrap();
     assert_eq!(again.account.id, account);
     has(&there, work, "Later").await;
+
+    // The next key doesn't help either. Nobody has typed a password here, so none is wrong.
+    {
+        let mut google = google.lock();
+        google.is_closed = true;
+        google.access.clear();
+    }
+    anna.add_event(&event(here, "Even later", 22)).await.unwrap();
+    assert!(locked_out(&anna, Part::Calendars).await.contains("again"));
+    google.lock().is_closed = false;
+    sign_in(&anna, &calendars, Some(account)).await.unwrap();
+    has(&there, work, "Even later").await;
 
     // For the mail, Google has to say yes first. The page then asks for both.
     let refused = anna.turn_on(account, Part::Mail, Places::default()).await.unwrap();

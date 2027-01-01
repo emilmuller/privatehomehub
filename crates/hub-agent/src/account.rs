@@ -1,14 +1,18 @@
 //! Everything the harness has about one account: its databases, the work going on, and the apps that watch.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use hub_home::{Home, HomeError, PrivateHome, RestorePoints};
 use hub_index::Audience;
+use hub_jobs::Jobs;
 use hub_live::{Listening, To};
 use hub_protocol::{
     self as protocol,
     ai::{
-        AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, MODELS, Queued, SCHEDULES,
+        AiChoice, AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, MODELS, Queued, SCHEDULES,
         computer::{CommandState, RunningCommand},
         computers::Step,
         handling::CameFrom,
@@ -18,7 +22,7 @@ use hub_protocol::{
 use parking_lot::{Mutex, RwLock};
 use tokio::{
     sync::{Notify, broadcast, watch},
-    task::JoinHandle,
+    task::{JoinHandle, JoinSet},
 };
 use uuid::Uuid;
 
@@ -28,13 +32,16 @@ use crate::{
     chat::Chat,
     clock,
     computers::Computers,
+    documents, filing,
     groups::{Group, Groups},
-    handling, happenings, initiative, minutes,
+    handling, happenings, ideas, initiative, judging, minutes,
     own::Own,
+    put_away,
     recorder::Running,
     settings::Wishes,
     standing,
     standins::Candidate,
+    team::Story,
     tidy, timer,
     tools::served,
     work,
@@ -72,6 +79,8 @@ pub enum WorksFor {
 }
 
 pub struct Account {
+    /// Under which id it hears what is new, and for whom.
+    ears: (Uuid, Option<Uuid>),
     pub works_for: WorksFor,
     pub hub: Arc<Shared>,
     pub books: Books,
@@ -86,6 +95,8 @@ pub struct Account {
     pub something_happened: Notify,
     /// Something came in that the AI handles, or it is done with something.
     pub something_arrived: Notify,
+    /// Something came in that can be a long document, see [`documents`].
+    pub something_to_read: Notify,
     /// Somebody has said something, or written it for everyone at home.
     pub somebody_spoke: Notify,
     /// What needs a task may be different now for another reason than that somebody changed their instructions.
@@ -96,13 +107,19 @@ pub struct Account {
     pub looking_around: tokio::sync::Mutex<()>,
     /// What this person has chosen, as it is in the books.
     pub autonomy: RwLock<AutonomySettings>,
+    /// Whether it belongs to a child, as of the last look, see [`crate::children`].
+    pub is_a_childs: AtomicBool,
     events: broadcast::Sender<AiEvent>,
-    /// The conversation that somebody has in front of them, for each device with one.
-    in_view: Mutex<HashMap<Uuid, Uuid>>,
+    /// The conversations that somebody has in front of them, for each device with one.
+    in_view: Mutex<HashMap<Uuid, Vec<Uuid>>>,
+    /// The devices with an open app, and how many connections each of them has.
+    listening: Mutex<HashMap<Uuid, usize>>,
     /// What conversations wait for, as the apps have heard it.
     pub questions: Mutex<HashMap<Uuid, Option<String>>>,
     workers: Mutex<HashMap<Uuid, Worker>>,
     drafts: Mutex<HashMap<Uuid, Draft>>,
+    /// What was done in the conversations that somebody looks at as a whole.
+    pub stories: Mutex<HashMap<Uuid, Story>>,
     pub computers: Computers,
     /// What the calls that run right now have done so far.
     pub running: Running,
@@ -118,18 +135,34 @@ pub struct Account {
     pub judged_steps: Mutex<HashMap<String, crate::tools::Counts>>,
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<RunningCommand>>,
-    background: Mutex<Vec<JoinHandle<()>>>,
+    background: Mutex<Option<Jobs>>,
+    /// Short work that nobody waits for, such as naming a conversation.
+    beside: Mutex<JoinSet<()>>,
 }
 
 /// An app that listens. Without a connection it cannot say that nobody looks at anything there any more.
 pub struct Listener {
-    pub account: Arc<Account>,
-    pub device: Uuid,
+    account: Arc<Account>,
+    device: Uuid,
+}
+
+impl Listener {
+    pub fn new(account: Arc<Account>, device: Uuid) -> Self {
+        *account.listening.lock().entry(device).or_default() += 1;
+        Self { account, device }
+    }
 }
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        self.account.looks_at(self.device, None);
+        self.account.looks_at(self.device, Vec::new());
+        // One that comes back does so before the hub notices that it was gone.
+        let mut listening = self.account.listening.lock();
+        let left = listening.get(&self.device).map_or(0, |connections| connections - 1);
+        match left {
+            0 => listening.remove(&self.device),
+            left => listening.insert(self.device, left),
+        };
     }
 }
 
@@ -141,14 +174,13 @@ struct Worker {
 
 impl Account {
     pub fn new(
+        ears: (Uuid, Option<Uuid>),
         works_for: WorksFor,
         hub: Arc<Shared>,
         books: Books,
         private: Space,
         groups: Groups,
         own: Option<Arc<Own>>,
-        news: Listening,
-        news_of_connectors: Listening,
     ) -> Arc<Self> {
         let account = Arc::new(Self {
             home: match &works_for {
@@ -156,6 +188,7 @@ impl Account {
                 WorksFor::Chat(chat) if chat.has_guests() => private.clone(),
                 _ => hub.home.clone(),
             },
+            ears,
             works_for,
             hub,
             books,
@@ -167,14 +200,18 @@ impl Account {
             standing: tokio::sync::Mutex::default(),
             something_happened: Notify::new(),
             something_arrived: Notify::new(),
+            something_to_read: Notify::new(),
             somebody_spoke: Notify::new(),
             looking_around: tokio::sync::Mutex::default(),
             autonomy: RwLock::default(),
+            is_a_childs: AtomicBool::default(),
             events: broadcast::channel(1024).0,
             in_view: Mutex::default(),
+            listening: Mutex::default(),
             questions: Mutex::default(),
             workers: Mutex::default(),
             drafts: Mutex::default(),
+            stories: Mutex::default(),
             computers: Computers::default(),
             running: Running::default(),
             open_calls: Mutex::default(),
@@ -184,18 +221,30 @@ impl Account {
             judged_steps: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
+            beside: Mutex::default(),
         });
-        account.background.lock().extend([
-            tokio::spawn(timer::run(account.clone(), news)),
-            tokio::spawn(happenings::run(account.clone())),
-            tokio::spawn(handling::run(account.clone())),
-            tokio::spawn(standing::run(account.clone())),
-            tokio::spawn(initiative::run(account.clone())),
-            tokio::spawn(tidy::run(account.clone())),
-            tokio::spawn(minutes::run(account.clone())),
-            tokio::spawn(served::run(account.clone(), news_of_connectors)),
-        ]);
+        // The page of the app that shows what they do.
+        const PAGE: &str = "Assistant";
+        let mut jobs = Jobs::new(&account.hub.crashes);
+        jobs.keep(PAGE, account.clone(), timer::run);
+        jobs.keep(PAGE, account.clone(), happenings::run);
+        jobs.keep(PAGE, account.clone(), handling::run);
+        jobs.keep(PAGE, account.clone(), standing::run);
+        jobs.keep(PAGE, account.clone(), initiative::run);
+        jobs.keep(PAGE, account.clone(), tidy::run);
+        jobs.keep(PAGE, account.clone(), documents::run);
+        jobs.keep(PAGE, account.clone(), filing::run);
+        jobs.keep(PAGE, account.clone(), judging::run);
+        jobs.keep(PAGE, account.clone(), minutes::run);
+        jobs.keep(PAGE, account.clone(), served::run);
+        *account.background.lock() = Some(jobs);
         account
+    }
+
+    /// Hears of changes in everything that this account can read.
+    pub fn news(&self) -> Listening {
+        let (id, person) = self.ears;
+        self.hub.live.listen(id, person)
     }
 
     /// The database that everyone who can see this has in common. Fails for a group that the person is not in.
@@ -231,6 +280,14 @@ impl Account {
         };
         let name = person.map(|person| person.name).filter(|name| !name.trim().is_empty());
         Ok(name.unwrap_or_else(|| "the person".into()))
+    }
+
+    /// The one account that it works for, if it is one.
+    pub fn user(&self) -> Option<Uuid> {
+        match self.works_for {
+            WorksFor::Person { user, .. } => Some(user),
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
+        }
     }
 
     /// Lets the apps show again what was changed, for what is not in the databases of the home. Those say it themselves.
@@ -288,6 +345,11 @@ impl Account {
         }
     }
 
+    /// Tells when there is something new for a conversation that is at work.
+    pub fn news_in(&self, conversation: Uuid) -> Option<watch::Receiver<()>> {
+        self.workers.lock().get(&conversation).map(|worker| worker.news.subscribe())
+    }
+
     async fn work_on(self: Arc<Self>, conversation: Uuid, mut news: watch::Receiver<()>) {
         loop {
             news.mark_unchanged();
@@ -304,8 +366,9 @@ impl Account {
 
     /// Lets tools that are running finish for a moment. Everything else goes on after the next start.
     pub async fn stop(&self) {
-        for task in self.background.lock().drain(..) {
-            task.abort();
+        let jobs = self.background.lock().take();
+        if let Some(jobs) = jobs {
+            jobs.stop().await;
         }
         let tasks: Vec<_> = self
             .workers
@@ -324,9 +387,20 @@ impl Account {
             });
         }
         futures::future::join_all(tasks).await;
+        // A moment is enough for most of it, and then its cost is written down as well. The rest ends here.
+        let mut beside = std::mem::take(&mut *self.beside.lock());
+        let ended = async { while beside.join_next().await.is_some() {} };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), ended).await;
         if let Some(works) = self.computers.the_hub_works.lock().take() {
             works.abort();
         }
+    }
+
+    /// Does something that nobody waits for. The hub still knows of it when it stops.
+    pub fn beside(&self, work: impl Future<Output = ()> + Send + 'static) {
+        let mut beside = self.beside.lock();
+        while beside.try_join_next().is_some() {}
+        beside.spawn(work);
     }
 
     pub fn emit(&self, event: AiEvent) {
@@ -371,23 +445,38 @@ impl Account {
         self.events.subscribe()
     }
 
+    /// Waits as long as there is no model. Looks again now and then, because not everything that brings one says so.
+    pub async fn until_there_is_a_model(&self, every: std::time::Duration) {
+        let mut events = self.listen();
+        while self.models().is_empty() {
+            // Everybody hears when somebody has chosen one.
+            let _ = tokio::time::timeout(every, events.recv()).await;
+        }
+    }
+
+    /// Whether the app is open on this device.
+    pub fn is_listening(&self, device: Uuid) -> bool {
+        self.listening.lock().contains_key(&device)
+    }
+
     /// What somebody has in front of them on a device from now on.
-    pub fn looks_at(&self, device: Uuid, conversation: Option<Uuid>) {
+    pub fn looks_at(&self, device: Uuid, conversations: Vec<Uuid>) {
         let mut in_view = self.in_view.lock();
-        match conversation {
-            Some(conversation) => in_view.insert(device, conversation),
-            None => in_view.remove(&device),
+        match conversations.is_empty() {
+            true => in_view.remove(&device),
+            false => in_view.insert(device, conversations),
         };
     }
 
     /// Whether this person has the conversation in front of them, so that nobody has to tell them what happens there. An
     /// app that is only open says nothing about that: it goes on without a window.
     pub fn is_in_view(&self, conversation: Uuid) -> bool {
-        self.in_view.lock().values().any(|seen| *seen == conversation)
+        self.in_view.lock().values().flatten().any(|seen| *seen == conversation)
     }
 
     pub fn show(&self, conversation: Conversation) {
         self.asks(&conversation);
+        self.is_used(&conversation);
         self.emit(AiEvent::Conversation { conversation });
     }
 
@@ -441,13 +530,10 @@ impl Account {
             WorksFor::Group(_) => return Ok(()),
             WorksFor::Person { .. } | WorksFor::Chat(_) => {}
         }
-        // People never see the conversation of a helper by itself.
+        // People find what a helper did in the chat that it works for. A question or an answer to them stands with the helper.
         let conversation = match conversation {
-            Some(id) => self.books.talk(id).await?.map(|talk| match talk.shown.kind {
-                ConversationKind::Helper => talk.shown.parent.unwrap_or(id),
-                _ => id,
-            }),
-            None => None,
+            Some(id) if !repeats => self.books.talk(id).await?.map(|talk| talk.whole()),
+            conversation => conversation,
         };
         let notification = self.books.notify(conversation, about, title, text, urgent, repeats).await?;
         self.emit(AiEvent::Notification { notification });
@@ -479,7 +565,16 @@ impl Account {
 
     /// Who works on this conversation, the chosen model first.
     pub async fn line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
-        self.line_in(talk, self.work_of(talk)).await
+        let what = match self.work_of(talk) {
+            AiUse::Tasks if ideas::is_simple_to_carry_out(self, talk).await? => AiUse::Suggestions,
+            what => what,
+        };
+        self.line_in(talk, what).await
+    }
+
+    /// Who writes what goes on without the AI once it is done, such as an automation.
+    pub async fn line_to_build(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
+        self.line_in(talk, AiUse::Building).await
     }
 
     /// Who does small jobs around this conversation, such as finding a title for it.
@@ -493,7 +588,12 @@ impl Account {
         if reader.is_some_and(|name| !self.models().iter().any(|one| one.choice.name == name)) {
             return Ok(Vec::new());
         }
-        Ok(self.hub.settings.line(what, &self.wishes_in(talk).await?))
+        let line = self.hub.settings.line(what, &self.wishes_in(talk).await?);
+        // Whoever chooses another one for a conversation lets it read what is there.
+        if talk.model.is_none() && put_away::is_about_files(self, talk).await? {
+            return Ok(put_away::allowed(self, line));
+        }
+        Ok(line)
     }
 
     /// Who outside of the home reads what comes up in this conversation, such as `Claude`. None if it stays at home.
@@ -513,6 +613,11 @@ impl Account {
         Ok(self.hub.settings.line(what, &self.wishes().await?))
     }
 
+    /// The same if it has to be this model, or one that may step in for it.
+    pub fn line_of(&self, what: AiUse, model: String) -> Vec<Candidate> {
+        self.hub.settings.line(what, &Wishes { model: Some(model), ..self.without_wishes() })
+    }
+
     pub fn work_of(&self, talk: &Conversation) -> AiUse {
         if self.chat().is_some() { AiUse::Messages } else { talk.work() }
     }
@@ -522,11 +627,26 @@ impl Account {
     pub async fn wishes_in(&self, talk: &Conversation) -> sqlx::Result<Wishes> {
         let all = self.wishes().await?;
         let effort = talk.effort.or(all.effort);
-        let chosen = self.chosen_for_websites(talk.id).await?.or_else(|| talk.model.clone());
-        Ok(match chosen {
-            Some(name) => Wishes { model: Some(name), effort, ..self.without_wishes() },
+        if let Some(name) = self.chosen_for_websites(talk.id).await? {
+            return Ok(Wishes { model: Some(name), for_all: true, effort, ..self.without_wishes() });
+        }
+        Ok(match talk.model.clone() {
+            Some(name) => {
+                let for_all = self.is_chosen_for(talk).await?;
+                Wishes { model: Some(name), for_all, effort, ..self.without_wishes() }
+            }
             None => Wishes { effort, ..all },
         })
+    }
+
+    /// Whether somebody chose the model of this conversation. A helper always has one, mostly that of the conversation which
+    /// it works for.
+    async fn is_chosen_for(&self, talk: &Conversation) -> sqlx::Result<bool> {
+        if talk.kind != ConversationKind::Helper {
+            return Ok(true);
+        }
+        let whole = self.books.talk(self.books.whole(talk.id).await?).await?;
+        Ok(whole.is_some_and(|whole| whole.shown.model.is_some()))
     }
 
     pub async fn wishes(&self) -> sqlx::Result<Wishes> {
@@ -560,6 +680,18 @@ impl Account {
     /// Whether whoever chose this model wants what they say to stay at home.
     pub fn is_at_home(&self, name: &str) -> bool {
         self.models().iter().any(|one| one.choice.name == name && one.choice.at_home)
+            || self.hub.settings.was_at_home(name, &self.without_wishes())
+    }
+
+    /// The model that was chosen for this conversation or for everything, if it ran at home and is gone.
+    pub async fn gone_from_home(&self, talk: &Conversation) -> sqlx::Result<Option<String>> {
+        let wishes = self.wishes_in(talk).await?;
+        Ok(self.hub.settings.gone_from_home(self.work_of(talk), &wishes).map(|(name, _)| name.clone()))
+    }
+
+    /// Who goes on for the models that ran at home and are gone.
+    pub fn instead(&self) -> BTreeMap<String, Option<AiChoice>> {
+        self.hub.settings.instead(&self.without_wishes())
     }
 
     /// Work that waits for a model tries again, because somebody has changed something about the models.
@@ -647,7 +779,11 @@ impl Account {
     /// How a command is getting on, for everybody who looks at the conversation.
     pub fn command(&self, command: RunningCommand) {
         let mut commands = self.commands.lock();
+        let known = commands.len();
         commands.retain(|other| (other.conversation, &other.call) != (command.conversation, &command.call));
+        if commands.len() == known || command.state != CommandState::Running {
+            self.uses(command.device_id, false);
+        }
         // What the AI has waited for stands in the result.
         if command.state == CommandState::Running || command.in_background {
             commands.push(command.clone());
@@ -662,6 +798,13 @@ impl Account {
 
     pub fn commands(&self, conversation: Uuid) -> Vec<RunningCommand> {
         self.commands.lock().iter().filter(|command| command.conversation == conversation).cloned().collect()
+    }
+
+    /// On which computer something still runs, and for which conversation.
+    pub fn where_commands_run(&self) -> Vec<(Uuid, Uuid)> {
+        let commands = self.commands.lock();
+        let running = commands.iter().filter(|command| command.state == CommandState::Running);
+        running.map(|command| (command.device_id, command.conversation)).collect()
     }
 
     /// A computer that was away says which commands still run there. The others ended when nobody could hear it.

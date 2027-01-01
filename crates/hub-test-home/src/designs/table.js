@@ -1,5 +1,5 @@
 function view(state) {
-    const names = sql`select split_part(e.name, ' ', 1) as name from people p join entities e using (id) order by p.birthday nulls last limit 6`.map(p => p.name);
+    const names = sql`select split_part(e.name, ' ', 1) as name from people p join entities e using (id) where p.at_home order by p.birthday nulls last limit 6`.map(p => p.name);
     const seats = state.seats ?? names;
     const colors = ["rose", "sky", "amber", "emerald", "violet", "orange"];
     const pick = index => state.first === undefined

@@ -2,9 +2,6 @@
 //!
 //! It is only there while the owner wants it, and only devices that signed in before and people with an invitation get
 //! to it (`hub-away`). Behind it is the same web interface as at home, with the same encryption and the same sign-in.
-//!
-//! If the owner wants that too, people of the home get in with a browser that nobody knows. Until they have signed in,
-//! they are at another door, where they find nothing but that. It says nothing about the home, not even its name.
 
 use std::{convert::Infallible, net::SocketAddr, sync::Arc, time::Duration};
 
@@ -17,11 +14,11 @@ use axum::{
     routing::{get, put},
 };
 use futures::{FutureExt, future::BoxFuture};
-use hub_away::{DeviceName, Door, Porter, Reach, Relays, Visit};
+use hub_apps::Apps;
+use hub_away::{DeviceName, Door, Porter, Reach, Visit};
 use hub_live::{Live, To};
-use hub_primitives::ed25519_public;
-use hub_protocol::{AWAY, Bytes, FromAnywhere, NewWay, Place, RemoteAccess, WayHome, passkeys::PAGE};
-use hub_vault::{DEVICES, Vault};
+use hub_protocol::{AWAY, Bytes, FromAnywhere, NewWay, Place, RemoteAccess, WayHome};
+use hub_vault::Vault;
 use hub_web::{Administrator, ApiError, SignedIn};
 use hyper::{body::Incoming, service::service_fn};
 use hyper_util::{
@@ -33,13 +30,10 @@ use tokio::{sync::Mutex, sync::mpsc, task::JoinSet};
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 
-use crate::app::App;
+use crate::{app::App, front::Front, relay::Relay, site::Site};
 
 /// The hub learns within a few seconds how it looks from outside, bit by bit. Devices only have to hear the end of it.
 const SETTLING: Duration = Duration::from_secs(2);
-
-/// How often to look for browsers that somebody has closed.
-const LOOKS_FOR_BROWSERS: Duration = Duration::from_secs(60);
 
 /// A device that says it wants to talk has to do so within this time.
 const HANDSHAKE: Duration = Duration::from_secs(20);
@@ -49,19 +43,34 @@ pub fn router() -> Router<App> {
 }
 
 async fn who(
-    State(away): State<Away>,
+    State(apps): State<Apps>,
     State(vault): State<Vault>,
+    State(site): State<Site>,
+    State(relay): State<Relay>,
+    State(front): State<Front>,
     _: SignedIn,
 ) -> Result<Json<RemoteAccess>, ApiError> {
-    Ok(Json(RemoteAccess { who: vault.from_anywhere().await?, page: away.page() }))
+    Ok(Json(RemoteAccess {
+        who: vault.from_anywhere().await?,
+        has_page: site.is_there(),
+        page: apps.public_address(),
+        here: Some(apps.address_here()),
+        at_home: front.addresses(),
+        relay: relay.in_use(),
+    }))
 }
 
 async fn switch(
     State(away): State<Away>,
+    State(site): State<Site>,
+    State(vault): State<Vault>,
     _: Administrator,
     Json(who): Json<FromAnywhere>,
 ) -> Result<StatusCode, ApiError> {
-    away.switch(who).await?;
+    away.switch(who.on).await?;
+    site.switch(who.browsers).await?;
+    // Everybody hears of this and asks for the way.
+    vault.set_from_anywhere(who).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -94,18 +103,11 @@ struct Inner {
 
 #[derive(Default)]
 struct Inside {
-    /// What is behind the doors. Only there while the hub runs.
-    behind: Option<Behind>,
+    /// What is behind the door. Only there while the hub runs.
+    behind: Option<Router>,
     door: Option<Door>,
     /// Everybody who came in. They have to go when the door is closed.
     work: JoinSet<()>,
-}
-
-#[derive(Clone)]
-pub struct Behind {
-    pub door: Router,
-    /// The one for browsers that nobody knows.
-    pub for_browsers: Router,
 }
 
 impl Away {
@@ -113,43 +115,25 @@ impl Away {
         Self(Arc::new(Inner { secret, reach, tls: tls.into(), vault, live, state: Mutex::default() }))
     }
 
-    /// What the hub is called on the internet, whether it can be reached there now or not.
-    pub fn name(&self) -> [u8; 32] {
-        ed25519_public(&self.0.secret)
-    }
-
-    /// Where browsers sign in. The page only has to be told of relays that are not the usual ones.
-    fn page(&self) -> String {
-        let Reach::Internet { relays: Relays::Own(relays), .. } = &self.0.reach else { return PAGE.into() };
-        let relays: Vec<String> = relays.iter().map(|relay| format!("relay={relay}")).collect();
-        format!("{PAGE}#{}", relays.join("&"))
-    }
-
     /// Opens the door if the owner wants that.
-    pub async fn start(&self, behind: Behind) -> anyhow::Result<()> {
+    pub async fn start(&self, behind: Router) -> anyhow::Result<()> {
         let mut state = self.0.state.lock().await;
         state.behind = Some(behind);
-        let who = self.0.vault.from_anywhere().await?;
-        if who.on {
-            // Without it everything at home still works.
-            if let Err(error) = self.open(&mut state, who.browsers).await {
-                tracing::warn!("Nobody can reach the hub from outside: {error:#}");
-            }
+        // Without it everything at home still works.
+        if self.0.vault.from_anywhere().await?.on
+            && let Err(error) = self.open(&mut state).await
+        {
+            tracing::warn!("Nobody can reach the hub from outside: {error:#}");
         }
         Ok(())
     }
 
-    async fn switch(&self, who: FromAnywhere) -> anyhow::Result<()> {
+    async fn switch(&self, is_on: bool) -> anyhow::Result<()> {
         let mut state = self.0.state.lock().await;
-        if who.on {
-            self.open(&mut state, who.browsers).await?;
+        if is_on {
+            self.open(&mut state).await?;
         } else {
             close(&mut state).await;
-        }
-        // Everybody hears of this and asks for the way.
-        self.0.vault.set_from_anywhere(who).await?;
-        if !(who.on && who.browsers) {
-            end_browsers(&self.0.vault, &self.0.live, true).await?;
         }
         Ok(())
     }
@@ -165,25 +149,14 @@ impl Away {
         self.0.state.lock().await.door.as_ref().map(Door::place)
     }
 
-    async fn open(&self, state: &mut Inside, for_browsers: bool) -> anyhow::Result<()> {
-        if let Some(door) = &state.door {
-            door.lets_strangers_sign_in(for_browsers);
+    async fn open(&self, state: &mut Inside) -> anyhow::Result<()> {
+        if state.door.is_some() {
             return Ok(());
         }
         let behind = state.behind.clone().context("the hub is stopping")?;
         let porter = Arc::new(Doorman(self.0.vault.clone()));
         let (door, visits) = Door::open(&self.0.secret, self.0.reach.clone(), porter).await?;
-        door.lets_strangers_sign_in(for_browsers);
         state.work.spawn(welcome(visits, self.0.tls.clone(), behind));
-        let (vault, live) = (self.0.vault.clone(), self.0.live.clone());
-        state.work.spawn(async move {
-            loop {
-                if let Err(error) = end_browsers(&vault, &live, false).await {
-                    tracing::warn!(%error, "browsers that nobody uses could not be signed out");
-                }
-                tokio::time::sleep(LOOKS_FOR_BROWSERS).await;
-            }
-        });
         let (moved, live) = (door.moved(), self.0.live.clone());
         state.work.spawn(async move {
             loop {
@@ -195,16 +168,6 @@ impl Away {
         state.door = Some(door);
         Ok(())
     }
-}
-
-/// Signs out the browsers that nobody uses any more, or `all` of them.
-async fn end_browsers(vault: &Vault, live: &Live, all: bool) -> anyhow::Result<()> {
-    for owner in vault.end_browsers(all).await? {
-        for user in vault.who_sees_devices_of(owner).await? {
-            live.tell(To::User(user), DEVICES);
-        }
-    }
-    Ok(())
 }
 
 async fn close(state: &mut Inside) {
@@ -229,15 +192,12 @@ impl Porter for Doorman {
 }
 
 /// Serves everybody who comes, until the door is closed.
-async fn welcome(mut visits: mpsc::Receiver<Visit>, tls: TlsAcceptor, behind: Behind) {
+async fn welcome(mut visits: mpsc::Receiver<Visit>, tls: TlsAcceptor, router: Router) {
     let mut guests = JoinSet::new();
     loop {
         tokio::select! {
             visit = visits.recv() => match visit {
-                Some(visit) => {
-                    let router = if visit.is_known { &behind.door } else { &behind.for_browsers };
-                    guests.spawn(serve(visit, tls.clone(), router.clone()))
-                }
+                Some(visit) => guests.spawn(serve(visit, tls.clone(), router.clone())),
                 None => return,
             },
             Some(_) = guests.join_next() => continue,

@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, AskHub, DraggedFiles, HomeAssistant, ask_files, failure, half_written, keep_half_written, online,
-    seen_by_icon,
+    seen_by_icon, words::many,
 };
 use hub_client::protocol::{
     Audience, FileKind,
@@ -27,9 +27,10 @@ use hub_client::protocol::{
         computers::{Ask, THE_HUB},
     },
 };
+use hub_files_ui::{AttachFrom, choose_to_attach};
 use hub_ui::{
-    ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Picked, SendButton, Sends, StyledText, go_on_with, halo, high,
-    menu,
+    ActiveStyle, Button, CheckBox, FileIcon, Icon, Kind, Menu, Picked, Reachable, SendButton, Sends, StyledText,
+    ToMessages, go_on_with, halo, high, menu,
     motion::{Moves as _, USUAL, ease, mix},
     progress_ring, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
@@ -88,6 +89,18 @@ pub enum Said {
     Leave(Computer),
     /// How much the AI may do in one of its places without a question.
     Freely(Computer, Freedom),
+    /// The message that is written again stays as it is.
+    LeaveMessage,
+    /// Whether what the assistant changed since that message goes away with the rest.
+    UndoSince(bool),
+}
+
+/// What the field says about a message that somebody writes again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Editing {
+    /// How many things the assistant changed since then that can be undone.
+    pub changes: usize,
+    pub undo: bool,
 }
 
 /// What somebody writes about: a chat, or one that they are about to begin.
@@ -113,8 +126,17 @@ pub struct Now {
     pub is_answering: bool,
     /// What the empty field says when nothing is going on.
     pub invites: SharedString,
+    /// The name of the helper that hears what is written here. It works where the chat does that it helps.
+    pub helper: Option<SharedString>,
     /// It is all that a small window has, which looks like a field then.
     pub is_bare: bool,
+    /// What is written here takes the place of an earlier message.
+    pub editing: Option<Editing>,
+}
+
+/// What did not get to the hub comes before what was written since.
+fn before(text: String, since: &str) -> String {
+    if since.trim().is_empty() { text } else { format!("{text}\n{since}") }
 }
 
 impl EventEmitter<Said> for Composer {}
@@ -207,14 +229,57 @@ impl Composer {
         cx.notify();
     }
 
+    /// Forgets what is written in this place.
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.attached.clear();
+        self.text.update(cx, |text, cx| text.set_value("", window, cx));
+        keep_half_written(&self.now.place.name, "", cx);
+        cx.notify();
+    }
+
+    /// Says that a message is written again, and what happens to the rest.
+    fn editing(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Editing { changes, undo } = self.now.editing?;
+        let style = cx.style();
+        let c = &style.colors;
+        let set_undo = cx.listener(|_, on: &bool, _, cx| cx.emit(Said::UndoSince(*on)));
+        let undo = (changes > 0).then(|| {
+            let words = format!("Undo {}", many(changes, "change", "changes"));
+            CheckBox::new("undo-since", words, undo, move |on, window, cx| set_undo(&on, window, cx))
+        });
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_caption(&style).text_color(c.accent_text).child("Edit message"))
+            .child(div().text_caption(&style).text_color(c.text_secondary).child("Everything after it is replaced"));
+        let strip = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.))
+            .pt(px(8.))
+            .pl(px(14.))
+            .pr(px(6.))
+            .child(Icon::Edit.size(px(16.)).flex_none().text_color(c.accent_text))
+            .child(div().flex_none().w(px(2.)).h(px(32.)).rounded_full().bg(c.accent))
+            .child(words)
+            .children(undo)
+            .child(
+                Button::icon_only("leave-message", Icon::Close, "Cancel")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Said::LeaveMessage))),
+            );
+        Some(strip.into_any_element())
+    }
+
     /// Puts back what did not get to the hub, so that nobody has to write it again.
     pub fn give_back(&mut self, content: Vec<Content>, window: &mut Window, cx: &mut Context<Self>) {
         for one in content {
             match one {
                 Content::Text { text } => {
-                    let since = self.text.read(cx).value();
-                    let all = if since.trim().is_empty() { text } else { format!("{text}\n{since}") };
-                    self.text.update(cx, |field, cx| go_on_with(all, field, window, cx));
+                    let text = before(text, &self.text.read(cx).value());
+                    // The field only says so itself when somebody types.
+                    keep_half_written(&self.now.place.name, text.clone(), cx);
+                    self.text.update(cx, |field, cx| go_on_with(text, field, window, cx));
                 }
                 other => self.attached.extend(Attached::again(other)),
             }
@@ -222,8 +287,29 @@ impl Composer {
         cx.notify();
     }
 
+    /// The same for a place that is not in view.
+    pub fn give_back_at(&mut self, place: &SharedString, content: Vec<Content>, cx: &mut Context<Self>) {
+        for one in content {
+            match one {
+                Content::Text { text } => {
+                    let since = half_written(place, cx).unwrap_or_default();
+                    keep_half_written(place, before(text, &since), cx);
+                }
+                other => self.aside.entry(place.clone()).or_default().extend(Attached::again(other)),
+            }
+        }
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| text.focus(window, cx));
+    }
+
+    /// Whoever types a letter somewhere else goes on in the field.
+    pub fn type_in(&self, typed: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.text.update(cx, |text, cx| {
+            text.focus(window, cx);
+            text.insert(typed, window, cx);
+        });
     }
 
     /// The folder that the AI works in.
@@ -354,6 +440,7 @@ impl Composer {
         self.trouble = None;
         let words = self.text.read(cx).value().trim().to_owned();
         let attached = std::mem::take(&mut self.attached);
+        attached.iter().filter_map(Attached::new_file).for_each(|file| find_place(file, cx));
         let attached: Vec<_> = attached.iter().filter_map(Attached::content).collect();
         let words = (!words.is_empty()).then_some(Content::Text { text: words });
         cx.emit(Said::Send(attached.into_iter().chain(words).collect()));
@@ -383,6 +470,14 @@ impl Composer {
             cx.notify();
         }
         found
+    }
+
+    fn choose_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let take = move |files: &DraggedFiles, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.add_known(files, window, cx));
+        };
+        choose_to_attach(take, window, cx);
     }
 
     pub fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -527,6 +622,12 @@ impl Composer {
         .detach();
     }
 
+    /// Words that somebody goes on with.
+    pub fn begin_with(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let words = words.to_owned();
+        self.text.update(cx, |text, cx| text.set_value(words, window, cx));
+    }
+
     /// Folders are for the AI to work in. Everything else goes along with the message, except that what is no picture goes
     /// into the folder if the AI works in one already.
     pub fn drop_in(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
@@ -591,16 +692,18 @@ impl Composer {
     /// What can go along with the words: photos and files, or a folder to work in.
     fn more_menu(&self, cx: &mut Context<Self>) -> Menu {
         enum More {
-            Files,
+            Attach(AttachFrom),
             Mention,
             Work(Where),
             AlsoWork(Where),
         }
-        let mut options = vec![(Picked::from("Add photos and files").icon(Icon::Attach), More::Files)];
+        let mut options = Vec::from(AttachFrom::ALL.map(|from| (from.choice(), More::Attach(from))));
         if self.now.computer.is_some() {
             options.push((Picked::from("Mention a file").icon(Icon::Named("at")).note("Or type @"), More::Mention));
         }
-        let name = if self.takes_files() {
+        let name = if self.now.helper.is_some() {
+            "Add photos and files"
+        } else if self.takes_files() {
             // The AI goes there itself when that is better. Somebody can also decide it, and in which folder.
             let there: Vec<_> = self.places().map(|place| place.device_id).collect();
             let others = hands::folders_to_pick("Also work in a folder", &there, cx);
@@ -624,13 +727,20 @@ impl Composer {
                 let _ = this.update(cx, |_, cx| cx.emit(said));
                 return;
             }
-            let mentions = matches!(picks.get(index), Some(More::Mention));
+            let pick = match picks.get(index) {
+                Some(More::Attach(from)) => Some(*from),
+                _ => None,
+            };
             // The menu gives the focus back to its button when it closes, and people want to write now.
             let this = this.clone();
             window.defer(cx, move |window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.focus(window, cx);
-                    if mentions { this.begin_mention(window, cx) } else { this.choose_files(window, cx) }
+                    match pick {
+                        Some(AttachFrom::Photos) => this.choose_photos(window, cx),
+                        Some(AttachFrom::ThisComputer) => this.choose_files(window, cx),
+                        None => this.begin_mention(window, cx),
+                    }
                 });
             });
         })
@@ -652,6 +762,7 @@ impl Composer {
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.remove(index, cx);
@@ -701,6 +812,11 @@ impl Composer {
     /// The main one first.
     fn places(&self) -> impl Iterator<Item = &Computer> {
         self.now.computer.iter().chain(&self.now.also_on)
+    }
+
+    /// The ones to show over the field. Those of a helper stand beside its name.
+    fn places_to_show(&self) -> impl Iterator<Item = &Computer> {
+        self.places().filter(|_| self.now.helper.is_none())
     }
 
     /// Says where the AI works, for as long as it may.
@@ -804,6 +920,17 @@ impl Composer {
     }
 }
 
+/// It went out with a message, so it is worth keeping.
+fn find_place(file: Uuid, cx: &mut gpui_kit::App) {
+    let session = Account::session(cx);
+    let answer = online(cx, async move { session.attached_file_was_sent(file).await });
+    cx.spawn(async move |_| {
+        // Then it stays with the letters, where people can move it themselves.
+        let _ = answer.await;
+    })
+    .detach();
+}
+
 /// Somebody took it out of the message again.
 fn throw_away(file: Uuid, cx: &mut gpui_kit::App) {
     let session = Account::session(cx);
@@ -862,9 +989,10 @@ impl Render for Composer {
         let c = &style.colors;
         let is_empty = self.is_empty(cx);
         let bare = transition("bare", if self.now.is_bare { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
-        let hint: SharedString = match (self.now.is_answering, self.now.is_working) {
-            (true, _) => "Your answer".into(),
-            (_, true) => "Send a follow-up".into(),
+        let hint: SharedString = match (self.now.is_answering, &self.now.helper, self.now.is_working) {
+            (true, ..) => "Your answer".into(),
+            (_, Some(name), _) => format!("Message “{name}”").into(),
+            (.., true) => "Send a follow-up".into(),
             _ => self.now.invites.clone(),
         };
         if self.hint != hint {
@@ -885,7 +1013,7 @@ impl Render for Composer {
                 .text_caption(&style)
                 .text_color(c.text_secondary)
                 .child(seen_by_icon(Audience::Private).size(px(12.)).flex_none())
-                .child("Saved to your private files, in the folder “Paperwork”")
+                .child("Saved to your private files, in the folder “Paperwork” until it's organized")
         });
         let more = self.more_menu(cx);
         // It stands where people look for who listens.
@@ -894,7 +1022,7 @@ impl Render for Composer {
             let icon = HomeAssistant::face("icon", px(26.), cx).mood(mood).letters(letters);
             div().flex().flex_none().items_center().h(writing_height(&style)).pl(px(8.)).child(icon)
         });
-        let places = self.places().enumerate().map(|(at, computer)| {
+        let places = self.places_to_show().enumerate().map(|(at, computer)| {
             let both = div().flex().items_center().max_w_full().gap(px(4.));
             // On the hub there is nothing to choose, because nothing there gets out of its sandbox.
             let freedom = (computer.device_id != THE_HUB).then(|| self.freedom(at, computer, cx));
@@ -925,7 +1053,6 @@ impl Render for Composer {
         let there = 1. - bare;
         let field = writing_field(there, cx)
             .id("composer")
-            .block_mouse_except_scroll()
             .children(self.light(window, cx))
             .gap(px(10.))
             .cursor_text()
@@ -935,7 +1062,12 @@ impl Render for Composer {
             .drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(dropped))
             .on_drop(cx.listener(|this, files: &DraggedFiles, window, cx| this.add_known(files, window, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.step(1, cx)))
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step(-1, cx)))
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                this.step(-1, cx);
+                if this.written(cx) == 0 {
+                    window.dispatch_action(Box::new(ToMessages), cx);
+                }
+            }))
             .capture_action(cx.listener(|this, _: &Enter, window, cx| this.take_offer(window, cx)))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| this.take_offer(window, cx)))
             .capture_action(cx.listener(|this, _: &Escape, _, cx| {
@@ -943,9 +1075,13 @@ impl Render for Composer {
                     (this.mention, this.left_alone) = (None, Some(start));
                     // It closes only that, and not the window as well.
                     cx.stop_propagation();
+                } else if this.now.editing.is_some() {
+                    cx.emit(Said::LeaveMessage);
+                    cx.stop_propagation();
                 }
             }))
             .children(self.mention.as_ref().and_then(|mention| mention.list(top, cx)))
+            .child(smooth("editing").in_gap(px(10.)).children(self.editing(cx)))
             .child(smooth("place").in_gap(px(10.)).children(places))
             .child(smooth("attached").in_gap(px(10.)).children((!attached.is_empty()).then(|| {
                 div()
@@ -960,6 +1096,7 @@ impl Render for Composer {
             })))
             .child(smooth("trouble").in_gap(px(10.)).children(trouble))
             .child(div().flex().items_end().children(icon).child(line));
-        writing_bar(writing_tool(more, there, cx), field, self.button(is_empty, there, cx)).max_w(px(WIDEST))
+        writing_bar(writing_tool(more, there, cx), (&self.text, field), self.button(is_empty, there, cx))
+            .max_w(px(WIDEST))
     }
 }

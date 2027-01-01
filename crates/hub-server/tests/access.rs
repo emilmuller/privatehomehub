@@ -15,7 +15,6 @@ use hub_client::{
     Ai, Session,
     protocol::{
         Audience, Chosen, NewAlbum, NewFolder, NewPlace, NewPost, ProblemCode, SavePlace,
-        about::Fact,
         access::{AboutToShare, AfterDoubt, Better, KeptIn, Reach, Saved, Unasked},
         accounts::NewAccount,
         ai::{
@@ -74,8 +73,7 @@ async fn model(owner: &Session, script: Script) {
     };
     let app = Router::new().route("/v1/chat/completions", post(answer));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    // The hub takes this for an address somewhere else, although it leads to this computer as well.
-    let address = format!("http://0.0.0.0:{}/v1", listener.local_addr().unwrap().port());
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let settings = AiSettings {
         providers: vec![AiProvider {
@@ -85,6 +83,7 @@ async fn model(owner: &Session, script: Script) {
             key: Some("secret key".into()),
             has_key: true,
             account: None,
+            passes_on: true,
         }],
         models: vec![AiModel {
             name: "Fake".into(),
@@ -221,7 +220,6 @@ async fn everything_says_who_can_see_it() {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     };
     let event = emil.add_event(&event).await.unwrap().id;
@@ -230,15 +228,6 @@ async fn everything_says_who_can_see_it() {
     let leo = emil.add_person("Leo").await.unwrap().id;
     let contact = Contact { name: "Kari Lund".into(), audience: private, ..Contact::new() };
     emil.save_contact(&contact).await.unwrap();
-    let fact = Fact {
-        id: Uuid::nil(),
-        audience: private,
-        about: leo,
-        name: "Shoe size".into(),
-        value: "33".into(),
-        category: String::new(),
-    };
-    let fact = emil.save_fact(&fact).await.unwrap().id;
     let place = NewPlace {
         name: "School".into(),
         address: String::new(),
@@ -250,8 +239,7 @@ async fn everything_says_who_can_see_it() {
     let place = emil.save_place(&SavePlace { audience: home, place }).await.unwrap().id;
     all.extend([
         ("person", Named::thing(leo), home),
-        ("contact", Named::thing(contact.id), private),
-        ("fact", Named::thing(fact), private),
+        ("person", Named::thing(contact.id), private),
         ("place", Named::thing(place), home),
     ]);
 
@@ -410,7 +398,7 @@ async fn it_has_a_second_look_before_something_is_shared() {
         kind: "post".into(),
         text: text.into(),
         files: vec![],
-        reach: Reach { audience, homes: vec![] },
+        reach: Reach::at_home(audience),
         for_some: true,
         for_nobody: true,
         instead: vec![],
@@ -430,7 +418,7 @@ async fn it_has_a_second_look_before_something_is_shared() {
     assert_eq!(emil.check_sharing(&post("The sun is out!", Audience::Home)).await.unwrap().doubt, None);
     let doubt = emil.check_sharing(&post("the first surprise", Audience::Home)).await.unwrap().doubt.unwrap();
     assert_eq!(doubt.reason, "This sounds like a surprise.");
-    assert_eq!(doubt.better, Better::Reach(Reach { audience: Audience::Private, homes: vec![] }));
+    assert_eq!(doubt.better, Better::Reach(Reach::at_home(Audience::Private)));
     emil.answer_doubt(doubt.id, AfterDoubt::AsItWas).await.unwrap();
     assert_eq!(emil.check_sharing(&post("A birthday present", Audience::Home)).await.unwrap().doubt, None);
     // Nobody has to be asked about what only they can see.

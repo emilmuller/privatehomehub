@@ -2,45 +2,136 @@
 
 use gpui_kit::{App, SharedString, Window};
 use hub_app::{
-    Account, ToShare, ask_hub, can_undo, did_not_work, gone, online, open_tab, open_window, share, words::many,
+    Account, ToShare, ask_hub, ask_where_to, can_undo, did_not_work, gone, online, open_tab, open_window, print_when,
+    share, words::many,
 };
 use hub_client::{
     Error, Session, WikiChange,
     protocol::{
         Audience, homes,
-        wiki::{SaveWikiPage, WikiCard},
+        wiki::{AppliesTo, SaveWikiPage, WikiCard},
     },
 };
 use hub_ui::{AskName, Icon, Picked, shortcut};
 use hub_views::wiki::{
+    on_paper,
     subjects::Subject,
     tree::{last, with_name},
 };
 use uuid::Uuid;
 
-use crate::{page::Here, thing_at};
+use crate::{guide::Told, page::Here, thing_at};
+
+#[derive(Clone, Copy)]
+enum Deed {
+    OpenTab,
+    OpenWindow,
+    Share,
+    Download,
+    Print,
+    Rename,
+    TurnAlways,
+    Delete,
+}
+
+impl Deed {
+    /// What makes sense for a page. What the assistant goes by is in its window, and people say on the page itself when a
+    /// skill is used.
+    fn all(card: &WikiCard) -> &'static [Self] {
+        match Told::of(card) {
+            None => &[
+                Self::OpenTab,
+                Self::OpenWindow,
+                Self::Share,
+                Self::Print,
+                Self::Rename,
+                Self::TurnAlways,
+                Self::Delete,
+            ],
+            Some(Told::Instructions) => &[Self::Share, Self::Print, Self::Rename, Self::Delete],
+            Some(Told::Skill) => &[Self::Share, Self::Download, Self::Print, Self::Rename, Self::Delete],
+        }
+    }
+
+    fn option(self, card: &WikiCard) -> Picked {
+        match self {
+            Self::OpenTab => Picked::from("Open in new tab").icon(Icon::Named("tab-add")),
+            Self::OpenWindow => Picked::from("Open in new window").icon(Icon::Apart),
+            Self::Share if Told::of(card).is_none() => Picked::from("Share").icon(Icon::Named("share")).divided(),
+            Self::Share => Picked::from("Share").icon(Icon::Named("share")),
+            Self::Download => Picked::from("Download").icon(Icon::Download),
+            Self::Print => Picked::from("Print").icon(Icon::Named("printer")).keys(shortcut("Ctrl+P")),
+            Self::Rename => Picked::from("Rename").icon(Icon::Named("rename")).keys(shortcut("F2")),
+            Self::TurnAlways => always_option(card),
+            Self::Delete => Picked::from("Delete").icon(Icon::Delete).keys(shortcut("Delete")).divided(),
+        }
+    }
+
+    fn run(self, subject: &Subject, window: &mut Window, cx: &mut App) {
+        let card = subject.main();
+        match self {
+            Self::OpenTab => open_tab(thing(card), window, cx),
+            Self::OpenWindow => open_window(thing(card), cx),
+            Self::Share => share_page(card, window, cx),
+            Self::Download => download(card, cx),
+            Self::Print => print_page(subject, cx),
+            Self::Rename => rename(subject, window, cx),
+            Self::TurnAlways => toggle_always(card, cx),
+            Self::Delete => remove(subject, cx),
+        }
+    }
+}
 
 /// For the three dots over a page, and for a right click on it in the list. What it is called and whether it is there is
 /// about all of its parts, and the rest about the first one.
 pub fn deeds(subject: &Subject) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + use<>) {
-    let options = vec![
-        Picked::from("Open in new tab").icon(Icon::Named("tab-add")),
-        Picked::from("Open in new window").icon(Icon::Apart),
-        Picked::from("Share").icon(Icon::Named("share")).divided(),
-        Picked::from("Rename").icon(Icon::Named("rename")).keys(shortcut("F2")),
-        always_option(subject.main()),
-        Picked::from("Delete").icon(Icon::Delete).keys(shortcut("Delete")).divided(),
-    ];
+    let all = Deed::all(subject.main());
+    let options = all.iter().map(|deed| deed.option(subject.main())).collect();
     let subject = subject.clone();
-    let run = move |index: usize, window: &mut Window, cx: &mut App| match index {
-        0 => open_tab(thing(subject.main()), window, cx),
-        1 => open_window(thing(subject.main()), cx),
-        2 => share_page(subject.main(), window, cx),
-        3 => rename(&subject, window, cx),
-        4 => toggle_always(subject.main(), cx),
-        _ => remove(&subject, cx),
+    let run = move |index: usize, window: &mut Window, cx: &mut App| {
+        if let Some(deed) = all.get(index) {
+            deed.run(&subject, window, cx);
+        }
     };
     (options, run)
+}
+
+/// Saves a skill on this computer the way other programs take it: its folder with the `SKILL.md`, as a zip file.
+pub fn download(card: &WikiCard, cx: &mut App) {
+    let (session, of, page) = (Account::session(cx), card.of, card.id);
+    let folder = session.clone();
+    let folder = online(cx, async move { folder.skill_folder(of, page).await });
+    cx.spawn(async move |cx| {
+        let done = async {
+            let name = format!("{}.zip", folder.await?.name);
+            let Some(to) = cx.update(|cx| ask_where_to(&name, cx)).await else { return Ok(()) };
+            let write = async move { Ok(hub_disk::write(to, session.skill_zip(of, page).await?).await?) };
+            cx.update(|cx| online(cx, write)).await
+        };
+        if let Err(error) = done.await {
+            cx.update(|cx| did_not_work("The skill wasn't downloaded.", &error, cx));
+        }
+    })
+    .detach();
+}
+
+/// Decides when the assistant uses a skill.
+pub fn use_skill(card: &WikiCard, applies_to: AppliesTo, cx: &mut App) {
+    change(card, move |page| page.applies_to = Some(applies_to.clone()), cx);
+}
+
+/// Every part of it that this person can see, below each other.
+pub fn print_page(subject: &Subject, cx: &mut App) {
+    let session = Account::session(cx);
+    let parts: Vec<_> = subject.parts().map(|card| (card.of, card.id)).collect();
+    let sheet = async move {
+        let mut pages = Vec::with_capacity(parts.len());
+        for (of, id) in parts {
+            pages.push(session.wiki_page(of, id).await?);
+        }
+        Ok(on_paper(&pages))
+    };
+    print_when(sheet, cx);
 }
 
 /// For the three dots over a part of a page that is not the first.
@@ -51,15 +142,19 @@ pub fn part_deeds<ShowHistory: Fn(&mut Window, &mut App) + Clone>(
     let options = vec![
         Picked::from("Share").icon(Icon::Named("share")),
         Picked::from("Version history").icon(Icon::History),
-        always_option(card),
         Picked::from("Delete this part").icon(Icon::Delete).divided(),
     ];
+    // Instructions say themselves what they are for.
+    let options = match Told::of(card) {
+        None => options.into_iter().chain([always_option(card)]).collect(),
+        Some(_) => options,
+    };
     let card = card.clone();
     let run = move |index: usize, window: &mut Window, cx: &mut App| match index {
         0 => share_page(&card, window, cx),
         1 => show_history(window, cx),
-        2 => toggle_always(&card, cx),
-        _ => remove(&Subject::alone(card.clone()), cx),
+        2 => remove(&Subject::alone(card.clone()), cx),
+        _ => toggle_always(&card, cx),
     };
     (options, run)
 }

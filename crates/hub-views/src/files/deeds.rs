@@ -29,6 +29,11 @@ pub enum Deed {
     Rename,
     /// Asks who can see it, at home and in other homes.
     Share,
+    /// Asks which chat or email it goes to.
+    Send,
+    Print,
+    /// Has the assistant find a place for it.
+    Organize,
     /// Takes what another home shares off the pages here.
     Dismiss,
     Background,
@@ -37,6 +42,8 @@ pub enum Deed {
     OnHome,
     /// Asks what somebody has to do because of it.
     AddToDo,
+    /// Has the assistant read it, and put what matters into the wiki.
+    AddToWiki,
     /// Photos in a folder are not among the photos, or are again.
     OutOfPhotos,
     IntoPhotos,
@@ -64,11 +71,15 @@ impl Deed {
             Self::Unpin => "Unpin from sidebar",
             Self::Rename => "Rename",
             Self::Share => "Share",
+            Self::Send => "Send",
+            Self::Print => "Print",
+            Self::Organize => "Organize automatically",
             Self::Dismiss => "Hide",
             Self::Background => "Set as background",
             Self::OnDesktop => "Show on desktop",
             Self::OnHome => "Show on Home",
             Self::AddToDo => "Add to To-do",
+            Self::AddToWiki => "Add to wiki",
             Self::OutOfPhotos => "Hide from Photos",
             Self::IntoPhotos => "Show in Photos",
             Self::About => "Details",
@@ -105,6 +116,12 @@ pub struct Setting<'a> {
     pub pinned: &'a [Uuid],
     /// Widgets are on the desktop, and not on Home.
     pub has_desktop: bool,
+    /// There is an AI that can find a place for something.
+    pub can_organize: bool,
+    /// The app can put files into a chat or an email.
+    pub can_send: bool,
+    /// The app can put all of these on paper.
+    pub can_print: bool,
     /// Something was cut or copied. It is only asked when it matters, because that can take a while.
     pub can_paste: &'a dyn Fn() -> bool,
 }
@@ -128,7 +145,13 @@ impl Setting<'_> {
             return self.deeds_elsewhere(files);
         }
         let [file] = files else {
-            return vec![Deed::Save, Deed::Cut, Deed::Copy, Deed::Share, Deed::Trash];
+            let mut deeds = vec![Deed::Save, Deed::Cut, Deed::Copy, Deed::Share];
+            let has_folder = files.iter().any(|file| file.kind == FileKind::Folder);
+            deeds.extend((self.can_send && !has_folder).then_some(Deed::Send));
+            deeds.extend(self.can_print.then_some(Deed::Print));
+            deeds.extend(self.can_organize.then_some(Deed::Organize));
+            deeds.push(Deed::Trash);
+            return deeds;
         };
         let is_folder = file.kind == FileKind::Folder;
         let mut deeds = match file.kind {
@@ -150,6 +173,9 @@ impl Setting<'_> {
             deeds.push(Deed::Paste);
         }
         deeds.extend([Deed::Rename, Deed::Share]);
+        deeds.extend((self.can_send && !is_folder).then_some(Deed::Send));
+        deeds.extend(self.can_print.then_some(Deed::Print));
+        deeds.extend(self.can_organize.then_some(Deed::Organize));
         match file.kind {
             FileKind::Photo => {
                 deeds.push(Deed::Background);
@@ -160,6 +186,9 @@ impl Setting<'_> {
         }
         if !is_folder {
             deeds.push(Deed::AddToDo);
+        }
+        if file.kind == FileKind::File {
+            deeds.push(Deed::AddToWiki);
         }
         deeds.extend([Deed::Trash, Deed::About]);
         deeds
@@ -244,7 +273,16 @@ mod tests {
     use crate::files::tests::file;
 
     fn deeds(here: &Where, files: &[File]) -> Vec<Deed> {
-        Setting { here, pinned: &[], has_desktop: true, can_paste: &|| true }.deeds(files)
+        Setting {
+            here,
+            pinned: &[],
+            has_desktop: true,
+            can_organize: true,
+            can_send: true,
+            can_print: false,
+            can_paste: &|| true,
+        }
+        .deeds(files)
     }
 
     #[test]
@@ -280,6 +318,7 @@ mod tests {
             (files.len(), copy)
         };
         let both = [folder.clone(), letter];
+        assert!(deeds(&Where::Recent, &both).contains(&Deed::Organize));
         assert_eq!(put(&both, Some(folder.id), false), (1, false));
         assert_eq!(put(&both, None, false), (0, false));
         assert_eq!(put(&both, None, true), (2, true));

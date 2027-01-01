@@ -1,7 +1,10 @@
 //! Chats that somebody brought along from another app, to look back at. They are sealed page by page, so only those
 //! pages are opened that somebody scrolls to.
 
-use std::rc::Rc;
+use std::{
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    rc::Rc,
+};
 
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::prelude::*;
@@ -17,11 +20,11 @@ use hub_chat_ui::{
 };
 use hub_client::{OldAuthor, OldChat, OldMessage, protocol::chats::OLD_CHATS};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, emoji_row, in_message,
-    messages, progress_ring, pt, screen,
+    ActiveStyle, Avatar, Button, Icon, MessageKeys, Notice, StyledText, Sure, Tone, Toolbar, emoji_row, group_tile,
+    in_message, messages, only_said, progress_ring, pt, screen,
 };
 use hub_views::{
-    chat::{OldRow, first_name, old_rows},
+    chat::{OldRow, first_name, old_rows, said_before},
     emoji::only_emoji,
 };
 use jiff::{ZonedDateTime, tz::TimeZone};
@@ -74,7 +77,7 @@ impl OldChats {
 
 pub fn old_face(chat: &OldChat, size: Pixels) -> AnyElement {
     match chat.is_group {
-        true => emoji_face("💬", &chat.title, size),
+        true => group_tile(&chat.title, size),
         false => Avatar::new(chat.title.clone()).size(size).into_any_element(),
     }
 }
@@ -98,6 +101,18 @@ pub fn from_key(key: &str) -> Option<Uuid> {
     key.strip_prefix(OLD)?.parse().ok()
 }
 
+/// Stands for a row on the keyboard.
+fn number_of(row: &OldRow) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    match row {
+        // Another one can become the first or last of several.
+        OldRow::Said { number, .. } | OldRow::Notice(number) => number.hash(&mut hasher),
+        OldRow::Day(date) => date.hash(&mut hasher),
+        OldRow::Beginning => {}
+    }
+    hasher.finish()
+}
+
 pub struct OldTalk {
     pub id: Uuid,
     /// Next to the list of chats.
@@ -114,6 +129,7 @@ pub struct OldTalk {
     messages: Vec<Rc<OldMessage>>,
     rows: Vec<OldRow>,
     scroller: Entity<MessageScrollerState>,
+    keys: MessageKeys,
     is_opening: bool,
     trouble: Option<SharedString>,
 }
@@ -144,6 +160,7 @@ impl OldTalk {
             messages: Vec::new(),
             rows: Vec::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom)),
+            keys: MessageKeys::new(cx),
             is_opening: false,
             trouble: None,
         };
@@ -225,6 +242,7 @@ impl OldTalk {
             _ => 12.,
         };
         let is_last = index + 1 == self.rows.len();
+        let number_of_row = number_of(&row);
         let content = match row {
             OldRow::Beginning => self.beginning(cx),
             OldRow::Day(day) => between(words::day_name(day, ZonedDateTime::now().date()).into(), cx),
@@ -238,7 +256,7 @@ impl OldTalk {
             .px(px(24.))
             .pt(px(gap))
             .when(is_last, |this| this.pb(px(24.)))
-            .child(div().w_full().max_w(px(WIDTH)).child(content))
+            .child(div().w_full().max_w(px(WIDTH)).child(self.keys.row(number_of_row, content)))
             .into_any_element()
     }
 
@@ -322,9 +340,10 @@ impl OldTalk {
                 });
                 div().relative().flex().flex_col().children(files).children(left_out).children(words)
             });
-            let ground = bubble::background(side, bubble::corners(side, opens, closes), 0., cx);
+            let ground = bubble::background(side, bubble::corners(side, opens, closes), cx);
             frame.relative().child(ground).child(says)
         };
+        let before_it = said_before((!is_mine).then(|| first_name(&name)), None, &message.files, false);
         let time = closes.then(|| {
             let time = div().px(px(8.)).pt(px(5.)).text_caption(&style).child(words::time(message.at));
             time.text_color(c.text_tertiary)
@@ -332,6 +351,7 @@ impl OldTalk {
         let named = (opens && is_group && !is_mine).then(|| {
             let color = style.colors.of_name(&name);
             div()
+                .aria_hidden()
                 .pl(px(16.))
                 .pb(px(4.))
                 .text_caption(&style)
@@ -345,6 +365,7 @@ impl OldTalk {
             .flex()
             .flex_col()
             .map(|this| if is_mine { this.items_end() } else { this.items_start() })
+            .child(only_said(before_it))
             .children(named)
             .child(bubble)
             .children(time);
@@ -437,7 +458,9 @@ impl Render for OldTalk {
                 })
                 .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
                 .with_jump_button_label("Go to the end");
-                messages("all", &self.scroller, shown, hub_chat_ui::look::jump(&cx.style())).into_any_element()
+                let shown = messages("all", &self.scroller, shown, hub_chat_ui::look::jump(&cx.style()));
+                let rows = self.rows.iter().map(|row| Some(number_of(row)));
+                self.keys.around(rows, &self.scroller, shown, |_, _, _, _| false, window, cx).into_any_element()
             }
         };
         let body = div()

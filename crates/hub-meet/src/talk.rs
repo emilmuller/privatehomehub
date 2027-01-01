@@ -1,8 +1,8 @@
 //! What a guest, the hub and the devices tell each other.
 //!
-//! A relay loses things, and sometimes brings them twice or late. So the guest and the hub never say what changed, but
-//! always everything that is true now, with a number. They say it again until the other one has heard that number, and
-//! forget whatever is older than what they know.
+//! The connection of a guest can break at any moment, and nobody knows what still got through. So the guest and the hub
+//! never say what changed, but always everything that is true now, with a number. They say it again until the other one has
+//! heard that number, and forget whatever is older than what they know.
 
 use std::io::Read;
 
@@ -179,7 +179,7 @@ fn open<T: DeserializeOwned>(key: &Key, place: &[&[u8]], sealed: &[u8]) -> Resul
     unpack(&key.open(&place.concat(), sealed)?)
 }
 
-/// A packet for the relay. `guest` is the key by which the relay knows the browser.
+/// What travels between the two. `guest` is the key by which the hub knows the browser.
 fn packet(link: Uuid, sealed: Vec<u8>) -> Vec<u8> {
     [&[VERSION], &link.as_bytes()[..], &sealed].concat()
 }
@@ -245,8 +245,8 @@ impl Room {
     }
 }
 
-/// The number of a guest. It comes from the key by which the relay knows their browser, so nobody can take that of
-/// another one.
+/// The number of a guest. It comes from the key by which the hub knows their browser, so nobody can take that of another
+/// one.
 pub fn guest_id(link: Uuid, guest: &[u8; 32]) -> Uuid {
     Uuid::from_bytes(crate::link::derive(&[link.as_bytes(), guest], &[b"guest"]))
 }

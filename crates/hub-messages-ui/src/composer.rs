@@ -7,20 +7,24 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+use gpui_kit::base::input::MoveUp;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, Img,
     RenderImage, Role, SharedString, Subscription, Window, div, img, px, relative, white,
 };
-use hub_app::{Account, ask_files, failure, half_written, keep_half_written, online, words::length};
+use hub_app::{
+    Account, DraggedFiles, ask_files, did_not_work, failure, half_written, keep_half_written, online, words::length,
+};
 use hub_client::{
     Prepared, Source,
     messenger::{Attachment, Content, Text},
 };
+use hub_files_ui::{Attach, AttachFrom, attach_menu_with, choose_to_attach};
 use hub_ui::{
-    ActiveStyle, Button, EmojiPicker, Icon, PickedEmoji, SendButton, Sends, StyledText, flyout, for_screen, go_on_with,
-    writing_bar, writing_field, writing_height, writing_line, writing_tool,
+    ActiveStyle, Button, EmojiPicker, Icon, Picked, PickedEmoji, Reachable, SendButton, Sends, StyledText, ToMessages,
+    flyout, for_screen, go_on_with, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
 use speaking::{Speaking, Voice};
 use uuid::Uuid;
@@ -29,6 +33,7 @@ use crate::{
     calls::CAN_RECORD,
     chats::Chats,
     how_long::{Done, HowLong, To},
+    poll,
 };
 
 pub struct Composer {
@@ -83,6 +88,11 @@ fn place(chat: Uuid) -> String {
     format!("chat:{chat}")
 }
 
+/// Whether somebody has begun to write something there.
+pub fn has_draft(chat: Uuid, cx: &mut App) -> bool {
+    half_written(place(chat), cx).is_some_and(|words| !words.trim().is_empty())
+}
+
 impl Composer {
     pub fn new(chat: Uuid, chats: Entity<Chats>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = cx.new(|cx| {
@@ -129,6 +139,14 @@ impl Composer {
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| text.focus(window, cx));
+    }
+
+    /// Whoever types a letter somewhere else goes on in the field.
+    pub fn type_in(&self, typed: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.text.update(cx, |text, cx| {
+            text.focus(window, cx);
+            text.insert(typed, window, cx);
+        });
     }
 
     /// Puts words there to go on with. What somebody has written already stays.
@@ -311,6 +329,42 @@ impl Composer {
         cx.notify();
     }
 
+    /// What somebody has written already becomes the question.
+    fn ask_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_about(window, cx);
+        let this = cx.weak_entity();
+        let on_sent = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.text.update(cx, |text, cx| text.set_value("", window, cx));
+                this.keep(cx);
+                cx.emit(Sent);
+                cx.notify();
+            });
+        };
+        poll::ask_poll(self.chat, one_line(&self.text.read(cx).value()).into(), on_sent, window, cx);
+    }
+
+    /// Files in chats are locked with keys of their own, so what the hub has takes the way over this computer.
+    pub fn add_from_hub(&mut self, files: &DraggedFiles, window: &mut Window, cx: &mut Context<Self>) {
+        let brought = files.bring(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let brought = brought.await;
+            this.update_in(cx, |this, window, cx| match brought {
+                Ok(paths) => this.add(paths.into_iter().map(Source::File).collect(), window, cx),
+                Err(error) => did_not_work("Couldn't add the files.", &error, cx),
+            })
+        })
+        .detach();
+    }
+
+    fn choose_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let take = move |files: &DraggedFiles, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.add_from_hub(files, window, cx));
+        };
+        choose_to_attach(take, window, cx);
+    }
+
     fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = ask_files("Send files", None, window);
         cx.spawn_in(window, async move |this, cx| {
@@ -485,6 +539,7 @@ impl Composer {
                     .rounded_full()
                     .bg(gpui_kit::black().opacity(0.55))
                     .hover(|this| this.bg(gpui_kit::black().opacity(0.8)))
+                    .reachable(cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.drop_file(id, cx);
@@ -539,10 +594,28 @@ impl Render for Composer {
         // What was said takes the place of the text, and what discards it that of the button that attaches something.
         let is_spoken = speaking.is_some();
         let before = match is_spoken {
-            true => Button::icon_only("discard-voice", Icon::Delete, "Discard")
-                .on_click(cx.listener(|this, _, window, cx| this.discard_speaking(window, cx))),
-            false => Button::icon_only("attach", Icon::Add, "Attach photos or files")
-                .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
+            true => {
+                let discard = Button::icon_only("discard-voice", Icon::Delete, "Discard");
+                writing_tool(
+                    discard.on_click(cx.listener(|this, _, window, cx| this.discard_speaking(window, cx))),
+                    1.,
+                    cx,
+                )
+            }
+            false => {
+                let this = cx.weak_entity();
+                let add = Button::icon_only("attach-button", Icon::Add, "Attach photos or files, or add a poll");
+                let poll = Picked::from("Poll").divided();
+                let attach =
+                    attach_menu_with("attach", add, Anchor::BottomLeft, vec![poll], move |from, window, cx| {
+                        let _ = this.update(cx, |this, cx| match from {
+                            Attach::From(AttachFrom::Photos) => this.choose_photos(window, cx),
+                            Attach::From(AttachFrom::ThisComputer) => this.choose_files(window, cx),
+                            Attach::Other(_) => this.ask_poll(window, cx),
+                        });
+                    });
+                writing_tool(attach, 1., cx)
+            }
         };
         let height = writing_height(&style);
         let line = speaking.unwrap_or_else(|| {
@@ -558,17 +631,22 @@ impl Render for Composer {
             .id("composer")
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                if this.text.read(cx).value().is_empty() {
+                    window.dispatch_action(Box::new(ToMessages), cx);
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && this.about.is_some() {
                     this.forget_about(window, cx);
                     cx.stop_propagation();
                 }
             }))
-            .children(self.about(cx))
-            .when(!files.is_empty(), |this| {
-                this.child(div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).px(px(8.)).children(files))
-            })
+            .child(smooth("about").children(self.about(cx)))
+            .child(smooth("files").children(
+                (!files.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).px(px(8.)).children(files)),
+            ))
             .child(line);
-        writing_bar(writing_tool(before, 1., cx), field, self.send_button(cx))
+        writing_bar(before, (&self.text, field), self.send_button(cx))
     }
 }

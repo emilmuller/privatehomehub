@@ -23,6 +23,12 @@ pub struct SuggestInput {
     /// to be found out: find it out now, or suggest something else.
     #[expect(dead_code, reason = "it is taken from the call itself, see `ideas::plan`")]
     pub plan: String,
+    /// True if carrying out the plan takes no more thought: it only adds or changes things in the hub, and every detail of
+    /// that is in the plan. False if it writes to somebody, uses a website or costs money, and if something could turn out
+    /// differently on the way.
+    #[serde(default)]
+    #[expect(dead_code, reason = "it is taken from the call itself, see `ideas::is_simple_to_carry_out`")]
+    pub is_simple: bool,
     /// The last day on which it still makes sense, such as 2026-12-30.
     #[serde(default)]
     #[schemars(with = "Option<String>")]
@@ -69,9 +75,10 @@ impl Job for Suggest {
     const NAME: &'static str = "suggest";
     const ABOUT: &'static str = "Shows the person one suggestion with one button, and waits for the answer. They did not ask \
         for it and see it between other things, so every word has to be worth it, in the language they speak with you. \
-        Promise only what you can do yourself with your tools, once they say yes: write into calendars, lists and other data \
-        of the hub, write messages, remind them. A press has to bring them something, not more looking up. If they have to do the \
-        rest, say what is ready for them. When the press changes something that others can see too, the text says so.";
+        Promise only what you can do yourself. That is more after a yes than now: write into calendars, lists, contacts and \
+        other data of the hub, write messages, remind them. A press has to bring them something, not more looking up. If \
+        they have to do the rest, say what is ready for them. When the press changes something that others can see too, the \
+        text says so.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {

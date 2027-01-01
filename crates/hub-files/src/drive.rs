@@ -36,7 +36,7 @@ use dav_server::{
 };
 use futures::TryStreamExt;
 use hub_blobs::ByteStream;
-use hub_protocol::{Audience, Destination, FileKind, NewFolder, NewUpload, photos_folder};
+use hub_protocol::{Audience, Destination, FileKind, NewFolder, NewUpload, SameName, photos_folder};
 use hub_web::{ApiError, Area, Gate, OutsideApp};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use jiff_sqlx::ToSqlx;
@@ -47,7 +47,7 @@ use xmltree::Element;
 use crate::{
     Files, FilesError, Result, Viewer,
     items::{Item, blob_id, clean_file_name, items},
-    uploads::keep_version,
+    versions::{Replaced, keep_version},
 };
 
 pub const AREA: Area = Area {
@@ -417,6 +417,8 @@ impl Drive {
         let to = self.destination(folder);
         let new = NewUpload {
             history: None,
+            unsorted: false,
+            same_name: SameName::Both,
             space: to.space,
             parent: to.parent,
             name: match &old {
@@ -503,7 +505,7 @@ impl Drive {
             && let Some(blob) = &new.blob
         {
             let mut tx = self.files.0.pool.begin().await?;
-            keep_version(&mut tx, old.id, blob_id(blob)?).await?;
+            keep_version(&mut tx, old.id, blob_id(blob)?, Replaced::Saved).await?;
             sqlx::query(
                 "update items old set blob = new.blob, width = new.width, height = new.height, seconds = new.seconds,
                      taken_at = case when old.kind in ('photo', 'video') then old.taken_at else new.taken_at end,

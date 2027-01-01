@@ -1,0 +1,21 @@
+{
+  "name": "home",
+  "version": "0.1.0",
+  "private": true,
+  "description": "What a rule of the smart home can use: devices, units, modes and the time of day, on top of observables.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "sideEffects": false,
+  "scripts": {
+    "check": "tsc",
+    "test": "node --test --test-reporter=dot",
+    "make": "rolldown -c"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "alien-signals": "3.2.1",
+    "rolldown": "1.6.0",
+    "rolldown-plugin-dts": "0.31.3",
+    "typescript": "7.1.2"
+  }
+}

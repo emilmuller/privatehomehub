@@ -3,14 +3,14 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, AskHub, Loaded, did_not_work, failure, gone, on_change, online};
-use hub_client::{
-    Session,
-    protocol::mail::{MAIL, Template, TemplateContent},
+use hub_app::{Account, AskHub, Loaded, can_restore, did_not_work, failure, on_change, online};
+use hub_client::protocol::{
+    changes::DeletedBy,
+    mail::{MAIL, Template, TemplateContent},
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Card, Field, FormGroup, Icon, LongField, Notice, Tone, close_dialog, dialog_buttons,
-    dialog_content, empty_page, open_dialog, row, smooth,
+    Asked, Button, Card, Field, FormGroup, Icon, LongField, Notice, Tone, close_dialog, dialog_buttons, dialog_content,
+    empty_page, in_order, open_dialog, row, row_icon, smooth,
 };
 use uuid::Uuid;
 
@@ -41,11 +41,7 @@ impl Templates {
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |_, cx| match answer {
-                Ok(()) => {
-                    let back =
-                        async move |session: Session| session.add_mail_template(&template.content).await.map(drop);
-                    gone("Template deleted", back, cx);
-                }
+                Ok(DeletedBy { change }) => can_restore("Template deleted", change, cx),
                 Err(error) => {
                     did_not_work("The template couldn't be deleted.", &error, cx);
                     Self::load(cx);
@@ -79,11 +75,11 @@ impl Render for Templates {
                 });
                 let delete = Button::icon_only(("delete-template", index), Icon::Delete, "Delete")
                     .on_click(move |_, _, cx| drop(this.update(cx, |this, cx| this.remove(gone.clone(), cx))));
-                let front = Icon::Notes.size(px(20.)).text_color(cx.style().colors.accent_text);
+                let front = row_icon(Icon::Notes, cx);
                 let actions = vec![edit.into_any_element(), delete.into_any_element()];
-                row(front, template.content.name.clone(), beginning, actions, index == 0, cx)
+                (template.id, row(front, template.content.name.clone(), beginning, actions, index == 0, cx))
             });
-            let rows = Card::new().flush().children(rows.collect::<Vec<_>>());
+            let rows = Card::new().flush().child(in_order("templates", px(0.), rows));
             div()
                 .flex()
                 .flex_col()

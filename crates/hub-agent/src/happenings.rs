@@ -53,7 +53,7 @@ const LONGEST_TOGETHER: i32 = 20_000;
 const DAYS_KEPT: i32 = 3;
 
 /// What the AI made itself. Hearing of its own notes would only keep it busy with itself.
-const ITS_OWN: &[&str] = &["conversation", "memo", "scheduled_task", "skill", "wiki"];
+const ITS_OWN: &[&str] = &["conversation", "instructions", "memo", "scheduled_task", "skill", "wiki"];
 
 const WHAT_FITS: &str = "\
 The AI of a home hub waits for some things to happen. Below are what it waits for, each with a letter, and what has just \
@@ -225,6 +225,7 @@ async fn note(account: &Account, what: &[Happening], is_own: bool, group: Option
     .await?;
     if done.rows_affected() > 0 {
         account.something_happened.notify_one();
+        account.something_to_read.notify_one();
     }
     Ok(())
 }

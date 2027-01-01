@@ -12,8 +12,8 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiQuestion},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, Tone, Toolbar, empty_page, intro,
-    page_column, row, screen, section, smooth,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, Tone, Toolbar, empty_page, in_order,
+    intro, page_column, row, row_icon, screen, section, smooth,
 };
 use hub_views::{models::picker::Place, wiki::subjects::Subject};
 use uuid::Uuid;
@@ -153,12 +153,12 @@ impl Overview {
         }
         Some(
             section("Needs review", "Your answers are added to the wiki.", cx)
-                .child(Card::new().flush().children(rows))
+                .child(Card::new().flush().child(in_order("to-review", px(0.), rows)))
                 .into_any_element(),
         )
     }
 
-    fn conflicts(&self, subjects: &[Subject], cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn conflicts(&self, subjects: &[Subject], cx: &mut Context<Self>) -> Vec<(Uuid, AnyElement)> {
         let style = cx.style();
         let open = subjects
             .iter()
@@ -167,15 +167,15 @@ impl Overview {
             let (of, id) = (card.of, card.id);
             let review = Button::new(("review", at), "Review")
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::To(of, id))));
-            let front = Icon::Warning.size(px(18.)).text_color(style.colors.waiting_text);
+            let front = row_icon(Icon::Warning, cx).text_color(style.colors.waiting_text);
             let about = place(of, Some(&subject.main().name), cx);
-            row(front, "Conflicting information", about, vec![review.into_any_element()], at == 0, cx)
-                .into_any_element()
+            let row = row(front, "Conflicting information", about, vec![review.into_any_element()], at == 0, cx);
+            (id, row.into_any_element())
         });
         rows.collect()
     }
 
-    fn questions(&self, is_first: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn questions(&self, is_first: bool, cx: &mut Context<Self>) -> Vec<(Uuid, AnyElement)> {
         let style = cx.style();
         let questions = self.questions.ready().map_or(&[][..], |questions| questions);
         let rows = questions.iter().enumerate().map(|(at, question)| {
@@ -216,15 +216,16 @@ impl Overview {
                             .on_click(cx.listener(|this, _, _, cx| this.answer(cx))),
                     )
             });
-            let front = Icon::Named("help").size(px(18.)).text_color(style.colors.accent_text);
+            let front = row_icon(Icon::Named("help"), cx).text_color(style.colors.accent_text);
+            // What is suggested as an instruction goes to those who see it now, and their assistants follow it.
             let about = match &question.instruction {
-                Some(instruction) => instruction.text.clone().into(),
+                Some(instruction) => place(of, Some(&instruction.text), cx),
                 None => place(of, question.page.as_deref(), cx),
             };
-            div()
+            let row = div()
                 .child(row(front, question.question.clone(), about, actions, is_first && at == 0, cx))
-                .child(smooth(("answer-to", at)).children(field))
-                .into_any_element()
+                .child(smooth("answer-to").children(field));
+            (id, row.into_any_element())
         });
         rows.collect()
     }
@@ -233,14 +234,12 @@ impl Overview {
 impl Overview {
     /// Which model writes the pages that people share, and which one the private ones.
     fn models(&self, cx: &App) -> AnyElement {
-        let color = cx.style().colors.accent_text;
         let whose = [
             (Icon::Home, "Shared pages", "For everyone at home and for groups"),
             (Icon::Lock, "Your private pages", "Only you can see them"),
         ];
         let rows = whose.into_iter().zip(&self.models).enumerate().map(|(index, ((icon, title, words), model))| {
-            let icon = icon.size(px(20.)).text_color(color);
-            row(icon, title, words, vec![model.clone().into_any_element()], index == 0, cx)
+            row(row_icon(icon, cx), title, words, vec![model.clone().into_any_element()], index == 0, cx)
         });
         let words = "The AI models that collect the facts and write the pages.";
         section("Models", words, cx).child(Card::new().flush().children(rows.collect::<Vec<_>>())).into_any_element()
@@ -267,10 +266,11 @@ impl Render for Overview {
         let subjects = self.pages.read(cx).subjects();
         let is_there = self.pages.read(cx).loaded().ready().is_some();
         let body = if is_there {
-            let mut parts: Vec<_> = self.review(&subjects, cx).into_iter().collect();
-            if subjects.is_empty() && parts.is_empty() && trouble.is_none() {
+            let review = self.review(&subjects, cx);
+            if subjects.is_empty() && review.is_none() && trouble.is_none() {
                 return screen(Toolbar::new("Overview").inner(), empty(cx), cx).into_any_element();
             }
+            let mut parts = vec![smooth("review").in_gap(px(16.)).children(review).into_any_element()];
             if !subjects.is_empty() {
                 parts.push(self.models(cx));
                 parts.push(section("Activity", "", cx).child(self.activity.clone()).into_any_element());

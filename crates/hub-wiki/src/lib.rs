@@ -27,8 +27,10 @@ mod activity;
 mod care;
 mod check;
 mod data;
+mod deleted;
 mod edit;
 mod files;
+mod filing;
 mod finds;
 mod history;
 mod instructions;
@@ -43,6 +45,7 @@ mod person;
 mod place;
 mod questions;
 mod routes;
+mod rows;
 mod share;
 mod sources;
 mod text;
@@ -63,22 +66,25 @@ use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
 use hub_protocol::{self as protocol, changes::CHANGES};
 use parking_lot::RwLock;
 use sqlx::PgPool;
-use tokio::sync::broadcast;
+use tokio::{sync::broadcast, time::Instant};
 use uuid::Uuid;
 
 pub use activity::Edited;
-pub use check::{has_id, says};
+pub use care::Alike;
+pub use check::{has_id, numbers_not_in, says};
 pub use data::{Data, OnPage, Viewing, Visit, Wrong};
 pub use files::{Brought, Known, PageFile};
+pub use filing::{Changes, Folders, Unfiled, repeats};
 pub use finds::{MEMOS, PAGES, add_to};
 pub use instructions::{Ended, FOLDER as INSTRUCTIONS, Order, Orders, Told, Topics};
-pub use keeper::{Cite, Due, Evidence, Place, Step, Voucher, Write, Written};
+pub use keeper::{Cite, Due, Evidence, Other, Place, Step, Voucher, Write, Written};
 pub use mind::{InMind, Open};
 pub use overtaken::{Changed, Overtaken};
 pub use page::Sight;
 pub use person::Person;
 pub use questions::Ask;
 pub use routes::{person, router};
+pub use rows::Grounds;
 pub use share::SharedPages;
 pub use sources::{For, Kept, KeptFrom, NewMemo, Origin};
 pub use text::links;
@@ -96,7 +102,9 @@ pub enum WikiError {
     #[error("the wiki's database cannot be used: {0}")]
     Database(#[from] sqlx::Error),
     #[error("the wiki's database cannot be set up: {0}")]
-    Migration(#[from] sqlx::migrate::MigrateError),
+    Migration(#[from] hub_migrations::Error),
+    #[error("the database of the home cannot be used: {0}")]
+    Home(#[from] hub_home::HomeError),
     #[error("a source cannot be read: {0:#}")]
     Source(anyhow::Error),
 }
@@ -105,6 +113,12 @@ pub type Result<T, E = WikiError> = std::result::Result<T, E>;
 
 fn refused(words: impl Into<String>) -> WikiError {
     WikiError::Refused(words.into())
+}
+
+async fn set_up(pool: &PgPool) -> Result<()> {
+    hub_migrations::update(sqlx::migrate!(), pool).await?;
+    sqlx::raw_sql(hub_postgres::trash::TABLES).execute(pool).await?;
+    Ok(())
 }
 
 /// All wikis of the hub. Cheap to clone.
@@ -123,6 +137,8 @@ struct Inner {
     live: Live,
     /// The chats and conversations from which something else is kept now than before.
     kept: broadcast::Sender<Uuid>,
+    /// The wikis in which something on the pages is different.
+    changed_pages: broadcast::Sender<Audience>,
     /// What people can give instructions for.
     topics: RwLock<Vec<Arc<dyn Topics>>>,
     /// What runs the queries on pages, once it is there.
@@ -159,7 +175,7 @@ struct Own {
 impl Own {
     async fn open(whose: Uuid, database: &AccountDatabase<'_>) -> Result<Self> {
         let pool = database.pool();
-        sqlx::migrate!().run(&pool).await?;
+        set_up(&pool).await?;
         let query = "select sees_home, person from this_wiki";
         let (sees_home, person): (bool, Option<Uuid>) = sqlx::query_as(query).fetch_one(&pool).await?;
         Ok(Self { whose, pool, sees_home: Arc::new(sees_home.into()), person: Arc::new(person.into()) })
@@ -188,11 +204,11 @@ impl Wikis {
         internet: Internet,
         live: Live,
     ) -> Result<Self> {
-        sqlx::migrate!().run(&home).await?;
-        let (own, kept) = (databases.each("wiki"), broadcast::channel(256).0);
+        set_up(&home).await?;
+        let (own, kept, changed_pages) = (databases.each("wiki"), broadcast::channel(256).0, broadcast::channel(256).0);
         let topics = RwLock::default();
         let data = OnceLock::new();
-        Ok(Self(Arc::new(Inner { home, own, circles, index, internet, live, kept, topics, data })))
+        Ok(Self(Arc::new(Inner { home, own, circles, index, internet, live, kept, changed_pages, topics, data })))
     }
 
     /// The chats and conversations from which something is kept, or not any more. See [`Wikis::kept_from`].
@@ -326,11 +342,14 @@ impl Wikis {
         Wiki { all: self.clone(), pool: own.pool, audience, reader, sees_home, person: None, is_shared }
     }
 
-    /// Lets go of what nobody has any more, every night.
+    /// Lets go of what nobody has any more, once a day. It begins soon after the start, because a hub on a computer that is
+    /// off at night never runs for a whole day.
     pub async fn work(self) {
-        const NIGHT: Duration = Duration::from_hours(24);
+        const DAY: Duration = Duration::from_hours(24);
+        const AFTER_THE_START: Duration = Duration::from_mins(10);
+        let mut next = tokio::time::interval_at(Instant::now() + AFTER_THE_START, DAY);
         loop {
-            tokio::time::sleep(NIGHT).await;
+            next.tick().await;
             let own = self.0.own.opened().into_iter().map(|own| self.wiki_of(own));
             for wiki in std::iter::once(self.home()).chain(own) {
                 if let Err(error) = wiki.forget_what_is_gone().await {
@@ -350,6 +369,10 @@ impl Wikis {
     /// Tells the search and the apps.
     fn changed(&self, audience: Audience, part: &'static str, ids: impl IntoIterator<Item = Uuid>) {
         self.0.index.changed(part, audience, ids);
+        if part == PAGES {
+            // Fails if nobody listens.
+            let _ = self.0.changed_pages.send(audience);
+        }
         self.tell(audience);
     }
 

@@ -8,7 +8,9 @@
 //! - [`sun_on`] knows when the sun comes up and goes down, anywhere, and [`sun_stands`] and [`moon_stands`] where they are.
 //! - [`night_lights`] knows when to go outside for the northern lights.
 //! - [`rule`] is a repeat as it stands in the fields of a form.
+//! - [`who`] reads who does a task, and [`task`] everything else about it.
 //! - [`read`] understands events the way people write them, in English and the languages in `languages`.
+//! - [`days_in`] finds the days that a longer text speaks of.
 
 pub mod catalogue;
 mod days;
@@ -17,6 +19,7 @@ mod heaven;
 pub mod holidays;
 mod language;
 mod lights;
+mod mentions;
 mod place;
 pub mod read;
 mod repeat;
@@ -24,23 +27,26 @@ mod rewrite;
 pub mod rule;
 mod sky;
 mod sun;
+pub mod task;
 mod tasks;
+pub mod who;
 
 pub use days::{RuleDay, check_rule, rule_days};
 pub use describe::{describe, weekday_name};
 pub use heaven::{Moon, Stand, moon_stands, sun_stands};
 pub use lights::{NightLights, is_dark, night_lights};
+pub use mentions::days_in;
 pub use repeat::{
-    Happening, check_repeat, check_when, end_on, expand, happens_at, move_rule, next, rule_for_files, stop_before,
-    tidy_rule, without_end,
+    Happening, begin_rule, check_repeat, check_when, end_on, expand, happens_at, move_rule, next, rule_for_files,
+    stop_before, tidy_rule, without_end,
 };
 pub use sky::{moon_phases, sun_turn};
 pub use sun::{sun_height, sun_on, sun_over};
-pub use tasks::{common_repeats, days_due, describe_task, first_due, next_due};
+pub use tasks::{Repeats, days_due, describe_task, first_due, next_due, repeats_in};
 
 use jiff::{
     Timestamp,
-    civil::{Date, Time},
+    civil::{Date, DateTime, Time},
     tz::{Offset, TimeZone},
 };
 
@@ -67,6 +73,16 @@ fn fixed_zone(name: &str) -> Option<TimeZone> {
     let seconds = (hours.parse::<u8>().ok()? as i32 * 60 + minutes.parse::<u8>().ok()? as i32) * 60;
     let seconds = if name.starts_with('-') { -seconds } else { seconds };
     Some(TimeZone::fixed(Offset::from_seconds(seconds).ok()?))
+}
+
+/// A time the way the database writes it in JSON, such as `2027-01-06T14:15:00`. One with an offset is a moment that is the
+/// same everywhere, and this says what time it is then in this zone. Nothing for a day, and for any other text.
+pub fn written_time(text: &str, zone: &TimeZone) -> Option<DateTime> {
+    if text.len() < "2027-01-06T14:15:00".len() || text.as_bytes().get(10) != Some(&b'T') {
+        return None;
+    }
+    let exact = text.parse::<Timestamp>().map(|at| zone.to_datetime(at));
+    exact.or_else(|_| text.parse::<DateTime>()).ok()
 }
 
 /// The moment a day begins somewhere. Not always midnight: some places change their clocks right then.

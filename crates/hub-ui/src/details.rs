@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Role, SharedString, Window, div, px};
 
-use crate::{ActiveStyle, LineAbove, StyledText, fold_arrow, high, smooth};
+use crate::{ActiveStyle, LineAbove, Reachable, StyledText, fold_arrow, high, smooth};
 
 /// Wide enough for the longest of [`DetailRows`]' own names.
 const NAMES: f32 = 84.;
@@ -72,11 +72,6 @@ impl DetailRows {
         }
         self
     }
-
-    /// For what the line above already names, across the whole width.
-    pub fn whole(self, what: impl IntoElement) -> Self {
-        self.row("", [what.into_any_element()])
-    }
 }
 
 /// The last line of a [`Card`](crate::Card) without an edge, for something that the hub does by itself: when, for how long,
@@ -121,6 +116,7 @@ impl RenderOnce for Details {
             .text_color(c.text_secondary)
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
+            .reachable(cx)
             .on_click(move |_, _, cx| {
                 opened.update(cx, |is_open, cx| {
                     *is_open = !*is_open;
@@ -144,9 +140,6 @@ impl RenderOnce for DetailRows {
         let c = &style.colors;
         let rows = self.rows.into_iter().map(|(name, all)| {
             let all = div().min_w_0().flex().flex_col().gap(px(4.)).text_color(c.text).children(all);
-            if name.is_empty() {
-                return all;
-            }
             let name = div().flex_none().text_color(c.text_tertiary).child(name);
             div().flex().gap(px(12.)).child(name.w(px(NAMES))).child(all.flex_1())
         });

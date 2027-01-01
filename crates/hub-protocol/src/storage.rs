@@ -153,6 +153,25 @@ pub struct BackupState {
     pub bytes: u64,
     /// Files that are not there yet. Some are too new for a frozen place, or still lack company for a bundle.
     pub waiting: u64,
+    /// The last time the hub restored this backup next to itself, to find out whether it works.
+    pub tested: Option<RestoreTest>,
+    /// Why it could not do that when it was time for the next one.
+    pub untested: Option<String>,
+}
+
+/// What came back in a test, and whether that was everything.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RestoreTest {
+    pub at: Timestamp,
+    /// From when the backup was.
+    pub made: Timestamp,
+    /// Of all databases, in which every row was read.
+    pub tables: u64,
+    pub rows: u64,
+    /// Only some of them come back in a test.
+    pub files: u64,
+    #[serde(default)]
+    pub problem: Option<String>,
 }
 
 /// Where the files themselves are, which all copies are made from.
@@ -198,6 +217,25 @@ pub struct BackupOverview {
     /// Files are on their way back from a backup, such as after a restore.
     pub returning: Option<Returning>,
     pub backups: Vec<Backup>,
+    /// `None` if the hub is older and doesn't know.
+    #[serde(default)]
+    pub key_copy: Option<KeyCopy>,
+}
+
+/// Whether the owner has the recovery key anywhere but on the hub.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyCopy {
+    /// When they last showed that they do. `None` if they never did.
+    pub saved_at: Option<Timestamp>,
+    /// What the backups are called that were added to a service since then. Nobody can sign in there with that copy.
+    pub lacks: Vec<String>,
+}
+
+impl KeyCopy {
+    /// Whether it is enough to restore every backup.
+    pub fn is_complete(&self) -> bool {
+        self.saved_at.is_some() && self.lacks.is_empty()
+    }
 }
 
 /// How far the way back is, in files.
@@ -281,4 +319,14 @@ pub struct Disk {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecoveryKey {
     pub key: Secret,
+    /// Where the backups are, with what it takes to sign in there. Once the hub is gone, nobody else knows.
+    #[serde(default)]
+    pub places: Vec<NewBackup>,
+}
+
+/// Shows that the owner has a copy of the recovery key.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyCheck {
+    /// The last group of it, or all.
+    pub ending: Secret,
 }

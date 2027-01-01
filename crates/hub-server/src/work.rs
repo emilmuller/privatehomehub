@@ -1,9 +1,9 @@
 //! What a hub does by itself, from its start until it stops.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
-use hub_add_ons::AddOns;
 use hub_agent::Agents;
+use hub_attachments::Attachments;
 use hub_backup::Backups;
 use hub_calendar::Calendars;
 use hub_chat_ai::ChatAi;
@@ -13,9 +13,11 @@ use hub_files::Files;
 use hub_front::Fronts;
 use hub_home::{Entry, Journal, PrivateHome, PrivateHomes};
 use hub_homes::Homes;
+use hub_jobs::Jobs;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_papers::Reader;
+use hub_postgres::Engine;
 use hub_posts::Posts;
 use hub_screens::Screens;
 use hub_search_models::Models;
@@ -25,7 +27,7 @@ use hub_weather::WeatherService;
 use hub_wiki::Wikis;
 use jiff::SignedDuration;
 
-use crate::{app::App, circles, databases::Databases, emergency, erase, jobs::Jobs, meetings, with_ai};
+use crate::{app::App, circles, databases::Databases, emergency, erase, meetings, relay::Relay, with_ai};
 
 /// Begins all of it. The first ones stop first, while the rest can still take what they have.
 pub async fn begin(
@@ -45,6 +47,7 @@ pub async fn begin(
             automatic_restore_points(PrivateHome { home, restore_points: points }, private, journal)
         },
     );
+    first_jobs.keep("Storage and backup", app.private_homes.clone(), PrivateHomes::keep_tidy);
     first_jobs.keep("Calendar", app.calendars.clone(), Calendars::keep_up);
     first_jobs.keep("Calendar", app.calendars.clone(), Calendars::keep_in_line);
     first_jobs.keep("Calendar", app.calendars.clone(), Calendars::keep_in_touch);
@@ -58,29 +61,55 @@ pub async fn begin(
     first_jobs.keep("Assistant", (app.agents.clone(), accounts), |(agents, accounts)| agents.resume(accounts));
     first_jobs.keep("Assistant", app.clone(), |app| with_ai::tell_about_models(app.agents, app.vault));
     first_jobs.keep("Assistant", app.agents.clone(), Agents::listen_to_what_happens);
+    first_jobs.keep("Assistant", (app.agents.clone(), app.vault.clone()), |(agents, vault)| {
+        agents.put_files_away(move || {
+            let vault = vault.clone();
+            Box::pin(async move { Ok(vault.owners().await?) })
+        })
+    });
     first_jobs.keep("Assistant", app.chat_ai.clone(), ChatAi::work);
     let mut jobs = Jobs::new(&app.crashes);
+    if let Some(engine) = databases.engine() {
+        jobs.keep("Storage and backup", engine, Engine::keep_running);
+    }
     jobs.keep("Storage and backup", app.backups.clone(), Backups::work);
     jobs.keep("Messages", app.messages.clone(), Messages::work);
     jobs.keep("Home", app.days.clone(), Days::work);
+    jobs.keep("Calendar", app.days.clone(), Days::keep_absences);
     jobs.keep("Home", app.fronts.clone(), Fronts::work);
     jobs.keep("Document reading", (app.papers.clone(), readers), |(papers, readers)| papers.work(readers));
+    jobs.keep("Smart home", (app.automations.clone(), app.agents.clone()), |(automations, agents)| {
+        automations.keep_up(messages_to(agents))
+    });
     jobs.keep("Mail", app.mail.clone(), Mail::work);
     jobs.keep("Posts", app.posts.clone(), Posts::work);
     jobs.keep("Photos", app.sources.clone(), Sources::work);
     jobs.keep("Updates", app.updates.clone(), Updates::work);
     jobs.keep("Customize", app.features.clone(), Features::work);
-    jobs.keep("Customize", app.add_ons.clone(), AddOns::work);
     jobs.keep("Other homes", app.homes.clone(), Homes::work);
     jobs.keep("Search", (app.index.clone(), audiences, app.live.clone()), |(index, audiences, live)| {
         index.work(audiences, live)
     });
     jobs.keep("Search", app.search_models.clone(), Models::work);
+    jobs.keep("Search", app.attachments.clone(), Attachments::work);
     jobs.keep("Wiki", app.wikis.clone(), Wikis::work);
     jobs.keep("Sign-in and security", app.vault.clone(), emergency::count_hours);
     jobs.keep("People", app.clone(), circles::sweep);
+    jobs.keep("Remote access", app.relay.clone(), Relay::work);
     jobs.keep("Sign-in and security", app, erase::go_on);
     Ok((first_jobs, jobs))
+}
+
+/// What an automation says to somebody is a notification like those of the assistant.
+fn messages_to(agents: Agents) -> hub_rules::Tell {
+    Arc::new(move |hub_rules::Message { user, person, words, from }| {
+        let agents = agents.clone();
+        Box::pin(async move {
+            if let Err(error) = agents.tell(user, person, &from, &words).await {
+                tracing::warn!("A message of an automation isn't delivered: {error:#}");
+            }
+        })
+    })
 }
 
 /// Everybody who may have handed in something before the hub was started.

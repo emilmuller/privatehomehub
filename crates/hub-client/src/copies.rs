@@ -44,6 +44,7 @@ const KEPT: &[(&str, Holds)] = &[
     ("/albums", Holds::Always),
     ("/arrangement", Holds::Always),
     ("/assistant", Holds::Always),
+    ("/attachments", Holds::Always),
     ("/background", Holds::Always),
     ("/calendar/agenda", Holds::Always),
     ("/calendar/countries", Holds::Always),
@@ -221,6 +222,7 @@ impl Holds {
     }
 }
 
+#[allow(clippy::disallowed_methods, reason = "a browser has no folder with copies")]
 fn tidy(folder: &Path, mut room: u64) -> io::Result<()> {
     let mut files = files(folder)?;
     files.sort_by_key(|file| std::cmp::Reverse(file.at));

@@ -1,0 +1,23 @@
+[package]
+name = "hub-certificates"
+description = "Certificates that every browser trusts, for a domain or an IP address, without an account anywhere"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+hub-primitives.workspace = true
+instant-acme.workspace = true
+jiff = { workspace = true, features = ["serde"] }
+parking_lot.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+serde = { workspace = true, features = ["derive"] }
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

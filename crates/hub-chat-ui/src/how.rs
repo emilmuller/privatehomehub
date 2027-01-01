@@ -65,6 +65,11 @@ impl How {
         Some(div().child(button))
     }
 
+    /// Whether something that it changed is still there and can go back.
+    pub fn can_undo(&self) -> bool {
+        self.changes.ready().and_then(|changes| WayBack::of(changes)).is_some_and(|back| !back.is_undone)
+    }
+
     /// What is to say about the last time that somebody undid something.
     pub fn said(&self) -> Option<Notice> {
         self.said.clone().map(|(tone, words)| Notice::new(tone, words))

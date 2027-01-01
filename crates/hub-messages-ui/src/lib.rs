@@ -8,6 +8,7 @@
 //!   puts them on the map.
 //! - `group` is the dialog about a group, and what the rest of the app gets to know about its chat.
 //! - `person` is what the window of a person shows of it.
+//! - `poll` asks everybody in a chat to choose something.
 //! - `places` is where everybody is, apart from the chats because it changes all the time.
 //! - `old` shows chats from other apps, to look back at. `sent` is what both kinds of chats do with files, and `album` the
 //!   window with their pictures.
@@ -32,6 +33,7 @@ mod person;
 mod photo;
 mod pictures;
 mod places;
+mod poll;
 mod sent;
 mod share_where;
 mod start;
@@ -39,7 +41,7 @@ mod voices;
 mod whereabouts;
 
 pub use group::{GroupTalk, message_group};
-pub use page::{begin_message, can_write_to, friends, show_message, write_to};
+pub use page::{begin_message, can_write_to, show_message, write_to};
 pub use person::{ShareWith, WhereIs};
 pub use places::{InShort, Steady, where_people_are};
 pub use share_where::ShareWhere;
@@ -71,20 +73,28 @@ pub const MESSAGES: Section =
     Section::new("messages", "Messages", Icon::Named("messages"), |window, cx| page::Messages::of(window, cx).into())
         .seen(Seen::Each)
         .about("Chats and calls")
+        .also("whatsapp, signal, sms, texts, inbox, meldinger")
         .size(980., 720.)
         .comes_back()
         .things(page::thing)
         .opens(page::opens)
         .finds(page::find_everywhere)
         .takes(page::takers)
-        .creates("New chat", |window, cx| {
-            page::Messages::of(window, cx).update(cx, |page, cx| page.start(None, window, cx));
-        })
+        .creates(
+            Create::of("New chat", |window, cx| {
+                page::Messages::of(window, cx).update(cx, |page, cx| page.start(None, window, cx));
+            })
+            .also("send message, write to someone, text someone, sms, talk to someone, send photo, send melding"),
+        )
         .also_creates(&[
-            Create::of("New meeting", |window, cx| start::NewMeeting::ask(window, cx)),
+            Create::of("New meeting", |window, cx| start::NewMeeting::ask(window, cx))
+                .also("video call, call someone, phone call, video chat, zoom, teams, facetime, ring, videosamtale"),
             Create::of("New group", |window, cx| {
                 page::Messages::of(window, cx).update(cx, |page, cx| page.start_group(window, cx));
-            }),
+            })
+            .also("group chat, family chat, chat with several people, message everyone, gruppe"),
+            Create::of("New poll", |window, cx| poll::new_poll(window, cx))
+                .also("vote, survey, ask everyone, let everyone choose, decide together, questionnaire, avstemning"),
         ])
         .starts(|cx| {
             cx.set_global(group::WAYS);

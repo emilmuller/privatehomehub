@@ -1,14 +1,18 @@
 //! Everybody the hub knows: where they are, what is on with them, and when they have their birthday. Beside them are the
 //! homes of friends that are connected with this one. Each person can have a window of their own.
 
+mod belonging;
 mod care;
 mod child;
 mod contacts;
-mod facts;
+mod everyone;
 mod file;
 mod group;
 mod groups;
+mod moving;
+mod new_account;
 mod one_line;
+mod permissions;
 pub mod person;
 mod ways;
 mod wiki;
@@ -23,26 +27,25 @@ use gpui_kit::{
     div, px,
 };
 use hub_app::{
-    Account, AskHub, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, Seen, add_group, did_not_work,
-    failure, go_to_and, group_deeds, group_face, keep_in, online, show, words::capital,
+    Account, AskHub, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, Seen, add_group, failure,
+    go_to_and, group_deeds, group_face, keep_in, show,
 };
 use hub_calendar_ui::{Everybody, next_for_everybody};
 use hub_client::Birthday;
 use hub_client::{
     Error, Session,
-    protocol::{Circle, DeletedCircle, Person, PersonSummary, clean_name},
+    protocol::{Circle, DeletedCircle, Person, PersonSummary, clean_name, contacts::Is},
 };
 use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
-use hub_messages_ui::{InShort, NewMeeting, Steady, can_write_to, friends, message_group, where_people_are, write_to};
+use hub_messages_ui::{InShort, NewMeeting, Steady, can_write_to, message_group, where_people_are, write_to};
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, FormGroup, Icon, Link, ListKey, ListKeys, Notice,
-    PAGE_EDGE, Picked, RightClickMenu, Scrolls, Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, heading,
-    high, home_sign, list_room, motion::Appears, open_menu, options, page_width, screen, side, side_heading, side_icon,
-    side_title, smooth, switch, with_list,
+    ActiveStyle, AfterClick, Avatar, Button, Edge, Field, FormGroup, Icon, LEAST_FACE, Link, ListKey, ListKeys, Notice,
+    Picked, RightClickMenu, Scrolls, Side, StyledText, Tone, Tools, Turn, flyout, high, home_sign, open_menu, options,
+    side, side_heading, side_icon, side_title, smooth, switch, with_list,
 };
 use hub_views::{
-    chat::{Friend, first_name},
-    people::is_young,
+    chat::first_name,
+    people::{NO_ACCOUNT, is_young},
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -52,17 +55,32 @@ use contacts::{ContactsPage, ToPeople};
 pub const PEOPLE: Section =
     Section::new(hub_app::PEOPLE, "People", Icon::People, |window, cx| People::of(window, cx).into())
         .seen(Seen::Each)
-        .about("Your family, contacts and other homes")
+        .about("Your family, everyone else you know, organizations and other homes")
+        .also("family members, users, contacts, address book, phone numbers, birthdays, who lives here, shoe size, familie, brukere, kontakter, bursdager")
         .parts(&[
-            Part::of(INVITE, Icon::PersonAdd).entered(|window, cx| {
-                People::of(window, cx).update(cx, |this, cx| this.ask(window, cx));
-            }),
-            Part::of("Contacts", Icon::Phone).entered(|window, cx| {
-                People::of(window, cx).update(cx, |this, cx| this.go(Here::Contacts, cx));
-            }),
-            Part::of("Groups", Icon::Named("group")).entered(|window, cx| {
-                People::of(window, cx).update(cx, |this, cx| this.go(Here::Everybody, cx));
-            }),
+            Part::of(INVITE, Icon::PersonAdd)
+                .also(
+                    "add family member, add user, add person, invite someone, new account, child account, new baby, \
+                     add my brother, grandma, partner, legg til person, inviter",
+                )
+                .entered(|window, cx| {
+                    People::of(window, cx).update(cx, |this, cx| this.ask(window, cx));
+                }),
+            Part::of(contacts::OTHERS, contacts::icon(Is::Person))
+                .also("contacts, friends, neighbors, relatives, address book, phone numbers, addresses, kontakter, venner")
+                .entered(|window, cx| {
+                    People::of(window, cx).update(cx, |this, cx| this.go_outside(Is::Person, window, cx));
+                }),
+            Part::of(contacts::ORGANIZATIONS, contacts::icon(Is::Organization))
+                .also("companies, businesses, authorities, opening hours, customer number, bedrifter, åpningstider")
+                .entered(|window, cx| {
+                    People::of(window, cx).update(cx, |this, cx| this.go_outside(Is::Organization, window, cx));
+                }),
+            Part::of("Groups", Icon::Named("group")).also("who sees what together, parents only").entered(
+                |window, cx| {
+                    People::of(window, cx).update(cx, |this, cx| this.go(Here::Everybody, cx));
+                },
+            ),
         ])
         .size(1080., 780.)
         .handles(file::HANDLES)
@@ -71,46 +89,36 @@ pub const PEOPLE: Section =
             None => Some(person::thing(key.parse().ok()?, cx)),
         })
         .opens(|thing, _| {
-            if let Some(contact) = thing.is("home", "contact") {
-                return Some(Rc::new(move |_, cx| {
-                    go_to_and(PEOPLE.id, move |window, cx| show_contact(contact, window, cx), cx)
-                }));
+            if let Some(organization) = thing.is("home", "organization") {
+                return Some(Rc::new(move |_, cx| show_outside(organization, cx)));
             }
             if let Some(group) = thing.is("home", "group") {
                 return Some(Rc::new(move |_, cx| {
                     go_to_and(PEOPLE.id, move |window, cx| show_group(group, window, cx), cx)
                 }));
             }
-            if let Some(fact) = thing.is("home", "fact") {
-                return Some(Rc::new(move |_, cx| show_whose(fact, cx)));
-            }
             let person = thing.is("home", "person")?;
-            Some(Rc::new(move |_, cx| show(person::thing(person, cx), cx)))
+            Some(Rc::new(move |_, cx| show_person(person, cx)))
         });
 
-fn show_contact(contact: Uuid, window: &mut Window, cx: &mut App) {
-    People::of(window, cx).update(cx, |this, cx| {
-        this.contacts.update(cx, |contacts, cx| contacts.show(contact, window, cx));
-        this.go(Here::Contacts, cx);
-    });
+/// Opens the page about somebody, wherever they live.
+pub fn show_person(person: Uuid, cx: &mut App) {
+    match HomePeople::name(person, cx) {
+        Some(_) => show(person::thing(person, cx), cx),
+        None => show_outside(person, cx),
+    }
+}
+
+/// Opens the page about somebody who doesn't live here, or about an organization.
+fn show_outside(id: Uuid, cx: &mut App) {
+    let show = move |window: &mut Window, cx: &mut App| {
+        People::of(window, cx).update(cx, |this, cx| this.show_outside(id, window, cx));
+    };
+    go_to_and(PEOPLE.id, show, cx);
 }
 
 fn show_group(group: Uuid, window: &mut Window, cx: &mut App) {
     People::of(window, cx).update(cx, |this, cx| this.go(Here::Group(group), cx));
-}
-
-/// Opens the person that a fact is about.
-fn show_whose(fact: Uuid, cx: &mut App) {
-    let session = Account::session(cx);
-    let found = online(cx, async move { session.fact(fact).await });
-    cx.spawn(async move |cx| {
-        let found = found.await;
-        cx.update(|cx| match found {
-            Ok(fact) => show(person::thing(fact.about, cx), cx),
-            Err(error) => did_not_work("Couldn't open it.", &error, cx),
-        });
-    })
-    .detach();
 }
 
 /// What the hub says when this has to be fetched again.
@@ -119,9 +127,6 @@ pub const TOPICS: &[&str] = &["entities", "people", "accounts"];
 /// The list beside the page, for [`hub_ui::side_width`].
 const LIST: &str = "people-list";
 const LIST_WIDTH: f32 = 220.;
-
-/// A birthday is worth a word from this many days before.
-const SOON: i32 = 30;
 
 /// Adds somebody, with the day they were born if `born` says one. `None` if it says something else.
 async fn add(session: &Session, name: &str, born: String) -> Result<Option<(Person, Option<Date>)>, Error> {
@@ -146,8 +151,8 @@ enum Here {
     Person(Uuid),
     /// Some of those at home.
     Group(Uuid),
-    /// Those outside the home.
-    Contacts,
+    /// Those who don't live here, or the organizations.
+    Outside,
     /// The homes of friends, all of them or one.
     Homes,
 }
@@ -156,6 +161,7 @@ enum Here {
 #[derive(Clone, PartialEq)]
 enum Row {
     To(Here),
+    Outside(Is),
     /// It is no page, and asks who is in it.
     NewGroup,
     Home(Option<Uuid>),
@@ -186,8 +192,6 @@ struct People {
     next: Entity<Everybody>,
     /// Whose page opens with an invitation, and whether it is for a child.
     invites: Option<(Uuid, bool)>,
-    /// In the homes that are connected with this one.
-    friends: Steady<Vec<(String, Vec<Friend>)>>,
 }
 
 impl People {
@@ -229,7 +233,7 @@ impl People {
             Wish::Write(id) => write_to(*id, cx),
         })
         .detach();
-        let keys = ListKeys::new(cx);
+        let keys = ListKeys::new("People", cx);
         keys.focus(window, cx);
         Self {
             here: Here::Everybody,
@@ -251,13 +255,23 @@ impl People {
             where_they_are: Steady::new(where_people_are, cx),
             next,
             invites: None,
-            friends: Steady::new(friends, cx),
         }
     }
 
     fn go(&mut self, here: Here, cx: &mut Context<Self>) {
         self.here = here;
         cx.notify();
+    }
+
+    fn go_outside(&mut self, is: Is, window: &mut Window, cx: &mut Context<Self>) {
+        self.contacts.update(cx, |contacts, cx| contacts.turn_to(is, window, cx));
+        self.go(Here::Outside, cx);
+    }
+
+    /// Goes to one of them.
+    fn show_outside(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        self.contacts.update(cx, |contacts, cx| contacts.show(id, window, cx));
+        self.go(Here::Outside, cx);
     }
 
     /// Leaves the page of a group that this person is not in any more.
@@ -276,6 +290,7 @@ impl People {
         self.keys.reveal();
         match row {
             Row::To(here) => self.go(*here, cx),
+            Row::Outside(is) => self.go_outside(*is, window, cx),
             Row::NewGroup => add_group(window, cx),
             Row::Home(home) => self.homes.update(cx, |homes, cx| homes.come_forward(*home, cx)),
         }
@@ -287,7 +302,7 @@ impl People {
             ListKey::Select(Row::NewGroup) => {}
             ListKey::Open(row @ Row::NewGroup) => self.go_to(row, window, cx),
             ListKey::Select(row) => self.go_to(row, window, cx),
-            ListKey::Open(Row::To(Here::Contacts)) | ListKey::Unfold(Row::To(Here::Contacts)) => {
+            ListKey::Open(Row::Outside(_)) | ListKey::Unfold(Row::Outside(_)) => {
                 self.contacts.update(cx, |contacts, cx| contacts.focus(window, cx));
             }
             ListKey::Open(Row::To(Here::Person(id))) => show(person::thing(*id, cx), cx),
@@ -302,13 +317,16 @@ impl People {
         let homes = self.homes.read(cx);
         let here = match self.here {
             Here::Homes => Row::Home(homes.showing()),
+            Here::Outside => Row::Outside(self.contacts.read(cx).is()),
             here => Row::To(here),
         };
         let mut rows: Vec<(Row, SharedString)> = Vec::new();
         let mut item =
             |row: Row, id: ElementId, front: AnyElement, name: SharedString, count, cx: &mut Context<Self>| {
                 rows.push((row.clone(), name.clone()));
-                let item = self.keys.item_with(id, front, name, count, row == here, cx);
+                // Icons take as much room as faces, so that all names begin at the same place.
+                let front = div().flex().justify_center().w(LEAST_FACE).child(front);
+                let item = self.keys.item_with(id, front, name, count, row == here, cx).h(high(36.));
                 item.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     match (event.click_count(), &row) {
                         (2, Row::To(Here::Person(id))) => show(person::thing(*id, cx), cx),
@@ -322,23 +340,26 @@ impl People {
         let row = Row::To(Here::Everybody);
         let front = icon(Icon::People, cx);
         let everybody = item(row, "everybody".into(), front, "Everyone".into(), None, cx);
-        let people: Vec<_> = self.people.ready().into_iter().flatten().map(|person| person.person.clone()).collect();
-        let people = people.into_iter().map(|Person { id, name, .. }| {
+        let people = self.people.ready().into_iter().flatten();
+        let people: Vec<_> = people.map(|one| (one.person.clone(), one.account.is_some())).collect();
+        let people = people.into_iter().map(|(Person { id, name, .. }, has_account)| {
             let name = SharedString::from(name);
-            let face = Avatar::new(name.clone()).of(id).size(px(20.)).into_any_element();
-            item(Row::To(Here::Person(id)), id.into(), face, name.clone(), None, cx)
+            let face = Avatar::new(name.clone()).of(id).size(LEAST_FACE).into_any_element();
+            let about = (!has_account).then(|| NO_ACCOUNT.into());
+            item(Row::To(Here::Person(id)), id.into(), face, name.clone(), about, cx)
                 .on_mouse_down(MouseButton::Right, person_menu(id, name))
         });
         let people: Vec<_> = people.collect();
-        let how_many = Some(self.contacts.read(cx).how_many()).filter(|number| *number > 0);
-        let how_many = how_many.map(|number| SharedString::from(number.to_string()));
-        let row = Row::To(Here::Contacts);
-        let front = icon(Icon::Phone, cx);
-        let contacts = item(row, "contacts".into(), front, "Contacts".into(), how_many, cx);
+        let outside = [Is::Person, Is::Organization].map(|is| {
+            let how_many = self.contacts.read(cx).all().iter().filter(|contact| contact.is == is).count();
+            let how_many = (how_many > 0).then(|| how_many.to_string().into());
+            let (front, name) = (icon(contacts::icon(is), cx), contacts::called(is));
+            item(Row::Outside(is), name.into(), front, name.into(), how_many, cx)
+        });
         let groups: Vec<Circle> = Circles::groups(cx).cloned().collect();
         let groups = groups.into_iter().map(|group| {
             let name = SharedString::from(group.name.clone().unwrap_or_default());
-            let face = group_face(&group, px(20.), cx);
+            let face = group_face(&group, LEAST_FACE, cx);
             item(Row::To(Here::Group(group.id)), group.id.into(), face, name, None, cx)
                 .right_click_menu(move |_, _| group_menu(&group))
         });
@@ -355,7 +376,7 @@ impl People {
         let front = icon(sign, cx);
         let all_homes = item(Row::Home(None), "homes".into(), front, words.into(), None, cx);
         let named = named.into_iter().map(|(id, name)| {
-            let front = home_sign(&name, px(18.)).into_any_element();
+            let front = home_sign(&name, LEAST_FACE).into_any_element();
             item(Row::Home(Some(id)), id.into(), front, name, None, cx)
         });
         let named: Vec<_> = named.collect();
@@ -377,7 +398,7 @@ impl People {
                     .pb(px(12.))
                     .child(everybody)
                     .children(people)
-                    .child(contacts)
+                    .children(outside)
                     .child(side_heading("Groups", cx))
                     .children(groups)
                     .child(new_group)
@@ -415,117 +436,12 @@ impl People {
         cx.notify();
     }
 
-    /// The few words under a name.
-    fn note(&self, person: &PersonSummary, cx: &mut Context<Self>) -> SharedString {
-        let id = person.person.id;
-        let today = ZonedDateTime::now().date();
-        let birthday = self.birthdays.ready().into_iter().flatten().find(|other| other.person == id);
-        let days = birthday.map(|birthday| (birthday, (birthday.day - today).get_days()));
-        match days {
-            Some((birthday, 0)) => return format!("{} today!", capital(&birthday.words)).into(),
-            Some((birthday, 1)) => return format!("{} tomorrow", capital(&birthday.words)).into(),
-            _ => {}
-        }
-        if id == cx.global::<Account>().me.person.id {
-            return "You".into();
-        }
-        if let Some(place) = self.where_they_are.get(cx).get(&id) {
-            return place.clone();
-        }
-        match days {
-            Some((birthday, days)) if days <= SOON => format!("{} in {days} days", capital(&birthday.words)).into(),
-            Some((birthday, _)) => {
-                format!("{} on {}", capital(&birthday.words), birthday.day.strftime("%-d %B")).into()
-            }
-            None => "".into(),
-        }
-    }
-
-    /// Somebody at home, and what comes next for them.
-    fn card(&self, person: &PersonSummary, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
-        let (id, name) = (person.person.id, person.person.name.clone());
-        let note = self.note(person, cx);
-        let is_there = self.where_they_are.get(cx).get(&id).is_some_and(|place| *place == note);
-        let open = cx.listener(move |this, _: &ClickEvent, _, cx| this.go(Here::Person(id), cx));
-        let menu = person_menu(id, name.clone().into());
-        let write = can_write_to(id, cx).then(|| write_button(id, &name));
-        let top = Tile::new("open", name.clone(), open).child(
-            div().flex().items_center().gap(px(14.)).child(Avatar::new(name.clone()).of(id).size(px(48.))).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_subtitle(&style).truncate().child(name))
-                    // As high without a word, because the words may come later.
-                    .child(
-                        div()
-                            .h(high(18.))
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .text_caption(&style)
-                            .text_color(style.colors.text_secondary)
-                            .when(is_there, |this| this.child(Icon::Place.size(px(12.))))
-                            .child(div().min_w_0().truncate().child(note)),
-                    ),
-            ),
-        );
-        Card::new().flush().child(
-            div()
-                .id("card")
-                .on_mouse_down(MouseButton::Right, menu)
-                .px(px(2.))
-                .py(px(6.))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(div().flex_1().min_w_0().child(top))
-                        .children(write.map(|write| div().flex_none().px(px(6.)).child(write))),
-                )
-                .child(self.next.read(cx).of(id, cx)),
-        )
-    }
-
-    /// Those in another home. What is on with them is not known here, so there is only their name and a way to write.
-    fn friends_in(&self, home: &str, people: &[Friend], columns: u16, cx: &App) -> impl IntoElement + use<> {
-        let style = cx.style();
-        let people = people.iter().map(|(id, name)| {
-            let (id, name) = (*id, SharedString::from(name.clone()));
-            let write = move |_: &ClickEvent, _: &mut Window, cx: &mut App| write_to(id, cx);
-            Card::new().flush().child(
-                div().id(ElementId::Uuid(id)).p(px(6.)).child(
-                    Tile::new("write", format!("Message {name}"), write).child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .child(Avatar::new(name.clone()).of(id).size(px(32.)))
-                            .child(div().flex_1().min_w_0().truncate().text_strong(&style).child(name))
-                            .child(Icon::Comment.size(px(16.))),
-                    ),
-                ),
-            )
-        });
-        let people: Vec<_> = people.collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(heading(home.to_owned(), "", cx))
-            .child(div().grid().grid_cols(columns).gap(px(12.)).children(people))
-    }
-
     /// Opens the question whom somebody wants to add.
     fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.asks, self.is_at_home, self.trouble, self.gets_account) = (true, false, None, true);
         for field in [&self.name, &self.born] {
             field.update(cx, |field, cx| field.set_value("", window, cx));
         }
-        self.name.update(cx, |name, cx| name.focus(window, cx));
         cx.notify();
     }
 
@@ -540,12 +456,24 @@ impl People {
                     .note("Joins from a browser with a link, without an account"),
             ),
             (
-                Whom::Contact,
-                Picked::from("Contact").icon(Icon::Phone).note("Only you can see them until you share them").divided(),
+                Whom::Outside(Is::Person),
+                Picked::from("Someone else")
+                    .icon(contacts::icon(Is::Person))
+                    .note("Friends, relatives and others who don't live here")
+                    .divided(),
+            ),
+            (
+                Whom::Outside(Is::Organization),
+                Picked::from("Organization")
+                    .icon(contacts::icon(Is::Organization))
+                    .note("A school, a doctor, a club or a company"),
             ),
             (
                 Whom::Group,
-                Picked::from("Group").icon(Icon::Named("group")).note("Some of you, with a chat and shared files"),
+                Picked::from("Group")
+                    .icon(Icon::Named("group"))
+                    .note("Some of you, with a chat and shared files")
+                    .divided(),
             ),
         ];
         // Only administrators connect homes.
@@ -565,7 +493,7 @@ impl People {
                     }
                     Whom::Home => this.homes.update(cx, |homes, cx| homes.invite(window, cx)),
                     Whom::Guest => NewMeeting::ask(window, cx),
-                    Whom::Contact => contacts::add(window, cx),
+                    Whom::Outside(is) => contacts::add(is, window, cx),
                     Whom::Group => add_group(window, cx),
                 }
                 cx.notify();
@@ -683,7 +611,7 @@ enum Whom {
     AtHome,
     Home,
     Guest,
-    Contact,
+    Outside(Is),
     Group,
 }
 
@@ -739,69 +667,10 @@ impl Render for People {
         let page = Turn::to("here", self.here, window, cx).draw(|here| match here {
             Here::Everybody => self.everybody(window, cx),
             Here::Homes => self.homes.clone().into_any_element(),
-            Here::Contacts => self.contacts.clone().into_any_element(),
+            Here::Outside => self.contacts.clone().into_any_element(),
             Here::Person(id) => div().size_full().children(self.known.get(id).cloned()).into_any_element(),
             Here::Group(id) => div().size_full().children(self.groups.get(id).cloned()).into_any_element(),
         });
         with_list(self.list(window, cx), page, AfterClick::Goes, window, cx)
-    }
-}
-
-impl People {
-    /// All of them at once, with what is on.
-    fn everybody(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        /// Narrower than this, a card has no room for what is on.
-        const CARD: f32 = 330.;
-        let room = f32::from(page_width(window, cx)) - list_room(LIST, LIST_WIDTH, window, cx);
-        let columns = ((room - 48.) / CARD).floor().clamp(1., 4.) as u16;
-        let body = match &self.people {
-            Loaded::Ready(people) => {
-                // Whoever is new comes into view, and the others only make room.
-                let cards = people.iter().map(|person| {
-                    let id = ElementId::Uuid(person.person.id);
-                    div().id(id.clone()).min_w_0().child(self.card(person, cx)).appears(id)
-                });
-                let cards: Vec<_> = cards.collect();
-                let today = ZonedDateTime::now().date();
-                let birthdays = self.birthdays.ready().filter(|birthdays| !birthdays.is_empty());
-                let this = cx.weak_entity();
-                let open = move |id, cx: &mut App| {
-                    let _ = this.update(cx, |this, cx| this.go(Here::Person(id), cx));
-                };
-                let this = cx.weak_entity();
-                let open_group = move |group: &Circle, _: &mut Window, cx: &mut App| {
-                    let id = group.id;
-                    let _ = this.update(cx, |this, cx| this.go(Here::Group(id), cx));
-                };
-                let deleted = self.deleted_groups.ready().map(Vec::as_slice).unwrap_or_default();
-                let groups = groups::draw(columns, deleted, open_group, cx);
-                let birthdays = birthdays.map(|birthdays| year::draw(birthdays, today, open, cx));
-                let friends = self.friends.get(cx).clone();
-                let friends = friends.iter().map(|(home, people)| self.friends_in(home, people, columns, cx));
-                let friends: Vec<_> = friends.collect();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(22.))
-                    .w_full()
-                    .max_w(px(1400.))
-                    .mx_auto()
-                    .child(smooth("cards").child(div().grid().grid_cols(columns).gap(px(12.)).children(cards)))
-                    .child(smooth("groups").in_gap(px(22.)).child(groups))
-                    .child(smooth("birthdays").in_gap(px(22.)).children(birthdays))
-                    .child(smooth("friends").in_gap(px(22.)).children(
-                        (!friends.is_empty()).then(|| div().flex().flex_col().gap(px(22.)).children(friends)),
-                    ))
-                    .into_any_element()
-            }
-            waiting => waiting.show(cx, |_| div().into_any_element()),
-        };
-        let add = self.somebody_else(cx).into_any_element();
-        screen(
-            Toolbar::new("Everyone").inner().right(add),
-            div().id("people").size_full().scrolls().px(PAGE_EDGE).pt(px(20.)).pb(px(28.)).child(body),
-            cx,
-        )
-        .into_any_element()
     }
 }

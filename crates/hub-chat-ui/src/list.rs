@@ -10,9 +10,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton,
-    MouseDownEvent, Pixels, Point, SharedString, Stateful, Subscription, Task, Window, div, px,
+    MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, failure, online, seen_sign, show as show_thing, words::short_time};
+use hub_app::{Account, failure, online, sections_within, seen_sign, show as show_thing, words::short_time};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -22,9 +22,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Nearby, OnGlass, Picked, Scrolls, Side,
-    Style, StyledText, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading, side_item,
-    side_title, smooth,
+    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Nearby, OnGlass, Picked, Reachable,
+    Scrolls, Side, Style, StyledText, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side,
+    side_heading, side_item, side_title, smooth,
 };
 use hub_views::conversations::{self, words};
 use hub_views::search::{around, plain};
@@ -32,9 +32,7 @@ use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    ASSISTANT, hands,
-    helpers::{self, Helpers},
-    jobs,
+    ASSISTANT, hands, helpers, jobs,
     page::{self, Page, Place, Shown, thing_of},
     project,
 };
@@ -88,7 +86,7 @@ pub fn waits(style: &Style) -> impl IntoElement + use<> {
 impl List {
     pub fn new(cx: &mut App) -> Self {
         Self {
-            keys: ListKeys::new(cx),
+            keys: ListKeys::new("Chats", cx),
             rows: RefCell::default(),
             field: None,
             found: Vec::new(),
@@ -160,7 +158,7 @@ impl Page {
             ListKey::Open(_) => self.write(window, cx),
             ListKey::Rename(Row::Chat(id)) => self.rename(*id, window, cx),
             ListKey::Rename(Row::Project(id)) => self.rename_project(*id, window, cx),
-            ListKey::Delete(Row::Chat(id)) => self.assistant.update(cx, |assistant, cx| assistant.delete(*id, cx)),
+            ListKey::Delete(Row::Chat(id)) => self.delete(*id, window, cx),
             ListKey::Delete(Row::Project(id)) => self.delete_project(*id, window, cx),
             ListKey::Unfold(Row::Project(id)) => {
                 self.list.unfolded.insert(*id);
@@ -192,10 +190,24 @@ impl Page {
                 this.write(window, cx);
             },
         ));
-        let count = (running > 0).then(|| running.to_string().into());
+        let count = |count: usize| (count > 0).then(|| count.to_string().into());
         let is_here = matches!(self.shown, Shown::Tasks);
-        let tasks = side_item("tasks", Icon::Clock, jobs::NAME, count, is_here, cx)
+        let tasks = side_item("tasks", Icon::Clock, jobs::NAME, count(running), is_here, cx)
             .on_click(cx.listener(|this, _, _, cx| this.show_tasks(cx)));
+        let working = self.assistant.read(cx).lists().at_work();
+        let is_here = matches!(self.shown, Shown::InProgress);
+        let in_progress = side_item("in-progress", helpers::ICON, helpers::EVERYTHING, count(working), is_here, cx)
+            .on_click(cx.listener(|this, _, _, cx| this.show_in_progress(cx)));
+        let parts = sections_within(ASSISTANT.id, cx).into_iter().map(|part| {
+            let is_here = matches!(self.shown, Shown::Part(shown, _) if shown.id == part.id);
+            side_item(part.id, part.icon, part.name, None, is_here, cx).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    let page = (part.open)(window, cx);
+                    this.show_part(part, page, cx);
+                },
+            ))
+        });
+        let parts: Vec<_> = parts.collect();
         let (rows, here, keys) = (self.list.rows.borrow().clone(), self.selected(), &self.list.keys);
         let on_key = || {
             let on_key = cx.listener(Self::on_list_key);
@@ -238,7 +250,19 @@ impl Page {
                     }))
                     .child(lines),
             )
-            .child(div().flex_none().p(px(8.)).border_t_1().border_color(c.divider).child(tasks));
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .gap(px(1.))
+                    .p(px(8.))
+                    .border_t_1()
+                    .border_color(c.divider)
+                    .child(in_progress)
+                    .child(tasks)
+                    .children(parts),
+            );
         side(NAME, Edge::Left, WIDTH, list, cx)
     }
 
@@ -326,6 +350,8 @@ impl Page {
         let c = &style.colors;
         div()
             .id(id)
+            .role(Role::Button)
+            .aria_label(words)
             .flex()
             .items_center()
             .h(high(28.))
@@ -381,6 +407,8 @@ impl Page {
             .text_color(c.text_tertiary)
             .when(chats.is_empty(), |this| this.opacity(0.))
             .hover(|this| this.bg(c.subtle_hover))
+            .announced(if is_unfolded { "Hide chats" } else { "Show chats" })
+            .aria_expanded(is_unfolded)
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.fold(id, cx);
@@ -403,6 +431,7 @@ impl Page {
         let dropped = c.selected;
         let head = div()
             .id(("project", number))
+            .aria_label(project.name.clone())
             .group(group.clone())
             .flex()
             .items_center()
@@ -502,6 +531,10 @@ impl Page {
             }
             ConversationState::Working | ConversationState::Idle => None,
         };
+        let said = needs.clone().or(match chat.state {
+            ConversationState::Working => Some("Working".into()),
+            _ => is_new.then(|| "Unread".into()),
+        });
         let time = mark.is_none().then(|| {
             let at = short_time(chat.updated_at, &ZonedDateTime::now());
             div().text_caption(&style).text_color(c.text_tertiary).child(at).into_any_element()
@@ -523,6 +556,7 @@ impl Page {
             .child(title.clone());
         div()
             .id(("chat", number))
+            .aria_label(title.clone())
             .group(group.clone())
             .flex()
             .items_center()
@@ -530,6 +564,7 @@ impl Page {
             .h(high(30.))
             .px(px(10.))
             .map(|this| self.list.keys.row(this, is_here, cx))
+            .when_some(said, |this, said| this.aria_description(said))
             .when_some(needs, |this, needs| {
                 this.tooltip(move |window, cx| Tooltip::new(needs.clone()).build(window, cx))
             })
@@ -555,6 +590,10 @@ impl Page {
     }
 
     // What people do with a chat
+
+    fn delete(&self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        self.assistant.update(cx, |assistant, cx| assistant.ask_to_delete(id, window, cx));
+    }
 
     pub(crate) fn chat_menu(&self, id: Uuid, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let assistant = self.assistant.read(cx);
@@ -589,12 +628,15 @@ impl Page {
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| match deeds[index] {
                 Deed::Apart => this.open_apart(id, cx),
-                Deed::Helpers => Helpers::open(id, window, cx),
+                Deed::Helpers => {
+                    this.show(id, cx);
+                    this.show_helpers(None, cx);
+                }
                 Deed::Rename => this.rename(id, window, cx),
                 Deed::Move => this.choose_project(id, projects.clone(), at, window, cx),
                 Deed::TakeOut => this.move_chat(id, None, cx),
                 Deed::Archive(archived) => this.archive(id, archived, cx),
-                Deed::Delete => this.assistant.update(cx, |assistant, cx| assistant.delete(id, cx)),
+                Deed::Delete => this.delete(id, window, cx),
             });
         };
         open_menu(at, options, on_pick, window, cx);
@@ -812,6 +854,8 @@ impl Page {
         let (chat, entry) = (found.id, found.part_id);
         div()
             .id(("place", chat.as_u64_pair().1))
+            .role(Role::ListItem)
+            .aria_label(title(&found.title))
             .flex()
             .flex_col()
             .gap(px(2.))

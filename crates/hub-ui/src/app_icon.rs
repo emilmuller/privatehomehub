@@ -45,6 +45,8 @@ pub struct AppIcon {
     icon: Icon,
     size: Pixels,
     style: Option<IconStyle>,
+    /// How large it is painted, if that isn't how large it is.
+    sharp: Option<Pixels>,
 }
 
 impl AppIcon {
@@ -52,7 +54,29 @@ impl AppIcon {
     pub const ROUND: f32 = 0.24;
 
     pub fn new(icon: Icon, size: Pixels) -> Self {
-        Self { icon, size, style: None }
+        Self { icon, size, style: None, sharp: None }
+    }
+
+    /// Painted with enough pixels to be this large, for one that grows. It is a bit softer than one that is as large as it
+    /// was painted. The first time takes a few milliseconds, see [`Self::prepare`].
+    pub fn sharp_up_to(mut self, size: Pixels) -> Self {
+        self.sharp = Some(size);
+        self
+    }
+
+    /// Paints it for later, so that the picture that shows it first doesn't take longer than the others.
+    pub fn prepare(icon: Icon, size: Pixels, window: &Window, cx: &mut App) {
+        let (name, pixels, look) = Self::key(icon, size, window, cx);
+        painted(name, pixels, look, cx);
+    }
+
+    /// Whether it was painted already in this size.
+    pub fn is_ready(icon: Icon, size: Pixels, window: &Window, cx: &App) -> bool {
+        cx.try_global::<Painted>().is_some_and(|painted| painted.0.contains_key(&Self::key(icon, size, window, cx)))
+    }
+
+    fn key(icon: Icon, size: Pixels, window: &Window, cx: &App) -> (&'static str, u32, Look) {
+        (icon.name(), (f32::from(size) * window.scale_factor()).round() as u32, own(cx).app_icons)
     }
 
     /// In another style than the one that people have chosen.
@@ -67,9 +91,9 @@ const STANDS_OUT: Pixels = px(28.);
 
 impl RenderOnce for AppIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { icon, size, style } = self;
+        let Self { icon, size, style, sharp } = self;
         let scale = window.scale_factor();
-        let pixels = (f32::from(size) * scale).round() as u32;
+        let pixels = (f32::from(sharp.unwrap_or(size)) * scale).round() as u32;
         // Also on a photo, where everything else is white, an icon has its colors.
         let own = own(cx);
         let look = style.map_or(own.app_icons, |style| style.look(own.colors.accent));
@@ -84,7 +108,7 @@ impl RenderOnce for AppIcon {
             this.shadow(vec![shadow(0.02, 0.06, 0.16), shadow(0.005, 0.015, 0.1)])
         });
         // Exactly as many pixels as it was drawn for, even where the size would end between two.
-        let exact = px(pixels as f32 / scale);
+        let exact = if sharp.is_some() { size } else { px(pixels as f32 / scale) };
         place.children(painted(icon.name(), pixels, look, cx).map(|image| img(image).size(exact)))
     }
 }

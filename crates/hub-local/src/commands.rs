@@ -2,7 +2,7 @@
 
 use std::{
     fmt::Write,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
@@ -12,7 +12,7 @@ use std::{
 
 use hub_client::protocol::ai::{
     computer::{CommandState, ComputerNews, LookAtCommand, Program, RunningCommand},
-    computers::Step,
+    computers::{AllowedFolder, Step},
 };
 use hub_shell::{Input, Order, Process, Runner};
 use jiff::Timestamp;
@@ -26,7 +26,9 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
+    about::Strength,
     calls::{Calls, Going, printed_by, write_down},
+    place,
     printed::{Copy, Printed},
 };
 
@@ -42,6 +44,17 @@ const BEAT: Duration = Duration::from_millis(200);
 const KEPT: usize = 20;
 /// How long the end of a command is told again when the hub didn't get it.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// How often a command that waits for its turn looks whether it can begin.
+const LOOKS_AGAIN: Duration = Duration::from_secs(2);
+/// What has printed nothing for this long isn't building anything. Others don't wait for it any more.
+const SILENCE: Duration = Duration::from_secs(10 * 60);
+/// How long to wait for the rest when a line comes that the AI listens for, and how long before it hears about it again.
+/// Each time costs an answer.
+const REST: Duration = Duration::from_secs(1);
+const PAUSE: Duration = Duration::from_secs(20);
+/// So often it hears about a command, and about so many lines at once.
+const MOST_HEARD: usize = 30;
+const MOST_LINES: usize = 20;
 /// What people see of a running command, in characters.
 const SHOWN: usize = 4000;
 
@@ -66,10 +79,21 @@ pub enum Happened {
 }
 
 pub struct Commands {
-    all: Mutex<Vec<Arc<Job>>>,
+    /// In the order in which they came.
+    all: Arc<Mutex<Vec<Arc<Job>>>>,
+    pub turns: Arc<Turns>,
     tell: UnboundedSender<Happened>,
     /// Remembers what still runs and keeps what it prints, for when this app is closed in the middle of it.
     book: Option<Arc<Calls>>,
+}
+
+/// The turns of the heavy commands on a computer. Whoever builds several things at once is not sooner done with any of them,
+/// and may run out of memory.
+pub struct Turns {
+    /// How many of them run at the same time.
+    at_once: usize,
+    /// In the order in which they came.
+    heavy: Mutex<Vec<Arc<Job>>>,
 }
 
 struct Job {
@@ -80,6 +104,8 @@ struct Job {
     started_at: Timestamp,
     /// The AI goes on once it is over. Otherwise it is something like a server.
     is_awaited: bool,
+    /// What in it keeps all of the computer busy, such as `cargo test`.
+    heavy: Option<String>,
     /// When it last printed something, or began.
     last: Mutex<Instant>,
     printed: Mutex<(Printed, Option<Copy>)>,
@@ -91,6 +117,8 @@ struct Job {
     /// Why it could not begin.
     trouble: Mutex<Option<String>>,
     in_background: watch::Sender<bool>,
+    /// What the AI wants to hear about by itself.
+    listens: Mutex<Option<Listens>>,
     /// How much of the output the AI has got.
     seen: AtomicUsize,
     /// Whether the AI knows that it is over.
@@ -101,50 +129,96 @@ struct Job {
     again: Arc<Notify>,
 }
 
+struct Listens {
+    /// Which of the wishes this is. Whoever hears for an earlier one ends.
+    turn: Uuid,
+    fits: Regex,
+    /// How much of the output it has gone through.
+    until: usize,
+}
+
+impl Listens {
+    /// `None` if the AI does not want to hear about anything.
+    fn read(wish: Option<&str>) -> Result<Option<Regex>, String> {
+        let wish = wish.filter(|wish| !wish.is_empty());
+        wish.map(Regex::new).transpose().map_err(|error| format!("`listen_for` can't be read: {error}"))
+    }
+}
+
 impl Commands {
-    pub fn new(tell: UnboundedSender<Happened>, book: Option<Arc<Calls>>) -> Self {
-        Self { all: Mutex::default(), tell, book }
+    pub fn new(tell: UnboundedSender<Happened>, book: Option<Arc<Calls>>, turns: Arc<Turns>) -> Self {
+        Self { all: Arc::default(), turns, tell, book }
     }
 
-    /// Runs a command in the shell, see [`run`](Self::run).
+    /// Runs a command in the shell, see [`run`](Self::run). In a sandbox if it only gets these `others`.
     pub async fn run_in_shell(
         &self,
         runner: Arc<Runner>,
         folder: &Path,
         step: &Step,
         input: &Program,
-        in_sandbox: bool,
+        others: Option<Elsewhere>,
+        heavy: Option<String>,
     ) -> Result<String, String> {
+        let in_sandbox = others.is_some();
+        let Elsewhere { reads, writes } = others.unwrap_or_default();
         let order = Order {
             folder: folder.to_owned(),
             text: input.command.clone(),
             in_sandbox,
             hosts: input.reaches(),
+            reads,
+            writes,
             // What waits for an answer that never comes would wait forever, so only what runs in the background gets one.
             has_stdin: input.background,
             goes_with_app: input.background,
         };
         let begin = async move |tell: Tell| runner.start(order, Arc::new(move |line: &str| tell.tell(line))).await;
-        self.run(step, input, begin).await.map_err(|printed| {
+        self.run_in_turn(step, input, heavy, begin).await.map_err(|printed| {
             let lower = printed.to_lowercase();
             let is_denied = in_sandbox && DENIED.iter().any(|words| lower.contains(words));
             if !is_denied {
                 return printed;
             }
-            printed + "\n[It ran in the sandbox. If it needs more than this folder, run it again with `outside`]"
+            printed
+                + "\n[It ran in the sandbox. To change files in another folder, name that in `folders`. If it can't work \
+                   there at all, run it again with `outside`]"
         })
     }
 
-    /// Runs what `begin` starts, and waits for it as long as the AI wants. Whoever stops waiting for this stops the
-    /// command. Before `begin` starts it, it may prepare something and tell people what that is.
+    /// Runs something that doesn't need all of the computer, see [`run_in_turn`](Self::run_in_turn).
     pub async fn run<F>(&self, step: &Step, input: &Program, begin: impl FnOnce(Tell) -> F) -> Result<String, String>
     where
         F: Future<Output = Result<Process, String>> + Send + 'static,
     {
-        let job = self.add(step, input);
+        self.run_in_turn(step, input, None, begin).await
+    }
+
+    /// Runs what `begin` starts, and waits for it as long as the AI wants. Whoever stops waiting for this stops the
+    /// command. Before `begin` starts it, it may prepare something and tell people what that is.
+    async fn run_in_turn<F>(
+        &self,
+        step: &Step,
+        input: &Program,
+        heavy: Option<String>,
+        begin: impl FnOnce(Tell) -> F,
+    ) -> Result<String, String>
+    where
+        F: Future<Output = Result<Process, String>> + Send + 'static,
+    {
+        let listens = Listens::read(input.listen_for.as_deref())?;
+        let job = self.add(step, input, heavy);
         tokio::spawn(show(job.clone(), self.tell.clone()));
         let book = self.book.as_ref().map(Arc::downgrade);
-        tokio::spawn(keep(job.clone(), begin(Tell(job.clone())), self.tell.clone(), book));
+        let begin = begin(Tell(job.clone()));
+        let in_turn = {
+            let (job, turns, all) = (job.clone(), self.turns.clone(), self.all.clone());
+            async move {
+                turns.wait(&job, |other| all.lock().iter().any(|own| Arc::ptr_eq(own, other))).await;
+                begin.await
+            }
+        };
+        tokio::spawn(keep(job.clone(), in_turn, self.tell.clone(), book));
         let mut waiting = StopOnDrop(Some(job.clone()));
         if input.background {
             job.settle(BEGINNING, QUIET).await;
@@ -181,10 +255,14 @@ impl Commands {
         let out = job.new_output();
         let text = |note: String| if out.trim().is_empty() { note } else { format!("{}\n{note}", out.trim_end()) };
         match state {
-            CommandState::Running => Ok(text(format!(
-                "[Still running in the background as command {}. You will be told when it ends]",
-                job.number
-            ))),
+            CommandState::Running => {
+                let also = if listens.is_some() { ", and about new lines that fit `listen_for`" } else { "" };
+                self.listen(&job, listens);
+                let number = job.number;
+                Ok(text(format!(
+                    "[Still running in the background as command {number}. You will be told when it ends{also}]"
+                )))
+            }
             CommandState::Ended { code: Some(0) } if out.trim().is_empty() => Ok("Done, no output".into()),
             CommandState::Ended { code: Some(0) } => Ok(out),
             CommandState::Ended { code: Some(code) } => Err(text(format!("[Exit code {code}]"))),
@@ -192,7 +270,7 @@ impl Commands {
         }
     }
 
-    fn add(&self, step: &Step, input: &Program) -> Arc<Job> {
+    fn add(&self, step: &Step, input: &Program, heavy: Option<String>) -> Arc<Job> {
         let mut all = self.all.lock();
         let mine = |job: &&Arc<Job>| job.step.conversation == step.conversation;
         let number = all.iter().filter(mine).map(|job| job.number).max().unwrap_or(0) + 1;
@@ -208,6 +286,7 @@ impl Commands {
             purpose: input.purpose.clone(),
             started_at: Timestamp::now(),
             is_awaited: !input.background,
+            heavy,
             last: Mutex::new(Instant::now()),
             printed: Mutex::new((Printed::default(), copy)),
             more: watch::Sender::new(0),
@@ -215,6 +294,7 @@ impl Commands {
             has_begun: watch::Sender::new(false),
             trouble: Mutex::default(),
             in_background: watch::Sender::new(input.background),
+            listens: Mutex::default(),
             seen: AtomicUsize::new(0),
             end_is_known: AtomicBool::new(false),
             stdin: tokio::sync::Mutex::default(),
@@ -222,6 +302,9 @@ impl Commands {
             again: Arc::default(),
         });
         all.push(job.clone());
+        if job.heavy.is_some() {
+            self.turns.add(&job);
+        }
         job
     }
 
@@ -238,8 +321,19 @@ impl Commands {
         })
     }
 
+    /// Tells the AI about new lines that fit from now on. What it has got already is not new.
+    fn listen(&self, job: &Arc<Job>, fits: Option<Regex>) {
+        let (turn, until) = (Uuid::now_v7(), job.seen.load(Relaxed));
+        let does_listen = fits.is_some();
+        *job.listens.lock() = fits.map(|fits| Listens { turn, fits, until });
+        if does_listen {
+            tokio::spawn(hear(job.clone(), turn, self.tell.clone()));
+        }
+    }
+
     pub async fn look(&self, conversation: Uuid, input: &LookAtCommand) -> Result<String, String> {
         let job = self.find(conversation, input.number)?;
+        let listens = Listens::read(input.listen_for.as_deref())?;
         let most = Duration::from_secs(input.seconds.unwrap_or(0).min(LONGEST));
         if let Some(text) = &input.type_in {
             let mut stdin = job.stdin.lock().await;
@@ -265,7 +359,15 @@ impl Commands {
         if state != CommandState::Running {
             job.end_is_known.store(true, Relaxed);
         }
-        let _ = write!(text, "\n[{}]", in_words(state, &job));
+        let mut now = in_words(state, &job);
+        if state == CommandState::Running && input.listen_for.is_some() {
+            now += match listens {
+                Some(_) => ". You will be told about new lines that fit",
+                None => ". You won't be told about new lines",
+            };
+            self.listen(&job, listens);
+        }
+        let _ = write!(text, "\n[{now}]");
         Ok(text)
     }
 
@@ -329,6 +431,14 @@ impl Commands {
         let _ = self.tell.send(what);
     }
 
+    /// Nobody hears of them any more.
+    pub fn stop_all(&self) {
+        for job in self.all.lock().drain(..) {
+            job.end_is_known.store(true, Relaxed);
+            job.stop.notify_one();
+        }
+    }
+
     pub fn forget(&self, conversation: Uuid) {
         self.all.lock().retain(|job| {
             let is_other = job.step.conversation != conversation;
@@ -344,6 +454,76 @@ impl Commands {
 impl Drop for Commands {
     fn drop(&mut self) {
         self.all.lock().iter().for_each(|job| job.stop.notify_one());
+    }
+}
+
+/// What a command reaches in a sandbox besides its folder.
+#[derive(Debug, Default)]
+pub struct Elsewhere {
+    pub reads: Vec<PathBuf>,
+    pub writes: Vec<PathBuf>,
+}
+
+impl Elsewhere {
+    pub fn among(allowed: Vec<AllowedFolder>) -> Result<Self, String> {
+        let mut others = Self::default();
+        for AllowedFolder { folder, can_change } in allowed {
+            let place = place::elsewhere(&folder, can_change);
+            if can_change {
+                others.writes.push(place?);
+            } else {
+                // One that isn't there any more only matters to whoever wants something from it.
+                others.reads.extend(place.ok().filter(|place| place.is_dir() && *place == Path::new(&folder)));
+            }
+        }
+        Ok(others)
+    }
+}
+
+impl Turns {
+    pub fn new(at_once: usize) -> Self {
+        Self { at_once, heavy: Mutex::default() }
+    }
+
+    pub fn for_all(strength: &Strength) -> Self {
+        const GB: u64 = 1024 * 1024 * 1024;
+        let by_memory = usize::try_from(strength.memory / (16 * GB)).unwrap_or(1);
+        Self::new((strength.cores / 8).min(by_memory).clamp(1, 4))
+    }
+
+    fn add(&self, job: &Arc<Job>) {
+        let mut heavy = self.heavy.lock();
+        heavy.retain(|other| other.is_running());
+        heavy.push(job.clone());
+    }
+
+    /// Waits until few enough of those that came before this one still run. Nobody hears what somebody else runs.
+    async fn wait(&self, job: &Arc<Job>, is_theirs: impl Fn(&Arc<Job>) -> bool) {
+        let mut has_told = false;
+        while let Some(first) = self.in_the_way(job) {
+            if !has_told {
+                let what = first.heavy.as_deref().unwrap_or(&first.command);
+                let told = match is_theirs(&first) {
+                    true if first.step.conversation == job.step.conversation => format!("Waiting for “{what}”"),
+                    true => format!("Waiting for “{what}” in another chat"),
+                    false => "Waiting for a command that someone else runs on this computer".into(),
+                };
+                Tell(job.clone()).tell(&told);
+                has_told = true;
+            }
+            // Another one can end sooner, or turn out to be a server.
+            let _ = timeout(LOOKS_AGAIN, first.end()).await;
+        }
+    }
+
+    /// The first of those that this one has to wait for.
+    fn in_the_way(&self, job: &Arc<Job>) -> Option<Arc<Job>> {
+        let heavy = self.heavy.lock();
+        let place = heavy.iter().position(|other| Arc::ptr_eq(other, job))?;
+        let is_at_work = |other: &Job| !*other.has_begun.borrow() || other.last.lock().elapsed() < SILENCE;
+        let mut ahead = heavy[..place].iter().filter(|other| other.is_running() && is_at_work(other));
+        let first = ahead.next()?;
+        (1 + ahead.count() >= self.at_once).then(|| first.clone())
     }
 }
 
@@ -485,6 +665,51 @@ async fn keep(
     // about it the next time.
     write_down(book.and_then(|book| book.upgrade()), move |book| book.is_over(&step)).await;
     let _ = tell.send(Happened::Over);
+}
+
+/// Tells the AI about the lines that it listens for, until the command ends or it doesn't want to hear about it any more.
+/// The end comes with everything that is new until then.
+async fn hear(job: Arc<Job>, own: Uuid, tell: UnboundedSender<Happened>) {
+    let mut more = job.more.subscribe();
+    let mut told = 0;
+    while job.is_running() {
+        let lines = {
+            let printed = job.printed.lock();
+            let mut listens = job.listens.lock();
+            let Some(Listens { fits, until, .. }) = listens.as_mut().filter(|it| it.turn == own) else { return };
+            // What the AI has seen when it looked by itself is not new either.
+            let (lines, now) = printed.0.new_lines((*until).max(job.seen.load(Relaxed)), fits);
+            *until = now;
+            lines
+        };
+        if lines.is_empty() {
+            tokio::select! {
+                _ = more.changed() => sleep(REST).await,
+                () = job.end() => return,
+            }
+            continue;
+        }
+        told += 1;
+        let Job { number, command, .. } = &*job;
+        let mut text = format!("New output of command {number} (`{command}`):");
+        for line in lines.iter().take(MOST_LINES) {
+            let _ = write!(text, "\n{line}");
+        }
+        if lines.len() > MOST_LINES {
+            let _ =
+                write!(text, "\n[{} more lines fit. look_at_command shows them with find]", lines.len() - MOST_LINES);
+        }
+        if told == MOST_HEARD {
+            text += "\n[It was the last time, because there is so much of it. You can listen for something else]";
+        }
+        if tell.send(Happened::News(job.step.conversation, ComputerNews { text, now: true })).is_err() {
+            return;
+        }
+        if told == MOST_HEARD {
+            return;
+        }
+        let _ = timeout(PAUSE, job.end()).await;
+    }
 }
 
 async fn watch_over(job: &Arc<Job>, mut process: Process) -> CommandState {

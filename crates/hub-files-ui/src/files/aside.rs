@@ -4,9 +4,11 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Role, SharedString, Window, div, px};
-use hub_app::{AccessChip, Account, TasksOf, online, seen_by_whom, words};
+use hub_app::{AccessChip, Account, AttachmentsOf, TasksOf, online, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind, PreviewSize, homes::Access, search::Named};
-use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Scrolls, Side, StyledText, high, region, side, side_width};
+use hub_ui::{
+    ActiveStyle, Button, Edge, FileIcon, Kind, Reachable, Scrolls, Side, StyledText, high, region, side, side_width,
+};
 use hub_views::files::{order, places::Where, things};
 use hub_views::sharing::access_words;
 use jiff::{Timestamp, tz::TimeZone};
@@ -38,6 +40,7 @@ impl Explorer {
         }
         let Some(file) = self.all_chosen().pop() else { return };
         TasksOf::turn_to(&mut self.tasks, about(file.id), cx);
+        AttachmentsOf::turn_to(&mut self.attachments, Named::file(file.id), cx);
         self.look_into(&file, cx);
         let version = (file.id, file.size, file.taken_at);
         if !order::is_text(&file) || self.lines.as_ref().is_some_and(|(known, _)| *known == version) {
@@ -67,6 +70,7 @@ impl Explorer {
     fn look_into(&mut self, file: &File, cx: &mut Context<Self>) {
         if self.enclosed.as_ref().is_some_and(|(id, _)| *id != file.id) {
             (self.enclosed, self.all_enclosed) = (None, false);
+            self.versions.clear();
         }
         if !matches!(file.kind, FileKind::File | FileKind::Enclosed) || file.is_picture() || file.trashed_at.is_some() {
             return;
@@ -78,11 +82,50 @@ impl Explorer {
             let _ = this.update(cx, |this, cx| {
                 if this.chosen.len() == 1 && this.chosen.contains(&id) {
                     this.enclosed = Some((id, Arc::new(details.inside)));
+                    this.versions = details.versions;
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// What a file held before, with a way back to it.
+    fn versions(&self, file: &File, cx: &mut Context<Self>) -> Option<Div> {
+        let is_it = self.enclosed.as_ref().is_some_and(|(id, _)| *id == file.id);
+        if !is_it || self.versions.is_empty() {
+            return None;
+        }
+        let style = cx.style();
+        let c = &style.colors;
+        let rows = self.versions.iter().map(|version| {
+            let (id, version_id) = (file.id, version.id);
+            let restore = Button::new(("restore-version", version_id.as_u128() as u64), "Restore").small();
+            let restore = restore.on_click(cx.listener(move |this, _, _, cx| this.restore_version(id, version_id, cx)));
+            let replaced = format!("Replaced {}", words::at(version.until));
+            let size = div().text_color(c.text_tertiary).child(words::size(version.size as i64));
+            let words = div()
+                .id(("version", version_id.as_u128() as u64))
+                .role(Role::Button)
+                .aria_label(format!("Open version replaced {}", words::at(version.until)))
+                .flex_1()
+                .min_w_0()
+                .px(px(6.))
+                .mx(px(-6.))
+                .py(px(4.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_version(version_id, cx)))
+                .text_caption(&style)
+                .child(replaced)
+                .child(size);
+            div().flex().items_center().gap(px(14.)).child(words).child(restore)
+        });
+        let rows = div().flex().flex_col().gap(px(4.)).children(rows.collect::<Vec<_>>());
+        let title = div().pb(px(10.)).text_strong(&style).child("Version history");
+        Some(div().w_full().mt(px(18.)).pt(px(14.)).border_t_1().border_color(c.divider).child(title).child(rows))
     }
 
     /// The pictures of a document with their captions, and the files in it.
@@ -102,7 +145,7 @@ impl Explorer {
             let Some(it) = as_photo(file) else { continue };
             let picture = match file.mime.as_str() {
                 "image/jpeg" | "image/heic" | "image/avif" => photo(&it, false, px(5.), &self.pictures, window, cx),
-                _ => whole(&it, false, px(3.), &self.pictures, window, cx),
+                _ => whole(&it, None, px(3.), &self.pictures, window, cx),
             };
             let place = file.within.as_ref().map(|within| within.place.clone()).unwrap_or_default();
             let (id, all) = (file.id, files.clone());
@@ -114,6 +157,7 @@ impl Explorer {
                     .aria_label(words.clone())
                     .w(px(width))
                     .hover(|this| this.opacity(0.88))
+                    .reachable(cx)
                     .on_click(move |_, _, cx| show_photos(all.iter().filter_map(as_photo).collect(), id, cx))
                     .child(
                         div()
@@ -152,6 +196,7 @@ impl Explorer {
                 .rounded(px(6.))
                 .cursor_pointer()
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.click(&to_open, window, cx)))
                 .child(FileIcon::of(&file.name).size(px(20.)))
                 .child(div().flex_1().min_w_0().truncate().text_caption(&style).child(file.name.clone()))
@@ -174,7 +219,7 @@ impl Explorer {
             .child(div().pb(px(10.)).text_strong(&style).child("Images in this document"))
             .children((!rows.is_empty()).then(|| div().pb(px(10.)).children(rows)))
             .child(div().flex().flex_wrap().gap(px(GAP)).children(cards))
-            .children(more.map(|more| div().flex().ml(px(-10.)).pt(px(6.)).child(more)))
+            .children(more.map(|more| div().flex().ml(-Button::EDGE).pt(px(6.)).child(more)))
             .into_any_element()
     }
 
@@ -186,7 +231,7 @@ impl Explorer {
             files => {
                 let files = if files.is_empty() { self.files() } else { files };
                 let (name, count) = match chosen.len() {
-                    0 => (self.folders.read(cx).name(&self.here), things(files.len())),
+                    0 => (self.folders.read(cx).name(&self.here), self.how_many()),
                     count => (format!("{count} selected").into(), String::new()),
                 };
                 let bytes: u64 = files.iter().map(|file| file.size).sum();
@@ -286,6 +331,7 @@ impl Explorer {
         }
         let enclosed = self.enclosed.as_ref().filter(|(id, files)| *id == file.id && !files.is_empty());
         let enclosed = enclosed.map(|(_, files)| files.clone()).map(|files| self.enclosed(&files, room, window, cx));
+        let versions = self.versions(file, cx);
         match &file.home {
             Some(home) => {
                 facts.push(("Shared by", home.name.clone().into()));
@@ -300,18 +346,29 @@ impl Explorer {
         let of = about(file.id);
         let tasks = self.tasks.as_ref().filter(|tasks| tasks.read(cx).is_about(&of));
         let tasks = tasks.map(|tasks| TasksOf::lines(tasks, |_| true, cx)).filter(|lines| !lines.is_empty());
-        let tasks = tasks.map(|lines| {
-            let title = div().text_caption(&style).text_color(c.text_tertiary).child("To-do");
+        let part = |title: &'static str, lines: Vec<AnyElement>| {
+            let title = div().text_caption(&style).text_color(c.text_tertiary).child(title);
             div().w_full().flex().flex_col().gap(px(8.)).pt(px(16.)).child(title).children(lines)
-        });
+        };
+        let tasks = tasks.map(|lines| part("To-do", lines));
+        let around = self.attachments.as_ref().map(|around| around.read(cx));
+        let around =
+            around.filter(|around| around.is_about(&Named::file(file.id))).map(|around| around.attached_to(cx));
+        let attached_to = around.filter(|lines| !lines.is_empty()).map(|lines| part("Attached to", lines));
         div()
             .flex()
             .flex_col()
             .items_center()
             .child(div().flex().w_full().min_h(px(120.)).items_center().justify_center().child(shown))
             .child(div().w_full().pt(px(14.)).text_strong(&style).child(file.title().to_owned()))
+            .children((!file.about.is_empty()).then(|| {
+                let words = div().w_full().pt(px(4.)).text_caption(&style).text_color(c.text_secondary);
+                words.child(file.about.clone())
+            }))
             .child(facts_of(facts, access, cx))
+            .children(attached_to)
             .children(tasks)
+            .children(versions)
             .children(enclosed)
     }
 }

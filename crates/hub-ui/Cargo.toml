@@ -19,6 +19,7 @@ hub-gpu.workspace = true
 hub-icons.workspace = true
 hub-protocol.workspace = true
 hub-scenes.workspace = true
+hub-tasks.workspace = true
 hub-words.workspace = true
 image.workspace = true
 jiff.workspace = true
@@ -38,10 +39,19 @@ tracing-subscriber.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 file_icon_provider.workspace = true
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+gpui-fast-web.workspace = true
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = ["Event", "ImageBitmap", "MessageEvent", "Worker"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd.workspace = true
 raw-window-handle.workspace = true
 x11rb.workspace = true
+
+[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+gpui-fast-wgpu.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 backtrace.workspace = true

@@ -13,15 +13,32 @@ use common::{
 use hub_client::{
     Hub as FoundHub, Session,
     messenger::{ChatKind, Wish},
-    protocol::{Audience, HubLink, ProblemCode, accounts::NewAccount},
+    protocol::{
+        Audience, HubLink, ProblemCode,
+        accounts::NewAccount,
+        attachments::{Attachable, ChangeAttachments},
+        search::Named,
+    },
 };
 use hub_pretend_mail::{PretendMail, Skills};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 /// Those that everybody at home has in common.
-const DATABASES: [&str; 11] =
-    ["vault", "home", "files", "messages", "sources", "homes", "posts", "plugins", "wiki", "contacts", "circles"];
+const DATABASES: [&str; 12] = [
+    "vault",
+    "hub",
+    "files",
+    "messages",
+    "sources",
+    "homes",
+    "posts",
+    "plugins",
+    "wiki",
+    "contacts",
+    "circles",
+    "attachments",
+];
 
 const MAILBOX: &str = "anna@post.example";
 
@@ -37,12 +54,16 @@ async fn nothing_private_is_left_of_a_deleted_account() {
 
     // She keeps something for herself, connects her mailbox, shares something, and is in a chat with everybody.
     anna.add_mailbox(&NewAccount::mailbox(MAILBOX, "abcd efgh")).await.unwrap();
-    upload(&anna, Audience::Private, "diary.txt", b"nobody knows").await;
+    let diary = upload(&anna, Audience::Private, "diary.txt", b"nobody knows").await;
     let shared = upload(&anna, Audience::Home, "recipe.txt", b"flour and sugar").await;
-    until("her own database", async || {
-        left_of(&hub, account).await.iter().any(|name| name.starts_with("private_")).then_some(())
-    })
-    .await;
+    let page = Attachable::Web { address: "https://bakery.example/".into(), title: String::new() };
+    let both = ChangeAttachments::add([Attachable::file(diary.id), page]);
+    anna.change_attachments(&Named::file(shared.id), &both).await.unwrap();
+    hub.assists(Some(account), "create table wishes (words text); insert into wishes values ('A kayak')").await;
+    let left = left_of(&hub, account).await;
+    for part in ["hub.entities.", "hub.made_rows.", "sees_", "room_"] {
+        assert!(left.iter().any(|name| name.starts_with(part)), "{part} is not in {left:?}");
+    }
     let folder = tempfile::tempdir().unwrap();
     let emils = Person::open(&emil, folder.path()).await;
     let leos = Person::open(&leo, folder.path()).await;
@@ -81,6 +102,13 @@ async fn nothing_private_is_left_of_a_deleted_account() {
     assert_eq!((audiences, blobs), (0, 1), "only the recipe is left");
     assert_eq!(files_of(hub.folder.path(), account), Vec::<PathBuf>::new());
 
+    // The database of the attachments still knows what she attached for others, and nothing of the diary.
+    let known = "select (select count(*) from attachments), (select count(*) from changes)";
+    let known: (i64, i64) =
+        sqlx::query_as(known).fetch_one(&mut shared_database(&hub, "attachments").await).await.unwrap();
+    assert_eq!(known, (1, 1));
+    assert_eq!(emil.attachments(&Named::file(shared.id)).await.unwrap().attachments.len(), 1);
+
     // What she shared is still there, and the others go on without her.
     let kept = emil.files(Audience::Home, None, 0).await.unwrap();
     assert!(kept.iter().any(|file| file.id == shared.id));
@@ -118,12 +146,38 @@ async fn a_hub_that_was_switched_off_goes_on_deleting() {
     let begun = "update users set deleting_at = now() where id = $1";
     sqlx::query(begun).bind(account).execute(&mut shared_database(&hub, "vault").await).await.unwrap();
 
-    // Nobody can stop it any more, and she gets no other account before it is done.
+    // Nobody can stop it any more.
     assert_eq!(refusal(emil.restore_account(annas).await.unwrap_err()), ProblemCode::NotFound);
-    assert_eq!(refusal(emil.invite(annas, false).await.unwrap_err()), ProblemCode::Refused);
     let hub = hub.restart().await;
     until("the end of the account", async || (left_of(&hub, account).await == ["vault.events.user_id"]).then_some(()))
         .await;
+    hub.running.stop().await.unwrap();
+}
+
+/// Somebody who lost everything that opened their account has another one, and nothing of that may go along.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_account_from_before_goes_without_the_new_one() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let (annas, leos) = (anna.me().await.unwrap().person.id, leo.me().await.unwrap().person.id);
+    let account = account_of(&hub, annas).await;
+    let club = anna.choose_people(Some("Book club".into()), vec![leos]).await.unwrap().id;
+    upload(&anna, Audience::Private, "diary.txt", b"nobody knows").await;
+    emil.remove_account(annas).await.unwrap();
+    let new = sign_up_again(&emil, annas).await;
+    let letter = upload(&new, Audience::Private, "letter.txt", b"a new start").await;
+    wait_thirty_days(&hub, account).await;
+
+    emil.delete_account(annas).await.unwrap();
+    assert_eq!(left_of(&hub, account).await, ["vault.events.user_id"]);
+    let private = new.files(Audience::Private, None, 0).await.unwrap();
+    assert_eq!(private.iter().map(|file| file.id).collect::<Vec<_>>(), [letter.id]);
+    let summary = emil.people().await.unwrap().into_iter().find(|one| one.person.id == annas).unwrap();
+    assert!(summary.account.is_some() && summary.removed.is_none());
+    // Leo can still say that it is her.
+    assert!(new.circles().await.unwrap().is_empty());
+    leo.vouch_for(annas).await.unwrap();
+    assert_eq!(new.circles().await.unwrap().iter().map(|circle| circle.id).collect::<Vec<_>>(), [club]);
     hub.running.stop().await.unwrap();
 }
 
@@ -138,8 +192,11 @@ async fn sign_up_again(emil: &Session, person: Uuid) -> Session {
 }
 
 async fn shared_database(hub: &TestHub, name: &str) -> PgConnection {
-    let user = if name == "home" { "hub_ai".to_owned() } else { format!("hub_{name}") };
-    connect(&role(hub.folder.path(), name, &user)).await
+    match name {
+        // Nobody else sees all of it.
+        "hub" => connect(&role(hub.folder.path(), "admin", "hub_admin").database(name)).await,
+        _ => connect(&role(hub.folder.path(), name, &format!("hub_{name}"))).await,
+    }
 }
 
 async fn account_of(hub: &TestHub, person: Uuid) -> Uuid {
@@ -152,7 +209,7 @@ async fn wait_thirty_days(hub: &TestHub, account: Uuid) {
     sqlx::query(earlier).bind(account).execute(&mut shared_database(hub, "vault").await).await.unwrap();
 }
 
-/// Where an account is still mentioned: every column of every table that has its id in it, and its own databases.
+/// Where an account is still mentioned: every column of every table that has its id in it, its room and its login.
 async fn left_of(hub: &TestHub, account: Uuid) -> Vec<String> {
     let mut found = Vec::new();
     for name in DATABASES {
@@ -174,7 +231,9 @@ async fn left_of(hub: &TestHub, account: Uuid) -> Vec<String> {
             }
         }
     }
-    let own: Vec<String> = sqlx::query_scalar("select datname::text from pg_database where datname like '%' || $1")
+    let own = "select n from (select datname::text from pg_database union all select rolname::text from pg_roles) t (n)
+        where n like '%' || $1 || '%'";
+    let own: Vec<String> = sqlx::query_scalar(own)
         .bind(&account.simple().to_string()[18..])
         .fetch_all(&mut shared_database(hub, "vault").await)
         .await

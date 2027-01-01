@@ -1,0 +1,220 @@
+//! What there is in a backup of Home Assistant, and what becomes of it here.
+
+use hub_protocol::house::{InBackup, Link, OldKind, OtherSystem, WaitingAutomation};
+
+/// More names than this don't help anybody to recognize their home.
+const NAMES: usize = 4;
+
+/// What a line about it stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoundKind {
+    Devices,
+    Network,
+    History,
+    Automations,
+    /// Another system that a plugin can connect with once somebody signs in.
+    Plugin,
+    /// One that is connected, or will be with the import.
+    Connected,
+    /// One that should be, but isn't.
+    Failed,
+    /// One that the hub can't connect with yet.
+    Unknown,
+}
+
+/// One thing in the backup, with what happens to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub kind: FoundKind,
+    pub title: String,
+    pub about: String,
+}
+
+fn some_of<'a>(names: impl ExactSizeIterator<Item = &'a str>) -> String {
+    let count = names.len();
+    let mut names: Vec<String> = names.take(if count > NAMES + 1 { NAMES } else { count }).map(str::to_owned).collect();
+    if count > names.len() {
+        names.push(format!("{} more", count - names.len()));
+    }
+    names.join(", ")
+}
+
+fn counted(count: usize, one: &str, more: &str) -> String {
+    match count {
+        1 => format!("1 {one}"),
+        count => format!("{count} {more}"),
+    }
+}
+
+fn how_many(kind: OldKind, count: usize) -> String {
+    match kind {
+        OldKind::Automation => counted(count, "automation", "automations"),
+        OldKind::Script => counted(count, "script", "scripts"),
+        OldKind::Scene => counted(count, "scene", "scenes"),
+        OldKind::Thermostat => counted(count, "virtual thermostat", "virtual thermostats"),
+        OldKind::Other => counted(count, "other automation", "other automations"),
+    }
+}
+
+/// `2 automations, 1 scene`.
+fn all_automations(backup: &InBackup) -> String {
+    const KINDS: [OldKind; 5] =
+        [OldKind::Automation, OldKind::Thermostat, OldKind::Script, OldKind::Scene, OldKind::Other];
+    let of = |kind| (kind, backup.automations.iter().filter(|one| one.kind == kind).count());
+    let kinds = KINDS.map(of).into_iter().filter(|(_, count)| *count > 0);
+    kinds.map(|(kind, count)| how_many(kind, count)).collect::<Vec<_>>().join(", ")
+}
+
+fn other(system: &OtherSystem) -> Found {
+    let (kind, about) = match &system.link {
+        Link::Unknown => (FoundKind::Unknown, "The hub can't connect with this yet, so its devices aren't imported"),
+        Link::Plugin => (FoundKind::Plugin, "Add it as a plugin after the import and sign in there"),
+        Link::SignIn => (FoundKind::Connected, "Added as a plugin with the sign-in from the backup"),
+        Link::Connected => (FoundKind::Connected, "Connected"),
+        Link::Failed { why } => (FoundKind::Failed, why.as_str()),
+    };
+    Found { kind, title: system.name.clone(), about: about.into() }
+}
+
+/// Everything in it, with what happens to it. Nothing about the devices if they can't be imported.
+pub fn in_backup(backup: &InBackup) -> Vec<Found> {
+    let has_devices = has_devices(backup);
+    let devices = has_devices.then(|| Found {
+        kind: FoundKind::Devices,
+        title: match backup.rooms.len() {
+            0 => counted(backup.devices.len(), "Matter device", "Matter devices"),
+            rooms => format!(
+                "{} in {}",
+                counted(backup.devices.len(), "Matter device", "Matter devices"),
+                counted(rooms, "room", "rooms")
+            ),
+        },
+        about: some_of(backup.devices.iter().map(String::as_str)),
+    });
+    let network = (has_devices && backup.has_network).then(|| Found {
+        kind: FoundKind::Network,
+        title: "Thread network".into(),
+        about: "Your devices stay in it, so you don't have to add them again".into(),
+    });
+    let history = (has_devices && backup.has_history).then(|| Found {
+        kind: FoundKind::History,
+        title: "History of your devices".into(),
+        about: "It's added after the import, which can take a few minutes".into(),
+    });
+    let automations = (!backup.automations.is_empty()).then(|| Found {
+        kind: FoundKind::Automations,
+        title: all_automations(backup),
+        about: "The assistant can set them up for you after the import".into(),
+    });
+    let first = [devices, network, history, automations].into_iter().flatten();
+    // What works comes first.
+    let (known, unknown): (Vec<_>, Vec<_>) =
+        backup.others.iter().map(other).partition(|one| one.kind != FoundKind::Unknown);
+    first.chain(known).chain(unknown).collect()
+}
+
+fn has_devices(backup: &InBackup) -> bool {
+    backup.problem.is_none() && !backup.devices.is_empty()
+}
+
+/// The button that imports it. None if there is nothing to import.
+pub fn import_button(backup: &InBackup) -> Option<&'static str> {
+    let connects = backup.others.iter().any(|one| one.link == Link::SignIn);
+    match has_devices(backup) || connects {
+        true => Some("Import"),
+        false => (!backup.automations.is_empty()).then_some("Import automations"),
+    }
+}
+
+/// What to do before the devices move, because two systems that say they are the same confuse every device.
+pub fn before_import(backup: &InBackup) -> Option<String> {
+    let antenna = " Then connect the Thread antenna to the computer that your hub runs on.";
+    let antenna = if backup.has_network { antenna } else { "" };
+    has_devices(backup).then(|| format!("Only one of them can control your devices.{antenna}"))
+}
+
+/// What is said about it once it's done.
+pub fn after_import(backup: &InBackup) -> String {
+    match (has_devices(backup), backup.automations.is_empty()) {
+        (true, _) => {
+            "Your devices connect over the next few minutes. Battery devices can take longer, because they only listen \
+             now and then."
+        }
+        (false, false) => "The assistant can set up your automations now.",
+        (false, true) => "Your devices are in Smart home.",
+    }
+    .into()
+}
+
+/// What one that waits is, below its name.
+pub fn waiting_kind(one: &WaitingAutomation) -> &'static str {
+    match (one.kind, one.is_on) {
+        (OldKind::Automation, true) => "Automation",
+        (OldKind::Automation, false) => "Automation, turned off in Home Assistant",
+        (OldKind::Script, _) => "Script",
+        (OldKind::Scene, _) => "Scene",
+        (OldKind::Thermostat, _) => "Virtual thermostat",
+        (OldKind::Other, _) => "Other",
+    }
+}
+
+/// What the assistant is asked to do with one of them.
+pub fn ask_to_set_up(one: &WaitingAutomation) -> String {
+    let kind = match one.kind {
+        OldKind::Automation | OldKind::Other => "automation",
+        OldKind::Script => "script",
+        OldKind::Scene => "scene",
+        OldKind::Thermostat => "virtual thermostat",
+    };
+    format!("Set up the {kind} “{}” from Home Assistant.", one.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_protocol::house::OldAutomation;
+
+    use super::*;
+
+    fn home() -> InBackup {
+        let names = ["Lamp", "Plug", "Blind", "Button", "Door", "Window"];
+        let old = |kind| OldAutomation { kind, ..OldAutomation::default() };
+        let system = |name: &str, link| OtherSystem { name: name.into(), link, ..OtherSystem::default() };
+        InBackup {
+            devices: names.map(Into::into).to_vec(),
+            rooms: vec!["Hall".into(), "Kitchen".into()],
+            has_network: true,
+            has_history: false,
+            automations: vec![old(OldKind::Thermostat), old(OldKind::Automation), old(OldKind::Thermostat)],
+            others: vec![system("Sonos", Link::Unknown), system("MELCloud", Link::SignIn)],
+            problem: None,
+        }
+    }
+
+    #[test]
+    fn says_what_is_in_a_backup_and_what_becomes_of_it() {
+        let found = in_backup(&home());
+        let titles: Vec<&str> = found.iter().map(|one| &*one.title).collect();
+        let automations = "1 automation, 2 virtual thermostats";
+        assert_eq!(titles, ["6 Matter devices in 2 rooms", "Thread network", automations, "MELCloud", "Sonos"]);
+        assert_eq!(found[0].about, "Lamp, Plug, Blind, Button, 2 more");
+        assert_eq!(found[4].kind, FoundKind::Unknown);
+        assert!(before_import(&home()).unwrap().contains("antenna"));
+    }
+
+    #[test]
+    fn devices_that_cannot_move_are_not_promised() {
+        let backup = InBackup { problem: Some("There are no Matter devices in this backup".into()), ..home() };
+        assert!(in_backup(&backup).iter().all(|one| one.kind != FoundKind::Devices && one.kind != FoundKind::Network));
+        assert_eq!(import_button(&backup), Some("Import"), "the heat pump still can");
+        assert_eq!(before_import(&backup), None);
+        let signed_out = InBackup { others: vec![], ..backup };
+        assert_eq!(import_button(&signed_out), Some("Import automations"));
+        assert_eq!(import_button(&InBackup { automations: vec![], ..signed_out }), None);
+    }
+
+    #[test]
+    fn five_names_are_all_named() {
+        assert_eq!(some_of(["a", "b", "c", "d", "e"].into_iter()), "a, b, c, d, e");
+        assert_eq!(some_of(["a"].into_iter()), "a");
+    }
+}

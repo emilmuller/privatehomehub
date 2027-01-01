@@ -321,7 +321,10 @@ impl Lines {
         tokio::time::timeout(PATIENCE, enter).await?.map_err(|error| match error {
             async_imap::error::Error::No(why) | async_imap::error::Error::Bad(why) => {
                 tracing::info!("{} does not let the hub in: {}", server.host, readable(&why));
-                refusal(&server.host, &why)
+                match refusal(&server.host, &why) {
+                    Trouble::Wrong if matches!(proof, Proof::Token(_)) => hub_accounts::again().into(),
+                    trouble => trouble,
+                }
             }
             other => other.into(),
         })

@@ -75,6 +75,11 @@ pub fn set_automatic(on: bool) -> Result<()> {
     as_administrator(&["autostart", if on { "on" } else { "off" }])
 }
 
+/// Lets visitors from the internet through the firewall of this computer. This asks in the same way.
+pub fn let_in() -> Result<()> {
+    as_administrator(&["firewall"])
+}
+
 /// Removes the hub from this computer, but not its data. This asks in the same way.
 pub(crate) fn remove_hub() -> Result<()> {
     as_administrator(&["uninstall"])

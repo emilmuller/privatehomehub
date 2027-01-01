@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use hub_home::Doer;
-use hub_protocol::Audience;
+use hub_protocol::{Audience, wiki::private_lines};
 use jiff::civil::Date;
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction, types::Json};
@@ -14,7 +14,6 @@ use uuid::Uuid;
 
 use crate::{
     PAGES, Person, Result, Wiki, WikiError,
-    finds::private_part,
     page::{Cited, Cover, LINE, Line, PAGE, PageRow, known_as},
     place::between,
     refused,
@@ -457,7 +456,7 @@ impl Draft {
         .execute(&mut *self.tx)
         .await?;
         self.tx.commit().await?;
-        wiki.all.changed(wiki.audience, PAGES, [self.page.id, private_part(self.page.id)]);
+        wiki.all.changed(wiki.audience, PAGES, [self.page.id, private_lines(self.page.id)]);
         Ok(self.version)
     }
 }

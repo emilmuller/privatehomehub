@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 type Seen = Arc<Mutex<Vec<String>>>;
 
 /// Makes the hub use a model that speaks when somebody asks for something, and says what `script` makes of the last
-/// lines. With `call agenda {…}` it uses a tool. Returns every request it got.
+/// lines. With `call agenda {…}` it uses a tool, and with `a refusal` it declines to answer. Returns every request it got.
 pub async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mutex<Vec<String>>> {
     let seen = Seen::default();
     let answer = async move |State(seen): State<Seen>, Json(request): Json<Value>| {
@@ -33,7 +33,8 @@ pub async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mut
             None => say.split_inclusive(' ').map(|word| json!({ "content": word })).collect(),
         };
         let mut chunks: Vec<_> = deltas.into_iter().map(|delta| json!({ "choices": [{ "delta": delta }] })).collect();
-        chunks.push(json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }));
+        let reason = if say == "a refusal" { "content_filter" } else { "stop" };
+        chunks.push(json!({ "choices": [{ "delta": {}, "finish_reason": reason }] }));
         let events = futures::stream::iter(chunks).then(async |chunk| {
             tokio::time::sleep(Duration::from_millis(150)).await;
             Ok::<_, std::convert::Infallible>(sse::Event::default().data(chunk.to_string()))
@@ -51,6 +52,7 @@ pub async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mut
         key: Some("secret key".into()),
         has_key: true,
         account: None,
+        passes_on: false,
     };
     let model = AiModel {
         name: "Fake".into(),

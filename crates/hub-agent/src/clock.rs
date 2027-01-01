@@ -3,7 +3,7 @@
 use croner::parser::CronParser;
 use hub_protocol::ai::When;
 use jiff::{
-    SignedDuration, Timestamp,
+    SignedDuration, Timestamp, ToSpan,
     civil::{DateTime, Time},
     tz::TimeZone,
 };
@@ -26,6 +26,15 @@ pub fn shows_the_same(one: &str, other: &str) -> bool {
 pub fn written(at: Timestamp, zone: &TimeZone) -> String {
     let name = zone.iana_name().unwrap_or("UTC");
     format!("{} ({name})", at.to_zoned_datetime(zone.clone()).strftime("%A, %Y-%m-%d %H:%M"))
+}
+
+/// The days after today, such as `Wed 2026-12-23, Thu 2026-12-24`. Models are told which weekday it is today, and small ones
+/// get most of the others wrong when they have to work them out. With a second week in the list, they often choose the
+/// Friday after the next one.
+pub fn coming_days(now: Timestamp, zone: &TimeZone) -> String {
+    let today = zone.to_datetime(now).date();
+    let days = (1..=7).filter_map(|days| today.checked_add(days.days()).ok());
+    days.map(|day| day.strftime("%a %Y-%m-%d").to_string()).collect::<Vec<_>>().join(", ")
 }
 
 /// Like [`written`]. Midnight stands for a whole day, because hardly anything else begins then.
@@ -89,6 +98,13 @@ mod tests {
         // The same in winter only.
         assert!(!shows_the_same("Africa/Lagos", "Europe/Berlin"));
         assert!(!shows_the_same("Europe/Oslo", "nowhere"));
+    }
+
+    #[test]
+    fn the_next_seven_days_begin_tomorrow() {
+        // It is Monday already in Oslo.
+        let days = coming_days("2026-12-27T23:30:00Z".parse().unwrap(), &zone("Europe/Oslo"));
+        assert!(days.starts_with("Tue 2026-12-29, Wed 2026-12-30, ") && days.ends_with(", Mon 2027-01-04"), "{days}");
     }
 
     #[test]

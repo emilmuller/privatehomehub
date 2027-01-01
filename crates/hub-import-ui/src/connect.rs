@@ -15,13 +15,12 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, FormGroup, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content, in_order, menu, open_dialog, progress_ring, region, row, section, smooth, switch,
+    dialog_buttons, dialog_content, in_order, menu, open_dialog, progress_ring, region, row, row_icon, section, smooth,
+    steps, switch,
 };
 use hub_views::sources::how_it_is;
 use jiff::ZonedDateTime;
 use uuid::Uuid;
-
-use crate::steps::steps;
 
 const STEPS: [&str; 3] = [
     "In a browser, open Immich, click your picture, then \"Account settings\" and \"API keys\".",
@@ -78,7 +77,7 @@ impl PhotoSources {
                 cx.notify();
             }));
             return row(
-                Icon::Warning.size(px(22.)).text_color(c.waiting_text),
+                row_icon(Icon::Warning, cx).text_color(c.waiting_text),
                 format!("Disconnect from {name}?"),
                 "Photos you've already imported stay in your hub.",
                 vec![end.into_any_element(), stay.into_any_element()],
@@ -88,10 +87,13 @@ impl PhotoSources {
             .into_any_element();
         }
         let front = match &source.state {
-            _ if source.paused => Icon::Moon.size(px(22.)).text_color(c.text_secondary).into_any_element(),
-            SourceState::Working => progress_ring(("source", id.as_u128() as usize), px(22.), cx).into_any_element(),
-            SourceState::Done => Icon::Success.size(px(22.)).text_color(c.accent_text).into_any_element(),
-            SourceState::Trouble { .. } => Icon::Warning.size(px(22.)).text_color(c.waiting_text).into_any_element(),
+            _ if source.paused => row_icon(Icon::Moon, cx).into_any_element(),
+            SourceState::Working => {
+                let ring = progress_ring(("source", id.as_u128() as usize), px(20.), cx);
+                div().flex_none().w(px(24.)).flex().justify_center().child(ring).into_any_element()
+            }
+            SourceState::Done => row_icon(Icon::Success, cx).text_color(c.accent_text).into_any_element(),
+            SourceState::Trouble { .. } => row_icon(Icon::Warning, cx).text_color(c.waiting_text).into_any_element(),
         };
         let stay = source.stay_connected;
         let paused = source.paused;

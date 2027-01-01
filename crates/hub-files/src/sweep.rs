@@ -29,8 +29,9 @@ impl Files {
             let said = said.because("They were in the trash for 30 days").counting(items.len() as u64, "item", "items");
             self.say(audience, said).await?;
         }
+        self.forget_versions().await?;
         self.home_changed();
-        // Comments that somebody deleted.
+        // Albums and comments that somebody deleted, and what Activity says about files.
         trash::forget(&self.0.pool).await?;
 
         let stale: Vec<(Uuid, String)> =

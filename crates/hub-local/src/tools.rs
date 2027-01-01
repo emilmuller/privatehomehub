@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::{
     Outcome,
     asks::in_words,
-    commands::{self, Commands, Tell, cannot_start},
+    commands::{self, Commands, Elsewhere, Tell, cannot_start},
     desk::Desk,
     files::{self, Place},
     folder::rules_at,
@@ -57,14 +57,22 @@ impl Tools {
         if !self.folders.is_all_own(folder) {
             return self.perform_in(folder, call).await;
         }
+        // Why something didn't work says no more than what did.
+        let failed = |output| ComputerResult { output, failed: true, ..Default::default() };
+        if self.folders.space().is_some() {
+            // Somebody else's computer has nothing private of theirs besides what they brought there.
+            let result = self.perform_in(folder, call).await.unwrap_or_else(failed);
+            return Ok(ComputerResult { is_all_own: true, ..result });
+        }
         // These can reach everything on this computer, and so can what comes of them.
         if call.elsewhere.is_some()
+            || !call.others.is_empty()
             || matches!(call.name.as_str(), "run_command" | "look_at_command" | "use_page")
             || !self.is_untouched(folder).await
         {
             self.folders.has_others(folder);
         }
-        let result = self.perform_in(folder, call).await?;
+        let result = self.perform_in(folder, call).await.unwrap_or_else(failed);
         Ok(ComputerResult { is_all_own: self.folders.is_all_own(folder), ..result })
     }
 
@@ -77,6 +85,15 @@ impl Tools {
         let Some(freedom) = self.folders.freedom(folder) else {
             return Err("The person hasn't selected this folder on this computer. They can do that in the app".into());
         };
+        if self.folders.space().is_some() {
+            // Whatever the hub says that somebody has allowed: that is not up to whoever borrows this computer.
+            if call.elsewhere.is_some() || !call.others.is_empty() {
+                return Err("This computer belongs to someone else, so you only get to your own folder there".into());
+            }
+            if !call.in_sandbox && matches!(&*call.name, "run_command" | "run_python") {
+                return Err("This computer belongs to someone else, so programs only run in the sandbox there".into());
+            }
+        }
         let desk = self.desk(call.conversation);
         let (step, answer) = (Step { conversation: call.conversation, call: call.call }, call.answer);
         let (input, in_sandbox) = (call.input, call.in_sandbox);
@@ -85,7 +102,7 @@ impl Tools {
         if self.folders.is_the_hub() && gets_out {
             return Err(format!("The hub itself doesn't support {}. A computer does", call.name));
         }
-        if self.folders.is_the_hub() && call.elsewhere.is_some() {
+        if self.folders.is_the_hub() && (call.elsewhere.is_some() || !call.others.is_empty()) {
             return Err("On the hub, only the folder of the conversation can be used".into());
         }
         // These are about one file, and the project may want something for that one.
@@ -100,12 +117,15 @@ impl Tools {
             "edit_file" => |here, input| files::edit(here, &read(input)?),
             "run_command" => {
                 let (input, runner) = (read(input)?, self.runner.clone());
-                let run = self.commands.run_in_shell(runner, folder, &step, &input, in_sandbox);
-                return self.watch(folder, &step, run).await;
+                let others = in_sandbox.then(|| Elsewhere::among(call.others)).transpose()?;
+                let changes = others.iter().flat_map(|others| others.writes.clone()).collect();
+                let run = self.commands.run_in_shell(runner, folder, &step, &input, others, call.heavy);
+                return self.watch(folder, changes, &step, run).await;
             }
             "run_python" => {
-                let run = self.run_python(folder, &step, read(input)?, in_sandbox);
-                return self.watch(folder, &step, run).await;
+                let others = in_sandbox.then(|| Elsewhere::among(call.others)).transpose()?;
+                let run = self.run_python(folder, &step, read(input)?, others);
+                return self.watch(folder, vec![], &step, run).await;
             }
             "use_page" => {
                 return self.pages.use_page(step.conversation, folder, freedom, &read(input)?).await;
@@ -155,13 +175,30 @@ impl Tools {
         tokio::task::spawn_blocking(move || look(&history, &folder)).await.ok()
     }
 
-    /// Finds out what something changes in a folder while it runs.
-    async fn watch(&self, folder: &Path, step: &Step, work: impl Future<Output = Result<String, String>>) -> Outcome {
-        self.look(folder, |history, folder| history.look(folder)).await;
+    /// Finds out what something changes in a folder while it runs, and in `others`.
+    async fn watch(
+        &self,
+        folder: &Path,
+        mut others: Vec<PathBuf>,
+        step: &Step,
+        work: impl Future<Output = Result<String, String>>,
+    ) -> Outcome {
+        others.insert(0, folder.to_owned());
+        // One that lies in another one is a part of that.
+        let is_inside = |one: &PathBuf| others.iter().any(|other| one != other && one.starts_with(other));
+        let all: Vec<_> = others.iter().filter(|one| !is_inside(one)).cloned().collect();
+        let before = all.clone();
+        let look = move |history: &History, _: &Path| {
+            before.iter().for_each(|folder| {
+                history.look(folder);
+            });
+        };
+        self.look(folder, look).await;
         let result = work.await;
         let this = step.clone();
-        let changes = self.look(folder, move |history, folder| history.look_again(folder, &this)).await;
-        let changes = changes.unwrap_or_default();
+        let changed = self.look(folder, move |history, _| history.look_again(&all, &this)).await.flatten();
+        let (changes, lost) = changed.as_ref().map(|it| (it.changes.clone(), &it.lost[..])).unwrap_or_default();
+        let changed_in = changed.as_ref().map(|it| &it.folder).filter(|place| *place != folder);
         let (mut output, failed) = match result {
             Ok(output) => (output, false),
             Err(output) => (output, true),
@@ -169,41 +206,49 @@ impl Tools {
         let mut pictures = Vec::new();
         if !changes.is_empty() {
             self.pages.changed(step.conversation, folder).await;
-            output = format!("{}\n[Changed: {}]", output.trim_end(), history::in_words(&changes));
+            let place = changed_in.map(|place| format!(" in {}", place.display())).unwrap_or_default();
+            output = format!("{}\n[Changed{place}: {}]", output.trim_end(), history::in_words(&changes));
+            for place in lost {
+                output += &format!("\n[Also changed, and can't be undone: files in {}]", place.display());
+            }
             // In the folder of a project, there may be hundreds of them that nobody has asked for.
-            if self.folders.is_own(folder) {
+            if self.folders.is_own(folder) && changed_in.is_none() {
                 pictures = pictures_among(folder, &changes);
             }
         }
-        Ok(ComputerResult { output, failed, changes, pictures, ..Default::default() })
+        let changed_in = changed_in.map(|place| place.to_string_lossy().into_owned());
+        Ok(ComputerResult { output, failed, changes, changed_in, pictures, ..Default::default() })
     }
 
-    /// In a sandbox it only reaches the folder, so nobody had to allow it.
+    /// In a sandbox it only reaches the folder and what somebody has allowed, so nobody is asked.
     async fn run_python(
         &self,
         folder: &Path,
         step: &Step,
         input: PythonScript,
-        in_sandbox: bool,
+        others: Option<Elsewhere>,
     ) -> Result<String, String> {
         let PythonScript { purpose, code, packages, seconds } = input;
         let is_the_hub = self.folders.is_the_hub();
         let command = "python script.py".into();
         let shown = computer::Program { command, purpose, seconds, ..computer::Program::default() };
         let (python, folder, folder_too) = (self.python.clone(), folder.to_owned(), folder);
+        let is_lent = self.folders.space().is_some();
         let begin = async move |tell: Tell| {
             let ready = python.prepare(&packages, |text| tell.tell(text)).await.map_err(|error| error.to_string())?;
             let name = blake3::hash(folder.as_os_str().as_encoded_bytes()).to_hex();
             let script = Script { name: &format!("PrivateHomeHub.{}", &name[..16]), code: &code, folder: &folder };
             let (mut program, home) = ready.script(&script).map_err(cannot_start)?;
-            if !in_sandbox {
+            let Some(others) = others else {
                 return Process::start(without_sandbox(&program), false, Some(Box::new(home))).map_err(cannot_start);
-            }
+            };
             if is_the_hub {
                 program.most_memory = room::memory();
             } else if hub_shell::has_sandbox() {
                 program.keeps = hub_shell::kept_in(&folder);
+                program.reads.extend(others.reads.into_iter().filter(|other| !hub_shell::is_personal(other)));
             }
+            program.makes_no_links = is_lent;
             let mut process = Process::start_in_sandbox(&program, Some(Box::new(home))).map_err(cannot_start)?;
             if cfg!(windows) {
                 process.stderr = process.stderr.map(without_warning);

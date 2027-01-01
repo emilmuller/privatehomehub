@@ -11,7 +11,7 @@ use std::{
 use hub_sandbox::Program;
 
 use crate::{
-    git::Repository,
+    git::{Repository, kept_in},
     home::{self, Home},
     person::Person,
     places::readable,
@@ -37,6 +37,10 @@ pub struct Order {
     pub in_sandbox: bool,
     /// What it reaches from there besides packages, code and the servers on this computer.
     pub hosts: Vec<String>,
+    /// Other folders that it reads from there.
+    pub reads: Vec<PathBuf>,
+    /// Other folders that it changes from there.
+    pub writes: Vec<PathBuf>,
     /// Whether somebody writes something to it.
     pub has_stdin: bool,
     /// Whether it ends together with this app. One in a sandbox always does.
@@ -46,8 +50,10 @@ pub struct Order {
 pub struct Runner {
     /// For what commands keep in a sandbox.
     own: PathBuf,
+    /// Where everything of somebody is who only borrows this computer. Nothing for the person whose computer it is.
+    space: Option<PathBuf>,
     #[cfg(windows)]
-    bash: crate::bash::Bash,
+    bash: Arc<crate::bash::Bash>,
 }
 
 impl Runner {
@@ -58,13 +64,35 @@ impl Runner {
         std::thread::spawn(move || home::tidy(&place));
         Self {
             own,
+            space: None,
             #[cfg(windows)]
-            bash: crate::bash::Bash::new(tools.join("git-bash")),
+            bash: Arc::new(crate::bash::Bash::new(tools.join("git-bash"))),
+        }
+    }
+
+    /// Runs commands for somebody who only borrows this computer. They always run in a sandbox and use the programs that
+    /// are installed, but know nothing of the person here. All folders are in `space`, and what they keep is in `own`.
+    pub fn for_somebody_else(&self, own: PathBuf, space: PathBuf) -> Self {
+        let place = own.clone();
+        std::thread::spawn(move || home::tidy(&place));
+        Self {
+            own,
+            space: Some(space),
+            #[cfg(windows)]
+            bash: self.bash.clone(),
         }
     }
 
     /// The error is for the AI and for people.
     pub async fn start(&self, order: Order, tell: Tell) -> Result<Process, String> {
+        if let Some(space) = &self.space {
+            if !order.in_sandbox {
+                return Err("This computer belongs to someone else, so commands only run in the sandbox".into());
+            }
+            if order.reads.iter().chain(&order.writes).any(|other| !other.starts_with(space)) {
+                return Err("This computer belongs to someone else, so commands only reach your own folders".into());
+            }
+        }
         let shell = self.shell(order.in_sandbox, &tell).await?;
         let cannot = |error: io::Error| format!("The command couldn't be started: {error}");
         if !order.in_sandbox {
@@ -74,9 +102,9 @@ impl Runner {
             return Process::start(command, order.goes_with_app, None).map_err(cannot);
         }
         let proxy = Proxy::open(&order.hosts, tell).await.map_err(cannot)?;
-        let (own, port) = (self.own.clone(), proxy.port);
+        let (own, space, port) = (self.own.clone(), self.space.clone(), proxy.port);
         // It looks at many folders, and asks git for something.
-        let prepare = move || prepared(&order, shell.line(&order.text), &own, port);
+        let prepare = move || prepared(&order, shell.line(&order.text), &own, space.as_deref(), port);
         let program = tokio::task::spawn_blocking(prepare).await.map_err(|error| error.to_string())?.map_err(cannot)?;
         Process::start_in_sandbox(&program, Some(Box::new(proxy))).map_err(cannot)
     }
@@ -100,12 +128,27 @@ impl Runner {
     }
 }
 
-fn prepared(order: &Order, line: Line, own: &Path, port: u16) -> io::Result<Program> {
-    let person = Person::here();
+fn prepared(order: &Order, line: Line, own: &Path, space: Option<&Path>, port: u16) -> io::Result<Program> {
     let folder = &order.folder;
-    let repository = Repository::around(folder, &person);
+    let person = if space.is_some() { Person::here().unnamed() } else { Person::here() };
+    let mut repository = Repository::around(folder, &person);
     let home = Home::of(folder, own)?;
-    home.set_up_git(folder, &person)?;
+    let name = match space {
+        None => {
+            home.set_up_git(folder, &person)?;
+            "PrivateHomeHub.Commands".into()
+        }
+        Some(space) => {
+            // A repository around the space is that of the person here.
+            let is_theirs = |place: &PathBuf| place.starts_with(space);
+            for places in [&mut repository.reads, &mut repository.writes, &mut repository.keeps] {
+                places.retain(is_theirs);
+            }
+            // Windows lets all programs with one name into the folders of each of them.
+            let name = blake3::hash(space.as_os_str().as_encoded_bytes()).to_hex();
+            format!("PrivateHomeHub.Lent.{}", &name[..16])
+        }
+    };
     let mut reads = readable(&person);
     reads.extend(repository.reads);
     // The shell itself, with all that belongs to it.
@@ -118,11 +161,23 @@ fn prepared(order: &Order, line: Line, own: &Path, port: u16) -> io::Result<Prog
     }
     writes.extend(repository.writes);
     let mut keeps = repository.keeps;
+    // Somebody has allowed those, but what is in there next to it may be the keys to everything they have.
+    reads.extend(order.reads.iter().filter(|other| !person.is_personal(other)).cloned());
+    for other in &order.writes {
+        if person.is_personal(other) {
+            return Err(io::Error::other(format!(
+                "{} holds more of the person than a command in the sandbox gets. Name a folder in it",
+                other.display()
+            )));
+        }
+        writes.push(other.clone());
+        keeps.extend(kept_in(other));
+    }
     keeps.extend(home.settings_among_downloads());
     let mut envs: Vec<(OsString, OsString)> = home.variables(&person, port);
     envs.extend(line.variables);
     Ok(Program {
-        name: "PrivateHomeHub.Commands".into(),
+        name,
         file: line.file,
         args: line.args,
         envs,
@@ -132,6 +187,7 @@ fn prepared(order: &Order, line: Line, own: &Path, port: u16) -> io::Result<Prog
         keeps,
         has_localhost: true,
         has_stdin: order.has_stdin,
+        makes_no_links: space.is_some(),
         most_memory: None,
     })
 }

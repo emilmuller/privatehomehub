@@ -23,11 +23,19 @@ pub type Find = fn(&str, &mut App) -> Task<Vec<Hit>>;
 pub struct Create {
     pub name: &'static str,
     pub make: fn(&mut Window, &mut App),
+    /// See [`Section::also`].
+    pub also: &'static str,
 }
 
 impl Create {
     pub const fn of(name: &'static str, make: fn(&mut Window, &mut App)) -> Self {
-        Self { name, make }
+        Self { name, make, also: "" }
+    }
+
+    /// What else people type who look for it, see [`Section::also`].
+    pub const fn also(mut self, also: &'static str) -> Self {
+        self.also = also;
+        self
     }
 }
 
@@ -44,6 +52,8 @@ pub struct Hit {
     /// The words around what was found, and where the words are that somebody typed.
     pub text: SharedString,
     pub marks: Vec<Range<usize>>,
+    /// How good it is, on the scale of what the hub finds. It stands among that then, and not in a group of its own.
+    pub good: Option<f32>,
     /// The photo to show in place of the icon.
     pub picture: Option<Uuid>,
     /// Whether it leads to a page or an app, whose icon has its own colors.
@@ -52,6 +62,8 @@ pub struct Hit {
     pub open: Go,
     /// Whether it does something with that window. Otherwise it is the same from anywhere, also if there is none.
     pub needs_window: bool,
+    /// What else people type who look for it, see [`Section::also`].
+    pub also: SharedString,
 }
 
 impl Hit {
@@ -69,10 +81,12 @@ impl Hit {
             seen_by: None,
             text: "".into(),
             marks: Vec::new(),
+            good: None,
             picture: None,
             is_place: false,
             open: Rc::new(open),
             needs_window: true,
+            also: "".into(),
         }
     }
 
@@ -88,6 +102,17 @@ impl Hit {
 
     pub fn place(mut self) -> Self {
         self.is_place = true;
+        self
+    }
+
+    pub fn also(mut self, also: impl Into<SharedString>) -> Self {
+        self.also = also.into();
+        self
+    }
+
+    /// See [`Self::good`].
+    pub fn good(mut self, good: f32) -> Self {
+        self.good = Some(good);
         self
     }
 }
@@ -106,6 +131,8 @@ pub struct Section {
     pub name: &'static str,
     /// What it is for, in a few words, see [`Self::about`].
     pub about: &'static str,
+    /// See [`Self::also`].
+    pub also: &'static str,
     pub icon: Icon,
     /// The page. It may use everything between the navigation and the edge of the window.
     pub open: Open,
@@ -118,6 +145,8 @@ pub struct Section {
     pub start: Option<fn(&mut App)>,
     pub things: Option<fn(&str, &mut App) -> Option<Thing>>,
     pub opens: Option<fn(&Reference, &App) -> Option<Go>>,
+    /// See [`Self::shows`].
+    pub shown: Option<fn(&Reference, &App) -> Option<Hit>>,
     pub size: (f32, f32),
     pub comes_back: bool,
     pub find: Option<Find>,
@@ -156,18 +185,26 @@ pub struct Part {
     pub enter: Option<fn(&mut Window, &mut App)>,
     /// What stands above it there. See [`hub_ui::place`].
     pub title: &'static str,
+    /// See [`Section::also`].
+    pub also: &'static str,
     pub administrators_only: bool,
 }
 
 impl Part {
     /// One that is in view as soon as the page is.
     pub const fn of(name: &'static str, icon: Icon) -> Self {
-        Self { name, icon, enter: None, title: name, administrators_only: false }
+        Self { name, icon, enter: None, title: name, also: "", administrators_only: false }
     }
 
     /// Where the page calls it something else than what most people look for.
     pub const fn titled(mut self, title: &'static str) -> Self {
         self.title = title;
+        self
+    }
+
+    /// What else people type who look for it, see [`Section::also`].
+    pub const fn also(mut self, also: &'static str) -> Self {
+        self.also = also;
         self
     }
 
@@ -198,6 +235,7 @@ impl Section {
             id,
             name,
             about: "",
+            also: "",
             icon,
             open,
             administrators_only: false,
@@ -207,6 +245,7 @@ impl Section {
             start: None,
             things: None,
             opens: None,
+            shown: None,
             size: (1080., 740.),
             comes_back: false,
             find: None,
@@ -245,6 +284,14 @@ impl Section {
     /// everything, which everybody has from the first day, so that nothing comes as a surprise.
     pub const fn about(mut self, about: &'static str) -> Self {
         self.about = about;
+        self
+    }
+
+    /// What else people type who look for it, separated by commas: `font size, bigger text`. Most of them do not know what
+    /// the app calls a thing, and not finding it looks as if it was not there. The words are in English and Norwegian, and
+    /// nobody sees them. See [`hub_views::called`] for what fits.
+    pub const fn also(mut self, also: &'static str) -> Self {
+        self.also = also;
         self
     }
 
@@ -292,6 +339,13 @@ impl Section {
         self
     }
 
+    /// How the search shows what belongs to it, where the app knows more about that than the search of the hub, such as how
+    /// warm it is in a room now. It opens that way from everywhere else, too. `None` for everything else.
+    pub const fn shows(mut self, shown: fn(&Reference, &App) -> Option<Hit>) -> Self {
+        self.shown = Some(shown);
+        self
+    }
+
     /// How large its window is the first time.
     pub const fn size(mut self, width: f32, height: f32) -> Self {
         self.size = (width, height);
@@ -335,9 +389,9 @@ impl Section {
         self
     }
 
-    /// Makes something new in it, such as an event. `name` says what, and Ctrl+N does it.
-    pub const fn creates(mut self, name: &'static str, make: fn(&mut Window, &mut App)) -> Self {
-        self.create = Some(Create { name, make });
+    /// Makes something new in it, such as an event. Its name says what, and Ctrl+N does it.
+    pub const fn creates(mut self, create: Create) -> Self {
+        self.create = Some(create);
         self
     }
 
@@ -427,6 +481,8 @@ struct Waiting {
     count: usize,
     /// How much of that is in what can have a window of its own, by its key.
     within: HashMap<SharedString, usize>,
+    /// How many times something came in since the app was opened.
+    news: usize,
 }
 
 impl Waiting {
@@ -453,6 +509,12 @@ impl Badges {
 
     pub fn of(section: &'static str, cx: &App) -> usize {
         cx.try_global::<Self>().and_then(|badges| badges.0.get(section)).map_or(0, |waiting| waiting.count)
+    }
+
+    /// How many times something came in there since the app was opened. When this is more than before, it happened just now.
+    /// What was there already, or came while the app was closed, doesn't count.
+    pub fn news(section: &'static str, cx: &App) -> usize {
+        cx.try_global::<Self>().and_then(|badges| badges.0.get(section)).map_or(0, |waiting| waiting.news)
     }
 
     /// How many of them are in the thing with this key.
@@ -484,21 +546,30 @@ pub fn on_badges<V: 'static>(cx: &mut Context<V>, then: impl Fn(&mut V, &mut Con
 
 /// Says how many things in a section somebody has not seen yet.
 pub fn set_badge(section: &'static str, count: usize, cx: &mut App) {
-    set_waiting(section, Waiting { count, ..Waiting::default() }, cx);
+    set_waiting(section, Waiting { count, ..Waiting::default() }, true, cx);
 }
 
 /// The same for a section whose things can have windows of their own, such as chats. `each` is where something waits:
 /// the key of its window, or nothing if it has none, and how much that is. The same key may come more than once.
 pub fn set_badges(section: &'static str, each: impl IntoIterator<Item = (Option<SharedString>, usize)>, cx: &mut App) {
-    set_waiting(section, Waiting::new(each), cx);
+    set_waiting(section, Waiting::new(each), true, cx);
 }
 
-fn set_waiting(section: &'static str, waiting: Waiting, cx: &mut App) {
+/// The same while the section still finds out what came in before, so that nobody takes that for news.
+pub fn catch_up(section: &'static str, each: impl IntoIterator<Item = (Option<SharedString>, usize)>, cx: &mut App) {
+    set_waiting(section, Waiting::new(each), false, cx);
+}
+
+fn set_waiting(section: &'static str, mut waiting: Waiting, is_news: bool, cx: &mut App) {
     let badges = cx.default_global::<Badges>();
-    // Whoever follows it only hears of what is really new.
-    if badges.0.get(section).is_none_or(|before| *before != waiting) {
-        badges.0.insert(section, waiting);
+    if let Some(before) = badges.0.get(section) {
+        waiting.news = before.news + usize::from(is_news && waiting.count > before.count);
+        // Whoever follows it only hears of what is different.
+        if *before == waiting {
+            return;
+        }
     }
+    badges.0.insert(section, waiting);
 }
 
 fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
@@ -519,12 +590,30 @@ pub const ASSISTANT_MAY: &str = "assistant-mind";
 /// The [`Section::id`] of the page with all AI models, and its [`Part`]s that say which model does what, for everyone at
 /// home and for whoever looks.
 pub const AI_MODELS: &str = "ai-models";
+pub const MODEL_RANKING: &str = "Model ranking";
 pub const MODELS_BY_TASK: &str = "Models by task";
 pub const OWN_MODELS_BY_TASK: &str = "Your models by task";
 
 /// The [`Section::id`] of the page with everybody, and its [`Part`] that asks whom somebody wants to add.
 pub const PEOPLE: &str = "people";
 pub const INVITE: &str = "Invite";
+
+/// The [`Section::id`]s of what the assistant goes by: what people want it to do, and how it does a certain kind of work.
+/// Both are in its window.
+pub const INSTRUCTIONS: &str = "instructions";
+pub const SKILLS: &str = "skills";
+
+/// All sections there are. The app knows them and sets this.
+pub struct Sections(pub fn() -> Vec<&'static Section>);
+
+impl Global for Sections {}
+
+/// What is [within](Section::within) a section, for the list in its window.
+pub fn sections_within(section: &str, cx: &App) -> Vec<&'static Section> {
+    let all = cx.try_global::<Sections>().map(|all| (all.0)()).unwrap_or_default();
+    let is_in_it = |one: &&Section| one.within.is_some_and(|within| within.section == section) && one.is_for_me(cx);
+    all.into_iter().filter(is_in_it).collect()
+}
 
 /// Asks whom to invite. It is the same question wherever somebody begins: someone at home, another home or a guest.
 pub fn invite(cx: &mut App) {
@@ -560,4 +649,9 @@ pub fn go_to_screen(screen: Uuid, cx: &mut App) {
 /// Opens a screen that the AI made and that people know by this name.
 pub fn go_to_screen_called(name: SharedString, cx: &mut App) {
     go(Goal::ScreenCalled(name), None, cx);
+}
+
+/// The same, and does something there as soon as it is open.
+pub fn go_to_screen_called_and(name: SharedString, then: impl FnOnce(&mut Window, &mut App) + 'static, cx: &mut App) {
+    go(Goal::ScreenCalled(name), Some(Box::new(then)), cx);
 }

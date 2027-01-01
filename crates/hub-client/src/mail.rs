@@ -1,6 +1,8 @@
 use hub_protocol::{
-    Destination, File,
+    Keep, Kept,
     accounts::NewAccount,
+    changes::DeletedBy,
+    data::{BroughtMail, MailCopy},
     mail::{
         AboutAddress, AnswerInvitation, Away, Change, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
         FileLook, FindNews, FindThreads, GuestList, Invitation, Label, MailNews, MailPage, Mailbox, MailboxDetails,
@@ -12,7 +14,7 @@ use hub_protocol::{
 use reqwest::{Method, header::CONTENT_TYPE};
 use uuid::Uuid;
 
-use crate::{Error, Session};
+use crate::{Error, Session, hub::read};
 
 mod undo;
 
@@ -154,8 +156,13 @@ impl Session {
     }
 
     /// Puts a file of a mail among the files of the hub.
-    pub async fn keep_mail_file(&self, mail: Uuid, index: u32, to: &Destination) -> Result<File, Error> {
-        self.post(&format!("/mail/mails/{mail}/files/{index}/keep"), to).await
+    pub async fn keep_mail_file(&self, mail: Uuid, index: u32, keep: &Keep) -> Result<Kept, Error> {
+        self.post(&format!("/mail/mails/{mail}/files/{index}/keep"), keep).await
+    }
+
+    /// Labels, rules and templates from another hub.
+    pub async fn bring_mail(&self, copy: &MailCopy) -> Result<BroughtMail, Error> {
+        self.post("/mail/bring", copy).await
     }
 
     pub async fn mail_labels(&self) -> Result<Vec<Label>, Error> {
@@ -171,8 +178,8 @@ impl Session {
     }
 
     /// The mail stays where it is.
-    pub async fn remove_mail_label(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/mail/labels/{id}"), |request| request).await.map(drop)
+    pub async fn remove_mail_label(&self, id: Uuid) -> Result<DeletedBy, Error> {
+        read(self.send(Method::DELETE, &format!("/mail/labels/{id}"), |request| request).await?).await
     }
 
     /// What happens with mail that comes in.
@@ -193,8 +200,8 @@ impl Session {
         self.put(&format!("/mail/rules/{id}"), details).await
     }
 
-    pub async fn remove_mail_rule(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/mail/rules/{id}"), |request| request).await.map(drop)
+    pub async fn remove_mail_rule(&self, id: Uuid) -> Result<DeletedBy, Error> {
+        read(self.send(Method::DELETE, &format!("/mail/rules/{id}"), |request| request).await?).await
     }
 
     /// Everybody who sends newsletters and the like.
@@ -218,8 +225,8 @@ impl Session {
         self.put(&format!("/mail/templates/{id}"), content).await
     }
 
-    pub async fn remove_mail_template(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/mail/templates/{id}"), |request| request).await.map(drop)
+    pub async fn remove_mail_template(&self, id: Uuid) -> Result<DeletedBy, Error> {
+        read(self.send(Method::DELETE, &format!("/mail/templates/{id}"), |request| request).await?).await
     }
 
     /// Whom the person may mean, while they type.

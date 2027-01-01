@@ -2,7 +2,7 @@ use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::Bytes;
+use crate::{Bytes, passkeys::PasskeyLoginFinish, recovery::RecoveryDetails};
 
 /// What a hub tells anyone who asks, before they sign in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +70,9 @@ pub struct LinkDetails {
     /// The names of those who look after the account, if it is a child's.
     #[serde(default)]
     pub managed_by: Vec<String>,
+    /// Set when it is a recovery code of the person themselves or of somebody they chose. They keep their account key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<RecoveryDetails>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,7 +110,16 @@ pub struct RegisterFinish {
     pub hub_name: Option<String>,
     pub upload: Bytes,
     pub wrapped_account_key: Bytes,
+    /// Whether the password is hard to guess, see [`LoginFinish::is_strong`].
+    #[serde(default)]
+    pub is_strong: bool,
     pub device: NewDevice,
+    /// Whether it is still the account key that a recovery code has opened. Everything else that opens it goes on then.
+    #[serde(default)]
+    pub keeps_account_key: bool,
+    /// With a recovery code, whether the person is signed out everywhere else. Any other link does that in any case.
+    #[serde(default)]
+    pub sign_out_others: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,6 +164,56 @@ pub struct CodeLoginStarted {
 pub struct LoginFinish {
     pub login_id: Uuid,
     pub finalization: Bytes,
+    /// Whether the password is hard to guess. Only such a one gets somebody in from the internet. The hub never sees
+    /// it, so the app has to say that, and a page cannot.
+    #[serde(default)]
+    pub is_strong: Option<bool>,
+}
+
+/// What there is to know about a password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasswordState {
+    pub changed_at: Timestamp,
+    /// Whether it gets somebody in from the internet, see [`LoginFinish::is_strong`]. The hub only knows once somebody
+    /// has typed it into an app.
+    pub is_strong: Option<bool>,
+}
+
+/// How somebody who is signed in begins to choose another password.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewPasswordStart {
+    pub request: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewPasswordStarted {
+    pub response: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewPasswordFinish {
+    pub proof: Proof,
+    pub upload: Bytes,
+    /// The same account key as before, locked with the new password.
+    pub wrapped_account_key: Bytes,
+    /// For somebody whose old password others may know.
+    pub sign_out_others: bool,
+    /// Whether the new one is hard to guess, see [`LoginFinish::is_strong`].
+    #[serde(default)]
+    pub is_strong: bool,
+}
+
+/// Shows that it is still the person who signed in, and not somebody who found their computer open. Each one begins like
+/// signing in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "with", rename_all = "snake_case")]
+pub enum Proof {
+    Password(LoginFinish),
+    Passkey(PasskeyLoginFinish),
+    /// What follows from a recovery code that works, see [`crate::recovery`].
+    RecoveryCode {
+        proof: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

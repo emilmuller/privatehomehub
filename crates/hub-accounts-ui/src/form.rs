@@ -7,8 +7,8 @@ use hub_client::{
     protocol::accounts::{NewAccount, OpenedAccount, Part, Places, Registration, Service, SignIn},
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Field, FormGroup, Icon, Kind, LineAbove, StyledText, come_back_to_front,
-    dialog_buttons, dialog_content, motion::Appears, on_off, smooth,
+    ActiveStyle, Button, Field, FormGroup, Icon, Kind, StyledText, come_back_to_front, dialog_buttons, dialog_content,
+    form_item, on_off, row_icon, smooth,
 };
 use uuid::Uuid;
 
@@ -252,7 +252,7 @@ impl SignInForm {
                 let name = &service.name;
                 let words = format!(
                     "{name} requires your hub to be registered first. An administrator can do this here, once for \
-                     everyone."
+                     everyone at home."
                 );
                 form.child(service_head(service, title, self.who_sees_it(), cx)).child(help(words, vec![], None, cx))
             }
@@ -287,7 +287,6 @@ impl SignInForm {
         if self.asks.choices.is_empty() {
             return None;
         }
-        let style = cx.style();
         let rows = self.asks.choices.iter().enumerate().map(|(index, &part)| {
             let (about, is_on) = (about(part), self.asks.parts.contains(&part));
             let turn = cx.listener(move |this, on: &bool, _, cx| {
@@ -299,35 +298,17 @@ impl SignInForm {
                 this.errand.trouble = None;
                 cx.notify();
             });
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .px(CARD_EDGE)
-                .py(px(10.))
-                .when(index > 0, |this| this.line_above(&style))
-                .child(about.icon.size(px(18.)).text_color(style.colors.text_secondary))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_body(&style).child(about.name))
-                        .child(div().text_caption(&style).child(about.does)),
-                )
-                .child(on_off(("use", index), about.name, is_on, cx, move |on, window, cx| turn(&on, window, cx)))
+            form_item(row_icon(about.icon, cx), about.name, about.does, cx).child(on_off(
+                ("use", index),
+                about.name,
+                is_on,
+                cx,
+                move |on, window, cx| turn(&on, window, cx),
+            ))
         });
         let rows: Vec<_> = rows.collect();
         let label = if self.asks.choices.len() > 1 { "Use this account for" } else { "Also use this account for" };
-        let card = div().flex().flex_col().rounded(style.metrics.card_radius).bg(style.colors.card).children(rows);
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(5.))
-                .child(div().text_label(&style).child(label))
-                .child(card)
-                .into_any_element(),
-        )
+        Some(FormGroup::new().title(label).children(rows).into_any_element())
     }
 
     /// The hub finds most servers. Whoever knows them can still say it right away.
@@ -460,7 +441,7 @@ impl PlaceFields {
 impl Render for SignInForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = if self.sets_up { self.setup_form(cx) } else { self.asks(cx) };
-        let content = div().child(content).appears(("sign-in", self.turn));
+        let content = div().id(("sign-in", self.turn)).child(content);
         div()
             .flex()
             .flex_col()

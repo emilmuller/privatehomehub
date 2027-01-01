@@ -1,0 +1,25 @@
+[package]
+name = "hub-house-line"
+description = "How the hub and the smart home talk with each other, which are two programs on the same computer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-protocol.workspace = true
+interprocess.workspace = true
+jiff.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

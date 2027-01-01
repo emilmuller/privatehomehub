@@ -25,7 +25,7 @@ pub struct Face {
 /// How round everything about a person is, as a share of its width: a circle.
 pub(crate) const CIRCLE: f32 = 0.5;
 /// The same for the logo of a company. Most of them are made for the screen of a phone, which has such corners.
-const LOGO: f32 = 0.24;
+pub(crate) const LOGO: f32 = 0.24;
 
 /// Smaller ones are not worth keeping, because no face is ever drawn that small.
 const SMALLEST: u32 = 32;

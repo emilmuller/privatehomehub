@@ -52,6 +52,10 @@ impl<const PART: usize> Job for Use<PART> {
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Plans);
 
+    fn is_lasting(input: &Self::Input) -> bool {
+        deeds::find(&input.action).is_some_and(Deed::is_lasting)
+    }
+
     fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
         let deed = deeds::find(&input.action)?;
         match deed.effect {
@@ -100,13 +104,13 @@ impl<const PART: usize> Job for Use<PART> {
             Some(who) if to.is_some() && deed.effect == Effect::Shared => format!("Share this with {who}? {what}"),
             _ => format!("{what}?"),
         };
-        let Exactly { details, code } = exactly(work, deed, &input.input, seen_by).await?;
+        let Exactly { details, code, .. } = exactly(work, deed, &input.input, seen_by).await?;
         if !is_sure {
             let knows_more = told.as_ref().is_some_and(|told| !told.may_know(account, &work.secrecy()));
             let is_news = |told: &Spot| knows_more || !told.may_know(account, &consent::of_the_talk(account));
             let Some(told) = told.filter(is_news) else { return Ok(None) };
             let (who, what) = (told.who(account).await?, format!("{question}\n{details}\n{code}"));
-            let plan = Plan { who: &who, what: &what, is_question: false, knows_more };
+            let plan = Plan { who: &who, what: &what, already_there: "", is_question: false, knows_more };
             if consent::is_wanted(work, &[told], &plan).await? {
                 return Ok(None);
             }
@@ -116,7 +120,9 @@ impl<const PART: usize> Job for Use<PART> {
             Spot::There(audience) => audience.to_string(),
             new @ Spot::New(_) => new.key(account),
         });
-        let keys = vec![["hub", deed.name].into_iter().chain(to.as_deref()).collect::<Vec<_>>().join(":")];
+        let key = ["hub", deed.name].into_iter().chain(to.as_deref()).collect::<Vec<_>>().join(":");
+        // Whoever finds an open browser should find no yes there that still counts and lets somebody in.
+        let keys = if deed.is_lasting() { vec![] } else { vec![key] };
         Ok(Some(Request { keys, question, details, code, ..Request::default() }))
     }
 
@@ -292,9 +298,9 @@ async fn exactly(
     let given = input.iter().filter(|(name, _)| !is_said(name)).map(|(name, value)| (name.clone(), value.clone()));
     let mut details = in_words(work, &Value::Object(given.collect())).await?;
     if let Some(who) = seen_by {
-        details = format!("{details}\nVisible to: {who}").trim_start().into();
+        details = format!("{details}\n{}: {who}", deed.seen_as).trim_start().into();
     }
     let input = if input.is_empty() { String::new() } else { serde_json::to_string_pretty(input)? };
     let code = format!("{}\n{}\n{input}", deed.name, deed.about).trim_end().into();
-    Ok(Exactly { details, code })
+    Ok(Exactly { details, code, ..Exactly::default() })
 }

@@ -1,10 +1,13 @@
 //! Copies everything that belongs to somebody out of the hub, into a folder with files that other programs can open.
 //!
 //! - `files` are the photos, videos and files, in the same folders as in Explorer.
-//! - `texts` are the calendars, the contacts and what was said with the assistant.
+//! - `texts` are the calendars, the contacts, what was said with the assistant, and what it does by itself.
 //! - `data` are the tables: lists, projects, details about people, and whatever the assistant made.
 //! - `posts` are the posts, with what others said about them.
-//! - `wiki` are the pages of the wiki, in a format that other programs and AI agents read.
+//! - `attachments` say which of all these belong together.
+//! - `wiki` are the pages of the wiki, in a format that other programs and AI agents read. The skills and instructions of the
+//!   assistant are with it, each skill as a folder with a `SKILL.md`.
+//! - `mail` is what somebody has set up for their email: labels, rules and templates.
 //! - `chats` are the messages. Only the app can read those, so all of this runs there and not on the hub.
 //!
 //! `hub-import` reads all of it again, so somebody can take everything to another hub. For most things, files that other
@@ -14,9 +17,11 @@
 //!
 //! What is complete from an earlier try stays. So an export that was interrupted goes on where it was.
 
+mod attachments;
 mod chats;
 mod data;
 mod files;
+mod mail;
 mod names;
 mod posts;
 mod texts;
@@ -28,7 +33,7 @@ use std::{path::PathBuf, sync::Arc};
 use hub_client::{
     Error, Session,
     messenger::ChatView,
-    protocol::data::{ASSISTANT, FILES, FOR_ANOTHER_HUB, WIKI},
+    protocol::data::{ASSISTANT, FILES, FOR_ANOTHER_HUB, WIKI, WIKI_FILES},
 };
 
 use names::Names;
@@ -90,22 +95,28 @@ pub async fn export(
     tokio::fs::create_dir_all(&wanted.folder).await.map_err(disk)?;
     export.calendars(&wanted.folder.join(tops.folder("Calendars"))).await?;
     export.contacts(&wanted.folder.join(tops.folder("Contacts"))).await?;
-    let wiki = wanted.folder.join(tops.folder("Wiki"));
+    let (wiki, assistant) = (tops.folder("Wiki"), tops.folder(ASSISTANT));
     let notes = export.memos(&wiki).await?;
-    let pages = export.wiki(&wiki, &notes).await?;
-    let assistant = tops.folder(ASSISTANT);
-    export.messages(chats, &wanted.folder.join(tops.folder("Messages"))).await?;
+    let pages = export.wiki(&wiki, &assistant, &notes).await?;
+    let messages = tops.folder("Messages");
     let (data, posts) = (tops.folder("Data"), tops.folder("Posts"));
     let exact = wanted.folder.join(tops.folder(FOR_ANOTHER_HUB));
-    export.assistant(&wanted.folder.join(assistant), &exact.join(ASSISTANT)).await?;
+    export.messages(chats, &messages, &exact).await?;
+    export.assistant(&wanted.folder.join(&assistant), &exact.join(ASSISTANT)).await?;
+    export.tasks(&wanted.folder.join(assistant), &exact).await?;
+    export.mail(&wanted.folder.join(tops.folder("Mail")), &exact).await?;
+    for (page, files) in pages.iter().filter(|(_, files)| !files.is_empty()) {
+        export.write(exact.join(WIKI_FILES).join(format!("{}.json", page.card.id)), json(files)?).await?;
+    }
     if !pages.is_empty() {
-        export.write(exact.join(WIKI), json(&pages)?).await?;
+        export.write(exact.join(WIKI), json(&pages.iter().map(|(page, _)| page).collect::<Vec<_>>())?).await?;
     }
     let layout = export.layout().await?;
     let files = export.files(&wanted.folder, &layout).await?;
     let mut known = export.about_files(files, &wanted.folder.join(&data)).await?;
     export.posts(&wanted.folder, &posts, &exact, &mut known).await?;
     export.write(exact.join(FILES), json(&known)?).await?;
+    export.attachments(&wanted.folder.join(&data), &exact, &known).await?;
     export.data(&wanted.folder.join(&data), &exact, &layout).await?;
     Ok(export.outcome)
 }
@@ -125,7 +136,7 @@ pub async fn export_in_an_emergency(
     tokio::fs::create_dir_all(&wanted.folder).await.map_err(disk)?;
     export.calendars(&wanted.folder.join(tops.folder("Calendars"))).await?;
     export.contacts(&wanted.folder.join(tops.folder("Contacts"))).await?;
-    export.wiki(&wanted.folder.join(tops.folder("Wiki")), &[]).await?;
+    export.wiki(&tops.folder("Wiki"), &tops.folder(ASSISTANT), &[]).await?;
     let layout = export.layout().await?;
     export.files(&wanted.folder, &layout).await?;
     Ok(export.outcome)

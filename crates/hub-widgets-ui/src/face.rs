@@ -7,8 +7,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Pixels, Size, Task, Window, div, px};
 use hub_app::{go_to_screen, keep};
 use hub_client::protocol::notices::{Notice, Weight};
-use hub_day_ui::{Columns, Today, danger, in_words, notice_alone, notice_row};
+use hub_day_ui::{Columns, Today, danger_alone, in_words, notice_alone, notice_row};
 use hub_files_ui::PhotoOfTheDay;
+use hub_house_ui::DeviceWidget;
 use hub_posts_ui::WallWidget;
 use hub_screens_ui::{Brought, ProgramWidget, Screens};
 use hub_ui::{
@@ -29,6 +30,7 @@ pub struct Face {
     photo: Entity<PhotoOfTheDay>,
     screens: Entity<Screens>,
     wall: Option<Entity<WallWidget>>,
+    device: Option<Entity<DeviceWidget>>,
     /// What a program brings, once the hub has said which ones do.
     brought: Option<Entity<ProgramWidget>>,
     /// What the hub chooses, for the widget that shows that.
@@ -51,6 +53,10 @@ impl Face {
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
         hub_house_ui::follow_house(cx);
         let wall = (kind == Kind::Wall).then(|| cx.new(WallWidget::new));
+        let device = match kind {
+            Kind::Device(device) => Some(cx.new(|cx| DeviceWidget::new(device, cx))),
+            _ => None,
+        };
         let for_you = (kind == Kind::ForYou).then(|| cx.new(ForYou::new));
         if let Kind::Brought { .. } = kind {
             let brought = Brought::all(cx);
@@ -63,6 +69,7 @@ impl Face {
             photo,
             screens,
             wall,
+            device,
             brought: None,
             for_you,
             rows: Columns::default(),
@@ -84,6 +91,9 @@ impl Face {
         }
         if let Some(wall) = &self.wall {
             return WallWidget::offers(wall);
+        }
+        if let Some(device) = &self.device {
+            return DeviceWidget::offers(device, cx);
         }
         if self.kind != Kind::Photo {
             return (Vec::new(), Rc::new(|_, _| {}));
@@ -115,6 +125,7 @@ impl Face {
             Kind::Today => self.day(cx),
             Kind::Schedule => hub_day_ui::schedule(today, room, cx),
             Kind::House => hub_house_ui::widget(room, cx),
+            Kind::Device(_) => DeviceWidget::draw(self.device.as_ref()?, room, cx),
             Kind::Photo => PhotoOfTheDay::framed(&self.photo, room, window, cx),
             Kind::Screen(id) => self.screen(id, room, cx),
             Kind::Brought { .. } => None,
@@ -160,7 +171,7 @@ impl Face {
         if self.opens.is_some() {
             all.retain(|notice| notice.weight < Weight::Danger);
         } else if let Some(notice) = all.iter().find(|notice| notice.weight == Weight::Danger) {
-            return div().size_full().child(danger(today, notice, TILE_RADIUS, cx)).into_any_element();
+            return danger_alone(today, notice, TILE_RADIUS, cx);
         }
         let private = today.read(cx).private();
         let words = match private {

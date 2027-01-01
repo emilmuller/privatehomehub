@@ -1,0 +1,395 @@
+//! Devices that the hub reaches in another way, such as through a plugin.
+//!
+//! The hub says how they are, and automations use them like all others. What they say goes into the same history, and what
+//! automations want from them goes to the hub. While no hub is there, they are offline.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
+
+use hub_automations::Told;
+use hub_history::{Kind, Reading, Series};
+use hub_house_line::{Guest, GuestNow, News, Row};
+use hub_protocol::house::{ByHand, Command, Contact, ContactState, DeviceKind, Fact, Happened, Inside, ValueNow};
+use jiff::Timestamp;
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
+use tokio::{
+    sync::oneshot,
+    time::{Instant, timeout},
+};
+use uuid::Uuid;
+
+use crate::{
+    SmartHome, SmartHomeError,
+    automations::{APP, reading},
+    home::{CONNECTED, HAPPENED, KEEP_EVERY, capitalized, refused},
+    store::Store,
+};
+
+/// The hub is back sooner after an update, and nothing has to look offline because of that.
+const GRACE: Duration = Duration::from_secs(60);
+/// Longer than the hub waits for a plugin.
+const DONE_WITHIN: Duration = Duration::from_secs(30);
+
+/// What is kept of one, so that automations know it before the hub is there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Known {
+    #[serde(flatten)]
+    pub guest: Guest,
+    pub added_at: Timestamp,
+    /// What it is called in code. It changes with the name for as long as no rule uses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_code: Option<String>,
+}
+
+pub(crate) struct Visitor {
+    pub known: Known,
+    /// Since when it is connected, or offline.
+    since: Timestamp,
+    /// Since when each value is what it is.
+    values: BTreeMap<&'static str, Timestamp>,
+    happened: VecDeque<Happened>,
+    by_hand: Option<ByHand>,
+    /// Something is not in the store yet.
+    is_new: bool,
+    /// Something was not told yet.
+    is_untold: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Guests {
+    pub all: Mutex<BTreeMap<Uuid, Visitor>>,
+    /// What the hub was asked for, until it says how that went.
+    wishes: Mutex<HashMap<u64, oneshot::Sender<Option<String>>>>,
+    last_wish: AtomicU64,
+    /// Since when nobody is there who could say how they are.
+    is_alone: Mutex<Option<Instant>>,
+    kept: Mutex<Option<Instant>>,
+}
+
+/// One thing that a guest says about itself, as it is in the history and on its page.
+pub(crate) struct Says {
+    pub key: &'static str,
+    name: String,
+    pub value: Json,
+    pub unit: Option<String>,
+}
+
+/// Everything that a row says, and what it says most about itself with comes first.
+pub(crate) fn says(row: &Row) -> Vec<Says> {
+    let is_sensor = row.kind == DeviceKind::Sensor;
+    let what = || row.what.as_deref().map(capitalized);
+    let measured = || match row.kind {
+        DeviceKind::Climate => "Temperature".into(),
+        _ => what().unwrap_or_else(|| "Value".into()),
+    };
+    let level = match row.kind {
+        DeviceKind::Light => "Brightness",
+        DeviceKind::Cover | DeviceKind::Valve => "Position",
+        DeviceKind::Media => "Volume",
+        DeviceKind::Fan => "Speed",
+        _ => "Level",
+    };
+    let is_on = if is_sensor { what().unwrap_or_else(|| "State".into()) } else { "On".into() };
+    // `on` says no more than the value for that.
+    let state = row.state.as_deref().filter(|state| row.is_on.is_none() || !["on", "off"].contains(state));
+    let (details, percent) = (&row.details, || Some("%".to_owned()));
+    let all: [(&'static str, String, Option<Json>, Option<String>); 12] = [
+        ("value", measured(), row.value.map(Json::from), row.unit.clone()),
+        ("level", level.into(), row.level.map(Json::from), percent()),
+        ("is_on", is_on, row.is_on.map(Json::from), None),
+        ("target", "Target".into(), row.target.map(Json::from), row.unit.clone()),
+        ("mode", "Mode".into(), row.mode.as_deref().map(Json::from), None),
+        ("state", "State".into(), state.map(Json::from), None),
+        ("power", "Power".into(), details.power.map(Json::from), Some("W".into())),
+        ("battery", "Battery level".into(), details.battery.map(Json::from), percent()),
+        ("color", "Color".into(), details.color.as_deref().map(Json::from), None),
+        ("warmth", "Color temperature".into(), details.warmth.map(Json::from), Some("K".into())),
+        ("title", "Playing".into(), details.title.as_deref().map(Json::from), None),
+        ("by", "Artist".into(), details.by.as_deref().map(Json::from), None),
+    ];
+    all.into_iter().filter_map(|(key, name, value, unit)| Some(Says { key, name, value: value?, unit })).collect()
+}
+
+/// The way back: puts what the history has into a row. `None` is what it didn't say then.
+pub(crate) fn put(row: &mut Row, key: &str, value: Option<&Json>) {
+    let (number, text) = (value.and_then(Json::as_f64), value.and_then(Json::as_str).map(str::to_owned));
+    let is_on = value.and_then(Json::as_bool);
+    match key {
+        "value" => row.value = number,
+        "level" => row.level = number,
+        "is_on" => {
+            row.is_on = is_on;
+            // A state such as `playing` has values of its own.
+            if row.state.as_deref().is_none_or(|state| ["on", "off"].contains(&state)) {
+                row.state = is_on.map(|is_on| if is_on { "on" } else { "off" }.into());
+            }
+        }
+        "target" => row.target = number,
+        "mode" => row.mode = text,
+        "state" => row.state = text,
+        "power" => row.details.power = number,
+        "battery" => row.details.battery = number,
+        "color" => row.details.color = text,
+        "warmth" => row.details.warmth = number,
+        "title" => row.details.title = text,
+        "by" => row.details.by = text,
+        _ => {}
+    }
+}
+
+fn series(id: Uuid, key: &str, unit: Option<String>) -> Series {
+    Series { device: id.to_string(), name: key.into(), unit, kind: Kind::Holds }
+}
+
+impl Visitor {
+    pub fn new(known: Known, at: Timestamp) -> Self {
+        let values = says(&known.guest.row).into_iter().map(|one| (one.key, at)).collect();
+        Self { known, since: at, values, happened: VecDeque::new(), by_hand: None, is_new: false, is_untold: false }
+    }
+
+    pub fn told(&self) -> Option<Told> {
+        let Known { guest, in_code, .. } = &self.known;
+        Some(Told {
+            id: guest.id.to_string(),
+            name: guest.row.name.clone(),
+            known_as: in_code.clone()?,
+            rows: vec![guest.row.clone()],
+        })
+    }
+
+    fn now(&self) -> GuestNow {
+        let graph = says(&self.known.guest.row).first().map(|one| one.key.to_owned());
+        GuestNow { id: self.known.guest.id, graph, by_hand: self.by_hand.clone() }
+    }
+
+    fn look(&self) -> Inside {
+        let Known { guest, added_at, .. } = &self.known;
+        let is_there = guest.row.reachable;
+        let value = |one: Says| ValueNow {
+            at: self.values.get(one.key).copied().unwrap_or(self.since),
+            key: one.key.into(),
+            part: Guest::PART,
+            group: String::new(),
+            name: one.name,
+            value: one.value,
+            unit: one.unit,
+            is_technical: false,
+        };
+        Inside {
+            name: guest.row.name.clone(),
+            about: vec![Fact::new("Added", added_at.strftime("%-d %B %Y").to_string())],
+            contact: Contact {
+                state: if is_there { ContactState::Connected } else { ContactState::Silent },
+                since: self.since,
+                heard: self.values.values().max().copied(),
+                failed: 0,
+                problem: (!is_there).then(|| format!("{} can't reach it", guest.through)),
+                way: vec![Fact::new("Connected through", guest.through.clone())],
+            },
+            firmware: None,
+            values: says(&guest.row).into_iter().map(value).collect(),
+            happened: self.happened.iter().rev().cloned().collect(),
+        }
+    }
+
+    pub fn remember(&mut self, happened: Happened) {
+        self.happened.push_back(happened);
+        let too_many = self.happened.len().saturating_sub(HAPPENED);
+        self.happened.drain(..too_many);
+        self.is_untold = true;
+    }
+}
+
+impl Guests {
+    pub fn open(known: Vec<Known>, at: Timestamp) -> Self {
+        let visitors = known.into_iter().map(|mut known| {
+            // Until the hub says something else.
+            known.guest.row.reachable = false;
+            (known.guest.id, Visitor::new(known, at))
+        });
+        Self { all: Mutex::new(visitors.collect()), ..Self::default() }
+    }
+
+    pub fn has(&self, id: Uuid) -> bool {
+        self.all.lock().contains_key(&id)
+    }
+
+    pub fn told(&self) -> Vec<Told> {
+        self.all.lock().values().filter_map(Visitor::told).collect()
+    }
+
+    pub fn look(&self, id: Uuid) -> Option<Inside> {
+        self.all.lock().get(&id).map(Visitor::look)
+    }
+
+    /// Writes down what is different since the last time.
+    pub fn keep(&self, store: &Store) {
+        let mut all = self.all.lock();
+        let new: Vec<&Known> = all.values().filter(|one| one.is_new).map(|one| &one.known).collect();
+        if new.is_empty() {
+            return;
+        }
+        match store.keep_guests(&new) {
+            Ok(()) => all.values_mut().for_each(|one| one.is_new = false),
+            Err(error) => tracing::error!(%error, "What the hub said about its devices isn't kept"),
+        }
+    }
+
+    fn take_untold(&self) -> Vec<Uuid> {
+        let mut all = self.all.lock();
+        all.iter_mut().filter_map(|(id, one)| std::mem::take(&mut one.is_untold).then_some(*id)).collect()
+    }
+}
+
+impl SmartHome {
+    /// The hub says how these are. If they are `all`, the others are gone. Tells it what is known here about them.
+    pub fn hear_guests(&self, guests: Vec<Guest>, all: bool) -> Result<(), SmartHomeError> {
+        let at = Timestamp::now();
+        let named: BTreeSet<Uuid> = guests.iter().map(|guest| guest.id).collect();
+        let (mut now, mut news) = (Vec::new(), Vec::new());
+        let mut known = self.0.guests.all.lock();
+        for mut guest in guests {
+            guest.row.key = Guest::key(guest.id);
+            // What is only for people isn't for automations.
+            (guest.row.details.by_hand, guest.row.details.inside, guest.row.details.graph) = (None, None, None);
+            let visitor = known.entry(guest.id).or_insert_with(|| {
+                let mut guest = guest.clone();
+                guest.row.reachable = false;
+                let mut visitor = Visitor::new(Known { guest, added_at: at, in_code: None }, at);
+                visitor.is_new = true;
+                visitor
+            });
+            if visitor.known.guest != guest {
+                self.is_now(visitor, guest, at);
+                news.extend(visitor.told());
+            }
+            now.push(visitor.now());
+        }
+        // While nobody can change it, so that the newest is said last.
+        self.tell(News::Guests { guests: now });
+        if all {
+            let gone: Vec<Uuid> = known.keys().filter(|id| !named.contains(id)).copied().collect();
+            self.0.store.forget_guests(&gone)?;
+            for id in gone {
+                known.remove(&id);
+                self.0.history.silent(&id.to_string(), at);
+                self.0.rules.gone(id);
+            }
+        }
+        drop(known);
+        self.0.rules.hear(news);
+        self.name_in_code(&self.0.devices.lock());
+        Ok(())
+    }
+
+    fn is_now(&self, visitor: &mut Visitor, guest: Guest, at: Timestamp) {
+        let (id, history) = (guest.id, &self.0.history);
+        (visitor.is_new, visitor.is_untold) = (true, true);
+        if visitor.known.guest.row.name != guest.row.name
+            && visitor.known.in_code.as_ref().is_some_and(|name| !self.0.rules.uses(name))
+        {
+            visitor.known.in_code = None;
+        }
+        let (was_there, is_there) = (visitor.known.guest.row.reachable, guest.row.reachable);
+        let before = says(&visitor.known.guest.row);
+        if was_there != is_there {
+            visitor.since = at;
+            if !is_there {
+                history.silent(&id.to_string(), at);
+            }
+            history.record(&series(id, CONNECTED, None), at, Reading::YesOrNo(is_there));
+        }
+        for one in says(&guest.row) {
+            let is_same = before.iter().any(|old| old.key == one.key && old.value == one.value);
+            if !is_same || !visitor.values.contains_key(one.key) {
+                visitor.values.insert(one.key, at);
+            }
+            let (series, now) = (series(id, one.key, one.unit.clone()), reading(&one.value, one.unit.as_deref()));
+            if is_there && history.latest(&series).is_none_or(|last| last.reading != now) {
+                history.record(&series, at, now);
+            }
+        }
+        visitor.known.guest = guest;
+    }
+
+    /// Somebody has set one in the hub.
+    pub fn guest_by_hand(&self, id: Uuid, command: &Command) {
+        self.remember(&Guest::key(id), command, APP, None);
+        self.0.rules.by_hand(&Guest::key(id), command);
+    }
+
+    /// The hub has done what an automation wanted from a guest, or couldn't.
+    pub fn guest_did(&self, wish: u64, problem: Option<String>) {
+        if let Some(done) = self.0.guests.wishes.lock().remove(&wish) {
+            let _ = done.send(problem);
+        }
+    }
+
+    /// Has the hub do something with one. Returns when it's done.
+    pub(crate) async fn ask_hub(&self, id: Uuid, command: &Command) -> Result<(), SmartHomeError> {
+        let guests = &self.0.guests;
+        let wish = guests.last_wish.fetch_add(1, Ordering::Relaxed) + 1;
+        let (done, did) = oneshot::channel();
+        guests.wishes.lock().insert(wish, done);
+        let news = News::Wish { wish, device: id, command: command.clone() };
+        if self.0.news.send(news).is_err() {
+            guests.wishes.lock().remove(&wish);
+            return refused("The hub isn't running");
+        }
+        let did = timeout(DONE_WITHIN, did).await;
+        guests.wishes.lock().remove(&wish);
+        match did {
+            Ok(Ok(None)) => Ok(()),
+            Ok(Ok(Some(problem))) => refused(problem),
+            _ => refused("The hub doesn't answer"),
+        }
+    }
+
+    pub(crate) fn guest_is_by_hand(&self, id: Uuid, by_hand: Option<ByHand>) {
+        let mut all = self.0.guests.all.lock();
+        let Some(visitor) = all.get_mut(&id) else { return };
+        visitor.by_hand = by_hand;
+        self.tell(News::Guests { guests: vec![visitor.now()] });
+    }
+
+    /// Looks whether the hub is there, and tells it which of them have something new to look at.
+    pub(crate) fn look_after_guests(&self) {
+        let guests = &self.0.guests;
+        for id in guests.take_untold() {
+            self.tell(News::Said { device: id });
+        }
+        {
+            let mut kept = guests.kept.lock();
+            if kept.get_or_insert_with(Instant::now).elapsed() > KEEP_EVERY {
+                *kept = None;
+                guests.keep(&self.0.store);
+            }
+        }
+        let is_over = {
+            let mut is_alone = guests.is_alone.lock();
+            if self.0.news.receiver_count() > 0 {
+                *is_alone = None;
+                return;
+            }
+            is_alone.get_or_insert_with(Instant::now).elapsed() > GRACE
+        };
+        if !is_over {
+            return;
+        }
+        let (at, mut news) = (Timestamp::now(), Vec::new());
+        for visitor in guests.all.lock().values_mut().filter(|one| one.known.guest.row.reachable) {
+            let mut guest = visitor.known.guest.clone();
+            guest.row.reachable = false;
+            self.is_now(visitor, guest, at);
+            news.extend(visitor.told());
+        }
+        if !news.is_empty() {
+            self.0.rules.hear(news);
+        }
+    }
+}

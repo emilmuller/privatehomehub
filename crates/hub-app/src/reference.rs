@@ -8,6 +8,8 @@ use hub_ui::Icon;
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use crate::Hit;
+
 /// Something in the hub, whichever part of it keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reference {
@@ -20,13 +22,27 @@ pub struct Reference {
     pub part: Option<Uuid>,
     pub at: Option<Timestamp>,
     pub audience: Audience,
+    /// Where in a document.
+    pub spot: Option<Spot>,
+}
+
+/// A place in a document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Spot {
+    /// Counted from 1.
+    Page(u32),
+    /// Where these words stand.
+    Words(String),
 }
 
 /// Opens it, from the window that is in front.
 pub type Go = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Asks the sections which of them can open it. The app knows all sections and sets this.
-pub struct Ways(pub fn(&Reference, &App) -> Option<Go>);
+/// Asks the sections which of them can open it, and which can say more about it. The app knows all sections and sets this.
+pub struct Ways {
+    pub way: fn(&Reference, &App) -> Option<Go>,
+    pub shown: fn(&Reference, &App) -> Option<Hit>,
+}
 
 impl Global for Ways {}
 
@@ -61,7 +77,12 @@ impl Reference {
 
     /// `None` for what has no place of its own in the app.
     pub fn way(&self, cx: &App) -> Option<Go> {
-        (cx.try_global::<Ways>()?.0)(self, cx)
+        (cx.try_global::<Ways>()?.way)(self, cx)
+    }
+
+    /// See [`Section::shows`](crate::Section::shows).
+    pub fn shown(&self, cx: &App) -> Option<Hit> {
+        (cx.try_global::<Ways>()?.shown)(self, cx)
     }
 
     pub fn icon(&self) -> Icon {
@@ -78,6 +99,7 @@ impl From<&Found> for Reference {
             part: found.part_id,
             at: found.at,
             audience: found.audience,
+            spot: found.page.map(Spot::Page),
         }
     }
 }
@@ -88,12 +110,17 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "event" => Icon::Calendar,
         "calendar" => Icon::Calendar,
         "person" => Icon::Person,
-        "photo" | "picture" => Icon::Photos,
+        "organization" => Icon::Named("building"),
+        "photo" | "photos" | "picture" => Icon::Photos,
         "video" => Icon::Video,
         "album" => Icon::Album,
         "folder" => Icon::Folder,
         "file" => Icon::File,
         "mail" => Icon::Named("mail"),
+        "rule" => Icon::Named("filter"),
+        "label" => Icon::Named("tag"),
+        "table" => Icon::Table,
+        "template" => Icon::Notes,
         "paper" => Icon::Named("mail-open"),
         "post" => Icon::Named("posts"),
         "note" => Icon::Named("pin"),
@@ -106,8 +133,14 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "hand" => Icon::Edit,
         "shared" => Icon::Named("share"),
         "skill" => Icon::Idea,
+        "instructions" => Icon::Named("checklist"),
         "place" => Icon::Place,
         "to_dos" => Icon::Named("chores"),
+        "task" => Icon::Named("check"),
+        "project" => Icon::Named("suitcase"),
+        "device" => Icon::Named("smart-home"),
+        "room" | "floor" => Icon::Named("door"),
+        "feature_request" => Icon::Idea,
         // The AI may have made a table for it, and its icon may be called like that.
         kind => Icon::named(kind).unwrap_or(Icon::Table),
     }

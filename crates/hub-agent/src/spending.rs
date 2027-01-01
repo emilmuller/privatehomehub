@@ -173,13 +173,26 @@ pub fn what_for(job: &str) -> AiUse {
     match job {
         "answer" | "helper" | "search" | "notes" | "the same question about many things" => AiUse::Assistant,
         "coding" => AiUse::Coding,
+        "building" => AiUse::Building,
         "chat" | "whether to speak" | "whether it is a yes" => AiUse::Messages,
         "task" | "whether it waits for this" | "whether it has to happen by itself" => AiUse::Tasks,
         "idea" | "search for an idea" | "whether there is something to do" => AiUse::Suggestions,
-        "tidying" | "what is worth keeping" | "whether it was said" => AiUse::Wiki,
-        "part of the hub" | "few words" | "whether an email says too much" | "what to do about it" => AiUse::Reading,
+        "tidying"
+        | "folders of pages"
+        | "what is worth keeping"
+        | "whether it was said"
+        | "whether it is worth keeping"
+        | "whether two things contradict"
+        | "whether it is a password" => AiUse::Wiki,
+        "whether a document is worth reading"
+        | "what a document says"
+        | "part of the hub"
+        | "few words"
+        | "whether an email says too much"
+        | "what to do about it" => AiUse::Reading,
         "photos" => AiUse::Photos,
         "title"
+        | "what a page needs to know"
         | "whether it was done"
         | "whether it was requested before"
         | "whether they want to share it"

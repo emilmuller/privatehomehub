@@ -1,6 +1,7 @@
-//! The pill at the edge of the screen that shows what goes on right now, whatever program somebody uses. It comes with
+//! The pill at the edge of the screen that shows what goes on right now while somebody uses other programs. It comes with
 //! everything it says, gets small after a moment so that it hides as little as possible, and is large again under the
-//! pointer. It never takes the keys, and nobody sees it in front of a film or on a shared screen.
+//! pointer. It never takes the keys, and nobody sees it in front of a film or on a shared screen. Our own windows say it
+//! below their page, so there it only comes for what is there for a moment.
 
 use std::{
     path::PathBuf,
@@ -11,17 +12,18 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, ExternalDragPayload, FileDragPaths, Font,
-    FontWeight, Global, MouseButton, ObjectFit, Pixels, SharedString, Task, TextRun, WeakEntity, Window, div, font,
-    img, point, px, size,
+    FontWeight, Global, MouseButton, Pixels, SharedString, Task, TextRun, WeakEntity, Window, div, font, point, px,
+    size,
 };
 use hub_app::{
-    Deed, Front, Line, Live, Shown, all_live, close_live, end_live, is_test_copy, on_live, reveals, when_live,
+    Front, Line, Live, Shown, close_live, end_live, front_of, has_live, is_test_copy, live_in_pill, on_live, reveals,
+    when_live,
 };
 use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Picture, Style, StyledText, drag_picture, floating_options,
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Reachable, Style, StyledText, drag_picture, floating_options,
     floating_sheet, glides, hide_from_captures, high, is_screen_taken, keep_on_top,
     motion::{ALERT_GOES, Appears, Moving, USUAL, follow, mix},
-    never_take_keys, progress_ring, remove_system_shadow, screen_in_use, see_through, share_ring, take_clicks_in,
+    never_take_keys, remove_system_shadow, screen_in_use, see_through, take_clicks_in,
 };
 
 type Then = Rc<dyn Fn(&mut App)>;
@@ -65,8 +67,8 @@ pub fn init(cx: &mut App) {
 
 /// Opens it when something begins, and closes it when there is nothing any more.
 fn look(cx: &mut App) {
-    let shown = all_live(cx);
-    if shown.is_empty() {
+    let shown = live_in_pill(cx);
+    if !has_live(cx) {
         cx.global_mut::<There>().clock = None;
     } else if cx.global::<There>().clock.is_none() {
         let clock = cx.spawn(async |cx| {
@@ -166,7 +168,7 @@ impl Pill {
         keep_on_top(true, window);
         if !self.is_held() {
             let now = Instant::now();
-            for Shown { live, .. } in all_live(cx).iter().filter(|one| !one.live.stays && one.large_until <= now) {
+            for Shown { live, .. } in live_in_pill(cx).iter().filter(|one| !one.live.stays && one.large_until <= now) {
                 end_live(&live.id, cx);
             }
         }
@@ -213,14 +215,8 @@ impl Pill {
         let c = &style.colors;
         let Live { id, front, says, open, deeds, file, .. } = &shown.live;
         let Line { title, words } = says.line(reveals(cx)).clone();
-        let deeds = deeds.iter().enumerate().map(|(index, Deed { name, icon, then })| {
-            let id = SharedString::from(format!("{id} {name}"));
-            let button = match icon {
-                Some(icon) if index > 0 => Button::icon_only(id, *icon, name.clone()),
-                Some(icon) => Button::new(id, name.clone()).icon(*icon),
-                None => Button::new(id, name.clone()),
-            };
-            button.small().on_click(Self::does(then.clone(), &shown.live, cx)).into_any_element()
+        let deeds = deeds.iter().enumerate().map(|(index, deed)| {
+            deed.button(id, index).on_click(Self::does(deed.then.clone(), &shown.live, cx)).into_any_element()
         });
         let deeds: Vec<_> = deeds.collect();
         let closed = {
@@ -248,6 +244,7 @@ impl Pill {
             .pr(px(12.))
             .rounded(px(radius))
             .hover(|this| this.bg(c.subtle_hover))
+            .as_button(title.clone(), cx)
             .on_click(Self::does(open.clone(), &shown.live, cx))
             .when_some(file.clone(), |this, file| {
                 let picture = front.clone();
@@ -331,41 +328,23 @@ impl Render for Dragged {
     }
 }
 
-fn front_of(front: &Front, width: f32, cx: &App) -> AnyElement {
-    let style = cx.style();
-    let c = &style.colors;
-    let content = match front {
-        Front::Icon(icon) => icon.size(px(width * 0.86)).painted().into_any_element(),
-        Front::Emoji(emoji) => Picture::new(emoji).size(px(width * 0.86)).into_any_element(),
-        Front::Share(Some(share)) => share_ring(*share, px(width * 0.8), c.accent_text).into_any_element(),
-        Front::Share(None) => progress_ring("goes-on", px(width * 0.8), cx).into_any_element(),
-        // Wider than it is high, as most of them are.
-        Front::Picture(picture) => {
-            let (wide, high) = (width * 1.7, width * 1.2);
-            let picture = img(picture.clone()).size_full().rounded(px(5.)).object_fit(ObjectFit::Cover);
-            let frame = div().flex_none().w(px(wide)).h(px(high)).rounded(px(6.)).border_1().border_color(c.divider);
-            return frame.child(picture).into_any_element();
-        }
-    };
-    div().flex().flex_none().items_center().justify_center().size(px(width)).child(content).into_any_element()
-}
-
 impl Render for Pill {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let left = match self.leaving {
+        let left = match &self.leaving {
             None => 1.,
             Some(leaving) => {
+                let gone = leaving.at(window, cx);
                 if leaving.is_there(cx) {
                     window.defer(cx, |window, cx| {
                         window.remove_window();
                         cx.global_mut::<There>().pill = None;
                     });
                 }
-                1. - leaving.at(window, cx)
+                1. - gone
             }
         };
         if self.leaving.is_none() {
-            self.all = all_live(cx);
+            self.all = live_in_pill(cx);
         }
         let (now, is_held) = (Instant::now(), self.is_held());
         let rows = self.all.iter().filter(|one| is_held || one.large_until > now).take(MOST);
@@ -421,7 +400,7 @@ impl Render for Pill {
             .size_full()
             .font_family(style.text_font.clone())
             .text_color(style.colors.text)
-            .child(div().size_full().relative().opacity(left).child(card).alerts("comes"))
             .child(glides())
+            .child(div().size_full().relative().opacity(left).child(card).alerts("comes"))
     }
 }

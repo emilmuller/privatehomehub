@@ -24,6 +24,20 @@ impl Words {
 
 /// The text of a field as far as it is there, in an object that may not be complete.
 fn beginning(json: &str, field: &str) -> Option<String> {
+    let text = value(json, field)?.strip_prefix('"')?;
+    Some(read(&text[..end_of_string(text, 0).unwrap_or(text.len())]))
+}
+
+/// Whether there is something in a field with a text or a list, in an object that may not be complete.
+pub fn has_begun(json: &str, field: &str) -> bool {
+    let Some(value) = value(json, field) else { return false };
+    let (text, list) = (value.strip_prefix('"'), value.strip_prefix('['));
+    let first = text.or(list).and_then(|inside| inside.trim_start().chars().next());
+    first.is_some_and(|first| !(text.is_some() && first == '"' || list.is_some() && first == ']'))
+}
+
+/// Everything from the value of a field on.
+fn value<'a>(json: &'a str, field: &str) -> Option<&'a str> {
     let mut depth = 0;
     // The last string directly in the object, which is the name of a field once a colon follows.
     let (mut name, mut is_value) = ("", false);
@@ -32,18 +46,15 @@ fn beginning(json: &str, field: &str) -> Option<String> {
         match byte {
             b'{' | b'[' => depth += 1,
             b'}' | b']' => depth -= 1,
+            b':' if depth == 1 && !is_value && name == field => return Some(json[at + 1..].trim_start()),
             b':' if depth == 1 => is_value = true,
             b',' if depth == 1 => is_value = false,
             b'"' => {
-                let end = end_of_string(json, at + 1);
-                let text = &json[at + 1..end.unwrap_or(json.len())];
-                if depth == 1 && is_value && name == field {
-                    return Some(read(text));
-                }
+                let end = end_of_string(json, at + 1)?;
                 if depth == 1 && !is_value {
-                    name = text;
+                    name = &json[at + 1..end];
                 }
-                at = end?;
+                at = end;
             }
             _ => {}
         }
@@ -89,5 +100,17 @@ mod tests {
             assert!(bits.len() > 20);
         }
         assert_eq!(Words::default().hear("{\"title\": \"x\"}"), None);
+    }
+
+    #[test]
+    fn a_field_has_begun_with_its_first_sign() {
+        let begun = |json| has_begun(json, "code");
+        assert!(begun("{\"name\": \"code\", \"code\": \"r") && begun("{\"code\":[{") && begun("{\"code\": \"x\"}"));
+        for json in
+            ["", "{\"code", "{\"code\": ", "{\"code\": \"", "{\"code\": \"\"}", "{\"code\": null}", "{\"code\": []}"]
+        {
+            assert!(!begun(json), "{json}");
+        }
+        assert!(!begun("{\"a\": {\"code\": \"x\"}, \"b\": \"code\"}"));
     }
 }

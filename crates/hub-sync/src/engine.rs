@@ -14,8 +14,8 @@ use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
 use hub_client::{
     Error, Session, fingerprint,
     protocol::{
-        ChangeFile, Destination, File, FileKind, NewFolder, NewUpload, ProblemCode, Replaces, Seen, Tree, TreeItem,
-        split_name,
+        ChangeFile, Destination, File, FileKind, NewFolder, NewUpload, ProblemCode, Replaces, SameName, Seen, Tree,
+        TreeItem, split_name,
     },
 };
 use jiff::{Timestamp, ZonedDateTime};
@@ -820,6 +820,8 @@ impl<R: Remote, D: Disk> Engine<R, D> {
             modified_at: None,
             replaces: None,
             history: None,
+            unsorted: false,
+            same_name: SameName::Both,
         };
         // What the file is known to be already.
         let mut before = None;

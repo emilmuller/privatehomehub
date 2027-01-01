@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::OnceLock,
@@ -7,12 +8,12 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Point, Role,
-    SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
+    AnyElement, App, Bounds, Decorations, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Point,
+    Role, SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
     WindowDecorations, WindowId, WindowKind, WindowOptions, div, point, px, rgb, white,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::tab_row};
+use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::tab_row, tools::text_width};
 
 /// Takes away the shadow that Windows puts around the whole of a window, also where nothing is drawn. For small ones that
 /// float on the screen and draw a shadow of their own.
@@ -200,6 +201,56 @@ pub fn keep_on_top(on_top: bool, window: &Window) {
     }
     #[cfg(not(target_os = "windows"))]
     let _ = (on_top, window);
+}
+
+/// Gives a window another size, and leaves it where it is among the others. `Window::resize` brings it to the front on
+/// Windows, and so takes the keyboard from what somebody has just opened.
+pub fn set_size(size: Size<Pixels>, window: &mut Window, cx: &App) {
+    set_size_and_rise(size, px(0.), window, cx);
+}
+
+/// Whether the app can say where a window goes that is there already.
+pub(crate) const CAN_RISE: bool = cfg!(target_os = "windows");
+
+/// The same, and moves it up by so much, where the system lets it. See [`CAN_RISE`].
+pub(crate) fn set_size_and_rise(size: Size<Pixels>, up: Pixels, window: &mut Window, cx: &App) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::{
+            Foundation::RECT,
+            UI::WindowsAndMessaging::{
+                GetClientRect, GetWindowRect, SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+                SWP_NOZORDER, SetWindowPos,
+            },
+        };
+        let Some(handle) = native(window) else { return };
+        let inside = size.to_device_pixels(window.scale_factor());
+        let up = (f32::from(up) * window.scale_factor()).ceil() as i32;
+        // It tells the app about its new size at once, which is busy with this window until then.
+        cx.spawn(async move |_| {
+            let (mut around, mut within) = (RECT::default(), RECT::default());
+            // SAFETY: it reads and changes only the size and the place of a window. If that has closed by now, Windows says so.
+            #[allow(unsafe_code)]
+            let done = unsafe {
+                GetWindowRect(handle, &mut around).and_then(|()| GetClientRect(handle, &mut within)).and_then(|()| {
+                    let width = inside.width.0 + (around.right - around.left) - (within.right - within.left);
+                    let height = inside.height.0 + (around.bottom - around.top) - (within.bottom - within.top);
+                    let stays = if up > 0 { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOMOVE };
+                    let keep = stays | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+                    SetWindowPos(handle, None, around.left, around.top - up, width, height, keep)
+                })
+            };
+            if let Err(error) = done {
+                tracing::debug!(%error, "a window keeps its size");
+            }
+        })
+        .detach();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (up, cx);
+        window.resize(size);
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -421,18 +472,7 @@ impl RenderOnce for TitleBar {
                     .items_center()
                     .gap(px(12.))
                     .pl(left_of_window(cx).max(px(16.)))
-                    .window_control_area(WindowControlArea::Drag)
-                    .offers_window_menu()
-                    // Windows moves the window by itself. The others want to be asked.
-                    .when(!cfg!(target_os = "windows"), |this| {
-                        this.on_background_mouse_down(|event, window, _| {
-                            if event.click_count == 2 {
-                                window.titlebar_double_click();
-                            } else {
-                                window.start_window_move();
-                            }
-                        })
-                    })
+                    .moves_window()
                     .text_caption(&style)
                     .when(!window.is_window_active(), |this| this.text_color(style.colors.text_tertiary))
                     .children(self.children),
@@ -443,9 +483,47 @@ impl RenderOnce for TitleBar {
     }
 }
 
+thread_local! {
+    /// The window that somebody holds where it can be moved, until they move it.
+    static HELD: Cell<Option<WindowId>> = const { Cell::new(None) };
+}
+
 /// For what moves a window. A click there with the right button opens the menu that the system has for every window, with
 /// Move, Size and Close.
 pub trait WindowMenuArea: InteractiveElement + Sized {
+    /// Somebody can move the window by this, except where something on it does something with the press.
+    fn moves_window(self) -> Self {
+        let this = self.window_control_area(WindowControlArea::Drag).offers_window_menu();
+        if cfg!(target_os = "windows") {
+            // It moves the window by itself. The others want to be asked.
+            return this;
+        }
+        this.on_background_mouse_down(|event, window, _| {
+            if event.click_count == 2 {
+                match cfg!(target_os = "macos") {
+                    // What it does there is a setting of the system.
+                    true => window.titlebar_double_click(),
+                    false if window.is_resizable() => window.zoom_window(),
+                    false => {}
+                }
+            } else {
+                HELD.set(Some(window.window_handle().window_id()));
+            }
+        })
+        // Not with the press already: after a quick click the system would never hear that the button was let go, and the
+        // window would hang on the mouse, and the keyboard with it.
+        .on_mouse_move(|event, window, _| {
+            let is_held = HELD.get() == Some(window.window_handle().window_id());
+            if is_held {
+                HELD.set(None);
+                if event.pressed_button == Some(MouseButton::Left) {
+                    window.start_window_move();
+                }
+            }
+        })
+        .on_mouse_up(MouseButton::Left, |_, _, _| HELD.set(None))
+    }
+
     fn offers_window_menu(self) -> Self {
         self.on_mouse_up(MouseButton::Right, |event, window, cx| {
             // Something that lies on it has a menu of its own, or none.
@@ -600,6 +678,16 @@ pub fn window_buttons(window: &Window, cx: &App) -> Option<impl IntoElement + us
     controls(&[Control::Minimize, middle, Control::Close], window, cx)
 }
 
+/// How much room these take.
+pub(crate) fn width_of_buttons(window: &Window, cx: &App) -> Pixels {
+    let count = offered(&[Control::Minimize, Control::Maximize, Control::Close], window, cx).count();
+    let mark = MARK.get().map(|mark| {
+        let style = cx.style();
+        text_width(mark, style.metrics.caption.size, FontWeight::NORMAL, &style, window) + px(32.)
+    });
+    CONTROL * count as f32 + mark.filter(|_| count > 0).unwrap_or_default()
+}
+
 /// The same for a window that always has the same size.
 pub fn buttons_without_maximize(window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     controls(&[Control::Minimize, Control::Close], window, cx)
@@ -610,20 +698,32 @@ pub(crate) fn close_button(window: &Window, cx: &App) -> Option<impl IntoElement
     controls(&[Control::Close], window, cx)
 }
 
-/// As Windows draws them, and as high as the row that they are in.
-fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
-    let style = cx.style();
+/// How wide each of them is.
+const CONTROL: Pixels = px(46.);
+
+/// Those of them that a window has here.
+fn offered<'a>(controls: &'a [Control], window: &Window, cx: &App) -> impl Iterator<Item = &'a Control> + use<'a> {
     let offers = window.window_controls();
     // A tab in a browser has none of these, but the windows in it do. On a phone, those fill the page.
     let is_tab = cfg!(target_family = "wasm") && !offers.maximize && !window.is_maximized();
-    if style.platform == Platform::MacOs || is_tab {
-        return None;
-    }
-    let controls = controls.iter().filter(|control| match control {
-        Control::Minimize => offers.minimize,
-        Control::Maximize | Control::Restore => offers.maximize,
-        Control::Close => true,
-    });
+    // Some desktops of Linux put a bar with the same buttons above every window.
+    let has_bar = cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Server);
+    let has_any = cx.style().platform != Platform::MacOs && !is_tab && !has_bar;
+    controls.iter().filter(move |control| {
+        has_any
+            && match control {
+                Control::Minimize => offers.minimize,
+                Control::Maximize | Control::Restore => offers.maximize,
+                Control::Close => true,
+            }
+    })
+}
+
+/// As Windows draws them, and as high as the row that they are in.
+fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+    let style = cx.style();
+    let mut controls = offered(controls, window, cx).peekable();
+    controls.peek()?;
     let c = &style.colors;
     let color = if window.is_window_active() { c.text } else { c.text_tertiary };
     let buttons = controls.map(|&control| {
@@ -638,7 +738,7 @@ fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl Into
             .flex()
             .items_center()
             .justify_center()
-            .w(px(46.))
+            .w(CONTROL)
             .h_full()
             .text_color(color)
             .hover(|this| this.bg(hover).text_color(over))

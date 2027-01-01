@@ -14,13 +14,14 @@ use hub_client::protocol::{Audience, Circle, wiki::WikiCard};
 use hub_files_ui::{Shown, ask_and_upload_for, drop_for, files_in, photos_in, show_files};
 use hub_messages_ui::{GroupTalk, message_group};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, Card, Changeable, FormGroup, FormOption, GROUP, Icon, Link, Notice,
-    PAGE_EDGE, Scrolls, StyledText, Tone, Toolbar, form_block, high, menu, screen_about, smooth,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Card, Changeable, FormGroup, FormOption, GROUP, Icon, LEAST_FACE, Link,
+    Notice, PAGE_EDGE, Scrolls, StyledText, Tone, Toolbar, form_block, high, menu, screen_about, smooth,
 };
 use uuid::Uuid;
 
 use super::{
     PEOPLE, first_name,
+    new_account::new_account,
     person::{self, headed},
     wiki,
 };
@@ -98,7 +99,7 @@ impl Group {
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| edit_group(group.clone(), window, cx)
         };
         let face = group_face(group, size, cx);
-        let face = Changeable::around("picture", "Edit group", face, size, edit.clone());
+        let face = Changeable::around("picture", "Edit group", face, size, edit.clone()).icon(Icon::Edit);
         let face = if GroupPictures::of(self.id, cx).is_some() { face.round(GROUP) } else { face };
         let message = Button::new("message", "Message").primary().icon(Icon::Comment).on_click({
             let group = group.clone();
@@ -134,7 +135,7 @@ impl Group {
                 .items_center()
                 .gap(px(8.))
                 .h(high(36.))
-                .pl(px(5.))
+                .pl(px(4.))
                 .pr(px(14.))
                 .rounded_full()
                 .border_1()
@@ -149,7 +150,7 @@ impl Group {
                 .role(gpui_kit::Role::Button)
                 .aria_label(name.clone())
                 .on_click(move |_, _, cx| show(person::thing(id, cx), cx))
-                .child(Avatar::new(name.clone()).of(id).size(px(26.)))
+                .child(Avatar::new(name.clone()).of(id).size(LEAST_FACE))
                 .child(words)
         });
         let chips: Vec<_> = chips.collect();
@@ -165,6 +166,13 @@ impl Group {
     }
 }
 
+/// Those who were in it with another account than the one they have now.
+fn new_accounts(group: &Circle, cx: &App) -> Option<impl IntoElement + use<>> {
+    let ask = |person: &Uuid| new_account(*person, first_name(HomePeople::name(*person, cx)?), cx);
+    let all: Vec<_> = group.waiting.iter().filter_map(ask).collect();
+    (!all.is_empty()).then(|| div().flex().flex_col().gap(px(8.)).children(all))
+}
+
 /// What is shared with this group and with others at the same time. It is not among what the group has.
 fn with_others(id: Uuid, cx: &App) -> Option<impl IntoElement + use<>> {
     let all: Vec<&Circle> = Circles::all(cx).iter().filter(|circle| circle.groups.contains(&id)).collect();
@@ -173,7 +181,7 @@ fn with_others(id: Uuid, cx: &App) -> Option<impl IntoElement + use<>> {
         FormOption::new(ElementId::Uuid(circle.id), seen_by(of, cx))
             .icon(Icon::Named("folder"), cx)
             .text(seen_by_members(of, cx).unwrap_or_default())
-            .children(faces(of, 22., cx.style().colors.card, cx))
+            .children(faces(of, LEAST_FACE, cx.style().colors.card, cx))
             .on_click(move |_, _, cx| show_files(of, cx))
     });
     let rows: Vec<_> = rows.collect();
@@ -223,6 +231,7 @@ impl Render for Group {
                     .gap(px(28.))
                     .child(self.top(group, window, cx))
                     .child(self.members(group, cx))
+                    .child(smooth("new-accounts").in_gap(px(28.)).children(new_accounts(group, cx)))
                     .child(part("Chat", None, smooth("talk").child(self.talk.clone()).into_any_element()))
                     .child(part("Files", Some(all), smooth("files").child(files).into_any_element()))
                     .child(part("Photos", None, smooth("photos").child(photos).into_any_element()))

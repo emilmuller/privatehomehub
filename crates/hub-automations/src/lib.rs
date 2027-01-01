@@ -1,0 +1,62 @@
+//! Runs the rules of the smart home.
+//!
+//! People and the assistant write them in TypeScript, with devices as observables, see `packages/home`. The hub checks
+//! each file and makes JavaScript of it. This runs it, next to the devices and without the hub:
+//!
+//! - Files that use each other run together in an engine of their own, a [`Group`](group::Group). An endless loop or a
+//!   mistake in one doesn't reach the others.
+//! - A rule can only do what is in [`Around`]. It reaches no file, no network and nobody's private data.
+//! - When several rules want something from one device, `claims` decides.
+//! - [`play`] has them live through a time that was recorded, to see what a change would do.
+
+mod claims;
+mod engine;
+mod group;
+mod past;
+mod time;
+
+pub use claims::ByHand;
+pub use engine::{Automations, Origin, Shown, Told};
+pub use hub_house_line::{FileNow, RuleFile};
+pub use past::{Offset, Past, Played, PlayedMessage, PlayedRow, Then, play};
+
+use std::time::Duration;
+
+use hub_house_line::Row;
+use hub_protocol::house::Command;
+use serde_json::{Map, Value};
+
+/// Something that a rule wants a part of a device to do.
+#[derive(Debug, Clone)]
+pub struct Order {
+    pub id: u64,
+    pub row: String,
+    pub command: Command,
+    /// It says how a lamp looks while it's on, and must not turn it on.
+    pub stays_off: bool,
+    /// The rule, if it's known.
+    pub origin: Option<Origin>,
+}
+
+/// What the smart home does for the rules. All of it is called from the thread that they run in, so it must not wait.
+pub trait Around: Send + 'static {
+    /// Has a device do something. How it went goes to [`Automations::answered`].
+    fn order(&self, order: Order);
+    /// Has a device that is on turn itself off after this time, unless it hears this again until then. The file is that of
+    /// the rule that wants it.
+    fn stay_on(&self, file: &str, row: &str, time: Duration);
+    /// A virtual device or a value of the home is there, or has changed. The rows are the parts of one device.
+    fn publish(&self, file: &str, rows: Vec<Row>, values: Vec<Shown>);
+    fn withdraw(&self, file: &str, keys: &[String]);
+    /// What a file has kept before.
+    fn saved(&self, file: &str) -> Map<String, Value>;
+    fn save(&self, file: &str, name: &str, value: Option<Value>);
+    /// A part of a device is set by hand while a rule wants something else, or it isn't any more.
+    fn by_hand(&self, row: &str, by_hand: Option<ByHand>);
+    /// A message to somebody at home, or to everyone.
+    fn tell(&self, file: &str, whom: &str, words: &str);
+    /// What a rule has written down, or what went wrong in it.
+    fn log(&self, file: Option<&str>, is_error: bool, words: &str);
+    /// How many minutes the clocks at home are ahead of UTC, at a moment in milliseconds since 1970.
+    fn offset(&self, at: i64) -> i32;
+}

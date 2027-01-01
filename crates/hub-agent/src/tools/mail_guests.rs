@@ -85,13 +85,13 @@ impl Plan {
 /// Why there is nothing to send.
 fn nobody(list: &GuestList) -> String {
     if list.guests.is_empty() {
-        return "Nobody from the contacts comes to this event yet. Add them to its people first".into();
+        return "No guests come to this event yet. Add them to its people first".into();
     }
     let without: Vec<_> = list.guests.iter().filter(|guest| guest.party.is_none()).collect();
     if without.is_empty() {
         return "All of them know the event as it is, or get an email in a moment".into();
     }
-    format!("There is no email address for {} in the contacts. Everyone else knows the event as it is", called(without))
+    format!("There is no email address for {}. Everyone else knows the event as it is", called(without))
 }
 
 pub struct InviteGuests;
@@ -99,7 +99,7 @@ pub struct InviteGuests;
 impl Job for InviteGuests {
     type Input = InviteGuestsInput;
     const NAME: &'static str = "invite_guests";
-    const ABOUT: &'static str = "Emails the contacts who come to an event what they do not know yet: an invitation, or an \
+    const ABOUT: &'static str = "Emails the guests of an event what they do not know yet: an invitation, or an \
         update or a cancellation if they were invited and the event was changed or deleted. Saving an event tells them \
         nothing. The hub writes the email with everything about the event, their calendars understand it, and what they \
         answer shows up at the event automatically. It shows the person what goes out and asks, so do not ask as well.";
@@ -180,7 +180,7 @@ impl Job for InviteGuests {
         );
         let without: Vec<_> = list.guests.iter().filter(|guest| guest.party.is_none()).collect();
         if !without.is_empty() {
-            text += &format!(" There is no email address for {} in the contacts, so they get none.", called(without));
+            text += &format!(" There is no email address for {}, so they get none.", called(without));
         }
         let has_meeting = match &list.when {
             Some(_) => get::<Event>(work, format!("/calendar/events/{}", input.event)).await?.details.meeting.is_some(),

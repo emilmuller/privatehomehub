@@ -144,7 +144,7 @@ impl ScreenPage {
         };
         let names = all.iter().map(name);
         if all.len() <= SIDE_BY_SIDE {
-            return toolbar.right(Segmented::of("whose", names.collect(), now, pick).folds_below(640.));
+            return toolbar.right(Segmented::of("whose", names.collect(), now, pick));
         }
         let options: Vec<_> =
             names.zip(all.iter().map(sign)).map(|(name, icon)| Picked::from(name).icon(icon)).collect();
@@ -159,13 +159,12 @@ impl ScreenPage {
             Desktop(OnDesktop, bool),
             Change,
             Share,
-            Send,
             Hide,
             Remove,
         }
         let remove = match self.screen.replaces {
             Some(_) => Picked::from("Restore original page").icon(Icon::Undo),
-            None => Picked::from("Delete screen").icon(Icon::Delete).note("The data isn't deleted"),
+            None => Picked::from("Delete page").icon(Icon::Delete).note("The data isn't deleted"),
         };
         let mut all = match self.screen.home {
             // Whatever else there is to do with it is up to the home it belongs to.
@@ -177,11 +176,6 @@ impl ScreenPage {
         };
         if self.screen.home.is_none() && self.screen.page {
             all.insert(1, (Picked::from("Share").icon(Icon::Named("share")), Act::Share));
-            // Only the home that has written it sends it.
-            if !self.screen.is_add_on {
-                let send = Picked::from("Send a copy").icon(Icon::Send).note("To another home, without your data");
-                all.insert(2, (send, Act::Send));
-            }
         }
         if let Some(what) = self.on_desktop(cx) {
             let is_there = is_on_desktop(&what, cx);
@@ -201,10 +195,6 @@ impl ScreenPage {
                     let half = page.half(cx);
                     share(ToShare::new(SCREENS, half.id, half.name), window, cx);
                 }
-                Act::Send => {
-                    let half = page.half(cx);
-                    hub_add_ons_ui::send(half.id, &half.name, window, cx);
-                }
                 Act::Hide => hide_shared(vec![page.screen.id], format!("“{}”", page.screen.name), cx),
                 Act::Remove => {
                     let this = cx.weak_entity();
@@ -217,7 +207,7 @@ impl ScreenPage {
                 }
             });
         };
-        let more = Button::icon_only("more", Icon::More, "Screen options");
+        let more = Button::icon_only("more", Icon::More, "Page options");
         let sign = icon(&self.screen.icon).size(px(16.)).text_color(style.colors.accent_text);
         let toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
         let toolbar = match &self.screen.home {

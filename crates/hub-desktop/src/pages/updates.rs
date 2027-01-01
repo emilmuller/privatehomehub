@@ -8,7 +8,7 @@ use hub_client::{
 use hub_pages_ui::pages::show_licenses;
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, region, row,
-    share_ring, smooth,
+    row_icon, share_ring, smooth,
 };
 use hub_views::updates as words;
 use jiff::ZonedDateTime;
@@ -18,6 +18,7 @@ use crate::updates::{self, NewVersion};
 pub const UPDATES: Section = Section::new("updates", "Updates", Icon::Refresh, |_, cx| cx.new(Updates::new).into())
     .seen(Seen::App)
     .setting()
+    .also("new version, which version, upgrade, what's new, what is new, release notes, changelog, oppdatering")
     .parts(&[Part::of("Install automatically", Icon::Refresh), Part::of(LICENSES, Icon::Book)]);
 
 const LICENSES: &str = "Open source licenses";
@@ -69,14 +70,12 @@ impl Updates {
         let front = match hub.doing {
             Doing::Getting { done } => share_ring(done, px(20.), style.colors.accent_text).into_any_element(),
             Doing::Looking | Doing::Installing => progress_ring("busy", px(20.), cx).into_any_element(),
-            Doing::Ready { .. } => Icon::Download.size(px(20.)).text_color(style.colors.accent_text).into_any_element(),
-            Doing::Nothing if hub.obstacle.is_some() => {
-                Icon::Server.size(px(20.)).text_color(style.colors.text_secondary).into_any_element()
-            }
+            Doing::Ready { .. } => row_icon(Icon::Download, cx).text_color(style.colors.accent_text).into_any_element(),
+            Doing::Nothing if hub.obstacle.is_some() => row_icon(Icon::Server, cx).into_any_element(),
             Doing::Nothing if is_new => {
-                Icon::Download.size(px(20.)).text_color(style.colors.accent_text).into_any_element()
+                row_icon(Icon::Download, cx).text_color(style.colors.accent_text).into_any_element()
             }
-            Doing::Nothing => Icon::Success.size(px(20.)).text_color(style.colors.accent_text).into_any_element(),
+            Doing::Nothing => row_icon(Icon::Success, cx).text_color(style.colors.accent_text).into_any_element(),
         };
         let (title, words) = words::now(hub, &ZonedDateTime::now(), &region());
         let news = match &hub.next {
@@ -94,7 +93,7 @@ impl Updates {
             .children(hub.last.as_ref().map(|last| {
                 let icon = if last.went_back.is_some() { Icon::Undo } else { Icon::History };
                 let (title, words) = words::last(last, &ZonedDateTime::now(), &region());
-                row(icon.size(px(20.)).text_color(style.colors.text_secondary), title, words, Vec::new(), false, cx)
+                row(row_icon(icon, cx), title, words, Vec::new(), false, cx)
             }))
     }
 
@@ -144,7 +143,7 @@ impl Updates {
         });
         let pick = on_off("automatic", "Install automatically", on, cx, move |on, window, cx| turn(&on, window, cx));
         row(
-            Icon::Moon.size(px(20.)).text_color(cx.style().colors.text_secondary),
+            row_icon(Icon::Moon, cx),
             "Install automatically",
             "Updates are installed at night, and never during a call.",
             vec![pick.into_any_element()],
@@ -157,7 +156,7 @@ impl Updates {
     fn app(&self, cx: &Context<Self>) -> Card {
         let style = cx.style();
         let version = hub_release::VERSION;
-        let quiet = |icon: Icon| icon.size(px(20.)).text_color(style.colors.text_secondary).into_any_element();
+        let quiet = |icon: Icon| row_icon(icon, cx).into_any_element();
         let (front, title, words, action) = match cx.global::<NewVersion>() {
             NewVersion::None => (
                 quiet(Icon::Laptop),
@@ -180,7 +179,7 @@ impl Updates {
                 None,
             ),
             NewVersion::Here { version, .. } => (
-                Icon::Refresh.size(px(20.)).text_color(style.colors.accent_text).into_any_element(),
+                row_icon(Icon::Refresh, cx).text_color(style.colors.accent_text).into_any_element(),
                 format!("App update available: version {version}"),
                 "The app restarts and reopens your windows. Otherwise it updates the next time you open it.".into(),
                 Some(
@@ -199,7 +198,7 @@ impl Updates {
 fn open_source(cx: &gpui_kit::App) -> Card {
     let show = Button::new("licenses", "Show licenses").on_click(|_, window, cx| show_licenses(window, cx));
     Card::new().flush().child(row(
-        Icon::Book.size(px(20.)).text_color(cx.style().colors.text_secondary),
+        row_icon(Icon::Book, cx),
         LICENSES,
         "The open source software in the app and your hub, and who made it.",
         vec![show.into_any_element()],

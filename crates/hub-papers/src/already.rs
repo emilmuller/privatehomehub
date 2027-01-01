@@ -4,15 +4,17 @@
 use std::collections::HashSet;
 
 use hub_calendar::Calendars;
+use hub_contacts::Contacts;
 use hub_protocol::{
     calendar::{AgendaRequest, CalendarContent, EventDetails, Occurrence, When},
+    contacts::Contact,
     papers::Suggested,
     to_dos::{Listed, NewTask},
 };
 use hub_to_dos::ToDos;
 use jiff::{ToSpan, tz::TimeZone};
 
-use crate::{Reader, Result, store::ProposalRow};
+use crate::{Reader, Result, store::ProposalRow, understand::is_same_organization};
 
 /// As far as an agenda goes at once.
 const FURTHEST: i32 = 700;
@@ -20,6 +22,7 @@ const FURTHEST: i32 = 700;
 pub struct Already {
     events: Vec<Occurrence>,
     tasks: Vec<Listed>,
+    contacts: Vec<Contact>,
 }
 
 fn details(proposal: &ProposalRow) -> Option<&EventDetails> {
@@ -36,11 +39,19 @@ fn task(proposal: &ProposalRow) -> Option<&NewTask> {
     }
 }
 
+fn contact(proposal: &ProposalRow) -> Option<&Contact> {
+    match &proposal.what.0 {
+        Suggested::Contact(contact) if proposal.is_open() => Some(contact),
+        _ => None,
+    }
+}
+
 impl Already {
     /// Looks once at everything that waiting proposals could be about.
     pub async fn look(
         calendars: &Calendars,
         to_dos: &ToDos,
+        contacts: &Contacts,
         reader: Reader,
         proposals: &[ProposalRow],
         zone: &TimeZone,
@@ -49,7 +60,11 @@ impl Already {
             true => to_dos.everything(reader.asking()).await?,
             false => vec![],
         };
-        Ok(Self { events: events(calendars, reader, proposals, zone).await?, tasks })
+        let contacts = match proposals.iter().any(|proposal| contact(proposal).is_some()) {
+            true => contacts.all(reader.asking()).await?.contacts,
+            false => vec![],
+        };
+        Ok(Self { events: events(calendars, reader, proposals, zone).await?, tasks, contacts })
     }
 
     /// The title of something that seems to be the same.
@@ -57,6 +72,9 @@ impl Already {
         if let Some(task) = task(proposal) {
             let same = self.tasks.iter().find(|there| is_same_task(task, there))?;
             return Some(same.task.name.clone());
+        }
+        if let Some(contact) = contact(proposal) {
+            return Some(self.contacts.iter().find(|there| is_same_organization(contact, there))?.name.clone());
         }
         let details = details(proposal)?;
         self.events.iter().find(|there| is_same(details, &there.title, &there.when)).map(|there| there.title.clone())

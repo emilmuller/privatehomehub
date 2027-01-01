@@ -11,13 +11,13 @@ use hub_client::{
     protocol::{
         Audience, ChangeFile, Destination, File, NewAlbum, NewFolder, NewTag, ProblemCode, RestorePointReason, Tagged,
         calendar::*,
-        search::{EmbeddingModel, Find, Finds, Found, ModelServer, SearchModels, SearchStage},
+        search::{Closest, EmbeddingModel, Find, Finds, Found, ModelServer, SearchModels, SearchStage},
+        to_dos::NewTask,
     },
 };
 use hub_home::PrivateHome;
 use hub_index::{Key, OUTSIDE, Reader};
-use jiff::civil::date;
-use sqlx::Executor;
+use jiff::civil::{date, time};
 use uuid::Uuid;
 
 fn calendar(name: &str, audience: Audience) -> NewCalendar {
@@ -47,7 +47,6 @@ fn event(calendar: Uuid, title: &str, notes: &str) -> EventDetails {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     }
 }
@@ -188,50 +187,146 @@ async fn tables_that_nobody_knew_of_are_found_too() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let private = private_home(&hub, &emil).await;
-    {
-        let mut connection = private.home.connection().await.unwrap();
-        let tables = "
-            create table wine_cellars (id uuid primary key references entities on delete cascade, shelves integer);
-            create table bottles (
-                id uuid primary key default uuidv7(),
-                cellar uuid not null references wine_cellars on delete cascade,
-                name text not null,
-                tasted date,
-                notes text,
-                price numeric,
-                internal text
-            );";
-        (&mut *connection).execute(tables).await.unwrap();
-        private.home.announce_new_tables(&mut connection).await.unwrap();
-    }
-    private.home.leave_out_of_search(&[("bottles", &["internal"])]).await.unwrap();
-    let mut connection = private.home.connection().await.unwrap();
+    let me = Some(emil.me().await.unwrap().user_id);
+    let tables = "
+        create table wine_cellars (id uuid primary key references entities on delete cascade, shelves integer);
+        create table bottles (
+            id uuid primary key default uuidv7(),
+            cellar uuid not null references wine_cellars on delete cascade,
+            name text not null,
+            tasted date,
+            notes text,
+            price numeric
+        );";
+    hub.assists(me, tables).await;
     let rows = "
         with cellar as (insert into entities (kind, name) values ('wine cellar', 'Under the stairs') returning id),
              more as (insert into wine_cellars (id, shelves) select id, 4 from cellar returning id)
-        select id from more";
-    let cellar: Uuid = sqlx::query_scalar(rows).fetch_one(&mut *connection).await.unwrap();
-    let bottle = "insert into bottles (cellar, name, tasted, notes, price, internal)
-                  values ($1, 'Barolo 2016', '2026-02-03', 'Goes well with mushrooms', 48.5, 'zebra')";
-    sqlx::query(bottle).bind(cellar).execute(&mut *connection).await.unwrap();
-    drop(connection);
+        insert into bottles (cellar, name, tasted, notes, price)
+            select id, 'Barolo 2016', '2026-02-03', 'Goes well with mushrooms', 48.5 from more";
+    hub.assists(me, rows).await;
 
     soon(&emil, "mushrooms", &["Barolo 2016"]).await;
     let found = find(&emil, "mushrooms").await.finds.remove(0);
     assert_eq!((found.kind.as_str(), found.within.as_str()), ("bottles", "Under the stairs, bottles"));
     assert!(found.text.contains("price: 48.5"), "{:?}", found.text);
-    assert_eq!(titles(&emil, "zebra").await, [""; 0]);
     assert_eq!(find(&anna, "mushrooms").await, Finds::default());
 
     // Going back to an earlier time takes it out, and what was there then comes back.
     let point = private.restore_points.create("Before", RestorePointReason::Manual).await.unwrap();
-    let mut connection = private.home.connection().await.unwrap();
-    sqlx::query("update bottles set notes = 'Empty since the wedding'").execute(&mut *connection).await.unwrap();
-    drop(connection);
+    hub.assists(me, "update bottles set notes = 'Empty since the wedding'").await;
     soon(&emil, "wedding", &["Barolo 2016"]).await;
     private.restore_points.restore(point.id).await.unwrap();
     soon(&emil, "mushrooms", &["Barolo 2016"]).await;
     soon(&emil, "wedding", &[]).await;
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_database_says_is_read_like_words() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let sundays = Repeat::Rule { rule: "FREQ=WEEKLY;BYDAY=SU".into() };
+    let bins = NewTask {
+        name: "Take out the bins".into(),
+        due: Some(date(2027, 1, 3)),
+        time: Some(time(18, 0, 0, 0)),
+        repeat: Some(TaskRepeat { repeat: sundays.clone(), after_done: false }),
+        ..NewTask::default()
+    };
+    emil.add_task(&bins).await.unwrap();
+    let calendar = emil.add_calendar(&calendar("Sport", Audience::Private)).await.unwrap();
+    emil.add_event(&EventDetails { repeat: Some(sundays), ..event(calendar.id, "Judo", "") }).await.unwrap();
+    let me = Some(emil.me().await.unwrap().user_id);
+    // The assistant has a way of its own to write it, and other words for programs.
+    let tables = "
+        create table plants (
+            id uuid primary key default uuidv7(),
+            name text not null,
+            watering_plan text,
+            place text check (place in ('living_room', 'garden')),
+            network text,
+            price numeric
+        );
+        insert into plants (name, watering_plan, place, network, price)
+            values ('Monstera', 'RRULE:FREQ=WEEKLY;BYDAY=SU', 'living_room', 'guest_net', 120.0);";
+    hub.assists(me, tables).await;
+
+    let found = soon_all(&emil, "weekly", &["Judo", "Monstera", "Take out the bins"]).await;
+    for (found, words) in found.iter().zip([
+        ["repeats weekly: Every Sunday"].as_slice(),
+        &["watering plan weekly: Every Sunday", "place: living room", "network: guest_net", "price: 120"],
+        &["due: 2027-01-03", "time: 18:00", "repeats weekly: Every Sunday"],
+    ]) {
+        let lines: Vec<&str> = found.text.split(" · ").collect();
+        assert!(words.iter().all(|line| lines.contains(line)), "{lines:?}");
+        assert!(!found.text.contains("FREQ") && !found.text.contains("type"), "{lines:?}");
+    }
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_words_for_the_same_are_no_news() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let me = emil.me().await.unwrap();
+    let index = hub.running.index();
+    let id = emil.add_task(&NewTask { name: "Water the ferns".into(), ..NewTask::default() }).await.unwrap();
+    soon(&emil, "ferns", &["Water the ferns"]).await;
+
+    // An older hub has put it on the shelf.
+    let reader = Reader::who_lives_here(me.user_id, me.person.id);
+    let version = async || {
+        let things = index.things(&reader, &[Key::new("home", id)]).await.unwrap();
+        things[0].1.version
+    };
+    let before = version().await;
+    let mut shelf = common::database(&hub, "wiki", me.user_id).await;
+    for query in [
+        "update search.things set version = $2 where source = 'home' and id = $1",
+        "update search.pieces set content = 'list: OLD_TASKS' where source = 'home' and thing = $1 and $2 <> 0",
+    ] {
+        sqlx::query(query).bind(id).bind(before.cast_signed()).execute(&mut shelf).await.unwrap();
+    }
+    let mut news = index.news();
+    let own = hub_index::Audience::Own(me.user_id);
+    index.changed("home", own, [id]);
+    index.catch_up(&[own], Duration::from_secs(10)).await;
+    let words = "select content from search.pieces where source = 'home' and thing = $1";
+    let words: String = sqlx::query_scalar(words).bind(id).fetch_one(&mut shelf).await.unwrap();
+    assert_eq!(words, "list: Tasks", "in new words");
+    assert_eq!(version().await, before, "the wiki does not take it for another one");
+
+    // The next thing that anybody hears of is what somebody does.
+    let mut home = hub.private(me.user_id).await;
+    sqlx::query("update to_dos set notes = 'Not too much' where id = $1").bind(id).execute(&mut home).await.unwrap();
+    let heard = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let news = news.recv().await.unwrap();
+            if let Some(change) = news.changes.iter().find(|change| change.thing.key.id == id) {
+                return change.thing.parts[0].text.clone();
+            }
+        }
+    });
+    assert_eq!(heard.await.unwrap(), "list: Tasks\nnotes: Not too much");
+    assert_ne!(version().await, before);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_finds_what_a_page_noted_for_itself() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let private = private_home(&hub, &emil).await;
+    let id = emil.add_task(&NewTask { name: "Water the ferns".into(), ..NewTask::default() }).await.unwrap();
+    let mut connection = private.home.connection().await.unwrap();
+    let query = "update to_dos set away = '{\"title\": \"Trip to Spain\"}', notes = 'Not too much' where id = $1";
+    sqlx::query(query).bind(id).execute(&mut *connection).await.unwrap();
+    drop(connection);
+    soon(&emil, "not too much", &["Water the ferns"]).await;
+    assert_eq!(titles(&emil, "Spain").await, [""; 0]);
+    let found = find(&emil, "ferns").await.finds.remove(0);
+    assert!(!found.text.contains("turns") && !found.text.contains("hand"), "{:?}", found.text);
     hub.running.stop().await.unwrap();
 }
 
@@ -464,6 +559,11 @@ async fn the_owner_chooses_models_that_run_at_home() {
     soon(&anna, "vet", &["Cat to the vet"]).await;
     assert!(titles(&anna, "feline").await.is_empty());
     assert_eq!(emil.search_models().await.unwrap().stage, SearchStage::Off);
+    let pages = Closest {
+        text: "feline".into(),
+        among: vec![vec!["Dogs".into()], vec!["Pets".into(), "cat".into()], vec!["Swimming".into()]],
+    };
+    assert!(anna.closest(&pages).await.unwrap().is_empty());
     assert_eq!(refusal(anna.search_models().await.unwrap_err()), ProblemCode::NotAllowed);
 
     // Only what runs at home, answers, takes the key and can do the job.
@@ -503,6 +603,9 @@ async fn the_owner_chooses_models_that_run_at_home() {
         panic!("{:?}", session.search_models().await);
     };
     ready(&emil).await;
+    // An app can compare its own pages with what somebody types.
+    let close = anna.closest(&pages).await.unwrap();
+    assert!(close[1] > 0.5 && close[0] < 0.5 && close[2] < 0.5, "{close:?}");
 
     // The reranker likes what is best, and does not get to see what is not found.
     emil.add_event(&event(shared, "Water", "The best swimming lesson")).await.unwrap();
@@ -543,6 +646,7 @@ async fn the_owner_chooses_models_that_run_at_home() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(titles(&anna, "swimming lesson").await, before);
+    assert!(anna.closest(&pages).await.unwrap().is_empty());
     let status = emil.search_models().await.unwrap();
     assert!(status.problem.unwrap().contains("Can't connect"));
     assert!(status.reranker_problem.unwrap().contains("Can't connect"));

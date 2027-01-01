@@ -9,7 +9,7 @@ use anyhow::Context;
 use bytes::Bytes;
 use hub_client::{
     Chats, Prepared, Session, Source,
-    messenger::{Address, Body, ChatKind, ChatView, Content, Position, Text, View, Wish},
+    messenger::{Address, Body, ChatKind, ChatView, Content, Poll, Position, Text, View, Wish},
     protocol::Circle,
 };
 use jiff::{SignedDuration, Timestamp};
@@ -88,8 +88,9 @@ impl Phone {
     }
 
     async fn sees(&self, look: impl Fn(&View) -> bool) -> anyhow::Result<()> {
+        // Normally this takes a moment, but on GitHub's Windows computers 30 seconds were not always enough.
         let mut view = self.chats.view();
-        let found = tokio::time::timeout(Duration::from_secs(30), view.wait_for(|view| look(view))).await;
+        let found = tokio::time::timeout(Duration::from_secs(120), view.wait_for(|view| look(view))).await;
         found
             .with_context(|| format!("the chats do not get on: {:#?}", self.chats.view().borrow().chats.first()))??;
         Ok(())
@@ -114,6 +115,17 @@ impl Phone {
             chat && view.online
         };
         self.sees(is_shown).await
+    }
+
+    /// Asks everybody to choose something, and `votes` says what these people do.
+    async fn ask(&self, chat: Uuid, question: &str, options: &[&str], votes: &[(&Phone, usize)]) -> anyhow::Result<()> {
+        let poll = Poll { options: options.iter().map(|option| (*option).to_owned()).collect(), several: false };
+        let message = self.say(chat, Content::Text(Text::poll(question.into(), &poll))).await?;
+        for (phone, option) in votes {
+            phone.sees(|view| view.chat(chat).is_some_and(|chat| is_there(chat, message))).await?;
+            phone.chats.say(chat, Content::Vote { message, options: vec![*option], text: String::new() })?;
+        }
+        Ok(())
     }
 
     async fn show(&self, chat: Uuid, sources: Vec<Source>, text: &str) -> anyhow::Result<Uuid> {
@@ -175,6 +187,21 @@ pub async fn with_friends(
     Ok(())
 }
 
+/// Rose brings Emma together with somebody from the home next door. Emma can't read along before a parent allows it.
+pub async fn with_a_child(rose: &Session, emma: &Session, nils: &Session, data: &Path) -> anyhow::Result<()> {
+    let rose = &Phone::of(rose, data).await?;
+    let emma = &Phone::of(emma, data).await?;
+    let nils = &Phone::of(nils, data).await?;
+    let knows = |view: &View, who: Address| view.contacts.iter().any(|c| c.address == who && c.identity.is_some());
+    rose.sees(|view| knows(view, emma.address()) && knows(view, nils.address())).await?;
+    let chat = rose.start_group("Ida's recital", "🎻", &[emma], &[nils.address()], false).await?;
+    rose.say(chat, "Emma, would you like to come along to Ida's recital on Friday?").await?;
+    nils.say(chat, "There are still two seats next to us 🎶").await?;
+    emma.sees(|view| view.chat(chat).is_some_and(|chat| chat.locked.is_some())).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    Ok(())
+}
+
 /// Both homes have their assistant in this chat, and these take turns.
 async fn at_the_cabin(bob: &Phone, kari: &Phone, nils: &Phone) -> anyhow::Result<()> {
     let friends = [kari.address(), nils.address()];
@@ -228,6 +255,9 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     emma.say(chat, "Can Mia come along this year? 🙏").await?;
     alice.say(chat, "If her parents are fine with it, of course").await?;
     rose.say(chat, "There is always room for one more").await?;
+    let options = ["Swimming in the lake", "Hike to the tower", "Board games"];
+    let votes = [(emma, 0), (rose, 2), (bob, 0)];
+    emma.ask(chat, "What do we do on the first day?", &options, &votes).await?;
 
     let chat = bob.start_group("Family", "🎄", &all, &[], true).await?;
     bob.sees(|view| view.chat(chat).is_some_and(|chat| chat.has_ai())).await?;

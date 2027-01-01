@@ -15,7 +15,7 @@ use hub_app::{StaysOn, stay_on};
 use hub_client::protocol::File;
 use hub_player::{Image, Player, Status};
 use hub_ui::{
-    ActiveStyle, Icon, MovingPicture, StyledText,
+    ActiveStyle, Icon, MovingPicture, Reachable, StyledText,
     motion::{Moving, USUAL},
     progress_ring_on,
 };
@@ -284,6 +284,7 @@ impl Film {
             .rounded(px(7.))
             .hover(|this| this.bg(clear(0.14)))
             .active(|this| this.bg(clear(0.2)))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 does(this, cx);

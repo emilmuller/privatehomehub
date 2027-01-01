@@ -8,26 +8,29 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
-use hub_keeper::{KEEPER, SERVER, file_name};
+use hub_keeper::{KEEPER, SERVER, SMART_HOME, file_name};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, ERROR_CANCELLED, ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, HLOCAL, LocalFree},
+        NetworkManagement::WindowsFirewall::{INetFwPolicy2, NET_FW_PROFILE2_PUBLIC, NetFwPolicy2},
         Security::{
             ACL,
             Authorization::{
                 ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW,
                 SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
             },
-            DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, LookupAccountNameW,
-            OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE,
+            DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation,
+            LookupAccountNameW, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+            PSID, SID_NAME_USE, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER,
+            TokenOwner, TokenUser,
         },
         System::{
-            Com::CoTaskMemFree,
+            Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree},
             Services::{
                 ChangeServiceConfigW, ENUM_SERVICE_TYPE, SC_HANDLE, SERVICE_AUTO_START, SERVICE_DEMAND_START,
                 SERVICE_ERROR, SERVICE_NO_CHANGE, SetServiceObjectSecurity,
             },
-            Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject},
+            Threading::{GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject},
         },
         UI::{
             Shell::{
@@ -37,7 +40,7 @@ use windows::{
             WindowsAndMessaging::SW_HIDE,
         },
     },
-    core::{GUID, HSTRING, PCWSTR, PWSTR, w},
+    core::{BSTR, GUID, HSTRING, Owned, PCWSTR, PWSTR, w},
 };
 use windows_registry::LOCAL_MACHINE;
 use windows_service::{
@@ -57,12 +60,20 @@ pub const IS_POSSIBLE: bool = true;
 const NAME: &str = "PrivateHomeHub";
 /// Where Windows lists what is installed, for everybody.
 const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PrivateHomeHubServer";
-/// Of the firewall. Both are for the hub alone.
-const RULES: [(&str, &[&str]); 2] = [
-    ("Private Home Hub", &["profile=private,domain"]),
+const FOR_VISITORS: &str = "Private Home Hub (web address)";
+/// Of the firewall, each for one program.
+const RULES: [(&str, &str, &[&str]); 5] = [
+    ("Private Home Hub", SERVER, &["profile=private,domain"]),
     // Windows takes many networks at home for public ones until somebody says otherwise.
-    ("Private Home Hub (local network)", &["profile=public", "remoteip=localsubnet"]),
+    ("Private Home Hub (local network)", SERVER, &["profile=public", "remoteip=localsubnet"]),
+    // Visitors that the router sends here come from anywhere. The hub only listens there while somebody has a use for it.
+    (FOR_VISITORS, SERVER, &["profile=public", "protocol=TCP", "localport=7447"]),
+    // Devices say by themselves where they are and what changed, also those that are new here. They are all at home.
+    // Those in a Thread network of another device have addresses of their own.
+    ("Private Home Hub (smart home)", SMART_HOME, &["profile=private,domain"]),
+    ("Private Home Hub (smart home, local network)", SMART_HOME, &["profile=public", "remoteip=localsubnet,fc00::/7"]),
 ];
+const _: () = assert!(hub_protocol::WEB_PORT == 7447);
 
 /// The numbers of these accounts are the same on every Windows, unlike their names.
 const ADMINISTRATORS: &str = "S-1-5-32-544";
@@ -102,6 +113,26 @@ pub fn is_administrator() -> bool {
     unsafe {
         IsUserAnAdmin().as_bool()
     }
+}
+
+/// From now on, what this program creates belongs to the account that it runs in. If an administrator started it, Windows
+/// would otherwise give it to all administrators together. So whoever does the work of the installed hub must not do this:
+/// a person would then own a part of what only the hub may read.
+pub fn own_what_it_creates() -> io::Result<()> {
+    // Who it is, and after that their number, which has up to 68 bytes. Windows wants it to be aligned.
+    let mut who = [0u64; 12];
+    let mut token = HANDLE::default();
+    // SAFETY: Windows writes no more into `who` than its size, and the number is in there until the end of this function.
+    #[allow(unsafe_code)]
+    unsafe {
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, &mut token)?;
+        let token = Owned::new(token);
+        let room = size_of_val(&who) as u32;
+        GetTokenInformation(*token, TokenUser, Some(who.as_mut_ptr().cast()), room, &mut 0)?;
+        let owner = TOKEN_OWNER { Owner: (*who.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+        SetTokenInformation(*token, TokenOwner, (&raw const owner).cast(), size_of_val(&owner) as u32)?;
+    }
+    Ok(())
 }
 
 /// Everybody may ask this.
@@ -194,13 +225,39 @@ fn account() -> String {
     format!(r"NT SERVICE\{NAME}")
 }
 
+/// Whether the firewall ends connections from the internet, although the router at home sends them here. Windows does that
+/// on a network that it takes for a public one, and a hub that was installed long ago misses the rule against it.
+pub fn keeps_visitors_out() -> bool {
+    // On a thread of its own, because Windows wants to know from each what it is used for.
+    let looked = thread::spawn(|| -> windows::core::Result<bool> {
+        // SAFETY: nothing here outlives this thread.
+        #[allow(unsafe_code)]
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+            let firewall: INetFwPolicy2 = CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER)?;
+            let is_public = firewall.CurrentProfileTypes()? & NET_FW_PROFILE2_PUBLIC.0 != 0;
+            let is_on = firewall.get_FirewallEnabled(NET_FW_PROFILE2_PUBLIC)?.as_bool();
+            let rules = firewall.Rules()?;
+            Ok(is_public && is_on && rules.Item(&BSTR::from(FOR_VISITORS)).is_err())
+        }
+    });
+    match looked.join() {
+        Ok(Ok(keeps_out)) => keeps_out,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "Windows doesn't say what its firewall does");
+            false
+        }
+        Err(_) => false,
+    }
+}
+
 /// A service can't ask whether other devices may connect to it, the way programs do that somebody starts.
-fn let_in() -> anyhow::Result<()> {
-    let program = programs_folder()?.join(file_name(SERVER));
-    for (name, limits) in RULES {
+pub fn let_in() -> anyhow::Result<()> {
+    let programs = programs_folder()?;
+    for (name, program, limits) in RULES {
         let name = format!("name={name}");
         let _ = netsh(&["delete", "rule", &name]);
-        let program = format!("program={}", program.display());
+        let program = format!("program={}", programs.join(file_name(program)).display());
         let rule = ["add", "rule", &name, "dir=in", "action=allow", &program, "enable=yes"];
         netsh(&[&rule, limits].concat()).context("Couldn't allow connections in Windows Firewall")?;
     }
@@ -432,7 +489,7 @@ pub fn take_away() -> anyhow::Result<()> {
     if let Some(service) = open(ServiceAccess::DELETE)? {
         service.delete()?;
     }
-    for (name, _) in RULES {
+    for (name, ..) in RULES {
         let _ = netsh(&["delete", "rule", &format!("name={name}")]);
     }
     let _ = LOCAL_MACHINE.remove_tree(ENTRY);
@@ -501,5 +558,20 @@ impl Drop for Elevated {
         // SAFETY: nobody else has it.
         #[allow(unsafe_code)]
         let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_an_administrator_creates_belongs_to_them_alone() {
+        own_what_it_creates().unwrap();
+        let folder = std::env::temp_dir().join(format!("homehub-owner-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let (found, me) = (owner(&folder), sid(&std::env::var("USERNAME").unwrap()));
+        fs::remove_dir(&folder).unwrap();
+        assert_eq!(found.unwrap(), me.unwrap());
     }
 }

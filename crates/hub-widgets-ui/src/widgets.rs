@@ -235,7 +235,7 @@ impl Widgets {
     pub fn have(&mut self, kind: Kind, cx: &mut Context<Self>) {
         match self.shows(&kind) {
             false => {
-                let extent = kind.extents()[0];
+                let extent = kind.extents(cx)[0];
                 self.add(kind, extent, cx);
             }
             true if self.is_off => self.turn(true, cx),

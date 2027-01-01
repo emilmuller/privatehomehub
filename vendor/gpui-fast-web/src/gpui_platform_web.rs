@@ -7,6 +7,8 @@
 pub mod canvas_fallback;
 
 pub use canvas_fallback::CanvasFontFallback;
+#[cfg(target_family = "wasm")]
+pub use {fast::pictures::texture_of, gpui_renderer_wgpu::WgpuDynamicTexture};
 
 #[cfg(target_family = "wasm")]
 mod canvas_text;

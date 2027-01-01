@@ -5,7 +5,7 @@ use std::{path::Path, time::Duration};
 use bytes::Bytes;
 use futures::StreamExt;
 use hub_messenger::pieces::sealed;
-use hub_protocol::{Audience, File, NewUpload, UploadState};
+use hub_protocol::{Audience, Destination, File, NewUpload, SameName, UploadState};
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -24,6 +24,34 @@ impl Session {
         parent: Option<Uuid>,
         progress: impl FnMut(Progress),
     ) -> Result<File, Error> {
+        self.upload_new(path, (space, parent), false, SameName::Both, progress).await
+    }
+
+    /// The same where the folder may have a file of this name already.
+    pub async fn upload_to(
+        &self,
+        path: &Path,
+        to: Destination,
+        same_name: SameName,
+        progress: impl FnMut(Progress),
+    ) -> Result<File, Error> {
+        self.upload_new(path, (to.space, to.parent), false, same_name, progress).await
+    }
+
+    /// The same without saying where it belongs. It stays private until the assistant has found a place for it, see
+    /// [`NewUpload::unsorted`].
+    pub async fn upload_unsorted(&self, path: &Path, progress: impl FnMut(Progress)) -> Result<File, Error> {
+        self.upload_new(path, (Audience::Private, None), true, SameName::Both, progress).await
+    }
+
+    async fn upload_new(
+        &self,
+        path: &Path,
+        (space, parent): (Audience, Option<Uuid>),
+        unsorted: bool,
+        same_name: SameName,
+        progress: impl FnMut(Progress),
+    ) -> Result<File, Error> {
         let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut file = tokio::fs::File::open(path).await?;
         let meta = file.metadata().await?;
@@ -37,6 +65,8 @@ impl Session {
             modified_at: meta.modified().ok().and_then(|time| Timestamp::try_from(time).ok()),
             replaces: None,
             history: None,
+            unsorted,
+            same_name,
         };
         self.send_file(&mut file, &new, progress).await
     }
@@ -102,6 +132,22 @@ impl Session {
         }
         progress(Progress { sent: total, total });
         self.post(&format!("/uploads/{upload}/finish"), &()).await
+    }
+
+    /// Uploads a backup of Home Assistant and says which one it is on the hub, see
+    /// [`look_into_backup`](Self::look_into_backup). `progress` learns that at once.
+    pub async fn upload_backup(&self, path: &Path, mut progress: impl FnMut(Uuid, Progress)) -> Result<Uuid, Error> {
+        let mut file = tokio::fs::File::open(path).await?;
+        let mut sending = self.begin_backup(file.metadata().await?.len()).await?;
+        while let Some((offset, length)) = sending.next() {
+            progress(sending.id, sending.progress());
+            file.seek(std::io::SeekFrom::Start(offset)).await?;
+            let mut piece = Vec::with_capacity(length as usize);
+            (&mut file).take(length).read_to_end(&mut piece).await?;
+            self.send_piece(&mut sending, piece.into()).await?;
+        }
+        progress(sending.id, sending.progress());
+        Ok(sending.id)
     }
 
     /// Saves a file on this device. It appears under its name only once it is complete.
@@ -176,7 +222,7 @@ impl Session {
 impl Worker {
     /// Sends the file that the hub has asked for.
     pub async fn send(&self, parcel: Uuid, file: &Path) -> Result<(), Error> {
-        let path = format!("/ai/computer/parcels/{parcel}");
+        let path = self.path(&format!("/parcels/{parcel}"));
         // It may have to be sent a second time, from the beginning.
         let open = || std::fs::File::open(file).map(tokio::fs::File::from_std);
         open()?;
@@ -184,7 +230,7 @@ impl Worker {
             Ok(file) => request.body(file),
             Err(_) => request,
         };
-        self.0.send(true, Method::PUT, &path, build).await.map(drop)
+        self.line.send(true, Method::PUT, &path, build).await.map(drop)
     }
 }
 

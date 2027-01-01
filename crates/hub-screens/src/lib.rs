@@ -1,12 +1,12 @@
 //! Screens that the AI makes for whatever a home wants to keep track of.
 //!
 //! A screen is a small program that says what is to be seen and what people can do there. It is kept as a row in the
-//! database it is about, so a screen in the home database is there for everybody the moment it is saved, goes back
-//! with a restore point, and moves with a backup.
+//! hub's database, seen by those whose things it is about. So a screen of the family is there for everybody the moment it
+//! is saved, goes back with a restore point, and moves with a backup.
 //!
-//! **Privacy.** A shared screen only reaches the home database, whoever looks at it. Otherwise somebody's AI could
-//! make one that shows it what others keep to themselves. A private screen belongs to one person or to a circle, is kept in
-//! their private database and can change only that.
+//! **Privacy.** A shared screen only reaches what everybody at home sees, whoever looks at it. Otherwise
+//! somebody's AI could make one that shows it what others keep to themselves. A private screen belongs to one person or to
+//! a circle, only they see it, and it can change only what is theirs.
 
 mod allowed;
 mod arrange;
@@ -15,7 +15,6 @@ mod check;
 mod dates;
 mod elements;
 mod for_home;
-mod guest;
 mod handed;
 mod heal;
 mod homes;
@@ -39,7 +38,6 @@ pub use allowed::{
 };
 pub use brings::{Brings, Every, Rules};
 pub use elements::{Acting, Element, acting_in, is_element, is_tag, sharing, uses};
-pub use guest::{Brought, FromElsewhere, Guest, bring, welcome};
 pub use heal::{Broken, OnPage, Watch};
 pub use homes::{SeenPage, between_homes};
 pub use hub_design::{is_icon, no_icon};
@@ -48,7 +46,7 @@ pub use on_page::{Asked, OnWiki, PageFor};
 pub use outline::outline;
 pub use routes::router;
 use run::On;
-pub use run::{Attempt, Elsewhere, Reach, Result as Ran, Task, Viewer, run};
+pub use run::{Attempt, Elsewhere, Reach, Result as Ran, Task, Viewer, run, run_watched};
 pub use things::Things;
 pub use uses::{Asked as AskedOfApp, Found, Use, Uses};
 pub use versions::{
@@ -70,7 +68,6 @@ use hub_protocol::{
 use hub_web::ApiError;
 use jiff::{civil::Date, tz::TimeZone};
 use serde_json::{Map, json};
-use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
 /// How the AI learns to build them.
@@ -93,7 +90,7 @@ pub const PROGRAMMING: &str = include_str!("programs.md");
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreenError {
-    #[error("This screen doesn't exist")]
+    #[error("This page doesn't exist")]
     NotFound,
     /// The program does not work. The text says why.
     #[error("{0}")]
@@ -151,21 +148,17 @@ pub fn is_live(code: &str) -> bool {
     code.contains("sql") || code.contains("element(") || code.split('<').skip(1).any(is_element)
 }
 
-/// A screen that is there from the first day.
-struct First {
-    name: &'static str,
-    icon: &'static str,
-    about: &'static str,
-    tables: &'static str,
-    code: &'static str,
-}
-
-const TO_DO: First = First {
+/// The page that everyone has from the first day.
+const TO_DO: Change<'_> = Change {
     name: "To-do",
     icon: "chores",
     about: "Tasks, shopping and packing lists",
-    tables: include_str!("to_do.sql"),
     code: include_str!("to_do.js"),
+    screen: Uuid::nil(),
+    why: "",
+    brings: None,
+    from_hub: true,
+    by: Maker { person: None, assistant: false },
 };
 
 /// The lists that are there from the first day.
@@ -175,20 +168,6 @@ const FIRST_LISTS: &str = "with made as (
         returning id, name
     ) insert into to_do_lists (id, kind) select id, case name when 'Shopping' then 'shopping' else 'tasks' end from made";
 
-/// A screen that every home had once, and that is a part of [`TO_DO`] now.
-struct Former {
-    name: &'static str,
-    /// How its tables begin.
-    tables: &'static str,
-    /// Moves what is in them, and puts them away without losing anything.
-    moves: &'static str,
-}
-
-const FORMER: [Former; 2] = [
-    Former { name: "Chores", tables: "chores", moves: include_str!("chores_moves.sql") },
-    Former { name: "Packing", tables: "packing_", moves: include_str!("packing_moves.sql") },
-];
-
 /// Why there is a version that came with the hub.
 const BEGINNING: &str = "Included from the start";
 const BETTER: &str = "Replaced by the version from a hub update";
@@ -197,104 +176,39 @@ const BETTER: &str = "Replaced by the version from a hub update";
 /// it or throw it out like any other screen. Then it stays the way they want it. As long as nobody did, it gets better
 /// with every version of the hub.
 pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
-    furnish(home).await?;
-    let lists: &[&str] = match whose {
-        Audience::Home => &["Chores", "Shopping"],
-        Audience::Private => &["Tasks"],
-        // Whoever is in it has the page already, and needs another one only for a list that they share.
-        Audience::Circle(_) if !has_lists(home).await? => return Ok(()),
-        Audience::Circle(_) => &[],
-    };
-    let First { name, icon, about, tables, code } = TO_DO;
     let mut connection = home.connection().await?;
-    let query = "select exists (select 1 from screens where name = $1)";
-    let is_known: bool = sqlx::query_scalar(query).bind(name).fetch_one(&mut *connection).await?;
-    let (screen, why) = if is_known {
-        let query = "select screen, (icon, about, code) <> ($2, $3, $4) from (
-                select distinct on (screen) * from screens where screen is not null order by screen, id desc
-            ) newest where name = $1 and not removed and from_hub";
-        let query = sqlx::query_as(query).bind(name).bind(icon).bind(about).bind(code);
-        let Some((there, is_older)) = query.fetch_optional(&mut *connection).await? else { return Ok(()) };
-        let mut tx = connection.begin().await?;
-        if is_older {
-            sqlx::raw_sql(tables).execute(&mut *tx).await?;
+    let known = "select screen, not removed and from_hub and (icon, about, code) <> ($2, $3, $4) from screens
+        where screen = (select screen from screens where name = $1 order by from_hub desc, id limit 1)
+        order by id desc limit 1";
+    let known = sqlx::query_as(known).bind(TO_DO.name).bind(TO_DO.icon).bind(TO_DO.about).bind(TO_DO.code);
+    let known: Option<(Uuid, bool)> = known.fetch_optional(&mut *connection).await?;
+    let (screen, why) = match known {
+        Some((screen, true)) => (screen, BETTER),
+        Some(_) => return Ok(()),
+        None => {
+            let lists: &[&str] = match whose {
+                Audience::Home => &["Chores", "Shopping"],
+                Audience::Private => &["Tasks"],
+                // Whoever is in it has the page already, and needs another one only for a list that they share.
+                Audience::Circle(_) => {
+                    let query = sqlx::query_scalar("select exists (select from to_do_lists)");
+                    if !query.fetch_one(&mut *connection).await? {
+                        return Ok(());
+                    }
+                    &[]
+                }
+            };
+            sqlx::query(FIRST_LISTS).bind(lists).execute(&mut *connection).await?;
+            (Uuid::now_v7(), BEGINNING)
         }
-        // One can have stayed because something else used its tables, and that can be gone by now.
-        take_over(&mut tx, Some(there)).await?;
-        tx.commit().await?;
-        if !is_older {
-            return Ok(home.announce_new_tables(&mut connection).await?);
-        }
-        (there, BETTER)
-    } else {
-        let mut tx = connection.begin().await?;
-        sqlx::raw_sql(tables).execute(&mut *tx).await?;
-        sqlx::query(FIRST_LISTS).bind(lists).execute(&mut *tx).await?;
-        let former = take_over(&mut tx, None).await?;
-        tx.commit().await?;
-        // It keeps its place in the app and its calendar.
-        former.map_or((Uuid::now_v7(), BEGINNING), |former| (former, BETTER))
     };
-    home.announce_new_tables(&mut connection).await?;
     drop(connection);
-    let rules = Some(Rules { when: vec!["to_dos".into()], every: Some(Every::Day) });
+    let rules =
+        Some(Rules { when: ["to_dos", "absences", "judgments"].map(Into::into).into(), every: Some(Every::Day) });
     let brings = Brings { page: true, glance: true, calendar: true, plans: true, notices: true, ..Brings::default() };
     let brings = Brings { widget: true, rules, everything: Some("My tasks".into()), ..brings };
-    let change =
-        Change { screen, name, icon, about, code, why, brings: Some(&brings), from_hub: true, ..Change::default() };
-    save(home, &change).await?;
+    save(home, &Change { screen, why, brings: Some(&brings), ..TO_DO }).await?;
     Ok(())
-}
-
-async fn has_lists(home: &Home) -> Result<bool, ScreenError> {
-    let mut connection = home.connection().await?;
-    let query = "select to_regclass('public.to_do_lists') is not null";
-    if !sqlx::query_scalar::<_, bool>(query).fetch_one(&mut *connection).await? {
-        return Ok(false);
-    }
-    Ok(sqlx::query_scalar("select exists (select from to_do_lists)").fetch_one(&mut *connection).await?)
-}
-
-/// Moves what was on the former screens, unless somebody has changed one of them or uses its tables for something else.
-/// Then that one stays as it is. Returns the place of the new screen: the one that it has already, or else that of the
-/// first of them.
-async fn take_over(connection: &mut PgConnection, there: Option<Uuid>) -> Result<Option<Uuid>, ScreenError> {
-    let all: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
-        "select screen, name, code, from_hub from (
-            select distinct on (screen) * from screens where screen is not null order by screen, id desc
-         ) newest where not removed",
-    )
-    .fetch_all(&mut *connection)
-    .await?;
-    let mut place = there;
-    for (screen, name, _, from_hub) in &all {
-        let Some(former) = FORMER.iter().find(|former| *from_hub && former.name == name) else { continue };
-        let mut others = all.iter().filter(|(other, ..)| other != screen && Some(*other) != there);
-        let is_used = others.any(|(_, _, code, _)| code.contains(former.tables));
-        if is_used {
-            continue;
-        }
-        sqlx::raw_sql(former.moves).execute(&mut *connection).await?;
-        // Nobody can go back to these, because their tables are somewhere else now.
-        sqlx::query("update screens set broken = 'Its lists are part of To-do now' where screen = $1")
-            .bind(screen)
-            .execute(&mut *connection)
-            .await?;
-        if place.is_none() {
-            place = Some(*screen);
-            continue;
-        }
-        sqlx::query(
-            "insert into screens (screen, name, icon, about, code, why, from_hub, removed, broken)
-             select screen, name, icon, about, code, $2, true, true, broken from screens
-             where screen = $1 order by id desc limit 1",
-        )
-        .bind(screen)
-        .bind(BETTER)
-        .execute(&mut *connection)
-        .await?;
-    }
-    Ok(place)
 }
 
 /// What the apps use.
@@ -308,22 +222,6 @@ pub struct Screens {
     libraries: Libraries,
     journal: Journal,
     personal: Arc<OnceLock<Arc<dyn Personal>>>,
-    trials: Arc<OnceLock<Arc<dyn Trials>>>,
-}
-
-/// Pages that somebody tries out with a copy of a database, before anybody has them.
-pub trait Trials: Send + Sync {
-    /// The copy with this page, and those whose database it is a copy of. `None` if this person tries nothing like that.
-    fn copy(&self, asking: Asking, screen: Uuid) -> Option<(Audience, Home)>;
-}
-
-/// A page with all that it is made of, for whoever sends a copy of it.
-pub struct Parts {
-    pub audience: Audience,
-    pub home: Home,
-    pub row: Row,
-    /// The elements that it uses, with those who have them.
-    pub elements: Vec<(Audience, Row)>,
 }
 
 /// A screen and where it is kept.
@@ -336,8 +234,7 @@ struct Kept {
 impl Kept {
     /// Whether it is the page with the same name that these people have.
     fn is_like(&self, row: &Row, audience: Option<Audience>) -> bool {
-        let is_ours = row.add_on().is_none() && self.row.add_on().is_none();
-        is_ours && Some(self.audience) == audience && self.row.brings().page && is_same(&self.row.name, &row.name)
+        Some(self.audience) == audience && self.row.brings().page && is_same(&self.row.name, &row.name)
     }
 
     fn reach<'a>(&'a self, screens: &'a Screens) -> Reach<'a> {
@@ -355,22 +252,7 @@ impl Screens {
         libraries: Libraries,
         journal: Journal,
     ) -> Self {
-        Self {
-            family,
-            private,
-            plugins,
-            homes,
-            live,
-            libraries,
-            journal,
-            personal: Arc::default(),
-            trials: Arc::default(),
-        }
-    }
-
-    /// Where the pages are that somebody tries out. For when the hub starts.
-    pub fn look_for_trials_in(&self, trials: Arc<dyn Trials>) {
-        let _ = self.trials.set(trials);
+        Self { family, private, plugins, homes, live, libraries, journal, personal: Arc::default() }
     }
 
     /// The names of these pages, and who can see each. Those that are gone or not for this person are missing.
@@ -380,14 +262,6 @@ impl Screens {
         }
         let all = self.all(asking).await?.into_iter().filter(|kept| ids.contains(&kept.row.screen));
         Ok(all.map(|Kept { audience, row, .. }| (audience, row.screen, row.name)).collect())
-    }
-
-    /// Everything that a page is made of, if this person can see it.
-    pub async fn parts(&self, asking: Asking, screen: Uuid) -> Result<Parts, ScreenError> {
-        let kept = self.find(asking, screen).await?;
-        let elements = elements::used_in(kept.reach(self), &kept.row.code).await?;
-        let Kept { audience, home, row } = kept;
-        Ok(Parts { audience, home, row, elements })
     }
 
     /// Where it is kept what pages know about one person alone. For when the hub starts.
@@ -463,9 +337,7 @@ impl Screens {
         for one in kept {
             // Two that stand in for different pages, or are none, do not share a place. Nor do two for the same people.
             let shares_place = |screen: &&mut Screen| {
-                let is_ours = !screen.is_add_on && !one.is_add_on;
-                let has_room =
-                    is_ours && screen.page && one.page && screen.all().all(|other| other.audience != one.audience);
+                let has_room = screen.page && one.page && screen.all().all(|other| other.audience != one.audience);
                 has_room && screen.replaces == one.replaces && is_same(&screen.name, &one.name)
             };
             match all.iter_mut().find(shares_place) {
@@ -486,7 +358,6 @@ impl Screens {
     async fn elsewhere(&self, asking: Asking, name: &str) -> Result<Vec<Elsewhere>, ScreenError> {
         let all = self.all(asking).await?.into_iter();
         let others = all.filter(|one| one.audience != Audience::Private && one.row.brings().page);
-        let others = others.filter(|one| one.row.add_on().is_none());
         let others: Vec<Kept> = others.filter(|one| is_same(&one.row.name, name)).collect();
         let people: Vec<_> = self.family.people().await?.into_iter().map(|person| (person.id, person.name)).collect();
         let circles = self.private.circles().of(asking.person);
@@ -529,12 +400,9 @@ impl Screens {
             self.always_share(asking, &kept, element).await?;
         }
         let elsewhere = self.everywhere(asking, &kept).await?;
-        let is_preview = self.trials.get().is_some_and(|trials| trials.copy(asking, id).is_some());
-        let uses = |of: &Kept| self.uses(asking, of, agreed.clone(), is_preview);
+        let uses = |of: &Kept| self.uses(asking, of, agreed.clone());
         let (own, row) = (uses(&kept), &kept.row);
         let reach = Reach { elsewhere: &elsewhere, uses: own.as_deref(), ..kept.reach(self) };
-        let guest = Guest::of(&reach, row).await?;
-        let reach = Reach { guest: guest.as_ref(), ..reach };
         let mut said = None;
         if let Some(doing) = act.take_if(|doing| doing.of.is_none() && doing.at.is_some_and(|at| at != kept.audience)) {
             // Whoever sees both screens can do it in the other one as well, and that one says what happens then.
@@ -580,9 +448,9 @@ impl Screens {
     }
 
     /// What a page can do with the app, for whoever uses it.
-    fn uses(&self, asking: Asking, of: &Kept, agreed: Option<Agreed>, is_preview: bool) -> Option<Box<dyn Uses>> {
+    fn uses(&self, asking: Asking, of: &Kept, agreed: Option<Agreed>) -> Option<Box<dyn Uses>> {
         let (version, name) = (of.row.id.to_string(), of.row.name.clone());
-        let page = OnThePage { version, name, audience: of.audience, agreed, is_preview };
+        let page = OnThePage { version, name, audience: of.audience, agreed, is_preview: false };
         Some(self.personal.get()?.uses(Some(asking), page))
     }
 
@@ -648,7 +516,7 @@ impl Screens {
         let mut widgets = Vec::new();
         for kept in all {
             let elsewhere = self.everywhere(asking, &kept).await?;
-            let uses = self.uses(asking, &kept, None, false);
+            let uses = self.uses(asking, &kept, None);
             let reach = Reach { elsewhere: &elsewhere, uses: uses.as_deref(), ..kept.reach(self) };
             let row = &kept.row;
             match heal::show(reach, row, &viewer, &Map::new(), || Task::Widgets).await {
@@ -674,9 +542,7 @@ impl Screens {
     }
 
     async fn find(&self, asking: Asking, id: Uuid) -> Result<Kept, ScreenError> {
-        let trial = self.trials.get().and_then(|trials| trials.copy(asking, id));
-        let all = if let Some(copy) = trial { vec![copy] } else { self.databases(asking).await? };
-        for (audience, home) in all {
+        for (audience, home) in self.databases(asking).await? {
             if let Some(row) = list(&home).await?.into_iter().find(|row| row.screen == id) {
                 return Ok(Kept { audience, home, row });
             }
@@ -703,9 +569,9 @@ async fn thing(reach: Reach<'_>, Subject { spot, id, day }: Subject) -> Result<O
         return Ok(Some(On { spot, thing: json!({ "day": day }) }));
     };
     let own = if reach.family.is_some() { "private" } else { "home" };
-    for (home, place) in std::iter::once((reach.runs_in(), own)).chain(reach.reads_in().map(|family| (family, "home")))
-    {
-        let query = sqlx::query_scalar("select name from entities where id = $1 and kind = $2").bind(id).bind(kind);
+    for (home, place) in std::iter::once((reach.own, own)).chain(reach.family.map(|family| (family, "home"))) {
+        let query = "select name from entities where id = $1 and kind = $2 and seen_by = hub.writes()";
+        let query = sqlx::query_scalar(query).bind(id).bind(kind);
         let name: Option<String> = query.fetch_optional(&mut *home.connection().await?).await?;
         if let Some(name) = name {
             let thing = json!({ "id": id, "kind": kind, "name": name, "day": day, "place": place });

@@ -1,22 +1,20 @@
-//! What somebody typed in the field for everything, read as something to add. What says when it is goes to a calendar, as
-//! an event or as something for the part of the hub that fills it, and anything else goes on a to-do list. Before it is
-//! saved, it shows what was understood, where it goes and who can see it there.
+//! What somebody typed in the field for everything, read as something to add. What there is to do goes on a list, and what
+//! happens at some time goes to a calendar, as an event or as something for the part of the hub that fills it. Before it
+//! is saved, it shows what was understood, where it goes and who can see it there.
 
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, EventEmitter, SharedString, div, px};
-use hub_app::{AccessChip, Account, AskHub, HubIs, can_undo, failure, online, seen_by};
-use hub_client::protocol::{
-    Audience, Person,
-    calendar::*,
-    search::Named,
-    to_dos::{ListKind, NewTask, TaskList},
+use hub_app::{AccessChip, Account, AskHub, HubIs, add_tasks, can_undo, can_undo_tasks, failure, online, seen_by};
+use hub_client::protocol::{Audience, Person, calendar::*, search::Named, to_dos::TaskList};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Icon, LEAST_FACE, Picture, Reachable, StyledText, fitting_icon, high, region,
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, Picture, StyledText, fitting_icon, high, region};
 use hub_views::{
     calendar::{changes::empty, guests::in_short},
     search::{is_to_add, says_when},
+    to_add::{Fact, ToDo, is_of_a_list},
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -32,9 +30,9 @@ pub enum Added {
         calendar: Uuid,
         day: Date,
     },
-    /// This task is on a list now.
-    Task {
-        id: Uuid,
+    /// These tasks are on a list now.
+    Tasks {
+        ids: Vec<Uuid>,
         list: Uuid,
     },
     /// Somebody wants to look at the rest before it is saved.
@@ -46,7 +44,7 @@ pub struct InShort {
     /// The name of the calendar or the list.
     pub place: SharedString,
     pub title: SharedString,
-    /// When it is, or who can see it if it is a task.
+    /// When it is, or who can see it if it does not say that.
     pub detail: SharedString,
 }
 
@@ -90,6 +88,8 @@ pub struct ToAdd {
     /// The calendar or the list it goes to, if somebody picked one.
     picked: Option<Uuid>,
     draft: Option<EventDraft>,
+    /// The same as something to do.
+    to_do: Option<ToDo>,
     asked: u64,
     /// Whether the draft says what the text does. It takes a moment after every letter.
     is_read: bool,
@@ -125,6 +125,7 @@ impl ToAdd {
             known: Known::No,
             picked: None,
             draft: None,
+            to_do: None,
             asked: 0,
             is_read: true,
             adds_when_ready: false,
@@ -147,6 +148,7 @@ impl ToAdd {
                         (this.calendars, this.lists) = (Arc::new(calendars), Arc::new(lists));
                         this.people = Arc::new(people.into_iter().map(|person| person.person).collect());
                         this.known = Known::Yes;
+                        this.to_do = this.read_as_to_do(cx);
                         if this.is_read && std::mem::take(&mut this.adds_when_ready) {
                             this.add(cx);
                         }
@@ -191,16 +193,23 @@ impl ToAdd {
             Goes::Calendar(_) if draft.title.is_empty() => return None,
             Goes::Calendar(_) => {
                 let when = self.plan().and_then(|(_, _, touch)| touch.when).unwrap_or_else(|| draft.when.clone());
-                (draft.title.clone().into(), words::when(&when).into())
+                (self.title_of_event(draft), words::when(&when).into())
             }
-            Goes::List(list) => (self.task_name().into(), seen_by(list.audience, cx)),
+            Goes::List(list) => {
+                let facts = self.facts(list, cx);
+                let facts: Vec<&str> = facts.iter().map(Fact::words).collect();
+                let detail = if facts.is_empty() { seen_by(list.audience, cx) } else { facts.join(" · ").into() };
+                (self.to_do.as_ref()?.title(list), detail)
+            }
         };
-        Some(InShort { place: goes.name().to_owned().into(), title, detail })
+        Some(InShort { place: goes.name().to_owned().into(), title: title.into(), detail })
     }
 
     /// Whether they more likely want to add this than to find it.
     pub fn is_likely(&self) -> bool {
-        self.draft.as_ref().is_some_and(|draft| is_to_add(&self.typed, draft, ZonedDateTime::now().date()))
+        let Some(draft) = &self.draft else { return false };
+        let is_to_do = self.to_do.as_ref().is_some_and(|to_do| to_do.is_likely(&self.typed, &self.lists));
+        is_to_do || is_to_add(&self.typed, draft, ZonedDateTime::now().date())
     }
 
     /// What the calendar or the list with this id is called.
@@ -221,26 +230,53 @@ impl ToAdd {
         }
     }
 
-    /// Whether what they typed says when it is, so that it belongs in a calendar.
+    /// Whether what they typed says when it is.
     fn says_when(&self) -> bool {
         self.draft.as_ref().is_some_and(says_when)
     }
 
-    /// Those that something new can go to: the lists if it does not say when it is, and calendars. What a part of the hub
-    /// puts in a calendar needs a day.
-    fn offered(&self) -> impl Iterator<Item = Goes<'_>> {
-        let says_when = self.says_when();
-        let lists = self.lists.iter().filter(move |_| !says_when).map(Goes::List);
-        let calendars = self
-            .calendars
-            .iter()
-            .filter(move |calendar| calendar.details.content.can_change() || says_when && calendar.to_add.is_some());
-        lists.chain(calendars.map(Goes::Calendar))
+    /// Whether it happens at some time, so that it belongs in a calendar. Anything else belongs on a list.
+    fn is_event(&self) -> bool {
+        self.says_when() && !self.to_do.as_ref().is_some_and(ToDo::is_to_do)
     }
 
-    /// What a task is called. It keeps every word, because there is no place or person that would hold the rest.
-    fn task_name(&self) -> String {
-        self.typed.trim().to_owned()
+    /// Those that something new can go to, first the ones of the kind that it is. What a part of the hub puts in a
+    /// calendar needs a day, and a calendar that shows the tasks is not another place for them.
+    fn offered(&self) -> impl Iterator<Item = Goes<'_>> {
+        let says_when = self.says_when();
+        let lists: Vec<_> = self.lists.iter().map(Goes::List).collect();
+        let calendars = self.calendars.iter().filter(move |calendar| {
+            calendar.details.content.can_change()
+                || says_when && calendar.to_add.is_some() && !is_of_a_list(calendar, &self.lists)
+        });
+        let calendars = calendars.map(Goes::Calendar).collect();
+        let (first, second) = if self.is_event() { (calendars, lists) } else { (lists, calendars) };
+        first.into_iter().chain(second)
+    }
+
+    fn typed(&self) -> ReadText {
+        ReadText {
+            text: self.typed.clone(),
+            now: ZonedDateTime::now().datetime(),
+            time_zone: hub_client::time_zone(),
+            clock_24: region().clock_24,
+        }
+    }
+
+    fn read_as_to_do(&self, cx: &App) -> Option<ToDo> {
+        let me = me(cx)?;
+        (!self.typed.trim().is_empty()).then(|| ToDo::read(&self.typed(), &self.people, me, &self.lists))
+    }
+
+    /// What is worth knowing about it as a task on this list.
+    fn facts(&self, list: &TaskList, cx: &App) -> Vec<Fact> {
+        let (Some(to_do), Some(me)) = (&self.to_do, me(cx)) else { return vec![] };
+        to_do.facts(list, &self.people, me, &ZonedDateTime::now(), region())
+    }
+
+    fn title_of_event(&self, draft: &EventDraft) -> String {
+        let title = self.to_do.as_ref().and_then(ToDo::title_of_event);
+        title.unwrap_or(&draft.title).to_owned()
     }
 
     fn understand(&mut self, then_add: bool, cx: &mut Context<Self>) {
@@ -250,6 +286,7 @@ impl ToAdd {
         self.is_read = self.typed.trim().is_empty();
         self.adds_when_ready = then_add && !self.is_read;
         cx.notify();
+        self.to_do = self.read_as_to_do(cx);
         if self.is_read {
             self.draft = None;
             return;
@@ -257,12 +294,7 @@ impl ToAdd {
         if self.known == Known::No {
             self.fetch_known(cx);
         }
-        let typed = ReadText {
-            text: self.typed.clone(),
-            now: ZonedDateTime::now().datetime(),
-            time_zone: hub_client::time_zone(),
-            clock_24: region().clock_24,
-        };
+        let typed = self.typed();
         let session = Account::session(cx);
         cx.ask(async move { session.read_event(&typed).await }, move |this, answer, cx| {
             if this.asked != asked {
@@ -290,13 +322,10 @@ impl ToAdd {
             return Some(picked);
         }
         let own = || self.calendars.iter().find(|calendar| calendar.details.content.can_change()).map(Goes::Calendar);
-        if self.says_when() {
+        if self.is_event() {
             return self.draft.as_ref()?.calendar.and_then(place).or_else(own);
         }
-        // Nobody else sees it before somebody wants that.
-        let tasks = || self.lists.iter().filter(|list| list.kind == ListKind::Tasks);
-        let list = tasks().find(|list| list.audience == Audience::Private).or_else(|| tasks().next());
-        list.map(Goes::List).or_else(own)
+        self.to_do.as_ref()?.list().and_then(place).or_else(own)
     }
 
     /// The calendar it goes to, if it is no task.
@@ -313,7 +342,7 @@ impl ToAdd {
         let day = draft.when.start().date();
         let touch = TouchProvided {
             with: calendar.to_add.clone()?,
-            title: Some(draft.title.clone()),
+            title: Some(self.title_of_event(draft)),
             when: Some(When::Days { first: day, last: day }),
             repeat: draft.repeat.clone(),
             time_zone: hub_client::time_zone(),
@@ -325,9 +354,10 @@ impl ToAdd {
         let draft = self.draft.clone()?;
         let calendar = self.calendar()?;
         let people: Vec<&str> = self.people.iter().map(|person| person.name.as_str()).collect();
+        let title = self.title_of_event(&draft);
         let mut details = empty(calendar.id, draft.when);
-        details.icon = fitting_icon(&draft.title, &people, calendar.details.icon.as_deref());
-        details.title = draft.title;
+        details.title = title;
+        details.icon = fitting_icon(&details.title, &people, calendar.details.icon.as_deref());
         details.repeat = draft.repeat;
         details.location = draft.location;
         details.people = draft.people.into_iter().map(|person| Participant { person, reply: Reply::Waiting }).collect();
@@ -340,7 +370,7 @@ impl ToAdd {
         self.typed.clear();
         self.is_read = true;
         self.adds_when_ready = false;
-        self.draft = None;
+        (self.draft, self.to_do) = (None, None);
         self.picked = None;
         self.trouble = None;
     }
@@ -360,9 +390,9 @@ impl ToAdd {
         let call = match self.target() {
             None => return,
             Some(Goes::List(list)) => {
+                let Some(tasks) = self.to_do.as_ref().map(|to_do| to_do.tasks(list, &self.people)) else { return };
                 let list = list.id;
-                let task = NewTask { name: self.task_name(), list: Some(list), ..NewTask::default() };
-                online(cx, async move { session.add_task(&task).await.map(|id| Added::Task { id, list }) })
+                online(cx, async move { add_tasks(&session, &tasks).await.map(|ids| Added::Tasks { ids, list }) })
             }
             Some(Goes::Calendar(_)) => {
                 let Some(details) = self.details().filter(|details| !details.title.is_empty()) else {
@@ -393,9 +423,8 @@ impl ToAdd {
                                 let (id, delete) = (event.id, DeleteEvent::default());
                                 can_undo(async move |session| session.delete_event(id, &delete).await, cx);
                             }
-                            Added::Task { id, .. } => {
-                                let id = *id;
-                                can_undo(async move |session| session.take_back_task(id).await, cx);
+                            Added::Tasks { ids, .. } => {
+                                can_undo_tasks(ids.clone(), cx);
                             }
                             Added::Planned { .. } | Added::Edit(_) => {}
                         }
@@ -439,7 +468,18 @@ impl ToAdd {
         let is_task = matches!(target, Some(Goes::List(_)));
         let is_event = !is_task && plan.is_none();
         let mut parts = Vec::new();
-        if !is_task {
+        if let Some(Goes::List(list)) = target {
+            parts.extend(self.facts(list, cx).into_iter().map(|fact| {
+                let icon = match fact {
+                    Fact::When(_) => Icon::Clock,
+                    Fact::Reminder(_) => Icon::Bell,
+                    Fact::Repeats(_) => Icon::Repeat,
+                    Fact::Who(_) => Icon::Person,
+                    Fact::IsThere(_) => LIST,
+                };
+                part(icon, fact.words().to_owned()).into_any_element()
+            }));
+        } else {
             let when = plan.and_then(|(_, _, touch)| touch.when).unwrap_or_else(|| draft.when.clone());
             parts.push(part(Icon::Clock, words::when(&when)).into_any_element());
             parts.extend(draft.repeats.clone().map(|text| part(Icon::Repeat, text).into_any_element()));
@@ -481,6 +521,8 @@ impl ToAdd {
                 .hover(|this| this.bg(c.subtle_hover))
                 .text_caption(&style)
                 .when(picked, |this| this.text_color(c.text))
+                .as_button(goes.name(), cx)
+                .aria_selected(picked)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.picked = Some(id);
                     cx.notify();
@@ -490,11 +532,15 @@ impl ToAdd {
                 .into_any_element()
         });
         let places: Vec<_> = places.collect();
-        let title = if is_task { self.task_name() } else { draft.title.clone() };
+        let title = match (target, &self.to_do) {
+            (Some(Goes::List(list)), Some(to_do)) => to_do.title(list),
+            _ => self.title_of_event(draft),
+        };
         let has_title = !title.is_empty();
         let title = if has_title { title } else { "Add a title.".to_owned() };
         let icon = match target {
-            Some(Goes::List(_)) => fitting_icon(&title, &[], None),
+            // Of several things, the first one, and not what all their words together look like.
+            Some(Goes::List(_)) => title.split(',').find_map(|one| fitting_icon(one, &[], None)),
             _ => self.details().and_then(|details| details.icon),
         };
         let icon = icon.or_else(|| self.calendar()?.details.icon.clone());
@@ -566,8 +612,12 @@ impl ToAdd {
     }
 }
 
+fn me(cx: &App) -> Option<Uuid> {
+    cx.try_global::<Account>().map(|account| account.me.person.id)
+}
+
 /// People as small circles.
 pub fn faces(people: &[Person]) -> impl IntoElement {
-    let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(24.));
+    let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(LEAST_FACE);
     div().flex().gap(px(4.)).children(people.iter().map(face).collect::<Vec<_>>())
 }

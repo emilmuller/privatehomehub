@@ -1,0 +1,71 @@
+name: Web app
+
+# Builds what the hub needs for browsers and what is the same for every system, or comes from another compiler: the web app
+# in one file, the program that connects the hub to Tailscale, for each system, and the smart home for Windows. Releases
+# put all of it beside the hub.
+on:
+  workflow_call:
+    inputs:
+      cache:
+        description: Take what earlier builds have made
+        type: boolean
+        default: true
+      version:
+        description: The version that the programs say they are
+        type: string
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  HOMEHUB_VERSION: ${{ inputs.version || '0.0.0-test' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        if: inputs.cache
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: crates/hub-web-address/helper/go.mod
+          cache: false
+      - name: Build the program for Tailscale
+        working-directory: crates/hub-web-address/helper
+        run: |
+          ./build.sh --test
+          for target in windows-amd64:x86_64-pc-windows-msvc linux-amd64:x86_64-unknown-linux-gnu \
+            linux-arm64:aarch64-unknown-linux-gnu; do
+            system="${target%%:*}" ending=
+            [ "${system%-*}" = windows ] && ending=.exe
+            GOOS="${system%-*}" GOARCH="${system#*-}" ./build.sh "$GITHUB_WORKSPACE/web/${target#*:}/homehub-funnel$ending"
+          done
+      # The code for Thread needs GCC or Clang, which the hub for Windows isn't made with.
+      - name: Build the smart home for Windows
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 cmake ninja-build
+          rustup target add x86_64-pc-windows-gnu
+          cargo build --release --locked --target x86_64-pc-windows-gnu --bin homehub-smart-home
+          cp target/x86_64-pc-windows-gnu/release/homehub-smart-home.exe web/x86_64-pc-windows-msvc/
+      - name: Get what packs the app
+        run: |
+          rustup target add wasm32-unknown-unknown
+          version="$(sed -n '/^name = "wasm-bindgen"$/{n;s/.*"\(.*\)"/\1/p}' Cargo.lock)"
+          cargo install --locked --version "$version" wasm-bindgen-cli
+          echo "$(dirname "$(ls /usr/lib/llvm-*/bin/llvm-ar | tail -1)")" >> "$GITHUB_PATH"
+      - name: Build the web app
+        run: |
+          crates/hub-in-browser/build.sh page
+          cargo run --release --locked --bin homehub-release -- site page --to web
+          ls -lR page web
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: web
+          retention-days: 7

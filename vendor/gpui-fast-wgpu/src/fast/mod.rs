@@ -10,6 +10,7 @@
 
 pub(crate) mod atlas;
 pub(crate) mod bind_groups;
+pub(crate) mod canvas;
 pub(crate) mod colr_v1;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod composition;
@@ -18,6 +19,7 @@ pub(crate) mod emoji;
 pub(crate) mod frame;
 pub(crate) mod glass;
 pub(crate) mod globals;
+pub mod gpu_time;
 pub(crate) mod layers;
 pub(crate) mod limits;
 pub(crate) mod pass_state;

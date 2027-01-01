@@ -2,6 +2,8 @@ name: Practice restore
 
 # Loses a made-up home on one system and restores it on another, because a family rarely buys the same computer again.
 on:
+  # Of every release.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -33,6 +35,11 @@ jobs:
 
       - name: Get PostgreSQL
         run: .github/get-postgres.sh
+
+      # To show pages of the web to the assistant.
+      - name: Get the library for fonts
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libfontconfig-dev
 
       - name: Build a hub with a made-up family
         run: |
@@ -78,6 +85,10 @@ jobs:
 
       - name: Get PostgreSQL
         run: .github/get-postgres.sh
+
+      - name: Get the library for fonts
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libfontconfig1
 
       - uses: actions/download-artifact@v8
         with:

@@ -24,14 +24,14 @@ use hub_client::{
         search::Named,
     },
 };
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Close, Icon, Kind, Peek, StyledText, region};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Close, Icon, Kind, LEAST_FACE, Peek, StyledText, region};
 use hub_views::access::{self, kept_at};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    Account, Loaded, ToShare, ask_for_whom, audience::everyone, can_undo, did_not_work, faces, go_to, keep,
-    news::on_news, online, online_aside, seen_by, seen_by_icon, share,
+    Account, Loaded, ToShare, audience::everyone, can_undo, did_not_work, faces, go_to, keep, news::on_news, online,
+    online_aside, seen_by, seen_by_icon, share, visible::ask_who_else,
 };
 
 /// How wide the card is.
@@ -83,9 +83,15 @@ pub struct AccessChip {
     id: ElementId,
     audience: Audience,
     words: Option<SharedString>,
+    /// What the people in the audience can do.
+    can: &'static str,
     about: About,
     look: ChipLook,
 }
+
+const SEE: &str = "Visible to";
+/// Whoever got a link, whether the family knows them or not.
+const ANYONE: &str = "anyone with the link";
 
 #[derive(Clone, Copy, PartialEq)]
 enum ChipLook {
@@ -97,7 +103,7 @@ enum ChipLook {
 impl AccessChip {
     /// For something in the hub. `audience` is what is known of it already, and how it is now replaces that.
     pub fn new(id: impl Into<ElementId>, which: Named, audience: Audience) -> Self {
-        Self { id: id.into(), audience, words: None, about: About::Thing(which), look: ChipLook::Bordered }
+        Self { id: id.into(), audience, words: None, can: SEE, about: About::Thing(which), look: ChipLook::Bordered }
     }
 
     /// For what the hub doesn't keep as a thing. `people` are those who can see it, and `facts` say the rest.
@@ -108,7 +114,7 @@ impl AccessChip {
         facts: impl IntoIterator<Item = Fact>,
     ) -> Self {
         let about = About::Facts { people: people.into(), facts: facts.into_iter().collect(), change: None };
-        Self { id: id.into(), audience, words: None, about, look: ChipLook::Bordered }
+        Self { id: id.into(), audience, words: None, can: SEE, about, look: ChipLook::Bordered }
     }
 
     /// The same for whoever is in the audience, and nobody else.
@@ -135,6 +141,12 @@ impl AccessChip {
         self
     }
 
+    /// For something that people don't look at, such as a computer: “Can be used by”.
+    pub fn can(mut self, what: &'static str) -> Self {
+        self.can = what;
+        self
+    }
+
     /// Without a line around it, for a line of small text.
     pub fn plain(mut self) -> Self {
         self.look = ChipLook::Plain;
@@ -150,12 +162,13 @@ impl AccessChip {
 
 impl RenderOnce for AccessChip {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, audience, words, about, look } = self;
+        let Self { id, audience, words, can, about, look } = self;
         let now = match &about {
             About::Thing(which) => stands(which, cx).flatten(),
             About::Facts { .. } => None,
         };
         let audience = now.as_ref().map_or(audience, |now| now.audience);
+        let by_link = now.as_ref().is_some_and(|now| now.by_link);
         let homes = now.and_then(|now| everyone(cx).homes_in_short(&now.homes));
         let words = words.unwrap_or_else(|| seen_by(audience, cx));
         let style = cx.style();
@@ -175,7 +188,8 @@ impl RenderOnce for AccessChip {
                 let sign = Icon::Named("homes").size(px(12.)).flex_none();
                 let name = (look != ChipLook::Icon).then(|| div().truncate().child(homes));
                 div().flex().min_w_0().items_center().gap(px(4.)).child(sign).children(name)
-            }));
+            }))
+            .when(by_link, |this| this.child(Icon::Link.size(px(12.)).flex_none()));
         let chip = match look {
             ChipLook::Plain | ChipLook::Icon => chip,
             ChipLook::Bordered => chip
@@ -186,18 +200,19 @@ impl RenderOnce for AccessChip {
                 .border_color(c.divider)
                 .hover(|this| this.bg(c.subtle_hover).text_color(c.text)),
         };
-        let label = match homes {
-            Some(homes) => format!("Visible to: {words}, {homes}"),
-            None => format!("Visible to: {words}"),
-        };
+        let mut label = format!("{can}: {words}");
+        for more in homes.into_iter().chain(by_link.then(|| ANYONE.into())) {
+            label.push_str(", ");
+            label.push_str(&more);
+        }
         Peek::new(id, label, chip).card(move |close, window, cx| match &about {
             About::Thing(which) => thing_card(which, audience, close, window, cx),
             About::Facts { people, facts, change } => {
                 let change = change.as_ref().map(|act| {
                     let act = act.clone();
-                    ask_button(audience, close, move |audience, window, cx| act(audience, window, cx))
+                    ask_button(audience, None, close, move |audience, window, cx| act(audience, window, cx))
                 });
-                let head = head(audience, words.clone(), people.clone(), change, cx);
+                let head = head(can, audience, words.clone(), people.clone(), change, cx);
                 let lines = facts.iter().map(|fact| line(fact.icon, fact.words.clone(), cx)).collect::<Vec<_>>();
                 card(head, lines, None, close).into_any_element()
             }
@@ -251,7 +266,7 @@ fn thing_card(which: &Named, audience: Audience, close: &Close, window: &mut Win
     };
     let audience = access.as_ref().map_or(audience, |access| access.audience);
     let change = access.as_ref().and_then(|access| change_button(access, close));
-    let head = head(audience, seen_by(audience, cx), everyone(cx).one_by_one(audience).into(), change, cx);
+    let head = head(SEE, audience, seen_by(audience, cx), everyone(cx).one_by_one(audience).into(), change, cx);
     let Some(access) = access else {
         let words = trouble.unwrap_or_else(|| "Loading…".into());
         // As much room as it needs in a moment, so that nothing jumps.
@@ -276,12 +291,19 @@ fn thing_card(which: &Named, audience: Audience, close: &Close, window: &mut Win
 
 /// Lets other people at home see it, if that can be chosen.
 fn change_button(access: &Access, close: &Close) -> Option<Button> {
-    let SharedAs { area, item, .. } = access.shared_as.clone().filter(|shared| shared.can_move)?;
+    let SharedAs { area, item, why_stays, .. } = access.shared_as.clone().filter(|shared| shared.can_move)?;
     let now = access.audience;
-    Some(ask_button(now, close, move |audience, _, cx| show_to(area.clone(), item.clone(), now, audience, cx)))
+    Some(ask_button(now, why_stays, close, move |audience, _, cx| {
+        show_to(area.clone(), item.clone(), now, audience, cx)
+    }))
 }
 
-fn ask_button(now: Audience, close: &Close, act: impl Fn(Audience, &mut Window, &mut App) + 'static) -> Button {
+fn ask_button(
+    now: Audience,
+    why_stays: Option<String>,
+    close: &Close,
+    act: impl Fn(Audience, &mut Window, &mut App) + 'static,
+) -> Button {
     let (close, act) = (close.clone(), Rc::new(act));
     Button::new("access-change", "Change").small().opens_menu().on_click(move |event, window, cx| {
         let (close, act) = (close.clone(), act.clone());
@@ -289,7 +311,7 @@ fn ask_button(now: Audience, close: &Close, act: impl Fn(Audience, &mut Window, 
             close.now(cx);
             act(audience, window, cx);
         };
-        ask_for_whom(event.position(), Some(now), choose, window, cx);
+        ask_who_else(event.position(), now, why_stays.clone(), choose, window, cx);
     })
 }
 
@@ -334,10 +356,17 @@ fn card(head: Div, lines: Vec<Div>, share: Option<Button>, close: &Close) -> Div
         .child(div().flex().items_center().gap(px(6.)).children(share).child(about))
 }
 
-fn head(audience: Audience, words: SharedString, people: SharedString, change: Option<Button>, cx: &App) -> Div {
+fn head(
+    can: &'static str,
+    audience: Audience,
+    words: SharedString,
+    people: SharedString,
+    change: Option<Button>,
+    cx: &App,
+) -> Div {
     let style = cx.style();
     let c = &style.colors;
-    let sign = match faces(audience, 26., c.flyout, cx) {
+    let sign = match faces(audience, LEAST_FACE, c.flyout, cx) {
         Some(faces) => faces.into_any_element(),
         None => div()
             .size(px(32.))
@@ -360,7 +389,7 @@ fn head(audience: Audience, words: SharedString, people: SharedString, change: O
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_caption(&style).text_color(c.text_tertiary).child("Visible to"))
+                .child(div().text_caption(&style).text_color(c.text_tertiary).child(can))
                 .child(div().text_strong(&style).truncate().child(words.clone()))
                 .when(people != words && !people.is_empty(), |this| {
                     this.child(div().text_caption(&style).text_color(c.text_secondary).child(people))

@@ -23,15 +23,15 @@ use gpui_kit::{
 };
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, IconLook, OnGlass, Picked, Sign, Style, StyledText,
-    app_window_options, before_closing, forget_window, glass, glides, ground, high, keep_on_top, mark_windows,
-    menu_layer, open_menu, progress_ring, set_arranged, set_corner, set_rail, set_tabs, set_title, set_window_emoji,
-    set_window_face, set_window_icon, show_window_menu, smooth, turns,
+    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, IconLook, OnGlass, Picked, Reachable, Sign, Style,
+    StyledText, app_window_options, before_closing, forget_window, glass, glides, ground, high, keep_on_top,
+    mark_windows, menu_layer, open_menu, set_arranged, set_corner, set_rail, set_tabs, set_title, set_window_emoji,
+    set_window_face, set_window_icon, show_window_menu, turns,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Account, HubIs, in_use::notice_use, kept, last_heard, taskbar, test_account, undo, words};
+use crate::{Account, HubIs, below::lines_below, in_use::notice_use, kept, taskbar, test_account, undo};
 
 /// How the system knows the app. One that keeps its files apart from the real one is another app to it, so that trying
 /// things out changes nothing about what somebody pinned or allowed.
@@ -274,6 +274,9 @@ struct Saved {
     place: Option<Place>,
     #[serde(default)]
     on_top: bool,
+    /// Which tabs have the page of a whole section, such as Files, and not only what it shows there, such as a folder.
+    #[serde(default)]
+    whole: Vec<usize>,
 }
 
 /// Windows that somebody wants to have open together, such as in the morning.
@@ -339,6 +342,8 @@ struct Open {
     opening: HashMap<SharedString, Vec<Then>>,
     /// How many times somebody gets many windows back right now.
     returning: usize,
+    /// Those of them that are not there yet. Whoever closes the app now still has them the next time.
+    coming: Vec<Rc<Saved>>,
     /// The last one at the end.
     closed: Vec<Saved>,
     /// All windows that something can be dropped on, the one that was used last at the end.
@@ -975,8 +980,11 @@ impl Opening {
     /// One that somebody had open before.
     fn saved(saved: &Saved, cx: &mut App) -> Option<Self> {
         // What has become a part of something else by now is there already, wherever that is open.
-        let things: Vec<_> =
-            saved.tabs.iter().filter_map(|key| thing(key, cx).filter(|thing| thing.key == *key)).collect();
+        let make = |(at, key): (usize, &String)| {
+            let thing = thing(key, cx).filter(|thing| thing.key == *key)?;
+            Some(if saved.whole.contains(&at) { thing.whole() } else { thing })
+        };
+        let things: Vec<_> = saved.tabs.iter().enumerate().filter_map(make).collect();
         let first = things.first()?;
         let place = saved.place.and_then(|place| place.bounds(cx)).unwrap_or_else(|| place_for(first, cx));
         Self::new(things, saved.active, place, saved.on_top, cx)
@@ -1025,16 +1033,26 @@ fn open_all(windows: Vec<Saved>, cx: &mut App) {
         return;
     }
     let who = cx.global::<Account>().me.user_id;
-    cx.global_mut::<Open>().returning += 1;
+    let windows: Vec<_> = windows.into_iter().map(Rc::new).collect();
+    let open = cx.global_mut::<Open>();
+    open.returning += 1;
+    open.coming.extend(windows.iter().cloned());
     cx.spawn(async move |cx| {
+        let has_come = |saved: &Rc<Saved>, cx: &mut App| {
+            cx.global_mut::<Open>().coming.retain(|other| !Rc::ptr_eq(other, saved));
+        };
         let mut all = Vec::new();
         for saved in windows {
             let is_still_there = |cx: &App| Account::is_in(cx) && cx.global::<Account>().me.user_id == who;
-            all.extend(cx.update(|cx| is_still_there(cx).then(|| Opening::saved(&saved, cx)).flatten()));
+            match cx.update(|cx| is_still_there(cx).then(|| Opening::saved(&saved, cx)).flatten()) {
+                Some(opening) => all.push((opening, saved)),
+                None => cx.update(|cx| has_come(&saved, cx)),
+            }
             cx.background_executor().timer(BREATH).await;
         }
-        for opening in all {
+        for (opening, saved) in all {
             let (window, asked) = (opening.show(cx).await, Instant::now());
+            cx.update(|cx| has_come(&saved, cx));
             let comes = |window: AnyWindowHandle, cx: &mut App| {
                 window.update(cx, |_, window, _| !window.is_window_active()).unwrap_or(false)
             };
@@ -1164,7 +1182,11 @@ pub fn is_home(window: WindowId, cx: &App) -> bool {
 
 /// Whether somebody looks at this section right now, or at Home, which has what is new in all of them.
 pub fn is_looked_at(section: &str, cx: &App) -> bool {
-    let Some(window) = cx.active_window().map(|window| window.window_id()) else { return false };
+    cx.active_window().is_some_and(|window| has_in_view(window.window_id(), section, cx))
+}
+
+/// The same for this window, whether it is in front or not.
+pub(crate) fn has_in_view(window: WindowId, section: &str, cx: &App) -> bool {
     is_home(window, cx) || shown_in(window, cx).is_some_and(|key| section_of(&key) == section)
 }
 
@@ -1215,6 +1237,7 @@ pub fn close_own_windows(cx: &mut App) {
     cx.global_mut::<Places>().waiting = None;
     let open = cx.global_mut::<Open>();
     open.closed.clear();
+    open.coming.clear();
     let windows: Vec<_> = open.windows.drain(..).map(|(window, _)| window).collect();
     for window in windows {
         cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.remove_window())));
@@ -1279,8 +1302,9 @@ pub fn open_window_set(name: &str, cx: &mut App) {
         .windows
         .iter()
         .map(|saved| {
-            let is_whole = |key: &str, cx: &mut App| thing(key, cx).is_some_and(|thing| thing.whole);
-            saved.tabs.iter().map(|key| same_as(key, is_whole(key, cx))).collect()
+            let mut is_whole =
+                |at, key: &str| saved.whole.contains(&at) || thing(key, cx).is_some_and(|thing| thing.whole);
+            saved.tabs.iter().enumerate().map(|(at, key)| same_as(key, is_whole(at, key))).collect()
         })
         .collect();
     let same: Vec<_> = cx
@@ -1309,6 +1333,12 @@ fn saved_windows(cx: &App) -> Vec<Saved> {
     windows.into_iter().map(|(_, view)| view.read(cx).saved()).collect()
 }
 
+fn still_coming(cx: &App) -> Vec<Saved> {
+    let is_there = |saved: &Saved| saved.tabs.iter().all(|key| own_window(key, cx).is_some());
+    let coming = cx.global::<Open>().coming.iter();
+    coming.filter(|saved| !is_there(saved)).map(|saved| Saved::clone(saved)).collect()
+}
+
 fn save_soon(cx: &mut App) {
     let saving = cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_millis(500)).await;
@@ -1323,7 +1353,9 @@ fn save(cx: &mut App) {
         return;
     }
     let me = cx.global::<Account>().me.user_id;
-    let open = saved_windows(cx);
+    let mut open = saved_windows(cx);
+    // They come from the back to the front.
+    open.extend(still_coming(cx));
     let has_start = cx.global::<Open>().start.is_some();
     let sides = hub_ui::side_widths(cx);
     let places = cx.global_mut::<Places>();
@@ -1501,7 +1533,8 @@ impl HubWindow {
 
     fn saved(&self) -> Saved {
         let tabs = self.tabs.iter().map(|tab| tab.key.to_string()).collect();
-        Saved { tabs, active: self.active, place: self.place, on_top: self.on_top }
+        let whole = (0..self.tabs.len()).filter(|at| self.tabs[*at].made.whole).collect();
+        Saved { tabs, active: self.active, place: self.place, on_top: self.on_top, whole }
     }
 
     /// Has the page draw the tabs as they are now. As on a Mac, a single one isn't shown.
@@ -1528,6 +1561,8 @@ impl HubWindow {
         // As programs do it: what is open, and then in what.
         let Tab { key, title, .. } = self.shown();
         let title = match thing(section_of(key), cx).filter(|whole| whole.title != *title) {
+            // What it is called may not be known yet.
+            Some(whole) if title.is_empty() => whole.title.to_string(),
             Some(whole) => format!("{title} - {}", whole.title),
             None => title.to_string(),
         };
@@ -1560,8 +1595,9 @@ impl HubWindow {
                 set_window_face(name, *person, window, cx);
             }
             Sign::Emoji { emoji, .. } => set_window_emoji(emoji, window, cx),
+            Sign::Photo { name, of } => set_window_face(name, Some(*of), window, cx),
             // The system shows it too small for two faces.
-            Sign::Two(_) => set_window_icon(Icon::Named("group"), window, cx),
+            Sign::Two { .. } => set_window_icon(Icon::Named("group"), window, cx),
         }
         taskbar::follow_style(cx);
         if self.signed.as_ref().is_none_or(|before| before.1 != now.1) {
@@ -1677,7 +1713,9 @@ impl HubWindow {
             window.remove_window();
             return;
         }
-        was_closed(Saved { tabs: vec![self.tabs[at].key.to_string()], active: 0, place: None, on_top: false }, cx);
+        let Tab { key, made, .. } = &self.tabs[at];
+        let whole = if made.whole { vec![0] } else { Vec::new() };
+        was_closed(Saved { tabs: vec![key.to_string()], active: 0, place: None, on_top: false, whole }, cx);
         self.remove(at, window, cx);
     }
 
@@ -1882,8 +1920,7 @@ impl HubWindow {
                     .child(
                         div()
                             .id(("close-tab", id))
-                            .role(Role::Button)
-                            .aria_label("Close")
+                            .announced("Close")
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1992,9 +2029,10 @@ fn drags_go_on() -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |_, (), window, _| {
-            // What was dragged before is over.
+            // What was dragged before is over. Whatever shows what is open is drawn again when that is written, so here and
+            // below it only is when something changes.
             window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture {
+                if phase == DispatchPhase::Capture && cx.global::<Open>().dragged.is_some() {
                     cx.global_mut::<Open>().dragged = None;
                 }
             });
@@ -2005,10 +2043,12 @@ fn drags_go_on() -> impl IntoElement {
                 let at = window.bounds().origin + event.position;
                 let under = is_outside(event.position, window).then(|| window_under(at, window, cx)).flatten();
                 let over = under.map(|(other, _)| other);
-                let before = std::mem::replace(&mut cx.global_mut::<Open>().over, over);
-                if let Some(before) = before.filter(|before| Some(*before) != over && *before != window.window_handle())
-                {
-                    leave(before, cx);
+                let before = cx.global::<Open>().over;
+                if before != over {
+                    cx.global_mut::<Open>().over = over;
+                    if let Some(before) = before.filter(|before| *before != window.window_handle()) {
+                        leave(before, cx);
+                    }
                 }
                 if let Some((other, position)) = under {
                     let event = MouseMoveEvent { position, ..event.clone() };
@@ -2077,33 +2117,9 @@ fn window_under(at: Point<Pixels>, window: &Window, cx: &mut App) -> Option<(Any
     })
 }
 
-/// What every window has around what it shows: the font, menus, and a few words while the hub does not answer.
+/// What every window has around what it shows: the font, menus, and what there is to say below the page.
 pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
-    plain_frame(content, window, cx).child(connection_line(cx))
-}
-
-/// Says that the hub does not answer, and from when everything is. Below the page like the status of any other program,
-/// because over it something would be hidden.
-pub fn connection_line(cx: &App) -> impl IntoElement + use<> {
-    let style = cx.style();
-    let is_looking = *cx.global::<HubIs>() == HubIs::Away && Account::is_in(cx);
-    let looking = is_looking.then(|| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(high(28.))
-            .px(px(14.))
-            .border_t_1()
-            .border_color(style.colors.divider)
-            .text_caption(&style)
-            .child(progress_ring("looking", px(12.), cx))
-            .child(div().min_w_0().truncate().child(match last_heard(cx) {
-                Some(from) => format!("Can't connect to your hub. Last updated {}. Retrying…", words::at(from)),
-                None => "Can't connect to your hub. Retrying…".into(),
-            }))
-    });
-    div().flex_none().w_full().child(smooth("hub-is-away").children(looking))
+    plain_frame(content, window, cx).child(lines_below(window, cx))
 }
 
 /// The same for a window that says itself how the connection is.
@@ -2123,13 +2139,13 @@ pub fn frame_on(ground: impl IntoElement, content: impl IntoElement, window: &Wi
         .text_body(&style)
         .capture_any_mouse_down(|_, window, cx| note_use(window, cx))
         .capture_key_down(|_, window, cx| note_use(window, cx))
+        .child(glides())
         .child(ground)
         .child(div().relative().flex_1().min_h_0().w_full().child(content))
         .children(undo::line(window, cx))
         .children(menu_layer(window, cx))
         .child(drags_go_on())
         .child(notice_use())
-        .child(glides())
 }
 
 /// What a window on the desktop has around what it shows: menus, and a few words about what somebody did in it.

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ElementId, Hsla, Pixels, Role, SharedString, Toggled, Window, div, px};
 
-use crate::{ActiveStyle, Cheer, Icon, Style, cheer, focus::KeyboardFocus};
+use crate::{ActiveStyle, Cheer, Icon, Style, StyledText, cheer, focus::KeyboardFocus};
 
 type OnTick = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
@@ -79,7 +79,8 @@ pub(crate) fn check_box(is_on: bool, style: &Style) -> Div {
     let mark = div().flex().flex_none().items_center().justify_center().size(CHECK_BOX).rounded(CHECK_BOX_CORNER);
     match is_on {
         true => mark.bg(c.accent_ground).child(Icon::Check.size(CHECK_BOX * 0.65).text_color(c.on_accent)),
-        false => mark.bg(c.control_hover),
+        // Like the round one. A fill alone is hard to see in the dark.
+        false => mark.border(px(1.5)).border_color(c.text_disabled),
     }
 }
 
@@ -125,5 +126,54 @@ impl RenderOnce for Tick {
                     .map(|sparks| div().absolute().top(room).left(room).child(sparks)),
             )
             .children(focus.ring(corner + room, &style))
+    }
+}
+
+/// A box to tick in a form, with its words. Those count as well.
+#[derive(IntoElement)]
+pub struct CheckBox {
+    id: ElementId,
+    words: SharedString,
+    about: Option<SharedString>,
+    on: bool,
+    on_change: OnTick,
+}
+
+impl CheckBox {
+    pub fn new(
+        id: impl Into<ElementId>,
+        words: impl Into<SharedString>,
+        on: bool,
+        on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { id: id.into(), words: words.into(), about: None, on, on_change: Rc::new(on_change) }
+    }
+
+    /// What that means, in smaller words below.
+    pub fn about(mut self, about: impl Into<SharedString>) -> Self {
+        self.about = Some(about.into());
+        self
+    }
+}
+
+impl RenderOnce for CheckBox {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = cx.style();
+        let Self { id, words, about, on, on_change } = self;
+        let tick = Tick { on_change: Some(on_change.clone()), ..Tick::new((id.clone(), "box"), words.clone(), on) };
+        let words = div().text_body(&style).child(words);
+        let about = about.map(|about| div().text_caption(&style).child(about));
+        // Without `occlude`, a press on the words in a dialog would move the window.
+        div().flex().child(
+            div()
+                .id(id)
+                .occlude()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .on_click(move |_, window, cx| on_change(!on, window, cx))
+                .child(div().flex_none().pt(px(2.)).child(tick.square()))
+                .child(div().flex().flex_col().gap(px(1.)).child(words).children(about)),
+        )
     }
 }

@@ -31,6 +31,17 @@ pub fn still(scene: Scene) -> Option<Picture> {
     Some(Picture { size, bytes: picture.into_raw(), stride: size.0 * 4 })
 }
 
+/// How many pixels wide the pictures for pages are.
+const FOR_PAGES: [u32; 2] = [1920, 3840];
+
+/// Where a page finds a picture of the whole scene, beside itself, that is sharp enough for so many pixels of the screen.
+/// `pictures/for_pages.py` makes them.
+pub fn in_page(scene: Scene, (wide, high): (u32, u32)) -> String {
+    let needs = wide.max((high * 16).div_ceil(9));
+    let has = FOR_PAGES.into_iter().find(|has| *has >= needs).unwrap_or(FOR_PAGES[1]);
+    format!("scenes/{}-{has}.avif", scene.id())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -39,6 +50,21 @@ mod tests {
     fn every_scene_has_one() {
         for scene in Scene::ALL {
             assert!(still(scene).is_some(), "{}", scene.id());
+        }
+    }
+
+    #[test]
+    fn every_page_has_them_too() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("pictures");
+        for scene in Scene::ALL {
+            // An old screen, a large one, one that is larger still, and a phone.
+            let screens = [(1536, 730), (3840, 2020), (5120, 2880), (1170, 2532)];
+            let [small, others @ ..] = screens.map(|screen| in_page(scene, screen));
+            assert_eq!(small, format!("scenes/{}-1920.avif", scene.id()));
+            assert_eq!(others, [(); 3].map(|()| format!("scenes/{}-3840.avif", scene.id())));
+            for file in [&small, &others[0]] {
+                assert!(folder.join(file).is_file(), "{file}");
+            }
         }
     }
 }

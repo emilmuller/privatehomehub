@@ -7,11 +7,15 @@
 mod accounts;
 mod engine;
 mod install;
+mod places;
 mod provision;
 mod snapshot;
 pub mod trash;
+mod try_out;
 
 pub use accounts::{AccountDatabase, AccountDatabases, PerAccount};
 pub use engine::Engine;
+pub use places::{Places, deleted};
 pub use provision::{Database, close_shared_databases, quote_name, quote_text};
 pub use snapshot::Snapshots;
+pub use try_out::Contents;

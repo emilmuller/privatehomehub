@@ -4,12 +4,11 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{TestHub, family, form, owner};
+use common::{TestHub, family, form, owner, password_link};
 use hub_client::{
-    Error, Hub, Session,
+    Error, Hub, ItIsMe, Session,
     passkey::{self, Answer, Ask, Authenticator, Created, Kept, New, pretend::Pretend},
 };
-use hub_server::{Config, Maintenance};
 use uuid::Uuid;
 
 async fn found(hub: &TestHub) -> Hub {
@@ -72,6 +71,33 @@ async fn locking_and_coming_back_with_a_passkey() {
     let back = found.sign_in_again(&back.save().locked(), "correct horse").await.unwrap();
     assert!(back.save().has_passkey());
     assert_eq!(back.me().await.unwrap().device_id, device);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_passkey_is_enough_to_change_a_forgotten_password() {
+    let hub = TestHub::start().await;
+    let (session, anna) = family(&hub).await;
+    let found = found(&hub).await;
+    let keeper = Arc::new(Pretend::default());
+    let new = "violin gravel sunday";
+    let none = session.change_password(ItIsMe::Passkey(keeper.clone()), new, false).await;
+    assert!(matches!(none, Err(Error::NoPasskeyHere)), "{none:?}");
+
+    session.add_passkey(keeper.clone()).await.unwrap();
+    session.change_password(ItIsMe::Passkey(keeper.clone()), new, false).await.unwrap();
+    let elsewhere = found.sign_in("emil", new).await.unwrap();
+    assert_eq!(elsewhere.account_key().as_bytes(), session.account_key().as_bytes());
+    // The passkey still opens everything too.
+    let again = found.sign_in_with_passkey(keeper.clone(), &[], None).await.unwrap();
+    assert_eq!(again.account_key().as_bytes(), session.account_key().as_bytes());
+
+    // One of somebody else is not enough.
+    let theirs = Arc::new(Pretend::default());
+    anna.add_passkey(theirs.clone()).await.unwrap();
+    let wrong = session.change_password(ItIsMe::Passkey(theirs), "somebody else's idea", true).await;
+    assert!(wrong.is_err());
+    found.sign_in("emil", new).await.unwrap();
     hub.running.stop().await.unwrap();
 }
 
@@ -239,9 +265,7 @@ async fn a_recovery_ends_passkeys() {
     let session = owner(&hub).await;
     let keeper = Arc::new(Pretend::default());
     session.add_passkey(keeper.clone()).await.unwrap();
-    let maintenance = Maintenance::open(&Config { listen: hub.running.address, ..hub.config.clone() }).await.unwrap();
-    let link = maintenance.recover("emil").await.unwrap();
-    maintenance.close().await.unwrap();
+    let link = password_link(&hub, "emil").await;
 
     // They would open an account key that is no more, and whoever lost control may have lost one of them as well.
     let recovered = found(&hub).await.sign_up(&link, form("", "", "a new password")).await.unwrap();

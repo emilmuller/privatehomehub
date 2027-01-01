@@ -316,6 +316,7 @@ fn offer(whole: &Listing, within: &str, skill: Skill, license: Option<&str>) -> 
     let mut hidden = Hidden::default();
     hidden.look_in(&skill.about);
     hidden.look_in(&skill.text);
+    skill.needs.iter().for_each(|needs| hidden.look_in(needs));
     for text in skill.files.iter().filter_map(|path| whole.read(&at(&inside, path))) {
         hidden.look_in(&text);
     }
@@ -328,6 +329,7 @@ fn offer(whole: &Listing, within: &str, skill: Skill, license: Option<&str>) -> 
         needs: skill.needs,
         version: skill.version,
         is_only_on_request: skill.is_only_on_request,
+        head: skill.head,
         files,
         warnings: hidden.warnings(),
     }

@@ -816,6 +816,14 @@ pub trait InteractiveElement: Sized {
     /// Retrieve the interactivity state associated with this element
     fn interactivity(&mut self) -> &mut Interactivity;
 
+    /// Hides this element and what is in it from assistive technology, as
+    /// `aria-hidden` does on the web. It is for what only decorates, or what is
+    /// said in another way, such as the initials of somebody beside their name.
+    fn aria_hidden(mut self) -> Self {
+        self.interactivity().aria.hidden = true;
+        self
+    }
+
     /// Assign this element to a group of elements that can be styled together
     fn group(mut self, group: impl Into<SharedString>) -> Self {
         self.interactivity().group = Some(group.into());
@@ -848,6 +856,14 @@ pub trait InteractiveElement: Sized {
     /// For an element using [`Self::track_focus`], use [`FocusHandle::tab_stop`].
     fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.interactivity().tab_stop = tab_stop;
+        self
+    }
+
+    /// The Tab key passes over everything in here, such as the buttons in a row
+    /// of a list that the arrow keys aren't at. After a click on one of them, it
+    /// goes on from there as always.
+    fn passes_tab(mut self, passes_tab: bool) -> Self {
+        self.interactivity().passes_tab = passes_tab;
         self
     }
 
@@ -1465,6 +1481,32 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     /// focused, the claim is ignored.
     fn aria_active_descendant(mut self) -> Self {
         self.interactivity().report_active_descendant_focus = true;
+        self
+    }
+
+    /// The same for a list whose rows are drawn without knowing whether another
+    /// list is around them or how many of them are selected: the first of them
+    /// is the one that counts, and only while `list` itself has the focus.
+    fn aria_active_descendant_of(mut self, list: &FocusHandle) -> Self {
+        self.interactivity().aria.active_descendant_of = Some(list.id);
+        self
+    }
+
+    /// For the list itself, while the keyboard is at one of its rows: assistive
+    /// technology stays at the row it was at in frames in which the one with
+    /// [`aria_active_descendant_of`][Self::aria_active_descendant_of] isn't
+    /// drawn, such as those in which the list still glides there. Otherwise it
+    /// would go to the list and back, and read both again.
+    fn aria_stays_at_row(mut self, stays: bool) -> Self {
+        self.interactivity().aria.stays_at_row = stays;
+        self
+    }
+
+    /// Tells assistive technology that this is focused, wherever the focus of
+    /// the window is. It is for what takes the keys before they get there, such
+    /// as the entry of an open menu. Of several, the last one is meant.
+    fn aria_focused(mut self) -> Self {
+        self.interactivity().aria.focused = true;
         self
     }
 
@@ -2281,6 +2323,7 @@ pub(crate) struct AriaProperties {
     pub(crate) keyshortcuts: Option<SharedString>,
     pub(crate) selected: Option<bool>,
     pub(crate) disabled: bool,
+    pub(crate) hidden: bool,
     pub(crate) expanded: Option<bool>,
     pub(crate) toggled: Option<accesskit::Toggled>,
     pub(crate) numeric_value: Option<f64>,
@@ -2297,6 +2340,9 @@ pub(crate) struct AriaProperties {
     pub(crate) column_index: Option<usize>,
     pub(crate) row_count: Option<usize>,
     pub(crate) column_count: Option<usize>,
+    pub(crate) active_descendant_of: Option<crate::FocusId>,
+    pub(crate) stays_at_row: bool,
+    pub(crate) focused: bool,
 }
 
 /// The interactivity struct. Powers all of the general-purpose
@@ -2375,6 +2421,8 @@ pub struct Interactivity {
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
     pub(crate) tab_stop: bool,
+    /// See [`InteractiveElement::passes_tab`].
+    pub(crate) passes_tab: bool,
 
     pub(crate) a11y_action_listeners: crate::fast::interactivity::LazyVec<(
         accesskit::Action,
@@ -2394,6 +2442,11 @@ pub struct Interactivity {
 }
 
 impl Interactivity {
+    /// The handle given with `track_scroll`, for an element that wraps this one.
+    pub fn tracked_scroll(&self) -> Option<&ScrollHandle> {
+        self.tracked_scroll_handle.as_ref()
+    }
+
     /// Layout this element according to this interactivity state's configured styles
     pub fn request_layout(
         &mut self,
@@ -2550,6 +2603,20 @@ impl Interactivity {
                     .set_active_descendant(global_id.accesskit_node_id());
             }
         }
+        if self.aria.stays_at_row
+            && let Some(global_id) = global_id
+            && window.a11y.is_active()
+        {
+            crate::fast::a11y::stays_at_row(&mut window.a11y, global_id.accesskit_node_id());
+        }
+        let list = self.aria.active_descendant_of;
+        if (self.aria.focused || list.is_some())
+            && let Some(global_id) = global_id
+            && window.a11y.is_active()
+        {
+            let list = list.filter(|_| !self.aria.focused);
+            crate::fast::a11y::stand_for(&mut window.a11y, global_id.accesskit_node_id(), list);
+        }
         window.with_optional_element_state::<InteractiveElementState, _>(
             global_id,
             |element_state, window| {
@@ -2626,15 +2693,35 @@ impl Interactivity {
                                 window,
                                 cx,
                             );
+                            let hidden =
+                                self.aria.hidden || style.visibility == Visibility::Hidden;
+                            crate::fast::said::begin_hidden(window, hidden);
                             let result = window.with_element_opacity(opacity, |window| {
                                 f(&style, scroll_offset, hitbox, window, cx)
                             });
+                            crate::fast::said::end_hidden(window, hidden);
                             (result, element_state)
                         },
                     )
                 })
             },
         )
+    }
+
+    /// What this is for assistive technology, if it was said.
+    pub fn a11y_role(&self) -> Option<accesskit::Role> {
+        self.override_role
+    }
+
+    /// Says what this is for assistive technology, as
+    /// [`StatefulInteractiveElement::role`]. It needs an element id as well.
+    pub fn set_a11y_role(&mut self, role: accesskit::Role) {
+        self.override_role = Some(role);
+    }
+
+    /// What it is called, as [`StatefulInteractiveElement::aria_label`].
+    pub fn set_a11y_label(&mut self, label: impl Into<SharedString>) {
+        self.aria.label = Some(label.into());
     }
 
     /// Whether this is something to use, going by its role. It keeps presses to itself also while
@@ -2718,7 +2805,14 @@ impl Interactivity {
                     // Scrolling to an item needs this frame's bounds and overflow.
                     // What the handle remembers is from the last frame, and is
                     // empty the first time the element is drawn.
+                    let was_in_view = scroll_handle_state.in_view().size;
                     scroll_handle_state.bounds = bounds;
+                    if scroll_handle_state.in_view().size != was_in_view {
+                        scroll_handle_state.view_size.bump();
+                        if scroll_handle_state.view_size.is_read() {
+                            window.on_next_frame(|window, _| window.draw_changed());
+                        }
+                    }
                     scroll_to_bottom = mem::take(&mut scroll_handle_state.scroll_to_bottom);
                 }
                 scroll_handle.scroll_to_active_item();
@@ -2825,6 +2919,9 @@ impl Interactivity {
                     tab_group = self.tab_index;
                 }
 
+                if self.passes_tab {
+                    window.next_frame.tab_stops.begin_passed();
+                }
                 crate::fast::hover_look::paint_all(window, |window| {
                     window.with_element_opacity(style.opacity, |window| {
                         style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
@@ -2925,6 +3022,9 @@ impl Interactivity {
                         });
                     });
                 });
+                if self.passes_tab {
+                    window.next_frame.tab_stops.end_passed();
+                }
 
                 ((), element_state)
             },
@@ -3937,6 +4037,12 @@ impl Interactivity {
         if self.aria.disabled {
             node.set_disabled();
         }
+        if self.aria.hidden {
+            node.set_hidden();
+        }
+        if let Some(live) = crate::fast::said::live(node.role()) {
+            node.set_live(live);
+        }
         if let Some(expanded) = self.aria.expanded {
             node.set_expanded(expanded);
         }
@@ -4630,6 +4736,8 @@ pub(crate) struct ScrollHandleState {
     overflow: Point<Overflow>,
     active_item: Option<ScrollActiveItem>,
     pub(crate) version: crate::fast::dependencies::StateVersion,
+    /// Counts how often it got larger or smaller, see [`ScrollHandle::view_size`].
+    view_size: crate::fast::dependencies::StateVersion,
 }
 
 #[derive(Debug)]
@@ -4683,6 +4791,15 @@ impl ChildBounds {
 }
 
 impl ScrollHandleState {
+    /// The part below what is [above](ScrollHandle::goes_on_above) its content.
+    fn in_view(&self) -> Bounds<Pixels> {
+        let mut bounds = self.bounds;
+        let above = self.above.min(bounds.size.height);
+        bounds.origin.y += above;
+        bounds.size.height -= above;
+        bounds
+    }
+
     fn logical_position(&self, edge: ViewportEdge) -> (usize, Pixels) {
         let viewport = edge.position(&self.bounds);
         let offset = self.offset.borrow().y;
@@ -4764,6 +4881,18 @@ impl ScrollHandle {
         *self.0.borrow().offset.borrow()
     }
 
+    /// Roughly how far down it is scrolled, as a multiple of `length`: it's at most that much further. A long page that
+    /// only draws what is near isn't built again for every step of a scroll, as it is with [`Self::offset`].
+    pub fn stretch(&self, length: Pixels) -> Pixels {
+        let stretch = self.stretch_at(length);
+        crate::fast::layers::invalidate::note_stretch_read(self, length, stretch);
+        length * stretch as f32
+    }
+
+    pub(crate) fn stretch_at(&self, length: Pixels) -> i32 {
+        (-self.0.borrow().offset.borrow().y / length).floor() as i32
+    }
+
     /// Get the maximum scroll offset.
     pub fn max_offset(&self) -> Point<Pixels> {
         crate::fast::layers::invalidate::note_offset_read(&self.0.borrow().version);
@@ -4784,13 +4913,16 @@ impl ScrollHandle {
 
     /// Return the bounds into which this child is painted, without what is [above](Self::goes_on_above) its content.
     pub fn bounds(&self) -> Bounds<Pixels> {
-        let (mut bounds, above) = {
-            let state = self.0.borrow();
-            (state.bounds, state.above.min(state.bounds.size.height))
-        };
-        bounds.origin.y += above;
-        bounds.size.height -= above;
+        let bounds = self.0.borrow().in_view();
         crate::fast::layers::input::moved(&self.0, Some(bounds)).unwrap_or_default()
+    }
+
+    /// How large the part is that is in view. It's what [`Self::bounds`] says, but a view that asks this while it is
+    /// drawn is built again when it changes. The first time, nobody knows yet, and it is nothing.
+    pub fn view_size(&self, cx: &App) -> Size<Pixels> {
+        let state = self.0.borrow();
+        crate::fast::dependencies::note_state_read(cx, &state.view_size);
+        state.in_view().size
     }
 
     /// Says that this much of the box is behind something, such as the tools of a page, and that its content only begins

@@ -94,7 +94,7 @@ fn of_widget(hands: &Hands, placed: &HomePlaced, cx: &App) -> Offers {
     let offers = hands.face.as_ref().map(|face| face.read(cx).offers(cx));
     let mut offers = offers.map(|(options, act)| each(options, act)).unwrap_or_default();
     let kind = Kind::of_thing(&placed.thing).filter(|kind| kind.thing().is_some());
-    let extents = kind.map(|kind| kind.extents()).filter(|extents| extents.len() > 1).unwrap_or_default();
+    let extents = kind.map(|kind| kind.extents(cx)).filter(|extents| extents.len() > 1).unwrap_or_default();
     let is_first = offers.is_empty();
     for (index, extent) in extents.iter().enumerate() {
         let size = extent.on_home();

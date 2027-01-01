@@ -6,7 +6,7 @@ use std::{
 
 use hub_client::protocol::ai::{
     computer::{ChangeKind, CommandState, Surroundings},
-    computers::{Ask, ComputerCall, Step, Undone},
+    computers::{AllowedFolder, Ask, ComputerCall, Step, Undone},
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::{
-    commands::{Commands, Happened},
+    commands::{Commands, Happened, Turns},
     tools::Tools,
     *,
 };
@@ -44,7 +44,7 @@ fn computer() -> Computer {
     let tools = Tools {
         folders: Arc::new(folders),
         history: Some(Arc::new(history)),
-        commands: Commands::new(tell, None),
+        commands: Commands::new(tell, None, Arc::new(Turns::new(1))),
         pages: Pages::new(place.path().join("browser")),
         python: Arc::new(Python::new(place.path().join("python"))),
         runner: runner(place.path()),
@@ -63,7 +63,19 @@ impl Computer {
         let in_sandbox = name == "run_python" && hub_sandbox::is_possible();
         let (id, conversation, call, name) = (Uuid::now_v7(), Uuid::nil(), call.into(), name.into());
         self.tools
-            .perform(ComputerCall { id, conversation, call, answer, folder, in_sandbox, elsewhere: None, name, input })
+            .perform(ComputerCall {
+                id,
+                conversation,
+                call,
+                answer,
+                folder,
+                in_sandbox,
+                elsewhere: None,
+                others: vec![],
+                heavy: None,
+                name,
+                input,
+            })
             .await
     }
 
@@ -77,6 +89,8 @@ impl Computer {
             folder: self.folder.to_string_lossy().into_owned(),
             in_sandbox: false,
             elsewhere: Some(folder.to_string_lossy().into_owned()),
+            others: vec![],
+            heavy: None,
             name: name.into(),
             input,
         };
@@ -115,6 +129,58 @@ impl Computer {
     }
 }
 
+/// Whatever the hub says that somebody has allowed: the computer itself keeps those who borrow it to their own place.
+#[tokio::test]
+async fn whoever_borrows_a_computer_gets_nowhere_else_with_a_yes() {
+    let mut here = computer();
+    here.put("a.md", "one\n");
+    let space = here.place.path().join("people/anna/files");
+    let theirs = space.join("Poster");
+    std::fs::create_dir_all(&theirs).unwrap();
+    let file = here.place.path().join("people/anna/folders.json");
+    let folders = Folders::of_somebody_else(file, Uuid::now_v7(), space);
+    folders.choose(&theirs).unwrap();
+    here.tools.folders = Arc::new(folders);
+    let owners = std::mem::replace(&mut here.folder, theirs);
+
+    let written = json!({ "path": "b.md", "text": "two\n" });
+    here.does("write_file", written).await.unwrap();
+    let path = owners.join("a.md");
+    for (name, input) in [
+        ("read_file", json!({ "path": path })),
+        ("list_files", json!({ "path": owners })),
+        ("write_file", json!({ "path": path, "text": "three\n" })),
+    ] {
+        let refused = here.does_elsewhere("1", &owners, name, input).await.unwrap_err();
+        assert!(refused.contains("belongs to someone else"), "{refused}");
+    }
+    let folder = here.folder.to_string_lossy().into_owned();
+    let call = ComputerCall {
+        id: Uuid::now_v7(),
+        conversation: Uuid::nil(),
+        call: String::new(),
+        answer: Uuid::nil(),
+        folder,
+        in_sandbox: false,
+        elsewhere: None,
+        others: vec![],
+        heavy: None,
+        name: "run_command".into(),
+        input: json!({ "command": "echo hello", "description": "Say hello" }),
+    };
+    let others = vec![AllowedFolder { folder: owners.to_string_lossy().into_owned(), can_change: false }];
+    let with_others = ComputerCall { in_sandbox: true, others, ..call.clone() };
+    let refused = here.tools.perform(with_others).await.unwrap_err();
+    assert!(refused.contains("your own folder"), "{refused}");
+    let refused = here.tools.perform(call).await.unwrap_err();
+    assert!(refused.contains("only run in the sandbox"), "{refused}");
+    let step = Step { conversation: Uuid::nil(), call: "1".into() };
+    let folder = owners.to_string_lossy().into_owned();
+    let undo = Ask::Undo { folder, steps: vec![step], again: false, anyway: false };
+    assert!(here.tools.answer(undo, true).await.is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "one\n");
+}
+
 /// One change, with `first` and `last` as the file says it.
 fn lines(from: usize, to: usize, first: &str, last: &str, text: &str) -> Value {
     json!({ "from": from, "to": to, "first": first, "last": last, "text": text })
@@ -134,7 +200,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
     let other = Tools {
         folders: Arc::new(other),
         history: None,
-        commands: Commands::new(tell, None),
+        commands: Commands::new(tell, None, Arc::new(Turns::new(1))),
         pages: Pages::new(here.place.path().join("other")),
         python: Arc::new(Python::new(here.place.path().join("python"))),
         runner: runner(here.place.path()),
@@ -148,6 +214,8 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
         folder: here.folder.to_str().unwrap().into(),
         in_sandbox: false,
         elsewhere: None,
+        others: vec![],
+        heavy: None,
         name: "list_files".into(),
         input: json!({}),
     };
@@ -484,6 +552,42 @@ async fn it_works_with_what_runs_in_the_background() {
 }
 
 #[tokio::test]
+async fn it_hears_about_the_lines_it_listens_for() {
+    if !in_bash() {
+        return;
+    }
+    let mut here = computer();
+    let news = async |here: &mut Computer| loop {
+        if let Happened::News(_, news) =
+            tokio::time::timeout(Duration::from_secs(8), here.told.recv()).await.unwrap().unwrap()
+        {
+            break news;
+        }
+    };
+    let command = "echo an old error; for n in 1 2 3; do sleep 2.5; echo Error $n; echo tea $n; done; sleep 30";
+    let run = |listen_for: &str| json!({ "command": command, "background": true, "listen_for": listen_for });
+    let wrong = here.does("run_command", run("(")).await.unwrap_err();
+    assert!(wrong.contains("`listen_for` can't be read"), "{wrong}");
+    let started = here.does("run_command", run("(?i)error|ready")).await.unwrap();
+    assert!(started.contains("as command 1") && started.contains("about new lines that fit"), "{started}");
+    let heard = news(&mut here).await;
+    assert!(heard.now, "it does not wait for the next time");
+    assert_eq!(heard.text, format!("New output of command 1 (`{command}`):\nError 1"));
+
+    // It can also begin with that later, or listen for something else.
+    let now = here.does("look_at_command", json!({ "number": 1, "listen_for": "^tea" })).await.unwrap();
+    assert!(now.starts_with("Error 1\ntea 1\n") && now.contains("You will be told about new lines that fit"), "{now}");
+    assert_eq!(news(&mut here).await.text, format!("New output of command 1 (`{command}`):\ntea 2"));
+    let now = here.does("look_at_command", json!({ "number": 1, "listen_for": "" })).await.unwrap();
+    assert!(now.contains("You won't be told"), "{now}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    here.does("stop_command", json!({ "number": 1 })).await.unwrap();
+    while let Ok(happened) = here.told.try_recv() {
+        assert!(!matches!(happened, Happened::News(..)), "nobody listens any more");
+    }
+}
+
+#[tokio::test]
 async fn it_looks_around() {
     let here = computer();
     here.put("AGENTS.md", "Be kind");
@@ -625,4 +729,108 @@ async fn files_in_another_folder_that_somebody_allowed() {
         let refused = here.does_elsewhere("4", &there.join("link"), "read_file", input).await.unwrap_err();
         assert!(refused.contains("leads to /etc"), "{refused}");
     }
+}
+
+/// A command that works in several folders at once is one step.
+#[test]
+fn what_a_command_changes_in_several_folders_is_undone_together() {
+    let place = tempfile::tempdir().unwrap();
+    let work = place.path().canonicalize().unwrap();
+    let [shop, lib, all] = ["work/shop", "work/lib", "work"].map(|folder| work.join(folder));
+    for folder in [&shop, &lib] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("version"), "1").unwrap();
+    }
+    let history = History::open(&place.path().join("history.redb")).unwrap();
+    let step = |call: &str| Step { conversation: Uuid::nil(), call: call.into() };
+    let folders = [shop.clone(), lib.clone()];
+    let run = |call: &str, work: &dyn Fn()| {
+        folders.iter().for_each(|folder| {
+            history.look(folder);
+        });
+        work();
+        history.look_again(&folders, &step(call))
+    };
+    let set = |folder: &Path, text: &str| std::fs::write(folder.join("version"), text).unwrap();
+    let version = |folder: &Path| std::fs::read_to_string(folder.join("version")).unwrap();
+
+    assert!(run("nothing", &|| ()).is_none());
+    let one = run("one", &|| set(&lib, "one")).unwrap();
+    assert_eq!((one.folder, &*one.changes[0].path), (lib.clone(), "version"));
+    let both = run("both", &|| [&shop, &lib].iter().for_each(|folder| set(folder, "both"))).unwrap();
+    assert!(both.lost.is_empty());
+    let paths: Vec<_> = both.changes.iter().map(|change| &*change.path).collect();
+    assert_eq!((&both.folder, &paths[..]), (&all, &["shop/version", "lib/version"][..]));
+    let undone = history.undo(&all, &[step("both")], false, false).unwrap();
+    assert_eq!(undone, Undone::Done(vec!["lib/version".into(), "shop/version".into()]));
+    assert_eq!((version(&shop), version(&lib)), ("1".into(), "one".into()));
+}
+
+#[tokio::test]
+async fn heavy_commands_wait_for_their_turn() {
+    let mut here = computer();
+    // Somebody else on the same computer.
+    let (tell, mut told) = mpsc::unbounded_channel();
+    let Tools { folders, commands, python, runner, .. } = &here.tools;
+    let others = Tools {
+        folders: folders.clone(),
+        history: None,
+        commands: Commands::new(tell, None, commands.turns.clone()),
+        pages: Pages::new(here.place.path().join("other")),
+        python: python.clone(),
+        runner: runner.clone(),
+        desks: Mutex::default(),
+    };
+    let call = |conversation: Uuid, call: &str, command: &str, heavy: Option<&str>| ComputerCall {
+        id: Uuid::now_v7(),
+        conversation,
+        call: call.into(),
+        answer: Uuid::nil(),
+        folder: here.folder.to_string_lossy().into_owned(),
+        in_sandbox: false,
+        elsewhere: None,
+        others: vec![],
+        heavy: heavy.map(str::to_owned),
+        name: "run_command".into(),
+        input: json!({ "command": command, "seconds": 2 }),
+    };
+    let run = |conversation, id, command, heavy| here.tools.perform(call(conversation, id, command, heavy));
+    // They come one after another.
+    let later = |tenths: u64| tokio::time::sleep(Duration::from_millis(100 * tenths));
+    let [one, other] = [Uuid::from_u128(1), Uuid::from_u128(2)];
+    let began = std::time::Instant::now();
+    let light = async {
+        run(other, "light", "echo light", None).await.unwrap();
+        began.elapsed()
+    };
+    // The wait doesn't count for how long somebody wants to wait for the command itself.
+    let (first, light, second, third) = tokio::join!(
+        run(one, "first", "sleep 3; echo first >> order.txt", Some("cargo test")),
+        light,
+        async {
+            later(5).await;
+            run(other, "second", "echo second >> order.txt; cat order.txt", Some("npm test")).await
+        },
+        async {
+            later(10).await;
+            let command = "echo third >> order.txt; cat order.txt";
+            others.perform(call(Uuid::from_u128(3), "third", command, Some("make"))).await
+        },
+    );
+    assert!(first.unwrap().output.contains("Still running"));
+    assert!(light < Duration::from_secs(2), "{light:?}");
+    let second = second.unwrap().output;
+    assert!(second.starts_with("first\nsecond\n"), "{second}");
+    let third = third.unwrap().output;
+    assert!(third.starts_with("first\nsecond\nthird\n"), "{third}");
+    let printed = |told: &mut mpsc::UnboundedReceiver<Happened>| {
+        let all = std::iter::from_fn(|| told.try_recv().ok());
+        let all =
+            all.filter_map(|told| if let Happened::Now(command, _) = told { Some(command.printed) } else { None });
+        all.collect::<String>()
+    };
+    assert!(printed(&mut here.told).contains("Waiting for “cargo test” in another chat"));
+    // Nobody hears what somebody else does.
+    let theirs = printed(&mut told);
+    assert!(theirs.contains("Waiting for a command that someone else runs") && !theirs.contains("cargo test"));
 }

@@ -18,6 +18,17 @@ use hub_app::folder;
 const TEXT: &str = "text-size.json";
 const FONT: &str = "reading-font.json";
 
+/// Whether the icons at the bottom of Home grow around the pointer, as in the Dock of a Mac.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Magnification {
+    #[default]
+    On,
+    Off,
+}
+
+impl Global for Magnification {}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Look {
@@ -25,6 +36,7 @@ struct Look {
     accent: AccentColor,
     transparency: Transparency,
     icons: IconStyle,
+    magnification: Magnification,
     effects: EffectsChoice,
     /// For whoever used the app last. Everybody has their own once they are in.
     text: TextSize,
@@ -58,6 +70,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(look.accent);
     cx.set_global(look.transparency);
     cx.set_global(look.icons);
+    cx.set_global(look.magnification);
     if let Some(folder) = folder() {
         remember_glass_in(folder.join("trying-glass"));
     }
@@ -100,6 +113,11 @@ pub fn set_effects(choice: EffectsChoice, cx: &mut App) {
 
 pub fn set_icon_style(style: IconStyle, cx: &mut App) {
     cx.set_global(style);
+    save(cx);
+}
+
+pub fn set_magnification(magnification: Magnification, cx: &mut App) {
+    cx.set_global(magnification);
     save(cx);
 }
 
@@ -198,11 +216,13 @@ pub fn save(cx: &App) {
         (*cx.global::<Appearance>(), *cx.global::<AccentColor>(), *cx.global::<TextSize>());
     let (font, transparency) = (cx.global::<ReadingFont>().clone(), *cx.global::<Transparency>());
     let (effects, icons) = (effects_choice(cx), *cx.global::<IconStyle>());
+    let magnification = *cx.global::<Magnification>();
     let look = Look {
         appearance,
         accent,
         transparency,
         icons,
+        magnification,
         effects,
         text,
         font,

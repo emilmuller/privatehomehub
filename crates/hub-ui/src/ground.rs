@@ -12,12 +12,12 @@ pub fn ground() -> impl IntoElement {
     ground_for(|_| false)
 }
 
-/// The same for a window that can have a picture in it, which has white words on it by day as well. The glass that goes
-/// on from there has to be dark, too, for as long as `by_night` says so.
+/// The same for a window that can have a picture in it, which has white words on it by day as well. What is around the
+/// picture has to be dark, too, for as long as `by_night` says so.
 pub fn ground_for(by_night: impl Fn(&App) -> bool + 'static) -> impl IntoElement {
     let paint = move |bounds, (), window: &mut Window, cx: &mut App| match seen_through(window, cx) {
         Some(much) => paint_window(much, by_night(cx), bounds, window, cx),
-        None => paint_solid(bounds, window, cx),
+        None => paint_solid(by_night(cx), bounds, window, cx),
     };
     canvas(|_, _, _| {}, paint).absolute().inset_0()
 }

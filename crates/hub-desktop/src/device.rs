@@ -26,7 +26,7 @@ pub fn this() -> Device {
         search: Some(search::open),
         leaves: leaves::all,
         stand_on_wall: Some(desk::stand_on_wall),
-        hub_here: Some(HubHere { starts: hub_starts, start: start_hub }),
+        hub_here: Some(HubHere { starts: hub_starts, start: start_hub, let_in }),
     }
 }
 
@@ -35,10 +35,18 @@ fn hub_starts(hub: HubKey) -> Option<bool> {
 }
 
 fn start_hub(on: bool) -> bool {
-    match hub_setup::set_automatic(on) {
+    has_changed(hub_setup::set_automatic(on))
+}
+
+fn let_in() -> bool {
+    has_changed(hub_setup::let_in())
+}
+
+fn has_changed(done: Result<(), hub_setup::Error>) -> bool {
+    match done {
         Ok(()) | Err(hub_setup::Error::Refused) => true,
         Err(error) => {
-            tracing::warn!(%error, "this computer doesn't change how the hub starts");
+            tracing::warn!(%error, "this computer changes nothing about its hub");
             false
         }
     }

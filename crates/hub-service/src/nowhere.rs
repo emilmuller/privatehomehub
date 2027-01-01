@@ -45,6 +45,15 @@ pub fn give_data(_: &Path) -> anyhow::Result<()> {
     bail!(NOT_YET)
 }
 
+/// The firewall is up to whoever installed the system.
+pub fn keeps_visitors_out() -> bool {
+    false
+}
+
+pub fn let_in() -> anyhow::Result<()> {
+    bail!("the hub can't change the firewall of this system")
+}
+
 pub fn set_automatic(_: bool) -> anyhow::Result<()> {
     bail!(NOT_YET)
 }

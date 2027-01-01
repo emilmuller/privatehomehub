@@ -30,8 +30,12 @@ pub async fn take(books: &Books, id: Uuid) -> Result<Option<ChatCopy>> {
 }
 
 async fn copy(books: &Books, talk: Talk, depth: usize) -> Result<ChatCopy> {
-    let Talk { shown, head, .. } = talk;
-    let path = books.path(head).await?;
+    let Talk { shown, head, knows_until, .. } = talk;
+    let mut known = books.path(head).await?;
+    // What a helper knows from its chat comes along with the chat.
+    let since = knows_until.and_then(|last| known.iter().position(|entry| entry.id == last)).map_or(0, |last| last + 1);
+    let path = known.split_off(since);
+    let knows_until = known.into_iter().rev().find_map(|entry| portable(entry.body).map(|_| entry.id));
     let mut entries: Vec<(Uuid, Timestamp, Body)> =
         path.into_iter().filter_map(|entry| Some((entry.id, entry.created_at, portable(entry.body)?))).collect();
     keep_what_is_finished(&mut entries, |(_, _, body)| body);
@@ -47,7 +51,7 @@ async fn copy(books: &Books, talk: Talk, depth: usize) -> Result<ChatCopy> {
     let kept = kept.into_iter().map(|(id, media_type, content)| KeptCopy { id, media_type, content: Bytes(content) });
     let mut helpers = Vec::new();
     if depth < DEEPEST {
-        for helper in books.helpers_of(shown.id).await? {
+        for helper in books.helpers(shown.id).await? {
             helpers.push(Box::pin(copy(books, helper, depth + 1)).await?);
         }
     }
@@ -61,6 +65,7 @@ async fn copy(books: &Books, talk: Talk, depth: usize) -> Result<ChatCopy> {
         archived: shown.archived || matches!(shown.kind, ConversationKind::Task | ConversationKind::Idea),
         project: shown.project,
         calls: shown.calls,
+        knows_until,
         entries: entries.collect::<Result<_>>()?,
         kept: kept.collect(),
         helpers,
@@ -89,12 +94,16 @@ async fn add(
         entries.extend(portable(body).map(|body| (entry.id, entry.at, body)));
     }
     keep_what_is_finished(&mut entries, |(_, _, body)| body);
+    // Without the chat as it was then, a helper only knows what it did itself.
+    let known = "select id from entries where id = $1 and conversation_id = $2";
+    let knows_until: Option<Uuid> =
+        sqlx::query_scalar(known).bind(copy.knows_until).bind(parent).fetch_optional(&mut *tx).await?;
     // What it says was put into the wiki of the other hub, which comes along by itself.
     let added = sqlx::query(
         "insert into conversations
              (id, kind, parent_id, calls, title, title_by_person, project_id, private, archived, head_id, tidied_entry,
-              created_at, updated_at)
-         values ($1, $2, $3, $4, $5, $5 <> '', $6, true, $7, $8, $8, $9, $10)
+              seen_back_to, created_at, updated_at, knows_until)
+         values ($1, $2, $3, $4, $5, $5 <> '', $6, true, $7, $8, $8, $8, $9, $10, $11)
          on conflict (id) do nothing",
     )
     .bind(copy.id)
@@ -104,15 +113,16 @@ async fn add(
     .bind(&copy.title)
     .bind(project)
     .bind(copy.archived)
-    .bind(entries.last().map(|(id, ..)| *id))
+    .bind(entries.last().map(|(id, ..)| *id).or(knows_until))
     .bind(copy.created_at.to_sqlx())
     .bind(copy.updated_at.to_sqlx())
+    .bind(knows_until)
     .execute(&mut *tx)
     .await?;
     if added.rows_affected() == 0 {
         return Ok(false);
     }
-    let mut before = None;
+    let mut before = knows_until;
     for (id, at, body) in entries {
         Books::write_down(&mut *tx, copy.id, before, &body, Some((id, at))).await?;
         before = Some(id);
@@ -146,8 +156,8 @@ fn portable(body: Body) -> Option<Body> {
             extras.deed = None;
             Some(Body::Result { call, name, output, failed, extras })
         }
-        Body::Notice { text, note, effects } => {
-            Some(Body::Notice { text, note, effects: Effects { deed: None, ..effects } })
+        Body::Notice { text, note, effects, written_by } => {
+            Some(Body::Notice { text, note, effects: Effects { deed: None, ..effects }, written_by })
         }
         body @ (Body::Person { .. } | Body::Summary { .. }) => Some(body),
     }
@@ -202,7 +212,7 @@ mod tests {
     }
 
     fn notice(text: &str) -> Body {
-        Body::Notice { text: text.into(), note: String::new(), effects: Effects::default() }
+        Body::from_the_hub(text.into(), String::new())
     }
 
     #[test]

@@ -21,7 +21,7 @@ use crate::{
     account::{Account, WorksFor},
     context, hidden,
     standins::Candidate,
-    tools,
+    tidy, tools,
 };
 
 /// Nobody reads more than that, and it is kept for a month.
@@ -39,6 +39,11 @@ impl Occasion {
     /// `key` is the same whenever this happens, such as `mail`. `title` says what happened, such as `Sorted new mail`.
     pub fn new(owner: Option<Uuid>, key: impl Into<String>, title: impl Into<String>) -> Self {
         Self { owners: vec![owner], entry: Entry::assistant(key, title) }
+    }
+
+    /// Something else that is needed for this. The same people can read about it.
+    pub(crate) fn beside(&self, key: impl Into<String>, title: impl Into<String>) -> Self {
+        Self { owners: self.owners.clone(), entry: Entry::assistant(key, title) }
     }
 
     pub fn because(self, reason: impl Into<String>) -> Self {
@@ -114,6 +119,7 @@ pub fn made(
         requests: Some(1),
         costs: costs(model, request, usage),
         instead: None,
+        work: None,
     }
 }
 
@@ -249,6 +255,8 @@ impl Account {
             (WorksFor::Chat(chat), ConversationKind::Chat) => format!("Replied in {}", chat.called()),
             (_, ConversationKind::Chat) => title(talk),
             (_, ConversationKind::Task) => format!("Ran the task “{}”", talk.title),
+            // What it learned from a conversation right after it.
+            (_, ConversationKind::Tidying) if talk.title != tidy::TITLE => talk.title.clone(),
             (WorksFor::Home, ConversationKind::Tidying) => "Updated the knowledge base".into(),
             (_, ConversationKind::Tidying) => "Updated its memory and skills".into(),
             (_, ConversationKind::Idea) if talk.title.is_empty() => "Looked into something".into(),

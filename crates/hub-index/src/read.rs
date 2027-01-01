@@ -14,13 +14,17 @@ use crate::{Audience, HIDDEN, Index, Reader, Source, called, source::is_private}
 impl Index {
     /// The whole of these things as they are now, for whoever may see them. The others are missing.
     pub async fn things(&self, reader: &Reader, keys: &[Key]) -> anyhow::Result<Vec<(Audience, Thing)>> {
+        self.those(reader, keys, false).await
+    }
+
+    async fn those(&self, reader: &Reader, keys: &[Key], only_named: bool) -> anyhow::Result<Vec<(Audience, Thing)>> {
         let mut things = Vec::new();
         let audiences = self.audiences(reader);
         for (name, ids) in by_source(keys) {
             let Some(source) = self.source(&name) else { continue };
             for audience in &audiences {
-                let read = source.read(*audience, &ids).await?;
-                things.extend(read.into_iter().map(|mut thing| {
+                let read = if only_named { source.name_them(*audience, &ids) } else { source.read(*audience, &ids) };
+                things.extend(read.await?.into_iter().map(|mut thing| {
                     self.label(*audience, &mut thing);
                     (*audience, thing)
                 }));
@@ -30,11 +34,11 @@ impl Index {
         Ok(things)
     }
 
-    /// Who can see each of these, and what it is called now, in the words of this reader. The others are missing. What
-    /// stands on several shelves, such as a page with a part that is only for its owner, is once in it, with the most
-    /// people.
+    /// Who can see each of these, and what it is called now, in the words of this reader, without what is written in it.
+    /// The others are missing. What stands on several shelves, such as a page with a part that is only for its owner, is
+    /// once in it, with the most people.
     pub async fn standing(&self, reader: &Reader, keys: &[Key]) -> anyhow::Result<Vec<(protocol::Audience, Thing)>> {
-        let things = self.things(reader, keys).await?.into_iter();
+        let things = self.those(reader, keys, true).await?.into_iter();
         let mut things: Vec<_> = things.map(|(shelf, thing)| (called(reader, shelf), thing)).collect();
         things.sort_by_key(|(audience, _)| match audience {
             protocol::Audience::Home => 0,
@@ -46,6 +50,12 @@ impl Index {
         Ok(things)
     }
 
+    /// These the way a search shows them, by their keys. The ones that this reader cannot see are missing.
+    pub async fn shown(&self, reader: &Reader, keys: &[Key]) -> anyhow::Result<HashMap<Key, Found>> {
+        let standing = self.standing(reader, keys).await?.into_iter();
+        Ok(standing.map(|(audience, thing)| (thing.key.clone(), about(thing, audience))).collect())
+    }
+
     /// Everything that there is to read about one of them, for a person.
     pub async fn entry(&self, reader: &Reader, key: &Key) -> anyhow::Result<Option<Entry>> {
         let Some(source) = self.source(&key.source) else { return Ok(None) };
@@ -55,26 +65,10 @@ impl Index {
             if !is_for(reader, &thing) {
                 continue;
             }
-            let private = is_private(&thing);
-            let parts = thing.parts.into_iter().filter(|part| !part.text.is_empty());
+            let parts = std::mem::take(&mut thing.parts).into_iter().filter(|part| !part.text.is_empty());
             return Ok(Some(Entry {
                 parts: parts.map(|Part { name, text, .. }| EntryPart { name, text }).collect(),
-                about: Found {
-                    source: thing.key.source.into_owned(),
-                    id: thing.key.id,
-                    kind: thing.kind.into(),
-                    title: thing.title,
-                    within: thing.within,
-                    at: thing.at,
-                    page: None,
-                    part: None,
-                    part_id: None,
-                    text: String::new(),
-                    marks: Vec::new(),
-                    audience: called(reader, audience),
-                    private,
-                    score: 1.,
-                },
+                about: about(thing, called(reader, audience)),
             }));
         }
         Ok(None)
@@ -129,6 +123,26 @@ impl Index {
             })
         });
         futures::future::join_all(asked).await.into_iter().flatten().collect()
+    }
+}
+
+/// What there is to say of something without looking for any words in it.
+fn about(thing: Thing, audience: protocol::Audience) -> Found {
+    Found {
+        private: is_private(&thing),
+        source: thing.key.source.into_owned(),
+        id: thing.key.id,
+        kind: thing.kind.into(),
+        title: thing.title,
+        within: thing.within,
+        at: thing.at,
+        page: None,
+        part: None,
+        part_id: None,
+        text: String::new(),
+        marks: Vec::new(),
+        audience,
+        score: 1.,
     }
 }
 

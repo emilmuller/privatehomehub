@@ -6,11 +6,17 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use hub_protocol::mail::{Author, Change, Did, Fits, FolderRole, MAIL, NewRule, Party, Rule, RuleDetails, TriedRule};
+use hub_changes::who_deletes;
+use hub_postgres::trash::{self, By as Deletes, Unwanted};
+use hub_protocol::{
+    changes::CHANGES,
+    mail::{Author, Change, Did, Fits, FolderRole, MAIL, NewRule, Party, Rule, RuleDetails, TriedRule},
+};
 use hub_search::Folded;
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use mail_builder::MessageBuilder;
+use serde_json::Value;
 use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
@@ -18,6 +24,7 @@ use crate::{
     Mail, MailError, Reader, Result,
     awaiting::come_due,
     content::bare_subject,
+    deleted::RULE,
     history::{By, note},
     invalid, is_address,
     store::{MAIL as MAIL_COLUMNS, MailRow, MailboxRow, Store, change_all},
@@ -153,9 +160,19 @@ impl Store {
         Ok(())
     }
 
-    async fn remove_rule(&self, id: Uuid) -> Result<()> {
-        sqlx::query("delete from rules where id = $1").bind(id).execute(&self.pool).await?;
-        Ok(())
+    /// Into the trash if somebody deletes it, and otherwise for good.
+    async fn remove_rule(&self, rule: &Rule, by: Option<Deletes>) -> Result<()> {
+        let Some(by) = by else {
+            sqlx::query("delete from rules where id = $1").bind(rule.id).execute(&self.pool).await?;
+            return Ok(());
+        };
+        let name = format!("Email {}", rule.details.fits.in_words());
+        let unwanted = Unwanted { table: Some("rules"), id: rule.id, kind: RULE, name: &name, about: &Value::Null };
+        let mut tx = self.pool.begin().await?;
+        if !trash::throw_away(&mut tx, by, unwanted).await? {
+            return Err(MailError::NotFound);
+        }
+        Ok(tx.commit().await?)
     }
 
     async fn let_go_of_task(&self, task: Uuid) -> Result<()> {
@@ -176,10 +193,11 @@ impl Store {
         Ok(())
     }
 
-    /// Nobody can restore their tasks any more.
-    async fn forget_lost_rules(&self) -> Result<()> {
+    /// Nobody can restore their tasks any more, nor what is in the trash for as long.
+    async fn forget_deleted(&self) -> Result<()> {
         let query = "delete from rules where lost_at < now() - make_interval(days => $1)";
-        sqlx::query(query).bind(hub_postgres::trash::KEPT).execute(&self.pool).await?;
+        sqlx::query(query).bind(trash::KEPT).execute(&self.pool).await?;
+        trash::forget(&self.pool).await?;
         Ok(())
     }
 
@@ -317,7 +335,7 @@ impl Mail {
     }
 
     /// Fails if a rule makes no sense, or if the assistant may not have it.
-    async fn check(&self, reader: Reader, store: &Store, details: &RuleDetails) -> Result<()> {
+    pub(crate) async fn check(&self, reader: Reader, store: &Store, details: &RuleDetails) -> Result<()> {
         if details.fits.is_empty() {
             return invalid("Add at least one condition");
         }
@@ -384,7 +402,7 @@ impl Mail {
                 Some(_) | None => {}
             }
         }
-        store.forget_lost_rules().await?;
+        store.forget_deleted().await?;
         let mut rules = store.rules().await?;
         for rule in &mut rules {
             rule.is_paused = rule.task.is_some_and(|task| paused.contains(&task));
@@ -422,13 +440,17 @@ impl Mail {
         store.rule(id).await
     }
 
-    pub async fn remove_rule(&self, reader: Reader, id: Uuid) -> Result<()> {
+    /// Returns the change that restores it.
+    pub async fn remove_rule(&self, reader: Reader, id: Uuid) -> Result<Uuid> {
         let store = self.open(reader).await?;
-        store.rule(id).await?;
+        let rule = store.rule(id).await?;
         self.allow_somewhere(reader, &store).await?;
-        store.remove_rule(id).await?;
+        let by = who_deletes(reader.person);
+        // The assistant writes down for itself how to undo what it does with rules.
+        store.remove_rule(&rule, (!reader.is_assistant).then_some(by)).await?;
         self.tell(reader.user, MAIL);
-        Ok(())
+        self.tell(reader.user, CHANGES);
+        Ok(by.deed)
     }
 
     /// Shows what a rule would do, without doing it.

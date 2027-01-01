@@ -1,10 +1,14 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, FontWeight, Pixels, SharedString, div, px};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Pixels, SharedString, Stateful, Window, div, px,
+};
 
 use crate::{
     ActiveStyle, Icon, Scrolls, Style, StyledText,
     choose::dots_for_right_click,
+    focus::Reachable,
     frame::{Toolbar, screen},
+    pt,
     scroll::place,
 };
 
@@ -115,8 +119,12 @@ pub fn section_with(
     button: Option<impl IntoElement>,
     cx: &App,
 ) -> Div {
+    let words = words.into();
+    let is_short = words.is_empty();
     let heading = heading(title, words, cx).flex_1().min_w_0();
-    let row = div().flex().items_end().gap(px(16.)).child(heading);
+    // Beside several lines, the button belongs to the last one.
+    let row = div().flex().gap(px(16.)).map(|row| if is_short { row.items_center() } else { row.items_end() });
+    let row = row.child(heading);
     let row = row.children(button.map(|button| div().flex_none().child(button)));
     div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(row)
 }
@@ -214,7 +222,7 @@ pub fn row_within(
         .gap_x(px(16.))
         .gap_y(px(8.))
         // As far in as the words of the row, which come after an icon.
-        .pl(CARD_EDGE + px(34.))
+        .pl(CARD_EDGE + px(38.))
         .pr(CARD_EDGE)
         .pb(px(10.))
         .child(
@@ -238,6 +246,44 @@ pub fn row(
     cx: &App,
 ) -> Div {
     row_of(front, title.into(), text.into(), None, actions, first, cx)
+}
+
+/// Lets a [`row`] lead to the page or the dialog of what it is about, such as that of a calendar. All of it can be
+/// clicked and an arrow says so, which is calmer than the same button again and again in a list. It is for a row with one
+/// thing to do. `name` is what screen readers say.
+pub fn leads_to(
+    row: Div,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    go: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Stateful<Div> {
+    const GROUP: &str = "leads-to";
+    let style = cx.style();
+    let c = &style.colors;
+    let radius = style.metrics.control_radius;
+    let light = div()
+        .id("light")
+        .absolute()
+        .inset(px(3.))
+        .rounded(radius)
+        .group_hover(GROUP, |this| this.bg(c.subtle_hover))
+        .group_active(GROUP, |this| this.bg(c.subtle_pressed));
+    row.relative()
+        .child(Icon::ChevronRight.size(pt(14.)).flex_none().text_color(c.text_tertiary))
+        .child(light)
+        .id(id)
+        .group(GROUP)
+        .rounded(style.metrics.card_radius)
+        .on_click(go)
+        .as_button(name, cx)
+}
+
+/// What stands in front of a [`row`] that is about a thing and not about somebody. It is grey, so that a color, such as that
+/// of a warning, says something.
+pub fn row_icon(icon: Icon, cx: &App) -> Div {
+    let color = cx.style().colors.text_secondary;
+    div().flex().flex_none().justify_center().w(px(24.)).text_color(color).child(icon.size(px(20.)))
 }
 
 /// The same for a text that others have written and that can be of any length. Two lines of it are enough to recognise it.

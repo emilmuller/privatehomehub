@@ -1,6 +1,6 @@
 //! Everything that happened, in one list: what people changed, what the assistant did, and what the hub does automatically.
 //!
-//! What the assistant and the hub did is in each database, see [`hub_home::activity`], with the changes that came of it.
+//! What the assistant and the hub did says who sees it, see [`hub_home::activity`], with the changes that came of it.
 //! Changes that belong to nothing else are lines of their own.
 
 use std::collections::{HashMap, HashSet};

@@ -5,21 +5,24 @@
 //! next to [`family`] and calls it in [`fill`].
 
 mod access;
-mod add_ons;
 mod apps;
+mod attachments;
 mod calendar;
 mod chats;
+mod children;
 mod clinic;
 mod coding;
 mod companies;
+mod computers;
 mod connectors;
 mod contacts;
 mod day;
 mod designs;
-mod facts;
+mod details;
 mod family;
 mod features;
 mod files;
+mod filing;
 mod fork;
 mod friends;
 mod groups;
@@ -40,8 +43,10 @@ mod pretend_web;
 mod pretend_yr;
 mod projects;
 mod real_ai;
+mod recovery;
 mod story;
 mod tasks;
+mod team_work;
 mod to_do;
 mod wiki;
 
@@ -55,7 +60,7 @@ use std::{
 use anyhow::Context;
 use clap::Parser;
 use family::Family;
-use hub_client::protocol::{APPS_PORT, DEFAULT_PORT, Location, TEST_HOME_PORT};
+use hub_client::protocol::{APPS_PORT, DEFAULT_PORT, Location, TEST_HOME_PORT, TEST_HOME_WEB_PORT, WEB_PORT};
 use hub_pretend_mail::PretendMail;
 use hub_server::{Config, Hub};
 use tracing_subscriber::EnvFilter;
@@ -72,6 +77,9 @@ struct Arguments {
     /// Make the weather up instead of asking Yr.
     #[arg(long)]
     pretend_weather: bool,
+    /// Add an event that starts ten minutes after everything is ready, for whatever counts down to it.
+    #[arg(long)]
+    starts_soon: bool,
     /// Start a second home as well, with friends who are connected with this one: kari and nils, with the same password.
     #[arg(long)]
     friends: bool,
@@ -90,10 +98,13 @@ struct Arguments {
     /// The second half: restore the home from such a folder on this computer.
     #[arg(long, value_name = "FOLDER", conflicts_with = "practice_backup")]
     practice_restore_from: Option<PathBuf>,
-    /// Let browsers and other homes in from the internet, through the relays that every home uses. Everybody knows the
-    /// passwords here, so this is only for a moment.
+    /// Let devices, browsers and other homes in from the internet, through the relay that is chosen in the app. Everybody
+    /// knows the passwords here, so this is only for a moment.
     #[arg(long)]
     online: bool,
+    /// Lets people sign in with their password in a browser although everybody knows it. For trying that on this computer.
+    #[arg(long, requires = "site")]
+    browsers_here: bool,
     #[command(flatten)]
     ai: real_ai::RealAi,
 }
@@ -138,6 +149,9 @@ async fn start() -> anyhow::Result<()> {
     if config.apps_listen.port() == APPS_PORT {
         config.apps_listen.set_port(APPS_PORT + 1);
     }
+    if config.web_listen.port() == WEB_PORT {
+        config.web_listen = SocketAddr::from(([127, 0, 0, 1], TEST_HOME_WEB_PORT));
+    }
     // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it. Whoever
     // starts a relay for this home wants to be somewhere else with it, such as in a browser.
     config.homes_only_here = config.relays.is_empty() && !arguments.online;
@@ -145,7 +159,7 @@ async fn start() -> anyhow::Result<()> {
     prepare(&data, fresh)?;
     empty(&data.join("phones"), &["emma", "rose"])?;
 
-    pretend_ai::start(config.listen).await?;
+    config.pretend_web = Some(pretend_ai::start(config.listen).await?);
     connectors::start().await;
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
@@ -156,6 +170,7 @@ async fn start() -> anyhow::Result<()> {
     if let Some(folder) = practice_restore_from {
         return is_same(practice::restore(&config, false, &folder).await?);
     }
+    config.any_password_in_browsers = arguments.browsers_here;
     let hub = Hub::start(&config).await?;
     if let Some(link) = &hub.setup_link {
         tracing::info!("A family moves in");
@@ -165,6 +180,9 @@ async fn start() -> anyhow::Result<()> {
     } else if let Err(error) = newer::bring(hub.address, &data, &post).await {
         // Such as when somebody has chosen another password meanwhile.
         tracing::warn!("What is new cannot be tried in this home: {error:#}");
+    }
+    if let Err(error) = newer::automate(hub.address, &data).await {
+        tracing::warn!("The automations cannot be tried in this home: {error:#}");
     }
     let friends = if friends { Some(friends::start(&config, hub.address, &data, fork).await?) } else { None };
     if let Some(folder) = practice_backup {
@@ -183,8 +201,18 @@ async fn start() -> anyhow::Result<()> {
         return is_same(differences);
     }
     chats::stay(hub.address, &data).await;
+    computers::stay(hub.address, &data).await;
     if hub.setup_link.is_some() || ai.is_wanted() {
         ai.take_over(hub.address).await?;
+    }
+    if arguments.browsers_here {
+        tracing::info!(
+            "In a browser, until the home has a web address: http://localhost:{}",
+            config.apps_listen.port()
+        );
+    }
+    if arguments.starts_soon {
+        calendar::start_soon(hub.address).await?;
     }
     pretend_ai::be_watched();
     tracing::info!(
@@ -239,7 +267,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     contacts::save(family).await?;
     calendar::fill(family).await?;
     places::save(&family.alice).await?;
-    let parents = facts::save(family).await?;
+    let parents = details::save(family).await?;
     features::save(family).await?;
     to_do::for_a_surprise(&family.bob, parents).await?;
     let samples = data.join("samples");
@@ -250,10 +278,12 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     }
     pretend_ai::connect(&family.bob, hub).await?;
     chats::fill(family, data).await?;
+    recovery::save(family).await?;
     groups::plan_a_party(family, data).await?;
     posts::write_all(family).await?;
     files::add(family, &data.join("papers")).await?;
     files::tell_story(&family.bob, data).await?;
+    attachments::add(family).await?;
     letters::hand_in(family, &data.join("letters")).await?;
     keepsakes::keep(family, &data.join("papers")).await?;
     mail::fill(family, post, &samples).await?;
@@ -261,6 +291,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
         tracing::warn!("The wiki is not complete: {error:#}");
     }
     mail::arrivals::fill(family, post, &samples).await?;
+    filing::fill(&family.bob, &data.join("papers")).await?;
     pretend_ai::move_in(&family.bob).await
 }
 

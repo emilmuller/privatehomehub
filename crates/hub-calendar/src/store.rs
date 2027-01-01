@@ -1,11 +1,11 @@
-//! Calendars and events in one database: the one of the family, or the private one of a person or a circle.
+//! The calendars and events that the same people see: the family, a person or a circle.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_colors::Hue;
 use hub_contacts::Tie;
 use hub_dates::read::KnownPerson;
-use hub_home::{Home, HomeConnection, Preview, Tables};
+use hub_home::{Crossing, ForPeople, Home, HomeConnection, Tables};
 use hub_postgres::{quote_name, quote_text};
 use hub_protocol::{
     Audience,
@@ -26,7 +26,7 @@ use uuid::Uuid;
 use crate::{CalendarError, Result, follow::Seen, suggest::Before};
 
 /// The server relies on these. The AI can add to the tables and reshape everything else.
-static TABLES: Tables = Tables::new(
+pub static TABLES: Tables = Tables::new(
     || sqlx::migrate!(),
     "_calendar_migrations",
     &[
@@ -77,6 +77,7 @@ static TABLES: Tables = Tables::new(
         ("connected_events", "events", "ARRAY"),
         ("connected_events", "mark", "text"),
         ("connected_events", "problem", "text"),
+        ("connected_events", "attached", "boolean"),
         ("imported_events", "calendar_id", "uuid"),
         ("imported_events", "uid", "text"),
         ("imported_events", "mark", "text"),
@@ -86,7 +87,11 @@ static TABLES: Tables = Tables::new(
         ("links", "to_id", "uuid"),
         ("links", "attributes", "jsonb"),
     ],
-);
+)
+.for_people(&[
+    ForPeople { table: "events", title: "Events", about: "What is in your calendars", kind: "event" },
+    ForPeople { table: "calendars", title: "Calendars", about: "Your calendars, with their colors", kind: "calendar" },
+]);
 
 #[derive(Clone)]
 pub struct Store {
@@ -122,7 +127,6 @@ pub struct Row {
     pub version: i64,
     pub updated_at: Timestamp,
     pub people: Vec<Participant>,
-    pub about: Vec<Uuid>,
     pub meeting: Option<Uuid>,
 }
 
@@ -153,7 +157,6 @@ impl Row {
             version: 1,
             updated_at: Timestamp::now(),
             people: vec![],
-            about: vec![],
             meeting: None,
         };
         row.set(details);
@@ -174,7 +177,6 @@ impl Row {
         self.status = details.status;
         self.reminders = details.reminders;
         self.people = details.people;
-        self.about = details.about;
         self.meeting = details.meeting;
     }
 
@@ -213,7 +215,6 @@ impl Row {
             reminders: self.reminders.clone(),
             people: self.people.clone(),
             guests: None,
-            about: self.about.clone(),
             meeting: self.meeting,
         }
     }
@@ -239,11 +240,8 @@ const EVENT: &str = "select e.id, to_jsonb(e) || jsonb_build_object(
         'people', coalesce((
             select jsonb_agg(jsonb_build_object('person', l.from_id, 'reply', coalesce(l.attributes->>'reply', 'waiting'))
                 order by l.created_at, l.id)
-            from links l join entities p on p.id = l.from_id
-            where l.to_id = e.id and l.relation = 'attends' and p.kind <> 'contact'), '[]'),
-        'about', coalesce((
-            select jsonb_agg(l.to_id order by l.created_at, l.id)
-            from links l where l.from_id = e.id and l.relation = 'is about'), '[]'))
+            from links l join people p on p.id = l.from_id
+            where l.to_id = e.id and l.relation = 'attends' and p.at_home), '[]'))
     from events e join entities n on n.id = e.id";
 
 const CALENDAR: &str = "select c.id, to_jsonb(c) || jsonb_build_object('name', n.name)
@@ -288,21 +286,8 @@ fn readable<T: DeserializeOwned>(rows: Vec<(Uuid, Json<Value>)>) -> Vec<T> {
 }
 
 impl Store {
-    /// Gets a database ready. Cheap after the first time, so it is done for every request: going back to an old
-    /// restore point can take the tables away while the hub runs.
-    pub async fn open(home: Home, audience: Audience) -> Result<Self> {
-        let store = Self { home, audience };
-        Preview::none(async {
-            if let Some(missing) = TABLES.missing(&store.home).await? {
-                let is_new = !store.has_table("calendars").await?;
-                missing.bring().await?;
-                if is_new {
-                    store.add_first_calendars().await?;
-                }
-            }
-            Ok(store)
-        })
-        .await
+    pub fn new(home: Home, audience: Audience) -> Self {
+        Self { home, audience }
     }
 
     /// Whose calendars these are.
@@ -319,13 +304,14 @@ impl Store {
         Ok(self.home.location().await?.and_then(|location| location.country))
     }
 
-    /// Whether there is a table or a view with this name.
-    pub async fn has_table(&self, name: &str) -> Result<bool> {
+    /// Whether there is a view with this name.
+    pub async fn has_view(&self, name: &str) -> Result<bool> {
+        let there = self.home.with(&[name]).await?;
         let found = sqlx::query_scalar("select to_regclass($1) is not null").bind(quote_name(name));
-        Ok(found.fetch_one(&mut *self.connection().await?).await?)
+        Ok(found.fetch_one(&mut *there.connection().await?).await?)
     }
 
-    async fn add_first_calendars(&self) -> Result<()> {
+    pub async fn add_first_calendars(&self) -> Result<()> {
         let calendar = |name: &str, color: Hue, icon: Option<&str>, content| CalendarDetails {
             name: name.into(),
             description: String::new(),
@@ -389,7 +375,7 @@ impl Store {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         let query = "insert into offered_calendars (provider, name) values ($1, $2)
-            on conflict (provider) do update set name = excluded.name
+            on conflict (seen_by, provider) do update set name = excluded.name
             where offered_calendars.name is distinct from excluded.name
             returning old.provider is null, old.name";
         let changed: Option<(bool, Option<String>)> =
@@ -459,13 +445,21 @@ impl Store {
         Ok(())
     }
 
-    /// Takes away a calendar that is with other people from now on. Whoever cannot see it any more does not find it or
-    /// what is in it among the last changes either.
-    pub async fn give_away_calendar(&self, id: Uuid) -> Result<()> {
+    /// Deletes a calendar that another home doesn't share any more. It leaves nothing here, not even among the last changes,
+    /// because nobody can get back what is no longer theirs to see.
+    pub async fn forget_calendar(&self, id: Uuid) -> Result<()> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
-        let mut gone: Vec<Uuid> =
-            sqlx::query_scalar("select id from events where calendar_id = $1").bind(id).fetch_all(&mut *tx).await?;
+        // The other home can have deleted some of its events before.
+        let mut gone: Vec<Uuid> = sqlx::query_scalar(
+            "select id from events where calendar_id = $1
+             union
+             select (coalesce(was, became) ->> 'id')::uuid from hub.changes
+             where seen_by = hub.writes() and tab = 'events' and $1::text in (was ->> 'calendar_id', became ->> 'calendar_id')",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
         gone.push(id);
         sqlx::query("delete from calendars where id = $1").bind(id).execute(&mut *tx).await?;
         hub_home::forget_about(&mut tx, &gone).await?;
@@ -534,11 +528,12 @@ impl Store {
         Ok(readable(rows))
     }
 
-    /// Contacts in this database that somebody has linked with one of these events as if they lived here. The AI does that,
-    /// and whoever sees this event sees the contact as well. Everything else is in [`hub_contacts::Ties`].
+    /// Whoever somebody has linked with one of these events although they are not at home. The AI does that, and so does
+    /// somebody who moves out. Whoever sees this event sees them as well, if they know them. Everything else is in [`hub_contacts::Ties`].
     pub async fn linked_contacts(&self, events: &[Uuid]) -> Result<Vec<Tie>> {
-        let links = "select l.from_id as contact, l.to_id as thing from links l join entities c on c.id = l.from_id
-            where l.to_id = any($1) and l.relation = 'attends' and c.kind = 'contact' order by l.created_at, l.id";
+        let links = "select l.from_id as contact, l.to_id as thing from links l
+            where l.to_id = any($1) and l.relation = 'attends'
+              and not exists (select from people p where p.id = l.from_id and p.at_home) order by l.created_at, l.id";
         let links: Vec<(Uuid, Uuid)> =
             sqlx::query_as(links).bind(events).fetch_all(&mut *self.connection().await?).await?;
         Ok(links.into_iter().map(|(contact, event)| Tie::new(contact, event)).collect())
@@ -648,7 +643,7 @@ impl Store {
         sqlx::query(
             "insert into imported_events (calendar_id, uid, mark)
              select $1, * from unnest($2::text[], $3::text[])
-             on conflict (calendar_id, uid) do update set mark = excluded.mark",
+             on conflict (seen_by, calendar_id, uid) do update set mark = excluded.mark",
         )
         .bind(calendar)
         .bind(names)
@@ -719,71 +714,46 @@ impl Store {
 
     /// Like [`Store::apply`], and returns what takes the changes back.
     pub async fn change(&self, changes: Vec<Change>) -> Result<Vec<Back>> {
-        self.change_and_forget(changes, false).await
-    }
-
-    /// Like [`Store::change`], for events that are with other people from now on. Whoever cannot see them any more does
-    /// not find what is deleted among the last changes either.
-    pub async fn give_away(&self, changes: Vec<Change>) -> Result<Vec<Back>> {
-        self.change_and_forget(changes, true).await
-    }
-
-    async fn change_and_forget(&self, changes: Vec<Change>, forgets: bool) -> Result<Vec<Back>> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
-        let mut back = vec![];
-        for change in &changes {
-            back.push(match change {
-                Change::Add(row) => Back::Remove(row.id, row.version),
-                Change::Update(row) => {
-                    let stored: Option<(Uuid, Json<Value>)> =
-                        sqlx::query_as(AssertSqlSafe(format!("{EVENT} where e.id = $1")))
-                            .bind(row.id)
-                            .fetch_optional(&mut *tx)
-                            .await?;
-                    let stored: Row = readable(stored.into_iter().collect()).pop().ok_or(CalendarError::Conflict)?;
-                    Back::Return(Box::new(Row { version: stored.version + 1, ..stored }))
-                }
-                Change::Delete(id) => Back::Restore(whole(&mut tx, *id).await?),
-            });
-            make(&mut tx, change).await?;
-        }
-        if forgets {
-            let gone = changes.iter().filter_map(|change| match change {
-                Change::Delete(id) => Some(*id),
-                Change::Add(_) | Change::Update(_) => None,
-            });
-            hub_home::forget_about(&mut tx, &gone.collect::<Vec<_>>()).await?;
-        }
+        let back = make_all(&mut tx, &changes).await?;
         tx.commit().await?;
-        back.reverse();
         Ok(back)
     }
 
-    /// Takes changes back: all of them or none. If they moved something, whatever goes from here is only with other people
-    /// again, and nothing about it stays among the last changes.
-    pub async fn go_back(&self, back: Vec<Back>, has_moved: bool) -> Result<()> {
+    /// Like [`Store::change`], for events that are with other people from now on: what happens here, and then what happens
+    /// `to` them. Whoever cannot see them any more doesn't find them among the last changes either.
+    pub async fn hand_over(&self, leave: &[Change], to: &Self, arrive: &[Change]) -> Result<(Vec<Back>, Vec<Back>)> {
+        let mut tx = Crossing::begin(&self.home, &to.home).await?;
+        let left = make_all(&mut tx, leave).await?;
+        let gone = leave.iter().filter_map(|change| match change {
+            Change::Delete(id) => Some(*id),
+            Change::Add(_) | Change::Update(_) => None,
+        });
+        hub_home::forget_about(&mut tx, &gone.collect::<Vec<_>>()).await?;
+        tx.arrive().await?;
+        let arrived = make_all(&mut tx, arrive).await?;
+        tx.end().await?;
+        Ok((left, arrived))
+    }
+
+    /// Takes changes back: all of them or none.
+    pub async fn go_back(&self, back: Vec<Back>) -> Result<()> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
-        let mut gone = vec![];
-        for step in back {
-            match step {
-                Back::Remove(id, version) => {
-                    gone.push(id);
-                    let removed = sqlx::query("delete from events where id = $1 and version = $2");
-                    if removed.bind(id).bind(version).execute(&mut *tx).await?.rows_affected() == 0 {
-                        return Err(CalendarError::Conflict);
-                    }
-                }
-                Back::Return(row) => make(&mut tx, &Change::Update(*row)).await?,
-                Back::Restore(whole) => restore(&mut tx, whole).await?,
-            }
-        }
-        if has_moved {
-            hub_home::forget_about(&mut tx, &gone).await?;
-        }
+        take_back(&mut tx, back).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// The same for what [`hand_over`](Store::hand_over) has done, from where the events are now to where they were.
+    pub async fn hand_back(&self, back: Vec<Back>, to: &Self, theirs: Vec<Back>) -> Result<()> {
+        let mut tx = Crossing::begin(&self.home, &to.home).await?;
+        let gone = take_back(&mut tx, back).await?;
+        hub_home::forget_about(&mut tx, &gone).await?;
+        tx.arrive().await?;
+        take_back(&mut tx, theirs).await?;
+        Ok(tx.end().await?)
     }
 
     /// Makes several changes that belong together: all of them happen or none.
@@ -797,22 +767,10 @@ impl Store {
         Ok(())
     }
 
-    /// Makes sure people can be linked to in this database. Everyone lives in the one of the family.
-    pub async fn know_people(&self, family: &Home, people: &[Uuid]) -> Result<()> {
-        if self.audience == Audience::Home {
-            return Ok(());
-        }
-        for id in people {
-            if let Some(person) = family.person(*id).await? {
-                self.home.ensure_person(person.id, &person.name).await?;
-            }
-        }
-        Ok(())
-    }
-
     pub async fn known_people(&self) -> Result<Vec<KnownPerson>> {
         let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
-            "select e.id, e.name, p.birthday::text from people p join entities e on e.id = p.id order by e.name",
+            "select e.id, e.name, p.birthday::text from people p join entities e on e.id = p.id
+             where p.at_home order by e.name",
         )
         .fetch_all(&mut *self.connection().await?)
         .await?;
@@ -826,7 +784,7 @@ impl Store {
     }
 
     pub async fn set_birthday(&self, person: Uuid, birthday: Option<Date>) -> Result<()> {
-        let changed = sqlx::query("update people set birthday = $2::text::date where id = $1")
+        let changed = sqlx::query("update people set birthday = $2::text::date where id = $1 and at_home")
             .bind(person)
             .bind(birthday.map(|day| day.to_string()))
             .execute(&mut *self.connection().await?)
@@ -841,7 +799,12 @@ impl Store {
 
     /// What a view behind a live calendar shows. The AI writes these views, so they can only read and not take long.
     pub async fn live_days(&self, view: &str) -> Result<Vec<LiveDay>> {
-        let mut connection = self.connection().await?;
+        let there = match self.audience {
+            Audience::Home => self.home.with(&[view]).await?,
+            // Otherwise the birthdays of the family would be in everybody's own calendar as well.
+            _ => self.home.room().await?,
+        };
+        let mut connection = there.connection().await?;
         let mut tx = connection.begin().await?;
         sqlx::raw_sql("set transaction read only; set local statement_timeout = '3s'").execute(&mut *tx).await?;
         let select = format!("select to_jsonb(v) from {} v limit 5000", quote_name(view));
@@ -887,6 +850,48 @@ pub(crate) async fn make(tx: &mut PgConnection, change: &Change) -> Result<()> {
     Ok(())
 }
 
+/// Makes changes and returns what takes them back.
+async fn make_all(tx: &mut PgConnection, changes: &[Change]) -> Result<Vec<Back>> {
+    let mut back = vec![];
+    for change in changes {
+        back.push(match change {
+            Change::Add(row) => Back::Remove(row.id, row.version),
+            Change::Update(row) => {
+                let stored: Option<(Uuid, Json<Value>)> =
+                    sqlx::query_as(AssertSqlSafe(format!("{EVENT} where e.id = $1")))
+                        .bind(row.id)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                let stored: Row = readable(stored.into_iter().collect()).pop().ok_or(CalendarError::Conflict)?;
+                Back::Return(Box::new(Row { version: stored.version + 1, ..stored }))
+            }
+            Change::Delete(id) => Back::Restore(whole(&mut *tx, *id).await?),
+        });
+        make(&mut *tx, change).await?;
+    }
+    back.reverse();
+    Ok(back)
+}
+
+/// Returns the events that are gone afterwards.
+async fn take_back(tx: &mut PgConnection, back: Vec<Back>) -> Result<Vec<Uuid>> {
+    let mut gone = vec![];
+    for step in back {
+        match step {
+            Back::Remove(id, version) => {
+                gone.push(id);
+                let removed = sqlx::query("delete from events where id = $1 and version = $2");
+                if removed.bind(id).bind(version).execute(&mut *tx).await?.rows_affected() == 0 {
+                    return Err(CalendarError::Conflict);
+                }
+            }
+            Back::Return(row) => make(&mut *tx, &Change::Update(*row)).await?,
+            Back::Restore(whole) => restore(&mut *tx, whole).await?,
+        }
+    }
+    Ok(gone)
+}
+
 /// The same as statements that need nothing else, for whoever wants to run them in their own way.
 pub fn written(change: &Change) -> Vec<String> {
     let (statements, given) = steps(change);
@@ -903,10 +908,8 @@ fn steps(change: &Change) -> (Vec<&'static str>, Value) {
     };
     let is_new = matches!(change, Change::Add(_));
     let people = if is_new { &[ADD_PEOPLE][..] } else { &[REMOVE_PEOPLE, ADD_PEOPLE] };
-    let things = if is_new { &[ADD_THINGS][..] } else { &[REMOVE_THINGS, ADD_THINGS] };
     let people = if is_new && row.people.is_empty() { &[] } else { people };
-    let things = if is_new && row.about.is_empty() { &[] } else { things };
-    ([first, people, things].concat(), json!(row))
+    ([first, people].concat(), json!(row))
 }
 
 const ADD_NAME: &str =
@@ -933,24 +936,19 @@ const CHANGE_NAME: &str =
 
 const DELETE_EVENT: &str = "delete from events where id = ($1::jsonb->>'id')::uuid";
 
-// These bring the links of an event in line with it. Links to things that do not exist are left out. Which contacts come is
-// for `guests` to say.
+// These bring the links of an event in line with it. Links to people who do not exist are left out. Who comes from outside
+// the home is for `guests` to say, and what is attached is in `hub-attachments`.
 const REMOVE_PEOPLE: &str = "delete from links where to_id = ($1::jsonb->>'id')::uuid and relation = 'attends'
-         and from_id not in (select id from entities where kind = 'contact')
+         and from_id in (select id from people where at_home)
          and from_id not in (select (p->>'person')::uuid from jsonb_array_elements($1::jsonb->'people') p)";
 
-const ADD_PEOPLE: &str = "insert into links (from_id, relation, to_id, attributes)
-     select n.id, 'attends', ($1::jsonb->>'id')::uuid, jsonb_build_object('reply', p->>'reply')
-     from jsonb_array_elements($1::jsonb->'people') p join entities n on n.id = (p->>'person')::uuid
-     on conflict (from_id, relation, to_id) do update set attributes = links.attributes || excluded.attributes";
-
-const REMOVE_THINGS: &str = "delete from links where from_id = ($1::jsonb->>'id')::uuid and relation = 'is about'
-         and to_id not in (select a::uuid from jsonb_array_elements_text($1::jsonb->'about') a)";
-
-const ADD_THINGS: &str = "insert into links (from_id, relation, to_id)
-     select ($1::jsonb->>'id')::uuid, 'is about', n.id
-     from jsonb_array_elements_text($1::jsonb->'about') a join entities n on n.id = a::uuid
-     on conflict do nothing";
+// The keys of the tables are not the same where the assistant works, so this doesn't name one.
+const ADD_PEOPLE: &str = "merge into links l
+     using (select n.id as person, ($1::jsonb->>'id')::uuid as event, jsonb_build_object('reply', p->>'reply') as said
+         from jsonb_array_elements($1::jsonb->'people') p join entities n on n.id = (p->>'person')::uuid) r
+     on l.from_id = r.person and l.relation = 'attends' and l.to_id = r.event
+     when matched then update set attributes = l.attributes || r.said
+     when not matched then insert (from_id, relation, to_id, attributes) values (r.person, 'attends', r.event, r.said)";
 
 /// An event and the changed occurrences that would be deleted with it.
 async fn whole(tx: &mut PgConnection, id: Uuid) -> Result<Whole> {

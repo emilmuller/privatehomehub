@@ -4,7 +4,7 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, MouseButton, Pixels, Role,
+    Anchor, AnyElement, App, Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, MouseButton, Role,
     SharedString, Stateful, StyleRefinement, Task, Window, div, px,
 };
 use hub_app::{
@@ -30,9 +30,6 @@ use crate::{
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// With less than this from side to side, the button for the calendar is only an icon, so that the name of the place has
-/// room.
-const ROOM_FOR_WORDS: Pixels = px(660.);
 const LIST_WIDTH: f32 = 320.;
 
 /// How long the last place stays while the forecast for a new one is on its way. After that, a ring says that it takes
@@ -98,7 +95,7 @@ impl WeatherPage {
             trouble: None,
             is_busy: false,
             stage,
-            keys: ListKeys::new(cx),
+            keys: ListKeys::new("Places", cx),
             _clock: every_minute(cx),
         }
     }
@@ -431,13 +428,9 @@ impl WeatherPage {
                     stage.turn_to(PAGES[at], cx);
                 });
             });
-            bar = bar.right(views.folds_below(620.));
+            bar = bar.right(views);
         }
-        let is_narrow = self.stage.read(cx).width().is_some_and(|width| width < ROOM_FOR_WORDS);
-        let button = |id: &'static str, name: &'static str| match is_narrow {
-            true => Button::icon_only(id, Icon::Calendar, name).opens_menu(),
-            false => Button::new(id, name).icon(Icon::Calendar).folds().opens_menu(),
-        };
+        let button = |id: &'static str, name: &'static str| Button::new(id, name).icon(Icon::Calendar).opens_menu();
         if !spot.calendars.is_empty() {
             let button = button("in-calendar", "Added to calendar").kind(Kind::Subtle);
             let (options, on_pick) = Self::deeds(spot, cx);
@@ -449,11 +442,8 @@ impl WeatherPage {
         }
         if spot.place.is_some() && spot.saved.is_none() {
             let followed = spot.clone();
-            let add = match is_narrow {
-                true => Button::icon_only("follow", Icon::Add, "Add to list"),
-                false => Button::new("follow", "Add to list").icon(Icon::Add).folds(),
-            };
-            let add = add.busy(self.is_busy).on_click(cx.listener(move |this, _, _, cx| this.follow(&followed, cx)));
+            let add = Button::new("follow", "Add to list").icon(Icon::Add).busy(self.is_busy);
+            let add = add.on_click(cx.listener(move |this, _, _, cx| this.follow(&followed, cx)));
             bar = bar.right(add);
         }
         let (this, spot) = (cx.entity().downgrade(), spot.clone());

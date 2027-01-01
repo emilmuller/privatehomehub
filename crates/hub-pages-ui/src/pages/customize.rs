@@ -4,7 +4,6 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, DragMoveEvent, Entity, Pixels, SharedString, Task, Window, WindowId, div, px,
 };
 use hub_activity_ui::Activity;
-use hub_add_ons_ui::AddOnsList;
 use hub_app::{Account, AskHub, Loaded, Part, Section, Seen, arrange, arrangement, can_undo, failure, on_arrangement};
 use hub_client::{
     Error, Session,
@@ -17,7 +16,7 @@ use hub_elements_ui::{Gallery, Half, Screens, ask_for_change, ask_to_remove};
 use hub_features_ui::Requests;
 use hub_ui::{
     ActiveStyle, AppIcon, AskName, Button, Card, Field, Icon, LineAbove, Notice, ON_OFF, OnGlass, Picked, Segmented,
-    StyledText, Tone, glass, high, menu, on_off, page, row, section,
+    StyledText, Tone, glass, high, menu, on_off, page, row, row_icon, section,
 };
 use uuid::Uuid;
 
@@ -31,16 +30,16 @@ pub const CUSTOMIZE: Section = Section::new("customize", "Customize", Icon::Name
 })
 .seen(Seen::Each)
 .setting()
+.also("change the app, change home page, tilpass")
 .parts(&[
-    Part::of("Feature requests", Icon::Idea),
-    Part::of(hub_add_ons_ui::PLACE, Icon::Named("homes")),
-    Part::of("Pages", Icon::Named("adjust")),
+    Part::of("Feature requests", Icon::Idea).also("suggest something, missing feature, build an app, make an app"),
+    Part::of("Pages", Icon::Named("adjust")).also("hide app, order of the apps, rename app, remove app, skjul app"),
     Part::of("Elements", Icon::Named("adjust")),
 ]);
 
 const LINE: Pixels = px(46.);
 const ONLY_YOU: &str = "Only you see these changes.";
-const FOR_EVERYONE: &str = "Everyone sees these changes.";
+const FOR_EVERYONE: &str = "Everyone at home sees these changes.";
 
 /// The pages of the app and everything that was changed about it. What the AI can do here people can do as well.
 struct Customizing {
@@ -55,8 +54,6 @@ struct Customizing {
     elements: Entity<Gallery>,
     /// What neither the app nor the assistant can do yet.
     requests: Entity<Requests>,
-    /// Pages from other homes.
-    add_ons: Entity<AddOnsList>,
     /// What people and the assistant changed about the app.
     activity: Entity<Activity>,
     /// The page that somebody drags, and the order there is while they do.
@@ -105,7 +102,6 @@ impl Customizing {
             just_now: Arrangement::default(),
             elements: cx.new(Gallery::new),
             requests: cx.new(Requests::new),
-            add_ons: cx.new(AddOnsList::new),
             activity: cx.new(|cx| Activity::of(Area::App, cx)),
             dragged: None,
             trouble: None,
@@ -400,7 +396,7 @@ impl Customizing {
             true => FOR_EVERYONE,
             false => ONLY_YOU,
         };
-        let front = Icon::Named("screen").size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let front = row_icon(Icon::Named("screen"), cx);
         let actions = whose.map(IntoElement::into_any_element).into_iter().chain([reset.into_any_element()]);
         let head = row(front, "Pages", words, actions.collect(), true, cx);
         Card::new()
@@ -465,7 +461,6 @@ impl Render for Customizing {
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(ask)
             .child(div().pt(px(8.)).child(self.requests.clone()))
-            .child(self.add_ons.clone())
             .child(self.pages(cx))
             .child(section("Elements", "", cx).child(self.elements.clone()))
             .child(section("Activity", "", cx).child(self.activity.clone()));

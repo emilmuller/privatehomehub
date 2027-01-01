@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: Only what has this in its name
+        description: Only what has one of these words in its name, or "dock" for all of the Dock ("dock sharp" on a screen with two pixels per point, "dock menus" for only its menus)
 
 permissions:
   contents: read
@@ -41,4 +41,4 @@ jobs:
           sleep 5
       - env:
           ONLY: ${{ inputs.only }}
-        run: ./mac-motion ${ONLY:+"$ONLY"} 2>&1
+        run: ./mac-motion $ONLY 2>&1

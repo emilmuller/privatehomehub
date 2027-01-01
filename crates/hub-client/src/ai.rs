@@ -3,20 +3,22 @@ use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEffort, AiEvent, AiInChat, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble,
-        AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseEffort,
-        ChooseForUse, ChooseLevel, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails,
-        FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation,
-        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Undone, Website,
+        AboutToWrite, AiEffort, AiEvent, AiInChat, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus,
+        AiTrouble, AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep,
+        ChooseEffort, ChooseForUse, ChooseLevel, ChooseModel, Content, Conversation, ConversationChange,
+        ConversationDetails, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround,
+        MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
+        ScheduleChange, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
         handling::{Handled, Handling},
+        team::Team,
     },
     changes::DeletedBy,
     data::ChatCopy,
     notices::Thing,
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
-    wiki::Topic,
+    wiki::{Topic, WikiMemo},
 };
 use jiff::Timestamp;
 use reqwest::Method;
@@ -255,9 +257,14 @@ impl Ai {
         self.with(Method::PATCH, &format!("/conversations/{id}"), change).await
     }
 
-    /// Undoing the change that comes back restores it.
-    pub async fn delete(&self, id: Uuid) -> Result<DeletedBy, Error> {
-        self.with(Method::DELETE, &format!("/conversations/{id}"), &()).await
+    /// What the wiki keeps from what somebody said there.
+    pub async fn memories(&self, id: Uuid) -> Result<Vec<WikiMemo>, Error> {
+        self.get(&format!("/conversations/{id}/memories")).await
+    }
+
+    /// `with_memories` also deletes what the wiki keeps from it. Undoing the change that comes back restores all of it.
+    pub async fn delete(&self, id: Uuid, with_memories: bool) -> Result<DeletedBy, Error> {
+        self.with(Method::DELETE, &format!("/conversations/{id}?with_memories={with_memories}"), &()).await
     }
 
     /// Writes to the AI. It interrupts what the AI is saying, unless the message says that it can wait.
@@ -269,6 +276,11 @@ impl Ai {
         let content = vec![Content::Text { text: text.into() }];
         let time_zone = Some(time_zone());
         self.send(conversation, &NewMessage { content, time_zone, ..Default::default() }).await
+    }
+
+    /// Lets a model that runs at home read what it needs for the next answer while someone is still writing.
+    pub async fn get_ready(&self, about: AboutToWrite) -> Result<(), Error> {
+        self.with(Method::PUT, "/ready", &about).await
     }
 
     /// Begins a new conversation with a message.
@@ -304,6 +316,11 @@ impl Ai {
         self.post(&format!("/projects/{project}/things"), &AddThings { things }).await
     }
 
+    /// Has a document read to the end, and what matters put into the wiki of those who can see it.
+    pub async fn read_for_the_wiki(&self, file: Uuid) -> Result<(), Error> {
+        self.post(&format!("/documents/{file}"), &()).await
+    }
+
     /// The thing itself stays.
     pub async fn take_out_of_project(&self, project: Uuid, thing: Uuid) -> Result<(), Error> {
         self.with(Method::DELETE, &format!("/projects/{project}/things/{thing}"), &()).await
@@ -322,6 +339,17 @@ impl Ai {
     /// The helpers of a conversation, the first one first.
     pub async fn helpers(&self, conversation: Uuid) -> Result<Vec<Helper>, Error> {
         self.get(&format!("/conversations/{conversation}/helpers")).await
+    }
+
+    /// Everybody who works on something together with this conversation, or with the one that it helps, and when each of
+    /// them did what.
+    pub async fn team(&self, conversation: Uuid) -> Result<Team, Error> {
+        self.get(&format!("/conversations/{conversation}/team")).await
+    }
+
+    /// The same for everything that goes on right now, or did within the last hour. What goes on comes first.
+    pub async fn at_work(&self) -> Result<Vec<Team>, Error> {
+        self.get("/at-work").await
     }
 
     /// Lets the AI go on after a problem or after it was stopped.
@@ -345,6 +373,11 @@ impl Ai {
     /// Tells the AI what to keep doing. It sets up the task by itself.
     pub async fn add_task(&self, task: &NewTask) -> Result<Schedule, Error> {
         self.post("/schedules", task).await
+    }
+
+    /// Whether this task from another hub was new here. It is paused at first.
+    pub async fn bring_schedule(&self, task: &Schedule) -> Result<bool, Error> {
+        self.post("/schedules/bring", task).await
     }
 
     /// Undoes what a task did in this conversation.
@@ -416,10 +449,11 @@ impl Ai {
         self.post("/notifications/read", &json!({ "ids": ids })).await
     }
 
-    /// Says which conversation somebody has in front of them here, or that it is none. The hub forgets it when the
-    /// connection of [`events`](Self::events) ends.
-    pub async fn looks_at(&self, conversation: Option<Uuid>) -> Result<(), Error> {
-        self.with(Method::PUT, "/in-view", &InView { conversation }).await
+    /// Says which conversations somebody has in front of them here. The hub forgets it when the connection of
+    /// [`events`](Self::events) ends.
+    pub async fn looks_at(&self, conversations: &[Uuid]) -> Result<(), Error> {
+        let (first, also) = conversations.split_at(conversations.len().min(1));
+        self.with(Method::PUT, "/in-view", &InView { conversation: first.first().copied(), also: also.to_vec() }).await
     }
 
     /// Lets the AI put the wikis in order now, the one of this person and the one of the family, instead of waiting until it
@@ -500,7 +534,12 @@ impl Ai {
         self.0.post(&format!("/ai{path}"), body).await
     }
 
-    async fn with<T: DeserializeOwned>(&self, method: Method, path: &str, body: &impl Serialize) -> Result<T, Error> {
+    pub(crate) async fn with<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, Error> {
         read(self.0.send(method, &format!("/ai{path}"), |request| request.json(body)).await?).await
     }
 }

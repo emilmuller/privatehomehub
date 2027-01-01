@@ -195,7 +195,7 @@ impl MailPage {
         let assistant = cx.new(|cx| Assistant::new(overview.clone(), cx));
         cx.observe(&assistant, |_, _, cx| cx.notify()).detach();
         let scroll = UniformListScrollHandle::new();
-        let keys = ListKeys::long(&scroll, cx);
+        let keys = ListKeys::long("Emails", &scroll, cx);
         keys.focus(window, cx);
         let mut this = Self {
             post,
@@ -228,7 +228,7 @@ impl MailPage {
             searches: None,
             scroll,
             keys,
-            places: ListKeys::new(cx),
+            places: ListKeys::new("Folders", cx),
             trouble: None,
             welcome: None,
             overview,
@@ -893,13 +893,17 @@ impl MailPage {
                 .size_full()
                 .scrolls()
                 .child(
+                    // It fills the page, so that the button for sending is always at the bottom.
                     div()
+                        .flex()
+                        .flex_col()
                         .w_full()
                         .max_w(px(780.))
+                        .min_h_full()
                         .mx_auto()
                         .px(PAGE_EDGE)
                         .pt(px(4.))
-                        .pb(px(40.))
+                        .pb(px(20.))
                         .child(writing.clone()),
                 )
                 .into_any_element(),

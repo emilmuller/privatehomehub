@@ -80,10 +80,12 @@ impl ChangedThing {
     pub fn source(&self) -> &'static str {
         match self.kind.as_str() {
             "file" | "folder" | "photo" | "video" | "album" => "files",
-            "mail" => "mail",
-            "wiki" => "wiki",
-            "post" => "posts",
+            "mail" | "rule" | "label" | "template" => "mail",
+            "wiki" | "skill" | "instructions" => "wiki",
+            "memo" => "memos",
+            "post" | "note" | "comment" => "posts",
             "conversation" => "conversations",
+            "scheduled_task" => "tasks",
             _ => "home",
         }
     }
@@ -94,6 +96,15 @@ impl ChangedThing {
         self.fields.extend((field.was != field.became).then_some(field));
         self
     }
+}
+
+/// Whether the hub can read such a thing out to whoever wants to see all that there is about it. Everything that people or
+/// the assistant write down has that. These are only kept: they can have a page of their own in the app, or none.
+pub fn has_entry(source: &str, kind: &str) -> bool {
+    !matches!(
+        (source, kind),
+        ("home", "automation" | "page" | "app menu") | ("mail", "rule" | "label" | "template") | ("posts", "comment")
+    )
 }
 
 impl From<&str> for Said {

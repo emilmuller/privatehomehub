@@ -2,7 +2,7 @@
 //! version that does not work, and leaves without its data.
 //!
 //! This installs a hub on the computer and removes it again, so it only runs where `HOMEHUB_TRY_SERVICE` names a folder
-//! with two versions, see `.github/workflows/service.yml`. **Never run it on a computer with a hub that somebody uses.**
+//! with three versions, see `.github/workflows/service.yml`. **Never run it on a computer with a hub that somebody uses.**
 
 use std::{
     env, fs,
@@ -25,6 +25,8 @@ const OLD: &str = "0.1.1";
 const NEW: &str = "0.1.2";
 /// No hub at all.
 const BROKEN: &str = "0.1.3";
+/// What a family could make of it, with a key and a table of its own. Its numbers have nothing to do with ours.
+const FORK: &str = "0.0.9";
 
 /// The first start of a hub downloads its database, and an update copies and checks everything.
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
@@ -81,6 +83,25 @@ async fn the_installed_hub_belongs_to_nobody_and_takes_care_of_itself() {
         assert!(!key.trim().is_empty());
     });
     step("closed for others");
+
+    // A hub that was installed before it could be reached directly has no rule for visitors.
+    #[cfg(windows)]
+    {
+        let rule = |what: &str| {
+            let words = ["advfirewall", "firewall", what, "rule", "name=Private Home Hub (web address)"];
+            Command::new("netsh").args(words).output().unwrap().status.success()
+        };
+        assert!(rule("show") && !hub_service::keeps_visitors_out());
+        assert!(rule("delete"));
+        let ask = "\"$((Get-NetConnectionProfile).NetworkCategory) $((Get-NetFirewallProfile -Name Public).Enabled)\"";
+        let told = Command::new("powershell").args(["-NoProfile", "-Command", ask]).output().unwrap();
+        let told = String::from_utf8_lossy(&told.stdout).into_owned();
+        let needs_rule = told.contains("Public") && told.contains("True");
+        assert_eq!(hub_service::keeps_visitors_out(), needs_rule, "{told}");
+        trial.installed(&["firewall"]);
+        assert!(rule("show") && !hub_service::keeps_visitors_out());
+        step(&format!("let visitors in, on a network that is {}", told.trim()));
+    }
 
     // The owner sees how it starts. Only an administrator changes that.
     let starts = session.starts_by_itself().await.unwrap().unwrap();
@@ -151,6 +172,22 @@ async fn the_installed_hub_belongs_to_nobody_and_takes_care_of_itself() {
     assert!(session.starts_by_itself().await.unwrap().unwrap().on);
     assert_eq!(session.hub_updates().await.unwrap().next.map(|next| next.version), Some(BROKEN.into()));
     step("installed again");
+
+    trial.hub(FORK, &["install"]);
+    let there = session.hub_updates().await.unwrap();
+    let last = there.last.unwrap();
+    assert_eq!((there.version.as_str(), last.from.as_str(), last.went_back), (FORK, NEW, None));
+    assert_eq!(read(&session, diary, &trial).await, "Today I moved in.");
+    // What we publish has a higher number, but another signature.
+    let found = session.look_for_hub_update().await;
+    assert!(found.is_err(), "{found:?}");
+    assert_eq!(session.hub_updates().await.unwrap().next, None);
+    trial.hub(NEW, &["install"]);
+    let back = session.hub_updates().await.unwrap();
+    let last = back.last.unwrap();
+    assert_eq!((back.version.as_str(), last.from.as_str(), last.went_back), (NEW, FORK, None));
+    assert_eq!(read(&session, diary, &trial).await, "Today I moved in.");
+    step("to a fork and back");
 
     trial.installed(&["uninstall"]);
     assert_eq!(hub_service::state(), None);

@@ -145,7 +145,7 @@ impl MapPage {
     }
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let keys = ListKeys::new(cx);
+        let keys = ListKeys::new("Places", cx);
         keys.focus(window, cx);
         let page = cx.entity().downgrade();
         let options = {
@@ -829,7 +829,7 @@ impl MapPage {
             let _ = this.update(cx, |this, cx| this.change(id, |place| place.name = name, cx));
             Task::ready(Ok(()))
         };
-        AskName::new("Rename place", "Name", "Save").now(now).ask(save, |(), _, _| {}, window, cx);
+        AskName::new("Rename place", "Name", "Rename").now(now).ask(save, |(), _, _| {}, window, cx);
     }
 
     /// Changes a saved place, here at once and then on the hub.

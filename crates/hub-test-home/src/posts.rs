@@ -21,7 +21,8 @@ const CHRISTMAS: &str = "So this is the plan for *Christmas Eve*, please shout i
 
 Rose brings the cloudberry cream. Everyone else brings a good appetite!";
 
-/// What the pretend assistant says about how long a note stays on the wall. `note` is what the hub asked, in small letters.
+/// What the pretend assistant says about how long a note stays on the wall, and when it is over after that. `note` is what
+/// the hub asked, in small letters.
 pub fn ends(note: &str) -> String {
     let now = ZonedDateTime::now();
     let (until, why) = match () {
@@ -30,8 +31,11 @@ pub fn ends(note: &str) -> String {
             now.date().saturating_add(1.day()).to_zoned_datetime(now.time_zone().clone()).unwrap_or(now),
             "It is about tonight",
         ),
-        () => return "stays".into(),
+        () => return "always".into(),
     };
+    if note.contains("does the note name a time") {
+        return "hours".into();
+    }
     format!("{}: {why}", until.strftime("%Y-%m-%d %H:%M"))
 }
 

@@ -8,18 +8,21 @@ use gpui_kit::{
     Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, SharedString, Task, Window, canvas, div, img, point, px,
     size, white,
 };
-use hub_app::{InTab, Thing, ask_where_to, did_not_work, keep_clear, online_aside, open, say_here};
+use hub_app::{InTab, Print, Thing, ask_where_to, did_not_work, keep_clear, online_aside, open, print_when, say_here};
 use hub_client::Error;
 use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Button, FileIcon, Icon, Picked, Scrolls, Sign, StyledText,
     motion::{Appears, Moving, USUAL},
-    open_menu, over_photo, progress_ring_on, tools_height,
+    open_menu, over_photo, progress_ring_on, shortcut, tools_height,
 };
+use hub_views::paper::{Picture, Sheet};
+use image::{RgbImage, codecs::jpeg::JpegEncoder};
 use uuid::Uuid;
 
 use crate::{
-    Bar, Fills, STRIP, Screen, Zoom, arrows, between, faint, filling, go_on, light_of, room, strip, tool, top_shade,
+    Bar, Fills, STRIP, Screen, Zoom, arrows, between, faint, filling, foot, go_on, light_of, room, strip, tool,
+    top_shade,
 };
 
 /// Lines on paper are easy to read at this width.
@@ -355,15 +358,25 @@ impl<S: Source> Looker<S> {
         self.work(Busy::Opening, opened, None, "Couldn't open the file.", cx);
     }
 
+    /// Puts a photo on paper. The program that opens a document prints it, too.
+    fn print(&mut self, cx: &mut Context<Self>) {
+        let Some(item) = self.shown().cloned() else { return };
+        let photo = if item.is_paper { None } else { self.source.picture(&item, 0, true, cx) };
+        let Some(photo) = photo else { return self.open_elsewhere(cx) };
+        print_when(async move { Ok(Sheet::pictures(item.title, &[on_paper(&photo)?])) }, cx);
+    }
+
     fn menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         if self.shown().is_none() {
             return;
         }
         let full = Icon::Named(if window.is_fullscreen() { "fullscreen-exit" } else { "fullscreen" });
-        let all: [(Picked, Does<S>); 4] = [
+        let printer = Icon::Named("printer");
+        let all: [(Picked, Does<S>); 5] = [
             (Picked::from("Save to your files").icon(Icon::Folder), |this, _, cx| this.keep(cx)),
             (Picked::from("Download").icon(Icon::Download), |this, _, cx| this.download(cx)),
             (Picked::from("Open in another app").icon(Icon::Named("apart")), |this, _, cx| this.open_elsewhere(cx)),
+            (Picked::from("Print").icon(printer).keys(shortcut("Ctrl+P")), |this, _, cx| this.print(cx)),
             (Picked::from("Full screen").icon(full).keys("F11").divided(), |_, window, _| window.toggle_fullscreen()),
         ];
         let (options, does): (Vec<Picked>, Vec<Does<S>>) = all.into_iter().unzip();
@@ -596,7 +609,8 @@ impl<S: Source> Looker<S> {
         let whole = window.viewport_size();
         let top = tools_height(window, cx);
         let count = self.items().len();
-        let below = if count > 1 { STRIP } else { 0. };
+        let foot = foot(window);
+        let below = foot + if count > 1 { STRIP } else { 0. };
         keep_clear(px(below + 10.), window, cx);
         let around = Bounds::new(
             point(px(12.), top + px(6.)),
@@ -696,6 +710,7 @@ impl<S: Source> Looker<S> {
             .overflow_hidden()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
+            .on_action(cx.listener(|this, _: &Print, _, cx| this.print(cx)))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| this.menu(event.position, window, cx)),
@@ -707,8 +722,21 @@ impl<S: Source> Looker<S> {
             .when(has_shade && has_tools, |this| this.child(top_shade().opacity(tools)))
             .when(has_tools, |this| {
                 let bar = self.bar(page, window, cx);
-                this.child(div().absolute().top_0().left_0().right_0().opacity(tools).child(bar))
+                this.child(div().absolute().inset_0().opacity(tools).child(bar))
             })
-            .children(strip.map(|strip| div().absolute().left_0().right_0().bottom_0().opacity(tools).child(strip)))
+            .children(
+                strip.map(|strip| div().absolute().left_0().right_0().bottom(px(foot)).opacity(tools).child(strip)),
+            )
     }
+}
+
+/// As every browser knows it, whatever the file is.
+fn on_paper(photo: &RenderImage) -> Result<Picture, Error> {
+    let size = photo.size(0);
+    let (width, height) = (size.width.0 as u32, size.height.0 as u32);
+    let colors = photo.as_bytes(0).unwrap_or_default().chunks_exact(4).flat_map(|dot| [dot[2], dot[1], dot[0]]);
+    let mut content = Vec::new();
+    let drawn = RgbImage::from_raw(width, height, colors.collect()).unwrap_or_default();
+    drawn.write_with_encoder(JpegEncoder::new_with_quality(&mut content, 92)).map_err(std::io::Error::other)?;
+    Ok(Picture { kind: "image/jpeg", content, is_wide: width > height })
 }

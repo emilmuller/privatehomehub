@@ -14,7 +14,8 @@ use crate::{
     check::{Doubt, Ground, doubt, proven},
     data::has_data,
     edit::{Draft, MOST_LINES, NewLine, Why},
-    instructions,
+    filing::repeats,
+    instructions::folder_for,
     overtaken::Since,
     page::{Cited, Cover, Line, Sight, Source, is_the_end_of, known_as, sources_by_id, text_of},
     refused, sources,
@@ -51,6 +52,14 @@ pub enum Place {
     Under(String),
 }
 
+/// Another line of the page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Other {
+    Number(u32),
+    /// What it says. A line that is new in the same go has no number yet that anyone could know.
+    Words(String),
+}
+
 /// One change to one line.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
@@ -62,7 +71,7 @@ pub enum Step {
         gap: bool,
         cites: Vec<Cite>,
         /// The line that says something else. A person decides then.
-        against: Option<u32>,
+        against: Option<Other>,
         check_on: Option<Date>,
     },
     Replace {
@@ -156,7 +165,7 @@ pub(crate) struct Known {
     pub source: Source,
     /// The wiki has it already. If it is gone by the time somebody writes, it must not come back.
     pub is_there: bool,
-    says: String,
+    pub says: String,
     version: Option<i64>,
 }
 
@@ -191,11 +200,20 @@ impl Wiki {
                 "Only a page about how you do something is written as one text. Everything else needs steps".into(),
             );
         }
-        if applies_to.is_some() {
+        if let Some(applies_to) = &applies_to {
             write.steps = line_by_line(write.steps);
             if write.page.is_none() && write.folder.as_deref().is_none_or(str::is_empty) {
-                write.folder = Some(instructions::FOLDER.into());
+                write.folder = Some(folder_for(applies_to).into());
             }
+        }
+        let mut notes = Vec::new();
+        if let Some((page, before)) = write.page.zip(before.as_ref())
+            && write.for_whom.is_none()
+            && write.folder.as_deref().is_some_and(|folder| known_as(folder) != known_as(&before.folder))
+            && self.put_by_hand().await?.contains(&page)
+        {
+            write.folder = None;
+            notes.push("It stays in the folder that it is in, because someone put it there.".into());
         }
         let known = self.look_up(&write, sight).await?;
         let new = write.steps.iter().filter_map(|step| match step {
@@ -206,8 +224,8 @@ impl Wiki {
         if let Err(WikiError::Refused(why)) = self.can_show(&new.collect::<Vec<_>>(), write.for_whom.is_some()).await {
             wrong.push(why);
         }
-        if write.needs_folder && write.page.is_none() && write.folder.as_deref().is_none_or(str::is_empty) {
-            wrong.push(self.which_folder(sight).await?);
+        if write.needs_folder && write.page.is_none() {
+            wrong.extend(self.which_folder(&write, sight).await?);
         }
         let mut draft = match write.page {
             Some(page) => Draft::of(&self.pool, page).await?,
@@ -233,7 +251,7 @@ impl Wiki {
             known,
             sources: HashMap::new(),
             behind: HashMap::new(),
-            notes: Vec::new(),
+            notes,
             wrong,
         };
         pen.hold(&mut draft).await?;
@@ -269,14 +287,14 @@ impl Wiki {
         if write.page.is_some() {
             draft.cover_with(covered(&draft.page.cover, &write, applies_to.as_ref())).await?;
         }
-        let is_listed = matches!(applies_to, None | Some(AppliesTo::WhenItFits));
+        let is_listed = applies_to.as_ref().is_none_or(AppliesTo::is_skill);
         if draft.about().is_none() && !draft.lines.is_empty() && is_listed {
             pen.notes.push("The page does not say yet what someone finds there. Add that with about.".into());
         }
         let (page, mut notes, sources) = (draft.page.id, pen.notes, pen.sources.into_values().collect::<Vec<_>>());
         if draft.lines.iter().all(|line| line.about) {
             if write.page.is_none() {
-                return Err(refused("A new page needs a line"));
+                return Err(refused("A new page needs a line. Add one, with what it says in text"));
             }
             draft.end_all().await?;
         }
@@ -303,19 +321,24 @@ impl Wiki {
         Ok(folders.filter(|folder| !folder.is_empty()).collect())
     }
 
-    async fn which_folder(&self, sight: Sight) -> Result<String> {
+    /// What is wrong with the folder of a new page. One that is called like the page says nothing, unless others are in it.
+    async fn which_folder(&self, write: &Write, sight: Sight) -> Result<Option<String>> {
+        const WIDE: &str = "take a name that fits more pages to come, such as People, House or Trips";
+        let folder = write.folder.as_deref().unwrap_or_default();
         let folders = self.folders(sight).await?;
-        Ok(match folders.is_empty() {
-            true => {
-                "A new page needs a folder. There are none yet, so take a name that fits more pages to come, such as \
-                     People, House or Trips"
-                    .into()
-            }
+        let is_there = folders.iter().any(|there| known_as(there) == known_as(folder));
+        let repeats = !is_there && write.name.as_deref().is_some_and(|name| repeats(folder, name));
+        if !folder.is_empty() && !repeats {
+            return Ok(None);
+        }
+        let which = if repeats { "The folder is called like the page" } else { "A new page needs a folder" };
+        Ok(Some(match folders.is_empty() {
+            true => format!("{which}. There are none yet, so {WIDE}"),
             false => {
                 let folders = folders.into_iter().collect::<Vec<_>>().join(", ");
-                format!("A new page needs a folder. There are {folders}")
+                format!("{which}. There are {folders}. If none of them fits, {WIDE}")
             }
-        })
+        }))
     }
 
     /// Everything that the lines are to rest on, as far as it can be seen from here, or why it cannot be.
@@ -393,7 +416,8 @@ impl Wiki {
 
     async fn known_source(&self, id: Uuid, sight: Sight) -> Result<Known> {
         let source = sources_by_id(&[id], &self.pool).await?.remove(&id);
-        let source = source.filter(|source| sight == Sight::All || !source.private).ok_or_else(no_source)?;
+        let is_there = |source: &Source| !source.is_deleted && (sight == Sight::All || !source.private);
+        let source = source.filter(is_there).ok_or_else(no_source)?;
         if let Some(key) = source.key() {
             let now = self.thing(&key, sight).await?;
             return Ok(Known { source, is_there: true, ..now });
@@ -553,7 +577,7 @@ impl Pen<'_> {
                     return Ok(None);
                 }
                 self.behind.insert(at.clone(), place.clone());
-                let against = against.map(|number| self.line(draft, number)).transpose()?.map(|line| line.id);
+                let against = against.as_ref().map(|other| self.other(draft, other)).transpose()?.map(|line| line.id);
                 let line = self.new_line(draft, text, cites, None)?;
                 let line = NewLine { gap: *gap, against, check_on: *check_on, ..line };
                 Ok(Some(draft.add(place, line).await?))
@@ -563,7 +587,7 @@ impl Pen<'_> {
                 if heading(text).is_none() && self.is_theirs(self.line(draft, *number)?, cites) =>
             {
                 let by = self.line(draft, *number)?.by_name.clone();
-                let (at, against) = (Place::Behind(*number), Some(*number));
+                let (at, against) = (Place::Behind(*number), Some(Other::Number(*number)));
                 let (text, cites, check_on) = (text.clone(), cites.clone(), *check_on);
                 let add = Step::Add { at, text, gap: false, cites, against, check_on };
                 let added = Box::pin(self.step(draft, &add)).await?;
@@ -712,6 +736,33 @@ impl Pen<'_> {
         let line = draft.lines.iter().find(|line| line.number == number as i32 && !line.about);
         let line = line.filter(|line| self.is_visible(line) || draft.is_new(line));
         line.ok_or_else(|| refused(format!("There is no line {number} any more. Read the page again")))
+    }
+
+    /// One that something can contradict.
+    fn other<'d>(&self, draft: &'d Draft, other: &Other) -> Result<&'d Line> {
+        let line = match other {
+            Other::Number(number) => self.line(draft, *number).map_err(|_| {
+                refused(format!(
+                    "There is no line {number} that against could mean. Name the line that says something else by all of its \
+                     words"
+                ))
+            })?,
+            Other::Words(words) => self.same(draft, words).ok_or_else(|| {
+                refused(format!(
+                    "No line says “{}”. In against, name the line that says something else by its number, or by all of its \
+                     words",
+                    begin(words)
+                ))
+            })?,
+        };
+        match heading(&line.text) {
+            None => Ok(line),
+            Some(_) => Err(refused(format!(
+                "Line {} is only the heading “{}”. In against, name the line under it that says something else",
+                line.number,
+                begin(&line.text)
+            ))),
+        }
     }
 
     /// One that the keeper may change.
@@ -1032,7 +1083,7 @@ fn line_by_line(steps: Vec<Step>) -> Vec<Step> {
                         text: line.text,
                         gap: if n == 0 { gap } else { line.gap },
                         cites: cites.clone(),
-                        against,
+                        against: against.clone(),
                         check_on,
                     });
                 }

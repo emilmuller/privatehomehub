@@ -29,7 +29,8 @@ pub fn init(cx: &mut App) {
         stand_on_wall: None,
         hub_here: None,
     };
-    hub_pages_ui::init(device, cx);
+    hub_pages_ui::is_on(device);
+    hub_pages_ui::init(cx);
     cx.observe_global::<SignedOut>(|cx| {
         if cx.global::<SignedOut>().0 {
             start_again();

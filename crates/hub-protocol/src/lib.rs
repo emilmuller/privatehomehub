@@ -2,14 +2,13 @@
 //!
 //! This crate does no I/O and knows nothing about encryption, so every other crate can depend on it cheaply.
 
-pub mod about;
 pub mod access;
 pub mod accounts;
 pub mod activity;
-pub mod add_ons;
 pub mod ai;
 pub mod apps;
 pub mod arrival;
+pub mod attachments;
 mod audience;
 mod away;
 pub mod background;
@@ -17,6 +16,7 @@ mod bytes;
 pub mod calendar;
 pub mod changes;
 pub mod chats;
+pub mod children;
 pub mod colors;
 pub mod connectors;
 pub mod contacts;
@@ -34,6 +34,7 @@ pub mod front;
 mod home_photos;
 pub mod homes;
 pub mod house;
+pub mod in_browser;
 mod key;
 pub mod known;
 mod known_look;
@@ -47,10 +48,13 @@ pub mod notices;
 pub mod papers;
 pub mod passkeys;
 mod place;
+pub mod plan;
 pub mod plugins;
 mod posts;
 mod problem;
 pub mod projects;
+mod reader;
+pub mod recovery;
 pub mod screens;
 pub mod search;
 pub mod setup;
@@ -63,11 +67,12 @@ mod talk;
 pub mod to_dos;
 pub mod updates;
 pub mod weather;
+pub mod web_address;
 pub mod wiki;
 pub mod wiki_data;
 
 pub use audience::{Audience, Chosen, Circle, DeletedCircle, EditCircle, KEEP_DELETED_CIRCLES, NewCircle, NoAudience};
-pub use away::{AWAY, FromAnywhere, NewWay, Place, RemoteAccess, WayHome};
+pub use away::{AWAY, ChooseRelay, FromAnywhere, NewRelay, NewWay, Place, RelayInUse, RemoteAccess, WayHome};
 pub use bytes::Bytes;
 pub use edit::{Crop, Edit, MOST_TILT};
 pub use era::{Era, PastEra};
@@ -80,7 +85,7 @@ pub use link::{HubLink, LinkError};
 pub use live::Changed;
 pub use messages::*;
 pub use names::{
-    NameError, clean_name, file_name, free_name, is_device, normalize_password, normalize_username, numbered,
+    NameError, clean_name, file_name, free_name, is_device, normalize_password, normalize_username, numbered, renamed,
     safe_name, split_name,
 };
 pub use place::{
@@ -89,6 +94,7 @@ pub use place::{
 };
 pub use posts::*;
 pub use problem::{Problem, ProblemCode};
+pub use reader::{AskedBy, Reader};
 pub use storage::*;
 pub use talk::*;
 
@@ -107,6 +113,11 @@ pub const NEARBY_KEY: &str = "key";
 
 /// Port for apps that somebody else made, unless the hub is told otherwise.
 pub const APPS_PORT: u16 = 7480;
+
+/// Where the hub answers browsers itself, with encryption, unless it is told otherwise.
+pub const WEB_PORT: u16 = 7447;
+/// Where the hub for trying things out does that.
+pub const TEST_HOME_WEB_PORT: u16 = 7449;
 
 /// Shortest password a hub accepts. The hub never sees the password, so apps enforce this.
 pub const MIN_PASSWORD_CHARS: usize = 10;

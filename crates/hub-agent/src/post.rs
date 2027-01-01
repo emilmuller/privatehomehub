@@ -10,7 +10,7 @@ use anyhow::Context;
 use bytes::Bytes;
 use futures::future::BoxFuture;
 use hub_ai::{Part, Reply, Stop, ToolCall, Usage};
-use hub_protocol::ai::{AiEvent, Effects};
+use hub_protocol::ai::AiEvent;
 use hub_words::shortened;
 use jiff::Timestamp;
 use serde_json::json;
@@ -101,7 +101,8 @@ pub struct Question {
 
 /// The part of the hub that opens and seals letters for the AI.
 pub trait Chats: Send + Sync {
-    fn shared_with(&self, account: Uuid) -> Vec<SharedChat>;
+    /// Without those that are locked for a child.
+    fn shared_with(&self, account: Uuid) -> BoxFuture<'_, Vec<SharedChat>>;
 
     fn neighbours(&self) -> Vec<Neighbour>;
 
@@ -109,7 +110,7 @@ pub trait Chats: Send + Sync {
     fn say(&self, chat: Uuid, text: String) -> anyhow::Result<()>;
 
     /// A file by its id, if it is for them.
-    fn sent(&self, to: Listener, id: Uuid) -> Option<SentFile>;
+    fn sent(&self, to: Listener, id: Uuid) -> BoxFuture<'_, Option<SentFile>>;
 
     /// What is in it. It has to fit into memory.
     fn fetch(&self, file: &SentFile) -> BoxFuture<'_, anyhow::Result<Bytes>>;
@@ -206,7 +207,7 @@ impl Post {
                 (id, None)
             }
         };
-        let mut bodies = vec![Body::Notice { text: notice, note: String::new(), effects: Effects::default() }];
+        let mut bodies = vec![Body::from_the_hub(notice, String::new())];
         if let Some(Question { choices, asked_from, schedule }) = question {
             let id = Uuid::now_v7();
             let input = json!({ "question": text, "choices": choices });

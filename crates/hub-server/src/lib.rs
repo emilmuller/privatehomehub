@@ -4,9 +4,11 @@ mod access;
 mod across;
 mod addresses;
 mod app;
+mod approvals;
 mod arrivals;
 mod auth;
 mod away;
+mod children;
 mod circles;
 mod config;
 mod control;
@@ -15,6 +17,7 @@ mod databases;
 mod diary;
 mod emergency;
 mod erase;
+mod front;
 mod hands;
 mod install;
 mod jobs;
@@ -27,14 +30,20 @@ mod passkeys;
 mod place;
 mod program;
 mod programs;
+mod recovery;
+mod relay;
 mod restore;
 mod run;
 mod secrets;
 mod set_up;
+mod sign_ins;
+mod silent;
+mod site;
 mod space;
 mod start_by_itself;
 mod throttle;
 mod trial;
+mod web_address;
 mod wiki_data;
 mod with_ai;
 mod work;
@@ -54,12 +63,14 @@ use hands::Inside;
 use hub_agent::Agents;
 use hub_calendar::Calendars;
 use hub_chat_ai::ChatAi;
-use hub_home::{Entry, Journal, PrivateHomes};
+use hub_crypto::recovery::Recovery;
+use hub_home::{Entry, Home, Journal, PrivateHomes};
 use hub_homes::Homes;
 use hub_index::Index;
+use hub_jobs::Jobs;
 use hub_keeper::Update;
 use hub_live::Live;
-use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
+use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, Role, normalize_username};
 use hub_vault::VaultError;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -76,9 +87,7 @@ pub use start_by_itself::StartByItself;
 pub use trial::{Trouble, first_questions};
 
 use app::{About, App};
-use away::Behind;
-use databases::Databases;
-use jobs::Jobs;
+use databases::{Beside, Databases};
 use nearby::Sign;
 use parts::Ground;
 use secrets::Secrets;
@@ -133,6 +142,9 @@ impl Hub {
         let programs = programs::of_this_hub();
         hub_backup::finish(&data)?;
         let secrets = Secrets::open(&data)?;
+        if let Err(error) = hub_backup::settle_smart_home(&data, &secrets.backup_key()?) {
+            tracing::error!("The restored smart home can't be used: {error:#}");
+        }
         let identity = secrets.identity()?;
 
         // Taken first: if another hub is already running here, nothing else should be touched.
@@ -147,6 +159,7 @@ impl Hub {
             configured: config.addresses.clone(),
             listen: address,
             setup_link_file: data.join(SETUP_LINK_FILE),
+            any_password_in_browsers: config.any_password_in_browsers,
         });
         let setup_link = prepare_setup(&databases, &about).await?;
         let key = about.key.to_string();
@@ -169,8 +182,8 @@ impl Hub {
         };
         let app = App::open(&ground, about).await?;
         let audiences = work::audiences(&databases, &app.chat_ai).await?;
-        let outside = app::outside(&app).into_make_service();
         let router = app::router(&app);
+        let outside = app::outside(&app, router.clone());
         let inside = Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() });
 
         // Up to here nobody has used this hub, and none of its own work has begun. So this is the last moment at which
@@ -178,11 +191,16 @@ impl Hub {
         prove(&data, programs, &inside, &databases, &journal).await?;
         app.open_to_homes(config);
         app.agents.give_hands(inside.clone());
-        app.away.start(Behind { door: router.clone(), for_browsers: passkeys::for_browsers(&app) }).await?;
+        app.away.start(router.clone()).await?;
+        app.site.start().await?;
+        app.front.start(outside.clone()).await;
+        app.web_address.start().await?;
 
         let handle = Handle::new();
         let tls = RustlsConfig::from_config(tls);
-        let outside = axum_server::from_tcp(apps_listener)?.handle(handle.clone()).serve(outside);
+        let outside = axum_server::from_tcp(apps_listener)?
+            .handle(handle.clone())
+            .serve(outside.into_make_service_with_connect_info::<SocketAddr>());
         let mut server = axum_server::from_tcp_rustls(listener, tls)?.handle(handle.clone());
         // An app has one connection for everything, so something large that has to wait must not hold up the rest.
         server.http_builder().http2().initial_connection_window_size(8 << 20);
@@ -220,7 +238,12 @@ impl Hub {
         self.app.restore.is_ready().await;
     }
 
-    /// The private databases of the people on this hub.
+    /// What everyone at home shares.
+    pub fn home(&self) -> &Home {
+        &self.databases.home
+    }
+
+    /// What belongs only to some of the people on this hub.
     pub fn private_homes(&self) -> &PrivateHomes {
         &self.databases.private_homes
     }
@@ -258,6 +281,9 @@ impl Hub {
         self.app.homes.stop().await;
         self.app.plugins.stop().await;
         self.app.away.stop().await;
+        self.app.site.stop();
+        self.app.web_address.stop().await;
+        self.app.front.stop().await;
         let served = self.server.await?.and(self.outside.await?);
         self.app.wikis.close().await;
         self.journal.finish().await;
@@ -337,9 +363,22 @@ fn write_private(path: &PathBuf, text: &str) -> io::Result<()> {
     io::Write::write_all(&mut options.open(path)?, text.as_bytes())
 }
 
+/// How somebody gets back into their account with the hub's own computer.
+#[derive(Debug)]
+pub enum WayBack {
+    Link(HubLink),
+    /// Works once the hub was on for so many hours.
+    Code {
+        code: String,
+        hours: u16,
+    },
+    /// Only they themselves and the contacts they chose can do that.
+    OnlyTheirs,
+}
+
 /// Things to do on the hub's own computer, next to the running server or without it.
 pub struct Maintenance {
-    databases: Databases,
+    databases: Beside,
     about: About,
 }
 
@@ -352,18 +391,32 @@ impl Maintenance {
             configured: config.addresses.clone(),
             listen: config.listen,
             setup_link_file: data.join(SETUP_LINK_FILE),
+            any_password_in_browsers: config.any_password_in_browsers,
         };
-        Ok(Self { databases: Databases::open(config, &data, &secrets, &Live::default()).await?, about })
+        Ok(Self { databases: Beside::open(config, &data, &secrets).await?, about })
     }
 
-    /// A link to choose a new password, for someone who forgot theirs.
-    pub async fn recover(&self, username: &str) -> anyhow::Result<HubLink> {
+    /// A way for someone who forgot their password to choose a new one.
+    ///
+    /// Whoever is at this computer must not get to what is private to somebody else with it. So it is only there for
+    /// children, whose parents can do the same in the app, and for the owner, because nobody else could give them their
+    /// hub back. The owner has days to deny it.
+    pub async fn recover(&self, username: &str) -> anyhow::Result<WayBack> {
+        let vault = &self.databases.vault;
         let username = normalize_username(username).map_err(|error| anyhow::anyhow!("the username {error}"))?;
-        let (secret, _) = self.databases.vault.recover_link(&username, None).await.map_err(|error| match error {
-            VaultError::NotFound => anyhow::anyhow!("there's no account with the username {username}"),
-            other => other.into(),
-        })?;
-        Ok(self.about.link(secret))
+        let (user, role) = vault
+            .role_of(&username)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("there's no account with the username {username}"))?;
+        match role {
+            Role::Child => Ok(WayBack::Link(self.about.link(vault.recover_link(&username, None).await?.0))),
+            Role::Owner => {
+                let (code, recovery) = Recovery::new_to_tell(&self.about.key);
+                let hours = vault.recovery_code_on_hub(user, recovery.proof()).await?;
+                Ok(WayBack::Code { code, hours })
+            }
+            _ => Ok(WayBack::OnlyTheirs),
+        }
     }
 
     pub async fn restore_points(&self) -> anyhow::Result<Vec<RestorePoint>> {

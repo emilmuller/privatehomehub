@@ -1,3 +1,4 @@
+use hub_home::Asking;
 use hub_protocol::Audience;
 use hub_wiki::{For, NewMemo};
 use jiff::Timestamp;
@@ -5,10 +6,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Work, sharing};
+use super::{Failure, Job, Output, Place, Request, Spot, Work, sharing};
 use crate::{
     account::WorksFor,
-    instructions,
+    instructions, keys,
     knowledge::{FOR_THE_HOME, name_of, who_said},
 };
 
@@ -17,7 +18,6 @@ pub struct RememberInput {
     /// One sentence that says everything by itself, with names instead of I and she.
     text: String,
     /// Their words that say so, copied exactly.
-    #[serde(default)]
     quote: String,
     /// Who may know it. Only the people of this conversation when left out.
     #[serde(default)]
@@ -25,10 +25,24 @@ pub struct RememberInput {
     /// The id of the open question that this answers, if there is one.
     #[serde(default)]
     answers: Option<Uuid>,
-    /// Only for what you should do from now on, as an order to you: “everything”, or what it is about, such as “mail” or
-    /// the address of one mail account.
+    /// Only for what you should do from now on, as an order to you: “everything”, or what it is about, such as “mail”, the
+    /// address of one mail account, or “project/” and the id of a project.
     #[serde(default)]
     applies_to: Option<String>,
+}
+
+/// Who can see it: whoever has what it applies to, such as a group with its project, and otherwise those that the AI
+/// chose. Nothing if that is only who is there.
+async fn spot(work: &Work, input: &RememberInput) -> Result<Option<Spot>, Failure> {
+    if let Some(words) = &input.applies_to
+        && let Some(topic) = instructions::topic_of(&work.account, words).await
+    {
+        return Ok(Some(topic.audience.into()));
+    }
+    match &input.visible_to {
+        Some(place) if !work.is_tidying() => Ok(Some(place.find(&work.account).await?)),
+        _ => Ok(None),
+    }
 }
 
 pub struct Remember;
@@ -37,8 +51,9 @@ impl Job for Remember {
     type Input = RememberInput;
     const NAME: &'static str = "remember";
     const ABOUT: &'static str = "Keeps a fact, wish, habit, plan or decision that a person told you and that will matter again, one \
-        for each call. Not for appointments, lists and other data, not for details of someone at home such as a \
-        personal number or a shoe size (facts.add in the group people), and not for what you found out or think yourself.";
+        for each call. Not for appointments, lists and other data, not for a detail of someone or something that \
+        people look up (save_field), not for passwords, codes and the numbers of cards, and not for what you found \
+        out or think yourself.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
@@ -47,16 +62,20 @@ impl Job for Remember {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let spot = match &input.visible_to {
-            Some(place) if !work.account.is_the_whole_home() => place.find(&work.account).await?,
-            _ => return Ok(None),
+        let Some(spot) = spot(work, input).await?.filter(|_| !work.account.is_the_whole_home()) else {
+            return Ok(None);
         };
         sharing(work, &[spot], |who| format!("Share this with {who}?"), input.text.clone()).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
+        keys::keep_none(account, &[&input.text]).await?;
         let is_private = work.is_private();
+        let place = match spot(work, &input).await? {
+            Some(spot) => Some(spot.made(account).await?),
+            None => None,
+        };
         let said = if work.is_elsewhere() {
             // What was said in the app of somebody else is not written down here. That app says so for the person.
             let WorksFor::Person { user, person } = account.works_for else { return Err(Failure("Not here".into())) };
@@ -79,10 +98,6 @@ impl Job for Remember {
                         .into(),
                 )
             })?
-        };
-        let place = match &input.visible_to {
-            Some(place) if !work.is_tidying() => Some(place.find(account).await?.made(account).await?),
-            _ => None,
         };
         let whose = match place {
             Some(Audience::Home) if account.shelf_of_the_home().is_some() => vec![FOR_THE_HOME],
@@ -138,8 +153,9 @@ pub struct Forget;
 impl Job for Forget {
     type Input = ForgetInput;
     const NAME: &'static str = "forget";
-    const ABOUT: &'static str = "Removes a memo, with everything in the wiki that rests on it, because the person asked \
-        for that or it was never true. When something has changed, remember what is true now instead.";
+    const ABOUT: &'static str = "Deletes a memo, with everything in the wiki and the tables that only rests on it, because \
+        the person asked for that or it was never true. changes.undo restores it for 30 days. When something has changed, \
+        remember what is true now instead.";
     const CHANGES: bool = true;
 
     fn title(_: &Self::Input) -> String {
@@ -149,7 +165,12 @@ impl Job for Forget {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let known = work.account.memo(input.id).await?;
         let (memo, secrecy) = known.ok_or_else(|| Failure("There is no such memo".into()))?;
-        work.account.hub.wikis.forget_memo(memo.id).await?;
+        let wikis = &work.account.hub.wikis;
+        match work.account.works_for {
+            WorksFor::Person { user, person } => wikis.delete_everywhere(Asking { user, person }, memo.id).await?,
+            // Everybody there can see what was said, and the note about it goes away in the chat.
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => wikis.forget_memo(memo.id).await?,
+        }
         Ok(Output::new("Removed from memory.", secrecy))
     }
 }

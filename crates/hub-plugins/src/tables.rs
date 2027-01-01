@@ -8,10 +8,14 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
     time::Duration,
 };
 
-use hub_home::{Home, HomeError, made_by};
+use hub_home::{
+    ForPeople, Home, HomeError, Tables as HubTables,
+    rooms::{Kept, until_kept},
+};
 use hub_postgres::{quote_name, quote_text};
 use hub_protocol::house::{COMMANDS, DeviceDetails, DeviceKind};
 use serde::Deserialize;
@@ -19,6 +23,8 @@ use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, types::Json};
 use tokio::{sync::Mutex, time::Instant};
 use uuid::Uuid;
+
+use crate::{layout, lent::Changes};
 
 /// What programs call the table with the devices.
 pub const DEVICES: &str = "devices";
@@ -96,11 +102,12 @@ impl Kind {
 }
 
 /// The columns of a device that a program fills.
-const OF_A_DEVICE: &[(&str, Kind)] = &[
+pub(crate) const OF_A_DEVICE: &[(&str, Kind)] = &[
     ("name", Kind::Text),
     ("kind", Kind::Text),
     ("what", Kind::Text),
     ("room", Kind::Text),
+    ("floor", Kind::Json),
     ("state", Kind::Text),
     ("is_on", Kind::Boolean),
     ("level", Kind::Number),
@@ -145,6 +152,7 @@ pub struct Tables {
     home: Home,
     plugin: Uuid,
     own: BTreeMap<String, TableAbout>,
+    changes: Arc<Changes>,
     state: Mutex<State>,
 }
 
@@ -161,8 +169,8 @@ struct State {
 }
 
 impl Tables {
-    pub fn new(home: Home, plugin: Uuid, own: BTreeMap<String, TableAbout>) -> Self {
-        Self { home, plugin, own, state: Mutex::default() }
+    pub fn new(home: Home, plugin: Uuid, own: BTreeMap<String, TableAbout>, changes: Arc<Changes>) -> Self {
+        Self { home, plugin, own, changes, state: Mutex::default() }
     }
 
     fn columns(&self, table: &str) -> Result<Vec<(&str, Kind)>, TableError> {
@@ -199,6 +207,7 @@ impl Tables {
             return Ok(());
         }
         self.furnish().await?;
+        self.changes.is_unclear();
         for table in self.names() {
             let written = self.read(table).await?;
             let keys = state.truth.get(table).into_iter().chain([&written]).flat_map(BTreeMap::keys).cloned().collect();
@@ -314,84 +323,62 @@ impl Tables {
     pub async fn clear(&self) -> Result<(), TableError> {
         let mut state = self.state.lock().await;
         *state = State::default();
-        let mut connection = self.home.connection().await?;
-        let mut tx = connection.begin().await?;
-        let mut statements =
-            vec!["delete from entities where id in (select id from house_devices where plugin = $1)".to_owned()];
-        statements.extend(self.own.keys().map(|table| format!("delete from {} where plugin = $1", quote_name(table))));
-        for statement in statements {
+        sqlx::query("delete from entities where id in (select id from house_devices where plugin = $1)")
+            .bind(self.plugin)
+            .execute(&mut *self.home.connection().await?)
+            .await?;
+        self.changes.is_unclear();
+        let own: Vec<&str> = self.own.keys().map(String::as_str).collect();
+        for name in &own {
             // The AI may have thrown the table out.
-            let mut step = tx.begin().await?;
-            match sqlx::query(AssertSqlSafe(statement)).bind(self.plugin).execute(&mut *step).await {
-                Ok(_) => step.commit().await?,
-                Err(error) => tracing::debug!("There is nothing to clear: {error}"),
+            if let Err(error) = self.change_own(Step::Clear { name }).await {
+                tracing::debug!("There is nothing to clear: {error}");
             }
         }
-        Ok(tx.commit().await?)
+        Ok(self.home.follows_no_longer(&own).await?)
     }
 
     async fn furnish(&self) -> Result<(), TableError> {
-        let mut connection = self.home.connection().await?;
-        mend_house(&self.home, &mut connection).await?;
-        for (name, table) in &self.own {
-            self.furnish_own(&mut connection, name, table).await?;
+        for (name, about) in &self.own {
+            self.change_own(Step::Make { name, about }).await?;
         }
+        let own: Vec<&str> = self.own.keys().map(String::as_str).collect();
+        self.home.follows_elsewhere(&own, &[]).await?;
         // Long enough for somebody who has moved a lamp to another room of Home Assistant, or lent it to a friend.
         sqlx::query(
             "delete from entities where id in (
                  select id from house_devices where plugin = $1 and missing_since < now() - interval '14 days')",
         )
         .bind(self.plugin)
-        .execute(&mut *connection)
+        .execute(&mut *self.home.connection().await?)
         .await?;
         Ok(())
     }
 
-    async fn furnish_own(
-        &self,
-        connection: &mut PgConnection,
-        name: &str,
-        table: &TableAbout,
-    ) -> Result<(), TableError> {
-        let there: Vec<String> = sqlx::query_scalar(
-            "select column_name::text from information_schema.columns where table_schema = 'public' and table_name = \
-             $1",
-        )
-        .bind(name)
-        .fetch_all(&mut *connection)
-        .await?;
-        let has = |column: &str| there.iter().any(|there| there == column);
-        if !there.is_empty() && !(has("plugin") && has("key")) {
-            return wrong(format!("There is another table called {name} already. Choose another name"));
-        }
-        if !there.is_empty() && table.columns.keys().all(|column| has(column)) {
-            return Ok(());
-        }
-        let quoted = quote_name(name);
-        let mut statements = format!(
-            "create table if not exists {quoted} (
-                 id uuid primary key default uuidv7(), plugin uuid not null, key text not null, unique (plugin, key));
-             comment on table {quoted} is {};",
-            quote_text(&format!(
-                "{} Filled by a plugin and read-only: changes made here are overwritten.",
-                table.about.trim()
-            )),
-        );
-        for (column, kind) in &table.columns {
-            let column = quote_name(column);
-            statements += &format!("alter table {quoted} add column if not exists {column} {};", kind.sql());
-        }
-        let mut tx = connection.begin().await?;
-        one_at_a_time(&mut tx).await?;
-        sqlx::raw_sql(AssertSqlSafe(statements)).execute(&mut *tx).await?;
-        self.home.announce_new_tables(&mut tx).await?;
-        Ok(tx.commit().await?)
+    async fn change_own(&self, step: Step<'_>) -> Result<(), TableError> {
+        until_kept(|| async {
+            let room = self.home.room().await?;
+            let mut connection = room.connection().await?;
+            let mut tx = connection.begin().await?;
+            let begun = room.begins(&mut tx).await?;
+            let has_changed = match step {
+                Step::Make { name, about } => make_own(&mut tx, name, about).await?,
+                Step::Write { name, rows, gone } => self.write_own(&mut tx, name, rows, gone).await.map(|()| true)?,
+                Step::Clear { name } => {
+                    let clear = format!("delete from {} where plugin = $1", quote_name(name));
+                    sqlx::query(AssertSqlSafe(clear)).bind(self.plugin).execute(&mut *tx).await?;
+                    true
+                }
+            };
+            Ok((if has_changed { room.keeps(tx, begun).await? } else { Kept::Yes }, ()))
+        })
+        .await
     }
 
     async fn read(&self, table: &str) -> Result<Rows, TableError> {
         let statement = if table == DEVICES {
             "select r.key, to_jsonb(r) - 'key' from (
-                 select key, their_name as name, kind, what, their_room as room, state, is_on, level, value, unit,
+                 select key, their_name as name, kind, what, their_room as room, their_floor as floor, state, is_on, level, value, unit,
                         target, mode, details, can, careful, reachable, minor
                  from house_devices where plugin = $1 and missing_since is null) r"
                 .to_owned()
@@ -400,9 +387,10 @@ impl Tables {
             let (columns, table) = (columns.join(", "), quote_name(table));
             format!("select r.key, to_jsonb(r) - 'key' from (select key, {columns} from {table} where plugin = $1) r")
         };
+        let home = if table == DEVICES { self.home.clone() } else { self.home.room().await? };
         let rows: Vec<(String, Json<Row>)> = sqlx::query_as(AssertSqlSafe(statement))
             .bind(self.plugin)
-            .fetch_all(&mut *self.home.connection().await?)
+            .fetch_all(&mut *home.connection().await?)
             .await?;
         Ok(rows
             .into_iter()
@@ -456,6 +444,9 @@ impl Tables {
                     return Err(error);
                 }
             }
+            if table == DEVICES {
+                self.changes.add(self.plugin, new.iter().map(|(key, _)| key).chain(&gone));
+            }
             let written = state.written.entry(table.clone()).or_default();
             gone.iter().for_each(|key| drop(written.remove(key)));
             for (key, row) in new {
@@ -477,46 +468,58 @@ impl Tables {
                 row.into()
             })
             .collect();
+        if table != DEVICES {
+            return self.change_own(Step::Write { name: table, rows: &rows, gone }).await;
+        }
         let mut connection = self.home.connection().await?;
         let mut tx = connection.begin().await?;
-        if table == DEVICES {
-            self.write_devices(&mut tx, rows, gone).await?;
-        } else {
-            let columns = self.columns(table)?;
-            let table = quote_name(table);
-            if !gone.is_empty() {
-                let delete = format!("delete from {table} where plugin = $1 and key = any($2)");
-                sqlx::query(AssertSqlSafe(delete)).bind(self.plugin).bind(gone).execute(&mut *tx).await?;
-            }
-            if !rows.is_empty() {
-                let list = |form: &dyn Fn(&str, Kind) -> String| {
-                    columns.iter().map(|(name, kind)| form(&quote_name(name), *kind)).collect::<Vec<_>>().join(", ")
-                };
-                let insert = format!(
-                    "insert into {table} (plugin, key, {}) select $1, r.* from jsonb_to_recordset($2) r (key text, {})
-                     on conflict (plugin, key) do update set {}",
-                    list(&|name, _| name.into()),
-                    list(&|name, kind| format!("{name} {}", kind.sql())),
-                    list(&|name, _| format!("{name} = excluded.{name}")),
-                );
-                let insert = sqlx::query(AssertSqlSafe(insert)).bind(self.plugin).bind(Json(rows));
-                insert.execute(&mut *tx).await.map_err(|error| match &error {
-                    // Such as a date that is none.
-                    sqlx::Error::Database(database) if database.code().is_some_and(|code| code.starts_with("22")) => {
-                        TableError::Wrong(database.message().into())
-                    }
-                    _ => error.into(),
-                })?;
-            }
-        }
+        self.write_devices(&mut tx, rows, gone).await?;
         Ok(tx.commit().await?)
+    }
+
+    async fn write_own(
+        &self,
+        tx: &mut PgConnection,
+        table: &str,
+        rows: &[Value],
+        gone: &[String],
+    ) -> Result<(), TableError> {
+        let columns = self.columns(table)?;
+        let table = quote_name(table);
+        if !gone.is_empty() {
+            let delete = format!("delete from {table} where plugin = $1 and key = any($2)");
+            sqlx::query(AssertSqlSafe(delete)).bind(self.plugin).bind(gone).execute(&mut *tx).await?;
+        }
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let list = |form: &dyn Fn(&str, Kind) -> String| {
+            columns.iter().map(|(name, kind)| form(&quote_name(name), *kind)).collect::<Vec<_>>().join(", ")
+        };
+        let insert = format!(
+            "insert into {table} (plugin, key, {}) select $1, r.* from jsonb_to_recordset($2) r (key text, {})
+             on conflict (plugin, key) do update set {}",
+            list(&|name, _| name.into()),
+            list(&|name, kind| format!("{name} {}", kind.sql())),
+            list(&|name, _| format!("{name} = excluded.{name}")),
+        );
+        let insert = sqlx::query(AssertSqlSafe(insert)).bind(self.plugin).bind(Json(rows));
+        insert.execute(tx).await.map_err(|error| match &error {
+            // Such as a date that is none.
+            sqlx::Error::Database(database) if database.code().is_some_and(|code| code.starts_with("22")) => {
+                TableError::Wrong(database.message().into())
+            }
+            _ => error.into(),
+        })?;
+        Ok(())
     }
 
     async fn write_devices(&self, tx: &mut PgConnection, rows: Vec<Value>, gone: &[String]) -> Result<(), TableError> {
         if !gone.is_empty() {
             // It may only be away for a while, and people have connected things with it.
             sqlx::query(
-                "update house_devices set missing_since = now(), reachable = false where plugin = $1 and key = any($2)",
+                "update house_devices set missing_since = now(), reachable = false, silent_since = coalesce(silent_since, now())
+                 where plugin = $1 and key = any($2)",
             )
             .bind(self.plugin)
             .bind(gone)
@@ -539,7 +542,6 @@ impl Tables {
             let ids: Vec<Uuid> = new.iter().map(|_| Uuid::now_v7()).collect();
             let names: Vec<&str> = new.iter().map(|row| row["name"].as_str().unwrap_or_default()).collect();
             let keys: Vec<&str> = new.iter().map(|row| row["key"].as_str().unwrap_or_default()).collect();
-            let rooms: Vec<Option<&str>> = new.iter().map(|row| row["room"].as_str()).collect();
             sqlx::query(
                 "insert into entities (id, kind, name) select id, 'device', name from unnest($1::uuid[], $2::text[]) \
                  n (id, name)",
@@ -549,19 +551,18 @@ impl Tables {
             .execute(&mut *tx)
             .await?;
             sqlx::query(
-                "insert into house_devices (id, plugin, key, their_name, room, their_room)
-                 select id, $1, key, name, room, room
-                 from unnest($2::uuid[], $3::text[], $4::text[], $5::text[]) n (id, key, name, room)",
+                "insert into house_devices (id, plugin, key, their_name)
+                 select id, $1, key, name from unnest($2::uuid[], $3::text[], $4::text[]) n (id, key, name)",
             )
             .bind(self.plugin)
             .bind(&ids)
             .bind(&keys)
             .bind(&names)
-            .bind(&rooms)
             .execute(&mut *tx)
             .await?;
         }
-        // What somebody here has called it, or where they have put it, counts more than what it is called there.
+        layout::follow(tx, self.plugin, &rows).await?;
+        // What somebody here has called it counts more than what it is called there.
         sqlx::query(
             "update entities e set name = r.name, updated_at = now()
              from jsonb_to_recordset($2) r (key text, name text) join house_devices d on d.plugin = $1 and d.key = r.key
@@ -574,16 +575,17 @@ impl Tables {
         sqlx::query(
             "update house_devices d set
                  their_name = r.name,
-                 room = case when d.room is not distinct from d.their_room then r.room else d.room end,
                  their_room = r.room,
+                 their_floor = r.floor,
                  changed_at = case when (d.state, d.is_on, d.mode) is distinct from (r.state, r.is_on, r.mode)
                                    then now() else d.changed_at end,
                  kind = r.kind, what = r.what, state = r.state, is_on = r.is_on, level = r.level, value = r.value,
                  unit = r.unit, target = r.target, mode = r.mode, details = coalesce(r.details, '{}'),
                  can = coalesce(r.can, '{}'), careful = coalesce(r.careful, '{}'),
-                 reachable = coalesce(r.reachable, true), minor = coalesce(r.minor, false), missing_since = null
+                 reachable = coalesce(r.reachable, true),
+                 silent_since = case when not r.reachable then coalesce(d.silent_since, now()) end, minor = coalesce(r.minor, false), missing_since = null
              from jsonb_to_recordset($2) r (
-                 key text, name text, kind text, what text, room text, state text, is_on boolean,
+                 key text, name text, kind text, what text, room text, floor jsonb, state text, is_on boolean,
                  level double precision, value double precision, unit text, target double precision, mode text,
                  details jsonb, can text[], careful text[], reachable boolean, minor boolean)
              where d.plugin = $1 and d.key = r.key",
@@ -596,41 +598,109 @@ impl Tables {
     }
 }
 
-/// Two at the same time would both find that a table is not there and make it.
-async fn one_at_a_time(tx: &mut PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("select pg_advisory_xact_lock(hashtext('hub-plugins'))").execute(tx).await.map(drop)
-}
+/// The table with the devices of all plugins.
+static HOUSE: HubTables = HubTables::new(
+    || sqlx::migrate!("./house"),
+    "_house_migrations",
+    &[
+        ("house_devices", "plugin", "uuid"),
+        ("house_devices", "key", "text"),
+        ("house_floors", "id", "uuid"),
+        ("house_floors", "rank", "double precision"),
+        ("house_rooms", "floor", "uuid"),
+        ("house_rooms", "rank", "double precision"),
+        ("house_places", "device", "uuid"),
+        ("house_places", "room", "uuid"),
+        ("house_places", "chosen", "boolean"),
+    ],
+)
+.for_people(&[
+    ForPeople {
+        table: "house_devices",
+        title: "Devices",
+        about: "Lamps, sensors and everything else in your smart home, as it is right now",
+        kind: "device",
+    },
+    ForPeople { table: "house_rooms", title: "Rooms", about: "The rooms of your home", kind: "room" },
+    ForPeople { table: "house_floors", title: "Floors", about: "The floors that the rooms are on", kind: "floor" },
+]);
 
-const HOUSE: &str = include_str!("house.sql");
+/// What nobody looks for, and what changes with every click on a lamp.
+const NOT_FOUND: &[&str] = &[
+    "key",
+    "state",
+    "is_on",
+    "level",
+    "value",
+    "unit",
+    "target",
+    "mode",
+    "details",
+    "can",
+    "careful",
+    "reachable",
+    "minor",
+    "hidden",
+    "changed_at",
+    "their_name",
+    "their_room",
+    "their_floor",
+    "missing_since",
+    "silent_since",
+    "from_smart_home",
+];
 
-/// Makes the table with the devices, or brings back what is missing of it.
-pub async fn furnish_house(home: &Home, connection: &mut PgConnection) -> Result<(), HomeError> {
-    home.brings("house", || made_by([HOUSE]));
-    let mut tx = connection.begin().await?;
-    one_at_a_time(&mut tx).await?;
-    sqlx::raw_sql(HOUSE).execute(&mut *tx).await?;
-    home.announce_new_tables(&mut tx).await?;
-    Ok(tx.commit().await?)
-}
-
-/// The same while the hub runs, when mostly nothing is missing. Even then, furnishing has to wait for everybody who reads
-/// the table, and everybody who wants to read it waits for that. So this looks first.
-pub async fn mend_house(home: &Home, connection: &mut PgConnection) -> Result<(), HomeError> {
-    let columns: Vec<&str> = HOUSE.lines().filter_map(column_of).collect();
-    let is_whole: bool = sqlx::query_scalar(
-        "select to_regclass('public.house_devices_key_idx') is not null and $1::text[] <@ array(
-             select attname::text from pg_attribute
-             where attrelid = to_regclass('public.house_devices') and attnum > 0 and not attisdropped)",
-    )
-    .bind(columns)
-    .fetch_one(&mut *connection)
+/// Puts the table with the devices into the hub's database.
+pub async fn furnish(home: &Home) -> Result<(), HomeError> {
+    HOUSE.furnish(home).await?;
+    home.leave_out_of_search(&[
+        ("house_devices", NOT_FOUND),
+        ("house_floors", &["rank"]),
+        ("house_rooms", &["rank"]),
+        ("house_places", &["*"]),
+    ])
     .await?;
-    if is_whole { Ok(()) } else { furnish_house(home, connection).await }
+    home.follows_elsewhere(&["house_devices"], &["device"]).await
 }
 
-/// The column that a line of `house.sql` adds.
-fn column_of(line: &str) -> Option<&str> {
-    line.strip_prefix("alter table house_devices add column if not exists ")?.split(' ').next()
+/// Something that happens to the plugin's own tables. They are like those that the assistant makes.
+#[derive(Clone, Copy)]
+enum Step<'a> {
+    Make { name: &'a str, about: &'a TableAbout },
+    Write { name: &'a str, rows: &'a [Value], gone: &'a [String] },
+    Clear { name: &'a str },
+}
+
+/// False if it is there already.
+async fn make_own(tx: &mut PgConnection, name: &str, table: &TableAbout) -> Result<bool, TableError> {
+    let there: Vec<String> = sqlx::query_scalar(
+        "select column_name::text from information_schema.columns where table_schema = 'public' and table_name = $1",
+    )
+    .bind(name)
+    .fetch_all(&mut *tx)
+    .await?;
+    let has = |column: &str| there.iter().any(|there| there == column);
+    if !there.is_empty() && !(has("plugin") && has("key")) {
+        return wrong(format!("There is another table called {name} already. Choose another name"));
+    }
+    if !there.is_empty() && table.columns.keys().all(|column| has(column)) {
+        return Ok(false);
+    }
+    let quoted = quote_name(name);
+    let mut statements = format!(
+        "create table if not exists {quoted} (
+             id uuid primary key default uuidv7(), plugin uuid not null, key text not null, unique (plugin, key));
+         comment on table {quoted} is {};",
+        quote_text(&format!(
+            "{} Filled by a plugin and read-only: changes made here are overwritten.",
+            table.about.trim()
+        )),
+    );
+    for (column, kind) in &table.columns {
+        statements += &format!("alter table {quoted} add column if not exists {} {};", quote_name(column), kind.sql());
+    }
+    sqlx::raw_sql(AssertSqlSafe(statements)).execute(tx).await?;
+    Ok(true)
 }
 
 fn same(one: &Value, other: &Value) -> bool {
@@ -649,13 +719,22 @@ fn same_row(one: &Row, other: &Row) -> bool {
     one.len() == other.len() && one.iter().all(|(name, value)| other.get(name).is_some_and(|known| same(value, known)))
 }
 
+/// Whether nothing is different but numbers that a device measures all the time.
 fn only_measured(one: &Row, other: &Row) -> bool {
     let without = |row: &Row| {
         let mut row = row.clone();
-        row.remove("value");
+        // Which number it is makes no difference here, but whether there is one does.
+        if let Some(value) = row.get_mut("value") {
+            *value = Value::Null;
+        }
+        if let Some(Value::Object(details)) = row.get_mut("details") {
+            for (_, number) in details.iter_mut().filter(|(name, _)| ["power", "battery"].contains(&name.as_str())) {
+                *number = Value::Null;
+            }
+        }
         row
     };
-    one.contains_key("value") && other.contains_key("value") && same_row(&without(one), &without(other))
+    same_row(&without(one), &without(other))
 }
 
 /// So that a device looks the same whether the program said something obvious or not.
@@ -702,15 +781,6 @@ fn check_device(key: &str, device: &mut Row) -> Result<(), TableError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_column_of_the_house_is_looked_for() {
-        let looked_for: Vec<_> = HOUSE.lines().filter_map(column_of).collect();
-        assert_eq!(looked_for.len(), HOUSE.matches("add column").count());
-        let missed: Vec<_> =
-            OF_A_DEVICE.iter().filter(|(name, _)| *name != "name" && !looked_for.contains(name)).collect();
-        assert!(missed.is_empty(), "{missed:?}");
-    }
 
     fn row(value: Value) -> Row {
         value.as_object().cloned().unwrap()

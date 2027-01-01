@@ -93,6 +93,7 @@ const PAUSE: Duration = Duration::from_millis(900);
 /// A right click is not a selection: its menu is about the row under the pointer, and what is beside the list stays.
 #[derive(Clone)]
 pub struct ListKeys {
+    name: SharedString,
     focus: FocusHandle,
     scroll: ScrollHandle,
     /// The selected row is another one, and may be out of view.
@@ -103,8 +104,10 @@ pub struct ListKeys {
 }
 
 impl ListKeys {
-    pub fn new(cx: &mut App) -> Self {
+    /// `name` says what is in the list to those who can't see it, such as "Chats".
+    pub fn new(name: impl Into<SharedString>, cx: &mut App) -> Self {
         Self {
+            name: name.into(),
             focus: cx.focus_handle().tab_stop(true).tab_index(0),
             scroll: ScrollHandle::new(),
             is_new: Rc::default(),
@@ -114,8 +117,8 @@ impl ListKeys {
     }
 
     /// For a long list, whose rows are only drawn while they are in view. The page scrolls it to the selected row itself.
-    pub fn long(list: &UniformListScrollHandle, cx: &mut App) -> Self {
-        Self { scroll: list.0.borrow().base_handle.clone(), ..Self::new(cx) }
+    pub fn long(name: impl Into<SharedString>, list: &UniformListScrollHandle, cx: &mut App) -> Self {
+        Self { scroll: list.0.borrow().base_handle.clone(), ..Self::new(name, cx) }
     }
 
     /// For `track_scroll` of what the rows are in.
@@ -137,12 +140,20 @@ impl ListKeys {
         self.is_new.set(true);
     }
 
+    /// For a screen reader it is a list, unless it already is something else, and it reads the selected row while the keys
+    /// go to the list.
     pub fn around<E: InteractiveElement>(
         &self,
-        list: E,
+        mut list: E,
         rows: Rows,
         on_key: impl Fn(ListKey, &mut Window, &mut App) + 'static,
     ) -> E {
+        let element = list.interactivity();
+        element.element_id.get_or_insert_with(|| (&self.focus).into());
+        if element.a11y_role().is_none() {
+            element.set_a11y_role(Role::List);
+            element.set_a11y_label(self.name.clone());
+        }
         let keys = self.clone();
         list.track_focus(&self.focus).on_key_down(move |event: &KeyDownEvent, window, cx| {
             let with = event.keystroke.modifiers;
@@ -284,7 +295,10 @@ impl ListKeys {
     /// window is about it is of the accent color, see [`main_row`](crate::main_row).
     pub fn row(&self, row: Stateful<Div>, is_selected: bool, cx: &App) -> Stateful<Div> {
         let row = marked(row, is_selected, cx).role(Role::ListItem).aria_selected(is_selected);
-        if is_selected { row.child(self.mark(cx)) } else { row }
+        if !is_selected {
+            return row;
+        }
+        row.aria_active_descendant_of(&self.focus).child(self.mark(cx))
     }
 
     /// The same as a [`side_item_with`](crate::side_item_with) for something that can be selected.
@@ -326,7 +340,10 @@ impl ListKeys {
                 let by = way_to(bounds, scroll.bounds());
                 if by != px(0.) {
                     let offset = scroll.offset();
-                    scroll.set_offset(point(offset.x, offset.y - by));
+                    let y = offset.y - by;
+                    // Above the first rows there may be a heading, which nobody could get to with the keys.
+                    let is_near_top = by < px(0.) && -y < bounds.size.height * 4.;
+                    scroll.set_offset(point(offset.x, if is_near_top { px(0.) } else { y }));
                     window.request_animation_frame();
                 }
             },

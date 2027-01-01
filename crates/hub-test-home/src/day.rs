@@ -10,6 +10,10 @@ const NATURES: &[(&str, &str)] = &[
     ("boiler", "VH"),
     ("mountains", "OA"),
     ("lisbon", "A"),
+    ("holiday", "A"),
+    ("cabin", "A"),
+    ("sleepover", "A"),
+    ("ill", "I"),
     ("class trip", "H"),
     ("movie night", "H"),
     ("pizza night", "H"),
@@ -43,10 +47,11 @@ pub fn line(facts: &str) -> String {
         let (name, rest) = line.strip_prefix("Their child ")?.split_once(", without them: ")?;
         Some((name, plan(rest)?))
     });
+    let others = child.is_some() || facts.contains("Others at home have events");
     let mut said = match plans.as_slice() {
-        [] if child.is_some() => format!("Nothing planned for you {day}."),
+        [] if others => format!("Nothing planned for you {day}."),
         [] => format!("Nothing planned {day}."),
-        [only] if child.is_some() => format!("{only} is your only event {day}."),
+        [only] if others => format!("{only} is your only event {day}."),
         [only] => format!("{only} is the only event {day}."),
         [first, last] => format!("{first} {day}, then {last}."),
         [first, .., last] => format!("{first} is the first event {day}, and {last} is the last."),

@@ -7,7 +7,8 @@ use gpui_kit::{
 use hub_app::go_to_screen;
 use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{
-    ActiveStyle, Avatar, HomeTile, StyledText, TILE_ROW, Tick, high, region, smooth, tile_more, tile_name, tile_words,
+    ActiveStyle, Avatar, HomeTile, LEAST_FACE, Reachable, StyledText, TILE_ROW, Tick, high, region, smooth, tile_faces,
+    tile_more, tile_name, tile_words,
 };
 use hub_views::calendar::ahead::{Beside, Found, date, details, done, in_view, near, tasks_of};
 use jiff::{ZonedDateTime, civil::Date};
@@ -49,10 +50,11 @@ pub(crate) fn event(
         .rounded(px(10.))
         .hover(|this| this.bg(style.colors.subtle_hover))
         .active(|this| this.bg(style.colors.subtle_pressed))
+        .reachable(cx)
         .on_click(open(&occurrence))
         .child(edge(&color, cx))
         .child(tile_words(title, below, cx))
-        .children((wide >= FACES).then(|| faces(&people, 3)).flatten())
+        .children((wide >= FACES).then(|| faces(&people, 3, cx)).flatten())
         .children(end)
 }
 
@@ -69,10 +71,10 @@ fn edge(color: &str, cx: &App) -> Div {
     div().flex_none().w(px(4.)).h(px(32.)).rounded_full().bg(Tint::of(color, &cx.style()).plain)
 }
 
-fn faces(people: &[Person], most: usize) -> Option<Div> {
-    let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(22.));
-    let faces: Vec<_> = people.iter().take(most).map(face).collect();
-    (!faces.is_empty()).then(|| div().flex().flex_none().gap(px(3.)).children(faces))
+fn faces(people: &[Person], most: usize, cx: &App) -> Option<Div> {
+    let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id);
+    let faces: Vec<_> = people.iter().map(face).collect();
+    (!faces.is_empty()).then(|| tile_faces(faces, most, LEAST_FACE, cx))
 }
 
 /// What is left to do of what this screen puts into the calendar, such as the chores. None if it has nothing there, and

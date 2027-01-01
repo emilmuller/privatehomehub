@@ -32,10 +32,10 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, Icon, Notice, Scrolls, StyledText, Tone, fold_arrow,
-    motion::Appears, note_width, progress_ring, row, section, smooth,
+    ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, Icon, Notice, Reachable, Scrolls, StyledText, Tone,
+    fold_arrow, note_width, progress_ring, row, row_icon, section, smooth,
 };
-use hub_views::models::{sources::Source, uses::Pays};
+use hub_views::models::{ranked, sources::Source, uses::Pays};
 
 use adding::Adding;
 use models::Details;
@@ -83,6 +83,8 @@ pub struct Setup {
     at_home: Vec<AiProvider>,
     adding: Option<Adding>,
     details: Option<Details>,
+    /// The model that somebody drags, and the settings as they are while they do.
+    dragged: Option<(String, AiSettings)>,
     /// Another service for the web search that still needs something.
     choosing: Option<Choosing>,
     /// The models that find things, as soon as somebody wants to see what is advanced.
@@ -139,10 +141,10 @@ impl Setup {
         let trouble = self.search.as_ref().and_then(|search| search.read(cx).trouble()).filter(|_| !is_open);
         let (icon, color) = match &trouble {
             Some(_) => (Icon::Warning, style.colors.waiting_text),
-            None => (Icon::Settings, style.colors.accent_text),
+            None => (Icon::Settings, style.colors.text_secondary),
         };
         let line = row(
-            icon.size(px(20.)).text_color(color),
+            row_icon(icon, cx).text_color(color),
             "Advanced",
             trouble.unwrap_or_else(|| "Search models".into()),
             vec![fold_arrow(is_open, px(16.), cx)],
@@ -153,6 +155,8 @@ impl Setup {
             .id("advanced")
             .rounded(style.metrics.card_radius)
             .hover(|this| this.bg(style.colors.subtle_hover))
+            .as_button("Advanced", cx)
+            .aria_expanded(is_open)
             .on_click(cx.listener(|this, _, _, cx| this.show_advanced(!this.is_advanced, cx)))
             .child(line);
         div().pt(px(12.)).flex().flex_col().child(Card::new().flush().child(line)).child(
@@ -210,6 +214,7 @@ impl Setup {
             at_home: Vec::new(),
             adding: None,
             details: None,
+            dragged: None,
             choosing: None,
             search,
             is_advanced: false,
@@ -280,7 +285,11 @@ impl Setup {
                         this.troubles.clear();
                         cx.emit(Changed);
                     }
-                    Err(error) => this.problem = Some(explain(&error, cx)),
+                    Err(error) => {
+                        this.problem = Some(explain(&error, cx));
+                        // What was shown before the hub agreed is wrong now.
+                        this.load(cx);
+                    }
                 }
                 cx.notify();
             },
@@ -311,7 +320,7 @@ impl Setup {
             uses,
             now: &uses.home,
             by: ChosenBy::Home,
-            models: settings.models.iter().map(|model| (model.name.clone(), Pays::Home)).collect(),
+            models: ranked(settings).into_iter().map(|model| (model.name.clone(), Pays::Home)).collect(),
             spent: self.spending.ready().map(|spending| &spending.uses),
             on_pick: Rc::new(on_pick),
         };
@@ -330,7 +339,7 @@ impl Setup {
             };
             let connect = Button::new(("source", index), "Connect")
                 .on_click(cx.listener(move |this, _, window, cx| this.add(source, window, cx)));
-            let icon = icon_of(source).size(px(20.)).text_color(style.colors.accent_text);
+            let icon = row_icon(icon_of(source), cx);
             row(icon, source.name(), about, vec![connect.into_any_element()], count + index == 0, cx)
         });
         let gets = div().px(CARD_EDGE).text_caption(&style).max_w(note_width(&style)).child(WHAT_A_PROVIDER_GETS);
@@ -363,7 +372,7 @@ impl Setup {
                 body.child(self.sources(Vec::new(), cx)).child(self.advanced(cx))
             }
             Some(settings) => body
-                .child(self.models(settings, cx))
+                .child(self.ranking(settings, cx))
                 .children(self.tasks(settings, cx))
                 .child(self.standins(settings, cx))
                 .child(self.services(settings, cx))
@@ -402,13 +411,12 @@ impl Setup {
                     .max_w_full()
                     .child(self.adding(adding, cx))
                     .child(self.trouble())
-                    .appears("adding")
                     .into_any_element(),
             ),
             None if self.settings.ready().is_none() => Some(self.waiting(cx)),
             None => {
                 let sources = div().w_full().max_w(px(620.)).child(self.sources(Vec::new(), cx));
-                Some(sources.appears("sources").into_any_element())
+                Some(sources.into_any_element())
             }
         };
         let is_asking = self.adding.as_ref().is_some_and(Adding::is_asking) || self.is_saving;
@@ -434,8 +442,7 @@ impl Setup {
                             .gap(px(6.))
                             .child(div().pb(px(16.)).child(AssistantIcon::new("setup", px(60.)).working(is_asking)))
                             .child(div().text_title(&style).child(title))
-                            .child(div().text_note(&style).text_center().child(words))
-                            .appears("title"),
+                            .child(div().text_note(&style).text_center().child(words)),
                     )
                     .children(below),
             )
@@ -445,6 +452,10 @@ impl Setup {
 
 impl Render for Setup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Dropped, wherever that was.
+        if self.dragged.is_some() && !cx.has_active_drag() {
+            self.dropped(cx);
+        }
         match self.place {
             Place::Page => self.as_a_page(cx),
             Place::Welcome => self.as_a_welcome(cx),

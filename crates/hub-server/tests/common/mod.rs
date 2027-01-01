@@ -17,13 +17,20 @@ use std::{
 use futures::{Stream, StreamExt};
 use hub_client::{
     Error, Hub as FoundHub, Session, SignUp,
-    protocol::{BackupOverview, Changed, HubLink, NewBackup, PlaceConfig, ProblemCode},
+    protocol::{Audience, BackupOverview, Changed, HubLink, NewBackup, PlaceConfig, ProblemCode, tables::SetField},
 };
+use hub_home::{Home, HomeError, rooms::Kept};
+use hub_live::Live;
 use hub_postgres::Engine;
 use hub_server::{Config, Hub};
-use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
+use hub_vault::Vault;
+use sqlx::{
+    AssertSqlSafe, Connection, Decode, PgConnection, Postgres, Type,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 use tempfile::TempDir;
 use tokio::runtime::Builder;
+use uuid::Uuid;
 
 pub struct TestHub {
     pub config: Config,
@@ -63,6 +70,13 @@ impl Drop for Folder {
 /// What a test prints when it fails. `RUST_LOG` can ask for more.
 const LOG: &str = "warn,hub_server=info,hub_messenger=debug,hub_homes=debug,hub_bridge=debug";
 
+pub fn log() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| LOG.into()))
+        .with_test_writer()
+        .try_init();
+}
+
 impl TestHub {
     pub async fn start() -> Self {
         Self::start_on("127.0.0.1:0").await
@@ -73,10 +87,7 @@ impl TestHub {
     }
 
     pub async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
-        let _ = tracing_subscriber::fmt()
-            .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| LOG.into()))
-            .with_test_writer()
-            .try_init();
+        log();
         let folder = tempfile::tempdir().unwrap();
         let mut config = config(folder.path(), "127.0.0.1:0");
         change(&mut config);
@@ -118,9 +129,49 @@ impl TestHub {
         Self { config, running, folder }
     }
 
-    /// The home database, as the AI sees it.
+    /// The hub's database as everyone at home sees it.
     pub async fn home(&self) -> PgConnection {
-        connect(&ai_role(self.folder.path()).database("home")).await
+        connect(&sees(self.folder.path(), Uuid::nil())).await
+    }
+
+    /// The same, the way an account or a group sees it.
+    pub async fn private(&self, whose: Uuid) -> PgConnection {
+        connect(&sees(self.folder.path(), whose)).await
+    }
+
+    /// Does this like the assistant, which may also make tables. For everyone at home, or what is private to `whose`.
+    pub async fn assists(&self, whose: Option<Uuid>, script: &str) {
+        let kept = self.tries(whose, script).await.unwrap_or_else(|error| panic!("{error}: {script}"));
+        assert!(matches!(kept, Kept::Yes), "{kept:?}: {script}");
+    }
+
+    /// The same, for what may not work.
+    pub async fn tries(&self, whose: Option<Uuid>, script: &str) -> Result<Kept, HomeError> {
+        let room = self.room(whose).await;
+        let mut connection = room.connection().await?;
+        let mut tx = connection.begin().await?;
+        let begun = room.begins(&mut tx).await?;
+        sqlx::raw_sql(AssertSqlSafe(script.to_owned())).execute(&mut *tx).await?;
+        room.keeps(tx, begun).await
+    }
+
+    /// The first value that the assistant finds with a query.
+    pub async fn finds<T>(&self, whose: Option<Uuid>, query: &str) -> T
+    where
+        T: for<'r> Decode<'r, Postgres> + Type<Postgres> + Send + Unpin,
+    {
+        let room = self.room(whose).await;
+        let mut connection = room.connection().await.unwrap();
+        sqlx::query_scalar(AssertSqlSafe(query.to_owned())).fetch_one(&mut *connection).await.unwrap()
+    }
+
+    /// Where the assistant works.
+    async fn room(&self, whose: Option<Uuid>) -> Home {
+        let home = match whose {
+            Some(whose) => self.running.private_homes().open(whose).await.unwrap().home,
+            None => self.running.home().clone(),
+        };
+        home.room().await.unwrap()
     }
 }
 
@@ -132,10 +183,14 @@ pub fn config(data: &Path, listen: &str) -> Config {
         relays: vec![],
         homes_only_here: true,
         guests_only_here: true,
-        guest_page: None,
         unlisted: false,
         apps_listen: "127.0.0.1:0".parse().unwrap(),
+        web_listen: "127.0.0.1:0".parse().unwrap(),
+        certificates_from: None,
         apps_addresses: vec![],
+        funnel: None,
+        any_password_in_browsers: false,
+        site: None,
         database_url: None,
         postgres_programs: std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from),
         models: ["HUB_TEST_VISION", "HUB_TEST_HEARING"].into_iter().find_map(std::env::var_os).map(PathBuf::from),
@@ -147,10 +202,13 @@ pub fn config(data: &Path, listen: &str) -> Config {
         updates_from: None,
         kept: false,
         weather_service: None,
+        device_register: None,
+        plugin_services: vec![],
         // Nobody answers there, so that no test asks a real website.
         logo_service: Some("http://127.0.0.1:9".into()),
         sign_in_service: None,
         issue_service: None,
+        pretend_web: None,
         mail_service: None,
         // No test needs a map, and the real one is large.
         map: Some("http://127.0.0.1:9/no.pmtiles".into()),
@@ -159,15 +217,27 @@ pub fn config(data: &Path, listen: &str) -> Config {
     }
 }
 
+/// What a parent gets for a child who forgot their password. Whoever uses it starts with a new account key.
+pub async fn password_link(hub: &TestHub, username: &str) -> HubLink {
+    let accounts = PgPoolOptions::new().connect_with(role(hub.folder.path(), "vault", "hub_vault")).await.unwrap();
+    let vault = Vault::open(accounts, "", Live::default()).await.unwrap();
+    let (secret, _) = vault.recover_link(username, None).await.unwrap();
+    let addresses = vec![hub.running.address.to_string()];
+    HubLink { addresses, hub_key: hub.running.key, secret, place: None, recovery_code: None }
+}
+
 pub fn form(username: &str, name: &str, password: &str) -> SignUp {
     SignUp { username: username.into(), name: name.into(), password: password.into(), hub_name: None }
 }
 
 /// Sets up the hub with an owner called Emil.
 pub async fn owner(hub: &TestHub) -> Session {
-    let link = hub.setup_link();
+    owner_of(&hub.setup_link()).await
+}
+
+pub async fn owner_of(link: &HubLink) -> Session {
     let form = SignUp { hub_name: Some("The Müllers".into()), ..form("Emil", "Emil Müller", "correct horse") };
-    FoundHub::from_link(&link).await.unwrap().sign_up(&link, form).await.unwrap()
+    FoundHub::from_link(link).await.unwrap().sign_up(link, form).await.unwrap()
 }
 
 /// Copies the hub to `disk`, once more if it is there already. Returns the recovery key.
@@ -221,12 +291,13 @@ pub async fn family_with_leo(hub: &TestHub) -> (Session, Session, Session) {
     (emil, anna, leo)
 }
 
-/// The connection the AI will use, put together from the hub's files.
-pub fn ai_role(data: &Path) -> PgConnectOptions {
-    role(data, "home", "hub_ai")
+/// How the hub connects for those who see something: everyone at home, an account or a group.
+pub fn sees(data: &Path, whose: Uuid) -> PgConnectOptions {
+    let login = format!("sees_{}", &whose.simple().to_string()[18..]);
+    role(data, &login, &login).database("hub")
 }
 
-/// The same for another part of the hub and its own database.
+/// How a part of the hub connects to its own database, put together from the hub's files.
 pub fn role(data: &Path, database: &str, role: &str) -> PgConnectOptions {
     let config = std::fs::read_to_string(data.join("postgres/data-19/postgresql.conf")).unwrap();
     let port = config.lines().find_map(|line| line.strip_prefix("port = ")).unwrap().parse().unwrap();
@@ -235,29 +306,74 @@ pub fn role(data: &Path, database: &str, role: &str) -> PgConnectOptions {
     options.username(role).password(&password).database(database)
 }
 
-/// The hub makes its first restore point right after starting, and nobody can connect for that moment.
 pub async fn connect(options: &PgConnectOptions) -> PgConnection {
-    for _ in 0..100 {
-        match PgConnection::connect_with(options).await {
-            Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55000") => {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-            other => return other.unwrap(),
+    PgConnection::connect_with(options).await.unwrap()
+}
+
+/// Every place in the folder of a hub where a word stands: tables as `database.table`, and files that are not a database.
+/// Rooms are left out, which only have what is in the hub's database when somebody uses them.
+pub async fn stands_in(data: &Path, word: &str) -> Vec<String> {
+    let admin = role(data, "admin", "hub_admin");
+    let mut there = vec![];
+    let all: Vec<String> = sqlx::query_scalar(
+        "select datname from pg_database where datallowconn and not datistemplate and datname !~ '^room_'",
+    )
+    .fetch_all(&mut connect(&admin.clone().database("postgres")).await)
+    .await
+    .unwrap();
+    for database in all {
+        let mut connection = connect(&admin.clone().database(&database)).await;
+        let tables: Vec<(String, bool)> = sqlx::query_as(
+            "select format('%I.%I', nspname, relname),
+                 exists (select from pg_attribute where attrelid = c.oid and attname = 'seen_by')
+             from pg_class c join pg_namespace n on n.oid = relnamespace
+             where relkind in ('r', 'm') and nspname not in ('pg_catalog', 'information_schema', 'pg_toast')",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .unwrap();
+        for (table, has_seen_by) in tables {
+            let hex: String = word.bytes().map(|byte| format!("{byte:02x}")).collect();
+            let of = if has_seen_by { "' of ' || replace(seen_by::text, '-', '')" } else { "''" };
+            let look = format!("select distinct {of} from {table} t where t::text ~* '{word}|{hex}'");
+            let found: Vec<String> = sqlx::query_scalar(AssertSqlSafe(look)).fetch_all(&mut connection).await.unwrap();
+            there.extend(found.into_iter().map(|of| format!("{database}.{table}{of}")));
         }
     }
-    panic!("the database stays closed");
+    let mut folders = vec![data.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.extend((entry.file_name() != "postgres").then_some(path));
+            } else if std::fs::read(&path).unwrap_or_default().windows(word.len()).any(|part| part == word.as_bytes()) {
+                there.push(path.strip_prefix(data).unwrap().display().to_string());
+            }
+        }
+    }
+    there
 }
 
 /// The harness's own books about an account.
-pub async fn books(hub: &TestHub, user: uuid::Uuid) -> PgConnection {
+pub async fn books(hub: &TestHub, user: Uuid) -> PgConnection {
     database(hub, "chats", user).await
 }
 
 /// One of the databases that every account has for itself.
-pub async fn database(hub: &TestHub, kind: &str, user: uuid::Uuid) -> PgConnection {
+pub async fn database(hub: &TestHub, kind: &str, user: Uuid) -> PgConnection {
     let name = format!("{kind}_{}", &user.simple().to_string()[18..]);
     let password = std::fs::read_to_string(hub.folder.path().join(format!("secrets/database-{name}"))).unwrap();
-    connect(&ai_role(hub.folder.path()).username(&name).password(&password).database(&name)).await
+    let options = sees(hub.folder.path(), Uuid::nil()).username(&name).password(&password).database(&name);
+    let mut connection = connect(&options).await;
+    // The hub may still be making the tables. This is the last one.
+    let has_all = "select to_regclass('trash') is not null";
+    for _ in 0..400 {
+        if sqlx::query_scalar(has_all).fetch_one(&mut connection).await.unwrap() {
+            return connection;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the hub makes no tables in {name}")
 }
 
 /// Waits for a change that concerns `topic` and does not just say that everything may be new.
@@ -271,4 +387,18 @@ pub async fn hears(changes: &mut (impl Stream<Item = Changed> + Unpin), topic: &
         false
     };
     tokio::time::timeout(Duration::from_secs(5), heard).await.unwrap_or(false)
+}
+
+/// Writes into a field of a thing.
+pub async fn set_field(session: &Session, thing: Uuid, of: Audience, title: &str, is: &str) {
+    let field = SetField { of, title: title.into(), is: Some(is.into()), kind: None, before: None };
+    session.set_field(thing, &field).await.unwrap();
+}
+
+/// What somebody sees of a thing, by title.
+pub async fn fields(session: &Session, thing: Uuid) -> Vec<(Audience, String, String)> {
+    let all = session.fields(thing).await.unwrap().fields.into_iter();
+    let mut all: Vec<_> = all.map(|one| (one.of, one.column.title.clone(), one.is.reads().to_owned())).collect();
+    all.sort_by(|a, b| a.1.cmp(&b.1));
+    all
 }

@@ -16,6 +16,7 @@
 //! new version that left the data as it was ends again and again, the old programs come back alone.
 
 mod aside;
+mod beside;
 mod files;
 mod keep;
 mod update;
@@ -27,14 +28,18 @@ use std::{
 };
 
 pub use aside::Aside;
+pub use beside::Beside;
 pub use files::{remove, rename};
-pub use keep::{Asked, KEPT, Quit, UPDATE, ask_to_stop, is_kept, keep, wait_until_gone};
+pub use keep::{Asked, HAS_SMART_HOME, KEPT, Quit, UPDATE, ask_to_stop, is_kept, keep, wait_until_gone};
 pub use update::{State, Step, Update, why_not_started};
 
 /// The program that keeps the hub running. It is replaced last, by itself.
 pub const KEEPER: &str = "homehub-background";
 /// The hub.
 pub const SERVER: &str = "homehub-server";
+
+/// The smart home, which runs next to the hub.
+pub const SMART_HOME: &str = "homehub-smart-home";
 
 /// What the keeper starts with when Windows runs it as a service, before everything that is for the hub.
 pub const SERVICE: &str = "--service";
@@ -43,14 +48,28 @@ pub const SERVICE: &str = "--service";
 /// come with the hub. Our own programs do without.
 pub const LIBRARIES: [&str; 3] = ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
 
-/// The files of a hub in a folder. Whoever builds the programs has no need for the libraries, so they can be missing.
+/// The app for browsers, which the hub serves. One file, made with `homehub-release site`.
+pub const SITE: &str = "homehub-site.tar";
+
+/// The program that leads the internet to the hub with Tailscale. The hub starts it when somebody wants that.
+pub const FUNNEL: &str = "homehub-funnel";
+
+/// The files of a hub in a folder. Whoever builds the programs has no need for the libraries, so they can be missing. The
+/// hub also does without the last three, and says what does not work then.
 pub fn files_of_hub(folder: &Path) -> io::Result<Vec<String>> {
     let programs = [SERVER, KEEPER].map(file_name);
     if let Some(missing) = programs.iter().find(|program| !folder.join(program).exists()) {
         return Err(io::Error::new(io::ErrorKind::NotFound, format!("{missing} is missing in {}", folder.display())));
     }
-    let libraries = LIBRARIES.into_iter().filter(|library| folder.join(library).exists());
-    Ok(programs.into_iter().chain(libraries.map(str::to_owned)).collect())
+    let others =
+        LIBRARIES.map(str::to_owned).into_iter().chain([SITE.to_owned(), file_name(FUNNEL), file_name(SMART_HOME)]);
+    Ok(programs.into_iter().chain(others.filter(|file| folder.join(file).exists())).collect())
+}
+
+/// A file that came with this program, if it did.
+pub fn beside(file: &str) -> Option<PathBuf> {
+    let file = std::env::current_exe().ok()?.parent()?.join(file);
+    file.exists().then_some(file)
 }
 
 /// Names another folder for the programs, to try things out next to the real ones.

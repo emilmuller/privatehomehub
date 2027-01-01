@@ -2,7 +2,10 @@
 //!
 //! The format is strict, and what people write is not. So a skill is only left out if nobody could know when to use it.
 
-use serde_json::Value;
+use std::{collections::HashSet, iter};
+
+use hub_words::search_key;
+use serde_json::{Map, Value};
 
 use crate::{Below, Files, at, folder_of, front, name_of};
 
@@ -24,6 +27,9 @@ pub struct Skill {
     pub path: String,
     /// What else is in its folder. The paths begin there.
     pub files: Vec<String>,
+    /// All that stands at its top besides what it is called, what it is about and how it is used. Other programs may know
+    /// more of it than the hub.
+    pub head: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +44,14 @@ pub const FILE: &str = "SKILL.md";
 const PLACES: [&str; 4] = [".agents/skills", ".claude/skills", ".github/skills", ".cursor/skills"];
 /// What was there before skills: one file for each, and people ask for it by its name.
 const COMMANDS: [(&str, &str); 2] = [(".claude/commands", ".md"), (".github/prompts", ".prompt.md")];
+/// What [`write`] says itself.
+const OWN: [&str; 4] = ["name", "description", WHEN, ON_REQUEST];
+/// The rest of what the format knows, in its order.
+const IN_ORDER: [&str; 4] = ["license", "compatibility", "metadata", "allowed-tools"];
+const WHEN: &str = "when_to_use";
+const ON_REQUEST: &str = "disable-model-invocation";
+/// The format allows no more characters.
+const LONGEST_NAME: usize = 64;
 /// Nobody writes a skill there.
 const NOT_IN: [&str; 3] = ["node_modules", ".git", "__MACOSX"];
 
@@ -91,7 +105,7 @@ pub fn read(whole: &str, folder: &str) -> Result<Skill, Problem> {
         return Err(Problem::NoText);
     }
     let about = front::text(&front, "description").ok_or(Problem::NoAbout)?;
-    let about = match front::text(&front, "when_to_use") {
+    let about = match front::text(&front, WHEN) {
         Some(when) => format!("{about} {when}"),
         None => about,
     };
@@ -104,10 +118,61 @@ pub fn read(whole: &str, folder: &str) -> Result<Skill, Problem> {
         license: front::text(&front, "license"),
         needs: front::text(&front, "compatibility"),
         version: version.or_else(|| front::text(&front, "version")),
-        is_only_on_request: front::is_on(&front, "disable-model-invocation") == Some(true),
+        is_only_on_request: front::is_on(&front, ON_REQUEST) == Some(true),
         path: FILE.into(),
         files: Vec::new(),
+        head: front.into_iter().filter(|(name, _)| !OWN.contains(&name.as_str())).collect(),
     })
+}
+
+/// The text of a `SKILL.md`, the way every other program reads it.
+pub fn write(skill: &Skill) -> String {
+    let mut head = format!("name: {}\ndescription: {}\n", skill.name, Value::from(skill.about.as_str()));
+    if skill.is_only_on_request {
+        head += &format!("{ON_REQUEST}: true\n");
+    }
+    // Everything in JSON is YAML, too. The hub's database doesn't keep the order that the author chose.
+    let place = |name: &str| IN_ORDER.iter().position(|known| *known == name).unwrap_or(IN_ORDER.len());
+    let mut all: Vec<(&String, &Value)> = skill.head.iter().collect();
+    all.sort_by_key(|(name, _)| (place(name), *name));
+    for (name, value) in all {
+        head += &match value {
+            Value::Object(all) if !all.is_empty() => {
+                let mut all: Vec<(&String, &Value)> = all.iter().collect();
+                all.sort_by_key(|(name, _)| *name);
+                let all: String = all.iter().map(|(name, value)| format!("  {}: {value}\n", key(name))).collect();
+                format!("{}:\n{all}", key(name))
+            }
+            value => format!("{}: {value}\n", key(name)),
+        };
+    }
+    format!("---\n{head}---\n\n{}\n", skill.text.trim())
+}
+
+/// A name that needs no quotes, and any other with them.
+fn key(name: &str) -> String {
+    let is_plain = name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    if is_plain { name.to_owned() } else { Value::from(name).to_string() }
+}
+
+/// What the skills with these names are called in their `SKILL.md`, and their folders. All programs take only these letters,
+/// and no two may be the same.
+pub fn names_in_files<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut taken = HashSet::new();
+    let mut free = |name: &str| {
+        let plain: String = search_key(name).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let name = named(&plain).unwrap_or_else(|| "skill".into());
+        let numbered = (2..).map(|number: usize| {
+            let end = format!("-{number}");
+            let start = &name[..name.len().min(LONGEST_NAME - end.len())];
+            format!("{}{end}", start.trim_end_matches('-'))
+        });
+        let name = iter::once(name.clone()).chain(numbered).find(|name| !taken.contains(name)).unwrap_or_default();
+        taken.insert(name.clone());
+        name
+    };
+    names.into_iter().map(&mut free).collect()
 }
 
 /// The commands in a folder, which have a file each.
@@ -127,9 +192,10 @@ fn command(files: &(impl Files + ?Sized), path: &str, end: &str) -> Option<Skill
         license: None,
         needs: None,
         version: None,
-        is_only_on_request: front::is_on(&front, "disable-model-invocation") == Some(true),
+        is_only_on_request: front::is_on(&front, ON_REQUEST) == Some(true),
         path: path.to_owned(),
         files: Vec::new(),
+        head: Map::new(),
     })
 }
 
@@ -138,7 +204,7 @@ fn named(name: &str) -> Option<String> {
     let lower = name.trim().to_lowercase();
     let words = lower.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty());
     let mut name = words.collect::<Vec<_>>().join("-");
-    name.truncate(name.floor_char_boundary(64));
+    name.truncate(name.floor_char_boundary(LONGEST_NAME));
     let name = name.trim_end_matches('-');
     (!name.is_empty()).then(|| name.to_owned())
 }
@@ -173,6 +239,35 @@ mod tests {
         // The whole folder is one skill.
         let alone = folder([("SKILL.md", "---\nname: a\ndescription: b\n---\nc"), ("more.md", "x")]);
         assert_eq!(super::found(&alone, "")[0].as_ref().unwrap().files, ["more.md"]);
+    }
+
+    #[test]
+    fn what_it_writes_it_reads_again() {
+        let text = "---\nname: weekly-menu\ndescription: |\n  Plans: meals.\n  Use it on \"Sundays\".\nlicense: MIT\n\
+                    compatibility: Needs Python\nallowed-tools: Read Bash(git:*)\ndisable-model-invocation: true\n\
+                    metadata:\n  version: \"1.10\"\n  \"odd: key\": yes\n---\n# Steps\n\n1. Look.\n---\n2. Ask.\n";
+        let skill = read(text, "").unwrap();
+        assert_eq!((skill.version.as_deref(), skill.is_only_on_request), (Some("1.10"), true));
+        let written = write(&skill);
+        assert_eq!(read(&written, "").unwrap(), skill);
+        assert_eq!(
+            written,
+            "---\nname: weekly-menu\ndescription: \"Plans: meals. Use it on \\\"Sundays\\\".\"\n\
+             disable-model-invocation: true\nlicense: \"MIT\"\ncompatibility: \"Needs Python\"\nmetadata:\n  \
+             \"odd: key\": true\n  version: \"1.10\"\nallowed-tools: \"Read Bash(git:*)\"\n---\n\n# Steps\n\n1. Look.\n---\n\
+             2. Ask.\n"
+        );
+    }
+
+    #[test]
+    fn every_name_fits_the_format() {
+        let names = ["Orchestrator", "PDF forms (2)", "Påskeøl på hytta", "献立", " - ", "PDF forms", "pdf: forms"];
+        assert_eq!(
+            names_in_files(names),
+            ["orchestrator", "pdf-forms-2", "paskeol-pa-hytta", "skill", "skill-2", "pdf-forms", "pdf-forms-3"]
+        );
+        let long = "a".repeat(80);
+        assert!(names_in_files([&*long, &*long]).iter().all(|name| name.len() == LONGEST_NAME));
     }
 
     #[test]

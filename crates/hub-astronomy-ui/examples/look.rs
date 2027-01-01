@@ -28,6 +28,7 @@ fn main() {
         latitude: latitude.parse().expect("a latitude"),
         longitude: longitude.parse().expect("a longitude"),
         zone: TimeZone::get(zone).expect("a time zone"),
+        region: hub_ui::region().clone(),
     };
     let events = hub_astronomy::between(from.parse().expect("a day"), to.parse().expect("a day"), &place);
     let is_asked = |title: &str| titles.is_empty() || titles.iter().any(|words| title.contains(words.as_str()));

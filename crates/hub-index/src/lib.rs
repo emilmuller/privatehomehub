@@ -14,6 +14,7 @@
 //! written down anywhere.
 
 mod ahead;
+mod closest;
 mod home;
 mod news;
 mod read;
@@ -87,6 +88,8 @@ struct Inner {
     unread: Notify,
     /// What has just changed, for whoever wants to know at once.
     heard: broadcast::Sender<News>,
+    /// What an app has asked about before.
+    known: closest::Known,
 }
 
 #[derive(Clone, Default)]
@@ -117,6 +120,7 @@ impl Index {
             marks: Mutex::default(),
             unread: Notify::new(),
             heard: broadcast::channel(news::MOST_WAITING).0,
+            known: closest::Known::default(),
         }))
     }
 
@@ -221,6 +225,11 @@ impl Index {
 
     fn source(&self, name: &str) -> Option<Arc<dyn Source>> {
         self.0.sources.read().iter().find(|s| s.name() == name).cloned()
+    }
+
+    /// What this part of the hub is called, for as long as the program runs. Nothing if there is no such part.
+    pub fn name_of(&self, source: &str) -> Option<&'static str> {
+        self.source(source).map(|source| source.name())
     }
 
     /// The model that reads what is new.

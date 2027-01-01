@@ -1,6 +1,6 @@
 use hub_protocol::{
     notices::{Thing, ThingKind},
-    to_dos::{JudgeTask, Listed, NewTask, TaskList, TickTask},
+    to_dos::{JudgeTask, Listed, NewList, NewTask, TaskList, TickTask},
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -11,6 +11,11 @@ impl Session {
     /// Every list that somebody can add to, their own ones first.
     pub async fn task_lists(&self) -> Result<Vec<TaskList>, Error> {
         self.get("/to-dos/lists").await
+    }
+
+    /// Makes a list with everything that is on it from the beginning.
+    pub async fn make_task_list(&self, new: &NewList) -> Result<Uuid, Error> {
+        self.post("/to-dos/lists", new).await
     }
 
     /// What is on any list because of this.

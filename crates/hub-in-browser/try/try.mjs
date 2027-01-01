@@ -1,54 +1,30 @@
 // Signs in to a test home with a page, the way somebody would do it, and looks at what is left afterwards.
 //
-// node try.mjs <folder with the page> <address of the hub> <relay> <the example "browser" of hub-client> <folder for pictures>
+// node try.mjs <address of the page> <address of the hub> <the example "browser" of hub-client> <folder for pictures>
 //
-// Instead of a folder it can be the address of a page that is online. An empty relay means those that every home uses.
-import { execFileSync, spawn } from "node:child_process";
-import { createHash, X509Certificate } from "node:crypto";
-import { createReadStream, mkdtempSync, readFileSync, statSync } from "node:fs";
-import { createServer } from "node:https";
+// Start the hub with `homehub-test-home --site <what build.sh has made> --browsers-here`. It serves the page then, without
+// encryption around it and only on this computer, at the address that it says, such as http://localhost:7481.
+import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT ?? import.meta.url)("playwright");
-const [folder, hub, relay, program, out] = process.argv.slice(2);
-// Passkeys belong to this name, so the page has to seem to come from there.
-const isOnline = folder.startsWith("https:");
-const HOME = isOnline ? folder : "https://emilmuller.github.io/hub/";
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
+const [HOME, hub, program, out] = process.argv.slice(2);
+const [USER, PASSWORD] = [process.env.WHO ?? "bob", process.env.PASSWORD ?? "123"];
 
 /// The other device, see the example.
-const device = spawn(program, [hub, process.env.WHO ?? "bob", "123"], { stdio: ["pipe", "pipe", "inherit"] });
+const device = spawn(program, [hub, USER, "123"], { stdio: ["pipe", "pipe", "inherit"] });
 const heard = createInterface({ input: device.stdout })[Symbol.asyncIterator]();
 const hears = async () => JSON.parse((await heard.next()).value);
 const tells = (line) => device.stdin.write(`${line}\n`);
 const asks = (line) => (tells(line), hears());
 
-// It comes from a server on this computer, because a page is too large to hand it to the browser piece by piece.
-const secret = path.join(mkdtempSync(path.join(tmpdir(), "page-")), "tls");
-execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
-  "-subj", `/CN=${new URL(HOME).host}`, "-addext", `subjectAltName=DNS:${new URL(HOME).host}`, "-keyout", `${secret}.key`,
-  "-out", `${secret}.crt`], { stdio: "ignore" });
-const [key, cert] = [readFileSync(`${secret}.key`), readFileSync(`${secret}.crt`)];
-const known = new X509Certificate(cert).publicKey.export({ type: "spki", format: "der" });
-const server = createServer({ key, cert }, (asked, answer) => {
-  const name = path.normalize(new URL(asked.url, HOME).pathname).slice(new URL(HOME).pathname.length) || "index.html";
-  const file = path.join(folder, name);
-  const found = statSync(file, { throwIfNoEntry: false });
-  if (!found?.isFile()) return answer.writeHead(404).end();
-  answer.writeHead(200, { "content-type": TYPES[path.extname(name)] ?? "application/octet-stream", "content-length": found.size });
-  if (asked.method === "HEAD") return answer.end();
-  createReadStream(file).pipe(answer);
-});
-await new Promise((listens) => server.listen(0, "127.0.0.1", listens));
-
-const browser = await chromium.launch({
-  args: [...(isOnline ? [] : [`--host-resolver-rules=MAP ${new URL(HOME).host} 127.0.0.1:${server.address().port}`,
-    `--ignore-certificate-errors-spki-list=${createHash("sha256").update(known).digest("base64")}`]), "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
-    "--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets"],
-});
+// It draws with WebGPU, as most browsers do, also where there is no graphics card. With GL=1, it draws with WebGL instead.
+const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+  "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-vulkan=swiftshader",
+  // Such as MAP localhost:7484 localhost:7485, to go through something that is as slow as a way through the internet.
+  `--host-resolver-rules=${process.env.WAY ?? ""}`] });
 // The page draws on a canvas, so whoever runs this reads from the pictures what a step has to know.
 const typed = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 const reads = async (what) => {
@@ -71,60 +47,87 @@ if (process.env.NET) {
   });
   page.on("requestfailed", (asked) => console.log(`request fails ${asked.url()} ${asked.failure().errorText}`));
 }
+// Without a graphics card, the app leaves out glass and other effects. With CARD=1, the page believes that there is one.
+if (process.env.CARD) {
+  await page.addInitScript(() => {
+    if (globalThis.GPUAdapterInfo) Object.defineProperty(GPUAdapterInfo.prototype, "isFallbackAdapter", { value: false });
+    const { getParameter } = WebGL2RenderingContext.prototype;
+    WebGL2RenderingContext.prototype.getParameter = function (what) {
+      const said = getParameter.call(this, what);
+      return typeof said === "string" ? said.replaceAll(/swiftshader/gi, "Card") : said;
+    };
+  });
+}
 if (process.env.GL) await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
 
-const steers = await context.newCDPSession(page);
-await steers.send("WebAuthn.enable");
-await steers.send("WebAuthn.addVirtualAuthenticator", {
-  options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true,
-    isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true },
-});
-
-/// What a browser does with a question of the example.
-const answers = (asked) => page.evaluate(async (asked) => {
-  const bytes = (text) => Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (one) => one.charCodeAt(0));
-  const text = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-  const { rp, user, only, rpId, secretFor } = asked.create ?? asked.ask;
-  const extensions = { prf: { eval: { first: bytes(secretFor) } } }, challenge = new Uint8Array(32), userVerification = "required";
-  const made = asked.create
-    ? await navigator.credentials.create({ publicKey: { rp, user: { ...user, id: bytes(user.id) }, challenge, extensions,
-        pubKeyCredParams: [{ type: "public-key", alg: -7 }], attestation: "none", authenticatorSelection: { residentKey: "required", userVerification } } })
-    : await navigator.credentials.get({ publicKey: { rpId, challenge, extensions, userVerification, allowCredentials: only.map((id) => ({ type: "public-key", id: bytes(id) })) } });
-  const secret = made.getClientExtensionResults().prf?.results?.first;
-  return { id: text(made.rawId), attestation: made.response.attestationObject && text(made.response.attestationObject), secret: secret && text(secret) };
-}, asked);
-
 /// Where things are in the pictures.
-const AT = { passkey: [width / 2, 390], device: [width / 2, 440], account: [width - 28, 26],
-  signOut: [width - 40, 102], photos: [224, 710],
+const AT = { username: [width / 2, 354], device: [width / 2, 523], account: [width - 28, 26], signOut: [width - 40, 102],
+  photos: [224, 710], close: [width - 32, 34], bar: [width / 2, height - 47],
   ...JSON.parse(process.env.AT ?? "{}") };
-const clicks = (what) => page.mouse.click(...AT[what]);
-const shot = (name) => page.screenshot({ path: path.join(out, `${name}.png`) });
+const clicks = (what, how) => page.mouse.click(...AT[what], how);
+const shot = async (name, clip) => {
+  const taken = await page.screenshot({ path: path.join(out, `${name}.png`), clip });
+  // For whoever only sees the log.
+  if (process.env.TELL) console.log(`  picture ${name}: ${taken.toString("base64")}`);
+};
 const pause = (seconds) => page.waitForTimeout(seconds * 1000);
 const open = async () => {
   await page.goto("about:blank");
-  await page.goto(relay ? `${HOME}#relay=${relay}` : HOME);
+  await page.goto(HOME);
   await page.waitForFunction(() => !document.getElementById("loading"), null, { timeout: 60000 });
   await pause(2);
 };
 
+const signIn = async (name, password) => {
+  await clicks("username");
+  await page.keyboard.type(name);
+  await page.keyboard.press("Tab");
+  await page.keyboard.type(password);
+  await page.keyboard.press("Enter");
+};
+
+/// Says how long the page works on each picture while something moves, and how much time is from one to the next. Without a
+/// graphics card, all the rest takes much longer than on a computer that people have, so look at the work.
+const smooth = async (name, moves) => {
+  await page.evaluate(() => {
+    const [ask, took] = [window.requestAnimationFrame, (globalThis.took = [])];
+    globalThis.untimed = ask;
+    window.requestAnimationFrame = (draw) => ask.call(window, (at) => {
+      const began = performance.now();
+      draw(at);
+      took.push([began, performance.now() - began]);
+    });
+  });
+  await moves();
+  const took = await page.evaluate(() => ((window.requestAnimationFrame = globalThis.untimed), globalThis.took));
+  const [work, apart] = [took.map(([, work]) => work), took.slice(1).map(([at], index) => at - took[index][0])];
+  const say = (all) => {
+    const sorted = all.toSorted((one, other) => one - other);
+    return [0.5, 0.95, 1].map((share) => (sorted[Math.ceil(sorted.length * share) - 1] ?? 0).toFixed(1)).join(" / ");
+  };
+  console.log(`${name}: ${took.length} pictures, ms of work ${say(work)}, ms apart ${say(apart)} (half / 95 % / all)`);
+};
+
 const steps = {
   async open() {
+    console.log(await asks("browsers"));
     if (process.env.STEPS?.includes("idle")) await page.clock.install();
     await open();
     await shot("1-sign-in");
   },
-  async passkey() {
-    console.log(await asks("browsers"));
-    let said = await asks("passkey");
-    while (said.create || said.ask) {
-      tells(JSON.stringify(await answers(said)));
-      said = await hears();
+  async wrong() {
+    // Nobody can tell a name that doesn't exist from a wrong password.
+    for (const [name, password] of [[USER, "124"], ["nobody", PASSWORD]]) {
+      await signIn(name, password);
+      await pause(4);
+      await shot(`2-wrong-${name}`);
+      await open();
     }
-    console.log(said);
-    await clicks("passkey");
+  },
+  async password() {
+    await signIn(USER, PASSWORD);
     await pause(1);
-    await shot("2-passkey");
+    await shot("2-password");
     await pause(5);
     await shot("3-inside");
     console.log(await asks("devices"));
@@ -134,6 +137,33 @@ const steps = {
     for (const at of [1, 3, 6, 10]) await pause(at === 1 ? 1 : 3), await shot(`home-${at}`);
     await clicks("photos");
     for (const at of [2, 5, 10, 20]) await pause(at === 2 ? 2 : at / 2), await shot(`photos-${at}`);
+    await clicks("close");
+    await pause(1);
+  },
+  async bar() {
+    // The pointer comes to the bar at the bottom of Home, goes along it and leaves, and a menu opens there.
+    const [y, clip] = [height - 47, { x: 0, y: height - 330, width, height: 330 }];
+    const goes = async (from, to) => {
+      for (let x = from; x !== to; x += Math.sign(to - from) * 5) await page.mouse.move(x, y), await page.waitForTimeout(8);
+    };
+    await pause(8);
+    await shot("bar", clip);
+    await smooth("comes for the first time", async () => (await page.mouse.move(width / 2, y), await pause(1)));
+    await shot("bar-large", clip);
+    await clicks("bar", { button: "right" });
+    await pause(1);
+    await shot("bar-menu", clip);
+    await page.keyboard.press("Escape");
+    for (const time of ["first", "second"]) {
+      await page.mouse.move(width / 2, height / 2);
+      await pause(1);
+      await smooth(`comes, ${time} time`, async () => (await page.mouse.move(width * 0.3, y), await pause(0.5)));
+      await smooth(`goes along, ${time} time`, () => goes(width * 0.3, width * 0.3 + 500));
+      await smooth(`leaves, ${time} time`, async () => (await page.mouse.move(width * 0.7, height / 2), await pause(0.7)));
+    }
+    // If that was too much for the graphics card, the app has turned off some of its effects by now.
+    await pause(2);
+    await shot("bar-after", clip);
   },
   async approve() {
     await clicks("device");
@@ -141,16 +171,13 @@ const steps = {
     await shot("4-code");
     const code = await reads("The code in 4-code.png:");
     console.log(await asks(`approve ${code}`));
-    await pause(1);
-    await shot("5-digits");
-    console.log(await asks(await reads("allow or deny, if 5-digits.png shows the same number:")));
+    console.log(await asks(await reads("allow or deny:")));
     await pause(4);
     await shot("6-inside");
     console.log(await asks("devices"));
   },
   async alone() {
     // The same without anybody who looks: the code is what the page made of 8 random bytes, see `new_code` in hub-crypto.
-    console.log(await asks("browsers"));
     await page.addInitScript(() => {
       const [fills, made] = [crypto.getRandomValues.bind(crypto), (globalThis.codes = [])];
       Crypto.prototype.getRandomValues = (bytes) => {
@@ -172,8 +199,6 @@ const steps = {
       console.log(code, said);
       if (said.name) break;
     }
-    await pause(2);
-    await shot("5-digits");
     console.log(await asks("allow"));
     await pause(8);
     await shot("6-inside");
@@ -185,7 +210,6 @@ const steps = {
     await pause(4);
     await shot("4-code");
     await reads("Enter the code in 4-code.png in the app, then press Enter here.");
-    await shot("5-digits");
     await reads("Allow it there, then press Enter here.");
     await pause(4);
     await shot("6-inside");
@@ -203,7 +227,7 @@ const steps = {
   },
   async offline() {
     await reads("Stop the home, then press Enter.");
-    await clicks("passkey");
+    await signIn(USER, PASSWORD);
     await pause(20);
     await shot("9-offline");
   },
@@ -219,7 +243,7 @@ const steps = {
   },
   async use() {
     // One line for each thing that somebody does there: click 100 200, type words, key Escape, drag 1 2 3 4, wheel 1 2 300,
-    // tap 100 200, back, wait 2, shot name. An empty line ends it.
+    // tap 100 200, back, wait 2, shot name. "device address" and so on is what the other device does. An empty line ends it.
     const does = {
       click: (x, y) => page.mouse.click(+x, +y),
       twice: (x, y) => page.mouse.dblclick(+x, +y),
@@ -242,6 +266,7 @@ const steps = {
       size: (width, height) => page.setViewportSize({ width: +width, height: +height }),
       wait: (seconds) => pause(+seconds),
       shot: (name) => shot(name),
+      device: async (...words) => console.log(JSON.stringify(await asks(words.join(" ")))),
     };
     for (let line; (line = await reads("next")); ) {
       const [what, ...how] = line.split(" ");
@@ -257,7 +282,7 @@ const steps = {
   },
 };
 try {
-  for (const step of (process.env.STEPS ?? "open,passkey,left").split(",")) {
+  for (const step of (process.env.STEPS ?? "open,password,left").split(",")) {
     console.log(`-- ${step}`);
     await steps[step]();
   }
@@ -265,5 +290,4 @@ try {
   device.stdin.end();
   process.stdin.destroy();
   await browser.close();
-  server.close();
 }

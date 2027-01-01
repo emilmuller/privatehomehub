@@ -21,6 +21,7 @@ mod work;
 use std::collections::BTreeMap;
 
 use hub_accounts::Account;
+use hub_home::{Moving, move_between};
 use hub_protocol::{
     Audience,
     calendar::{
@@ -35,10 +36,7 @@ use uuid::Uuid;
 
 pub(crate) use work::Worker;
 
-use crate::{
-    CalendarError, Calendars, Result, Viewer, agenda, follow, invalid,
-    store::{Change, Store},
-};
+use crate::{CalendarError, Calendars, Result, Viewer, agenda, follow, invalid, store::Store};
 use account::{PLACES, Places};
 use caldav::{Client, Found, Trouble};
 
@@ -193,6 +191,26 @@ impl Calendars {
         Ok(())
     }
 
+    /// Which account of this person a calendar comes from.
+    fn connected_with(&self, user: Uuid, calendar: Uuid) -> Result<Option<Uuid>> {
+        let mut mine = self.accounts.of(user)?.into_iter();
+        let account = mine.find(|account| account.used_for::<Uses>(PART).contains_key(&calendar));
+        Ok(account.map(|account| account.id))
+    }
+
+    /// Why this person can't choose who sees a calendar.
+    pub(crate) fn why_stays(&self, user: Uuid, calendar: &Calendar) -> Result<Option<String>> {
+        Ok(match &calendar.details.content {
+            CalendarContent::Shared { .. } => {
+                Some("This calendar belongs to another home. They share it with everyone at home".into())
+            }
+            CalendarContent::Connected { service, .. } if self.connected_with(user, calendar.id)?.is_none() => {
+                Some(format!("Only the person who connected this calendar from {service} can choose who sees it"))
+            }
+            _ => None,
+        })
+    }
+
     /// Moves a calendar with everything in it to where these people can see it, and nobody else.
     pub async fn share(&self, viewer: Viewer, id: Uuid, audience: Audience) -> Result<Calendar> {
         let stores = self.stores(viewer).await?;
@@ -200,37 +218,14 @@ impl Calendars {
         if calendar.audience == audience {
             return Ok(calendar);
         }
-        if let CalendarContent::Shared { .. } = calendar.details.content {
-            return invalid("This calendar belongs to another home. They share it with everyone at home");
+        if let Some(why) = self.why_stays(viewer.user, &calendar)? {
+            return invalid(why);
         }
         let _turn = self.worker.turn(id).await;
         let (from, to) = (stores.of(calendar.audience)?, stores.of(audience)?);
-        let mut owner = None;
-        if let CalendarContent::Connected { service, .. } = &calendar.details.content {
-            let mine = self.accounts.of(viewer.user)?.into_iter();
-            owner = mine
-                .filter(|account| account.used_for::<Uses>(PART).contains_key(&id))
-                .map(|account| account.id)
-                .next();
-            if owner.is_none() {
-                return invalid(format!(
-                    "Only the person who connected this calendar from {service} can choose who sees it"
-                ));
-            }
-        }
-        let rows = from.events_of(id).await?;
-        let people: Vec<Uuid> = rows.iter().flat_map(|row| row.people.iter().map(|person| person.person)).collect();
-        to.know_people(&self.family, &people).await?;
-        let (events, changed): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.series_id.is_none());
-        let rows = events.into_iter().chain(changed).map(Change::Add).collect();
-        let mut details = calendar.details.clone();
-        if calendar.audience == Audience::Private && details.people.is_empty() {
-            // As long as only they could see it, nobody had to say so.
-            details.people = vec![viewer.person];
-        }
-        let moved = to.add_calendar_as(id, details).await?;
-        to.apply(rows).await?;
-        to.remember_like(from, id).await?;
+        let owner = self.connected_with(viewer.user, id)?;
+        let moving = Moving { rows: vec![("entities", "id", id)], ..Moving::default() };
+        move_between(from.home(), to.home(), &moving).await?;
         if let Some(owner) = owner {
             self.accounts.change(viewer.user, owner, |account| {
                 let mut uses: Uses = account.used_for(PART);
@@ -240,9 +235,13 @@ impl Calendars {
                 account.use_for(PART, &uses);
             })?;
         }
-        // Last: an interruption leaves it twice, but never loses it.
-        from.give_away_calendar(id).await?;
-        Ok(moved)
+        let moved = to.calendar(id).await?.ok_or(CalendarError::NotFound)?;
+        if calendar.audience != Audience::Private || !moved.details.people.is_empty() {
+            return Ok(moved);
+        }
+        // As long as only they could see it, nobody had to say so.
+        let details = CalendarDetails { people: vec![viewer.person], ..moved.details };
+        to.change_calendar(id, moved.version, details).await
     }
 
     async fn store_of(&self, user: Uuid, audience: Audience) -> Result<Store> {
@@ -251,7 +250,7 @@ impl Calendars {
             Audience::Private => self.private.open(user).await?.home,
             Audience::Circle(id) => self.private.open(id).await?.home,
         };
-        Store::open(home, audience).await
+        Ok(Store::new(home, audience))
     }
 }
 

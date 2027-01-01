@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 /// The most signs that one sign takes up in JSON: two halves such as `\ud83d`.
 const LONGEST_SIGN: usize = 12;
 
+/// The field with which the hub marks such a call. Models do not know it.
+pub const UNFINISHED: &str = "unfinished";
+
 /// The same call with what was written so far, if that is worth something: the beginning of a file that is written.
 /// Everything else would do something other than what was meant.
 pub fn usable(name: &str, input: &str) -> Option<Value> {

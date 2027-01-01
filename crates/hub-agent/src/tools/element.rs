@@ -206,6 +206,7 @@ impl Job for SaveElement {
     const NAME: &'static str = "save_element";
     const ABOUT: &'static str = include_str!("element.md");
     const CHANGES: bool = true;
+    const BUILDS: &[&str] = &["code", "edits"];
     const UNASKED: Option<Area> = Some(Area::Plans);
 
     fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
@@ -218,7 +219,8 @@ impl Job for SaveElement {
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let details = [input.about.as_deref(), Some(&input.why)].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
-        let exactly = Exactly { details, code: input.code.clone().unwrap_or_else(|| new_parts(&input.edits)) };
+        let code = input.code.clone().unwrap_or_else(|| new_parts(&input.edits));
+        let exactly = Exactly { details, code, ..Exactly::default() };
         let spot = input.place.find(&work.account).await?;
         let name = input.name.as_ref().unwrap_or(&input.tag);
         sharing(work, &[spot], |who| format!("Add the element “{name}” for {who}?"), exactly).await

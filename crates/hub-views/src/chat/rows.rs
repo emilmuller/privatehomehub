@@ -1,6 +1,8 @@
 //! The lines of a chat: who speaks for how long, days, and what happened in between.
 
-use hub_messenger::{Address, AiMark, AiModels, Body, CallEnd, ChatKind, ChatView, Delivery, Event, Kept, Message};
+use hub_messenger::{
+    Address, AiMark, AiModels, Attachment, Body, CallEnd, ChatKind, ChatView, Delivery, Event, Kept, Message, Quote,
+};
 use hub_protocol::HubKey;
 use hub_words::{Region, and, capital, day_name, length};
 use hub_written::in_words;
@@ -126,7 +128,7 @@ pub fn rows(
         // Only the newest one says how far it has come, unless something is wrong with an earlier one.
         let word = match delivery {
             Some(Delivery::Failed) => Some("Not sent"),
-            Some(Delivery::OnItsWay) if chat.waits_for.is_some() => Some("Pending"),
+            Some(Delivery::OnItsWay) if chat.waits_for.is_some() || chat.locked.is_some() => Some("Pending"),
             Some(Delivery::OnItsWay) => Some("Sending"),
             Some(Delivery::Sent) if Some(index) == last_mine => Some("Sent"),
             Some(Delivery::Read) if Some(index) == last_mine => Some("Seen"),
@@ -249,32 +251,26 @@ pub fn last_words(chat: &ChatView) -> Option<String> {
     if matches!(last.body, Body::Call { .. }) {
         return Some(words);
     }
-    Some(match (last.is_mine, others(chat).count()) {
-        (true, _) => format!("You: {words}"),
-        (_, 2..) => format!("{}: {words}", writer_of(last)),
-        _ if last.is_ai => format!("{}: {words}", writer_of(last)),
-        _ => words,
-    })
+    Some(speaker(last, chat).map_or_else(|| words.clone(), |speaker| format!("{speaker}: {words}")))
+}
+
+/// Who said something, for a line about it. In a chat of two it can only be the other one, and that is its name.
+pub fn speaker(message: &Message, chat: &ChatView) -> Option<String> {
+    match others(chat).count() {
+        _ if message.is_mine => Some("You".into()),
+        0 | 1 if !message.is_ai => None,
+        _ => Some(writer_of(message)),
+    }
 }
 
 /// One line that stands for a message, for lists and quotes.
 pub fn in_short(message: &Message) -> String {
     match &message.body {
-        Body::Text { text, files, unknown, .. } if text.trim().is_empty() => match files.as_slice() {
-            [] => in_words(unknown.first().map_or("", String::as_str)),
-            [file] if file.is_picture() => "📷 Photo".into(),
-            [file] if file.is_video() => "🎬 Video".into(),
-            [file] if file.is_voice() => match file.seconds {
-                Some(seconds) => format!("🎤 Voice message ({})", length(seconds as f32)),
-                None => "🎤 Voice message".into(),
-            },
-            [file] => format!("📎 {}", file.name),
-            files if files.iter().all(|file| file.is_picture()) => format!("📷 {} photos", files.len()),
-            files if files.iter().all(|file| file.is_picture() || file.is_video()) => {
-                format!("📷 {} photos and videos", files.len())
-            }
-            files => format!("📎 {} files", files.len()),
+        Body::Text { text, files, unknown, .. } if text.trim().is_empty() => match files_in_short(files) {
+            Some((sign, words)) => format!("{sign} {words}"),
+            None => in_words(unknown.first().map_or("", String::as_str)),
         },
+        Body::Text { text, poll: Some(_), .. } => format!("📊 {}", in_words(text)),
         Body::Text { text, .. } => in_words(text),
         Body::Location { .. } => "📍 Live location".into(),
         Body::Call { .. } => call_in_words(message).map(|(_, words)| words).unwrap_or_default(),
@@ -283,6 +279,40 @@ pub fn in_short(message: &Message) -> String {
         Body::Unknown => "Unsupported message".into(),
         Body::Event(_) | Body::AiModels { .. } => String::new(),
     }
+}
+
+/// What files somebody sent, with a sign for them.
+fn files_in_short(files: &[Attachment]) -> Option<(&'static str, String)> {
+    Some(match files {
+        [] => return None,
+        [file] if file.is_picture() => ("📷", "Photo".into()),
+        [file] if file.is_video() => ("🎬", "Video".into()),
+        [file] if file.is_voice() => match file.seconds {
+            Some(seconds) => ("🎤", format!("Voice message ({})", length(seconds as f32))),
+            None => ("🎤", "Voice message".into()),
+        },
+        [file] => ("📎", file.name.clone()),
+        files if files.iter().all(|file| file.is_picture()) => ("📷", format!("{} photos", files.len())),
+        files if files.iter().all(|file| file.is_picture() || file.is_video()) => {
+            ("📷", format!("{} photos and videos", files.len()))
+        }
+        files => ("📎", format!("{} files", files.len())),
+    })
+}
+
+/// What a screen reader says before the text of a message. Everybody else sees by the side that it is on who wrote it, and
+/// what it has besides the text. `writer` is `None` for one's own.
+pub fn said_before(writer: Option<&str>, answers: Option<&Quote>, files: &[Attachment], is_poll: bool) -> String {
+    let writer = writer.unwrap_or("You");
+    let mut words = match answers {
+        Some(quote) => format!("{writer}, replying to {}:", first_name(&quote.name)),
+        None => format!("{writer}:"),
+    };
+    let what = files_in_short(files).map(|(_, what)| what).or(is_poll.then(|| "Poll".into()));
+    if let Some(what) = what {
+        words += &format!(" {what}.");
+    }
+    words
 }
 
 /// Whether a call that is over was one with video, and what it was like for whoever looks. `None` for something else
@@ -334,38 +364,7 @@ mod tests {
     use hub_protocol::ai::AiChoice;
 
     use super::*;
-    use crate::chat::tests::{address, chat};
-
-    fn message(number: i64, from: u128, at: &str, body: Body) -> Message {
-        Message {
-            id: Uuid::from_u128(number as u128),
-            number: Some(number),
-            at: format!("2026-12-{at}[Europe/Oslo]").parse::<ZonedDateTime>().unwrap().timestamp(),
-            from: address(from),
-            person: None,
-            name: ["Bob Berg", "Alice Berg"][from as usize].into(),
-            is_mine: from == 0,
-            home: None,
-            is_ai: false,
-            again: false,
-            body,
-        }
-    }
-
-    fn text(words: &str) -> Body {
-        Body::Text {
-            text: words.into(),
-            edited: false,
-            answers: None,
-            files: vec![],
-            answer: None,
-            reactions: vec![],
-            kept: vec![],
-            heard: vec![],
-            unknown: vec![],
-            delivery: Delivery::Read,
-        }
-    }
+    use crate::chat::tests::{address, chat, message, text};
 
     fn in_words(rows: &[Row]) -> Vec<String> {
         let words = rows.iter().map(|row| match row {
@@ -420,6 +419,14 @@ mod tests {
                 "Alice writes",
             ]
         );
+    }
+
+    #[test]
+    fn a_screen_reader_says_who_wrote_what() {
+        let quote = Quote { message: Uuid::nil(), name: "Bob Berg".into(), text: "Coffee?".into() };
+        assert_eq!(said_before(Some("Alice"), None, &[], false), "Alice:");
+        assert_eq!(said_before(None, Some(&quote), &[], false), "You, replying to Bob:");
+        assert_eq!(said_before(Some("Alice"), None, &[], true), "Alice: Poll.");
     }
 
     #[test]

@@ -51,9 +51,6 @@ pub struct Screen {
     /// Set if another home shares it. Its program and what it shows stay there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<HomeOf>,
-    /// Another home has sent it as a copy, so it only gets to what somebody has allowed.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_add_on: bool,
 }
 
 impl Screen {
@@ -119,6 +116,13 @@ pub struct Subject {
 pub struct Touch {
     /// What the screen remembers while somebody looks at it, such as the tab they are on.
     pub state: Map<String, Value>,
+    /// They come back to it, so it is shown the way that they left it. What that was is in [`Look::state`]. Only an answer of
+    /// the assistant knows it, and everything else begins with `state`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub resumes: bool,
+    /// They have just picked or set what is in `state`, so an answer of the assistant keeps it for the next time.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub picks: bool,
     pub act: Option<Doing>,
     /// Shows what it adds there instead of its own page.
     pub on: Option<Subject>,
@@ -305,10 +309,10 @@ pub enum Act {
     Share { id: Uuid, name: String },
     /// Opens a page on the internet in the browser.
     Link(String),
-    /// The same for a page that another home has sent. People see the address before anything goes there.
-    LinkOf { address: String, from: String },
     /// Opens something in the part of the app that it belongs to, such as an email.
     Open(Thing),
+    /// Puts a text on the clipboard, for whatever else they use.
+    Copy(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -495,16 +499,32 @@ pub enum Part {
         #[serde(default)]
         title: Option<String>,
     },
-    /// Devices in the house, with everything to use them: these, or all in a room, of a kind or both.
+    /// What is attached to a thing of the hub, with everything to add, open and remove it.
+    Attachments {
+        id: Uuid,
+        #[serde(default)]
+        title: Option<String>,
+    },
+    /// Devices in the house, with everything to use them: these, or all in a room, on a floor, of a kind or all of that.
     Devices {
         #[serde(default)]
         ids: Vec<Uuid>,
         #[serde(default)]
         room: Option<String>,
+        /// Apps before 0.5.0 don't know it, and show those of all floors.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        floor: Option<String>,
         #[serde(default)]
         kind: Option<DeviceKind>,
         #[serde(default)]
         title: Option<String>,
+    },
+    /// Something that the house does by itself, as it is now: what it is for, what each rule is doing, and its code.
+    Automation {
+        id: Uuid,
+        /// Whether the code is there from the start. Otherwise people unfold it.
+        #[serde(default)]
+        code: bool,
     },
     /// A picture made of lines and shapes, for what no other part can show.
     Drawing {
@@ -604,11 +624,22 @@ pub struct Item {
     #[serde(deserialize_with = "maybe_words")]
     pub end: Option<String>,
     pub tags: Vec<Tag>,
+    /// The thing that it stands for. A paperclip says so if there is anything attached to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Uuid>,
     pub press: Option<Act>,
     /// Small ones at the end, which show up under the pointer.
     pub buttons: Vec<Button>,
     /// What is passed on when it is dropped on another column.
     pub drag: Option<Map<String, Value>>,
+}
+
+/// The part of the hub that fills calendars with what is on screens.
+pub const FILLS: &str = "screen";
+
+/// What a calendar is [filled by](crate::calendar::CalendarContent::Provided) if this screen does it.
+pub fn fills(screen: Uuid) -> String {
+    format!("{FILLS}:{screen}")
 }
 
 /// One thing of a screen that belongs to a day, for the calendar.
@@ -621,6 +652,9 @@ pub struct Dated {
     /// How long it takes.
     #[serde(default)]
     pub minutes: Option<u32>,
+    /// Reminds those it is for so many minutes before that time. 0 is at the time itself.
+    #[serde(default)]
+    pub remind: Option<u16>,
     /// What moving it to another day does, with the new `day` and `time` in `values`.
     #[serde(default, rename = "move")]
     pub to_move: Option<Act>,
@@ -673,6 +707,9 @@ pub struct NoticeButton {
 pub struct Tag {
     #[serde(deserialize_with = "words")]
     pub text: String,
+    /// It follows on the text, the way the clocks of whoever looks show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<Time>,
     #[serde(default)]
     pub color: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -762,6 +799,10 @@ pub struct Form {
     /// Has no button and is saved as soon as somebody changes something. For details of one thing.
     #[serde(default)]
     pub live: bool,
+    /// The thing that it is about. What is attached to it is shown below the fields and saved with them. It can also be one
+    /// that `done` makes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -782,8 +823,8 @@ pub struct Field {
     /// Whether it may stay empty.
     #[serde(default)]
     pub optional: bool,
-    /// For [`FieldKind::Text`]: the app reads when something is, such as "every Saturday", takes that out of the text and
-    /// puts it into the fields for a date and a repeat in the same form.
+    /// For [`FieldKind::Text`]: the app reads when something is and who does it, such as "every Saturday, me and Alice take
+    /// turns", takes that out of the text and puts it into the fields for that in the same form.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reads: bool,
     /// For [`FieldKind::Repeat`]: people can also choose that it counts from the day something was done.
@@ -811,6 +852,22 @@ pub enum FieldKind {
     /// How something repeats, picked like in the calendar. It begins on the day in the date field of the same form. Comes
     /// back as a [`TaskRepeat`](crate::calendar::TaskRepeat).
     Repeat,
+    /// How those in the field for people of the same form share it, which is only a question for several of them and for
+    /// what repeats. Comes back as [`Turns`].
+    Turns,
+}
+
+/// How several people share what repeats.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Turns {
+    /// One after the other. Whoever did it the longest ago is next, so it evens out after someone has stepped in.
+    #[default]
+    Fair,
+    /// One after the other, whatever happens. If someone steps in, the next one is still the next one.
+    Fixed,
+    /// All of them, each time.
+    Together,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -824,9 +881,17 @@ pub struct Choice {
     /// How many things are done there, and how many there are. Tabs with faces show it as a ring.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<(u32, u32)>,
-    /// In a form: whoever chooses it has the form saved there, see [`Doing::at`].
+    /// In a form: whoever chooses it has the form saved there, see [`Doing::at`]. For a person it's where they can see it,
+    /// so a choice with another place goes along when somebody picks them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<Audience>,
+    /// Whoever types one of these in a field that [reads](Field::reads) means this one, such as what was on a shopping list
+    /// before. In lower case. One that ends with a space, such as `buy `, can stand before any of the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<String>,
+    /// The same for whole tasks, such as `water the plants`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -842,6 +907,10 @@ enum AnyChoice {
         progress: Option<(u32, u32)>,
         #[serde(default)]
         at: Option<Audience>,
+        #[serde(default)]
+        words: Vec<String>,
+        #[serde(default)]
+        tasks: Vec<String>,
     },
 }
 
@@ -849,10 +918,11 @@ impl From<AnyChoice> for Choice {
     fn from(any: AnyChoice) -> Self {
         match any {
             AnyChoice::Same(Label(value)) => {
-                Self { label: value.clone(), value, person: None, progress: None, at: None }
+                let (words, tasks) = (vec![], vec![]);
+                Self { label: value.clone(), value, person: None, progress: None, at: None, words, tasks }
             }
-            AnyChoice::Both { value, label, person, progress, at } => {
-                Self { value: value.0, label: label.0, person, progress, at }
+            AnyChoice::Both { value, label, person, progress, at, words, tasks } => {
+                Self { value: value.0, label: label.0, person, progress, at, words, tasks }
             }
         }
     }

@@ -1,0 +1,43 @@
+// For the program around the rules, and for the code that it adds to them.
+
+import { wake } from "./prelude.ts";
+import { place } from "./clock.ts";
+import { connect, overview, startFile, stopFile, stopFiles } from "./engine.ts";
+import type { Command, Host } from "./host.ts";
+import { act } from "./publish.ts";
+import { describeDevices, deviceAs, gone, happened, hear, namesFor, type Told } from "./real.ts";
+import { answered } from "./state.ts";
+
+export { Wait } from "../../observable/src/inside.ts";
+export { implement } from "./kinds.ts";
+export {
+  act, answered, connect, describeDevices, deviceAs, gone, happened, hear, namesFor, overview, place, startFile, stopFile, wake, type Host, type Told,
+};
+export type { Reason, RuleNow } from "./engine.ts";
+export { RULES } from "./file.ts";
+
+const TELLS = ["order", "claim", "letGo", "publish", "withdraw", "save", "tell", "log", "wait", "unwait", "offset"] as const satisfies (keyof Host)[];
+/** `undefined` and `null` are not the same to a claim, and JSON has only one of them. */
+const UNKNOWN = { unknown: true };
+
+/** For a program in another language: all that goes out goes through one function, as JSON. */
+export function connectTo(call: (what: string, given: string) => string | undefined): void {
+  const host = Object.fromEntries(TELLS.map((what) => [what, (...given: unknown[]) => {
+    const answer = call(what, JSON.stringify(what === "claim" && given[2] === undefined ? [...given.slice(0, 2), UNKNOWN] : given));
+    return answer === undefined ? undefined : JSON.parse(answer);
+  }]));
+  connect(host as unknown as Host);
+}
+
+/** What that program can ask for. */
+const does = {
+  act: (row: string, command: Command) => act(row, command),
+  answered: (order: number, problem: string | null) => answered(order, problem ?? undefined),
+  describeDevices, gone, happened, hear, namesFor, overview, stopFiles, wake,
+  place: (to: { latitude: number; longitude: number } | null) => place.set(to ?? undefined),
+};
+
+/** All that comes in comes through here, as JSON. */
+export function take(what: keyof typeof does, given: string): string {
+  return JSON.stringify((does[what] as (...given: unknown[]) => unknown)(...JSON.parse(given))) ?? "null";
+}

@@ -3,8 +3,8 @@ use std::{mem::take, rc::Rc, time::Duration};
 use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, Task, Window, anchored,
-    div, point, px, relative, transparent_black,
+    Anchor, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Pixels, Role, SharedString, Stateful, Task, Window,
+    anchored, div, point, px, relative, transparent_black,
 };
 
 use crate::{
@@ -13,11 +13,12 @@ use crate::{
     choose::floats,
     dialog::is_in_dialog,
     focus::KeyboardFocus,
-    frame::{page_width, tool_in_another},
+    frame::page_width,
     in_front::{MARGIN, foremost},
     motion::{Appears, Late, Lights, Opener, Surface},
     parts::{fold_arrow, progress_ring_on},
     style::wide,
+    tools::{Look, tool_in_another},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -38,7 +39,7 @@ const ROOM_FOR_WORDS: f32 = 620.;
 
 pub(crate) type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-#[derive(IntoElement)]
+#[derive(IntoElement, Clone)]
 pub struct Button {
     id: ElementId,
     label: Option<SharedString>,
@@ -63,10 +64,17 @@ pub struct Button {
     hint: Option<SharedString>,
     explained: Option<SharedString>,
     count: Option<SharedString>,
+    without_tab: bool,
     on_click: Option<OnClick>,
 }
 
 impl Button {
+    /// What is between the edge of a button and its words. One without a ground goes so far to the left that its icon or
+    /// its words begin exactly where the text above them does.
+    pub const EDGE: Pixels = px(14.);
+    /// The same for a small one.
+    pub const SMALL_EDGE: Pixels = px(11.);
+
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self { label: Some(label.into()), ..Self::empty(id.into()) }
     }
@@ -120,6 +128,7 @@ impl Button {
             hint: None,
             explained: None,
             count: None,
+            without_tab: false,
             on_click: None,
         }
     }
@@ -172,11 +181,39 @@ impl Button {
         &self.id
     }
 
-    pub(crate) fn put_in_toolbar(&mut self, in_group: bool) {
-        self.in_toolbar = !in_group || self.label.is_none();
-        if in_group && self.kind == Kind::Standard {
+    pub(crate) fn put_in_toolbar(&mut self, look: Look) {
+        // One that opens a flyout draws its ground by itself, and is put on that later.
+        self.fold(look.folded);
+        if self.is_tool {
+            return;
+        }
+        self.in_toolbar = !look.in_group || self.label.is_none();
+        if look.in_group && self.kind == Kind::Standard {
             self.kind = Kind::Subtle;
         }
+    }
+
+    /// Leaves only the icon, or all of it, whatever [`folds`](Self::folds) says.
+    fn fold(&mut self, folded: Option<bool>) {
+        self.folds &= folded.is_none();
+        if folded == Some(true) && self.can_fold() {
+            (self.name, self.hint, self.leads_to_menu) = (self.label.take(), None, false);
+        }
+    }
+
+    /// Whether its icon alone still says what it does.
+    pub(crate) fn can_fold(&self) -> bool {
+        self.icon.is_some() && self.label.is_some()
+    }
+
+    /// Only a circle with an icon in it.
+    pub(crate) fn is_only_icon(&self) -> bool {
+        self.label.is_none() && self.count.is_none() && !self.is_tool
+    }
+
+    /// Looks the same and does nothing, to find out how wide it is.
+    pub(crate) fn only_drawn(self) -> Self {
+        Self { out: None, on_click: None, needs: None, ..self }
     }
 
     /// For one that a [`Toolbar`](crate::Toolbar) can't see, because it opens a flyout or a view draws it.
@@ -185,9 +222,17 @@ impl Button {
         self
     }
 
-    /// Only its icon in a narrow window, so that the title beside it keeps its room.
+    /// Only its icon in a narrow window, so that what is beside it keeps its room. On a
+    /// [`Toolbar`](crate::Toolbar) every button with an icon does so by itself.
     pub fn folds(mut self) -> Self {
         self.folds = true;
+        self
+    }
+
+    /// The Tab key passes over it, because the keyboard gets to the same in another way, such as in a menu. It is for what
+    /// stands beside each of very many things.
+    pub fn without_tab(mut self) -> Self {
+        self.without_tab = true;
         self
     }
 
@@ -263,8 +308,8 @@ impl RenderOnce for Button {
         if take(&mut self.is_tool) {
             return tool_in_another(self, cx).into_any_element();
         }
-        if self.folds && self.icon.is_some() && page_width(window, cx) < wide(ROOM_FOR_WORDS) {
-            (self.name, self.hint, self.leads_to_menu) = (self.label.take(), None, false);
+        if self.folds && page_width(window, cx) < wide(ROOM_FOR_WORDS) {
+            self.fold(Some(true));
         }
         if self.kind == Kind::Danger && !is_in_dialog(window) {
             self.kind = Kind::Standard;
@@ -288,7 +333,7 @@ impl RenderOnce for Button {
         }
         let name = self.name.clone().or_else(|| self.label.clone()).unwrap_or_default();
         // An icon alone does not say to everybody what it does.
-        let tip = self.explained.or(self.name.filter(|_| only_icon));
+        let tip = self.explained.clone().or(self.name.filter(|_| only_icon));
         let text = match self.kind {
             _ if self.disabled => c.text_disabled,
             Kind::Primary => c.on_accent,
@@ -330,7 +375,7 @@ impl RenderOnce for Button {
             div().absolute().inset_0().flex().items_center().justify_center().child(ring)
         });
 
-        let needs = self.needs.filter(|_| !self.busy).map(|what| (self.id.clone(), what));
+        let needs = self.needs.clone().filter(|_| !self.busy).map(|what| (self.id.clone(), what));
         let focus = (!self.disabled).then(|| KeyboardFocus::of(&self.id, window, cx));
         let [rest, lit] = surfaces(self.kind, self.disabled, &style.colors);
         let lit = if quiet { rest } else { lit };
@@ -344,6 +389,9 @@ impl RenderOnce for Button {
             .id(self.id)
             .role(Role::Button)
             .aria_label(name)
+            // Who points at it sees the same beside it.
+            .when_some(self.needs.clone().or(self.explained.clone()), |this, words| this.aria_description(words))
+            .aria_disabled(self.disabled)
             .when_some(self.is_open, |this, is_open| this.aria_expanded(is_open))
             .relative()
             .flex()
@@ -353,15 +401,15 @@ impl RenderOnce for Button {
             .h(height)
             .when(is_round, |this| this.w(height))
             .when(!is_round, |this| {
-                this.px(px(if self.large {
-                    22.
+                this.px(if self.large {
+                    px(22.)
                 } else if self.small {
-                    11.
+                    Self::SMALL_EDGE
                 } else if is_on_bar {
-                    16.
+                    px(16.)
                 } else {
-                    14.
-                }))
+                    Self::EDGE
+                })
             })
             .when(self.wide, |this| this.w_full())
             .rounded(radius)
@@ -369,7 +417,9 @@ impl RenderOnce for Button {
             .when(self.small, |this| this.letters(style.metrics.caption))
             .text_color(text)
             .font_weight(FontWeight::MEDIUM)
-            .when_some(focus.as_ref(), |this, focus| this.track_focus(&focus.handle))
+            .when_some(focus.as_ref(), |this, focus| {
+                this.track_focus(&focus.handle.clone().tab_stop(!self.without_tab))
+            })
             .lights(self.held, [rest, lit])
             .when(!quiet, |this| {
                 this.active(|this| this.bg(pressed)).when_some(self.on_click, |this, on_click| {
@@ -445,6 +495,9 @@ pub struct Link {
     label: SharedString,
     on_click: OnClick,
     in_text: bool,
+    comes_last: bool,
+    /// What it opened is still there.
+    held: bool,
 }
 
 impl Link {
@@ -453,7 +506,19 @@ impl Link {
         label: impl Into<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), label: label.into(), on_click: Rc::new(on_click), in_text: false }
+        Self {
+            id: id.into(),
+            label: label.into(),
+            on_click: Rc::new(on_click),
+            in_text: false,
+            comes_last: false,
+            held: false,
+        }
+    }
+
+    /// One that opens a flyout, which takes care of the click.
+    pub fn opens(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self::new(id, label, |_, _, _| {})
     }
 
     /// Stands for a name among other words, which can be too long for its place and goes on in the next line.
@@ -461,12 +526,31 @@ impl Link {
         self.in_text = true;
         self
     }
+
+    /// For one between two fields that somebody fills in one after the other. Tab goes from the first field to the second,
+    /// and gets to the link at the end.
+    pub fn comes_last(mut self) -> Self {
+        self.comes_last = true;
+        self
+    }
+}
+
+impl Selectable for Link {
+    fn selected(mut self, selected: bool) -> Self {
+        self.held = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.held
+    }
 }
 
 impl RenderOnce for Link {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let focus = KeyboardFocus::of(&self.id, window, cx);
+        let handle = focus.handle.clone().tab_index(if self.comes_last { 1 } else { 0 });
         let on_click = self.on_click;
         div()
             .id(self.id)
@@ -482,8 +566,9 @@ impl RenderOnce for Link {
             .text_body(&style)
             .text_color(style.colors.accent_text)
             .cursor_pointer()
-            .track_focus(&focus.handle)
-            .hover(|this| this.bg(style.colors.subtle_hover))
+            .track_focus(&handle)
+            .when(self.held, |this| this.bg(style.colors.subtle_pressed))
+            .when(!self.held, |this| this.hover(|this| this.bg(style.colors.subtle_hover)))
             .active(|this| this.bg(style.colors.subtle_pressed))
             .on_click(move |event, window, cx| on_click(event, window, cx))
             .child(self.label)

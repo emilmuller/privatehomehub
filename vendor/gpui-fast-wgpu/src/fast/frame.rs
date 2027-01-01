@@ -56,6 +56,8 @@ pub(crate) struct FrameState {
     scene_globals: Vec<GlobalParams>,
     masks: Masks,
     glass: hub_glass::Painter,
+    pub(crate) canvas: crate::fast::canvas::Canvas,
+    clock: crate::fast::gpu_time::Clock,
     spark: hub_glass::spark::Painter,
 }
 
@@ -639,6 +641,7 @@ fn record(
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("main_encoder"),
         });
+    state.clock.begin(target.device, target.queue, &mut encoder);
     // Scenes are planned and uploaded tiles first, the frame's own last.
     for (index, tile) in rasters.iter().enumerate() {
         raster::rasterize(
@@ -678,7 +681,10 @@ fn record(
     state.glass = glass;
     spark.finish(target.queue);
     state.spark = spark;
-    target.queue.submit(std::iter::once(encoder.finish()))
+    state.clock.end(&mut encoder);
+    let submitted = target.queue.submit(std::iter::once(encoder.finish()));
+    state.clock.sent();
+    submitted
 }
 
 /// A scene to draw, where, and with what.

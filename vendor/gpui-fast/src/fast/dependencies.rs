@@ -11,7 +11,7 @@ use std::{
 use gpui_util::collections::{FxHashMap, FxHashSet, TypeIdHashMap};
 use smallvec::SmallVec;
 
-use crate::{App, Context, Entity, EntityId, EntityMap, ListOffset};
+use crate::{App, Context, Effect, Entity, EntityId, EntityMap, ListOffset, Window};
 
 /// The app's side of recording what retained subtrees read: when each global
 /// last changed, and what was read while a recording is open.
@@ -169,6 +169,9 @@ pub(crate) mod ambient {
     pub(crate) struct Keys;
     /// Whether the pointer is in the window: [`crate::Window::is_window_hovered`].
     pub(crate) struct Hovered;
+    /// Where the window is, and on which display: [`crate::Window::bounds`],
+    /// [`crate::Window::window_bounds`] and [`crate::Window::display`].
+    pub(crate) struct Place;
 }
 
 /// A window's handle on the app's dependency recording, so that reading the
@@ -177,6 +180,7 @@ pub(crate) mod ambient {
 #[derive(Clone)]
 pub(crate) struct AmbientReads {
     globals: Rc<RefCell<Vec<TypeId>>>,
+    states: Rc<RefCell<Vec<StateRead>>>,
     recordings: Rc<Cell<usize>>,
 }
 
@@ -187,6 +191,14 @@ impl AmbientReads {
     pub(crate) fn note<T: 'static>(&self) {
         if self.recordings.get() > 0 {
             self.globals.borrow_mut().push(TypeId::of::<T>());
+        }
+    }
+
+    /// The same for a part of the window's state that has a version.
+    #[inline]
+    pub(crate) fn note_state(&self, version: impl FnOnce() -> StateVersion) {
+        if self.recordings.get() > 0 {
+            self.states.borrow_mut().push(version().read());
         }
     }
 }
@@ -216,6 +228,12 @@ pub(crate) fn read_hovered(window: &crate::Window) {
         .retained_state
         .ambient_reads
         .note::<ambient::Hovered>();
+}
+
+/// Notes, for any recording that is open, that it was read where `window` is.
+#[inline(always)]
+pub(crate) fn read_place(window: &crate::Window) {
+    window.retained_state.ambient_reads.note::<ambient::Place>();
 }
 
 /// The pointer and modifier keys before a window handled an input event, to
@@ -252,6 +270,7 @@ impl App {
     pub(crate) fn ambient_reads(&self) -> AmbientReads {
         AmbientReads {
             globals: self.dependencies.global_read_log.clone(),
+            states: self.dependencies.state_read_log.clone(),
             recordings: self.entities.access_log.recordings.clone(),
         }
     }
@@ -679,13 +698,14 @@ impl App {
         inside_notified: bool,
     ) -> Option<String> {
         let log = &self.entities.access_log;
-        let entities = dependencies.entities.iter();
-        let mut one_by_one = entities.map(std::slice::from_ref);
-        if let Some([entity]) = one_by_one.find(|entity| {
-            log.changed_since(entity, dependencies.updates, inside_notified)
-                || log.written_since(entity, &dependencies.writes)
-        }) {
-            return Some(crate::fast::why::notified_from(*entity));
+        for entity in dependencies.entities.iter() {
+            let it = std::slice::from_ref(entity);
+            if log.changed_since(it, dependencies.updates, inside_notified) {
+                return Some(crate::fast::why::notified_from(*entity));
+            }
+            if log.written_since(it, &dependencies.writes) {
+                return Some(crate::fast::why::written_from(*entity));
+            }
         }
         let changed_at = &self.dependencies.global_changed_at;
         let mut globals = dependencies.globals.iter();
@@ -776,6 +796,10 @@ pub(crate) struct EntityAccessLog {
     queried: Option<EntityId>,
     /// The entity lent through [`Entity::aside`], which nobody depends on for it.
     pub(crate) aside: Option<EntityId>,
+    /// What the listener that runs now updated, each with when it was updated before. See [`listen`].
+    heard: Option<Vec<(EntityId, Option<u64>)>>,
+    /// Counts the notifications of all entities.
+    notices: u64,
 }
 
 impl EntityAccessLog {
@@ -925,6 +949,7 @@ pub(crate) fn note_access(entities: &EntityMap, entity_id: EntityId) {
 pub(crate) fn note_notify(entities: &mut EntityMap, entity_id: EntityId) {
     crate::fast::layers::invalidate::note_notify(entity_id);
     let log = &mut entities.access_log;
+    log.notices += 1;
     if log.updated_unnotified.remove(&entity_id)
         || log.recordings.get() > 0
         || log.queried.is_some()
@@ -966,12 +991,58 @@ pub(crate) fn note_update(entities: &mut EntityMap, entity_id: EntityId) {
     }
     if log.recordings.get() == 0 {
         log.update_generation += 1;
-        log.updated_at.insert(entity_id, log.update_generation);
+        let before = log.updated_at.insert(entity_id, log.update_generation);
+        if let Some(heard) = &mut log.heard {
+            heard.push((entity_id, before));
+        }
         log.updated_unnotified.insert(entity_id);
     } else {
         let written_at = log.write_generation.get() + 1;
         log.write_generation.set(written_at);
         log.written_at.insert(entity_id, written_at);
+    }
+}
+
+/// Runs a listener for the pointer. If it tells nobody that something changed, what it updated doesn't count as changed.
+///
+/// A text field listens to every step of the wheel and every move of the pointer, wherever they are, and notes in its state
+/// that they aren't for it. Whatever else is notified by the same step, such as the page around a list that scrolls, had
+/// every text field in it built again for that, with each picture. Upstream doesn't draw a frame for what a listener keeps to
+/// itself either. One that changes something and has it shown by somebody else tells them, with a notification, an event or
+/// something for later, and then everything it updated counts as always.
+///
+/// A global that it writes says nothing about what it updated: what reads the global is built again for that anyway.
+/// Text fields keep in one which of them takes the wheel.
+#[inline]
+pub(crate) fn listen(
+    window: &mut Window,
+    cx: &mut App,
+    listener: impl FnOnce(&mut Window, &mut App),
+) {
+    let told = |window: &Window, cx: &App| {
+        let later = window.next_frame_callbacks.borrow().len();
+        let effects = cx.pending_effects.iter();
+        let effects = effects.filter(|effect| !matches!(effect, Effect::NotifyGlobalObservers { .. })).count();
+        (cx.entities.access_log.notices, effects, later)
+    };
+    let before = told(window, cx);
+    let outer = cx.entities.access_log.heard.replace(Vec::new());
+    listener(window, cx);
+    let is_told = told(window, cx) != before;
+    let log = &mut cx.entities.access_log;
+    let heard = std::mem::replace(&mut log.heard, outer).unwrap_or_default();
+    if is_told {
+        // It may run inside of another one, for which this counts too.
+        if let Some(outer) = &mut log.heard {
+            outer.extend(heard);
+        }
+        return;
+    }
+    for (entity, at) in heard.into_iter().rev() {
+        match at {
+            Some(at) => log.updated_at.insert(entity, at),
+            None => log.updated_at.remove(&entity),
+        };
     }
 }
 
@@ -1272,6 +1343,11 @@ impl StateVersion {
 
     pub(crate) fn get(&self) -> u64 {
         self.0.get()
+    }
+
+    /// Whether anything that was drawn still holds what it read.
+    pub(crate) fn is_read(&self) -> bool {
+        Rc::strong_count(&self.0) > 1
     }
 
     /// Marks the state as changed.

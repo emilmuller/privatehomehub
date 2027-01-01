@@ -16,6 +16,7 @@ mod installing;
 mod leaves;
 mod lock;
 mod menus;
+mod offline_help;
 mod pages;
 mod pill;
 mod remember;
@@ -53,6 +54,7 @@ fn main() {
     let (log, _writes_the_rest_at_the_end) = tracing_appender::non_blocking(std::io::stdout());
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(log).init();
 
+    hub_pages_ui::is_on(device::this());
     let mut asked: Vec<String> = std::env::args().skip(1).collect();
     if installing::does(&mut asked) {
         return;
@@ -104,18 +106,13 @@ fn main() {
     app.run(move |cx| {
         hub_ui::init(cx);
         hub_app::init(cx);
-        hub_find_ui::init(cx);
-        hub_elements_ui::asks(hub_chat_ui::ask, hub_chat_ui::press, cx);
-        hub_elements_ui::draws(hub_calendar_ui::element, cx);
-        hub_elements_ui::draws(hub_files_ui::element, cx);
-        hub_elements_ui::draws(hub_house_ui::element, cx);
-        hub_elements_ui::shows_photos(hub_files_ui::designed_photo, cx);
         look::init(cx);
-        hub_pages_ui::init(device::this(), cx);
+        hub_pages_ui::init(cx);
         sign_in_photo::init(cx);
         desk::init(cx);
         commands::init(cx);
         menus::init(cx);
+        offline_help::init(cx);
         as_apps::init(cx);
         search::init(cx);
         pill::init(cx);

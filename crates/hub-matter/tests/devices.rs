@@ -1,0 +1,238 @@
+//! A controller with devices that only exist in memory. They speak real Matter.
+
+use std::time::Duration;
+
+use hub_matter::{
+    Attribute, Controller, Heard, Keys, MatterError, State, Value, Where,
+    pretend::{Fault, Model, Network, Pretend},
+};
+use tokio::{
+    sync::mpsc::{UnboundedReceiver, unbounded_channel},
+    time::{Instant, timeout},
+};
+
+const PLUG: u16 = 0x010A;
+const ON_OFF: u32 = 6;
+const IS_ON: Attribute = Attribute { endpoint: 1, cluster: ON_OFF, attribute: 0 };
+
+struct House {
+    network: Network,
+    keys: Keys,
+    controller: Controller,
+    heard: UnboundedReceiver<Heard>,
+}
+
+fn house() -> House {
+    let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).try_init();
+    let (network, wire) = Network::new();
+    let keys = Keys::new().unwrap();
+    let (say, heard) = unbounded_channel();
+    let controller = Controller::start(&keys, wire, say).unwrap();
+    House { network, keys, controller, heard }
+}
+
+impl House {
+    fn add(&self, node: u64, model: Model) -> Pretend {
+        let device = Pretend::start(&self.network, &self.keys, node, model).unwrap();
+        self.controller.follow(node, None);
+        self.controller.place(node, Some(device.place));
+        device
+    }
+
+    /// Waits until something comes that is wanted.
+    async fn until<T>(&mut self, mut wanted: impl FnMut(&Heard) -> Option<T>) -> T {
+        let wait = async {
+            loop {
+                let heard = self.heard.recv().await.unwrap();
+                if let Some(found) = wanted(&heard) {
+                    return found;
+                }
+            }
+        };
+        timeout(Duration::from_secs(60), wait).await.expect("nothing came")
+    }
+
+    async fn until_connected(&mut self, node: u64) {
+        self.until_state(node, State::Connected).await;
+    }
+
+    async fn until_state(&mut self, node: u64, state: State) {
+        self.until(|heard| {
+            matches!(heard, Heard::Contact { node: from, contact } if *from == node && contact.state == state)
+                .then_some(())
+        })
+        .await;
+    }
+
+    async fn until_on(&mut self, node: u64, is_on: bool) {
+        self.until(|heard| match heard {
+            Heard::Said { node: from, said, .. } if *from == node => {
+                said.iter().any(|said| said.attribute == IS_ON && said.value == Value::Bool(is_on)).then_some(())
+            }
+            _ => None,
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hears_and_switches_a_plug() {
+    let mut house = house();
+    let plug = house.add(7, Model::switched("Plug", PLUG));
+
+    let everything = house.until(|heard| match heard {
+        Heard::Said { node: 7, said, is_all: true } => Some(said.clone()),
+        _ => None,
+    });
+    let everything = everything.await;
+    assert!(everything.iter().any(|said| said.attribute == IS_ON && said.value == Value::Bool(false)));
+    assert!(everything.iter().any(|said| said.value == Value::Text("Plug".into())));
+    house.until_connected(7).await;
+
+    // Its own answer comes first, and the new value by itself.
+    let answer = house.controller.command((7, 1, ON_OFF, 1), Value::NOTHING, false).await;
+    assert_eq!(answer, Ok(Value::NOTHING));
+    house.until_on(7, true).await;
+
+    // Somebody presses the button on the plug.
+    plug.set(1, ON_OFF, 0, false.into());
+    house.until_on(7, false).await;
+    assert_eq!(house.controller.read(7, vec![IS_ON.into()]).await.unwrap()[0].value, Value::Bool(false));
+
+    // It can't do this, and says so.
+    let refused = house.controller.command((7, 1, ON_OFF, 9), Value::NOTHING, false).await;
+    assert!(matches!(refused, Err(MatterError::Refused(status)) if status.code == 0x81), "{refused:?}");
+    let missing = Attribute { attribute: 77, ..IS_ON };
+    let refused = house.controller.read(7, vec![missing.into()]).await;
+    assert!(matches!(refused, Err(MatterError::Refused(status)) if status.code == 0x86), "{refused:?}");
+
+    let label = Attribute { endpoint: 0, cluster: 0x28, attribute: 5 };
+    house.controller.write(7, vec![(label, "Heater".into())]).await.unwrap();
+    assert_eq!(house.controller.read(7, vec![label.into()]).await.unwrap()[0].value, Value::Text("Heater".into()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hears_what_happens_once() {
+    let mut house = house();
+    let button = house.add(3, {
+        let mut model = Model::new("Button", &[(1, 0x0F)]);
+        model.values.set(1, 0x3b, 0, Value::Uint(2));
+        model
+    });
+    house.until_connected(3).await;
+    for position in 1..=3 {
+        button.happen(1, 0x3b, 1, Value::Struct(vec![(0, Value::Uint(position))]));
+    }
+    let mut presses = Vec::new();
+    while presses.len() < 3 {
+        let more = house.until(|heard| match heard {
+            Heard::Happened { node: 3, happened } => Some(happened.clone()),
+            _ => None,
+        });
+        presses.extend(more.await.into_iter().filter(|event| event.cluster == 0x3b));
+    }
+    let positions: Vec<_> = presses.iter().map(|press| press.fields.field(0).and_then(Value::as_int)).collect();
+    assert_eq!(positions, [Some(1), Some(2), Some(3)]);
+    assert!(presses.is_sorted_by_key(|press| press.number));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_list_comes_in_pieces() {
+    let mut house = house();
+    let long: Vec<Value> = (0..200).map(|number| Value::Text(format!("Number {number} in a very long list"))).collect();
+    let _list = house.add(9, {
+        let mut model = Model::new("List", &[(1, PLUG)]);
+        model.values.set(1, 0x99, 0, Value::List(long.clone()));
+        model
+    });
+    let list = house.until(|heard| match heard {
+        Heard::Said { node: 9, said, .. } => said.iter().find(|said| said.attribute.cluster == 0x99).cloned(),
+        _ => None,
+    });
+    assert_eq!(list.await.value, Value::List(long));
+}
+
+/// The one that is broken must not cost the others anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_device_holds_up_nobody() {
+    let mut house = house();
+    let broken = house.add(1, Model::switched("Broken", PLUG));
+    broken.fault(Fault::Silent);
+    let slow = house.add(2, Model::switched("Slow", PLUG));
+    slow.fault(Fault::Slow(Duration::from_millis(400)));
+    let _well = house.add(4, Model::switched("Well", PLUG));
+    house.until_connected(4).await;
+
+    let waits = house.controller.command((1, 1, ON_OFF, 1), Value::NOTHING, false);
+    let quick = async {
+        let began = Instant::now();
+        for command in [1, 0, 1, 0] {
+            house.controller.command((4, 1, ON_OFF, command), Value::NOTHING, false).await.unwrap();
+        }
+        began.elapsed()
+    };
+    let (failed, took) = tokio::join!(waits, quick);
+    assert_eq!(failed, Err(MatterError::Silent));
+    assert!(took < Duration::from_secs(1), "{took:?}");
+
+    // It gets power again and says where it is, as a device does.
+    broken.fault(Fault::None);
+    house.controller.place(1, Some(broken.place));
+    house.until_connected(1).await;
+    house.controller.command((1, 1, ON_OFF, 1), Value::NOTHING, false).await.unwrap();
+}
+
+/// Such as one that a border router used to reach, which is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_way_is_tried_when_one_does_not_work() {
+    let mut house = house();
+    let lamp = Pretend::start(&house.network, &house.keys, 5, Model::switched("Lamp", PLUG)).unwrap();
+    let mut nowhere = lamp.place;
+    nowhere.address.set_port(9);
+    house.controller.place(5, [nowhere, lamp.place]);
+    house.controller.follow(5, None);
+    house.until_connected(5).await;
+    house.controller.command((5, 1, ON_OFF, 1), Value::NOTHING, false).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_connection_still_works() {
+    let mut house = house();
+    let far = house.add(5, Model::switched("Far away", PLUG));
+    far.fault(Fault::Loses(15));
+    house.until_connected(5).await;
+    for command in [1, 0, 1] {
+        house.controller.command((5, 1, ON_OFF, command), Value::NOTHING, false).await.unwrap();
+    }
+    house.until_on(5, true).await;
+}
+
+/// Everything has to be the same when it is sent again, also what is secret in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn everything_can_be_sent_twice() {
+    let mut house = house();
+    let far = house.add(5, Model::switched("Far away", PLUG));
+    far.fault(Fault::LosesEachOnce);
+    let failed = house.until(|heard| match heard {
+        Heard::Contact { contact, .. } if contact.failed > 0 => Some(contact.problem.clone()),
+        Heard::Contact { contact, .. } if contact.state == State::Connected => Some(None),
+        _ => None,
+    });
+    assert_eq!(failed.await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_knows_where_it_is() {
+    let house = house();
+    let everything = vec![Where::default()];
+    assert_eq!(house.controller.read(8, everything).await, Err(MatterError::NotFound));
+}
+
+/// A device of the neighbors, or one that was reset.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_of_another_home_is_not_ours() {
+    let house = house();
+    let theirs = Pretend::start(&house.network, &Keys::new().unwrap(), 6, Model::switched("Theirs", PLUG)).unwrap();
+    house.controller.place(6, Some(theirs.place));
+    assert_eq!(house.controller.read(6, vec![IS_ON.into()]).await, Err(MatterError::NotOurs));
+}

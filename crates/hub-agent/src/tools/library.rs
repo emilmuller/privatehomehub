@@ -3,14 +3,17 @@
 
 use std::collections::HashMap;
 
+use hub_attachments::key;
 use hub_files::Viewer;
 use hub_protocol::{
     Audience, ChangeFile, DeedKind, Destination, File, FileKind, FolderPlace, NewAlbum, NewFolder, NewTag, PhotoFacts,
     PhotoSort, Tagged,
     ai::Area,
     changes::{ChangedThing, Field, How, Said},
+    renamed,
+    search::Named,
 };
-use hub_words::shortened;
+use hub_words::{shortened, size};
 use jiff::{civil::DateTime, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -23,7 +26,7 @@ use super::{
     reading::{self, about, viewer},
     sharing,
 };
-use crate::{account::WorksFor, backs::Back, clock, groups::Names, recorder, secrecy::Secrecy};
+use crate::{account::WorksFor, backs::Back, clock, groups::Names, put_away, recorder, secrecy::Secrecy};
 
 const MOST: usize = 200;
 /// More files than that are only counted.
@@ -328,19 +331,53 @@ fn path(folders: &[FolderPlace], folder: &FolderPlace) -> String {
     names.join("/")
 }
 
-/// Asks before files get to someone who does not see them yet.
-async fn before_sharing(work: &Work, files: &[File], to: &Spot) -> Result<Option<Request>, Failure> {
-    let account = &work.account;
-    let news: Vec<&File> = files.iter().filter(|file| !to.may_know(account, &file.space.into())).collect();
-    if news.is_empty() {
-        return Ok(None);
+/// Files that get to someone who does not see them yet: with whom, where, and which ones.
+#[derive(Default)]
+struct Shared(Vec<(Spot, Option<String>, Vec<File>)>);
+
+impl Shared {
+    fn add(&mut self, work: &Work, files: &[File], to: &Spot, folder: Option<String>) {
+        let news = files.iter().filter(|file| !to.may_know(&work.account, &file.space.into())).cloned();
+        let news: Vec<File> = news.collect();
+        if news.is_empty() {
+            return;
+        }
+        match self.0.iter_mut().find(|(spot, there, _)| spot == to && *there == folder) {
+            Some((.., files)) => files.extend(news),
+            None => self.0.push((to.clone(), folder, news)),
+        }
     }
-    Ok(Some(Request {
-        keys: vec![format!("files:{}", to.key(account))],
-        question: format!("Share {} with {}?", many(news.len(), "file"), to.who(account).await?),
-        details: listed(news),
-        ..Request::default()
-    }))
+
+    /// Asks about all of them at once, because a yes counts for the whole call.
+    async fn before(self, work: &Work) -> Result<Option<Request>, Failure> {
+        let account = &work.account;
+        let (mut keys, mut names, mut groups) = (Vec::new(), Vec::new(), Vec::new());
+        for (spot, folder, files) in &self.0 {
+            let name = spot.who(account).await?;
+            let key = format!("files:{}", spot.key(account));
+            if !keys.contains(&key) {
+                keys.push(key);
+                names.push(name.clone());
+            }
+            groups.push((name, folder, files));
+        }
+        if groups.is_empty() {
+            return Ok(None);
+        }
+        let details = groups.into_iter().map(|(name, folder, files)| {
+            let head = match (names.len() > 1, folder) {
+                (true, Some(there)) => format!("With {name}, {there}:\n"),
+                (true, None) => format!("With {name}:\n"),
+                (false, Some(there)) => format!("{}:\n", capital(there)),
+                (false, None) => String::new(),
+            };
+            head + &listed(files)
+        });
+        let details = cut(&details.collect::<Vec<_>>().join("\n\n"), LONGEST_PLAN);
+        let count = self.0.iter().map(|(.., files)| files.len()).sum();
+        let question = format!("Share {} with {}?", many(count, "file"), hub_words::listed(&names));
+        Ok(Some(Request { keys, question, details, ..Request::default() }))
+    }
 }
 
 /// Asks before a conversation changes something where someone sees it who may not know all that it knows.
@@ -418,6 +455,11 @@ enum FileChange {
     BringBack,
     /// Makes an empty folder at a path. Moving something to a path makes the folders by itself.
     CreateFolder,
+    /// One file is a newer version of an older one, or exactly the same once more. The older one in of gets its content,
+    /// stays where it is, and keeps what it held before in its version history.
+    NewVersion,
+    /// Only says in about what a file is.
+    Describe,
 }
 
 /// One change to some files.
@@ -438,9 +480,15 @@ pub struct FileStep {
     /// missing are created.
     #[serde(default)]
     path: Option<String>,
+    /// For new_version: the id of the older file.
+    #[serde(default)]
+    of: Option<Uuid>,
     /// Who sees it there. Left out, it stays with those who see it now. A new folder at the top needs it.
     #[serde(default)]
     place: Option<Place>,
+    /// What one file is, in one sentence. People see it with the file and find the file by it. Works with every change.
+    #[serde(default)]
+    about: Option<String>,
 }
 
 impl FileStep {
@@ -451,12 +499,38 @@ impl FileStep {
         format!("{}{to}\n{}\n\n", self.title(), in_a_row(touched))
     }
 
+    /// Where it goes, for people, such as `in House/Insurance`.
+    async fn goes_into(&self, work: &Work, viewer: &Viewer) -> Result<Option<String>, Failure> {
+        if let Some(older) = self.older() {
+            let older = work.account.hub.files.file(viewer, older).await?;
+            return Ok(Some(format!("as a newer version of “{}”", older.name)));
+        }
+        let from = match self.folder {
+            Some(folder) => Some(work.account.hub.files.file(viewer, folder).await?.name),
+            None => None,
+        };
+        let path = self.path.clone().filter(|path| !path.is_empty());
+        let steps: Vec<String> = from.into_iter().chain(path).collect();
+        Ok((!steps.is_empty()).then(|| format!("in {}", steps.join("/"))))
+    }
+
     fn has_destination(&self) -> bool {
         matches!(self.change, FileChange::Move | FileChange::Copy | FileChange::CreateFolder)
     }
 
+    /// The file that gets a newer version.
+    fn older(&self) -> Option<Uuid> {
+        self.of.filter(|_| self.change == FileChange::NewVersion)
+    }
+
     /// Who sees it where it goes. `None` if it stays with those who see it now.
     async fn spot(&self, work: &Work, viewer: &Viewer) -> Result<Option<Spot>, Failure> {
+        if let (Some(older), [new]) = (self.older(), &self.ids[..]) {
+            let files = &work.account.hub.files;
+            // Nobody gets to see anything new if it holds the same.
+            let is_same = files.are_the_same(viewer, *new, older).await?;
+            return Ok(if is_same { None } else { Some(files.file(viewer, older).await?.space.into()) });
+        }
         if !self.has_destination() {
             return Ok(None);
         }
@@ -477,6 +551,8 @@ impl FileStep {
             FileChange::Trash => format!("Moving {files} to the trash"),
             FileChange::BringBack => format!("Restoring {files}"),
             FileChange::CreateFolder => format!("Creating the folder {}", name()),
+            FileChange::NewVersion => "Updating a file to a newer version".into(),
+            FileChange::Describe => "Adding a description to a file".into(),
         }
     }
 }
@@ -564,7 +640,9 @@ struct Tally {
     there: usize,
     copied: usize,
     trashed: usize,
+    updated: usize,
     restored: usize,
+    described: usize,
     changed: Vec<File>,
     failed: Vec<String>,
 }
@@ -577,12 +655,25 @@ impl Tally {
             (self.renamed, "renamed"),
             (self.copied, "copied"),
             (self.trashed, "in the trash now"),
+            (self.updated, "updated to a newer version"),
             (self.restored, "restored"),
+            (self.described, "described"),
         ];
         let folders = (folders > 0).then(|| format!("{} created", many(folders, "folder")));
         let counts = counts.iter().filter(|(count, _)| *count > 0).map(|(count, what)| format!("{count} {what}"));
         counts.chain(folders).collect::<Vec<_>>().join(", ")
     }
+}
+
+/// What happened to a file, for people.
+pub(super) fn told(how: How, file: &File) -> ChangedThing {
+    let kind = match file.kind {
+        FileKind::Photo => "photo",
+        FileKind::Video => "video",
+        FileKind::Folder => "folder",
+        _ => "file",
+    };
+    ChangedThing::new(how, kind, file.id, &*file.name)
 }
 
 /// What changes about one file, and how it goes back.
@@ -595,26 +686,27 @@ struct Files<'a> {
 }
 
 impl Files<'_> {
-    fn thing(how: How, file: &File) -> ChangedThing {
-        let kind = match file.kind {
-            FileKind::Photo => "photo",
-            FileKind::Video => "video",
-            FileKind::Folder => "folder",
-            _ => "file",
-        };
-        ChangedThing::new(how, kind, file.id, &*file.name)
-    }
-
     async fn rename(&mut self, file: File, name: &str) -> Result<File, Failure> {
         let files = &self.work.account.hub.files;
-        let change = ChangeFile { name: Some(name.into()), ..ChangeFile::default() };
+        let name = if file.kind == FileKind::Folder { name.to_owned() } else { renamed(&file.name, name.trim()) };
+        let change = ChangeFile { name: Some(name), ..ChangeFile::default() };
         let renamed = files.change(self.viewer, file.id, change).await?;
-        let told =
-            Self::thing(How::Changed, &renamed).with("Name", Said::from(&*file.name), Said::from(&*renamed.name));
+        let told = told(How::Changed, &renamed).with("Name", Said::from(&*file.name), Said::from(&*renamed.name));
         let back = Back::RenameFile { id: file.id, name: file.name, now: Some(renamed.name.clone()) };
         self.work.can_go_back(back, vec![told]).await?;
         self.tally.renamed += 1;
         Ok(renamed)
+    }
+
+    async fn describe(&mut self, file: File, about: &str) -> Result<File, Failure> {
+        let change = ChangeFile { about: Some(about.into()), ..ChangeFile::default() };
+        let described = self.work.account.hub.files.change(self.viewer, file.id, change).await?;
+        let before = (!file.about.is_empty()).then(|| Said::from(&*file.about));
+        let told = told(How::Changed, &described).with("Description", before, Said::from(&*described.about));
+        let back = Back::DescribeFile { id: file.id, about: file.about, now: described.about.clone() };
+        self.work.can_go_back(back, vec![told]).await?;
+        self.tally.described += 1;
+        Ok(described)
     }
 
     /// Where a step takes this file.
@@ -639,7 +731,7 @@ impl Files<'_> {
                 let was = Destination { space: file.space, parent: file.parent };
                 let folder = |place: Destination| Said::from(self.tree.path(place.parent));
                 let who = |place: Destination| Said::from(capital(&self.names.who(place.space)));
-                let told = Self::thing(How::Changed, &file).with("Folder", folder(was), folder(to)).with(
+                let told = told(How::Changed, &file).with("Folder", folder(was), folder(to)).with(
                     "Visible to",
                     who(was),
                     who(to),
@@ -661,7 +753,7 @@ impl Files<'_> {
             FileChange::Copy => {
                 let to = self.destination(step, spot, &file).await?;
                 let mut copy = files.copy_beside(viewer, id, to).await?;
-                let told = Self::thing(How::Added, &copy).with("Folder", None, Said::from(self.tree.path(to.parent)));
+                let told = told(How::Added, &copy).with("Folder", None, Said::from(self.tree.path(to.parent)));
                 work.can_go_back(Back::ToTrash { id: copy.id }, vec![told]).await?;
                 if let Some(name) = step.name.as_deref().filter(|name| *name != copy.name) {
                     copy = self.rename(copy, name).await?;
@@ -670,18 +762,44 @@ impl Files<'_> {
                 copy
             }
             FileChange::Trash => {
-                files.move_to_trash(viewer, id, None, true).await?;
-                work.can_go_back(Back::FromTrash { id }, vec![Self::thing(How::Deleted, &file)]).await?;
+                files.move_to_trash_as_part(viewer, id).await?;
+                work.can_go_back(Back::FromTrash { id }, vec![told(How::Deleted, &file)]).await?;
                 self.tally.trashed += 1;
                 file
             }
             FileChange::BringBack => {
                 let back = files.bring_back(viewer, id).await?;
-                work.can_go_back(Back::ToTrash { id }, vec![Self::thing(How::Added, &back)]).await?;
+                work.can_go_back(Back::ToTrash { id }, vec![told(How::Added, &back)]).await?;
                 self.tally.restored += 1;
                 back
             }
+            FileChange::NewVersion => {
+                let older = files.file(viewer, needed(step.of, "of, the id of the older file")?).await?;
+                let to = Destination { space: older.space, parent: older.parent };
+                let was = Destination { space: file.space, parent: file.parent };
+                if spot.is_some() && was.space != to.space {
+                    // The older one can only take over what those who see it may see.
+                    work.can_go_back(Back::MoveFile { id, to: was, now: Some(to) }, vec![]).await?;
+                    let change = ChangeFile { move_to: Some(to), whole: true, ..ChangeFile::default() };
+                    files.change(viewer, id, change).await?;
+                }
+                let (updated, version) = files.become_version(viewer, id, older.id).await?;
+                let (new, old) = (Named::file(id), Named::file(older.id));
+                work.account.hub.linked.attachments.became(&key(&new), &key(&old)).await?;
+                let told = told(How::Changed, &updated).with(
+                    "Content",
+                    Said::from(size(older.size as i64)),
+                    Said::from(size(updated.size as i64)),
+                );
+                work.can_go_back(Back::PartFiles { new: id, old: older.id, version }, vec![told]).await?;
+                self.tally.updated += 1;
+                updated
+            }
             FileChange::CreateFolder => file,
+            FileChange::Describe => {
+                needed(step.about.as_ref(), "about")?;
+                file
+            }
         })
     }
 
@@ -705,11 +823,17 @@ impl Files<'_> {
         if step.ids.is_empty() {
             return Err(Failure("Say which ones, by their ids".into()));
         }
-        if step.name.is_some() && step.ids.len() > 1 {
-            return Err(Failure("Give names one at a time".into()));
+        if (step.name.is_some() || step.about.is_some()) && step.ids.len() > 1 {
+            return Err(Failure("Give name and about to one file at a time".into()));
         }
         for id in &step.ids {
-            match self.change(step, spot, *id).await {
+            let mut changed = self.change(step, spot, *id).await;
+            if let Ok(file) = &changed
+                && let Some(about) = step.about.as_deref().filter(|about| *about != file.about)
+            {
+                changed = self.describe(file.clone(), about).await;
+            }
+            match changed {
                 Ok(file) => self.tally.changed.push(file),
                 Err(Failure(why)) => self.tally.failed.push(format!("{id}: {why}")),
             }
@@ -726,7 +850,9 @@ pub async fn changes_only_what_is_new(work: &Work, input: &serde_json::Value) ->
     let ids: Vec<Uuid> =
         input.changes.iter().filter(|step| !leaves_them(step)).flat_map(|step| &step.ids).copied().collect();
     let touched = those(work, &viewer(work).await?, &ids).await;
-    let is_new = |file: &File| file.added_at >= work.talk.shown.created_at;
+    // What somebody uploaded to have it put away is as new, however long that is ago.
+    let theirs = put_away::of(&work.account, work.talk.shown.id).await?;
+    let is_new = |file: &File| file.added_at >= work.talk.shown.created_at || theirs.contains(&file.id);
     Ok(touched.len() == ids.len() && touched.iter().all(is_new))
 }
 
@@ -780,24 +906,25 @@ impl Job for ChangeFiles {
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let viewer = viewer(work).await?;
         let (mut places, mut spots, mut details) = (Vec::new(), Vec::new(), String::new());
-        let mut is_private = work.is_private();
+        let (mut is_private, mut shared) = (work.is_private(), Shared::default());
         for step in &input.changes {
             let touched = those(work, &viewer, &step.ids).await;
             let to = step.spot(work, &viewer).await?;
             is_private |= !secrecy(&touched).is_open();
             details += &step.in_words(&touched);
-            if let Some(to) = &to
-                && let Some(request) = before_sharing(work, &touched, to).await?
-            {
-                return Ok(Some(request));
+            if let Some(to) = &to {
+                shared.add(work, &touched, to, step.goes_into(work, &viewer).await?);
             }
             // A copy leaves the file as it is.
             if step.change != FileChange::Copy {
                 places.extend(&step.ids);
                 spots.extend(touched.iter().map(|file| Spot::from(file.space)));
             }
-            places.extend(step.folder);
+            places.extend(step.folder.into_iter().chain(step.older()));
             spots.extend(to);
+        }
+        if let Some(request) = shared.before(work).await? {
+            return Ok(Some(request));
         }
         let details = cut(details.trim_end(), LONGEST_PLAN);
         let reach = work.account.hub.files.reach(&places).await?;
@@ -858,7 +985,7 @@ enum Arrangement {
     SetCover,
     /// The photos themselves stay.
     DeleteAlbum,
-    /// Says that a person or a contact is in the photos. Only those who can see the contact see that.
+    /// Says that someone is in the photos. Whoever is private stays that way: only those who can see them see it.
     TagPerson,
     /// Says that a person is not in the photos.
     UntagPerson,
@@ -899,7 +1026,7 @@ pub struct ArrangePhotosInput {
     /// Who sees a new album. An album of the home only holds photos of the home.
     #[serde(default)]
     place: Option<Place>,
-    /// The id of the person or the contact.
+    /// The id of the person, from people.list or contacts.find.
     #[serde(default)]
     person: Option<Uuid>,
     /// When the earliest of them was taken, as local time, such as 1994-07-12T15:00:00.
@@ -1063,7 +1190,11 @@ impl Job for ArrangePhotos {
             Arrangement::DeleteAlbum => {
                 let album = needed(input.album, "an album")?;
                 files.delete_album(viewer, album).await?;
-                "The album is deleted. All of its photos are still there.".into()
+                // The trash tells people about it.
+                work.can_go_back(Back::RestoreAlbum { id: album }, vec![]).await?;
+                "The album is deleted. All of its photos are still there, and the album can be restored in Activity for \
+                 30 days."
+                    .into()
             }
             Arrangement::TagPerson => {
                 let person = needed(input.person, "a person")?;

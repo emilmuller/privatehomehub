@@ -10,12 +10,14 @@ use hub_client::protocol::{
         handling::{Handled, Outcome, Reading},
     },
     calendar::{self, AgendaRequest, Occurrence},
+    search::Named,
     wiki::{NewInstruction, Topic},
 };
 use jiff::{ToSpan, civil::Date};
 
 use crate::{
     alone::{event_at, plain_day, soon},
+    pdf::pdf,
     tasks::{says, today},
     world::{TIME_ZONE, World},
 };
@@ -24,7 +26,7 @@ use crate::{
 const PATIENCE: Duration = Duration::from_secs(300);
 
 tasks! {
-    practice takes_an_itinerary 9,
+    practice takes_an_itinerary 10,
     practice goes_by_what_somebody_wrote 7,
     practice hands_back_what_it_cannot_do 6,
     held_out leaves_what_is_there_already 4,
@@ -77,38 +79,9 @@ async fn on(who: &hub_client::Session, day: Date) -> anyhow::Result<Vec<Occurren
     Ok(who.agenda(&request).await?.occurrences)
 }
 
-/// A page with these lines, like the ones that airlines send.
-fn page(lines: &[String]) -> Vec<u8> {
-    let mut text = String::from("BT /F1 11 Tf 14 TL 60 780 Td\n");
-    for line in lines {
-        text += &format!("({}) Tj T*\n", line.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)"));
-    }
-    text += "ET";
-    let objects = [
-        "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
-        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_owned(),
-        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>".to_owned(),
-        format!("<</Length {}>>stream\n{text}\nendstream", text.len()),
-        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_owned(),
-    ];
-    let mut pdf = String::from("%PDF-1.4\n");
-    let mut places = Vec::new();
-    for (index, object) in objects.iter().enumerate() {
-        places.push(pdf.len());
-        pdf += &format!("{} 0 obj {object} endobj\n", index + 1);
-    }
-    let start = pdf.len();
-    pdf += &format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
-    for place in places {
-        pdf += &format!("{place:010} 00000 n \n");
-    }
-    pdf += &format!("trailer <</Size {}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1);
-    pdf.into_bytes()
-}
-
 fn itinerary(there: Date, back: Date) -> Vec<u8> {
     let day = |day: Date| day.strftime("%a %d %b %Y").to_string();
-    page(&[
+    pdf(&[vec![
         "NORDWIND AIR - Travel itinerary".into(),
         "Booking reference: QK7PZT".into(),
         "Passenger: RAO / SHWETA MS".into(),
@@ -118,7 +91,7 @@ fn itinerary(there: Date, back: Date) -> Vec<u8> {
         String::new(),
         format!("NW 1422   {}   Lisbon (LIS) 16:10  -  Oslo Gardermoen (OSL) 21:15", day(back)),
         "Seat 9F, 1 checked bag 23 kg. All times are local.".into(),
-    ])
+    ]])
 }
 
 async fn takes_an_itinerary(world: &mut World) -> anyhow::Result<()> {
@@ -153,6 +126,14 @@ async fn takes_an_itinerary(world: &mut World) -> anyhow::Result<()> {
     world.check_saw("shows it to nobody else", is_there(&others, "Lisbon") == 0, format!("{others:?}"));
     let files = world.emil.search(None, "QK7PZT", None).await?.files;
     world.check_saw("keeps the ticket", files.iter().any(|file| file.space == Audience::Private), format!("{files:?}"));
+    let mut attached = Vec::new();
+    for flight in first.iter().chain(&second).filter_map(|one| one.event) {
+        let there = world.emil.attachments(&Named::thing(flight)).await?.attachments;
+        attached.push(there.iter().map(|one| one.what.name().to_owned()).collect::<Vec<_>>());
+    }
+    let has_it = |names: &Vec<String>| names.iter().any(|name| name.contains("QK7PZT"));
+    let is_attached = !attached.is_empty() && attached.iter().all(has_it);
+    world.check_saw("and attaches it to the flights", is_attached, format!("{attached:?}"));
 
     let told = told(world).await?;
     world.check_saw("says so once", told.len() == 1, format!("{told:?}"));
@@ -226,7 +207,7 @@ async fn leaves_what_is_there_already(world: &mut World) -> anyhow::Result<()> {
     let title = "Shweta: flight NW 1422 to Oslo";
     event_at(emil, Audience::Private, title, "Booking QK7PZT", flight(back, (17, 10), (21, 15))).await?;
     let topic = turned_on(world).await?;
-    let words = "Did I send you this already? My flights to Lisbon.";
+    let words = "Here are my flights to Lisbon again.";
     world.deliver_with(SHWETA, "Fwd: Lisbon", words, Some(("itinerary-QK7PZT.pdf", &itinerary(there, back))));
     let all = handled(world, &topic, 1).await?;
     for (what, day) in [("adds no second way there", there), ("adds no second way back", back)] {

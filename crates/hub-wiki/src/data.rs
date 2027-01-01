@@ -9,18 +9,19 @@ use std::{
 };
 
 use futures::future::{BoxFuture, join_all};
+use hub_home::{Home, Origin};
 use hub_index::Audience;
 use hub_protocol::{
-    self as protocol,
+    self as protocol, Person,
     screens::{Look, Touch},
-    tables::{TableCard, TableChange, TableChanged, TableRows, TableView},
-    wiki::{AppliesTo, WikiCard, WikiPage, WikiValue, WikiValueNow},
+    tables::{RowOrigin, TableCard, TableChange, TableChanged},
+    wiki::{WikiPage, WikiValue, WikiValueNow},
     wiki_data::{LiveBlock, live_values},
 };
 use hub_web::ApiError;
 use uuid::Uuid;
 
-use crate::{Result, Sight, Wiki, WikiError, Wikis, refused, text::is_code};
+use crate::{Result, Sight, Wiki, WikiError, Wikis, page::sources_by_id, refused, text::is_code};
 
 /// For whom something is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,24 +67,24 @@ pub trait Data: Send + Sync {
     /// What stands between words, in the same order.
     fn values<'a>(&'a self, viewing: &'a Viewing, asks: Vec<&'a str>) -> BoxFuture<'a, Vec<Result<String, Wrong>>>;
 
-    /// All tables of the database, those that people and the AI made first.
-    fn tables<'a>(&'a self, viewing: &'a Viewing) -> BoxFuture<'a, Result<Vec<TableCard>, ApiError>>;
-
-    /// A part of one of them.
-    fn table<'a>(
-        &'a self,
-        viewing: &'a Viewing,
-        name: &'a str,
-        view: &'a TableView,
-    ) -> BoxFuture<'a, Result<TableRows, ApiError>>;
-
-    /// Changes one of them in the name of whoever is behind the request.
+    /// Changes a table in the name of whoever is behind the request.
     fn change_table<'a>(
         &'a self,
         viewing: &'a Viewing,
         name: &'a str,
         change: &'a TableChange,
     ) -> BoxFuture<'a, Result<TableChanged, ApiError>>;
+
+    /// Where the values of one row are from, the latest first, and whether each of them is all that the row says.
+    fn origins<'a>(
+        &'a self,
+        viewing: &'a Viewing,
+        name: &'a str,
+        key: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<(Origin, bool)>, ApiError>>;
+
+    /// The database itself.
+    fn database<'a>(&'a self, viewing: &'a Viewing) -> BoxFuture<'a, Result<Home, ApiError>>;
 }
 
 /// Why something cannot be shown.
@@ -130,26 +131,6 @@ impl Wiki {
         (!is_chat).then(|| Viewing { of: self.of(), owner, person, time_zone })
     }
 
-    /// The tables of the database that belongs to the same people, with the page that says how to use each.
-    pub async fn tables(&self) -> Result<Vec<TableCard>, ApiError> {
-        // A chat has none.
-        let Ok((data, viewing)) = self.data(None, None) else { return Ok(Vec::new()) };
-        let mut cards = data.tables(&viewing).await?;
-        let pages = self.pages_about_tables().await?;
-        for card in &mut cards {
-            card.page = pages.iter().find(|(name, _)| *name == card.name).map(|(_, page)| *page);
-        }
-        Ok(cards)
-    }
-
-    pub async fn table(&self, name: &str, view: &TableView, zone: Option<String>) -> Result<TableRows, ApiError> {
-        let (data, viewing) = self.data(None, zone).map_err(|_| ApiError::not_found())?;
-        let mut table = data.table(&viewing, name, view).await?;
-        let pages = self.pages_about_tables().await?;
-        table.card.page = pages.into_iter().find(|(about, _)| about == name).map(|(_, page)| page);
-        Ok(table)
-    }
-
     pub async fn change_table(
         &self,
         name: &str,
@@ -165,13 +146,59 @@ impl Wiki {
         Ok(changed)
     }
 
-    async fn pages_about_tables(&self) -> Result<Vec<(String, Uuid)>> {
-        let cards = self.cards(Sight::All).await?;
-        let about = |card: &WikiCard| match &card.applies_to {
-            Some(AppliesTo::Topic(topic)) => Some((topic.as_table()?.to_owned(), card.id)),
-            _ => None,
+    /// Where the values of a row are from. `people` are those at home.
+    pub async fn origins(&self, name: &str, key: &[String], people: &[Person]) -> Result<Vec<RowOrigin>, ApiError> {
+        let (data, viewing) = self.data(None, None).map_err(|_| ApiError::not_found())?;
+        let origins = data.origins(&viewing, name, key).await?;
+        let ids: Vec<Uuid> = origins.iter().filter_map(|(origin, _)| Some(origin.rests_on.as_ref()?.source)).collect();
+        let sources = sources_by_id(&ids, &self.pool).await.map_err(WikiError::from)?;
+        let shown = |(origin, is_all): (Origin, bool)| {
+            let (source, quote) = origin.rests_on.map(|rests| (rests.source, rests.quote)).unzip();
+            RowOrigin {
+                columns: if is_all { Vec::new() } else { origin.columns },
+                source: source.and_then(|id| Some(sources.get(&id)?.shown())),
+                quote: quote.unwrap_or_default(),
+                by: people.iter().find(|person| Some(person.id) == origin.person).cloned(),
+                by_assistant: origin.by_assistant,
+                at: origin.at,
+            }
         };
-        Ok(cards.iter().filter_map(about).collect())
+        Ok(origins.into_iter().map(shown).collect())
+    }
+
+    /// The database of these people. Nothing for a chat, which has none.
+    async fn database(&self) -> Result<Option<Home>> {
+        let Ok((data, viewing)) = self.data(None, None) else { return Ok(None) };
+        let database = data.database(&viewing).await;
+        Ok(Some(database.map_err(|error| WikiError::Source(anyhow::anyhow!("{}", error.problem.title)))?))
+    }
+
+    /// The titles of the tables in which something rests on these sources.
+    pub(crate) async fn tables_resting_on(&self, sources: &[Uuid]) -> Result<Vec<(Uuid, String)>> {
+        match self.database().await? {
+            Some(home) if !sources.is_empty() => {
+                let tables = home.tables_resting_on(sources).await?;
+                Ok(tables.into_iter().map(|(source, name)| (source, TableCard::title_of(&name))).collect())
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Deletes what only this source has said in the tables as well. That is a part of what somebody does right now, so it
+    /// is back when they undo that.
+    pub(crate) async fn delete_in_tables(&self, source: Uuid) -> Result<()> {
+        match self.database().await? {
+            Some(home) => Ok(home.delete_known_from(source).await?),
+            None => Ok(()),
+        }
+    }
+
+    /// Takes what only this source has said out of the tables as well, for good.
+    pub(crate) async fn let_go_in_tables(&self, source: Uuid) -> Result<()> {
+        match self.database().await? {
+            Some(home) => Ok(home.let_go_of(source).await?),
+            None => Ok(()),
+        }
     }
 
     /// Who runs it, and for whom.
@@ -207,7 +234,7 @@ impl Wiki {
     }
 
     /// The page for whoever only reads text. What its blocks show now is in their place.
-    pub(crate) async fn with_blocks_as_text(&self, mut page: WikiPage) -> WikiPage {
+    pub async fn with_blocks_as_text(&self, mut page: WikiPage) -> WikiPage {
         let now = self.lines_with_data(&page).await;
         for line in &mut page.lines {
             let Some(block) = LiveBlock::read(&line.text) else { continue };

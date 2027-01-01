@@ -23,6 +23,12 @@ pub fn at(moment: Timestamp) -> String {
     region().at(moment, &ZonedDateTime::now())
 }
 
+/// The same after the word “since”: `14:05`, or `yesterday at 14:05`.
+pub fn since(moment: Timestamp) -> String {
+    let at = at(moment);
+    at.strip_prefix("at ").or_else(|| at.strip_prefix("on ")).unwrap_or(&at).to_owned()
+}
+
 /// The same at the start of a line, with the day in words: `Today at 14:05`, or `Tuesday 4 March at 14:05`.
 pub fn when(moment: Timestamp) -> String {
     let (then, now) = (TimeZone::system().to_datetime(moment), ZonedDateTime::now());
@@ -42,6 +48,11 @@ pub fn time(moment: Timestamp) -> String {
 /// When something will happen. Always a day and a time, because people plan with it.
 pub fn until(moment: Timestamp) -> String {
     region().planned(TimeZone::system().to_datetime(moment))
+}
+
+/// The same where only the date matters, and it may be another year.
+pub fn date(moment: Timestamp) -> String {
+    moment.to_zoned_datetime(TimeZone::system()).strftime("%-d %B %Y").to_string()
 }
 
 /// The same where the time is not certain.

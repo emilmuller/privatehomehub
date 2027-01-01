@@ -18,6 +18,11 @@ fn contact(name: &str, audience: Audience, phone: &str) -> Contact {
     Contact { audience, name: name.into(), ways: Ways { phones, ..Ways::default() }, ..Contact::new() }
 }
 
+/// Whether it is about somebody other than Anna, whom the family has added at the start.
+fn is_about_others(change: &&Change) -> bool {
+    change.things[0].kind == "person" && change.things[0].name != "Anna"
+}
+
 /// Such as `Anna changed Kari Lund`, with the newest first.
 async fn told(session: &Session) -> Vec<String> {
     let changes = session.recent_changes(None).await.unwrap().changes;
@@ -32,7 +37,7 @@ async fn told(session: &Session) -> Vec<String> {
         let undone = if change.undone.is_some() { ", undone" } else { "" };
         format!("{who} {how} {}{undone}", thing.name)
     };
-    changes.iter().filter(|change| change.things[0].kind == "contact").map(told).collect()
+    changes.iter().filter(is_about_others).map(told).collect()
 }
 
 async fn names(session: &Session) -> Vec<String> {
@@ -64,8 +69,7 @@ async fn everybody_sees_who_changed_what_and_can_undo_it() {
     assert_eq!((&field("Phone").was, &field("Phone").became), (&text("1"), &text("2")));
 
     // Anna cannot undo what Emil did, and Emil takes care of the hub.
-    let [deleted, .., added] = &changes.iter().filter(|it| it.things[0].kind == "contact").collect::<Vec<_>>()[..]
-    else {
+    let [deleted, .., added] = &changes.iter().filter(is_about_others).collect::<Vec<_>>()[..] else {
         panic!("there are three")
     };
     let seen = anna.recent_changes(None).await.unwrap().changes;

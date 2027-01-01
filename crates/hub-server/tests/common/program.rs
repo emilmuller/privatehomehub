@@ -47,7 +47,8 @@ impl Program {
             "--no-search-model",
             "--allow-local-web",
         ]);
-        command.args(["--apps-listen", "127.0.0.1:0", "--listen", &listen.to_string()]);
+        command.args(["--apps-listen", "127.0.0.1:0", "--web-listen", "127.0.0.1:0"]);
+        command.args(["--listen", &listen.to_string()]);
         command.args(["--map", "http://127.0.0.1:9/no.pmtiles"]);
         command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         let mut running = command.spawn().unwrap();
@@ -89,6 +90,33 @@ impl Program {
     /// Nobody hears a goodbye.
     pub async fn goes_off(&mut self) {
         self.running.kill().await.unwrap();
+    }
+
+    /// The same for its database, as when the power is cut.
+    pub async fn power_goes_off(&mut self) {
+        self.goes_off().await;
+        self.database_goes_off();
+    }
+
+    /// Only the database, as on a small device that has run out of memory.
+    pub fn database_goes_off(&self) {
+        let database = self.database().unwrap();
+        let mut kill = match cfg!(windows) {
+            true => std::process::Command::new("taskkill"),
+            false => std::process::Command::new("kill"),
+        };
+        kill.args(if cfg!(windows) { ["/F", "/PID"] } else { ["-s", "KILL"] }).arg(database);
+        assert!(kill.status().unwrap().success());
+    }
+
+    /// The number of the program that is the database, which is another one after each start.
+    pub fn database(&self) -> Option<String> {
+        let written = std::fs::read_to_string(self.data.path().join("postgres/data-19/postmaster.pid")).ok()?;
+        written.lines().next().map(str::to_owned)
+    }
+
+    pub fn data(&self) -> &Path {
+        self.data.path()
     }
 
     pub async fn is_back(&mut self) {

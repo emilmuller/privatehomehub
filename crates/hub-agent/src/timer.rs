@@ -7,14 +7,16 @@
 //! What is watched in a database is looked at as soon as the database says that something in it has changed. What the
 //! AI waits for in words comes from [`happenings`](crate::happenings).
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, pin::pin, sync::Arc, time::Duration};
 
 use anyhow::{Context, bail, ensure};
 use hub_index::{Touch, gone, touched};
-use hub_live::Listening;
+use hub_live::Changed;
+use hub_postgres::trash;
 use hub_protocol::{
     Audience,
-    ai::{AiEvent, ConversationKind, GroupWatch, Schedule, ScheduleChange, TaskRun, Watch, When},
+    ai::{AiEvent, ConversationKind, GroupWatch, PersonWatch, Schedule, ScheduleChange, TaskRun, Watch, When},
+    chats::POSITIONS,
 };
 use hub_words::shortened;
 use jiff::{SignedDuration, Timestamp};
@@ -27,6 +29,7 @@ use crate::{
     books::{self, Books, NewLetter, Origin},
     clock,
     finds::TASKS,
+    lookback,
     secrecy::Secrecy,
     show, standing,
     tasks::{self, Brief},
@@ -249,6 +252,57 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
     Ok(row.into())
 }
 
+/// A task from another hub. Says whether it is new here.
+///
+/// It is paused until the person turns it on. The other hub may still do the same, and nobody here has read what it says,
+/// so nothing happens by itself because of a file that somebody has opened.
+pub async fn bring(account: &Arc<Account>, task: Schedule) -> anyhow::Result<bool> {
+    let pool = &account.books.pool;
+    let is_here = sqlx::query_scalar("select exists (select from schedules where id = $1)").bind(task.id);
+    // What somebody has deleted here stays deleted.
+    if is_here.fetch_one(pool).await? || trash::deed_of(pool, task.id).await?.is_some() {
+        return Ok(false);
+    }
+    let watches = match task.watches {
+        Some(Watch::Answer(_)) => bail!("It waits for an answer to a question from the other home"),
+        Some(Watch::Person(watch)) => {
+            let people = account.home.home.people().await?;
+            let mut people = people.into_iter().filter(|person| person.name == watch.name);
+            let Some(person) = people.next() else { bail!("{} isn't in this home", watch.name) };
+            Some(Watch::Person(PersonWatch { person: person.id, ..watch }))
+        }
+        watches => watches,
+    };
+    let time_zone = account.time_zone().await?;
+    first(&task.when, watches.is_some(), &time_zone)?;
+    // An export says nothing about who else may know what is in it.
+    let secrecy = Secrecy::Own;
+    let talk = account.books.new_talk(ConversationKind::Task, &task.title, None, None, &secrecy).await?;
+    sqlx::query(
+        "insert into schedules (id, conversation_id, title, instructions, rule, watches, time_zone, private, enabled,
+             about, own, asks_first, words)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, false, $9, true, $10, $11)",
+    )
+    .bind(task.id)
+    .bind(talk.shown.id)
+    .bind(&task.title)
+    .bind(&task.instructions)
+    .bind(Json(&task.when))
+    .bind(watches.map(Json))
+    .bind(&time_zone)
+    .bind(!secrecy.is_open())
+    .bind(&task.about)
+    .bind(task.asks_first)
+    .bind(&task.words)
+    .execute(pool)
+    .await?;
+    account.emit(AiEvent::Conversation { conversation: talk.shown });
+    touched(TASKS, task.id, Touch::Added, Some(account.audience()));
+    account.changed(TASKS, task.id);
+    account.schedules_changed();
+    Ok(true)
+}
+
 pub async fn change(
     account: &Arc<Account>,
     id: Uuid,
@@ -268,11 +322,13 @@ pub async fn change(
     let enabled = !rework.is_done && change.enabled.unwrap_or(row.enabled || is_set_up);
     let secrecy = row.secrecy().and(rework.secrecy);
     let when = if rework.is_done { When::Once(Timestamp::now()) } else { change.when.unwrap_or(row.rule.0) };
-    let seen = match &rework.watches {
-        Some(watch) => look(account, watch, None).await?,
-        None => row.seen,
-    };
+    // One from another hub looks for the first time when somebody turns it on.
+    let is_first_look = rework.watches.is_some() || enabled && !row.enabled && row.seen.is_none();
     let watches = rework.watches.or(row.watches.map(|watches| watches.0));
+    let seen = match &watches {
+        Some(watch) if is_first_look => look(account, watch, None).await?,
+        _ => row.seen,
+    };
     let next = if enabled { Some(first(&when, watches.is_some(), &row.time_zone)?) } else { None };
     let row: Row = sqlx::query_as(
         "update schedules set title = $2, instructions = $3, rule = $4, enabled = $5, next_at = $6,
@@ -399,8 +455,9 @@ fn first(when: &When, watches: bool, time_zone: &str) -> anyhow::Result<Timestam
     clock::next(when, &zone, now).map_err(anyhow::Error::msg)?.context("This time is in the past")
 }
 
-/// Runs for as long as the hub does. `news` tells about changes in the databases that this account can read.
-pub async fn run(account: Arc<Account>, mut news: Listening) {
+/// Runs for as long as the hub does.
+pub async fn run(account: Arc<Account>) {
+    let mut news = account.news();
     let mut whereabouts = account.hub.whereabouts.listen();
     loop {
         let wait = match fire_due(&account).await {
@@ -410,33 +467,40 @@ pub async fn run(account: Arc<Account>, mut news: Listening) {
                 Duration::from_secs(60)
             }
         };
+        let wait = wait.min(lookback::look_back(&account).await.unwrap_or_else(|error| {
+            tracing::error!("Looking back at a conversation failed: {error:#}");
+            Duration::MAX
+        }));
         // The clock of a computer that was asleep jumps, so never trust a long wait.
-        tokio::select! {
-            () = tokio::time::sleep(wait.min(Duration::from_secs(60))) => {}
-            () = account.schedules_changed.notified() => {}
-            changed = news.next() => {
-                if changed.is_none() {
-                    return; // The hub stops.
-                }
-                if let Err(error) = look_at_data(&account, &["home", "private", "group"]).await {
-                    tracing::error!("Looking at what is watched failed: {error:#}");
-                }
-            }
-            Ok(()) = whereabouts.changed() => {
-                if let Err(error) = look_at_data(&account, &["person"]).await {
-                    tracing::error!("Looking at where people are failed: {error:#}");
-                }
+        let mut over = pin!(tokio::time::sleep(wait.min(Duration::from_secs(60))));
+        // Somebody on the way or a sensor brings news every few seconds, and mostly nobody waits for it.
+        loop {
+            let is_due = tokio::select! {
+                () = &mut over => break,
+                () = account.schedules_changed.notified() => break,
+                changed = news.next() => match changed {
+                    None => return, // The hub stops.
+                    // That is no table, and `whereabouts` says it too.
+                    Some(Changed::Topics(topics)) if topics.iter().all(|topic| **topic == *POSITIONS) => continue,
+                    Some(_) => look_at_data(&account, &["home", "private", "group"]).await,
+                },
+                Ok(()) = whereabouts.changed() => look_at_data(&account, &["person"]).await,
+            };
+            match is_due {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(error) => tracing::error!("Looking at what is watched failed: {error:#}"),
             }
         }
     }
 }
 
-/// Makes the schedules due that watch data which is different now.
+/// Makes the schedules due that watch data which is different now, and returns whether there are any.
 ///
 /// Only those that look every few minutes, because that means as soon as possible. Whoever chose eight in the morning
 /// wants to hear about it at eight. The AI may well change what it watches, so it is never woken up like this twice
 /// within [`SHORTEST_GAP`], but as soon as that is over.
-async fn look_at_data(account: &Account, sorts: &[&str]) -> anyhow::Result<()> {
+async fn look_at_data(account: &Account, sorts: &[&str]) -> anyhow::Result<bool> {
     let pool = &account.books.pool;
     let watching: Vec<Row> = sqlx::query_as(
         "select * from schedules where enabled and rule::jsonb ? 'every_minutes' and watches::jsonb ?| $1",
@@ -444,6 +508,7 @@ async fn look_at_data(account: &Account, sorts: &[&str]) -> anyhow::Result<()> {
     .bind(sorts)
     .fetch_all(pool)
     .await?;
+    let mut is_due = false;
     for row in watching {
         let Some(watch) = &row.watches else { continue };
         // A look that fails is counted and reported when it is due anyway.
@@ -457,9 +522,10 @@ async fn look_at_data(account: &Account, sorts: &[&str]) -> anyhow::Result<()> {
             .bind(SHORTEST_GAP.as_secs_f64())
             .execute(pool)
             .await?;
+            is_due = true;
         }
     }
-    Ok(())
+    Ok(is_due)
 }
 
 /// Does everything that is due and returns how long there is nothing to do.
@@ -677,7 +743,7 @@ async fn look(account: &Account, watch: &Watch, before: Option<&str>) -> anyhow:
     let zone = account.time_zone().await?;
     let seen = match watch {
         Watch::WebPage(address) => {
-            account.hub.internet.page(address).await.map(|page| page.text).map_err(tools::Failure::from)
+            account.internet().await?.page(address).await.map(|page| page.text).map_err(tools::Failure::from)
         }
         Watch::Home(query) => tools::look(&account.home, query, &zone).await,
         Watch::Private(query) => tools::look(&account.private, query, &zone).await,

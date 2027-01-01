@@ -13,10 +13,13 @@ mod disks;
 mod era;
 mod main_place;
 mod noticing;
+mod recovery_key;
 mod restore;
+mod restore_test;
 mod routes;
 mod run;
 mod settings;
+mod smart_home;
 mod snapshot;
 mod words;
 
@@ -41,6 +44,7 @@ use hub_postgres::Snapshots;
 use hub_protocol::{
     Backup, BackupOverview, Era, FilesHome, FoundBackup, NewBackup, Offer, PlaceConfig, Returning, clean_name,
 };
+use jiff::Timestamp;
 use parking_lot::{Mutex, MutexGuard};
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -50,9 +54,10 @@ pub use era::era;
 use main_place::MainPlace;
 pub use main_place::open_store;
 pub use noticing::Watch;
-pub use restore::{finish, prepare, prepared};
+pub use restore::{Opener, finish, prepare, prepared};
 pub use routes::router;
 use settings::{Settings, Target};
+pub use smart_home::settle_smart_home;
 pub use words::problem;
 
 /// Cheap to clone.
@@ -82,6 +87,7 @@ struct Inner {
     returning: Mutex<Option<Returning>>,
     live: Live,
     journal: Journal,
+    opened: Instant,
 }
 
 /// Said whenever the owner's page about backups would look different.
@@ -126,6 +132,7 @@ impl Backups {
             returning,
             live,
             journal,
+            opened: Instant::now(),
         })))
     }
 
@@ -156,7 +163,11 @@ impl Backups {
                 continue;
             }
             self.set_running(false);
-            self.wait().await;
+            tokio::select! {
+                () = self.test_restores() => self.wait().await,
+                // Nobody waits for the end of a test.
+                () = self.0.wake.notified() => {}
+            }
         }
     }
 
@@ -221,6 +232,15 @@ impl Backups {
         let inventory = self.inventory().await?;
         let home = self.files_home();
         let settings = self.settings();
+        let mut backups: Vec<Backup> = settings.targets.iter().map(Target::show).collect();
+        // A hub that was off for a week has only just begun.
+        if self.0.opened.elapsed() > Duration::from_secs(24 * 60 * 60) {
+            for (target, shown) in settings.targets.iter().zip(&mut backups) {
+                if shown.state.problem.is_none() && target.is_stuck(Timestamp::now()) {
+                    shown.state.problem = Some("The backup doesn't finish. Restart the hub's computer".into());
+                }
+            }
+        }
         Ok(BackupOverview {
             home,
             running: self.is_running(),
@@ -228,7 +248,8 @@ impl Backups {
             bytes: inventory.bytes,
             lost: settings.lost,
             returning: *self.returning(),
-            backups: settings.targets.iter().map(Target::show).collect(),
+            backups,
+            key_copy: Some(settings.key_copy()),
         })
     }
 

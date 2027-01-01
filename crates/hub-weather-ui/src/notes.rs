@@ -10,7 +10,10 @@ use gpui_kit::{
 };
 use hub_client::protocol::weather::{Soon, Warning, WarningLevel};
 use hub_colors::Hue;
-use hub_ui::{ActiveStyle, Button, Icon, Link, Style, StyledText, close_dialog, dialog_content, high, open_one_beside};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Link, Reachable, Style, StyledText, close_dialog, dialog_content, high, open_one_beside,
+    region,
+};
 use hub_views::weather::{from_to, in_force};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 
@@ -47,10 +50,17 @@ pub fn warnings(warnings: &[&Warning], now: Timestamp, zone: &TimeZone, cx: &App
             .border_1()
             .border_color(colour(warning.level, &style).opacity(0.55))
             .hover(|this| this.bg(gpui_kit::black().opacity(0.5)))
+            .as_button(warning.title.clone(), cx)
             .on_click(move |_, window, cx| open(&opened, &zone_there, window, cx))
             .child(Icon::Warning.size(px(16.)).text_color(colour(warning.level, &style)))
-            .child(div().text_strong(&style).child(warning.title.clone()))
-            .child(div().text_caption(&style).text_color(c.text).child(when))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .child(div().text_strong(&style).child(warning.title.clone()))
+                    .child(div().text_caption(&style).text_color(c.text).child(when)),
+            )
     });
     div().flex().flex_wrap().gap(px(8.)).children(pills.collect::<Vec<_>>())
 }
@@ -137,7 +147,7 @@ pub fn soon(soon: &Soon, now: Timestamp, zone: &TimeZone, width: f32, cx: &App) 
         div().absolute().left_0().right_0().h(px(1.)).top(px(CURVE * (1. - height(rate)))).bg(c.control_border)
     });
     let cells = rates.iter().take(steps as usize).enumerate().map(|(at, (moment, rate))| {
-        let amount = if *rate < Soon::WET { "Dry".into() } else { format!("{rate:.1} mm/h") };
+        let amount = if *rate < Soon::WET { "Dry".into() } else { format!("{}/h", region().rain(*rate)) };
         let about = format!("{}  {amount}", words::clock(zone).time(*moment));
         let cell = div().id(("minute", at)).flex_1().h_full().hover(|this| this.bg(gpui_kit::white().opacity(0.14)));
         cell.tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))

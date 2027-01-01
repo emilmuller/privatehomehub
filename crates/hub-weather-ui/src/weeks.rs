@@ -5,8 +5,8 @@ use std::{ops::Range, rc::Rc};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, FontWeight, Hsla, PathBuilder, Pixels, Point, Window, canvas, div, point, px,
-    relative,
+    AnyElement, App, Bounds, Div, FontWeight, Hsla, PathBuilder, Pixels, Point, SharedString, Window, canvas, div,
+    point, px, relative,
 };
 use hub_client::protocol::weather::LaterDay;
 use hub_ui::{ActiveStyle, StyledText, high, region};
@@ -96,7 +96,8 @@ pub fn draw(
         let (date, on_pick, about) = (day.day, on_pick.clone(), weather::about_later(day, today, region()));
         let has_forecast = date <= last;
         let bar = (day.precipitation / FULL).clamp(0., 1.).sqrt() as f32 * (BARS - 18.);
-        let amount = (day.precipitation >= 0.5 && has_words(at)).then(|| format!("{:.0}", day.precipitation));
+        let amount =
+            (day.precipitation >= 0.5 && has_words(at)).then(|| region().rain_alone(day.precipitation.round()));
         let is_sunday = date.weekday() == Weekday::Sunday;
         // The month is only said where it begins.
         let is_same_month = at.checked_sub(every).is_some_and(|before| days[before].day.month() == date.month());
@@ -147,7 +148,7 @@ pub fn draw(
     let mondays = mondays
         .map(|(at, _)| div().absolute().top_0().bottom_0().left(px(each * at as f32)).w(px(1.)).bg(c.control_border));
 
-    let sign = |shape: Div, color: Hsla, name: &'static str| {
+    let sign = |shape: Div, color: Hsla, name: SharedString| {
         let name = div().text_caption(&style).child(name);
         div().flex().items_center().gap(px(6.)).child(shape.bg(color)).child(name)
     };
@@ -160,10 +161,10 @@ pub fn draw(
         .gap_x(px(18.))
         .gap_y(px(4.))
         .pt(px(10.))
-        .child(sign(line(), warm, "Highest temperature"))
-        .child(sign(line(), cold, "Lowest temperature"))
-        .child(sign(shade(), gpui_kit::white().opacity(SHADE), "80 % of outcomes"))
-        .child(sign(shade(), water, "Precipitation in mm"))
+        .child(sign(line(), warm, "Highest temperature".into()))
+        .child(sign(line(), cold, "Lowest temperature".into()))
+        .child(sign(shade(), gpui_kit::white().opacity(SHADE), "80 % of outcomes".into()))
+        .child(sign(shade(), water, format!("Precipitation in {}", region().rain_unit()).into()))
         .child(div().flex_1())
         .child(div().text_caption(&style).child("21-day forecast from MET Norway"));
 

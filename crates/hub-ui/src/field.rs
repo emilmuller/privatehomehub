@@ -1,12 +1,13 @@
 use gpui_kit::component::input::{Input, InputContentType, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Div, ElementId, Entity, Focusable, FontWeight, Pixels, SharedString, TextRun, Window, canvas,
-    div, font, px, relative, transparent_black,
+    App, Bounds, ClickEvent, Context, Div, ElementId, Entity, Focusable, FontWeight, Pixels, SharedString, TextRun,
+    Window, canvas, div, font, px, relative, transparent_black,
 };
 
 use crate::{
     ActiveStyle, Icon, OnGlass, Style, StyledText,
+    button::Button,
     focus::field_ring,
     form::{form_block, is_in_group, line_of_form},
     glass::capsule,
@@ -17,7 +18,7 @@ use crate::{
 };
 
 /// A text field with its label, and a hint or an error under it.
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct Field {
     state: Entity<InputState>,
     label: SharedString,
@@ -54,6 +55,20 @@ impl Field {
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
         self
+    }
+
+    /// Whether somebody searches in it, see [`is_searching`].
+    pub(crate) fn is_in_use(&self, window: &Window, cx: &App) -> bool {
+        is_searching(&self.state, window, cx)
+    }
+
+    /// What leads to this field where it has no room.
+    pub(crate) fn behind_button(self) -> Button {
+        let icon = self.icon.unwrap_or(Icon::Search);
+        let begin = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            self.state.update(cx, |state, cx| state.focus(window, cx));
+        };
+        Button::icon_only("search", icon, self.label).on_click(begin)
     }
 
     /// Slim and without its label, which only a screen reader still says. For where a placeholder is enough.
@@ -123,6 +138,21 @@ fn is_all_seen(state: &InputState, room: Option<Pixels>, letters: Letters, windo
     written + px(4.) < room.unwrap_or(USUAL)
 }
 
+/// Said below a password while somebody types it, because nobody sees that all of it is in capitals.
+fn caps_lock(state: &Entity<InputState>, window: &Window, cx: &App) -> Option<Div> {
+    let is_on = state.focus_handle(cx).is_focused(window) && window.capslock().on;
+    let style = cx.style();
+    is_on.then(|| {
+        div()
+            .flex()
+            .gap(px(6.))
+            .text_caption(&style)
+            .text_color(style.colors.waiting_text)
+            .child(Icon::Warning.size(px(14.)).mt(px(1.)))
+            .child(div().flex_1().min_w_0().child("Caps Lock is on"))
+    })
+}
+
 impl Field {
     /// As a row of a form. What is written there stands at its end, or at its beginning if nothing says what it is. More
     /// than there is room for begins at the left too, so that somebody sees how it begins.
@@ -157,15 +187,18 @@ impl Field {
             .text_color(c.text)
             .letters(letters);
         let state = self.state.clone();
+        let capitals = self.password.then(|| caps_lock(&self.state, window, cx)).flatten();
         // One with a label says by that what it is for.
         let icon = self.icon.filter(|icon| self.bare || *icon == Icon::Search);
         let words = match (self.error, self.hint) {
             (Some(error), _) => Some(div().text_color(c.critical).child(error)),
             (None, hint) => hint.map(|hint| div().child(hint)),
         };
+        let words = words.into_iter().chain(capitals).reduce(|above, below| div().child(above).child(below));
         let words = words.map(|words| form_block().pt(px(0.)).mt(px(-3.)).text_caption(&style).child(words));
         div()
             .w_full()
+            .when(self.password, |this| this.on_modifiers_changed(|_, window, _| window.refresh()))
             .child(
                 line_of_form(&style)
                     .id(("field", self.state.entity_id()))
@@ -196,6 +229,7 @@ impl RenderOnce for Field {
         let placeholder = self.on_photo.filter(|_| self.state.read(cx).value().is_empty());
         let c = &style.colors;
         let focused = self.state.focus_handle(cx).is_focused(window);
+        let capitals = self.password.then(|| caps_lock(&self.state, window, cx)).flatten();
         let failed = self.error.is_some();
         let height = match () {
             () if self.in_toolbar => style.metrics.tool_height,
@@ -273,11 +307,14 @@ impl RenderOnce for Field {
             ),
             (None, hint) => hint.map(|hint| div().text_caption(&style).child(hint)),
         };
+        let words = words.into_iter().chain(capitals);
+        let words = words.reduce(|above, below| div().flex().flex_col().gap(px(3.)).child(above).child(below));
 
         div()
             .flex()
             .flex_col()
             .w_full()
+            .when(self.password, |this| this.on_modifiers_changed(|_, window, _| window.refresh()))
             .gap(px(5.))
             .when(!self.bare && !self.label.is_empty(), |this| this.child(div().text_label(&style).child(self.label)))
             .child(match self.disabled {
@@ -343,15 +380,17 @@ impl RenderOnce for LongField {
         let id = ElementId::from(("long-field", self.state.entity_id()));
         let (ground, edge) = if focused { (c.field_focused, c.accent) } else { (c.field, c.field_edge) };
         let radius = style.metrics.control_radius;
+        let is_in_group = is_in_group(window);
         let text = Textarea::new(&self.state)
             .appearance(false)
             .map(|this| match self.height {
                 Some(height) => this.h(height).px(px(0.)).py(px(0.)),
+                None if is_in_group => this.px(px(0.)).py(px(0.)),
                 None => this.px(px(10.)).py(px(7.)),
             })
             .letters(style.metrics.body)
             .aria_label(self.label.clone());
-        if is_in_group(window) {
+        if is_in_group {
             let label = (!self.label.is_empty()).then(|| form_block().pb(px(0.)).child(self.label));
             return div().w_full().text_body(&style).children(label).child(
                 // It has some of the room at its sides itself.

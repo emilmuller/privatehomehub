@@ -5,14 +5,18 @@ use std::{
 
 use anyhow::Context;
 use axum::Router;
-use hub_homes::{About, HowFar, Relays};
-use hub_messages::{ForGuests, RELAYS, SERVERS};
-use hub_protocol::{APPS_PORT, DEFAULT_PORT};
+use hub_homes::{About, Chosen, HowFar};
+use hub_messages::{ForGuests, SERVERS};
+use hub_protocol::{APPS_PORT, DEFAULT_PORT, WEB_PORT};
 use hub_release::{RELEASES, Source};
+use hub_web_address::WebAddress;
 use sqlx::postgres::PgConnectOptions;
+use url::Url;
 
 const LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), DEFAULT_PORT);
 const APPS_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), APPS_PORT);
+
+const WEB_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), WEB_PORT);
 
 /// Settings that apply to every command.
 #[derive(Debug, Clone, clap::Args)]
@@ -30,8 +34,8 @@ pub struct Config {
     pub addresses: Vec<String>,
 
     /// Relay that hubs of other homes, and your own devices when they are not at home, find this one through, such as
-    /// https://relay.example.com, instead of the public ones of iroh. It only sees sealed packets. Can be given several
-    /// times.
+    /// https://relay.example.com, instead of the one that is chosen in the app. It only sees sealed packets. Can be given
+    /// several times.
     #[arg(long = "relay", env = "HOMEHUB_RELAY", global = true, value_delimiter = ',', value_name = "URL")]
     pub relays: Vec<String>,
 
@@ -40,13 +44,8 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_HOMES_ONLY_HERE", global = true)]
     pub homes_only_here: bool,
 
-    /// The page that people without an account open to join a meeting, such as https://meet.example.com/. Any web server
-    /// can offer it, because it is plain files: crates/hub-guests/page.
-    #[arg(long, env = "HOMEHUB_GUEST_PAGE", global = true, value_name = "URL")]
-    pub guest_page: Option<String>,
-
-    /// Meeting links lead to no public relay, so that nothing goes out into the internet for them. They only work with a
-    /// relay of your own then.
+    /// Asks no server on the internet how the hub looks from outside. Guests can only take part in a call from the network
+    /// at home then.
     #[arg(long, env = "HOMEHUB_GUESTS_ONLY_HERE", global = true)]
     pub guests_only_here: bool,
 
@@ -59,6 +58,16 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_APPS_LISTEN", global = true, default_value_t = APPS_LISTEN)]
     pub apps_listen: SocketAddr,
 
+    /// Address and port where the hub answers browsers itself, with encryption, while somebody wants it to: from the
+    /// network at home, and from the internet if the home's web address leads straight to the hub.
+    #[arg(long, env = "HOMEHUB_WEB_LISTEN", global = true, default_value_t = WEB_LISTEN)]
+    pub web_listen: SocketAddr,
+
+    /// Who makes the certificate for an address that leads straight to the hub, instead of Let's Encrypt. It has to speak
+    /// the same language (ACME).
+    #[arg(long, env = "HOMEHUB_CERTIFICATES_FROM", global = true, hide = true, value_name = "URL")]
+    pub certificates_from: Option<String>,
+
     /// The address that leads there from elsewhere, such as https://hub.example.com. Can be given several times.
     #[arg(
         long = "apps-address",
@@ -68,6 +77,16 @@ pub struct Config {
         value_name = "URL"
     )]
     pub apps_addresses: Vec<String>,
+
+    /// The program that leads the internet to the hub with Tailscale, built from crates/hub-web-address/helper, instead
+    /// of the one beside the hub.
+    #[arg(long, env = "HOMEHUB_FUNNEL", global = true, hide = true, value_name = "FILE")]
+    pub funnel: Option<PathBuf>,
+
+    /// The app for browsers instead of the one beside the hub: a file that `homehub-release site` makes, or a folder that
+    /// crates/hub-in-browser/build.sh makes.
+    #[arg(long, env = "HOMEHUB_SITE", global = true, hide = true, value_name = "PATH")]
+    pub site: Option<PathBuf>,
 
     /// Use this PostgreSQL (version 18 or newer) instead of the hub's own. The user must be allowed to create
     /// databases and roles.
@@ -120,6 +139,23 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_WEATHER_SERVICE", global = true, hide = true, value_name = "URL")]
     pub weather_service: Option<String>,
 
+    /// Look for updates of Matter devices in this register instead of the one of the Connectivity Standards Alliance. It has
+    /// to answer in the same way.
+    #[arg(long, env = "HOMEHUB_DEVICE_REGISTER", global = true, hide = true, value_name = "URL")]
+    pub device_register: Option<Url>,
+
+    /// Plugins find this service at another address, such as `app.melcloud.com=http://127.0.0.1:8080`. It has to answer in the
+    /// same way.
+    #[arg(
+        long = "plugin-service",
+        env = "HOMEHUB_PLUGIN_SERVICES",
+        value_delimiter = ',',
+        global = true,
+        hide = true,
+        value_name = "HOST=URL"
+    )]
+    pub plugin_services: Vec<String>,
+
     /// Look for the logos of companies at this address instead of on their websites. The one of `shop.example` has to be
     /// in a folder with that name.
     #[arg(long, env = "HOMEHUB_LOGO_SERVICE", global = true, hide = true, value_name = "URL")]
@@ -133,6 +169,10 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_ISSUE_SERVICE", global = true, hide = true, value_name = "URL")]
     pub issue_service: Option<String>,
 
+    /// Let the AI open the made-up websites that this computer has on this port.
+    #[arg(long, env = "HOMEHUB_PRETEND_WEB", global = true, hide = true, value_name = "PORT")]
+    pub pretend_web: Option<u16>,
+
     /// Use these mail servers, as `127.0.0.1:1143/127.0.0.1:1587`, for made-up addresses such as `me@post.example`, and
     /// without encryption. The first one speaks IMAP and the second one SMTP. All other mailboxes are where they really
     /// are.
@@ -144,6 +184,11 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_MAP", global = true, hide = true, value_name = "URL")]
     pub map: Option<String>,
 
+    /// Lets people sign in with a browser whatever their password is. Only for a home to try things out, because the page can
+    /// be reached from the internet.
+    #[arg(skip)]
+    pub any_password_in_browsers: bool,
+
     /// Changes what other homes can ask for and what they hear of this hub, the way a newer version or a fork would. For
     /// tests.
     #[arg(skip)]
@@ -153,23 +198,14 @@ pub struct Config {
 impl Config {
     /// How far the hub goes to be found by other homes, once somebody connects one, and by its own devices, once its
     /// owner wants that. `port` is a UDP port.
-    pub(crate) fn how_far(&self, port: u16) -> HowFar {
-        if self.homes_only_here {
-            return HowFar::ThisComputer { port };
-        }
-        let relays = if self.relays.is_empty() { Relays::Public } else { Relays::Own(self.relays.clone()) };
-        HowFar::Internet { relays, port }
+    pub(crate) fn how_far(&self, port: u16, relays: Chosen) -> HowFar {
+        if self.homes_only_here { HowFar::ThisComputer { port } } else { HowFar::Internet { relays, port } }
     }
 
-    /// How people without an account reach this hub. `key` is what relays know it by.
-    pub(crate) fn for_guests(&self, key: [u8; 32]) -> ForGuests {
-        let relays = match (self.guests_only_here, self.relays.is_empty()) {
-            (_, false) => self.relays.clone(),
-            (false, true) => RELAYS.map(Into::into).to_vec(),
-            (true, true) => Vec::new(),
-        };
+    /// How people without an account reach this hub.
+    pub(crate) fn for_guests(&self, address: WebAddress) -> ForGuests {
         let servers = if self.guests_only_here { Vec::new() } else { SERVERS.map(Into::into).to_vec() };
-        ForGuests { key, relays, servers, page: self.guest_page.clone() }
+        ForGuests { address, servers }
     }
 
     /// Where the models are that the hub runs itself.
@@ -191,9 +227,9 @@ impl Config {
 
     /// Whether somebody wants something else than what a hub does anyway, apart from where its data is.
     pub(crate) fn has_wishes(&self) -> anyhow::Result<bool> {
-        let usual = LISTEN == self.listen && APPS_LISTEN == self.apps_listen;
+        let usual = LISTEN == self.listen && APPS_LISTEN == self.apps_listen && WEB_LISTEN == self.web_listen;
         let arguments = Self { data: None, ..self.clone() }.arguments()?;
-        Ok(!usual || arguments.is_none_or(|all| all.len() > 2))
+        Ok(!usual || arguments.is_none_or(|all| all.len() > 3))
     }
 
     /// What to start a hub with so that it gets the same settings. `None` with a database of its own, because the
@@ -205,11 +241,14 @@ impl Config {
             addresses,
             relays,
             homes_only_here,
-            guest_page,
             guests_only_here,
             unlisted,
             apps_listen,
+            web_listen,
+            certificates_from,
             apps_addresses,
+            funnel,
+            site,
             database_url,
             postgres_programs,
             models,
@@ -221,26 +260,40 @@ impl Config {
             updates_from,
             kept: _,
             weather_service,
+            device_register,
+            plugin_services,
             logo_service,
             sign_in_service,
             issue_service,
+            pretend_web,
             mail_service,
             map,
+            any_password_in_browsers: _,
             between_homes: _,
         } = self;
         if database_url.is_some() {
             return Ok(None);
         }
-        let mut arguments = vec![format!("--listen={listen}"), format!("--apps-listen={apps_listen}")];
-        for (name, folder) in [("data", data), ("postgres-programs", postgres_programs), ("models", models)] {
+        let mut arguments = vec![
+            format!("--listen={listen}"),
+            format!("--apps-listen={apps_listen}"),
+            format!("--web-listen={web_listen}"),
+        ];
+        for (name, folder) in [
+            ("data", data),
+            ("postgres-programs", postgres_programs),
+            ("models", models),
+            ("funnel", funnel),
+            ("site", site),
+        ] {
             if let Some(folder) = folder {
                 arguments.push(format!("--{name}={}", std::path::absolute(folder)?.display()));
             }
         }
         arguments.extend(addresses.iter().map(|address| format!("--address={address}")));
         arguments.extend(relays.iter().map(|address| format!("--relay={address}")));
-        arguments.extend(guest_page.iter().map(|address| format!("--guest-page={address}")));
         arguments.extend(apps_addresses.iter().map(|address| format!("--apps-address={address}")));
+        arguments.extend(certificates_from.iter().map(|address| format!("--certificates-from={address}")));
         if let Some(place) = updates_from {
             arguments.push(match place.parse()? {
                 Source::Folder(folder) => format!("--updates-from={}", folder.display()),
@@ -248,9 +301,12 @@ impl Config {
             });
         }
         arguments.extend(weather_service.iter().map(|address| format!("--weather-service={address}")));
+        arguments.extend(device_register.iter().map(|address| format!("--device-register={address}")));
+        arguments.extend(plugin_services.iter().map(|service| format!("--plugin-service={service}")));
         arguments.extend(logo_service.iter().map(|address| format!("--logo-service={address}")));
         arguments.extend(sign_in_service.iter().map(|address| format!("--sign-in-service={address}")));
         arguments.extend(issue_service.iter().map(|address| format!("--issue-service={address}")));
+        arguments.extend(pretend_web.iter().map(|port| format!("--pretend-web={port}")));
         arguments.extend(mail_service.iter().map(|servers| format!("--mail-service={servers}")));
         arguments.extend(map.iter().map(|address| format!("--map={address}")));
         let switches = [

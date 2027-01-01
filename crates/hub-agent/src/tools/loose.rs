@@ -4,16 +4,17 @@
 use std::{borrow::Cow, fmt, str::FromStr};
 
 use hub_files::Loose;
-use hub_protocol::{Audience, Destination, File, mail::MailFile};
+use hub_protocol::{Keep, Kept, changes::How, mail::MailFile};
 use hub_words::shortened;
 use jiff::tz::TimeZone;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Work, mail, reading::viewer};
+use super::{Failure, Job, Output, Work, library, mail, reading::viewer};
 use crate::{
     account::WorksFor,
+    backs::Back,
     clock,
     post::{Listener, SentFile},
     recorder,
@@ -105,14 +106,17 @@ pub async fn find(work: &Work, id: FileId, zone: &TimeZone) -> Result<Option<Fou
         WorksFor::Home | WorksFor::Group(_) => return Ok(None),
     };
     Ok(match id {
-        FileId::Id(id) => work.account.hub.post.chats().and_then(|chats| chats.sent(listener, id)).map(|sent| Found {
-            name: sent.name.clone(),
-            mime: sent.mime.clone(),
-            size: sent.size,
-            secrecy,
-            from: format!("sent by {} in a chat, {}", sent.by, clock::written(sent.at, zone)),
-            origin: Origin::Chat(sent),
-        }),
+        FileId::Id(id) => {
+            let Some(chats) = work.account.hub.post.chats() else { return Ok(None) };
+            chats.sent(listener, id).await.map(|sent| Found {
+                name: sent.name.clone(),
+                mime: sent.mime.clone(),
+                size: sent.size,
+                secrecy,
+                from: format!("sent by {} in a chat, {}", sent.by, clock::written(sent.at, zone)),
+                origin: Origin::Chat(sent),
+            })
+        }
         FileId::Mail { mail, file } => {
             let files: Vec<MailFile> = mail::get(work, format!("/mail/mails/{mail}/files")).await?;
             files.into_iter().find(|known| known.index == file).map(|known| Found {
@@ -182,8 +186,12 @@ impl Job for KeepFile {
     type Input = KeepFileInput;
     const NAME: &'static str = "keep_file";
     const ABOUT: &'static str = "Saves a file from a chat or an email among the person's own photos and files, where nobody \
-        else sees it. Only for keeping it: you can open it where it is. With the new id, change_files can put it where it \
-        belongs, and arrange_photos into an album.";
+        else sees it. Do it without being asked with a document that they will need again, such as a ticket, a contract, an \
+        invoice, a certificate or the manual of something they bought, and with one that you make an event, a to-do or \
+        anything else from. Not with advertising, logos of a signature, or what only matters today. If they have the same \
+        file already, you get that one. The hub chooses the folder for a new one, so only use change_files if they want it \
+        in a certain place. If it belongs to an event or something else, attach it there instead, which saves it as well. \
+        To read a file, open it where it is.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
@@ -194,22 +202,41 @@ impl Job for KeepFile {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let to = Destination { space: Audience::Private, parent: None };
-        let kept: File = match input.id {
-            FileId::Mail { mail, file } => {
-                mail::post(work, &format!("/mail/mails/{mail}/files/{file}/keep"), &to).await?
-            }
-            FileId::Id(id) => {
-                let found = find(work, input.id, &mail::zone(work).await?).await?;
-                let found = found.ok_or_else(|| Failure(format!("No chat of theirs has a file with the id {id}")))?;
-                let Loose { name, mime, content } = found.open(work).await?;
-                let me = viewer(work).await?;
-                let me = if found.is_from_a_guest() { me.handing_on() } else { me };
-                work.account.hub.files.add(&me, to, name, mime, content).await?
-            }
-        };
-        recorder::about([&*kept.name]);
-        Ok(Output::new(format!("“{}” is in their files, with the id {}.", kept.name, kept.id), Secrecy::Own))
+        let found = find(work, input.id, &mail::zone(work).await?).await?;
+        let found = found.ok_or_else(|| Failure(format!("They have no file with the id {}", input.id)))?;
+        let kept = keep(work, input.id, &found).await?;
+        recorder::about([&*kept.file.name]);
+        Ok(Output::new(said_of(&found.name, &kept), Secrecy::Own))
+    }
+}
+
+/// Keeps it among the files of the person, see [`hub_files::Files::keep`].
+pub async fn keep(work: &Work, id: FileId, found: &Found) -> Result<Kept, Failure> {
+    let kept: Kept = match id {
+        FileId::Mail { mail, file } => {
+            mail::post(work, &format!("/mail/mails/{mail}/files/{file}/keep"), &Keep::UNSORTED).await?
+        }
+        FileId::Id(_) => {
+            let Loose { name, mime, content } = found.open(work).await?;
+            let me = viewer(work).await?;
+            let me = if found.is_from_a_guest() { me.handing_on() } else { me };
+            work.account.hub.files.keep(&me, name, mime, content).await?
+        }
+    };
+    if !kept.was_there {
+        let told = library::told(How::Added, &kept.file);
+        work.can_go_back(Back::ToTrash { id: kept.file.id }, vec![told]).await?;
+    }
+    Ok(kept)
+}
+
+/// What became of a file that was called `name`, for the AI.
+pub fn said_of(name: &str, kept: &Kept) -> String {
+    let Kept { file, was_there } = kept;
+    match was_there {
+        true if file.name == name => format!("“{name}” was in their files already. Its id is {}.", file.id),
+        true => format!("“{name}” was in their files already, as “{}”. Its id is {}.", file.name, file.id),
+        false => format!("“{name}” is in their files now. Its id is {}.", file.id),
     }
 }
 

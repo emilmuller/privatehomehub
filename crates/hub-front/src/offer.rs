@@ -41,6 +41,9 @@ pub struct Offer {
     /// When this person chose it elsewhere, such as a photo in the album. They expect to see
     /// it, so it is always there, until they decide something else.
     pub chosen_at: Option<Timestamp>,
+    /// It is one of so many that it would only get in the way of whoever hasn't asked for it, such as a single lamp.
+    /// Nobody else hears about it, and neither does the assistant.
+    pub is_only_wanted: bool,
 }
 
 impl Offer {
@@ -56,7 +59,14 @@ impl Offer {
             is_told: false,
             sizes,
             chosen_at: None,
+            is_only_wanted: false,
         }
+    }
+
+    /// Leaves it out for everybody who hasn't said that they always want to see it.
+    pub fn only_wanted(mut self) -> Self {
+        self.is_only_wanted = true;
+        self
     }
 
     pub fn facts(mut self, facts: impl Into<String>) -> Self {
@@ -112,6 +122,7 @@ pub(crate) fn kind_name(kind: HomeKind) -> &'static str {
         HomeKind::Schedule => "schedule",
         HomeKind::Weather => "weather",
         HomeKind::House => "house",
+        HomeKind::Device => "device",
         HomeKind::Screen => "screen",
         HomeKind::Wall => "wall",
         HomeKind::Photo => "photo",

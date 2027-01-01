@@ -7,19 +7,21 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+use anyhow::Context;
 use hub_accounts::{Accounts, Connections, PartOfHub};
-use hub_add_ons::AddOns;
 use hub_agent::Agents;
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
+use hub_attachments::Attachments;
 use hub_backup::Backups;
-use hub_calendar::Calendars;
-use hub_changes::{Deleted, History};
+use hub_calendar::{Calendars, Linked};
+use hub_certificates::LETS_ENCRYPT;
+use hub_changes::{Deleted, Elsewhere, History, Trash};
 use hub_chat_ai::ChatAi;
 use hub_connectors::Connectors;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
-use hub_facts::Facts;
+use hub_entrance::{Entrance, Kept};
 use hub_features::Features;
 use hub_files::{Files, SharedAlbums, SharedFiles};
 use hub_front::Fronts;
@@ -27,6 +29,7 @@ use hub_home::{Asking, Journal};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
+use hub_jobs::Crashes;
 use hub_keeper::Update;
 use hub_libraries::Libraries;
 use hub_live::{Live, To};
@@ -35,13 +38,15 @@ use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::Papers;
-use hub_plugins::Plugins;
+use hub_plugins::{Plugins, Services, SmartHome};
 use hub_posts::Posts;
-use hub_protocol::{Audience, Era, POSTS};
+use hub_protocol::{Era, POSTS};
+use hub_rules::Automations;
 use hub_safe::Safe;
 use hub_screens::{Screens, Things};
 use hub_search_models::Models;
 use hub_skills::Skills;
+use hub_source_code::Source;
 use hub_sources::Sources;
 use hub_tls::HubIdentity;
 use hub_to_dos::ToDos;
@@ -49,6 +54,7 @@ use hub_updates::Updates;
 use hub_vault::Vault;
 use hub_weather::{NightSky, WeatherService};
 use hub_web::Gate;
+use hub_web_address::{AtHome, WebAddress};
 use hub_wiki::{SharedPages, Wikis};
 use rustls::ServerConfig;
 use uuid::Uuid;
@@ -57,16 +63,22 @@ use crate::{
     across::ThroughContacts,
     app::{self, About, App},
     away::Away,
+    children,
     config::Config,
     databases::Databases,
     diary::{HomeDiary, PhotoJudge},
     emergency,
-    jobs::{CrashNotices, Crashes},
-    manage, passkeys, place, programs,
+    front::Front,
+    jobs::CrashNotices,
+    manage, nearby, passkeys, place, programs, recovery,
+    relay::Relay,
     restore::Restore,
     secrets::Secrets,
-    set_up, space,
+    set_up, sign_ins, silent,
+    site::Site,
+    space,
     start_by_itself::StartByItself,
+    web_address::{self, AtAddress},
     wiki_data,
     with_ai::{self, MailHandler, has_ai},
     workroom,
@@ -96,13 +108,22 @@ impl App {
     /// Opens all parts. Nothing works by itself yet, and nobody is let in.
     pub async fn open(ground: &Ground<'_>, about: Arc<About>) -> anyhow::Result<Self> {
         let Ground { config, data, secrets, identity, databases, live, journal, .. } = *ground;
-        let door = Door::new(&config.apps_addresses, ground.apps_address)?;
+        let address = WebAddress::default();
+        let at_home = AtHome::new(nearby::names(about.key));
+        let door = Door::new(address.clone(), &config.apps_addresses, ground.apps_address, at_home.clone())?;
+        let entrance = Entrance::new(Kept::open(secrets.web()), at_home.names().to_vec());
+        let front = Front::new(config.web_listen, entrance, at_home);
         let era = hub_backup::era(data)?;
-        let homes = ground.homes(about.listen.port()).await?;
+        let relay = Relay::open(config, databases.vault.clone(), live.clone(), secrets.relay()?).await?;
+        let homes = ground.homes(about.listen.port(), &relay, address.clone()).await?;
         // What earlier versions kept outside of PostgreSQL to search in.
         let _ = tokio::fs::remove_dir_all(data.join("index")).await;
         let index = Index::new();
+        let attachments = databases.attachments.clone();
+        let attachments = Attachments::open(attachments, index.clone(), databases.home.clone(), live.clone()).await?;
         let ties = Ties::open(databases.contacts.clone()).await?;
+        // What belongs to events, wherever they are.
+        let linked = Linked { ties: ties.clone(), attachments: attachments.clone() };
         let only_public = !config.allow_local_web;
         let internet = Internet::new(only_public)?;
         let logos = match &config.logo_service {
@@ -137,9 +158,31 @@ impl App {
             safe: safe.clone(),
             index: index.clone(),
         })?;
-        let plugins =
-            Plugins::open(databases.plugins.clone(), safe.clone(), databases.home.clone(), live.clone(), only_public)
-                .await?;
+        let register = config.device_register.clone();
+        let register = register.map_or_else(|| hub_firmware::REGISTER.parse(), Ok)?;
+        let other_address = |service: &String| {
+            let (host, address) = service.split_once('=').context("A plugin service needs the form host=address")?;
+            anyhow::Ok((host.to_owned(), address.parse()?))
+        };
+        let instead = config.plugin_services.iter().map(other_address).collect::<Result<_, _>>()?;
+        let plugins = Plugins::open(
+            databases.plugins.clone(),
+            safe.clone(),
+            databases.home.clone(),
+            live.clone(),
+            journal.clone(),
+            SmartHome { folder: data.join("smart-home"), register },
+            Services { only_public, instead },
+        )
+        .await?;
+        let automations = Automations::new(
+            (databases.home.clone(), databases.private_homes.clone()),
+            databases.vault.clone(),
+            plugins.clone(),
+            live.clone(),
+            reqwest::Client::new(),
+            data.join("libraries"),
+        );
         let connectors = ground.connectors(&safe)?;
         let libraries = Libraries::open(databases.libraries.clone(), data.join("libraries")).await?;
         let screens = Screens::new(
@@ -175,6 +218,7 @@ impl App {
         let to_dos = ToDos::new(databases.home.clone(), databases.private_homes.clone(), live.clone());
         // Mail reads what is new with the help of the assistant, so it comes later.
         let mail_there: Arc<OnceLock<Mail>> = Arc::default();
+        let crashes = Crashes::new(live.clone());
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             era: era.clone(),
@@ -187,9 +231,10 @@ impl App {
             live: live.clone(),
             journal: journal.clone(),
             only_public_web: only_public,
+            pretend_web: config.pretend_web,
             browser_folder: data.join("browser"),
             calendar_providers: calendar_providers.clone(),
-            ties: contacts.ties().clone(),
+            linked: linked.clone(),
             files: files.clone(),
             atlas: atlas.clone(),
             has_mail: {
@@ -213,6 +258,13 @@ impl App {
                     Box::pin(async move { Ok(vault.devices(user, Uuid::nil()).await?) })
                 })
             },
+            owners: {
+                let vault = databases.vault.clone();
+                Box::new(move || {
+                    let vault = vault.clone();
+                    Box::pin(async move { Ok(vault.owners().await?) })
+                })
+            },
             people: {
                 let (home, vault) = (databases.home.clone(), databases.vault.clone());
                 Box::new(move || {
@@ -220,23 +272,27 @@ impl App {
                     Box::pin(async move { manage::everybody(&home, &vault).await })
                 })
             },
+            carers: Arc::new(children::ByVault(databases.vault.clone())),
             plugins: plugins.clone(),
+            automations: automations.clone(),
             connectors: connectors.clone(),
             homes: homes.clone(),
             screens: screens.clone(),
             libraries: libraries.clone(),
             workroom: workroom::OnTheHub::open(data.join("workroom")),
             index: index.clone(),
+            source_code: source_code(),
             wikis: wikis.clone(),
             to_dos: to_dos.clone(),
             notices: notices.clone(),
+            crashes: crashes.clone(),
         })?;
         files.set_diary(Arc::new(HomeDiary {
             home: databases.home.clone(),
             private_homes: databases.private_homes.clone(),
             vault: databases.vault.clone(),
             providers: calendar_providers.clone(),
-            ties: contacts.ties().clone(),
+            linked: linked.clone(),
         }));
         files.set_judge(Arc::new(PhotoJudge {
             agents: agents.clone(),
@@ -252,7 +308,7 @@ impl App {
             era.clone(),
             live.clone(),
             hub_messages::Files { store: files.store().clone(), key: secrets.chat_files_key()? },
-            config.for_guests(secrets.guests()?),
+            config.for_guests(address.clone()),
         )
         .await?;
         let chat_ai = ChatAi::open(
@@ -280,7 +336,7 @@ impl App {
             databases.private_homes.clone(),
             homes.clone(),
             internet.clone(),
-            (calendar_providers, contacts.ties().clone()),
+            (calendar_providers, linked),
             accounts.clone(),
             live.clone(),
             journal.clone(),
@@ -291,6 +347,8 @@ impl App {
             files.clone(),
             calendars.clone(),
             to_dos.clone(),
+            attachments.clone(),
+            contacts.clone(),
             with_ai::letter_reader(agents.clone()),
         );
         let mail = Mail::new(hub_mail::Setup {
@@ -330,6 +388,7 @@ impl App {
             calendars: calendars.clone(),
             weather: weather.clone(),
             notices: notices.clone(),
+            live: live.clone(),
             has_ai: has_ai(&agents),
             ask: with_ai::day_reader(agents.clone()),
         });
@@ -339,17 +398,21 @@ impl App {
         screens.keep_personal_in(agents.personal());
         let fronts = ground.fronts(&agents, &screens);
         let features = ground.features(&internet, &homes, &updates, &agents)?;
-        let add_ons = ground.add_ons(&homes, &screens, &features, &libraries).await?;
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         let away = Away::new(
             secrets.away()?,
-            config.how_far(about.listen.port().checked_add(AWAY_PORT).unwrap_or_default()),
+            config.how_far(about.listen.port().checked_add(AWAY_PORT).unwrap_or_default(), relay.chosen()),
             ground.tls.clone(),
             databases.vault.clone(),
             live.clone(),
         );
         // Before anybody begins to work for them.
-        for (user, _) in databases.vault.owners_of_removed().await? {
+        let there = databases.vault.owners().await?;
+        for (user, person) in databases.vault.owners_of_removed().await? {
+            // In case the hub was switched off between the two.
+            if there.iter().all(|(_, one)| *one != person) {
+                databases.private_homes.circles().account_removed(person, user).await?;
+            }
             accounts.set_resting(user, true);
             connectors.set_resting(user, true);
             sources.set_resting(user, true);
@@ -368,27 +431,56 @@ impl App {
                     Arc::new(agents.clone()),
                     Arc::new(mail.clone()),
                     Arc::new(files.clone()),
+                    Arc::new(attachments.clone()),
                     Arc::new(hub_wiki::Edited {
                         wikis: wikis.clone(),
                         family: databases.home.clone(),
                         vault: databases.vault.clone(),
                     }),
-                    Arc::new(Deleted { trash: agents.clone(), family: databases.home.clone() }),
-                    Arc::new(Deleted { trash: posts.clone(), family: databases.home.clone() }),
-                    Arc::new(Deleted { trash: files.clone(), family: databases.home.clone() }),
+                    deleted(agents.clone(), databases),
+                    deleted(posts.clone(), databases),
+                    deleted(files.clone(), databases),
+                    deleted(mail.clone(), databases),
+                    deleted(wikis.clone(), databases),
                 ],
+                homes.clone(),
             ),
-            facts: Facts::new(databases.home.clone(), databases.private_homes.clone()),
+            attachments,
+            things: hub_tables::Things::new(databases.home.clone(), databases.private_homes.clone()),
             skills: Skills::new(internet, connectors.clone())?,
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), only_public)?,
             map: place::Map::new(journal.clone())?,
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(secrets.passwords(identity)?),
             passkeys: Arc::new(passkeys::Passkeys::new(&identity.key())?),
-            restore: Arc::new(Restore::new(data.to_owned())),
-            crashes: Crashes::new(live.clone()),
+            restore: Arc::new(Restore::new(data.to_owned(), config.postgres_programs.clone())),
+            crashes,
             logins: Arc::default(),
             arrivals: Arc::default(),
+            approvals: Arc::default(),
+            web_address: AtAddress::new(web_address::Setup {
+                address,
+                vault: databases.vault.clone(),
+                live: live.clone(),
+                program: config
+                    .funnel
+                    .clone()
+                    .or_else(|| hub_keeper::beside(&hub_keeper::file_name(hub_keeper::FUNNEL))),
+                folder: data.join("tailscale"),
+                listens_at: ground.apps_address,
+                given: config.apps_addresses.first().map(|address| address.trim_end_matches('/').to_owned()),
+                front: front.clone(),
+                certificates_from: config.certificates_from.clone().unwrap_or_else(|| LETS_ENCRYPT.into()),
+                away: away.clone(),
+            })?,
+            site: Site::new(
+                config.site.clone().or_else(|| hub_keeper::beside(hub_keeper::SITE)),
+                ground.tls.clone(),
+                databases.vault.clone(),
+                live.clone(),
+                front.clone(),
+            ),
+            front,
             live: live.clone(),
             files,
             backups,
@@ -396,7 +488,6 @@ impl App {
             connections,
             contacts,
             features,
-            add_ons,
             screens,
             agents,
             messages,
@@ -411,8 +502,10 @@ impl App {
             sources,
             connectors,
             plugins,
+            automations,
             homes,
             away,
+            relay,
             atlas,
             index,
             search_models,
@@ -422,9 +515,6 @@ impl App {
             about,
         };
         this.introduce();
-        if let Err(error) = hub_screens::move_in(&databases.home, Audience::Home).await {
-            tracing::warn!(%error, "the home begins without the screens every home has");
-        }
         Ok(this)
     }
 
@@ -443,6 +533,7 @@ impl App {
             Arc::new(self.screens.clone()),
             Arc::new(self.contacts.clone()),
             Arc::new(Things(self.screens.clone())),
+            Arc::new(self.automations.clone()),
             Arc::new(SharedPages { wikis: self.wikis.clone(), home: self.home.clone() }),
         ]);
     }
@@ -455,17 +546,22 @@ impl App {
         notices.add(self.screens.clone());
         notices.add(self.papers.clone());
         notices.add(self.mail.clone());
-        notices.add(self.contacts.clone());
         notices.add(wikis.clone());
         notices.add(self.plugins.clone());
         notices.add(self.weather.clone());
+        notices.add(self.relay.clone());
+        notices.add(self.web_address.clone());
         notices.add(space::DiskSpace::new(vault.clone(), self.backups.clone()));
+        notices.add(silent::SilentDevices::new(vault.clone(), self.plugins.clone()));
         notices.add(set_up::SetUp { home: self.home.clone(), vault: vault.clone() });
+        notices.add(sign_ins::SignIns { vault: vault.clone(), logins: self.logins.clone(), live: self.live.clone() });
         notices.add(emergency::EmergencyRequests { vault: vault.clone(), home: self.home.clone() });
+        notices.add(self.permissions());
+        let circles = self.private_homes.circles().clone();
+        notices.add(recovery::Recoveries { vault: vault.clone(), home: self.home.clone(), circles });
         notices.add(hub_backup::Watch { backups: self.backups.clone(), vault: vault.clone() });
         notices.add(CrashNotices { crashes: self.crashes.clone(), vault: vault.clone() });
         notices.add(self.features.clone());
-        notices.add(self.add_ons.clone());
 
         fronts.add(self.days.clone());
         fronts.add(notices.clone());
@@ -477,10 +573,12 @@ impl App {
 
         wikis.add_topics(Arc::new(self.mail.clone()));
         wikis.add_topics(Arc::new(self.posts.clone()));
+        wikis.add_topics(Arc::new(self.agents.clone()));
         wikis.show_data(Arc::new(wiki_data::OnPages(self.screens.clone())));
 
         index.add(Arc::new(self.files.clone()));
         index.add(Arc::new(self.posts.clone()));
+        index.add(Arc::new(self.attachments.clone()));
         // Last, because it leaves out what the others tell about.
         index.add(Arc::new(self.mail.clone()));
         let across = Arc::new(ThroughContacts(self.contacts.clone()));
@@ -489,7 +587,7 @@ impl App {
 }
 
 impl Ground<'_> {
-    async fn homes(&self, port: u16) -> anyhow::Result<Homes> {
+    async fn homes(&self, port: u16, relay: &Relay, address: WebAddress) -> anyhow::Result<Homes> {
         let databases = self.databases;
         let homes = Homes::open(
             databases.homes.clone(),
@@ -498,7 +596,8 @@ impl Ground<'_> {
             self.live.clone(),
             self.secrets.identity()?,
             self.secrets.bridge()?,
-            self.config.how_far(port),
+            self.config.how_far(port, relay.chosen()),
+            address,
         );
         Ok(homes.await?)
     }
@@ -587,6 +686,7 @@ impl Ground<'_> {
         Fronts::new(hub_front::Setup {
             vault: self.databases.vault.clone(),
             private_homes: self.databases.private_homes.clone(),
+            live: self.live.clone(),
             has_ai: has_ai(agents),
             ask: with_ai::home_arranger(agents.clone()),
             left_out: Box::new(move |user, person| {
@@ -624,34 +724,15 @@ impl Ground<'_> {
             ask: with_ai::request_reader(agents.clone()),
         }))
     }
+}
 
-    async fn add_ons(
-        &self,
-        homes: &Homes,
-        screens: &Screens,
-        features: &Features,
-        libraries: &Libraries,
-    ) -> anyhow::Result<AddOns> {
-        let databases = self.databases;
-        let vault = databases.vault.clone();
-        let add_ons = AddOns::open(hub_add_ons::Setup {
-            pool: databases.add_ons.clone(),
-            home: databases.home.clone(),
-            restore_points: databases.restore_points.clone(),
-            private: databases.private_homes.clone(),
-            homes: homes.clone(),
-            screens: screens.clone(),
-            features: features.clone(),
-            libraries: libraries.clone(),
-            live: self.live.clone(),
-            is_owner: Box::new(move |user| {
-                let vault = vault.clone();
-                Box::pin(async move {
-                    vault.owners().await.is_ok_and(|owners| owners.iter().any(|(owner, _)| *owner == user))
-                })
-            }),
-        });
-        Ok(add_ons.await?)
+/// How the hub and the app work, in exactly this version.
+fn source_code() -> Source {
+    static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/source-code.zst"));
+    match PACKED {
+        // See `build.rs`.
+        [] => Source::Folder(concat!(env!("CARGO_MANIFEST_DIR"), "/../..").into()),
+        packed => Source::Packed(packed),
     }
 }
 
@@ -673,4 +754,10 @@ async fn by_charge(vault: &Vault) -> anyhow::Result<Vec<Asking>> {
     let mut all = vault.owners().await?;
     all.sort_by_key(|one| !in_charge.contains(one));
     Ok(all.into_iter().map(|(user, person)| Asking { user, person }).collect())
+}
+
+/// Shows what people deleted there in Activity.
+fn deleted(trash: impl Trash, databases: &Databases) -> Arc<dyn Elsewhere> {
+    let circles = databases.private_homes.circles().clone();
+    Arc::new(Deleted { trash, family: databases.home.clone(), circles })
 }

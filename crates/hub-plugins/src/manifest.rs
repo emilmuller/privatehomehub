@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hub_protocol::plugins::{About, ActionAbout, Given, Setting, SettingKind};
 use serde::Deserialize;
+use serde_json::{Map, Value};
 
 use crate::{
     outside::{Doors, Host, address},
@@ -30,7 +31,18 @@ struct Said {
     tables: BTreeMap<String, TableAbout>,
     #[serde(default)]
     actions: BTreeMap<String, ActionAbout>,
+    #[serde(default)]
+    moves_from: BTreeMap<String, BTreeMap<String, String>>,
     has: Has,
+}
+
+/// What Home Assistant knew to connect with the same service, in the words of the plugin.
+#[derive(Default)]
+pub struct Moved {
+    /// What somebody would have entered.
+    pub given: Given,
+    /// What `sign_in` would have kept.
+    pub kept: BTreeMap<String, String>,
 }
 
 /// The functions that are there.
@@ -49,13 +61,15 @@ pub struct Manifest {
     pub actions: BTreeMap<String, ActionAbout>,
     pub has: Has,
     hosts: Vec<Host>,
+    /// By what Home Assistant calls its connection with the same service: our names for what it has saved, and its own.
+    moves_from: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Manifest {
     /// Says what is wrong in words for whoever wrote the program.
     pub fn read(said: &str, only_public: bool) -> Result<Self, String> {
         let said: Said = serde_json::from_str(said).map_err(|error| format!("const plugin does not fit: {error}"))?;
-        let Said { name, icon, about, mut settings, reaches, tables, actions, has } = said;
+        let Said { name, icon, about, mut settings, reaches, tables, actions, moves_from, has } = said;
         if name.trim().is_empty() || name.chars().count() > 40 {
             return Err("The plugin needs a name of at most 40 letters".into());
         }
@@ -97,7 +111,7 @@ impl Manifest {
         }
         let about =
             About { name: name.trim().into(), icon: icon.into(), about: about.trim().into(), settings, reaches };
-        Ok(Self { about, tables, actions, has, hosts })
+        Ok(Self { about, tables, actions, has, hosts, moves_from })
     }
 
     pub fn setting(&self, name: &str) -> Option<&Setting> {
@@ -127,6 +141,24 @@ impl Manifest {
         Ok(tidy)
     }
 
+    /// Whether this connects with the same as `service` of Home Assistant.
+    pub fn is_like(&self, service: &str) -> bool {
+        self.moves_from.contains_key(service)
+    }
+
+    /// What Home Assistant has `saved` for `service`. Nothing if somebody has to sign in again.
+    pub fn moved(&self, service: &str, saved: &Map<String, Value>) -> Option<Moved> {
+        let mut moved = Moved::default();
+        for (name, theirs) in self.moves_from.get(service)? {
+            let value = saved.get(theirs)?.as_str().filter(|value| !value.trim().is_empty())?.to_owned();
+            let all = if self.setting(name).is_some() { &mut moved.given } else { &mut moved.kept };
+            all.insert(name.clone(), value);
+        }
+        moved.given = self.tidy(moved.given).ok()?;
+        let signs_in = moved.kept.is_empty();
+        self.missing(signs_in, |name| moved.given.contains_key(name)).is_none().then_some(moved)
+    }
+
     /// The first setting that somebody still has to fill in. `is_there` knows what is kept.
     pub fn missing(&self, signs_in: bool, is_there: impl Fn(&str) -> bool) -> Option<&Setting> {
         let needed = |setting: &&Setting| !setting.optional && (signs_in || !setting.once);
@@ -138,5 +170,38 @@ impl Manifest {
         let addresses = self.about.settings.iter().filter(|setting| setting.kind == SettingKind::Address);
         let entered = addresses.filter_map(|setting| address(given.get(&setting.name)?).ok()).collect();
         Doors::new(clients.clone(), entered, self.hosts.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_sign_in_moves_along() {
+        let manifest = |moves_from: Value, once: bool| {
+            let said = json!({
+                "name": "Heat pump", "icon": "thermostat", "about": "Warms.", "reaches": ["api.example.com"],
+                "settings": [{ "name": "email" }, { "name": "password", "kind": "secret", "once": once }],
+                "moves_from": moves_from,
+                "has": { "sign_in": true, "keep_up": true, "control": false, "actions": [] },
+            });
+            Manifest::read(&said.to_string(), true).unwrap()
+        };
+        let saved = json!({ "username": " bob@example.com", "token": "abc", "password": "right" });
+        let saved = saved.as_object().unwrap();
+        let with_token = manifest(json!({ "melcloud": { "email": "username", "token": "token" } }), true);
+        let moved = with_token.moved("melcloud", saved).unwrap();
+        assert_eq!((moved.given["email"].as_str(), moved.kept["token"].as_str()), ("bob@example.com", "abc"));
+        assert!(with_token.moved("hue", saved).is_none() && !with_token.is_like("hue"));
+        assert!(with_token.moved("melcloud", json!({ "username": "bob@example.com" }).as_object().unwrap()).is_none());
+
+        // Without a token, it signs in itself.
+        let with_password = manifest(json!({ "home": { "email": "username", "password": "password" } }), false);
+        let moved = with_password.moved("home", saved).unwrap();
+        assert!(moved.kept.is_empty() && moved.given["password"] == "right");
+        assert!(manifest(json!({ "home": { "email": "username" } }), false).moved("home", saved).is_none());
     }
 }

@@ -1,0 +1,24 @@
+[package]
+name = "hub-rooms"
+description = "Builds a clean 3D model of a home from its rooms, walls, doors and windows, and works out its light"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck = { workspace = true, features = ["derive"] }
+glam = { workspace = true, features = ["bytemuck", "serde"] }
+i_overlay.workspace = true
+i_triangle.workspace = true
+rayon.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+image.workspace = true
+naga.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,175 +1,253 @@
-use std::{sync::Arc, time::Duration};
+//! Going back to an earlier moment.
+//!
+//! Every change to a row is written down, whoever or whatever made it, see [`changes`](crate::changes). So a restore point is
+//! only a moment with a name, and going back to it gives each row that has changed since what it said then. Nobody has to
+//! wait, and it is only about the rows that one audience sees: somebody going back in private changes nothing for the family,
+//! and the family going back takes nothing private away.
+//!
+//! Going back is a change like all others. That's why it can be undone with the restore point that it leaves behind.
 
 use hub_live::{Live, To};
-use hub_postgres::{Database, quote_name, quote_text};
 use hub_protocol::{RestorePoint, RestorePointReason};
 use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
-use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
+use jiff_sqlx::Timestamp as SqlTimestamp;
+use sqlx::{Connection, FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
-use crate::{HomeError, Result};
+use crate::{Doer, Home, HomeError, Preview, Result, announce, changes::KEPT};
 
 /// Automatic restore points beyond this many are removed, oldest first. Ones made by people are never removed.
-const KEEP_AUTOMATIC: usize = 14;
+const KEEP_AUTOMATIC: i64 = 14;
 
 /// The same for the ones made before changes by the AI. They are counted apart, so that a busy AI never pushes out the
 /// daily ones.
-const KEEP_BEFORE_AI_CHANGE: usize = 20;
+const KEEP_BEFORE_AI_CHANGE: i64 = 20;
 
-/// How long to wait for whoever is using the database before disconnecting them anyway.
-const PATIENCE: Duration = Duration::from_secs(5);
+/// What apps hear when there is a new restore point or one is gone. Going back to one leaves a new one too.
+pub const RESTORE_POINTS: &str = "restore_points";
 
-/// What apps hear when there is a new restore point or one is gone.
-const RESTORE_POINTS: &str = "restore_points";
+/// A transaction that makes a restore point is after it, whatever PostgreSQL says about the moment.
+pub(crate) const TABLES: &str = "
+    create table if not exists hub.restore_points (
+        id      uuid primary key default uuidv7(),
+        label   text not null,
+        reason  jsonb not null,
+        made_at timestamptz not null default clock_timestamp(),
+        moment  pg_snapshot not null default pg_current_snapshot(),
+        tx      xid8 not null default pg_current_xact_id()
+    );
+    comment on table hub.restore_points is 'Moments that somebody can go back to. What has changed since is in hub.changes.';
+";
 
-/// Everybody using the database holds this for reading, and whoever needs it for themselves holds it for writing.
-pub(crate) type Gate = Arc<RwLock<()>>;
+/// Only the hub's database has them, and they need the tables that it is made of.
+pub(crate) const FUNCTIONS: &str = "
+    create or replace function hub.is_after(tx xid8, point hub.restore_points) returns boolean language sql stable as $$
+        select tx = point.tx or not pg_visible_in_snapshot(tx, point.moment)
+    $$;
+    create or replace function hub.key_of_kept(tab text) returns text[] language sql stable as $$
+        select case tab when 'hub.made' then array['one'] when 'hub.made_rows' then array['n'] else hub.key_columns(tab) end
+    $$;
+    -- Goes back for whoever is connected, and does nothing to the rows of others that wouldn't happen anyway when something
+    -- is deleted. Returns how many rows are different now.
+    create or replace function hub.go_back(id uuid, deed uuid, person uuid, whose uuid) returns bigint language plpgsql security definer
+        set search_path = public, pg_temp set timezone = 'UTC' as $$
+    #variable_conflict use_column
+    declare
+        point hub.restore_points;
+        one record;
+        names text;
+        key text;
+        same text;
+        news text;
+        nothing text;
+        done bigint;
+        count bigint := 0;
+    begin
+        if whose is distinct from (hub.login(session_user)).writes then
+            raise insufficient_privilege;
+        end if;
+        select * into strict point from hub.restore_points p where p.id = go_back.id and p.seen_by = whose;
+        create temp table hub_since on commit drop as
+            select c.id, c.tab, c.deed, c.undoes, c.was, c.became, hub.key_of_kept(c.tab) as key from hub.changes c
+            where c.seen_by = whose and c.tx >= pg_snapshot_xmin(point.moment) and hub.is_after(c.tx, point)
+              and not hub.is_from_elsewhere(whose, c.tab, coalesce(c.became, c.was));
+        -- What each row said then. The first time that something happens to it, that is what it said before.
+        create temp table hub_back on commit drop as
+            select tab, key, (array_agg(was order by id))[1] as was from (
+                select id, tab, hub.part(was, key) as key, was from pg_temp.hub_since where key is not null and was is not null
+                union all
+                select id, tab, hub.part(became, key), null from pg_temp.hub_since
+                where key is not null and became is not null and hub.part(was, key) is distinct from hub.part(became, key)
+            ) event group by tab, key;
+        delete from pg_temp.hub_back b where to_regclass(case when b.tab like 'hub.%' then b.tab else format('public.%I', b.tab) end) is null;
+        create temp table hub_tables on commit drop as
+            select tab, to_regclass(case when tab like 'hub.%' then tab else format('public.%I', tab) end) as name
+            from pg_temp.hub_back group by tab;
+        set constraints all deferred;
+        for one in select * from pg_temp.hub_tables loop
+            select string_agg(format('t.%1$I = r.%1$I', n), ' and ') into same from unnest(hub.key_of_kept(one.tab)) n;
+            execute format('delete from %1$s t using pg_temp.hub_back b, jsonb_populate_record(null::%1$s, b.key) r '
+                'where b.tab = $1 and b.was is null and t.seen_by = $2 and %2$s', one.name, same) using one.tab, whose;
+            get diagnostics done = row_count;
+            count := count + done;
+        end loop;
+        -- A row can be from before a column was there.
+        for one in select t.tab, t.name, b.columns from pg_temp.hub_tables t
+            join (select distinct tab, array(select jsonb_object_keys(was)) as columns from pg_temp.hub_back where was is not null) b
+                using (tab)
+        loop
+            select string_agg(quote_ident(a.attname), ', '), string_agg(format('r.%I', a.attname), ', '),
+                    'update set ' || string_agg(format('%1$I = excluded.%1$I', a.attname), ', ')
+                        filter (where a.attname <> all(hub.key_of_kept(one.tab))) || ' where t.seen_by = $2'
+                into names, news, nothing
+            from pg_attribute a where a.attrelid = one.name and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''
+                and a.attname = any(one.columns);
+            select string_agg(quote_ident(a.attname), ', ') into key from pg_index i
+            join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey)
+            where i.indrelid = one.name and i.indisprimary;
+            execute format('insert into %1$s as t (seen_by, %2$s) overriding system value '
+                'select $2, %3$s from pg_temp.hub_back b, jsonb_populate_record(null::%1$s, b.was) r '
+                'where b.tab = $1 and array(select jsonb_object_keys(b.was)) = $3 '
+                'on conflict (%4$s) do %5$s', one.name, names, news, key, coalesce(nothing, 'nothing'))
+                using one.tab, whose, one.columns;
+            get diagnostics done = row_count;
+            count := count + done;
+        end loop;
+        -- Whoever fills a table that is gone again hears of it, and makes it again with its rows.
+        delete from hub.made_rows r where r.seen_by = whose and exists (select from pg_temp.hub_tables where tab = 'hub.made')
+            and not exists (select from hub.made m, jsonb_array_elements(m.shape -> 'tables') t
+                where m.seen_by = whose and t ->> 'name' = r.tab);
+        -- Something that these rows refer to can be gone for good, because it belonged to others.
+        loop
+            done := 0;
+            for one in
+                select t.tab, t.name, f.confrelid::regclass as parent, f.confdeltype = 'n' as is_emptied,
+                    (select string_agg(format('t.%I is not null', a.attname), ' and ') from pg_attribute a
+                     where a.attrelid = f.conrelid and a.attnum = any(f.conkey)) as refers,
+                    (select string_agg(format('%I = null', a.attname), ', ') from pg_attribute a
+                     where a.attrelid = f.conrelid and a.attnum = any(f.conkey)) as empty,
+                    (select string_agg(format('p.%I = t.%I', b.attname, a.attname), ' and ')
+                     from unnest(f.conkey, f.confkey) k (ours, theirs)
+                     join pg_attribute a on a.attrelid = f.conrelid and a.attnum = k.ours
+                     join pg_attribute b on b.attrelid = f.confrelid and b.attnum = k.theirs) as matches,
+                    (select string_agg(format('t.%1$I = r.%1$I', n), ' and ') from unnest(hub.key_of_kept(t.tab)) n) as same
+                from pg_temp.hub_tables t join pg_constraint f on f.conrelid = t.name and f.contype = 'f'
+            loop
+                execute format(case when one.is_emptied then 'update %1$s t set %2$s' else 'delete from %1$s t using' end
+                    || case when one.is_emptied then ' from ' else ' ' end
+                    || 'pg_temp.hub_back b, jsonb_populate_record(null::%1$s, b.key) r where b.tab = $1 and b.was is not null '
+                       'and t.seen_by = $2 and %3$s and %4$s and not exists (select from %5$s p where %6$s)',
+                    one.name, one.empty, one.same, one.refers, one.parent, one.matches) using one.tab, whose;
+                get diagnostics news = row_count;
+                done := done + news::bigint;
+            end loop;
+            exit when done = 0;
+        end loop;
+        -- What somebody did since is undone, and what was only undone since is done again.
+        delete from hub.undone u where u.seen_by = whose and hub.is_after(u.tx, point) and u.deed not in (select s.deed from pg_temp.hub_since s where s.deed is not null);
+        insert into hub.undone (seen_by, deed, by_deed, person)
+            select distinct whose, s.deed, go_back.deed, go_back.person from pg_temp.hub_since s
+            where s.deed is not null and s.undoes is null
+            on conflict do nothing;
+        return count;
+    end
+    $$;
+    -- Forgets changes that nobody can undo any more. A restore point only needs the first one of each row since.
+    create or replace function hub.forget_changes(days int) returns void language plpgsql as $$
+    begin
+        delete from hub.restore_points p
+        where p.made_at < now() - make_interval(days => days) and p.reason in ('\"automatic\"', '\"before_ai_change\"');
+        with old as (
+            select c.id, c.seen_by, c.tab, c.tx, c.was, c.became, hub.part(coalesce(c.was, c.became), hub.key_of_kept(c.tab)) as key
+            from hub.changes c where c.at < now() - make_interval(days => days)
+        ), needed as (
+            select o.id, row_number() over (partition by p.id, o.tab, o.key order by o.id) as nth
+            from old o join hub.restore_points p on p.seen_by = o.seen_by and hub.is_after(o.tx, p) where o.key is not null
+        )
+        delete from hub.changes c using old o where o.id = c.id and c.id not in (select n.id from needed n where nth = 1);
+        update hub.changes set deed = null, person = null where deed is not null and at < now() - make_interval(days => days);
+    end
+    $$;
+";
 
-/// Restore points of the home database.
-///
-/// Each one is a complete copy of the database inside the same PostgreSQL. The facts about it are stored as the copy's
-/// comment, so a copy and its description can never get out of step, and a copy without one was interrupted halfway.
-///
-/// The administrator only ever connects to the `postgres` database here, never to the home database or a copy of it.
-/// The AI could have left functions there that would then run with full rights.
+/// The restore points of one audience. Cheap to clone.
 #[derive(Clone)]
 pub struct RestorePoints {
-    admin: PgConnectOptions,
-    pub(crate) database: String,
-    pub(crate) role: String,
+    home: Home,
     live: Live,
-    /// Who hears of its restore points.
+    /// Who hears of them.
     to: To,
-    pub(crate) in_use: Gate,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Facts {
+#[derive(FromRow)]
+struct Point {
+    id: Uuid,
     label: String,
-    reason: RestorePointReason,
-    created_at: Timestamp,
-    /// How many rows had ever been changed at that moment, to skip automatic copies when nothing happened since.
-    changes: i64,
+    reason: Json<RestorePointReason>,
+    made_at: SqlTimestamp,
+    size_bytes: i64,
 }
+
+const LIST: &str = "select p.id, p.label, p.reason, p.made_at,
+        (select coalesce(sum(pg_column_size(c.*)), 0) from hub.changes c
+         where c.seen_by = p.seen_by and c.tx >= pg_snapshot_xmin(p.moment) and hub.is_after(c.tx, p))::bigint as size_bytes
+    from hub.restore_points p where p.seen_by = hub.writes() order by p.made_at desc";
+
+/// Whether anything has changed since the latest restore point, apart from what the hub looks up again.
+const IS_NEW: &str = "select coalesce((select exists (select from hub.changes c
+         where c.seen_by = p.seen_by and c.tx >= pg_snapshot_xmin(p.moment) and hub.is_after(c.tx, p)
+             and c.tab not in (select tab from hub.unkept))
+     from hub.restore_points p where p.seen_by = hub.writes() order by p.made_at desc limit 1), true)";
 
 impl RestorePoints {
-    pub fn new(admin: PgConnectOptions, home: &Database<'_>, live: &Live, to: To) -> Self {
-        let (database, role) = (home.name.into(), home.role.into());
-        Self { admin, database, role, live: live.clone(), to, in_use: Arc::default() }
+    pub fn new(home: &Home, live: &Live) -> Self {
+        Self { home: home.clone(), live: live.clone(), to: announce::to(home.audience()) }
     }
 
-    fn prefix(&self) -> String {
-        format!("{}_restore_", self.database)
-    }
-
-    fn copy_name(&self, id: Uuid) -> String {
-        format!("{}{}", self.prefix(), id.simple())
-    }
-
-    fn staging_name(&self) -> String {
-        format!("{}_incoming", self.database)
-    }
-
-    /// Only one copy or restore can happen at a time, also across processes. The lock ends with the connection.
-    pub(crate) async fn connect(&self) -> Result<PgConnection> {
-        let mut admin = PgConnection::connect_with(&self.admin).await?;
-        sqlx::query("select pg_advisory_lock(hashtextextended($1, 0))")
-            .bind(&self.database)
-            .execute(&mut admin)
-            .await?;
-        Ok(admin)
-    }
-
-    /// Waits until nobody uses the database and keeps it that way until the guard is gone. Without this, a request
-    /// that happens to run at that moment would fail.
-    async fn quiet(&self) -> Option<OwnedRwLockWriteGuard<()>> {
-        tokio::time::timeout(PATIENCE, self.in_use.clone().write_owned()).await.ok()
-    }
-
-    /// Removes what an interrupted copy or restore left behind. Call once at start, before the database is used.
-    pub async fn clean_up(&self) -> Result<()> {
-        let mut admin = self.connect().await?;
-        let unfinished: Vec<String> = sqlx::query_scalar(
-            "select datname::text from pg_database
-             where datname = $1 or (starts_with(datname, $2) and shobj_description(oid, 'pg_database') is null)",
-        )
-        .bind(self.staging_name())
-        .bind(self.prefix())
-        .fetch_all(&mut admin)
-        .await?;
-        for name in unfinished {
-            tracing::warn!("Removing {name}, which was not finished");
-            drop_database(&mut admin, &name).await?;
-        }
-        allow_connections(&mut admin, &self.database, true).await
-    }
-
-    /// Newest first.
+    /// Newest first. How big one is says how much has changed since.
     pub async fn list(&self) -> Result<Vec<RestorePoint>> {
-        let mut admin = PgConnection::connect_with(&self.admin).await?;
-        Ok(self.read(&mut admin).await?.into_iter().map(|(point, _)| point).collect())
+        let points: Vec<Point> = sqlx::query_as(LIST).fetch_all(&mut *self.home.connection().await?).await?;
+        let points = points.into_iter().map(|point| RestorePoint {
+            id: point.id,
+            label: point.label,
+            reason: point.reason.0,
+            created_at: point.made_at.to_jiff(),
+            size_bytes: point.size_bytes,
+        });
+        Ok(points.collect())
     }
 
-    async fn read(&self, admin: &mut PgConnection) -> Result<Vec<(RestorePoint, Facts)>> {
-        let rows: Vec<(String, String, i64)> = sqlx::query_as(
-            "select substr(datname, length($1) + 1), shobj_description(oid, 'pg_database'), pg_database_size(oid)
-             from pg_database
-             where starts_with(datname, $1) and shobj_description(oid, 'pg_database') is not null",
-        )
-        .bind(self.prefix())
-        .fetch_all(admin)
-        .await?;
-        let mut points: Vec<_> = rows
-            .into_iter()
-            .filter_map(|(id, facts, size_bytes)| {
-                let facts: Facts = serde_json::from_str(&facts).ok()?;
-                let point = RestorePoint {
-                    id: id.parse().ok()?,
-                    label: facts.label.clone(),
-                    reason: facts.reason,
-                    created_at: facts.created_at,
-                    size_bytes,
-                };
-                Some((point, facts))
-            })
-            .collect();
-        points.sort_by_key(|(point, _)| std::cmp::Reverse(point.created_at));
-        Ok(points)
-    }
-
-    /// Copies the database as it is now. Everyone using it is disconnected for the moment this takes and reconnects
-    /// by itself.
     pub async fn create(&self, label: &str, reason: RestorePointReason) -> Result<RestorePoint> {
-        let mut admin = self.connect().await?;
-        let facts = Facts {
-            label: label.into(),
-            reason,
-            created_at: Timestamp::now(),
-            changes: self.changes(&mut admin).await?,
-        };
-        let id = Uuid::now_v7();
-        let name = self.copy_name(id);
-        self.copy(&mut admin, &self.database, &name).await?;
-        describe(&mut admin, &name, &facts).await?;
-        self.remove_old(&mut admin).await?;
+        let id = add(&mut *self.home.connection().await?, label, reason).await?;
         self.live.tell(self.to, RESTORE_POINTS);
-        let points = self.read(&mut admin).await?;
-        points.into_iter().map(|(point, _)| point).find(|p| p.id == id).ok_or(HomeError::NoSuchRestorePoint)
+        self.one(id).await
+    }
+
+    async fn one(&self, id: Uuid) -> Result<RestorePoint> {
+        self.list().await?.into_iter().find(|point| point.id == id).ok_or(HomeError::NoSuchRestorePoint)
+    }
+
+    /// Whether something has changed since the latest one, and nothing has the last of this kind for so long.
+    async fn is_due(&self, reasons: &[RestorePointReason], age: SignedDuration) -> Result<bool> {
+        let mut connection = self.home.connection().await?;
+        let last: Option<SqlTimestamp> = sqlx::query_scalar(
+            "select max(made_at) from hub.restore_points where seen_by = hub.writes() and ($1::jsonb = '[]' or $1 @> reason)",
+        )
+        .bind(Json(reasons))
+        .fetch_one(&mut *connection)
+        .await?;
+        if last.is_some_and(|last| Timestamp::now().duration_since(last.to_jiff()) < age) {
+            return Ok(false);
+        }
+        Ok(sqlx::query_scalar(IS_NEW).fetch_one(&mut *connection).await?)
     }
 
     /// Makes an automatic restore point if the newest one is older than `age` and something changed since.
     pub async fn create_if_due(&self, age: SignedDuration) -> Result<Option<RestorePoint>> {
-        let mut admin = PgConnection::connect_with(&self.admin).await?;
-        let changes = self.changes(&mut admin).await?;
-        let newest = self.read(&mut admin).await?.into_iter().next();
-        if newest.is_some_and(|(_, facts)| {
-            facts.changes == changes || Timestamp::now().duration_since(facts.created_at) < age
-        }) {
-            return Ok(None);
+        match self.is_due(&[], age).await? {
+            true => self.create("Daily", RestorePointReason::Automatic).await.map(Some),
+            false => Ok(None),
         }
-        self.create("Daily", RestorePointReason::Automatic).await.map(Some)
     }
 
     /// Makes a restore point before the AI changes something, unless there is one from the last few minutes.
@@ -177,151 +255,84 @@ impl RestorePoints {
     /// One change often consists of many small ones. The point before the first of them is the one worth keeping.
     pub async fn create_before_ai_change(&self, label: &str) -> Result<Option<RestorePoint>> {
         const SAME_CHANGE: SignedDuration = SignedDuration::from_mins(5);
-        let mut admin = PgConnection::connect_with(&self.admin).await?;
-        let changes = self.changes(&mut admin).await?;
-        let points = self.read(&mut admin).await?;
-        let newest = points.iter().map(|(_, facts)| facts).next();
-        let recent = points.iter().find(|(point, _)| point.reason == RestorePointReason::BeforeAiChange);
-        if newest.is_some_and(|facts| facts.changes == changes)
-            || recent.is_some_and(|(point, _)| Timestamp::now().duration_since(point.created_at) < SAME_CHANGE)
-        {
-            return Ok(None);
+        match self.is_due(&[RestorePointReason::BeforeAiChange], SAME_CHANGE).await? {
+            true => self.create(label, RestorePointReason::BeforeAiChange).await.map(Some),
+            false => Ok(None),
         }
-        self.create(label, RestorePointReason::BeforeAiChange).await.map(Some)
     }
 
-    /// Brings back an earlier version. The version it replaces becomes a restore point itself, which is returned.
+    /// Goes back to it. What there is now becomes a restore point itself, which is returned.
     pub async fn restore(&self, id: Uuid) -> Result<RestorePoint> {
-        let mut admin = self.connect().await?;
-        let source = self.copy_name(id);
-        let points = self.read(&mut admin).await?;
-        let label = points
-            .iter()
-            .find(|(point, _)| point.id == id)
-            .map(|(point, _)| format!("Before restoring “{}”", point.label))
-            .ok_or(HomeError::NoSuchRestorePoint)?;
+        const TRIES: u32 = 5;
+        let doer = Doer::now();
+        // The rows that change are nobody's deed. What people did since is undone together.
+        let replaced = Doer::nobody(Preview::none(async {
+            let mut tried = 1;
+            loop {
+                match self.go_back(id, doer.as_ref()).await {
+                    Err(HomeError::Database(error)) if tried < TRIES && crate::moving::is_overtaken(&error) => {
+                        tried += 1
+                    }
+                    replaced => return replaced,
+                }
+            }
+        }))
+        .await?;
+        self.live.tell(self.to, RESTORE_POINTS);
+        self.live.tell(self.to, crate::changes::CHANGES);
+        self.one(replaced).await
+    }
 
-        // The slow part comes first and changes nothing. A crash here only leaves a copy that clean_up removes.
-        let staging = self.staging_name();
-        drop_database(&mut admin, &staging).await?;
-        self.copy(&mut admin, &source, &staging).await?;
-
-        let facts = Facts {
-            label,
-            reason: RestorePointReason::BeforeRestore,
-            created_at: Timestamp::now(),
-            changes: self.changes(&mut admin).await?,
-        };
-        let replaced = Uuid::now_v7();
-        let _quiet = self.quiet().await;
-        allow_connections(&mut admin, &self.database, false).await?;
-        let swapped = self.swap(&mut admin, &self.copy_name(replaced), &staging, &facts).await;
-        // Whatever happened, the name now belongs to a complete database again, the old or the new one.
-        allow_connections(&mut admin, &self.database, true).await?;
-        swapped?;
-        let points = self.read(&mut admin).await?;
-        points.into_iter().map(|(point, _)| point).find(|p| p.id == replaced).ok_or(HomeError::NoSuchRestorePoint)
+    async fn go_back(&self, id: Uuid, doer: Option<&Doer>) -> Result<Uuid> {
+        let mut connection = self.home.connection().await?;
+        let mut tx = connection.begin_with("begin isolation level repeatable read").await?;
+        let label: Option<String> =
+            sqlx::query_scalar("select label from hub.restore_points where id = $1 and seen_by = hub.writes()")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let label = format!("Before restoring “{}”", label.ok_or(HomeError::NoSuchRestorePoint)?);
+        let replaced = add(&mut tx, &label, RestorePointReason::BeforeRestore).await?;
+        sqlx::query("select hub.go_back($1, $2, $3, hub.writes())")
+            .bind(id)
+            .bind(Uuid::now_v7())
+            .bind(doer.and_then(|doer| doer.person))
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(replaced)
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<()> {
-        let mut admin = self.connect().await?;
-        if !self.read(&mut admin).await?.iter().any(|(point, _)| point.id == id) {
+        let gone = sqlx::query("delete from hub.restore_points where id = $1")
+            .bind(id)
+            .execute(&mut *self.home.connection().await?)
+            .await?;
+        if gone.rows_affected() == 0 {
             return Err(HomeError::NoSuchRestorePoint);
         }
-        drop_database(&mut admin, &self.copy_name(id)).await?;
         self.live.tell(self.to, RESTORE_POINTS);
         Ok(())
     }
+}
 
-    /// Both renames happen in one transaction, so there is never a moment without a home database.
-    async fn swap(&self, admin: &mut PgConnection, replaced: &str, staging: &str, facts: &Facts) -> Result<()> {
-        disconnect_everyone(admin, &self.database).await?;
-        let mut tx = admin.begin().await?;
-        let current = quote_name(&self.database);
-        run(&mut tx, format!("alter database {current} rename to {}", quote_name(replaced))).await?;
-        run(&mut tx, format!("alter database {} rename to {current}", quote_name(staging))).await?;
-        describe(&mut tx, replaced, facts).await?;
-        run(&mut tx, format!("alter database {} owner to current_user", quote_name(replaced))).await?;
-        run(&mut tx, format!("alter database {current} owner to {}", quote_name(&self.role))).await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
-    /// Copies a database. The copy belongs to the administrator and accepts no connections, so the AI can neither
-    /// change nor delete it.
-    pub(crate) async fn copy(&self, admin: &mut PgConnection, from: &str, to: &str) -> Result<()> {
-        let is_live = from == self.database;
-        let _quiet = if is_live { self.quiet().await } else { None };
-        if is_live {
-            // PostgreSQL only copies a database nobody is connected to.
-            allow_connections(admin, from, false).await?;
-            disconnect_everyone(admin, from).await?;
-        }
-        let copied = run(
-            admin,
-            format!(
-                "create database {} template {} strategy file_copy allow_connections false",
-                quote_name(to),
-                quote_name(from)
-            ),
-        )
-        .await;
-        if is_live {
-            allow_connections(admin, from, true).await?;
-        }
-        copied?;
-        run(admin, format!("revoke all on database {} from public", quote_name(to))).await
-    }
-
-    async fn remove_old(&self, admin: &mut PgConnection) -> Result<()> {
-        let points = self.read(admin).await?;
-        for (reason, keep) in [
-            (RestorePointReason::Automatic, KEEP_AUTOMATIC),
-            (RestorePointReason::BeforeAiChange, KEEP_BEFORE_AI_CHANGE),
-        ] {
-            for (point, _) in points.iter().filter(|(point, _)| point.reason == reason).skip(keep) {
-                drop_database(admin, &self.copy_name(point.id)).await?;
-            }
-        }
-        Ok(())
-    }
-
-    async fn changes(&self, admin: &mut PgConnection) -> Result<i64> {
-        let changes = sqlx::query_scalar(
-            "select coalesce(sum(tup_inserted + tup_updated + tup_deleted), 0)::bigint from pg_stat_database
-             where datname = $1",
-        )
-        .bind(&self.database)
-        .fetch_one(admin)
+async fn add(connection: &mut PgConnection, label: &str, reason: RestorePointReason) -> Result<Uuid> {
+    let id = sqlx::query_scalar("insert into hub.restore_points (label, reason) values ($1, $2) returning id")
+        .bind(label)
+        .bind(Json(reason))
+        .fetch_one(&mut *connection)
         .await?;
-        Ok(changes)
+    for (reason, keep) in
+        [(RestorePointReason::Automatic, KEEP_AUTOMATIC), (RestorePointReason::BeforeAiChange, KEEP_BEFORE_AI_CHANGE)]
+    {
+        let old = "delete from hub.restore_points where id in (
+            select id from hub.restore_points where reason = $1 and seen_by = hub.writes() order by made_at desc offset $2)";
+        sqlx::query(old).bind(Json(reason)).bind(keep).execute(&mut *connection).await?;
     }
+    Ok(id)
 }
 
-async fn run(admin: &mut PgConnection, statement: String) -> Result<()> {
-    // Statements like these cannot take parameters. Every value goes through quote_name or quote_text.
-    sqlx::raw_sql(AssertSqlSafe(statement)).execute(admin).await?;
-    Ok(())
-}
-
-async fn describe(admin: &mut PgConnection, database: &str, facts: &Facts) -> Result<()> {
-    let facts = serde_json::to_string(facts).map_err(|e| sqlx::Error::Encode(e.into()))?;
-    run(admin, format!("comment on database {} is {}", quote_name(database), quote_text(&facts))).await
-}
-
-async fn allow_connections(admin: &mut PgConnection, database: &str, allow: bool) -> Result<()> {
-    run(admin, format!("alter database {} allow_connections {allow}", quote_name(database))).await
-}
-
-async fn disconnect_everyone(admin: &mut PgConnection, database: &str) -> Result<()> {
-    // The timeout makes PostgreSQL wait until each one is really gone.
-    sqlx::query("select pg_terminate_backend(pid, 10000) from pg_stat_activity where datname = $1")
-        .bind(database)
-        .execute(admin)
-        .await?;
-    Ok(())
-}
-
-pub(crate) async fn drop_database(admin: &mut PgConnection, database: &str) -> Result<()> {
-    run(admin, format!("drop database if exists {} with (force)", quote_name(database))).await
+/// Forgets what nobody can go back to or undo any more.
+pub(crate) async fn forget(connection: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query("select hub.forget_changes($1)").bind(KEPT as i32).execute(connection).await.map(drop)
 }

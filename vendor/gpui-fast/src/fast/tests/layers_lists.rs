@@ -2031,6 +2031,9 @@ mod list {
         /// Only whether it is scrolled to its end, as a chat transcript does
         /// to show a "back to bottom" button.
         AtEnd,
+        /// Only whether it is scrolled past the first and the third row, as a
+        /// feed does to show how much of what's new is above.
+        Past,
         /// Its offset.
         Offset,
     }
@@ -2048,6 +2051,7 @@ mod list {
             let rendered = self.list.rendered.clone();
             let show_button = match self.read {
                 ScrollRead::AtEnd => self.list.state.is_scrolled_to_end() == Some(false),
+                ScrollRead::Past => self.list.state.is_past(0) && !self.list.state.is_past(2),
                 ScrollRead::Offset => self.list.state.logical_scroll_top().item_ix > 0,
             };
             div()
@@ -2111,6 +2115,40 @@ mod list {
             assert_eq!(rendered(&log), added, "step {step}: only new rows render");
             held = now;
         }
+    }
+
+    #[crate::test]
+    fn a_view_asking_whether_its_list_is_past_an_item_keeps_it_on_its_layer(
+        cx: &mut TestAppContext,
+    ) {
+        if !crate::fast::layers::COMPILED {
+            return;
+        }
+        let (window, _) = scroll_aware_page(cx, 1000, ScrollRead::Past);
+        promote(cx, window);
+        let mut painted_again = 0;
+        for _ in 0..60 {
+            wheel(cx, window, -15.);
+            painted_again += u32::from(decision(cx, window) != Some(Decision::Composite));
+        }
+        // Once for each of the two rows, if it wasn't past them before it had a layer.
+        assert!(painted_again <= 2, "painted again {painted_again} times");
+    }
+
+    #[crate::test]
+    fn a_view_asking_whether_its_list_is_past_an_item_matches_layers_off(cx: &mut TestAppContext) {
+        if !crate::fast::layers::COMPILED {
+            return;
+        }
+        let (with_layers, _) = scroll_aware_page(cx, 60, ScrollRead::Past);
+        let (without_layers, _) = scroll_aware_page(cx, 60, ScrollRead::Past);
+        with_window(cx, without_layers, |window, _| {
+            window.set_scroll_layers(false)
+        });
+        let composited =
+            compare_with_layers_off(cx, with_layers, without_layers, &[-10.; 40], "down");
+        assert!(composited > 30, "the layer was composited ({composited})");
+        compare_with_layers_off(cx, with_layers, without_layers, &[10.; 40], "up");
     }
 
     #[crate::test]

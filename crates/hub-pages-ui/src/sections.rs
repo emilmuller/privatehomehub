@@ -3,8 +3,11 @@
 use std::{rc::Rc, sync::LazyLock};
 
 use gpui_kit::{App, Context, SharedString, px, size};
-use hub_app::{Create, Go, Reference, Section, Thing, arrangement, on_arrangement};
-use hub_client::protocol::customize::{self, Arrangement, BuiltIn};
+use hub_app::{Create, Go, Hit, Reference, Section, Thing, arrangement, go_to_screen, on_arrangement};
+use hub_client::protocol::{
+    changes::has_entry,
+    customize::{self, Arrangement, BuiltIn},
+};
 use hub_screens_ui::Screens;
 use hub_ui::Icon;
 use hub_views::pages::{self, Page};
@@ -12,6 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     device::device,
+    leads::open_settings,
     pages as ours,
     settings::{self, Settings},
 };
@@ -26,6 +30,8 @@ static PLACES: &[Section] = &[
     hub_atlas_ui::MAP,
     hub_weather_ui::WEATHER,
     hub_house_ui::HOUSE,
+    hub_wiki_ui::INSTRUCTIONS,
+    hub_wiki_ui::SKILLS,
     hub_wiki_ui::WIKI,
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,
@@ -192,6 +198,9 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
     if id == hub_files_ui::TEXT {
         return Some(hub_files_ui::text(rest.parse().ok()?));
     }
+    if id == hub_files_ui::DOCUMENT {
+        return Some(hub_files_ui::document(rest.parse().ok()?));
+    }
     let section = section(id).filter(|section| !section.setting && section.is_for_me(cx))?;
     if !rest.is_empty() {
         return (section.things?)(rest, cx);
@@ -205,11 +214,26 @@ pub fn way(thing: &Reference, cx: &App) -> Option<Go> {
     if let Some(paper) = thing.is("home", "paper") {
         return Some(Rc::new(move |_, cx| hub_day_ui::open_paper(paper, cx)));
     }
+    // What the assistant built: a page, or what it did with the app itself.
+    if let Some(page) = thing.is("home", "page") {
+        return Some(Rc::new(move |_, cx| go_to_screen(page, cx)));
+    }
+    if thing.is("home", "app menu").is_some() {
+        return Some(Rc::new(|_, cx| open_settings(Some(&ours::CUSTOMIZE), cx)));
+    }
     let way = sections().filter(|section| section.is_for_me(cx)).find_map(|section| (section.opens?)(thing, cx));
     // What the assistant made a table for may have no page at all, and people can still see what there is. The pages for
     // talks know all that this person can read, so there is nothing to see of any other.
     let is_talk = matches!(thing.source.as_str(), "messages" | "conversations");
-    way.or_else(|| (!is_talk).then(|| hub_find_ui::show_entry(thing.clone())))
+    let has_entry = !is_talk && has_entry(&thing.source, &thing.kind);
+    way.or_else(|| Some(shown(thing, cx)?.open))
+        .or_else(|| hub_find_ui::show_on_page(thing))
+        .or_else(|| has_entry.then(|| hub_find_ui::show_entry(thing.clone())))
+}
+
+/// What a section knows about it that the search of the hub does not.
+pub fn shown(thing: &Reference, cx: &App) -> Option<Hit> {
+    sections().filter(|section| section.is_for_me(cx)).find_map(|section| (section.shown?)(thing, cx))
 }
 
 pub fn settings(section: Option<&'static Section>) -> Thing {

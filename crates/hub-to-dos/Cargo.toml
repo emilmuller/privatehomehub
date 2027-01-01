@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 axum.workspace = true
+hub-dates.workspace = true
 hub-home.workspace = true
 hub-live.workspace = true
 hub-protocol.workspace = true

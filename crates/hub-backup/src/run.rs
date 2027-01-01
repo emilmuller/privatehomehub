@@ -81,6 +81,10 @@ struct Home<'a> {
     copied: u64,
     /// Made for the first place that needs it.
     snapshot: Option<anyhow::Result<(Name, TempPath)>>,
+    /// Everything that is in the store, whether it still belongs there or not.
+    present: HashSet<BlobId>,
+    /// Whether there was time to read all files that are due.
+    is_checked: bool,
 }
 
 impl Home<'_> {
@@ -90,13 +94,10 @@ impl Home<'_> {
 }
 
 impl Backups {
-    /// Returns whether everything is done. If not, the next run goes on with it.
-    pub(crate) async fn run(&self) -> anyhow::Result<bool> {
+    /// Finds out what there is to copy, and what is damaged.
+    async fn look_at_home(&self, today: i64) -> anyhow::Result<Home<'_>> {
         self.ensure_main_connected()?;
-        let asked = self.0.asked.swap(false, Relaxed);
-        let targets = self.settings().targets.clone();
         let files = &self.0.files;
-        let today = Timestamp::now().as_second() / (24 * 60 * 60);
         let is_new_day = self.settings().checked_on != today;
         // Services look after what they keep, and charge for reading it.
         let due = (is_new_day && files.store().is_on_a_disk()).then_some(today % CHECK_DAYS);
@@ -109,25 +110,64 @@ impl Backups {
             inventory,
             broken: BTreeSet::new(),
             due,
-            asked,
+            asked: self.0.asked.swap(false, Relaxed),
             revision,
             copied: 0,
             snapshot: None,
+            present: files.store().list().await?.into_iter().map(|(id, _)| id).collect(),
+            is_checked: true,
         };
-        let present: HashSet<BlobId> = home.store.list().await?.into_iter().map(|(id, _)| id).collect();
         // Its disk was not connected when it was deleted.
-        for id in home.inventory.deleted.iter().filter(|id| present.contains(id)) {
+        for id in home.inventory.deleted.iter().filter(|id| home.present.contains(id)) {
             home.store.delete(id).await?;
         }
-        let mut is_checked = true;
         for Candidate { id, .. } in &home.inventory.blobs {
             // There is still time for this in the next run.
-            is_checked &= !self.0.hurry.load(Relaxed);
+            home.is_checked &= !self.0.hurry.load(Relaxed);
             let is_damaged = async || Ok::<_, Error>(home.store.check(id).await? != Health::Good);
-            if !present.contains(id) || (is_checked && home.is_due(id) && is_damaged().await?) {
+            if !home.present.contains(id) || (home.is_checked && home.is_due(id) && is_damaged().await?) {
                 home.broken.insert(*id);
             }
         }
+        Ok(home)
+    }
+
+    /// Says at every place that nothing gets there, although it is none of their faults. Whoever looks at the page must
+    /// not think that all is well.
+    async fn hold_up(&self, error: &anyhow::Error) -> anyhow::Result<()> {
+        let problem = format!("The hub can't read its own files. {}", problem(error, &self.place_of_files()));
+        let targets = self.settings().targets.clone();
+        let mut is_new = false;
+        for mut target in targets {
+            let before = target.state.clone();
+            target.state.problem = Some(problem.clone());
+            is_new |= before.problem != target.state.problem;
+            self.write_down(&target, &before, 0).await;
+        }
+        let mut settings = self.settings();
+        for target in &mut settings.targets {
+            target.state.problem = Some(problem.clone());
+        }
+        settings.save(&self.0.data)?;
+        self.0.live.tell(To::Everyone, TOPIC);
+        if is_new {
+            self.0.live.tell(To::Everyone, NOTICES);
+        }
+        Ok(())
+    }
+
+    /// Returns whether everything is done. If not, the next run goes on with it.
+    pub(crate) async fn run(&self) -> anyhow::Result<bool> {
+        let targets = self.settings().targets.clone();
+        let files = &self.0.files;
+        let today = Timestamp::now().as_second() / (24 * 60 * 60);
+        let mut home = match self.look_at_home(today).await {
+            Ok(home) => home,
+            Err(error) => {
+                self.hold_up(&error).await?;
+                return Err(error);
+            }
+        };
 
         self.show_returning(&home);
         let mut is_done = true;
@@ -172,16 +212,16 @@ impl Backups {
         {
             let mut settings = self.settings();
             settings.lost = home.broken.len() as u64;
-            if is_checked {
+            if home.is_checked {
                 settings.checked_on = today;
             }
             settings.save(&self.0.data)?;
             self.0.live.tell(To::Everyone, TOPIC);
         }
-        if is_checked && home.due.is_some() {
+        if home.is_checked && home.due.is_some() {
             self.write_down_check(&home).await;
         }
-        files.redo_previews(&present).await?;
+        files.redo_previews(&home.present).await?;
         files.store().tidy_cache(CACHE).await?;
         Ok(is_done)
     }
@@ -328,7 +368,8 @@ impl Backups {
         };
         // This makes room for the new one. Until that is there, the newest one stays in any case.
         let today = TimeZone::UTC.to_datetime(name.made).date();
-        for old in superfluous(names, today).iter().filter(|old| names.last() != Some(old)) {
+        let stays = |old: &&Name| names.last() == Some(old) || target.proven == Some(old.made);
+        for old in superfluous(names, today).iter().filter(|old| !stays(old)) {
             catalogue.delete(&old.to_string()).await?;
         }
         catalogue.put(&name.to_string(), file).await?;

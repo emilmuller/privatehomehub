@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
+use hub_agent_files::skill::{self, Skill};
 use hub_ai::{Effort, Endpoint, Model, Price, Protocol};
 use hub_client::protocol::ai::{AiEffort, AiModel, AiProtocol, AiProvider, AiSettings};
 
@@ -23,8 +24,7 @@ pub struct ModelArgs {
     #[arg(long, value_name = "MODEL")]
     also: Vec<String>,
 
-    /// A file with a skill that everyone at home gets, and that somebody asks for with every new question. The first line is
-    /// its name.
+    /// The `SKILL.md` of a skill that everyone at home gets, and that somebody asks for with every new question.
     #[arg(long, value_name = "FILE")]
     skill: Option<PathBuf>,
 
@@ -85,8 +85,8 @@ pub struct Models {
     pub price: Price,
     pub judge: Model,
     pub judge_price: Price,
-    /// The name of a skill to try, and what it says.
-    pub skill: Option<(String, String)>,
+    /// A skill to try.
+    pub skill: Option<Skill>,
     /// Folder for the models that run on the hub itself.
     pub at_home: PathBuf,
     pub no_search_model: bool,
@@ -129,6 +129,7 @@ impl ModelArgs {
                 has_key: key.is_some(),
                 key: key.clone(),
                 account: None,
+                passes_on: false,
             }],
             // By their own names, because the assistant reads them when it chooses one for a helper.
             models: names
@@ -151,8 +152,7 @@ impl ModelArgs {
         let skill = match &self.skill {
             Some(file) => {
                 let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
-                let (name, text) = text.split_once('\n').context("the skill needs a line with its name")?;
-                Some((name.trim().to_owned(), text.trim().to_owned()))
+                Some(skill::read(&text, "skill").map_err(|problem| anyhow::anyhow!("no skill to read: {problem:?}"))?)
             }
             None => None,
         };
@@ -164,7 +164,13 @@ impl ModelArgs {
             price: self.price(&self.model)?,
             judge_price: self.price(judge)?,
             judge: Model {
-                endpoint: Endpoint { protocol: asks, base_url: self.address.clone(), api_key: key, plan: false },
+                endpoint: Endpoint {
+                    protocol: asks,
+                    base_url: self.address.clone(),
+                    api_key: key,
+                    plan: false,
+                    passes_on: false,
+                },
                 name: judge.clone(),
                 context_window: self.window,
                 max_output: 4000,

@@ -16,6 +16,16 @@ pub fn when(when: &When) -> String {
     calendar::when(when, &ZonedDateTime::now(), region())
 }
 
+/// The same in two parts, such as `Friday 25 December` and `13:00 to 14:00`.
+pub fn day_and_time(when: &When) -> (String, Option<String>) {
+    calendar::day_and_time(when, &ZonedDateTime::now(), region())
+}
+
+/// What the clocks show where it is, if that is another time. Such as `Ends at 13:35 Lisbon time`.
+pub fn there(when: &When) -> Option<String> {
+    calendar::zones::there(when, &ZonedDateTime::now(), region())
+}
+
 pub fn days_after(day: Date, days: i32) -> Date {
     day.saturating_add(days.days())
 }

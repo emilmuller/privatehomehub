@@ -22,6 +22,8 @@ pub struct Known {
     pub events: Vec<Uuid>,
     pub mark: String,
     pub problem: Option<String>,
+    /// Whether the events have what is attached to them in the file.
+    pub attached: bool,
 }
 
 /// An event with its changed occurrences.
@@ -72,7 +74,7 @@ impl Store {
 
     pub async fn known(&self, calendar: Uuid) -> Result<Vec<Known>> {
         let rows = sqlx::query_as(
-            "select address, tag, file, events, mark, problem from connected_events where calendar_id = $1",
+            "select address, tag, file, events, mark, problem, attached from connected_events where calendar_id = $1",
         );
         Ok(rows.bind(calendar).fetch_all(&mut *self.connection().await?).await?)
     }
@@ -92,10 +94,11 @@ impl Store {
         }
         for known in known {
             sqlx::query(
-                "insert into connected_events (calendar_id, address, tag, file, events, mark, problem)
-                 values ($1, $2, $3, $4, $5, $6, $7)
-                 on conflict (calendar_id, address) do update set tag = excluded.tag, file = excluded.file,
-                     events = excluded.events, mark = excluded.mark, problem = excluded.problem",
+                "insert into connected_events (calendar_id, address, tag, file, events, mark, problem, attached)
+                 values ($1, $2, $3, $4, $5, $6, $7, $8)
+                 on conflict (seen_by, calendar_id, address) do update set tag = excluded.tag, file = excluded.file,
+                     events = excluded.events, mark = excluded.mark, problem = excluded.problem,
+                     attached = excluded.attached",
             )
             .bind(calendar)
             .bind(&known.address)
@@ -104,6 +107,7 @@ impl Store {
             .bind(&known.events)
             .bind(&known.mark)
             .bind(&known.problem)
+            .bind(known.attached)
             .execute(&mut *tx)
             .await?;
         }
@@ -146,12 +150,5 @@ impl Store {
         .execute(&mut *self.connection().await?)
         .await?;
         Ok(())
-    }
-
-    /// Copies what is remembered about a calendar from the database it was in.
-    pub async fn remember_like(&self, other: &Store, calendar: Uuid) -> Result<()> {
-        let known = other.known(calendar).await?;
-        self.bring_in_line(calendar, &[], &known.iter().collect::<Vec<_>>()).await?;
-        self.went(calendar, other.token(calendar).await?.as_deref(), None).await
     }
 }

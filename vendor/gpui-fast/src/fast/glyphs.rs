@@ -26,6 +26,11 @@ pub(crate) fn quantize_origin(origin: Point<ScaledPixels>) -> (Point<ScaledPixel
     )
 }
 
+/// The line of pixels that letters stand on whose baseline is at `y`.
+pub(crate) fn line_of_pixels(y: f32) -> f32 {
+    quantize_axis(y, SUBPIXEL_VARIANTS_Y).0
+}
+
 /// The whole pixel at or below `value` plus the nearest of `variants` steps
 /// within it, ties toward the pixel; the last step carries into the next pixel.
 /// On non-negative values `floor` is `trunc` and the steps round like

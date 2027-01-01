@@ -10,7 +10,7 @@ use hub_protocol::{
     ai::browser::{self, PasskeyAsk},
     passkeys::{
         NewPasskeyFinish, NewPasskeyStarted, Passkey, PasskeyAnswer, PasskeyLoginFinish, PasskeyLoginStarted, RP_ID,
-        RP_NAME, RenamePasskey, SECRET_FOR, Whose, origin,
+        RP_NAME, RenamePasskey, SECRET_FOR, origin, whose,
     },
 };
 use reqwest::Method;
@@ -76,6 +76,44 @@ impl Session {
         Ok(passkey)
     }
 
+    /// Asks for one of theirs, to show that it is still them.
+    pub(crate) async fn show_passkey(&self, keeper: Arc<dyn Authenticator>) -> Result<PasskeyLoginFinish, Error> {
+        let theirs = self.passkeys().await?;
+        if theirs.is_empty() {
+            return Err(Error::NoPasskeyHere);
+        }
+        // The one they use here, so that they don't have to pick.
+        let only: Vec<Vec<u8>> = match self.passkey_here() {
+            Some(here) if theirs.iter().any(|one| one.credential_id == here) => vec![here.0],
+            _ => theirs.into_iter().map(|one| one.credential_id.0).collect(),
+        };
+        let person = self.me().await?.person.id;
+        let started: PasskeyLoginStarted = self.post("/auth/passkey/start", &()).await?;
+        let client_data = client_data("webauthn.get", &started.challenge, &self.hub().key());
+        let signed = client_data.clone();
+        let answer = with_person(move || {
+            keeper.ask(&Ask {
+                rp_id: RP_ID,
+                client_data: &signed,
+                only: &only,
+                is_elsewhere: false,
+                secret_for: None,
+                verifies: Verifies::Required,
+            })
+        })
+        .await?;
+        let device_key = self.line().device_key();
+        let answer = PasskeyAnswer {
+            credential_id: answer.credential_id.into(),
+            person,
+            client_data: client_data.into(),
+            authenticator_data: answer.authenticator_data.into(),
+            signature: answer.signature.into(),
+            device: this_device(device_key, &AwayKey::of_device(device_key)),
+        };
+        Ok(PasskeyLoginFinish { login_id: started.login_id, answer })
+    }
+
     pub async fn rename_passkey(&self, id: Uuid, name: &str) -> Result<(), Error> {
         let rename = RenamePasskey { name: name.into() };
         self.send(Method::PATCH, &format!("/passkeys/{id}"), |request| request.json(&rename)).await.map(drop)
@@ -127,7 +165,7 @@ impl Hub {
             let kept = who.filter(|_| used.is_empty()).and_then(|who| Some((who, keeper.kept(RP_ID)?)));
             let Some((who, kept)) = kept else { return keeper.ask(&ask).map(Some) };
             let is_elsewhere = !kept.is_empty();
-            let theirs = kept.into_iter().filter(|one| Whose::read(&one.user).is_some_and(|whose| whose.person == who));
+            let theirs = kept.into_iter().filter(|one| whose(&one.user) == Some(who));
             let theirs: Vec<Vec<u8>> = theirs.map(|one| one.credential_id).collect();
             match keeper.ask(&Ask { only: &theirs, is_elsewhere: is_elsewhere && theirs.is_empty(), ..ask }) {
                 Err(Trouble::Cancelled) if theirs.is_empty() => Ok(None),
@@ -136,8 +174,7 @@ impl Hub {
         })
         .await?
         .ok_or(Error::NoPasskeyHere)?;
-        let whose = answer.user.and_then(|user| Whose::read(&user)).map(|whose| whose.person);
-        let person = whose.or(who).ok_or(Error::NoPasskey)?;
+        let person = answer.user.and_then(|user| whose(&user)).or(who).ok_or(Error::NoPasskey)?;
         let secret = answer.secret.ok_or(Trouble::NoSecret)?;
 
         let saved = saved_of(person);

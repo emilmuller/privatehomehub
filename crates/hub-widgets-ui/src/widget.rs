@@ -149,7 +149,7 @@ fn choices(id: Uuid, widgets: &Entity<Widgets>, cx: &App) -> Option<(Vec<Picked>
     let (placed, shown) = widgets.get(id)?;
     let (offers, act) = shown.face(cx)?.read(cx).offers(cx);
     let offers = offers.into_iter().enumerate().map(|(index, option)| (option, Choice::Offer(act.clone(), index)));
-    let extents = Some(placed.kind.extents()).filter(|extents| extents.len() > 1).unwrap_or_default();
+    let extents = Some(placed.kind.extents(cx)).filter(|extents| extents.len() > 1).unwrap_or_default();
     let sizes = extents.iter().map(|extent| {
         let option = Picked::from(extent.name()).chosen(*extent == placed.extent);
         (option, Choice::Resize(*extent))

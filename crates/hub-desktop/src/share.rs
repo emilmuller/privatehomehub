@@ -4,6 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, passkeys, words::explain};
 use hub_client::Session;
+use hub_pages_ui::confirm_first;
 use hub_ui::{ActiveStyle, Button, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_dialog, smooth};
 
 use crate::{
@@ -38,7 +39,11 @@ impl Share {
             return self.finish(window, cx);
         }
         if self.way_in == WayIn::Passkey {
-            return self.create_passkey(&session, window, cx);
+            let this = cx.weak_entity();
+            let create = move |window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.create_passkey(&session, window, cx));
+            };
+            return confirm_first("create a passkey", create, window, cx);
         }
         let choose = cx.new(|cx| ChooseCode::new(Account::session(cx), window, cx));
         cx.subscribe_in(&choose, window, |this, _, _, window, cx| this.finish(window, cx)).detach();
@@ -48,6 +53,9 @@ impl Share {
     }
 
     fn create_passkey(&mut self, session: &Session, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         self.busy = true;
         self.trouble = None;
         let call = passkeys::have_one(session, window, cx);
@@ -83,7 +91,7 @@ impl Render for Share {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let words = match self.choose {
-            Some(_) => "Choose a PIN for this computer.",
+            Some(_) => "Use a 4-digit PIN to sign in on this computer. Your password stays the same.",
             None => {
                 "Everyone who uses this computer gets their own account in the app. To switch, open Private Home Hub \
                  and click your name."

@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, hash_map::Entry};
 
-use hub_home::{Home, HomeError, made_by};
+use hub_home::{ForPeople, Home, HomeError, Steps, Tables};
 use hub_protocol::{
     Audience,
     customize::{Customization, CustomizationState},
@@ -41,17 +41,6 @@ impl Row {
         Self { id: Uuid::nil(), screen, name, icon, about, code, broken: None, brings: None }
     }
 
-    pub(crate) fn made_of(id: Uuid, name: &str, code: &str, brings: Brings) -> Self {
-        let (name, code) = (name.to_owned(), code.to_owned());
-        let (icon, about) = Default::default();
-        Self { id, screen: id, name, icon, about, code, broken: None, brings: Some(brings) }
-    }
-
-    /// Which [guest](crate::Guest) it is, if another home has made it.
-    pub fn add_on(&self) -> Option<Uuid> {
-        self.brings.as_ref()?.add_on
-    }
-
     pub fn brings(&self) -> Brings {
         self.brings.clone().unwrap_or_else(|| Brings::guess(&self.code)).known()
     }
@@ -77,7 +66,6 @@ impl Row {
             element: brings.element.map(|element| element.tag),
             adds: adds.collect(),
             replaces: brings.replaces,
-            is_add_on: brings.add_on.is_some(),
             home: None,
         }
     }
@@ -116,24 +104,32 @@ pub struct Maker {
     pub assistant: bool,
 }
 
-/// Puts the table for screens into a database.
+pub static TABLES: Tables = Tables::new(
+    || sqlx::migrate!(),
+    "_screen_migrations",
+    &[("screens", "brings", "jsonb"), ("customizations", "changes", "jsonb"), ("to_dos", "list", "uuid")],
+)
+.for_people(&[
+    ForPeople { table: "to_dos", title: "Tasks", about: "The tasks on your lists", kind: "task" },
+    ForPeople { table: "to_do_lists", title: "Lists", about: "Your to-do lists and shopping lists", kind: "to_dos" },
+]);
+
+/// Puts the tables for pages, and what is shown on the page To-do, into the hub's database.
 pub async fn furnish(home: &Home) -> Result<(), HomeError> {
-    let sql = [include_str!("screens.sql"), include_str!("arrange.sql"), include_str!("to_do.sql")];
-    home.brings("screens", || made_by(sql));
-    // The AI can delete it like any other table. This brings it back, and does nothing when all is well.
-    let mut connection = home.connection().await?;
-    sqlx::raw_sql(sql[0]).execute(&mut *connection).await?;
-    sqlx::raw_sql(sql[1]).execute(&mut *connection).await?;
-    home.announce_new_tables(&mut connection).await?;
-    drop(connection);
-    // The apps list them all, and what is shown on them has tables of its own.
-    home.leave_out_of_search(&[("screens", &["*"]), ("customizations", &["*"])]).await
+    TABLES.furnish(home).await?;
+    home.leave_out_of_changes(&["judgments"]).await?;
+    // The apps list all pages, and what is shown on them has tables of its own.
+    home.leave_out_of_search(&[("screens", &["*"]), ("customizations", &["*"]), ("judgments", &["*"])]).await?;
+    // Only the page To-do can read these.
+    const NOTED_BY_THE_PAGE: [&str; 8] =
+        ["away", "by_hand", "first_due", "moved_from", "repeat_of", "turn_of", "turns", "when_away"];
+    home.leave_out_of_search(&[("to_dos", &NOTED_BY_THE_PAGE)]).await
 }
 
 /// The newest version of each, the ones that were there first in front, so that they keep their places.
 const NEWEST: &str = "select id, screen, name, icon, about, code, broken, brings from (
         select distinct on (screen) *, min(created_at) over (partition by screen) as first from screens
-        where screen is not null order by screen, id desc
+        order by screen, id desc
     ) newest where not removed order by first, screen";
 
 /// The screens in one database.
@@ -142,33 +138,17 @@ pub async fn list(home: &Home) -> Result<Vec<Row>, ScreenError> {
 }
 
 pub(crate) async fn list_in(connection: &mut PgConnection) -> Result<Vec<Row>, ScreenError> {
-    match sqlx::query_as(NEWEST).fetch_all(connection).await {
-        // The AI can delete the table like any other. Then there are no screens until somebody makes one.
-        Err(sqlx::Error::Database(error)) if matches!(error.code().as_deref(), Some("42P01" | "42703")) => Ok(vec![]),
-        other => Ok(other?),
-    }
+    Ok(sqlx::query_as(NEWEST).fetch_all(connection).await?)
 }
 
-/// Returns the id of the new version. What came from another home stays that way, whoever changes it.
+/// Returns the id of the new version.
 pub async fn save(home: &Home, change: &Change<'_>) -> Result<Uuid, ScreenError> {
     let insert = "insert into screens (screen, name, icon, about, code, why, brings, made_by, by_assistant, from_hub)
-        values ($1, $2, $3, $4, $5, $6, coalesce($7, '{}') || coalesce((
-            select jsonb_build_object('add_on', brings -> 'add_on') from screens where screen = $1 and brings ? 'add_on' limit 1
-        ), '{}'), $8, $9, $10) returning id";
-    let run = async || -> Result<Uuid, ScreenError> {
-        let query = sqlx::query_scalar(insert).bind(change.screen).bind(change.name).bind(change.icon);
-        let query = query.bind(change.about).bind(change.code).bind(change.why).bind(change.brings.map(Json));
-        let query = query.bind(change.by.person).bind(change.by.assistant).bind(change.from_hub);
-        Ok(query.fetch_one(&mut *home.connection().await?).await?)
-    };
-    match run().await {
-        Err(first) => {
-            tracing::debug!("Saving a screen failed, so its table is made again: {first}");
-            furnish(home).await?;
-            run().await
-        }
-        saved => saved,
-    }
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id";
+    let query = sqlx::query_scalar(insert).bind(change.screen).bind(change.name).bind(change.icon);
+    let query = query.bind(change.about).bind(change.code).bind(change.why).bind(change.brings.map(Json));
+    let query = query.bind(change.by.person).bind(change.by.assistant).bind(change.from_hub);
+    Ok(query.fetch_one(&mut *home.connection().await?).await?)
 }
 
 /// Returns the id of the version that says so, which can be undone like any other.
@@ -196,7 +176,7 @@ pub async fn code_of(home: &Home, screen: Uuid, version: Uuid) -> Result<Option<
 /// turned out to be broken.
 pub(crate) async fn before(home: &Home, row: &Row) -> Result<Vec<Row>, ScreenError> {
     let mut connection = home.connection().await?;
-    let steps = Steps::of(&mut connection, row.screen).await?;
+    let steps = steps(&mut connection, row.screen).await?;
     let earlier = std::iter::successors(steps.counts(), |version| steps.before(*version)).skip(1);
     let earlier: Vec<Uuid> = earlier.collect();
     let query = "select id, screen, name, icon, about, code, broken, brings from screens
@@ -204,40 +184,9 @@ pub(crate) async fn before(home: &Home, row: &Row) -> Result<Vec<Row>, ScreenErr
     Ok(sqlx::query_as(query).bind(earlier).bind(&row.code).fetch_all(&mut *connection).await?)
 }
 
-/// What happened to a program, the newest first.
-struct Steps(Vec<Step>);
-
-#[derive(Clone, Copy, sqlx::FromRow)]
-struct Step {
-    id: Uuid,
-    /// Set if somebody went back to a version with this step, instead of making a new one.
-    copy_of: Option<Uuid>,
-    removed: bool,
-}
-
-impl Steps {
-    async fn of(connection: &mut PgConnection, screen: Uuid) -> Result<Self, sqlx::Error> {
-        let query = "select id, copy_of, removed from screens where screen = $1 order by id desc";
-        Ok(Self(sqlx::query_as(query).bind(screen).fetch_all(connection).await?))
-    }
-
-    /// The version that counts now. None if all of them are undone.
-    fn counts(&self) -> Option<Uuid> {
-        self.counted(0)
-    }
-
-    /// The version that counted before this one was made.
-    fn before(&self, version: Uuid) -> Option<Uuid> {
-        self.counted(self.0.iter().position(|step| step.id == version)? + 1)
-    }
-
-    /// The one that counted after this step.
-    fn counted(&self, step: usize) -> Option<Uuid> {
-        let step = self.0.get(step)?;
-        let Some(version) = step.copy_of else { return Some(step.id) };
-        let was_there = self.0.iter().any(|other| other.id == version && !other.removed);
-        (!(step.removed && was_there)).then_some(version)
-    }
+async fn steps(connection: &mut PgConnection, screen: Uuid) -> Result<Steps, sqlx::Error> {
+    let query = "select id, copy_of, removed from screens where screen = $1 order by id desc";
+    Ok(Steps(sqlx::query_as(query).bind(screen).fetch_all(connection).await?))
 }
 
 /// Writes down what is wrong with a version. It stays that way, because what works for one person may fail for another,
@@ -286,13 +235,13 @@ struct Made {
 /// of its own, it shows in the state of the others.
 pub(crate) async fn changes(home: &Home, whose: Audience) -> Result<Vec<Customization>, ScreenError> {
     let query = "select id, screen, name, why, made_by, by_assistant, created_at, broken is not null as broken
-        from screens where screen is not null and copy_of is null and from_hub is not true order by id desc limit 100";
+        from screens where copy_of is null and not from_hub order by id desc limit 100";
     let mut connection = home.connection().await?;
     let made: Vec<Made> = sqlx::query_as(query).fetch_all(&mut *connection).await?;
     let mut counting: HashMap<Uuid, Option<Uuid>> = HashMap::new();
     for made in &made {
         if let Entry::Vacant(place) = counting.entry(made.screen) {
-            place.insert(Steps::of(&mut connection, made.screen).await?.counts());
+            place.insert(steps(&mut connection, made.screen).await?.counts());
         }
     }
     let told = made.into_iter().map(|made| Customization {
@@ -320,7 +269,7 @@ pub async fn undo(home: &Home, version: Uuid, by: Maker, is_free: bool) -> Resul
     let mut connection = home.connection().await?;
     let mut tx = connection.begin().await?;
     let Some(Found { screen, name }) = found(&mut tx, version).await? else { return Ok(false) };
-    let steps = Steps::of(&mut tx, screen).await?;
+    let steps = steps(&mut tx, screen).await?;
     if steps.counts() != Some(version) {
         return Err(ScreenError::Refused(format!(
             "“{name}” has been changed since then. Undo the newer change first."
@@ -385,57 +334,4 @@ async fn copy(
 
 /// The page of the apps that somebody wants to replace for everyone is one that the others count on.
 pub const ONLY_ADMINISTRATORS_REPLACE: &str =
-    "Only administrators can replace a page for everyone. You can replace it for yourself.";
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A step for each of these, the oldest first: its number, which version it is a copy of, and whether it is removed.
-    fn steps(all: &[(u128, Option<u128>, bool)]) -> Steps {
-        let step = |&(id, copy_of, removed): &(u128, Option<u128>, bool)| Step {
-            id: Uuid::from_u128(id),
-            copy_of: copy_of.map(Uuid::from_u128),
-            removed,
-        };
-        Steps(all.iter().rev().map(step).collect())
-    }
-
-    fn number(version: Option<Uuid>) -> Option<u128> {
-        version.map(|version| version.as_u128())
-    }
-
-    #[test]
-    fn undoing_goes_back_step_by_step() {
-        let made = [(1, None, false), (2, None, false), (3, None, false)];
-        let all = steps(&made);
-        assert_eq!((number(all.counts()), number(all.before(Uuid::from_u128(3)))), (Some(3), Some(2)));
-
-        // The third is undone, and then the second.
-        let all = steps(&[&made[..], &[(4, Some(2), false)]].concat());
-        assert_eq!((number(all.counts()), number(all.before(Uuid::from_u128(2)))), (Some(2), Some(1)));
-        let all = steps(&[&made[..], &[(4, Some(2), false), (5, Some(1), false)]].concat());
-        assert_eq!((number(all.counts()), number(all.before(Uuid::from_u128(1)))), (Some(1), None));
-
-        // Everything is undone. What is made afterwards comes after nothing.
-        let undone = [(1, None, false), (2, Some(1), true)];
-        assert_eq!(number(steps(&undone).counts()), None);
-        let all = steps(&[&undone[..], &[(3, None, false)]].concat());
-        assert_eq!((number(all.counts()), number(all.before(Uuid::from_u128(3)))), (Some(3), None));
-    }
-
-    #[test]
-    fn what_was_undone_does_not_come_back_with_the_next_undo() {
-        let all = steps(&[(1, None, false), (2, None, false), (3, Some(1), false), (4, None, false)]);
-        assert_eq!((number(all.counts()), number(all.before(Uuid::from_u128(4)))), (Some(4), Some(1)));
-    }
-
-    #[test]
-    fn deleting_can_be_undone_and_done_again() {
-        let made = [(1, None, false), (2, None, true)];
-        assert_eq!((number(steps(&made).counts())), Some(2));
-        assert_eq!(number(steps(&made).before(Uuid::from_u128(2))), Some(1));
-        let again = [&made[..], &[(3, Some(1), false), (4, Some(2), true)]].concat();
-        assert_eq!(number(steps(&again).counts()), Some(2));
-    }
-}
+    "Only administrators can replace a page for everyone at home. You can replace it for yourself.";

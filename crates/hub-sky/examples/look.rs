@@ -1,6 +1,7 @@
 //! Draws one picture for each line that it reads, to look at them.
 //!
 //! ```sh
+//! # With `rounds=4` nothing moves, and the clouds get so many rounds for each picture.
 //! echo "noon 59.9 10.7 2026-06-21T11:00:00Z low=0.4 wind=4" | cargo run -p hub-sky --example look -- folder 1100x700
 //! ```
 
@@ -35,8 +36,9 @@ fn main() -> Result<()> {
             horizon: 0.765,
             glass: Glass::default(),
             words: None,
+            rounds: 1,
         };
-        let mut pictures = 6;
+        let (mut pictures, mut is_still) = (24, false);
         for word in words {
             let (what, much) = word.split_once('=').context("weather is like rain=2")?;
             let much: f32 = much.parse()?;
@@ -55,6 +57,7 @@ fn main() -> Result<()> {
                 "life" => shot.life = much,
                 "drift" => shot.drift[0] = much,
                 "pictures" => pictures = much as u32,
+                "rounds" => (shot.rounds, is_still) = (much as u32, true),
                 "glass" => {
                     let (width, height) = (size.0 as f32, size.1 as f32);
                     let (left, right) = (16., width - 16.);
@@ -68,7 +71,7 @@ fn main() -> Result<()> {
         let mut picture = sky.picture(&shot)?;
         let started = Instant::now();
         for _ in 1..pictures {
-            shot.life += 0.05;
+            shot.life += if is_still { 0. } else { 0.017 };
             picture = sky.picture(&shot)?;
         }
         println!("{name}: {:.1?} for each picture", started.elapsed() / (pictures - 1).max(1));

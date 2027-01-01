@@ -17,7 +17,8 @@ const NAME: &str = "homehub-open-";
 /// The folder with what is open. Only the person using the computer can look into it, and it goes when the app closes
 /// or somebody else signs in.
 struct Opened {
-    user: Uuid,
+    /// `None` before anybody has signed in.
+    user: Option<Uuid>,
     folder: PathBuf,
 }
 
@@ -49,7 +50,7 @@ where
 }
 
 fn folder(cx: &mut App) -> PathBuf {
-    let user = cx.global::<Account>().me.user_id;
+    let user = cx.try_global::<Account>().map(|account| account.me.user_id);
     if let Some(opened) = cx.try_global::<Opened>() {
         if opened.user == user {
             return opened.folder.clone();
@@ -78,18 +79,24 @@ fn make_private(folder: &Path) -> io::Result<()> {
 }
 
 fn remove(folder: &Path) {
-    // Windows does not delete what can only be read.
     for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         for file in std::fs::read_dir(file.path()).into_iter().flatten().flatten() {
-            if let Ok(meta) = file.metadata() {
-                let mut rights = meta.permissions();
-                #[allow(clippy::permissions_set_readonly_false, reason = "it is deleted right after")]
-                rights.set_readonly(false);
-                let _ = std::fs::set_permissions(file.path(), rights);
-            }
+            forget(&file.path());
         }
     }
     let _ = std::fs::remove_dir_all(folder);
+}
+
+/// Deletes one file before the app closes.
+pub(super) fn forget(file: &Path) {
+    // Windows does not delete what can only be read.
+    if let Ok(meta) = std::fs::metadata(file) {
+        let mut rights = meta.permissions();
+        #[allow(clippy::permissions_set_readonly_false, reason = "it is deleted right after")]
+        rights.set_readonly(false);
+        let _ = std::fs::set_permissions(file, rights);
+    }
+    let _ = std::fs::remove_file(file);
 }
 
 /// What an app that crashed left behind. Another one that is running may still need younger folders.

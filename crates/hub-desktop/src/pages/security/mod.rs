@@ -5,7 +5,7 @@ mod passkeys;
 
 use gpui_kit::prelude::*;
 use hub_app::{Part, Section};
-use hub_pages_ui::pages::{SECURITY as EVERYWHERE, Security};
+use hub_pages_ui::pages::{RECOVERY, SECURITY as EVERYWHERE, Security};
 use hub_ui::Icon;
 
 use self::{here::Here, passkeys::Passkeys};
@@ -19,11 +19,14 @@ pub const SECURITY: Section = Section {
     ..EVERYWHERE
 }
 .parts(&[
-    Part::of("PIN", Icon::Lock),
-    Part::of("Sign-in on this computer", Icon::Lock),
-    Part::of("Auto-lock", Icon::Lock),
-    Part::of("Passkeys", Icon::Key),
-    Part::of("Your devices", Icon::Devices),
-    Part::of("Sign in on a browser", Icon::Globe),
-    Part::of("Emergency access", Icon::Key),
+    Part::of("Change password", Icon::Lock).titled("Password").also("change password, new password, forgot my password, sign-in, passord, bytte passord"),
+    Part::of("PIN", Icon::Lock).also("pin code, unlock faster, pinkode"),
+    Part::of("Sign-in on this computer", Icon::Lock).also("stay signed in, remember me, ask for my password"),
+    Part::of("Auto-lock", Icon::Lock).also("lock screen, lock the app, lås"),
+    Part::of("Passkeys", Icon::Key).also("fingerprint, face, windows hello, touch id, sign in without password, fingeravtrykk"),
+    RECOVERY,
+    Part::of("Your devices", Icon::Devices)
+        .also("lost phone, stolen laptop, where am i signed in, sign out other devices, someone else is signed in, mistet telefon"),
+    Part::of("Sign in on a browser", Icon::Globe).also("use at work, website, another computer, web version"),
+    Part::of("Emergency access", Icon::Key).also("if something happens to me, death, inheritance, someone else gets in"),
 ]);

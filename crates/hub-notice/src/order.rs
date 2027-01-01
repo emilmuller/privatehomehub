@@ -37,7 +37,7 @@ impl Known {
     /// Whether they have not said that they do not want to hear of it.
     pub fn wants(&self, notice: &Notice) -> bool {
         // Somebody who never wants to hear of batteries still has to hear of smoke, whatever its kind is called.
-        let is_wanted = notice.weight == Weight::Danger || !self.unwanted.contains(&notice.kind);
+        let is_wanted = !notice.can_be_turned_off() || !self.unwanted.contains(&notice.kind);
         is_wanted && !self.waved_off.contains(&notice.id)
     }
 }
@@ -157,6 +157,13 @@ mod tests {
         let known = Known { unwanted: ["house:smoke".into()].into(), ..Known::default() };
         let notices = vec![notice("day:nobody-free#1", Weight::Urgent), notice("house:smoke#1", Weight::Danger)];
         assert_eq!(ids(&arrange(notices, &known, NOW)), ["house:smoke#1", "day:nobody-free#1"]);
+    }
+
+    #[test]
+    fn nobody_can_turn_off_who_gets_into_their_account() {
+        let known = Known { unwanted: ["recovery:access".into(), "day:rain".into()].into(), ..Known::default() };
+        let notices = vec![notice("recovery:access#1", Weight::Urgent), notice("day:rain#1", Weight::Urgent)];
+        assert_eq!(ids(&arrange(notices, &known, NOW)), ["recovery:access#1"]);
     }
 
     #[test]

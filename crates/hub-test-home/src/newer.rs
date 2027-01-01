@@ -6,7 +6,7 @@ use std::{fs, net::SocketAddr, path::Path};
 use hub_pretend_mail::PretendMail;
 
 use crate::{
-    add_ons, connectors, contacts, facts,
+    attachments, children, connectors, contacts, details,
     family::{Family, sign_in},
     files, groups, house, keepsakes, mail, places, posts, pretend_ai, to_do, wiki,
 };
@@ -22,13 +22,16 @@ const WIKI: &str = "has-a-wiki";
 const CHANGES: &str = "has-changes";
 const ONE_SHOPPING_LIST: &str = "has-one-shopping-list";
 const CONTACTS: &str = "has-contacts";
-const FACTS: &str = "has-facts";
+const DETAILS: &str = "has-details";
 const GROUP: &str = "has-a-group";
 const CONNECTORS: &str = "has-connectors";
+const ATTACHMENTS: &str = "has-attachments";
+/// Only next to a simulated smart home.
+const AUTOMATIONS: &str = "has-automations";
+/// Emma's requests, together with the friends.
+const REQUESTS: &str = "has-requests";
 /// Only the friends lack one. The family gets it before everything else.
 const ASSISTANT: &str = "has-an-assistant";
-/// The same for the page that they send.
-const ADD_ON: &str = "has-an-add-on";
 
 /// For a new family, which gets all of it while it moves in.
 pub fn has_everything(data: &Path) -> anyhow::Result<()> {
@@ -43,11 +46,12 @@ pub fn has_everything(data: &Path) -> anyhow::Result<()> {
         CHANGES,
         ONE_SHOPPING_LIST,
         CONTACTS,
-        FACTS,
+        DETAILS,
         GROUP,
         ASSISTANT,
-        ADD_ON,
         CONNECTORS,
+        ATTACHMENTS,
+        REQUESTS,
     ]
     .into_iter()
     .try_for_each(|name| Ok(fs::write(data.join(name), "")?))
@@ -63,16 +67,43 @@ fn lacks(data: &Path, name: &str) -> anyhow::Result<bool> {
     Ok(lacks)
 }
 
+/// Once the simulated smart home runs next to a home, it does something automatically.
+pub async fn automate(hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
+    if std::env::var_os("HOMEHUB_HAS_SMART_HOME").is_none() || data.join(AUTOMATIONS).exists() {
+        return Ok(());
+    }
+    let family = Family::come_home(hub).await?;
+    if house::has_smart_home(&family.bob).await && lacks(data, AUTOMATIONS)? {
+        house::arrange(&family.bob).await?;
+        house::automate(&family).await?;
+    }
+    Ok(family.leave().await?)
+}
+
 pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::Result<()> {
     let (house, posts, story) = (lacks(data, HOUSE)?, lacks(data, POSTS)?, lacks(data, STORY)?);
     let places = lacks(data, PLACES)?;
     let (mail, keepsakes) = (!data.join(MAIL).exists(), lacks(data, KEEPSAKES)?);
     let (wiki, changes) = (!data.join(WIKI).exists(), !data.join(CHANGES).exists());
     let (shopping, contacts) = (lacks(data, ONE_SHOPPING_LIST)?, lacks(data, CONTACTS)?);
-    let (facts, group) = (lacks(data, FACTS)?, lacks(data, GROUP)?);
-    let connectors = lacks(data, CONNECTORS)?;
-    let is_new =
-        [house, posts, story, places, mail, keepsakes, wiki, changes, shopping, contacts, facts, group, connectors];
+    let (details, group) = (lacks(data, DETAILS)?, lacks(data, GROUP)?);
+    let (connectors, attachments) = (lacks(data, CONNECTORS)?, lacks(data, ATTACHMENTS)?);
+    let is_new = [
+        house,
+        posts,
+        story,
+        places,
+        mail,
+        keepsakes,
+        wiki,
+        changes,
+        shopping,
+        contacts,
+        details,
+        group,
+        connectors,
+        attachments,
+    ];
     if is_new.contains(&true) {
         let family = Family::come_home(hub).await?;
         if house {
@@ -94,12 +125,15 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
         if contacts {
             contacts::save(&family).await?;
         }
-        if facts {
-            let parents = facts::save(&family).await?;
+        if details {
+            let parents = details::save(&family).await?;
             to_do::for_a_surprise(&family.bob, parents).await?;
         }
         if connectors {
             connectors::connect(&family.bob).await?;
+        }
+        if attachments {
+            attachments::add(&family).await?;
         }
         if group {
             groups::plan_a_party(&family, data).await?;
@@ -135,16 +169,21 @@ pub async fn bring_friends(friends: SocketAddr, family: SocketAddr, data: &Path)
             session.sign_out().await?;
         }
     }
+    if lacks(data, REQUESTS)? {
+        let (bob, emma, rose, nils) = (
+            sign_in(family, "bob").await?,
+            sign_in(family, "emma").await?,
+            sign_in(family, "rose").await?,
+            sign_in(friends, "nils").await?,
+        );
+        children::ask(&emma, &bob, &rose, &nils, data.parent().unwrap_or(data)).await?;
+        for session in [bob, emma, rose, nils] {
+            session.sign_out().await?;
+        }
+    }
     if lacks(data, ASSISTANT)? {
         let kari = sign_in(friends, "kari").await?;
         pretend_ai::connect(&kari, family).await?;
-        kari.sign_out().await?;
-    }
-    if lacks(data, ADD_ON)? {
-        let kari = sign_in(friends, "kari").await?;
-        if let Some(home) = kari.homes().await?.homes.first() {
-            add_ons::send_plants(&kari, home.id).await?;
-        }
         kari.sign_out().await?;
     }
     Ok(())

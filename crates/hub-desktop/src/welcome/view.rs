@@ -3,10 +3,10 @@ use std::{collections::HashSet, time::Duration};
 use gpui_kit::component::input::InputContentType;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Context, Div, Entity, FontWeight, Pixels, SharedString, Window, div, px,
-    relative,
+    Animation, AnimationExt, AnyElement, Context, Div, Entity, FontWeight, KeyDownEvent, Pixels, SharedString, Window,
+    div, px, relative,
 };
-use hub_app::passkeys;
+use hub_app::{passkeys, password_meter};
 use hub_client::{
     Error, Hub,
     here::Start,
@@ -20,7 +20,7 @@ use hub_ui::{
 
 use hub_app::words::{and, explain};
 
-use super::{Ask, Step, Strength, Welcome};
+use super::{Ask, Step, Welcome};
 use crate::{
     NAME,
     code::ChooseCode,
@@ -56,7 +56,12 @@ impl Welcome {
             .pb(px(28.))
             .appears((self.page_name(), self.before.len()));
         // The next page may need more room or less.
-        let page = div().id("form").min_h_0().scrolls().child(smooth("page").child(page));
+        let page = div().id("form").min_h_0().scrolls().track_scroll(&self.scroll).child(smooth("page").child(page));
+        let page = page.track_focus(&self.page).on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "enter" && !event.is_held && this.page.is_focused(window) {
+                this.submit(window, cx);
+            }
+        }));
         // Beside the earth, or below it where there is no room beside it.
         let size = window.viewport_size();
         let has_room = size.width > size.height * 1.05;
@@ -125,8 +130,12 @@ impl Welcome {
             Step::SignIn { .. } => "sign-in",
             Step::Code { .. } => "code",
             Step::Passkey { .. } => "passkey",
+            Step::Recover { .. } => "recover",
+            Step::Waits { .. } => "waits",
             Step::NewCode { .. } => "new-code",
-            Step::NewPasskey(_) => "new-passkey",
+            Step::NewRecoveryCode { code: None, .. } => "new-recovery-code",
+            Step::NewRecoveryCode { .. } => "recovery-code",
+            Step::NewPasskey { .. } => "new-passkey",
             Step::Assistant(_) => "assistant",
         }
     }
@@ -170,8 +179,11 @@ impl Welcome {
             Step::SignIn { hub, who } => self.sign_in(hub.info().name.clone(), who.as_ref(), cx),
             Step::Code { hub, who } => self.ask_code(&hub.info().name, &who.person, cx),
             Step::Passkey { hub, who } => self.ask_passkey(&hub.info().name, &who.person, cx),
+            Step::Recover { hub, who } => self.recover(&hub.info().name, who.as_ref(), cx),
+            Step::Waits { opens_at, .. } => self.waits(*opens_at, cx),
             Step::NewCode { choose, .. } => self.new_code(choose, cx),
-            Step::NewPasskey(_) => self.new_passkey(cx),
+            Step::NewRecoveryCode { account, code, .. } => self.new_recovery_code(&account.me, code.as_ref(), cx),
+            Step::NewPasskey { new_here, .. } => self.new_passkey(new_here.is_some(), cx),
             Step::Assistant(_) => self.assistant(cx),
         }
     }
@@ -266,7 +278,12 @@ impl Welcome {
                     .child(div().flex_1().min_w_0().child("Retrying. You'll be signed in when the hub responds.")),
             )
             .children(self.new_hub(cx))
-            .child(div().pt(px(4.)).child(another))
+            .child(div().flex().flex_wrap().items_center().gap(px(16.)).pt(px(4.)).child(another).children(
+                Self::can_make_hub().then(|| {
+                    let restore = cx.listener(|this, _, window, cx| this.restore_lost_hub(window, cx));
+                    Link::new("restore", "Restore from backup", restore)
+                }),
+            ))
     }
 
     /// Leads to the new hub on this computer.
@@ -313,7 +330,7 @@ impl Welcome {
             .h(px(20.))
             .text_caption(&cx.style())
             .child(progress_ring("searching", px(14.), cx))
-            .child("Searching your network…");
+            .child(if self.has_looked { "No hub found yet. Still searching…" } else { "Searching your network…" });
         let about = "Your hub is the computer at home that stores your data and runs your assistant.";
         let page = column()
             .child(heading("Connect to your hub", about, cx))
@@ -380,11 +397,13 @@ impl Welcome {
 
     fn account(&self, details: &LinkDetails, title: String, text: String, cx: &mut Context<Self>) -> Div {
         let asks = self.asks();
-        let action = if details.purpose == LinkPurpose::Recover { "Save and sign in" } else { "Create account" };
+        let is_new = details.purpose != LinkPurpose::Recover;
+        let action = if is_new { "Create account" } else { "Save and sign in" };
         let first_names = details.managed_by.iter().filter_map(|name| name.split_whitespace().next());
         let managers = and(first_names);
         let (managed, lost) = match &managers {
-            None => (None, "Nobody can recover your password for you, so keep it safe.".to_owned()),
+            None if is_new => (None, "Next, you can create a recovery code in case you forget it.".to_owned()),
+            None => (None, String::new()),
             Some(managers) => (
                 Some(Notice::new(Tone::Info, format!("Managed by {managers}")).text(
                     "They can change your profile, sign out your devices, reset your password, and decide who in \
@@ -393,6 +412,8 @@ impl Welcome {
                 format!("If you forget your password, ask {managers}."),
             ),
         };
+        let recovery = details.recovery.as_ref();
+        let stays_locked = recovery.is_some_and(|recovery| recovery.wrapped_account_key.is_none());
         column()
             .child(heading(title, text, cx))
             .child(self.notice(cx))
@@ -417,13 +438,20 @@ impl Welcome {
                             .when(self.strength.is_none(), |this| this.hint("At least 10 characters.")),
                     )
                     .child(smooth("strength").in_gap(px(8.)).children(
-                        self.strength.filter(|_| self.trouble.is_none()).map(|strength| meter(strength, cx)),
+                        self.strength.filter(|_| self.trouble.is_none()).map(|strength| password_meter(strength, cx)),
                     )),
             )
             .child(self.next_time(cx))
+            .children(recovery.map(|_| self.sign_out_others(cx)))
             .children(managed)
+            .children(stays_locked.then(|| {
+                Notice::new(Tone::Caution, "You'll lose access to your old messages").text(
+                    "They're encrypted for you, and a code from the hub's computer can't open them. To keep them, use \
+                     your password, a passkey or your own recovery code instead.",
+                )
+            }))
             .child(self.go_on(action, cx))
-            .child(div().text_caption(&cx.style()).child(lost))
+            .children((!lost.is_empty()).then(|| div().text_caption(&cx.style()).child(lost)))
     }
 
     fn assistant(&self, cx: &mut Context<Self>) -> Div {
@@ -486,28 +514,10 @@ impl Welcome {
                     .child(Link::new(
                         "forgot",
                         "Forgot your password?",
-                        cx.listener(|this, _, _, cx| {
-                            this.shows_help = !this.shows_help;
-                            cx.notify();
-                        }),
+                        cx.listener(|this, _, window, cx| this.use_recovery_code(window, cx)),
                     ))
                     .children(other),
             )
-            .child(smooth("help").in_gap(GAP).children(self.shows_help.then(|| {
-                let command = "homehub-server recover USERNAME";
-                Notice::new(Tone::Info, "You need a reset link")
-                    .text(
-                        "If someone manages your account, they can create one under “People”. Otherwise, the hub's \
-                         owner can run this command on the hub's computer:",
-                    )
-                    .child(
-                        div()
-                            .pt(px(6.))
-                            .text_caption(&cx.style())
-                            .font_family(cx.style().mono_font.clone())
-                            .child(command),
-                    )
-            })))
     }
 
     /// The page for somebody with a code. The last digit is enough to go on.
@@ -545,9 +555,13 @@ impl Welcome {
             )
     }
 
-    fn new_passkey(&self, cx: &mut Context<Self>) -> Div {
-        let text = "Sign in with Windows Hello, your phone or a security key. Your password stays the same.";
-        let not_now = cx.listener(|this, _, _, cx| this.go_inside(WayIn::Password, cx));
+    fn new_passkey(&self, is_new: bool, cx: &mut Context<Self>) -> Div {
+        let text = if is_new {
+            "Sign in with Windows Hello, your phone or a security key, even if you forget your password."
+        } else {
+            "Sign in with Windows Hello, your phone or a security key. Your password stays the same."
+        };
+        let not_now = cx.listener(|this, _, window, cx| this.leave_new_passkey(false, window, cx));
         column()
             .child(heading("Create a passkey", text, cx))
             .child(self.notice(cx))
@@ -557,7 +571,7 @@ impl Welcome {
 
     fn new_code(&self, choose: &Entity<ChooseCode>, cx: &mut Context<Self>) -> Div {
         let text = "Use a 4-digit PIN to sign in on this computer. Your password stays the same.";
-        let not_now = cx.listener(|this, _, _, cx| this.go_inside(WayIn::Password, cx));
+        let not_now = cx.listener(|this, _, _, cx| this.leave_new_code(WayIn::Password, cx));
         column()
             .child(heading("Create a PIN", text, cx))
             .child(choose.clone())
@@ -729,24 +743,4 @@ pub(super) fn heading(title: impl Into<SharedString>, text: impl Into<SharedStri
         .pb(px(6.))
         .child(div().heading(&style, pt(34.)).font_weight(FontWeight::SEMIBOLD).child(title.into()))
         .child(div().text_note(&style).child(text.into()))
-}
-
-/// Four bars that fill up as the password gets better.
-fn meter(strength: Strength, cx: &Context<Welcome>) -> impl IntoElement {
-    let style = cx.style();
-    let c = &style.colors;
-    let color = match strength {
-        Strength::Weak => c.critical,
-        Strength::Fair => c.waiting_text,
-        Strength::Good | Strength::Strong => c.text_secondary,
-    };
-    let filled = strength as usize + 1;
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(div().flex().gap(px(4.)).children(
-            (0..4).map(|i| div().flex_1().h(px(3.)).rounded_full().bg(if i < filled { color } else { c.divider })),
-        ))
-        .child(div().text_caption(&style).child(strength.words()))
 }

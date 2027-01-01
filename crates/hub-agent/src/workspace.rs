@@ -6,7 +6,7 @@
 //! names another computer when that suits a part of the work better, and gets a folder there in the same way. For a project
 //! with a folder, that counts for all of its conversations, so that what was built there once is still there the next time.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use hub_protocol::ai::{
     Computer, Conversation, Freedom,
@@ -17,11 +17,12 @@ use hub_protocol::projects::ProjectChange;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use crate::{account::Account, books::Talk, computers::NotDone, finds::CONVERSATIONS, folder, on_the_hub::ABOUT_IT};
+use crate::{
+    account::Account, books::Talk, computers::NotDone, devices, finds::CONVERSATIONS, folder, on_the_hub::ABOUT_IT,
+};
 
 /// The topic that says where a conversation works.
 pub const PLACE: &str = "Where you work";
-const COMPUTERS: &str = "Computers of this person";
 
 impl Account {
     /// Gives a conversation a folder of its own, on that computer if one is named. Otherwise it is the one that somebody
@@ -95,6 +96,8 @@ impl Account {
                 Some(project) => (project.id, project.name),
                 None => (talk.shown.id, talk.shown.title.clone()),
             };
+            // Its owner sees what the folders there are called, and doesn't have to know what this is about.
+            let name = if computer.lent_by.is_some() { String::new() } else { name };
             let ask = Ask::OwnFolder { conversation, name, is_from_here: is_from_here(computer, talk) };
             match self.ask_computer(computer.id, ask).await {
                 Ok(folder) => {
@@ -171,18 +174,20 @@ impl Account {
     /// yet gets it when it does something there, and not before.
     pub async fn place_for(self: &Arc<Self>, talk: &Talk) -> Result<Vec<(String, String)>, NotDone> {
         let first = self.first_of(talk).await?;
-        let known = self.known_computers().await?;
+        let devices = self.devices_around().await?;
+        let (known, lenders) = (&devices.computers, &devices.lenders);
         if let Some(computer) = talk.shown.computer.as_ref().or(first.shown.computer.as_ref()) {
             let around = self.look_around(talk.shown.id, computer).await;
-            let mut topics = topics(computer, around.as_ref(), &known);
-            topics.extend(all_computers(talk, &known));
+            let mut topics = topics(computer, around.as_ref(), known, lenders);
+            topics.extend(devices::topic(self, talk, &devices));
             return Ok(topics);
         }
-        let usable = usable(&known, &first);
-        let computer = usable.first().ok_or_else(|| NotDone::NoneIsReady(what_is_missing(&known)))?;
+        let usable = usable(known, &first);
+        let computer = usable.first().ok_or_else(|| NotDone::NoneIsReady(what_is_missing(known)))?;
         let place = format!(
-            "On “{}”, in a new folder for this conversation. It is made automatically as soon as you use a tool there.",
-            computer.name
+            "On “{}”, in a new folder for this conversation. It is made automatically as soon as you use a tool there.{}",
+            computer.name,
+            belongs_to(computer, lenders)
         );
         let about = &computer.about;
         let mut topics = vec![(PLACE.to_owned(), place)];
@@ -193,8 +198,19 @@ impl Account {
             topics.extend(folder::what_it_may(Freedom::Files, about));
             topics.push(("The computer".to_owned(), folder::system_and_programs(&system, &about.programs)));
         }
-        topics.extend(all_computers(talk, &known));
+        topics.extend(devices::topic(self, talk, &devices));
         Ok(topics)
+    }
+
+    /// The names of the people whose computers this person may use.
+    pub async fn lenders(&self, known: &[KnownComputer]) -> anyhow::Result<HashMap<Uuid, String>> {
+        let mut names = HashMap::new();
+        for person in known.iter().filter_map(|computer| computer.lent_by) {
+            if !names.contains_key(&person) {
+                names.insert(person, self.name_of(person).await?);
+            }
+        }
+        Ok(names)
     }
 
     /// What a computer has said about itself the last time.
@@ -212,7 +228,7 @@ fn is_from_here(computer: &KnownComputer, talk: &Talk) -> bool {
 }
 
 /// Whether a conversation gets a folder on it. The person has said so on that computer.
-fn is_allowed(computer: &KnownComputer, talk: &Talk) -> bool {
+pub fn is_allowed(computer: &KnownComputer, talk: &Talk) -> bool {
     let about = &computer.about;
     // Nothing of the person is within reach there.
     computer.id == THE_HUB || about.is_for_every_chat && (is_from_here(computer, talk) || about.is_shared)
@@ -221,9 +237,12 @@ fn is_allowed(computer: &KnownComputer, talk: &Talk) -> bool {
 /// The computers where a conversation can get a folder of its own right now, the best one first.
 fn usable<'a>(known: &'a [KnownComputer], talk: &Talk) -> Vec<&'a KnownComputer> {
     let mut usable: Vec<_> = known.iter().filter(|computer| computer.is_on && is_allowed(computer, talk)).collect();
-    // The hub does less than a computer, but nobody turns it off. So it comes first where nobody is there.
+    // The hub does less than a computer, but nobody turns it off. So it comes first where nobody is there. Those of others
+    // are only for when none of their own can do it, and neither can the hub.
     let is_hub = |computer: &KnownComputer| computer.id == THE_HUB;
-    usable.sort_by_key(|computer| (!is_from_here(computer, talk), is_hub(computer) == talk.written_on.is_some()));
+    usable.sort_by_key(|computer| {
+        (computer.lent_by.is_some(), !is_from_here(computer, talk), is_hub(computer) == talk.written_on.is_some())
+    });
     usable
 }
 
@@ -247,8 +266,22 @@ fn what_is_missing(known: &[KnownComputer]) -> String {
     text + " Tell the person what they can do, and that you go on then."
 }
 
+/// Whose computer it is, if it is somebody else's.
+fn belongs_to(computer: &KnownComputer, lenders: &HashMap<Uuid, String>) -> String {
+    let Some(owner) = computer.lent_by.and_then(|person| lenders.get(&person)) else { return String::new() };
+    format!(
+        " This computer belongs to {owner}, who lets the person use it and can open the files there. So put nothing private \
+         there that the work doesn't need."
+    )
+}
+
 /// What it should have in mind about the place where it works.
-pub fn topics(computer: &Computer, around: Option<&Surroundings>, known: &[KnownComputer]) -> Vec<(String, String)> {
+pub fn topics(
+    computer: &Computer,
+    around: Option<&Surroundings>,
+    known: &[KnownComputer],
+    lenders: &HashMap<Uuid, String>,
+) -> Vec<(String, String)> {
     let whose = match computer.is_own {
         true => "a folder that was made for this conversation",
         false => "a folder that the person has chosen",
@@ -257,13 +290,15 @@ pub fn topics(computer: &Computer, around: Option<&Surroundings>, known: &[Known
     if around.is_none() {
         place += " That computer doesn't answer at the moment. What you ask it for is done when it is back.";
     }
+    let known = known.iter().find(|known| known.id == computer.device_id);
+    place += &known.map(|known| belongs_to(known, lenders)).unwrap_or_default();
     let mut topics = vec![(PLACE.to_owned(), place)];
     if computer.device_id == THE_HUB {
         topics.push((folder::MAY.into(), ABOUT_IT.into()));
         topics.extend(around.map(|around| (folder::FILES.into(), folder::files_in(around))));
         return topics;
     }
-    let about = known.iter().find(|known| known.id == computer.device_id).map(|known| &known.about);
+    let about = known.map(|known| &known.about);
     topics.extend(folder::topics(computer, about.unwrap_or(&AboutComputer::default()), around));
     topics
 }
@@ -283,42 +318,4 @@ pub fn rules(talk: &Conversation, place: Option<&Computer>, rules: &Rules) -> (S
     let (topic, text) = folder::rules_of_a_project(rules);
     let is_main = |place: &&Computer| talk.computer.as_ref().is_some_and(|main| main.device_id == place.device_id);
     (place.filter(|place| !is_main(place)).map_or(topic.clone(), |place| on(&place.name, &topic)), text)
-}
-
-/// What it is good for, among the computers.
-const HUB: &str = "the hub itself, always on. Only files and Python, for when no other computer is there";
-
-const CHOOSING: &str = "\
-Name one in `computer` to do a part of the work there. Where you have no folder yet, you get one the first time. Stay where \
-you are unless another one is clearly better for a part: it has a program that the part needs, such as Xcode for an iPhone \
-app, or the part takes long and it is much stronger. Say in a few words where you go and why. Several can work at the same \
-time. Files don't come along by themselves.";
-
-/// What the AI can choose from. Nothing if there is only one.
-pub fn all_computers(talk: &Talk, known: &[KnownComputer]) -> Option<(String, String)> {
-    let all = each_once(known, talk);
-    let line = |computer: &&KnownComputer| {
-        let is_main = talk.shown.computer.as_ref().is_some_and(|main| main.device_id == computer.id);
-        let has_place = talk.shown.place_on(computer.id).is_some();
-        let state = match computer.is_on {
-            false => "off, or the hub's app isn't open there",
-            true if !has_place && !is_allowed(computer, talk) => {
-                "on, but the person has to allow it there first, in Settings > Computers"
-            }
-            true => "on",
-        };
-        let place = match (is_main, has_place) {
-            (true, _) => ", where you work",
-            (_, true) => ", with a folder for you",
-            _ => "",
-        };
-        let writes = if is_from_here(computer, talk) { ", where the person writes" } else { "" };
-        let AboutComputer { system, programs, .. } = &computer.about;
-        let has = [system.clone(), computer.about.strength().unwrap_or_default(), programs.join(", ")];
-        let has = if computer.id == THE_HUB { [HUB.into(), String::new(), String::new()] } else { has };
-        let has: Vec<_> = has.into_iter().filter(|one| !one.is_empty()).collect();
-        format!("- “{}” ({state}{place}{writes}): {}", computer.name, has.join(". "))
-    };
-    let lines: Vec<_> = all.iter().map(line).collect();
-    (lines.len() > 1).then(|| (COMPUTERS.to_owned(), format!("{CHOOSING}\n{}", lines.join("\n"))))
 }

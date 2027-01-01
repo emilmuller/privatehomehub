@@ -22,17 +22,13 @@ use axum::{
 };
 use futures::future::BoxFuture;
 use hub_home::reads::tables_in;
-use hub_homes::{FromHome, Gave, Got, HomeNews, Homes, HomesError, Parcel, Shareable, Shared, Sharer, Thing};
+use hub_homes::{FromHome, Gave, Got, HomeNews, Homes, HomesError, Outsider, Parcel, Shareable, Shared, Sharer, Thing};
 use hub_live::To;
 use hub_protocol::{
     Audience, HomeOf, ProblemCode, clean_name,
     design::{Drawing, Node, Shape, Span},
     homes::{Access, SCREENS},
-    notices::ThingKind,
-    screens::{
-        Act, Button, Column, Dated, Form, Item, Look, NamedAct, NoticeButton, Noticed, OnDevice, Part, Screen,
-        TableRow, Tag, Touch, USE,
-    },
+    screens::{Act, Button, Column, Form, Item, Look, NamedAct, OnDevice, Part, Screen, TableRow, Tag, Touch, USE},
 };
 use hub_web::{ApiError, Body};
 use jiff::tz::TimeZone;
@@ -42,8 +38,11 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 use crate::{
-    Asking, Guest, Kept, Reach, Row, ScreenError, Screens, Task, Viewer, bring_libraries, check::drawings,
-    moving::origin, run, run::run_watched,
+    Asking, Kept, Reach, Row, ScreenError, Screens, Task, Viewer, bring_libraries,
+    check::drawings,
+    moving::{fixed, origin},
+    run,
+    run::run_watched,
 };
 
 /// In letters, for what another home says about why something could not be done.
@@ -85,12 +84,18 @@ impl Shareable for Screens {
                 found => found?,
             };
             let shows = shown_by(kept.reach(self), &kept.row.code).await?;
-            let can_move = !origin(&kept).await?.is_included && kept.row.add_on().is_none();
+            let can_move = fixed(&origin(&kept).await?).is_none();
             let Kept { audience, row, .. } = kept;
-            let ways =
-                if row.brings().page && row.add_on().is_none() { vec![Access::Read, Access::Edit] } else { vec![] };
+            let ways = if row.brings().page { vec![Access::Read, Access::Edit] } else { vec![] };
             let state = row.id.to_string();
             Ok(Some(Thing { ways, audience, can_move, shows, state, name: row.name, icon: Some(row.icon) }))
+        })
+    }
+
+    fn why_stays<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async move {
+            let Ok(id) = item.parse() else { return Ok(None) };
+            Ok(Screens::why_stays(self, for_sharer(sharer), id).await?.map(str::to_owned))
         })
     }
 
@@ -172,7 +177,8 @@ impl Screens {
     /// Somebody from another home looks at a page of this one, or does something there.
     async fn visited(&self, from: &FromHome, id: Uuid, visit: Visit) -> Result<Look, ScreenError> {
         let Visit { touch: Touch { state, act, on, time_zone, .. }, name } = visit;
-        let given = self.homes.given(from.id, SCREENS, &id.to_string()).await?.ok_or(ScreenError::NotFound)?;
+        let given =
+            self.homes.given(Outsider::Home(from.id), SCREENS, &id.to_string()).await?.ok_or(ScreenError::NotFound)?;
         let can_edit = given.access == Access::Edit;
         if on.is_some() || (act.is_some() && !can_edit) {
             return Err(ScreenError::Forbidden("Only the home this page belongs to can do that".into()));
@@ -180,8 +186,7 @@ impl Screens {
         // Whoever shared it may not be in the circle any more that it belongs to.
         let kept = self.find(for_sharer(given.by), id).await?;
         let (reach, row) = (kept.reach(self), &kept.row);
-        // What a home got from another one is not its own to share.
-        if !row.brings().page || row.add_on().is_some() {
+        if !row.brings().page {
             return Err(ScreenError::NotFound);
         }
         if !given.knows(&shown_by(reach, &row.code).await?) {
@@ -214,7 +219,7 @@ impl Screens {
         }
         let mut look = ran.looks.pop().ok_or(ScreenError::NotFound)?;
         bring_libraries(&self.libraries, &mut look).await;
-        self.homes.gave(from.id, SCREENS, &id.to_string(), Gave::ItsState);
+        self.homes.gave(Outsider::Home(from.id), SCREENS, &id.to_string(), Gave::ItsState);
         Ok(outward(look, can_edit))
     }
 
@@ -238,7 +243,6 @@ impl Screens {
                     element: None,
                     adds: vec![],
                     replaces: None,
-                    is_add_on: false,
                     home: Some(HomeOf { id: home.id, name: home.name.clone(), can_edit }),
                 })
             })
@@ -331,48 +335,17 @@ fn waits() -> Look {
 
 /// What may be seen of a page in another home than its own.
 fn outward(look: Look, can_edit: bool) -> Look {
-    Harmless { can_edit, guest: None }.look(look)
-}
-
-/// The same for a page that another home has sent as a copy. It runs here and may know of more, but nobody here has made it.
-pub(crate) fn only_harmless(ran: run::Result, guest: &Guest) -> run::Result {
-    let harmless = Harmless { can_edit: true, guest: Some(guest) };
-    let dated = |one: Dated| Dated { to_move: harmless.press(one.to_move), item: harmless.item(one.item), ..one };
-    let offered = |button: NoticeButton| {
-        Some(NoticeButton { press: harmless.act(button.press)?, undo: harmless.press(button.undo), ..button })
-    };
-    let noticed = |one: Noticed| Noticed {
-        press: harmless.press(one.press),
-        buttons: one.buttons.into_iter().filter_map(offered).collect(),
-        ..one
-    };
-    let added = |step: Vec<(String, Look)>| step.into_iter().map(|(on, look)| (on, harmless.look(look))).collect();
-    run::Result {
-        looks: ran.looks.into_iter().map(|look| harmless.look(look)).collect(),
-        dated: ran.dated.into_iter().map(dated).collect(),
-        noticed: ran.noticed.into_iter().map(noticed).collect(),
-        additions: ran.additions.into_iter().map(added).collect(),
-        on_widgets: added(ran.on_widgets),
-        brings: guest.named_here(ran.brings),
-        ..ran
-    }
+    Harmless { can_edit }.look(look)
 }
 
 /// Leaves out what somebody in another home should not decide here.
-struct Harmless<'a> {
+struct Harmless {
     can_edit: bool,
-    /// The program, if it runs here.
-    guest: Option<&'a Guest>,
 }
 
-impl Harmless<'_> {
+impl Harmless {
     fn look(&self, look: Look) -> Look {
         Look { parts: self.parts(look.parts), state: look.state, say: look.say, may_share: vec![], asks: None }
-    }
-
-    /// Whether it may show events, because it knows of them.
-    fn has_events(&self) -> bool {
-        self.guest.is_some_and(|guest| guest.has_events)
     }
 
     fn parts(&self, parts: Vec<Part>) -> Vec<Part> {
@@ -424,16 +397,16 @@ impl Harmless<'_> {
             Part::OnDevice(program) => {
                 let act = |one: NamedAct| Some(NamedAct { act: self.press(Some(one.act))?, name: one.name });
                 let acts = program.acts.into_iter().filter_map(act).collect();
-                // Nobody there has these files. Whoever has added a page here wants it to begin.
-                let waits = self.guest.is_none();
-                Part::OnDevice(Box::new(OnDevice { acts, files: Vec::new(), waits, ..*program }))
+                // Nobody there has these files.
+                Part::OnDevice(Box::new(OnDevice { acts, files: Vec::new(), waits: true, ..*program }))
             }
-            part @ (Part::Event { .. } | Part::Agenda { .. }) if self.has_events() => part,
             Part::Event { .. }
             | Part::Agenda { .. }
             | Part::Photos { .. }
             | Part::Files { .. }
+            | Part::Attachments { .. }
             | Part::Devices { .. }
+            | Part::Automation { .. }
             | Part::Unknown => return None,
         })
     }
@@ -465,16 +438,13 @@ impl Harmless<'_> {
 
     fn item(&self, item: Item) -> Item {
         let mut tags: Vec<Tag> = item.tags.into_iter().map(|tag| Tag { press: self.press(tag.press), ..tag }).collect();
-        let (mut person, mut people) = (item.person, item.people);
-        if self.guest.is_none() {
-            // Somebody here can have the same name, and this is not their portrait.
-            let names = person.take().into_iter().chain(std::mem::take(&mut people));
-            tags.extend(names.map(|text| Tag { text, color: None, icon: None, press: None }));
-        }
+        // Somebody here can have the same name, and this is not their portrait.
+        let names = item.person.into_iter().chain(item.people);
+        tags.extend(names.map(|text| Tag { text, time: None, color: None, icon: None, press: None }));
         Item {
             tags,
-            person,
-            people,
+            person: None,
+            people: vec![],
             check: self.press(item.check),
             uncheck: self.press(item.uncheck),
             press: self.press(item.press),
@@ -486,6 +456,7 @@ impl Harmless<'_> {
             color: item.color,
             checked: item.checked,
             end: item.end,
+            attachments: None,
         }
     }
 
@@ -494,7 +465,8 @@ impl Harmless<'_> {
     }
 
     fn form(&self, form: Form) -> Option<Form> {
-        Some(Form { done: self.act(form.done)?, ..form })
+        // What is attached to something here is no part of what somebody shares.
+        Some(Form { done: self.act(form.done)?, attachments: None, ..form })
     }
 
     fn press(&self, act: Option<Act>) -> Option<Act> {
@@ -507,15 +479,9 @@ impl Harmless<'_> {
             Act::Run { action, .. } if action == USE => None,
             // What others have here is not a part of what somebody shares.
             Act::Run { at, .. } => (self.can_edit && at.is_none()).then_some(act),
-            Act::Set { .. } => Some(act),
-            Act::Link(address) if !hub_design::is_safe_link(&address) => None,
-            // What is in an address goes to whoever it belongs to. So people see it first.
-            Act::Link(address) => Some(match self.guest {
-                Some(guest) => Act::LinkOf { address, from: guest.name.clone() },
-                None => Act::Link(address),
-            }),
-            Act::LinkOf { .. } => Some(act),
-            Act::Open(ref thing) if self.has_events() && thing.kind == ThingKind::Event => Some(act),
+            // Nothing happens with a copy before they put it somewhere themselves, and they see what it is.
+            Act::Set { .. } | Act::Copy(_) => Some(act),
+            Act::Link(ref address) => hub_design::is_safe_link(address).then_some(act),
             Act::Form(form) => self.form(*form).map(|form| Act::Form(Box::new(form))),
             // The assistant here does not take orders from there, and nothing else here is theirs to open or share.
             Act::Ask(_) | Act::Screen(_) | Act::Share { .. } | Act::Open(_) => None,

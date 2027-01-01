@@ -57,9 +57,9 @@ const TABLES: &str = "
         at       timestamptz not null default now(),
         made     jsonb not null,
         input    jsonb not null,
-        output   text not null
+        output   text not null,
+        request  uuid
     );
-    alter table hub.activity_requests add column if not exists request uuid;
     create index if not exists activity_requests_of on hub.activity_requests (activity);
     create index if not exists activity_request on hub.activity_requests (request);
     comment on table hub.activity_requests is
@@ -67,6 +67,22 @@ const TABLES: &str = "
     create table if not exists hub.taken_back (at timestamptz not null);
     comment on table hub.taken_back is
         'When somebody took something back that these people could see. Nothing in hub.activity_requests began before that and after the thing was there.';
+    create table if not exists hub.forgotten (
+        seen_by uuid not null default hub.writes(),
+        thing   uuid not null,
+        at      timestamptz not null default now(),
+        primary key (seen_by, thing)
+    );
+    -- Until 0.4.0 was finished, only those who came first could have a thing in there.
+    do $$ begin
+        if exists (select from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attname = 'seen_by'
+            where i.indrelid = 'hub.forgotten'::regclass and i.indisprimary and i.indnkeyatts = 1)
+        then
+            alter table hub.forgotten drop constraint forgotten_pkey, add primary key (seen_by, thing);
+        end if;
+    end $$;
+    comment on table hub.forgotten is
+        'What these people should not see any more, for the last 30 days. Whoever hears that it is gone can look here whether to forget it as well.';
 ";
 
 /// The clock of whoever makes a thing can be this much ahead of the one here.
@@ -75,16 +91,9 @@ const CLOCKS_DIFFER: SignedDuration = SignedDuration::from_hours(24);
 /// Putting together what a model gets to read takes less than this.
 const GETS_READY: SignedDuration = SignedDuration::from_mins(1);
 
-/// Says what this is to the AI, also in databases that had it before.
-const ABOUT_CHANGES: &str = "
-    comment on table hub.changes is
-        'Every row that a person or the assistant has changed in the last 30 days, before and after. Rows with the same deed were changed together. The person is who did it, or for whom the assistant did it. People see them on the page Activity. The hub writes it.';
-";
-
 /// Makes the tables. Whatever was going on when the hub was switched off is over.
 pub(crate) async fn prepare(connection: &mut PgConnection) -> Result<()> {
     sqlx::raw_sql(TABLES).execute(&mut *connection).await?;
-    sqlx::raw_sql(ABOUT_CHANGES).execute(&mut *connection).await?;
     sqlx::query(
         "update hub.activity set entry = entry || jsonb_build_object('state', 'failed', 'status', 'Interrupted by a \
          restart of the hub', 'next_at', null) where entry ->> 'state' = 'running'",
@@ -420,7 +429,7 @@ impl Journal {
     /// Everything with this key, for [`Self::bring_back`].
     pub async fn lines(&self, owner: Option<Uuid>, key: &str) -> Result<Vec<Value>> {
         let Some(home) = self.home(owner).await? else { return Ok(Vec::new()) };
-        let lines = "select to_json(a) from hub.activity a where key = $1";
+        let lines = "select to_jsonb(a) - 'seen_by' from hub.activity a where key = $1";
         Ok(sqlx::query_scalar(lines).bind(key).fetch_all(&mut *home.connection().await?).await?)
     }
 
@@ -568,7 +577,8 @@ impl Home {
 
     async fn bring_activity_back(&self, lines: &[Value]) -> Result<()> {
         let mut connection = self.connection().await?;
-        let back = "insert into hub.activity select * from jsonb_populate_recordset(null::hub.activity, $1)
+        let back = "insert into hub.activity select r.* from jsonb_array_elements($1) line,
+                jsonb_populate_record(null::hub.activity, line || jsonb_build_object('seen_by', hub.writes())) r
             on conflict (id) do nothing";
         sqlx::query(back).bind(Json(lines)).execute(&mut *connection).await?;
         tell(&mut connection).await
@@ -658,12 +668,14 @@ pub(crate) async fn forget_requests(connection: &mut PgConnection, things: &[Uui
     if things.is_empty() {
         return Ok(());
     }
-    sqlx::query("delete from hub.activity_requests where $1::timestamptz is null or at >= $1")
-        .bind(there_since(things).map(|since| since.to_sqlx()))
-        .execute(&mut *connection)
-        .await?;
-    sqlx::query("delete from hub.taken_back").execute(&mut *connection).await?;
-    sqlx::query("insert into hub.taken_back values (clock_timestamp())").execute(&mut *connection).await?;
+    sqlx::query(
+        "delete from hub.activity_requests where seen_by = hub.writes() and ($1::timestamptz is null or at >= $1)",
+    )
+    .bind(there_since(things).map(|since| since.to_sqlx()))
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query("delete from hub.taken_back where seen_by = hub.writes()").execute(&mut *connection).await?;
+    sqlx::query("insert into hub.taken_back (at) values (clock_timestamp())").execute(&mut *connection).await?;
     tell(connection).await
 }
 
@@ -688,7 +700,7 @@ fn made_at(id: Uuid) -> Option<Timestamp> {
 /// Lets the apps know.
 async fn tell(connection: &mut PgConnection) -> Result<()> {
     let topic = hub_protocol::activity::ACTIVITY;
-    sqlx::query("select pg_notify('hub', $1)").bind(topic).execute(connection).await?;
+    sqlx::query("select hub.say(hub.writes(), $1)").bind(topic).execute(connection).await?;
     Ok(())
 }
 

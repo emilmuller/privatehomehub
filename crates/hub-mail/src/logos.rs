@@ -105,7 +105,9 @@ impl Store {
     /// The sites of companies whose logo it is time to look for, those who wrote last first.
     async fn without_logo(&self) -> Result<Vec<String>> {
         let query = format!(
-            "select m.sender ->> 'address' as address, (array_agg(m.sender ->> 'name' order by m.at desc))[1] as name,
+            // Whoever gives no name has none in there.
+            "select m.sender ->> 'address' as address,
+                 coalesce((array_agg(m.sender ->> 'name' order by m.at desc))[1], '') as name,
                  bool_or(m.is_automatic) as is_automatic
              from mails m join threads t on t.id = m.thread join mailboxes b on b.id = m.mailbox
              where not m.is_mine and {TRUSTED} and b.loads_pictures and not t.is_gone and m.at > now() - interval '1 year'

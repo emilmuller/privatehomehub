@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
-use hub_home::{Home, RestorePoints, undo};
-use hub_live::{Live, To};
+use hub_home::{Home, undo};
+use hub_live::Live;
 use hub_postgres::{Database, Engine};
 use sqlx::{Connection, PgPool};
 
@@ -15,7 +15,7 @@ async fn change(home: &Home, statements: &str) -> Option<undo::Recorded> {
     let recording = undo::record(&mut tx).await.unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(statements.to_owned())).execute(&mut *tx).await.unwrap();
     home.announce_new_tables(&mut tx).await.unwrap();
-    let recorded = recording.end(&mut tx).await.unwrap();
+    let recorded = recording.so_far(&mut tx).await.unwrap();
     tx.commit().await.unwrap();
     recorded
 }
@@ -38,9 +38,8 @@ async fn changes_can_be_undone_next_to_those_of_others() {
     let administrator = PgPool::connect_with(admin.clone()).await.unwrap();
     database.ensure(&administrator).await.unwrap();
     administrator.close().await;
-    let restore_points = RestorePoints::new(admin.clone(), &database, &Live::default(), To::Everyone);
     let pool = database.pool(&admin);
-    let home = Home::open(pool.clone(), &restore_points, &Live::default(), To::Everyone).await.unwrap();
+    let home = Home::open(pool.clone(), &Live::default()).await.unwrap();
 
     let run = async |sql: &'static str| {
         sqlx::raw_sql(sql).execute(&mut *home.connection().await.unwrap()).await.unwrap();
@@ -118,13 +117,27 @@ async fn changes_can_be_undone_next_to_those_of_others() {
     assert_eq!(undo(&home, &recorded).await, 0);
     assert!(!state("chores").await.concat().contains("Oven") && !state("steps").await.concat().contains("Scrub"));
 
+    // A new column goes with what was written into it, but not if somebody else has used it since.
+    for (more, stayed) in [("", 0), ("update chores set room = 'Cellar' where what = 'Garage'", 1)] {
+        let recorded =
+            change(&home, "alter table chores add room text; update chores set room = 'Attic' where what = 'Attic'");
+        let recorded = recorded.await.unwrap();
+        if !more.is_empty() {
+            run(more).await;
+        }
+        assert_eq!(undo(&home, &recorded).await, stayed);
+        assert_eq!(state("chores").await.concat().contains("room"), stayed > 0);
+    }
+
     // Nobody keeps what is too much, and nothing is kept when nobody asked for it.
     assert_eq!(change(&home, "insert into loose select 'z', n from generate_series(1, 3000) n").await, None);
     run("delete from loose").await;
 
-    assert!(undo::can_undo("Create  table x (id int)") && undo::can_undo("-- more\nupdate x set y = 1"));
+    for statement in ["Create  table x (id int)", "-- more\nupdate x set y = 1", "alter table x add y int"] {
+        assert!(undo::can_undo(statement), "{statement}");
+    }
     for statement in
-        ["drop table x", "alter table x add y int", "truncate x", "do $$ $$", "create function f()", "call p()"]
+        ["drop table x", "alter table x drop y", "truncate x", "do $$ $$", "create function f()", "call p()"]
     {
         assert!(!undo::can_undo(statement), "{statement}");
     }

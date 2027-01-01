@@ -6,16 +6,18 @@ use std::{
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Pixels, RenderImage, ScrollHandle, Size, Window, div, px};
+use gpui_kit::{Context, Entity, Pixels, RenderImage, ScrollHandle, Size, Window, div, point, px};
 use hub_app::{Account, AskHub};
 use hub_client::protocol::{File, WallPhoto};
-use hub_ui::{ActiveStyle, Scrolls, for_screen};
+use hub_ui::{ActiveStyle, Scrolls, read_picture};
 use hub_viewer_ui::filling;
 
 use super::picture_of;
 use crate::{cover::photo, pictures::Pictures};
 
 const BETWEEN: f32 = 10.;
+/// How far an arrow key moves.
+const LINE: f32 = 60.;
 /// So many around the ones in view are kept. A page takes about ten megabytes.
 const AROUND: usize = 3;
 
@@ -29,6 +31,10 @@ pub struct Pages {
     asked: HashSet<usize>,
     pictures: Entity<Pictures>,
     scroll: ScrollHandle,
+    /// Whether all shapes are known.
+    is_measured: bool,
+    /// Where to go as soon as it is clear where that is, counted from one.
+    to: Option<u32>,
 }
 
 impl Pages {
@@ -36,7 +42,7 @@ impl Pages {
         let (session, id) = (Account::session(cx), file.id);
         cx.ask(async move { session.file_pages(id).await }, |this, shapes, cx| match shapes {
             Ok(shapes) if !shapes.is_empty() => {
-                this.shapes = shapes;
+                (this.shapes, this.is_measured) = (shapes, true);
                 cx.notify();
             }
             Ok(_) => {}
@@ -53,7 +59,33 @@ impl Pages {
             asked: HashSet::new(),
             pictures: pictures.clone(),
             scroll: ScrollHandle::new(),
+            is_measured: false,
+            to: None,
         }
+    }
+
+    /// Brings a page to the top of the view, counted from one.
+    pub fn go_to(&mut self, page: u32, cx: &mut Context<Self>) {
+        self.to = Some(page.max(1));
+        cx.notify();
+    }
+
+    /// Moves as this key does everywhere. False if it is none of those.
+    pub fn on_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let page = self.scroll.bounds().size.height * 0.9;
+        let by = match key {
+            "down" => px(LINE),
+            "up" => px(-LINE),
+            "pagedown" | "space" => page,
+            "pageup" => -page,
+            "home" => -self.scroll.max_offset().y,
+            "end" => self.scroll.max_offset().y,
+            _ => return false,
+        };
+        let (at, lowest) = (self.scroll.offset(), (-self.scroll.max_offset().y).min(px(0.)));
+        self.scroll.set_offset(point(at.x, (at.y - by).clamp(lowest, px(0.))));
+        cx.notify();
+        true
     }
 
     /// Which page is in the middle of the view, counted from one, and how many there are.
@@ -84,10 +116,7 @@ impl Pages {
         cx.ask(
             async move {
                 let jpeg = session.file_page(id, page).await?;
-                let decoded = hub_tasks::spawn_blocking(move || {
-                    image::load_from_memory(&jpeg).map(|picture| for_screen(picture.into_rgba8()))
-                });
-                Ok::<_, hub_client::Error>(decoded.await.expect("decoding does not panic"))
+                Ok::<_, hub_client::Error>(read_picture(jpeg).await)
             },
             move |this, answer, cx| {
                 // Somebody may have gone on far from it in the meantime.
@@ -124,6 +153,13 @@ impl Render for Pages {
         let view = self.scroll.bounds().size;
         let places = self.places(view.width);
         if view.width > px(0.) {
+            if let Some(page) = self.to.take_if(|_| self.is_measured) {
+                if let Some((top, _)) = places.get(page as usize - 1).or(places.last()) {
+                    self.scroll.set_offset(point(px(0.), -*top));
+                }
+                // Whoever says which page it is asks before this is drawn.
+                window.on_next_frame(|window, _| window.refresh());
+            }
             self.fetch_near(&places, view, cx);
         } else {
             // How wide it is shows only when it was drawn once.

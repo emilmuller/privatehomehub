@@ -3,7 +3,7 @@ use gpui_kit::{App, Context, Entity, Window, div, px};
 use hub_app::{Part, Section, Seen};
 use hub_client::protocol::front::{ChosenBy, HomeKind};
 use hub_day_ui::Front;
-use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, on_desktop, on_off, page, row};
+use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, on_desktop, on_off, page, row, row_icon};
 use hub_widgets_ui::{SHOW_WIDGETS, WIDGETS, Widgets, show_gallery, wanted};
 
 use crate::{device::device, look};
@@ -13,6 +13,7 @@ pub const HOME_SCREEN: Section =
     Section::new("home-screen", NAME, ICON, |window, cx| cx.new(|cx| HomeScreenPage::new(window, cx)).into())
         .seen(Seen::App)
         .setting()
+        .also("start page, change home page, what is on home, desktop, hjemskjerm")
         .parts(PARTS);
 
 const NAME: &str = if cfg!(windows) { WIDGETS.name } else { "Home screen" };
@@ -44,7 +45,7 @@ impl HomeScreenPage {
     /// The way to choose them and, on a desktop, whether they are there.
     fn widgets(&self, has_home: bool, cx: &mut Context<Self>) -> Card {
         let edit = Button::new("widgets", "Edit widgets").on_click(|_, _, cx| show_gallery(cx)).into_any_element();
-        let icon = WIDGETS.icon.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let icon = row_icon(WIDGETS.icon, cx);
         if has_home {
             let words = "Right-click a widget to change its size, see why it's there or hide it.";
             return Card::new().flush().child(row(icon, WIDGETS.name, words, vec![edit], true, cx));
@@ -63,7 +64,7 @@ impl HomeScreenPage {
             look::set_on_wall(is_on, cx);
             stand_on_wall(is_on, cx);
         });
-        let icon = Icon::Named("tablet").size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let icon = row_icon(Icon::Named("tablet"), cx);
         let words = "For a tablet on the wall. This computer then shows Home instead of widgets.";
         Card::new().flush().child(row(icon, FULL_SCREEN, words, vec![turn.into_any_element()], true, cx))
     }
@@ -72,13 +73,11 @@ impl HomeScreenPage {
         let page = self.front.read(cx).page();
         let is_on = page.is_none_or(|page| page.automatic);
         let by_assistant = page.is_some_and(|page| page.things.iter().any(|placed| placed.by == ChosenBy::Assistant));
-        let who = if by_assistant { "Your assistant" } else { "Simple rules" };
+        let who = if by_assistant { "your assistant" } else { "simple rules, without AI" };
         let words = match is_on {
             true => format!(
-                "Your assistant chooses what's on Home for the morning, the day, the evening and the night, and again \
-                 when something important changes. It gets a short summary of each item, and nothing private. Without \
-                 AI, simple rules choose. Home doesn't change while you're looking at it.\n{who} chose what's there \
-                 now."
+                "Your assistant updates Home during the day, from a short summary of each item. It doesn't see anything \
+                 private.\nCurrently chosen by {who}."
             ),
             false => "Home stays the same. Urgent items still show up.".to_owned(),
         };
@@ -86,7 +85,7 @@ impl HomeScreenPage {
         let turn = on_off("automatic", AUTOMATIC, is_on, cx, move |is_on, _, cx| {
             front.update(cx, |front, cx| front.set_automatic(is_on, cx));
         });
-        let icon = Icon::Assistant.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let icon = row_icon(Icon::Assistant, cx);
         Card::new().flush().child(row(icon, AUTOMATIC, words, vec![turn.into_any_element()], true, cx))
     }
 }

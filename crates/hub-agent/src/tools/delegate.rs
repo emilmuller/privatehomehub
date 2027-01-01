@@ -20,6 +20,10 @@ pub struct DelegateInput {
     /// Everything the helper needs to know. It cannot see this conversation, so give it the goal, what is known
     /// already and what its answer should contain.
     task: String,
+    /// True if it should begin with everything that you know here. Then `task` only says what to do. For work that would take
+    /// long to explain.
+    #[serde(default)]
+    knows_all: bool,
     /// The name of another model than yours. Leave it out unless there is a clear reason.
     model: Option<String>,
     /// How hard it thinks, if not as hard as you do.
@@ -120,10 +124,10 @@ impl Job for Delegate {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let DelegateInput { title, task, model, effort, computer } = input;
+        let DelegateInput { title, task, knows_all, model, effort, computer } = input;
         let project = work.talk.shown.project;
         let computer = computer::named(work, computer.as_deref()).await?;
-        let order = Order { title, task, project, model, effort: effort.map(Into::into), computer };
+        let order = Order { title, task, knows_all, project, model, effort: effort.map(Into::into), computer };
         Ok(helpers::give(work, order).await?.into())
     }
 }
@@ -158,8 +162,8 @@ impl Job for AskHome {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         // Not in the project either, because that is where the folder comes from.
-        let order =
-            Order { title: input.title, task: input.task, project: None, model: None, effort: None, computer: None };
+        let HomeInput { title, task } = input;
+        let order = Order { title, task, knows_all: false, project: None, model: None, effort: None, computer: None };
         Ok(helpers::give(work, order).await?.into())
     }
 }

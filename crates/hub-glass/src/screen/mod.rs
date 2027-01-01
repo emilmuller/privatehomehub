@@ -126,7 +126,9 @@ impl Drop for ScreenGlass {
     }
 }
 
-/// What all windows on this thread share.
+/// What all windows on this thread share. It stays until the program ends, and Windows cleans it up then. Nothing here may
+/// let go of it at the end: the threads that draw on a computer without a graphics card are gone by then, and the program
+/// would crash because it waits for them.
 struct Shared {
     compositor: Compositor,
     device: IDCompositionDesktopDevice,
@@ -135,18 +137,18 @@ struct Shared {
 }
 
 thread_local! {
-    static SHARED: OnceCell<Rc<Shared>> = const { OnceCell::new() };
+    static SHARED: OnceCell<&'static Shared> = const { OnceCell::new() };
     static PANES: RefCell<Vec<Weak<RefCell<Pane>>>> = const { RefCell::new(Vec::new()) };
 }
 
 impl Shared {
-    fn get() -> Result<Rc<Self>> {
+    fn get() -> Result<&'static Self> {
         SHARED.with(|shared| {
             if let Some(shared) = shared.get() {
-                return Ok(shared.clone());
+                return Ok(*shared);
             }
-            let made = Rc::new(Self::new()?);
-            Ok(shared.get_or_init(|| made).clone())
+            let made = Self::new()?;
+            Ok(*shared.get_or_init(|| Box::leak(Box::new(made))))
         })
     }
 
@@ -189,7 +191,7 @@ struct Pane {
     window: HWND,
     look: Look,
     parts: Vec<RECT>,
-    shared: Rc<Shared>,
+    shared: &'static Shared,
     /// At a fraction of its size. Nobody sees the difference once it is blurred, and it is much less work.
     others: Others,
     layers: Option<Layers>,

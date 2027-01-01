@@ -1,13 +1,9 @@
 use std::{io, path::Path, pin::pin};
 
-use hub_keeper::Update;
+use hub_keeper::{Beside, HAS_SMART_HOME, SMART_HOME, Update};
 use tokio::sync::oneshot;
 
-use crate::{
-    Config, Hub,
-    control::{Asked, Control},
-    programs, trial, write_private,
-};
+use crate::{Config, Hub, control::Control, programs, trial, write_private};
 
 /// Says why the hub is not there, for an app on the same computer. Nobody reads the log of a program without a window.
 pub const TROUBLE_FILE: &str = "trouble.txt";
@@ -34,18 +30,17 @@ pub async fn run(config: &Config, started: impl Fn(&Hub)) -> anyhow::Result<End>
         programs::sort_out(programs, config, &data).await?;
     }
     let mut keeper_is_gone = pin!(keeper_is_gone());
+    let mut smart_home = None;
     loop {
         let hub = start(config, &data, programs.as_ref()).await?;
         tracing::info!("The hub is running on {}, identity {}", hub.address, hub.key.short());
         tracing::info!("Other apps can connect at http://{}", hub.apps_address);
         started(&hub);
+        smart_home = smart_home.or_else(|| keep_smart_home(&data));
         let updates = hub.app.updates.clone();
         let (end, _waiting) = tokio::select! {
             signal = stop_signal() => { signal?; (Some(End::Stopped), None) }
-            asked = control.asked() => match asked {
-                Asked::Stop(stream) => (Some(End::Stopped), Some(stream)),
-                Asked::StartOver => (None, None),
-            },
+            asked = control.wants_to_stop() => (Some(End::Stopped), Some(asked)),
             () = &mut keeper_is_gone, if config.kept => (Some(End::Stopped), None),
             () = updates.wants_to_leave() => (Some(End::Update), None),
             () = hub.is_replaced() => (None, None),
@@ -69,6 +64,14 @@ pub async fn run(config: &Config, started: impl Fn(&Hub)) -> anyhow::Result<End>
         }
         return Ok(end);
     }
+}
+
+/// Runs the smart home for as long as this hub runs, if nobody else does. The keeper does it, but not one from before there
+/// was a smart home, and while somebody develops the hub there is none.
+fn keep_smart_home(data: &Path) -> Option<Beside> {
+    let program = hub_keeper::beside(&hub_keeper::file_name(SMART_HOME))?;
+    let is_missing = std::env::var_os(HAS_SMART_HOME).is_none();
+    is_missing.then(|| Beside::keep(program, vec![format!("--data={}", data.display())]))
 }
 
 /// If the hub can't start, an app on this computer can say why.

@@ -141,7 +141,7 @@ function open_line() {
 
 function keep_up() {
     const line = open_line();
-    const places = ['area', 'device', 'entity'];
+    const places = ['floor', 'area', 'device', 'entity'];
     places.forEach(what => line.ask({ type: 'subscribe_events', event_type: `${what}_registry_updated` }));
     let book = read_book(line);
     line.ask({ type: 'subscribe_entities' });
@@ -182,13 +182,25 @@ function keep_up() {
 
 /// Where things are, and which of them people want to see.
 function read_book(line) {
-    const [areas, devices, entities] = ['area', 'device', 'entity'].map(what =>
-        line.ask({ type: `config/${what}_registry/list` }));
+    const list = what => line.ask({ type: `config/${what}_registry/list` });
     const by = (list, key) => new Map(list.map(it => [it[key], it]));
-    return { areas: by(areas, 'area_id'), devices: by(devices, 'id'), entities: by(entities, 'entity_id') };
+    let floors = [];
+    try {
+        floors = list('floor');
+    } catch (error) {
+        // It has none before 2024.3.
+        log(`Floors: ${error.message}`);
+    }
+    return {
+        floors: by(floors, 'floor_id'),
+        areas: by(list('area'), 'area_id'),
+        devices: by(list('device'), 'id'),
+        entities: by(list('entity'), 'entity_id'),
+    };
 }
 
-function room_of(entity, { areas, devices }) {
+/// The room of an entity, and the floor that it is on.
+function place_of(entity, { floors, areas, devices }) {
     let area = entity?.area_id;
     // One part of a device may say that it is where the whole device is.
     for (let id = entity?.device_id, steps = 0; !area && id && steps < 5; steps += 1) {
@@ -196,7 +208,9 @@ function room_of(entity, { areas, devices }) {
         area = it?.area_id;
         id = it?.parent_device_id;
     }
-    return areas.get(area)?.name;
+    const { name: room, floor_id } = areas.get(area) ?? {};
+    const { name, level } = floors.get(floor_id) ?? {};
+    return { room, floor: name && { name, level: level ?? undefined } };
 }
 
 // Everything somebody would look for. Others are there as well, but do not stand in the way.
@@ -230,7 +244,7 @@ function device(key, { state, has }, book) {
     return it && {
         key,
         name: has.friendly_name?.trim() || key,
-        room: room_of(entity, book),
+        ...place_of(entity, book),
         what: has.device_class,
         reachable: state !== 'unavailable',
         ...it,

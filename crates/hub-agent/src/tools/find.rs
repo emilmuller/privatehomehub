@@ -52,7 +52,7 @@ pub struct SearchInput {
     /// Up to 200, usually 8.
     #[serde(default)]
     most: Option<u32>,
-    /// How many hits to skip.
+    /// Hits to skip.
     #[serde(default)]
     after: u32,
 }
@@ -64,7 +64,7 @@ impl Job for Search {
     const NAME: &'static str = "search";
     const ABOUT: &'static str = "Finds anything you may know, by its words and by its meaning: all data, the wiki with your skills, what \
         was kept or said earlier, mail, posts, what is written in files and scans, and who and what is in photos. The best \
-        comes first, with the passage that fits and its id. If nothing fits, nothing comes back, so try other words. What a \
+        comes first, with the passage that fits and its id. Without results, try other words. What a \
         photo shows is a guess. An empty query with other fields shows the newest.";
 
     fn title(input: &Self::Input) -> String {
@@ -126,7 +126,14 @@ impl Job for Search {
         }
         let seen = input.after + finds.finds.len() as u32;
         if finds.finds.is_empty() {
-            text += if input.after == 0 { "No results." } else { "No more results." };
+            text += match input.after {
+                0 if work.is_tidying() => "No results.",
+                0 => {
+                    "No results. Nothing at home is about that. What anyone can know, you know yourself or find on the \
+                     web. Only how this app works is in source_code, which you open with find."
+                }
+                _ => "No more results.",
+            };
         } else if is_elsewhere && finds.total > seen {
             text += &format!("\n[{} more. Search without kinds to see them.]", finds.total - seen);
         } else if finds.total > seen {
@@ -175,6 +182,18 @@ pub(super) async fn reader(work: &Work) -> Result<Reader, Failure> {
     // What was said openly is put in order apart from the rest, and must not get anything private onto the pages.
     let is_of_a_person = matches!(account.works_for, WorksFor::Person { .. });
     Ok(if is_of_a_person && work.is_tidying() && !work.is_private() { reader.only_open() } else { reader })
+}
+
+/// What comes closest to a name that somebody got a little wrong. Empty if nothing does.
+pub(super) async fn closest(work: &Work, name: &str) -> Result<(String, Secrecy), Failure> {
+    const FEW: u32 = 3;
+    let account = &work.account;
+    let zone = account.zone().await?;
+    let find = Find { text: name.into(), most: FEW, ..Find::default() };
+    let finds = account.hub.index.search(&reader(work).await?, &find).await?.finds;
+    let names = account.groups.names().await?;
+    let lines: Vec<_> = finds.iter().map(|found| format!("- {}", line(found, &names, &zone))).collect();
+    Ok((lines.join("\n"), finds.iter().filter(|found| found.private).map(|found| found.audience).collect()))
 }
 
 fn line(found: &Found, names: &Names, zone: &TimeZone) -> String {

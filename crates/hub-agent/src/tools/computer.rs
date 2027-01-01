@@ -18,9 +18,9 @@ use uuid::Uuid;
 use super::{
     Failure, Job, Output, Request, Work,
     commands::{Judged, Reach, judge},
-    other_folder::{self, other_folder},
+    other_folder::{self, OtherFolder, other_folder},
 };
-use crate::{books::Talk, workspace};
+use crate::{books::Talk, secrecy::Secrecy, workspace};
 
 const ONLY_LOOKING: &str = "This folder is read-only: look and plan, but change nothing. Tell the person what you \
                             would do. They can allow changes with the menu below the conversation";
@@ -67,7 +67,7 @@ const ONLY_THIS_FOLDER: &str = "On the hub you only reach the folder of this con
     bring_files, or open them with open";
 
 /// The place with this name, or the main one.
-fn place_called<'a>(talk: &'a Conversation, name: Option<&str>) -> Option<&'a Computer> {
+pub(super) fn place_called<'a>(talk: &'a Conversation, name: Option<&str>) -> Option<&'a Computer> {
     match name.map(plain).filter(|name| !name.is_empty()) {
         Some(name) => talk.places().find(|place| plain(&place.name) == name),
         None => talk.computer.as_ref(),
@@ -155,7 +155,7 @@ fn is_this_computer(url: &Url) -> bool {
 }
 
 /// Other programs start what stands in these files without asking anybody.
-pub(super) fn runs_by_itself(path: &str) -> bool {
+pub fn runs_by_itself(path: &str) -> bool {
     let path = path.replace('\\', "/").to_lowercase();
     let mut steps = path.split('/');
     steps.any(|step| [".vscode", ".idea", ".husky", ".githooks", ".envrc", ".devcontainer"].contains(&step))
@@ -187,9 +187,39 @@ struct Plan {
     is_free: bool,
 }
 
+/// What there is to keep a command from everything that it has nothing to do with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sandbox {
+    /// That system has none, so the person decides about each command.
+    None,
+    There,
+    /// The computer belongs to someone else, who has not allowed anything outside of the sandbox.
+    Only,
+    /// The same, but that system has none. So nothing runs there.
+    Missing,
+}
+
+const ONLY_IN_SANDBOX: &str = "This computer belongs to someone else, so commands only run in the sandbox there. Find a way \
+                               that works inside, or do this part on a computer of the person";
+
+const ONLY_ITS_FOLDER: &str = "This computer belongs to someone else, so you only get to your own folder there. Files that \
+                               you need from another place come with bring_files";
+
+const NO_SANDBOX: &str = "This computer belongs to someone else and can't run commands in a sandbox, so it runs none for \
+                          others. You can only read and write files there. Use a computer of the person for the rest";
+
 /// A sandbox keeps a command from everything that somebody would have to be asked about. What can't work in there runs
 /// without one, but only once somebody has allowed it.
-fn plan(freedom: Freedom, has_sandbox: bool, judged: &Judged, outside: bool) -> Plan {
+fn plan(freedom: Freedom, sandbox: Sandbox, judged: &Judged, outside: bool) -> Plan {
+    if matches!(sandbox, Sandbox::Only | Sandbox::Missing) {
+        let is_free = match freedom {
+            _ if judged.reach == Reach::Looks => true,
+            Freedom::Look | Freedom::Ask => false,
+            Freedom::Files | Freedom::Everything => judged.reach < Reach::Ruins,
+        };
+        return Plan { in_sandbox: true, is_free };
+    }
+    let has_sandbox = sandbox == Sandbox::There;
     let outside = outside && has_sandbox;
     let fits = has_sandbox && !outside && !judged.needs_more && judged.reach < Reach::Leaves;
     let only_looks = judged.reach == Reach::Looks;
@@ -208,12 +238,58 @@ fn plan(freedom: Freedom, has_sandbox: bool, judged: &Judged, outside: bool) -> 
     Plan { in_sandbox, is_free }
 }
 
-/// Whether what the AI runs on the computer can run in a sandbox there.
-async fn has_sandbox(work: &Work, place: &Computer, only_a_script: bool) -> Result<bool, Failure> {
+/// In which sandbox something can run there that the AI wants to run.
+async fn sandbox(work: &Work, place: &Computer, only_a_script: bool) -> Result<Sandbox, Failure> {
     let about = work.account.about_computer(place.device_id).await?;
     // On an older system, a script can only run in one when nothing else lies in the folder.
-    Ok(about.has_sandbox_for_commands || only_a_script && place.is_own && about.has_sandbox)
+    let is_there = about.has_sandbox_for_commands || only_a_script && place.is_own && about.has_sandbox;
+    Ok(match (about.is_lent, is_there) {
+        (false, false) => Sandbox::None,
+        (false, true) => Sandbox::There,
+        (true, true) => Sandbox::Only,
+        (true, false) => Sandbox::Missing,
+    })
 }
+
+/// Asks before something gets to a computer of somebody else, because its owner can open the files there: once whether to use
+/// it at all, and in every conversation that knows something they may not know. `also` is what gets there besides that.
+pub(super) async fn on_lent(work: &Work, place: &Computer, asked: Option<Request>, also: Secrecy) -> Asked {
+    let Some(lent) = work.account.lender(place.device_id) else { return Ok(asked) };
+    let (books, talk) = (&work.account.books, work.talk.shown.id);
+    let [to_use, to_tell] = ["use", "tell"].map(|what| format!("{LENT}{}:{what}:{}", place.device_id, place.name));
+    let is_new = !books.is_allowed(talk, &to_use, true).await?;
+    let is_secret = !work.secrecy().and(also).is_known_to(Some(&[lent.person]), &work.account.groups);
+    let tells = is_secret && !books.is_allowed(talk, &to_tell, false).await?;
+    if !is_new && !tells {
+        return Ok(asked);
+    }
+    let owner = work.account.name_of(lent.person).await?;
+    let can_read = format!("{owner} shares this computer with you and can open the files that are saved there.");
+    let why = match tells {
+        true => format!("{can_read} This chat contains private information, and some of it may end up there."),
+        false => can_read,
+    };
+    let keys = is_new.then_some(to_use).into_iter().chain(tells.then_some(to_tell));
+    Ok(Some(match asked {
+        Some(asked) => Request {
+            keys: keys.chain(asked.keys).collect(),
+            details: format!("{why}\n\n{}", asked.details),
+            can_always: asked.can_always && !tells,
+            ..asked
+        },
+        None => Request {
+            keys: keys.collect(),
+            question: format!("Work on “{}”, which belongs to {owner}?", place.name),
+            details: why,
+            can_always: !tells,
+            always: Some(format!("work on “{}”", place.name)),
+            ..Request::default()
+        },
+    }))
+}
+
+/// How the permissions begin that are about computers of others.
+pub const LENT: &str = "lent-computer:";
 
 /// Something that the AI wants to run.
 struct Wish<'a> {
@@ -224,13 +300,28 @@ struct Wish<'a> {
     outside: bool,
     /// What it wants to reach from the sandbox, see [`Program::reaches`].
     hosts: Vec<String>,
+    /// Where else it wants to change files from the sandbox, as far as nobody has allowed it yet.
+    folders: Vec<OtherFolder>,
 }
 
-fn may_run(place: &Computer, wish: Wish<'_>, has_sandbox: bool) -> Asked {
-    let Wish { judged, purpose, text, outside, hosts } = wish;
-    let Plan { in_sandbox, is_free } = plan(place.freedom, has_sandbox, &judged, outside);
+fn may_run(place: &Computer, wish: Wish<'_>, sandbox: Sandbox) -> Asked {
+    let Wish { judged, purpose, text, outside, hosts, folders } = wish;
+    if sandbox == Sandbox::Missing {
+        return Err(Failure(NO_SANDBOX.into()));
+    }
+    if sandbox == Sandbox::Only && outside {
+        return Err(Failure(ONLY_IN_SANDBOX.into()));
+    }
+    if sandbox == Sandbox::Only && !folders.is_empty() {
+        return Err(Failure(ONLY_ITS_FOLDER.into()));
+    }
+    let Plan { in_sandbox, is_free } = plan(place.freedom, sandbox, &judged, outside);
+    let has_sandbox = sandbox != Sandbox::None;
     let hosts = if in_sandbox { hosts } else { vec![] };
-    if is_free && hosts.is_empty() {
+    if place.freedom == Freedom::Look && !folders.is_empty() {
+        return Err(Failure(ONLY_LOOKING.into()));
+    }
+    if is_free && hosts.is_empty() && folders.is_empty() {
         return Ok(None);
     }
     if !is_free && place.freedom == Freedom::Look {
@@ -240,15 +331,24 @@ fn may_run(place: &Computer, wish: Wish<'_>, has_sandbox: bool) -> Asked {
         "" => String::new(),
         purpose => format!("{purpose}. "),
     };
-    let to_reach: Vec<_> = hosts.iter().map(|host| format!("web:{host}")).collect();
-    let reaches = if hosts.is_empty() { String::new() } else { format!(" to connect to {}", hosts.join(" and ")) };
+    let to_reach = hosts.iter().map(|host| format!("web:{host}"));
+    let to_reach: Vec<_> = to_reach.chain(folders.iter().map(|there| there.key(place))).collect();
+    let (paths, names): (Vec<_>, Vec<_>) =
+        folders.iter().map(|there| (there.folder.as_str(), format!("“{}”", there.name()))).unzip();
+    let wants = [
+        (!hosts.is_empty()).then(|| format!("connect to {}", hosts.join(" and "))),
+        (!paths.is_empty()).then(|| format!("change files in {}", paths.join(" and "))),
+    ];
+    let wants = wants.into_iter().flatten().collect::<Vec<_>>().join(" and ");
+    let reaches = if wants.is_empty() { wants } else { format!(" to {wants}") };
     if is_free {
+        let changes = (!names.is_empty()).then(|| format!("changes in {}", names.join(" and ")));
         return Ok(Some(Request {
             keys: to_reach,
             question: format!("{purpose}Allow this command{reaches}?"),
             details: text.into(),
-            can_always: true,
-            always: Some(hosts.join(" and ")),
+            can_always: folders.iter().all(|there| there.can_always()),
+            always: Some(hosts.into_iter().chain(changes).collect::<Vec<_>>().join(" and ")),
             ..Request::default()
         }));
     }
@@ -299,10 +399,14 @@ macro_rules! on_the_computer {
                 let is_on_the_hub = super::ON_THE_HUB.contains(&$name);
                 let place = if is_on_the_hub { input.place(work)? } else { input.computer(work)? };
                 let Some(there) = other_folder(place, $name, &json!(input.what)) else {
-                    return permission(work, place, &input.what);
+                    let asked = permission(work, place, &input.what)?;
+                    return if Self::CHANGES { on_lent(work, place, asked, Secrecy::Open).await } else { Ok(asked) };
                 };
                 if place.device_id == THE_HUB {
                     return Err(Failure(ONLY_THIS_FOLDER.into()));
+                }
+                if work.account.lender(place.device_id).is_some() {
+                    return Err(Failure(ONLY_ITS_FOLDER.into()));
                 }
                 // What may happen without a question only counts for the folder of the conversation.
                 let freedom = place.freedom.min(Freedom::Ask);
@@ -415,16 +519,21 @@ impl Job for RunCommand {
 
     async fn permission(work: &Work, input: &Self::Input) -> Asked {
         let (place, input) = (input.computer(work)?, &input.what);
-        let Program { command, purpose, outside, .. } = input;
-        let hosts = input.reaches();
-        let wish = Wish { judged: judge(command), purpose, text: command, outside: *outside, hosts };
-        may_run(place, wish, has_sandbox(work, place, false).await?)
+        let Program { command, purpose, outside, folders, .. } = input;
+        let (judged, hosts) = (judge(command), input.reaches());
+        let sandbox = sandbox(work, place, false).await?;
+        let folders = match plan(place.freedom, sandbox, &judged, *outside).in_sandbox {
+            true => other_folder::not_allowed_yet(work, place, folders).await?,
+            false => vec![],
+        };
+        let wish = Wish { judged, purpose, text: command, outside: *outside, hosts, folders };
+        on_lent(work, place, may_run(place, wish, sandbox)?, Secrecy::Open).await
     }
 
     async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
         let (place, input) = (input.place(work)?, &input.what);
-        let has_sandbox = has_sandbox(work, place, false).await?;
-        let plan = plan(place.freedom, has_sandbox, &judge(&input.command), input.outside);
+        let sandbox = sandbox(work, place, false).await?;
+        let plan = plan(place.freedom, sandbox, &judge(&input.command), input.outside);
         Ok(device(place, plan.in_sandbox))
     }
 
@@ -464,13 +573,14 @@ impl Job for RunPython {
     async fn permission(work: &Work, input: &Self::Input) -> Asked {
         let place = input.place(work)?;
         let PythonScript { purpose, code, .. } = &input.what;
-        let wish = Wish { judged: a_script(), purpose, text: code, outside: false, hosts: vec![] };
-        may_run(place, wish, has_sandbox(work, place, true).await?)
+        let wish = Wish { judged: a_script(), purpose, text: code, outside: false, hosts: vec![], folders: vec![] };
+        let asked = may_run(place, wish, sandbox(work, place, true).await?)?;
+        on_lent(work, place, asked, Secrecy::Open).await
     }
 
     async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
         let place = input.place(work)?;
-        let plan = plan(place.freedom, has_sandbox(work, place, true).await?, &a_script(), false);
+        let plan = plan(place.freedom, sandbox(work, place, true).await?, &a_script(), false);
         Ok(device(place, plan.in_sandbox))
     }
 
@@ -612,14 +722,19 @@ on_the_computer!(
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::ai::Freedom;
+    use hub_protocol::ai::{Computer, Freedom};
+    use serde_json::json;
+    use uuid::Uuid;
 
-    use super::{Plan, is_this_computer, judge, named_kinds, plan, runs_by_itself};
+    use super::{
+        Plan, Sandbox, Wish, is_this_computer, judge, may_run, named_kinds, other_folder, plan, runs_by_itself,
+    };
 
     #[test]
     fn what_a_sandbox_can_hold_needs_no_question() {
         let planned = |freedom, has_sandbox, command: &str, outside| {
-            let Plan { in_sandbox, is_free } = plan(freedom, has_sandbox, &judge(command), outside);
+            let sandbox = if has_sandbox { Sandbox::There } else { Sandbox::None };
+            let Plan { in_sandbox, is_free } = plan(freedom, sandbox, &judge(command), outside);
             (in_sandbox, is_free)
         };
         const FREE: bool = true;
@@ -655,6 +770,38 @@ mod tests {
         assert_eq!(planned(Freedom::Files, false, "git status", true), (OUTSIDE, FREE));
         assert_eq!(planned(Freedom::Everything, false, "cargo test", false), (OUTSIDE, FREE));
         assert_eq!(planned(Freedom::Everything, false, "curl https://example.com", false), (OUTSIDE, ASKED));
+    }
+
+    #[test]
+    fn nothing_leaves_the_sandbox_on_a_computer_of_somebody_else() {
+        for freedom in [Freedom::Look, Freedom::Ask, Freedom::Files, Freedom::Everything] {
+            for command in
+                ["git status", "ps aux", "cargo test", "docker compose up", "cat ~/.ssh/config", "rm -rf .git"]
+            {
+                for (sandbox, outside) in [(Sandbox::Only, false), (Sandbox::Only, true), (Sandbox::Missing, false)] {
+                    assert!(plan(freedom, sandbox, &judge(command), outside).in_sandbox, "{command}");
+                }
+            }
+        }
+        let is_free = |command: &str| plan(Freedom::Everything, Sandbox::Only, &judge(command), false).is_free;
+        assert!(is_free("cargo test") && !is_free("rm -rf .git") && !is_free("git push"));
+
+        let place = Computer {
+            device_id: Uuid::nil(),
+            name: "Their PC".into(),
+            folder: "/people/anna/shop".into(),
+            platform: "macos".into(),
+            freedom: Freedom::Files,
+            is_own: false,
+        };
+        let asks_for = |folder: &str| {
+            let folders = other_folder(&place, "list_files", &json!({ "path": folder })).into_iter().collect();
+            let judged = judge("cargo test");
+            Wish { judged, purpose: "", text: "cargo test", outside: false, hosts: vec![], folders }
+        };
+        assert!(may_run(&place, asks_for("/people/emil"), Sandbox::Only).is_err());
+        assert!(may_run(&place, asks_for("src"), Sandbox::Only).is_ok_and(|asked| asked.is_none()));
+        assert!(may_run(&place, asks_for("/people/emil"), Sandbox::There).is_ok_and(|asked| asked.is_some()));
     }
 
     #[test]

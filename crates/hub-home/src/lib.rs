@@ -1,94 +1,124 @@
-//! The home database: people and everything around them.
+//! The hub's database: people and everything around them, for everybody at home, for one person, and for some of them.
 //!
-//! It belongs to the AI, which may reshape it. Two things keep that safe: [`restore`] can bring back an earlier
-//! version, and the server depends on as little of the shape as possible.
+//! - [`shared`] says who sees which row.
+//! - [`rooms`] is where the AI and its pages work, and where the AI can make tables of its own.
+//! - [`changes`] writes down what changes, and [`restore`] goes back to an earlier moment.
 
 pub mod activity;
 mod announce;
 mod assistant;
 pub mod changes;
 mod circles;
+pub mod columns;
 mod doer;
-mod guests;
 pub mod learning;
 mod moving;
+mod origins;
 mod place;
 mod preview;
 mod private;
 pub mod reads;
 mod restore;
+pub mod rooms;
+pub mod shared;
+mod someone;
 pub mod sql;
 mod tables;
 mod taking;
-mod trying;
 pub mod undo;
+mod versions;
 
 pub use activity::{Entry, Journal, there_since};
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
-pub use changes::PartOf;
+pub use changes::{PartOf, keep_all};
 pub use circles::Circles;
 pub use doer::Doer;
-pub use guests::{Lent, LentTable, Limits};
-pub use moving::{Moving, forget_about, may_move, move_between, own_tables};
+pub use moving::{Moving, forget_about, may_move, move_between, own_tables, why_stays};
+pub use origins::{Origin, Rests};
 pub use place::time_zone_at;
 pub use preview::{Applied, Draft, Preview};
 pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};
-pub use restore::RestorePoints;
-pub use tables::{Tables, made_by};
+pub use restore::{RESTORE_POINTS, RestorePoints};
+pub use rooms::Crossing;
+pub use someone::{SOMEONE, Someone, know};
+pub use tables::{ForPeople, Tables, is_nobodys, made_by};
 pub use taking::{bring, rename, take};
+pub use versions::{Step, Steps};
 
 use std::{
     collections::{HashMap, HashSet},
     ops::{Deref, DerefMut},
     sync::Arc,
-    time::Duration,
 };
 
-use hub_live::{Live, To};
-use hub_protocol::Person;
+use hub_live::Live;
 use jiff::civil::Date;
 use jiff_sqlx::Date as SqlDate;
 use parking_lot::RwLock;
-use sqlx::{Connection, PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
-use tokio::sync::OwnedRwLockReadGuard;
+use sqlx::{PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
 use uuid::Uuid;
+
+use preview::At;
+use rooms::Rooms;
+use shared::EVERYBODY;
 
 #[derive(Debug, thiserror::Error)]
 pub enum HomeError {
     #[error("there is no such restore point")]
     NoSuchRestorePoint,
+    #[error("the tables of a feature are missing: {0:#}")]
+    Feature(anyhow::Error),
+    #[error("nothing can run in here that nobody has checked")]
+    NoRoom,
     #[error("there is no such group")]
     NoSuchCircle,
     /// In words for whoever asked for it.
     #[error("{0}")]
     Circle(String),
-    #[error("programs from other homes cannot run here")]
-    NoGuests,
     /// Something cannot be moved to other people. Says why in words for them.
     #[error("{0}")]
     Stays(String),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
-    Migration(#[from] sqlx::migrate::MigrateError),
+    Migration(#[from] hub_migrations::Error),
 }
 
 type Result<T> = std::result::Result<T, HomeError>;
 
+/// The hub's database, as somebody sees it. Cheap to clone.
 #[derive(Clone)]
 pub struct Home {
     pool: PgPool,
     needed: Arc<RwLock<Vec<&'static [Part]>>>,
-    /// Tables that every database has, although the hub does not rely on them.
+    /// Tables that are there from the start, although the hub does not rely on them.
     brought: Arc<RwLock<HashMap<&'static str, HashSet<String>>>>,
-    in_use: restore::Gate,
-    guests: guests::Guests,
+    place: Place,
+    for_people: Arc<RwLock<Vec<&'static [ForPeople]>>>,
+    /// Tables whose changes nobody would undo.
+    unkept: Arc<RwLock<HashSet<String>>>,
     /// Go on until the last copy of this is gone.
     _tasks: Arc<Tasks>,
 }
 
+#[derive(Clone)]
+enum Place {
+    /// For whoever owns the tables. This is the only one that can make some, and it sees what belongs to everyone.
+    Owner,
+    /// What one audience sees. Without rooms if this is what a room is filled from.
+    Seen { by: Uuid, rooms: Option<Rooms> },
+    /// A copy of that, for programs that nobody has checked.
+    Room(Arc<rooms::Room>),
+}
+
 /// Listens to the tables, and forgets old changes.
-struct Tasks([tokio::task::JoinHandle<()>; 2]);
+struct Tasks(Vec<tokio::task::JoinHandle<()>>);
+
+impl Tasks {
+    fn none() -> Self {
+        Self(Vec::new())
+    }
+}
 
 impl Drop for Tasks {
     fn drop(&mut self) {
@@ -96,36 +126,53 @@ impl Drop for Tasks {
     }
 }
 
-/// A connection to the home database. No restore point is made while somebody holds one, so keep it only for as long
-/// as it takes.
+/// A connection to the database.
 pub struct HomeConnection {
-    connection: PoolConnection<Postgres>,
-    _in_use: OwnedRwLockReadGuard<()>,
+    /// None once it is closed.
+    connection: Option<PoolConnection<Postgres>>,
+    /// The preview that can be seen on it, and where. It gets the connection back.
+    shows: Option<(Preview, At)>,
 }
 
 impl HomeConnection {
     /// Closes the connection when it is dropped, so that no setting made on it reaches whoever connects next.
     pub fn close_on_drop(&mut self) {
-        self.connection.close_on_drop();
+        self.shows = None;
+        if let Some(connection) = &mut self.connection {
+            connection.close_on_drop();
+        }
     }
 
     /// Closes the connection and waits until the database has let go of it.
-    pub async fn close(self) -> Result<()> {
-        Ok(self.connection.close().await?)
+    pub async fn close(mut self) -> Result<()> {
+        match self.connection.take() {
+            Some(connection) => Ok(connection.close().await?),
+            None => Ok(()),
+        }
     }
 }
+
+impl Drop for HomeConnection {
+    fn drop(&mut self) {
+        if let (Some((preview, at)), Some(connection)) = (self.shows.take(), self.connection.take()) {
+            preview.keep(at, connection);
+        }
+    }
+}
+
+const OPEN: &str = "only `close` takes the connection, and it takes all of it";
 
 impl Deref for HomeConnection {
     type Target = PgConnection;
 
     fn deref(&self) -> &PgConnection {
-        &self.connection
+        self.connection.as_ref().expect(OPEN)
     }
 }
 
 impl DerefMut for HomeConnection {
     fn deref_mut(&mut self) -> &mut PgConnection {
-        &mut self.connection
+        self.connection.as_mut().expect(OPEN)
     }
 }
 
@@ -133,59 +180,147 @@ impl DerefMut for HomeConnection {
 pub type Part = (&'static str, &'static str, &'static str);
 
 /// What the server itself reads and writes. The AI can change anything else.
-const NEEDED: &[Part] =
-    &[("entities", "id", "uuid"), ("entities", "kind", "text"), ("entities", "name", "text"), ("people", "id", "uuid")];
+const NEEDED: &[Part] = &[
+    ("entities", "id", "uuid"),
+    ("entities", "kind", "text"),
+    ("entities", "name", "text"),
+    ("people", "id", "uuid"),
+    ("people", "at_home", "boolean"),
+    ("people", "stands_in", "boolean"),
+    ("organizations", "id", "uuid"),
+    ("organizations", "stands_in", "boolean"),
+];
+
+const FOR_PEOPLE: &[ForPeople] = &[
+    ForPeople { table: "people", title: "People", about: "Everyone you know, at home and elsewhere", kind: "person" },
+    ForPeople {
+        table: "organizations",
+        title: "Organizations",
+        about: "Whoever you can reach that isn’t a person, such as a dentist, a school or a plumber",
+        kind: "organization",
+    },
+    ForPeople {
+        table: "places",
+        title: "Places",
+        about: "Your home and the places you have saved on the map",
+        kind: "place",
+    },
+];
+
+/// What only a program understands. Whether somebody stands in for a person says something about the row, and not about the
+/// person.
+const NOT_FOUND: &[(&str, &[&str])] = &[
+    ("people", &["stands_in"]),
+    ("organizations", &["stands_in"]),
+    ("places", &["latitude", "longitude", "country", "is_home", "icon"]),
+];
 
 impl Home {
-    /// Opens the database, creating or updating its first tables. Knows about its restore points, so that making one
-    /// waits for whoever is using the database. `to` hears about it whenever something in the database changes.
-    pub async fn open(pool: PgPool, restore_points: &RestorePoints, live: &Live, to: To) -> Result<Self> {
-        sqlx::migrate!().run(&pool).await?;
+    /// Opens the database for whoever owns its tables, creating or updating the first ones. `live` hears about it whenever
+    /// something in it changes.
+    pub async fn open(pool: PgPool, live: &Live) -> Result<Self> {
+        let mut connection = pool.acquire().await?;
+        shared::prepare(&mut connection).await?;
+        for statements in [rooms::TABLES, rooms::FUNCTIONS, restore::TABLES] {
+            sqlx::raw_sql(statements).execute(&mut *connection).await?;
+        }
+        activity::prepare(&mut connection).await?;
+        drop(connection);
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         let mut connection = pool.acquire().await?;
         announce::give_voice(&mut connection).await?;
-        activity::prepare(&mut connection).await?;
-        // Where a place is shown is nothing that anybody wants to undo.
-        changes::leave_out(&mut connection, &["place_uses"]).await?;
+        for statements in [rooms::KEEPS, restore::FUNCTIONS] {
+            sqlx::raw_sql(statements).execute(&mut *connection).await?;
+        }
+        for (table, columns) in NOT_FOUND {
+            announce::leave_out(&mut connection, table, columns).await?;
+        }
         drop(connection);
-        let in_use = restore_points.in_use.clone();
-        let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to, in_use.clone()));
-        let forgetting = tokio::spawn(changes::forget(pool.clone(), in_use.clone()));
+        let listening = tokio::spawn(announce::listen(pool.clone(), live.clone()));
+        let forgetting = tokio::spawn(changes::forget(pool.clone()));
         let needed = Arc::new(RwLock::new(vec![NEEDED, place::NEEDED]));
+        let tasks = Arc::new(Tasks(vec![listening, forgetting]));
         let home = Self {
             pool,
             needed,
             brought: Arc::default(),
-            in_use,
-            guests: Default::default(),
-            _tasks: Arc::new(Tasks([listening, forgetting])),
+            for_people: Arc::default(),
+            unkept: Arc::default(),
+            place: Place::Owner,
+            _tasks: tasks,
         };
+        home.shows(FOR_PEOPLE);
+        // Where a place is shown is nothing that anybody wants to undo.
+        home.leave_out_of_changes(&["place_uses"]).await?;
         home.brings("hub-home", || made_by(sqlx::migrate!().iter().map(|migration| migration.sql.as_str())));
         for part in home.missing_parts().await? {
-            tracing::error!("The home database has changed in a way the server cannot work with: {part} is missing");
+            tracing::error!("The hub's database is not as the server needs it: {part} is missing");
         }
         Ok(home)
     }
 
+    /// Who sees this.
+    pub fn audience(&self) -> Uuid {
+        match &self.place {
+            Place::Owner => EVERYBODY,
+            Place::Seen { by, .. } => *by,
+            Place::Room(room) => room.audience,
+        }
+    }
+
+    fn is_owner(&self) -> bool {
+        matches!(self.place, Place::Owner)
+    }
+
+    /// Where programs run that nobody has checked, such as those of the AI: a copy of what this audience sees, and nothing
+    /// else. What they change has to be [kept](Self::keeps).
+    pub async fn room(&self) -> Result<Self> {
+        match &self.place {
+            Place::Room(_) => Ok(self.clone()),
+            Place::Seen { by, rooms: Some(rooms) } => rooms.room(*by).await,
+            _ => Err(HomeError::NoRoom),
+        }
+    }
+
     /// Creates or updates the tables of a feature. `list` is the table in which it keeps track of what it has done:
     /// every feature has its own, because each would otherwise take the others' entries for mistakes.
-    pub async fn update(&self, mut migrations: Migrator, list: &'static str) -> Result<()> {
-        migrations.dangerous_set_table_name(list);
+    ///
+    /// Only whoever owns the tables does something here. The others find them there.
+    pub async fn update(&self, migrations: Migrator, list: &'static str) -> Result<()> {
+        if !self.is_owner() {
+            return Ok(());
+        }
         let mut connection = self.pool.acquire().await?;
         // Whoever needs it first did not want anything of this.
         changes::tell_who(&mut connection, None).await?;
-        // `run` is the same, but cannot be sent between threads with a connection.
-        migrations.run_direct(None, &mut *connection, false).await?;
+        hub_migrations::update_with_list(migrations, list, &mut connection).await?;
         announce::give_voice(&mut connection).await
     }
 
-    /// Lets new tables tell the apps when they change. Call it in the same transaction that made them.
+    /// Lets new tables say who sees what, and tell the apps when they change. Call it on the connection that made them.
     pub async fn announce_new_tables(&self, connection: &mut PgConnection) -> Result<()> {
-        announce::give_voice(connection).await
+        match &self.place {
+            Place::Owner => announce::give_voice(connection).await,
+            Place::Seen { .. } => Ok(()),
+            Place::Room(_) => Ok(sqlx::raw_sql(undo::TRIGGERS).execute(connection).await.map(drop)?),
+        }
     }
 
-    /// Keeps these columns out of the search, or a whole table if the column is `*`. For what nobody would look for, and
-    /// for what changes all the time, because everything that can be found is read again whenever it changes.
+    /// Whether these people meet a feature for the first time, so that it can give them something to begin with. It says so
+    /// only once.
+    pub async fn is_new_to(&self, feature: &str) -> Result<bool> {
+        let begins = "insert into hub.begun (feature) values ($1) on conflict do nothing";
+        let begun = sqlx::query(begins).bind(feature).execute(&mut *self.connection().await?).await?;
+        Ok(begun.rows_affected() > 0)
+    }
+
+    /// Keeps these columns out of the search, or a whole table if the column is `*`. For what nobody would look for, for
+    /// what only a program understands, and for what changes all the time, because everything that can be found is read
+    /// again whenever it changes. Names all of a table at once.
     pub async fn leave_out_of_search(&self, parts: &[(&str, &[&str])]) -> Result<()> {
+        if !self.is_owner() {
+            return Ok(());
+        }
         let mut connection = self.connection().await?;
         for (table, columns) in parts {
             announce::leave_out(&mut connection, table, columns).await?;
@@ -204,30 +339,37 @@ impl Home {
     ///
     /// Whatever it changes is written down in the name of the current [`Doer`]. While a [`Preview`] is shown, it cannot
     /// change anything, and it sees the changes of the preview.
-    ///
-    /// While a restore point is made or brought back, nobody can connect for a moment. This waits until that is over.
     pub async fn connection(&self) -> Result<HomeConnection> {
-        let _in_use = self.in_use.clone().read_owned().await;
-        let mut connection = self.connect().await?;
-        changes::tell_who(&mut connection, Doer::now()).await?;
-        let mut connection = HomeConnection { connection, _in_use };
-        if let Some(preview) = Preview::shown() {
-            preview.show(self, &mut connection).await?;
-        }
-        Ok(connection)
-    }
-
-    async fn connect(&self) -> Result<PoolConnection<Postgres>> {
-        const TRIES: u32 = 100;
-        for _ in 1..TRIES {
-            match self.pool.acquire().await {
-                Err(sqlx::Error::Database(error)) if is_restoring(error.code().as_deref()) => {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                other => return Ok(other?),
+        loop {
+            let pool = match &self.place {
+                Place::Room(room) => room.refresh().await?,
+                _ => self.pool.clone(),
+            };
+            match self.connect(&pool).await {
+                // Somebody has closed the room in the meantime. The next one is as good.
+                Err(HomeError::Database(sqlx::Error::PoolClosed)) if self.as_room().is_ok() => {}
+                other => return other,
             }
         }
-        Ok(self.pool.acquire().await?)
+    }
+
+    async fn connect(&self, pool: &PgPool) -> Result<HomeConnection> {
+        let Some(preview) = Preview::shown() else {
+            let mut connection = pool.acquire().await?;
+            changes::tell_who(&mut connection, Doer::now()).await?;
+            return Ok(HomeConnection { connection: Some(connection), shows: None });
+        };
+        let database = pool.connect_options().get_database().unwrap_or_default().to_owned();
+        let at = At { audience: self.audience(), database };
+        let connection = match preview.kept(&at).await {
+            Some(connection) => connection,
+            None => {
+                let mut connection = pool.acquire().await?;
+                preview.show(&at, &mut connection).await?;
+                connection
+            }
+        };
+        Ok(HomeConnection { connection: Some(connection), shows: Some((preview, at)) })
     }
 
     /// Says that a feature relies on these columns, so that [`missing_parts`](Self::missing_parts) watches them too.
@@ -246,13 +388,34 @@ impl Home {
         }
     }
 
-    /// Whether every database has this table from the hub. All others were made by the AI, for what somebody wanted.
+    /// Says that people have a use for these tables, which the hub brings.
+    pub fn shows(&self, tables: &'static [ForPeople]) {
+        let mut all = self.for_people.write();
+        if !tables.is_empty() && !all.contains(&tables) {
+            all.push(tables);
+        }
+    }
+
+    /// What people read about a table of the hub, if it is one for them.
+    pub fn for_people(&self, table: &str) -> Option<&'static ForPeople> {
+        self.for_people.read().iter().copied().flatten().find(|one| one.table == table)
+    }
+
+    /// Whether everybody has this table from the hub. All others were made by the AI, for what somebody wanted.
     pub fn is_from_hub(&self, table: &str) -> bool {
+        // What people have added stays theirs, also if a migration has moved it.
+        if self.says_more_about(table).is_some() {
+            return false;
+        }
         let needed = self.needed.read();
         let is_needed = needed.iter().copied().flatten().any(|(one, ..)| *one == table);
         let brought = self.brought.read();
-        // Each feature keeps a list of what it has done, and calls it something like `_calendar_migrations`.
-        is_needed || brought.values().any(|tables| tables.contains(table)) || table.starts_with('_')
+        is_needed || brought.values().any(|tables| tables.contains(table)) || is_nobodys(table)
+    }
+
+    /// The table of the hub that this one says more about, see [`columns::details_of`].
+    pub fn says_more_about<'a>(&self, table: &'a str) -> Option<&'a str> {
+        table.strip_suffix(columns::DETAILS).filter(|table| self.is_from_hub(table))
     }
 
     /// The parts the server needs that are gone, such as `people.id`. Check this after changing the structure and
@@ -280,59 +443,6 @@ impl Home {
             .collect())
     }
 
-    /// Adds a person, or makes sure one with this id exists.
-    pub async fn ensure_person(&self, id: Uuid, name: &str) -> Result<Person> {
-        let mut connection = self.connection().await?;
-        let mut tx = connection.begin().await?;
-        sqlx::query("insert into entities (id, kind, name) values ($1, 'person', $2) on conflict (id) do nothing")
-            .bind(id)
-            .bind(name)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("insert into people (id) values ($1) on conflict (id) do nothing")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        let name = sqlx::query_scalar("select name from entities where id = $1").bind(id).fetch_one(&mut *tx).await?;
-        tx.commit().await?;
-        Ok(Person { id, name })
-    }
-
-    /// Calls the people it knows by these names. The others stay unknown.
-    pub async fn rename_people(&self, people: &[Person]) -> Result<()> {
-        let (ids, names): (Vec<Uuid>, Vec<&str>) =
-            people.iter().map(|person| (person.id, person.name.as_str())).unzip();
-        sqlx::query(
-            "update entities set name = new.name, updated_at = now()
-             from unnest($1::uuid[], $2::text[]) new (id, name)
-             where entities.id = new.id and entities.name <> new.name
-               and exists (select from people where people.id = new.id)",
-        )
-        .bind(ids)
-        .bind(names)
-        .execute(&mut *self.connection().await?)
-        .await?;
-        Ok(())
-    }
-
-    /// Takes their connections to everything else along, but nothing that they were connected to.
-    pub async fn remove_person(&self, id: Uuid) -> Result<()> {
-        sqlx::query("delete from entities where id = $1 and exists (select from people where id = $1)")
-            .bind(id)
-            .execute(&mut *self.connection().await?)
-            .await?;
-        Ok(())
-    }
-
-    pub async fn person(&self, id: Uuid) -> Result<Option<Person>> {
-        let row: Option<(Uuid, String)> =
-            sqlx::query_as("select e.id, e.name from people p join entities e on e.id = p.id where p.id = $1")
-                .bind(id)
-                .fetch_optional(&mut *self.connection().await?)
-                .await?;
-        Ok(row.map(|(id, name)| Person { id, name }))
-    }
-
     /// The days people were born, where somebody has said so.
     pub async fn birthdays(&self) -> Result<HashMap<Uuid, Date>> {
         let days: Vec<(Uuid, SqlDate)> = sqlx::query_as("select id, birthday from people where birthday is not null")
@@ -340,18 +450,4 @@ impl Home {
             .await?;
         Ok(days.into_iter().map(|(id, day)| (id, day.to_jiff())).collect())
     }
-
-    pub async fn people(&self) -> Result<Vec<Person>> {
-        let rows: Vec<(Uuid, String)> =
-            sqlx::query_as("select e.id, e.name from people p join entities e on e.id = p.id order by e.name, e.id")
-                .fetch_all(&mut *self.connection().await?)
-                .await?;
-        Ok(rows.into_iter().map(|(id, name)| Person { id, name }).collect())
-    }
-}
-
-/// Whether PostgreSQL refused a connection because the database is being copied or swapped.
-fn is_restoring(code: Option<&str>) -> bool {
-    // Not accepting connections, disconnected by the administrator, and not there between two renames.
-    matches!(code, Some("55000" | "57P01" | "3D000"))
 }

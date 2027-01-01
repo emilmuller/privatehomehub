@@ -3,16 +3,17 @@
 use hub_protocol::calendar::{Repeat, TaskRepeat, When};
 use jiff::{Span, ToSpan, civil::Date, tz::TimeZone};
 use occur::builder::Freq;
+use serde::Deserialize;
+use serde_json::Value;
 
 use crate::{
-    Result, check_repeat, describe,
+    Result, check_repeat,
+    describe::{UNREADABLE, describe_from},
     repeat::{parse, part, starts, tidy_end},
 };
 
 /// How far ahead to look for the next time, a little further each time.
 const YEARS: [i32; 6] = [1, 2, 4, 8, 16, 60];
-
-const WEEKDAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 
 /// The days on which something that repeats is due, from one day to another, both included. `first` is the day that the
 /// repeats are counted from.
@@ -53,9 +54,11 @@ pub fn first_due(repeat: &TaskRepeat, from: Date, zone: &TimeZone) -> Result<Opt
     next_due(&counted_from_due, from, from.saturating_sub(1.day()), zone)
 }
 
-/// How a task repeats, in words, such as `Every 2 weeks on Tuesday` or `2 weeks after completion`.
-pub fn describe_task(repeat: &TaskRepeat, first: Date) -> String {
-    let words = || describe(&When::Days { first, last: first }, &repeat.repeat);
+/// How a task repeats, in words, such as `Every 2 weeks on Tuesday` or `2 weeks after completion`. Without a first day, it
+/// says no more than the rule does.
+pub fn describe_task(repeat: &TaskRepeat, first: impl Into<Option<Date>>) -> String {
+    let first = first.into();
+    let words = || describe_from(first, &repeat.repeat);
     if !repeat.after_done {
         return words();
     }
@@ -70,6 +73,48 @@ pub fn describe_task(repeat: &TaskRepeat, first: Date) -> String {
             format!("{} after completion{until}", words.join(" "))
         }
         _ => format!("{}, after completion", words()),
+    }
+}
+
+/// How something repeats, for whoever finds it in the database and not on a page that knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repeats {
+    /// What people call that, such as `weekly`, if there is a word for it.
+    pub often: Option<&'static str>,
+    /// See [`describe_task`].
+    pub words: String,
+}
+
+/// What a value of the database says about how something repeats, whoever has written it down: the way that events and tasks
+/// have it, or only as a rule. Nothing if it is about something else, and no words if nobody can read it.
+pub fn repeats_in(value: &Value, first: Option<Date>) -> Option<Repeats> {
+    let repeat = match value {
+        Value::Object(all) if all.contains_key("type") => TaskRepeat::deserialize(value).ok()?,
+        Value::String(text) => {
+            let rule = text.trim();
+            let rule = rule.strip_prefix("RRULE:").unwrap_or(rule);
+            let is_rule = !rule.contains(char::is_whitespace) && part(rule, "FREQ").is_some();
+            let rule = is_rule.then(|| rule.to_owned())?;
+            TaskRepeat { repeat: Repeat::Rule { rule }, after_done: false }
+        }
+        _ => return None,
+    };
+    let words = Some(describe_task(&repeat, first)).filter(|words| words != UNREADABLE).unwrap_or_default();
+    Some(Repeats { often: often(&repeat.repeat), words })
+}
+
+/// Nothing for every second week, and nothing for several days of a week.
+fn often(repeat: &Repeat) -> Option<&'static str> {
+    let Repeat::Rule { rule } = repeat else { return None };
+    let is_each = part(rule, "INTERVAL").is_none_or(|every| every == "1");
+    let is_once =
+        ["BYDAY", "BYMONTHDAY", "BYMONTH"].iter().all(|days| !part(rule, days).is_some_and(|days| days.contains(',')));
+    match part(rule, "FREQ").filter(|_| is_each && is_once)? {
+        "DAILY" => Some("daily"),
+        "WEEKLY" => Some("weekly"),
+        "MONTHLY" => Some("monthly"),
+        "YEARLY" => Some("yearly"),
+        _ => None,
     }
 }
 
@@ -89,30 +134,11 @@ fn span(repeat: &Repeat) -> Result<Option<(Span, Option<Date>)>> {
     Ok(Some((span, until)))
 }
 
-/// The repeats that make sense for something that starts on this day, in words and as rules.
-pub fn common_repeats(day: Date) -> Vec<(String, String)> {
-    let weekday = WEEKDAYS[day.weekday().to_monday_zero_offset() as usize];
-    let nth = (day.day() - 1) / 7 + 1;
-    let is_last = day.day() + 7 > day.days_in_month();
-    let rules = [
-        Some("FREQ=DAILY".to_owned()),
-        Some(format!("FREQ=WEEKLY;BYDAY={weekday}")),
-        Some(format!("FREQ=WEEKLY;INTERVAL=2;BYDAY={weekday}")),
-        Some("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".to_owned()),
-        Some(format!("FREQ=MONTHLY;BYMONTHDAY={}", day.day())),
-        (nth <= 4).then(|| format!("FREQ=MONTHLY;BYDAY={nth}{weekday}")),
-        is_last.then(|| format!("FREQ=MONTHLY;BYDAY=-1{weekday}")),
-        Some(format!("FREQ=YEARLY;BYMONTH={};BYMONTHDAY={}", day.month(), day.day())),
-    ];
-    let when = When::Days { first: day, last: day };
-    let named = |rule: String| (describe(&when, &Repeat::Rule { rule: rule.clone() }), rule);
-    rules.into_iter().flatten().map(named).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use hub_protocol::calendar::{Anchor, DayRule, MoonPhase};
     use jiff::civil::date;
+    use serde_json::json;
 
     use super::*;
 
@@ -174,22 +200,38 @@ mod tests {
     }
 
     #[test]
+    fn a_value_of_the_database_says_how_something_repeats() {
+        let says = |value: Value, first| repeats_in(&value, first).map(|it| (it.often.unwrap_or_default(), it.words));
+        let sunday = Some(date(2027, 1, 3));
+        for (value, first, often, words) in [
+            (json!({ "type": "rule", "rule": "FREQ=WEEKLY;BYDAY=SU" }), None, "weekly", "Every Sunday"),
+            (json!({ "type": "rule", "rule": "FREQ=WEEKLY" }), sunday, "weekly", "Every Sunday"),
+            (json!({ "type": "rule", "rule": "FREQ=WEEKLY" }), None, "weekly", "Every week"),
+            (
+                json!({ "type": "rule", "rule": "FREQ=WEEKLY", "after_done": true }),
+                None,
+                "weekly",
+                "1 week after completion",
+            ),
+            (json!("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU"), None, "", "Every 2 weeks on Tuesday"),
+            (json!("FREQ=YEARLY"), None, "yearly", "Every year"),
+            (json!("FREQ=SOMETIMES"), None, "", ""),
+        ] {
+            assert_eq!(says(value.clone(), first), Some((often, words.to_owned())), "{value}");
+        }
+        for value in
+            [json!({ "type": "bike", "color": "red" }), json!("The rule is FREQ=WEEKLY"), json!("weekly"), json!(7)]
+        {
+            assert_eq!(says(value.clone(), None), None, "{value}");
+        }
+    }
+
+    #[test]
     fn a_task_and_an_event_repeat_in_the_same_words() {
         let kept = r#"{"type":"rule","rule":"FREQ=DAILY"}"#;
         let read: TaskRepeat = serde_json::from_str(kept).unwrap();
         assert_eq!((serde_json::to_string(&read).unwrap().as_str(), read.after_done), (kept, false));
         let read: Repeat = serde_json::from_str(r#"{"type":"rule","rule":"FREQ=DAILY","after_done":true}"#).unwrap();
         assert_eq!(read, Repeat::Rule { rule: "FREQ=DAILY".into() });
-    }
-
-    #[test]
-    fn common_repeats_follow_the_day() {
-        let names = |day| common_repeats(day).into_iter().map(|(name, _)| name).collect::<Vec<_>>();
-        let fourth = names(date(2026, 12, 25));
-        assert!(fourth.contains(&"Every month on the 4th Friday".into()));
-        assert!(fourth.contains(&"Every month on the last Friday".into()));
-        let fifth = names(date(2026, 12, 31));
-        assert!(!fifth.iter().any(|name| name.contains("4th") || name.contains("5th")));
-        assert!(fifth.contains(&"Every month on the last Thursday".into()));
     }
 }

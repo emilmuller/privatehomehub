@@ -32,9 +32,14 @@
 //! another offset than it was painted at: its nodes are kept, as painted,
 //! in an [`A11yStretch`], and done again moved by the scroll since, as its
 //! hitboxes are.
+//!
+//! Text has no nodes by itself. What it says is logged and done again as well,
+//! see [`crate::fast::said`].
 
 use crate::{
-    Bounds, FocusId, PaintIndex, Pixels, Point, PrepaintStateIndex, Window, point,
+    Bounds, FocusId, PaintIndex, Pixels, Point, PrepaintStateIndex, Window,
+    fast::said::{self, Said, Saying, SayingCheckpoint, Speaker},
+    point,
     window::a11y::{A11y, A11yActionListener, A11yNodeBuilder, A11ySubtreeBuilder},
 };
 use accesskit::{Action, NodeId};
@@ -103,6 +108,18 @@ pub(crate) enum Op {
     Focusable(NodeId, FocusId),
     /// A node claiming to be the active descendant of the focused node.
     ActiveDescendant(NodeId),
+    /// The same of the node with this focus handle, or of whatever is focused.
+    /// See [`stand_for`].
+    StandFor(NodeId, Option<FocusId>),
+    /// A list whose rows aren't all drawn. See [`stay_at_row`].
+    StaysAtRow(NodeId),
+    /// The node pushed before it speaks for the text in it, as the speaker at
+    /// this index of the frame's (see [`crate::fast::said`]).
+    Speaker(usize, accesskit::Role),
+    /// The text at this index of the frame's was said.
+    Text(usize),
+    /// An element that is hidden from assistive technology began or ended.
+    Hidden(bool),
 }
 
 /// What a window's accessibility tree builder logs, and last frame's log
@@ -140,6 +157,21 @@ pub(crate) struct A11yLog {
     /// Whether the next node finished keeps its children on replay; see
     /// [`finish_synthetic_children`].
     preserve_next_pop: bool,
+    /// What the texts of the frame said.
+    pub(crate) saying: Saying,
+    /// The list that is focused, if it said [`Op::StaysAtRow`] in this frame.
+    stays_at_row: Option<NodeId>,
+    /// The row of the focused list that is active in this frame.
+    active_row: Option<NodeId>,
+    /// The row that was active in a list when it was last drawn, without what
+    /// is in it.
+    last_row: Option<LastRow>,
+}
+
+struct LastRow {
+    list: NodeId,
+    id: NodeId,
+    node: accesskit::Node,
 }
 
 impl A11yLog {
@@ -186,8 +218,16 @@ impl A11yLog {
         }
     }
 
+    #[inline]
+    pub(crate) fn log(log: &mut Self, op: Op) {
+        if log.recording {
+            log.ops.push(op);
+        }
+    }
+
     /// Ends the frame's log, which becomes the last frame's.
     pub(crate) fn end_frame(log: &mut Self) {
+        log.saying.end_frame();
         mem::swap(&mut log.ops, &mut log.previous_ops);
         log.ops.clear();
     }
@@ -200,6 +240,76 @@ impl A11yLog {
     }
 }
 
+/// Makes the node pushed last, `node`, the active descendant of `list` if that
+/// is what is focused, and if no other one is it yet. Without a list, it takes
+/// the place of whatever is focused.
+pub(crate) fn stand_for(a11y: &mut A11y, node: NodeId, list: Option<FocusId>) {
+    A11yLog::log(&mut a11y.nodes.fast, Op::StandFor(node, list));
+    let nodes = &mut a11y.nodes;
+    let Some(list) = list else {
+        if nodes.has_node(node) {
+            nodes.active_descendant = Some(node);
+        }
+        return;
+    };
+    let focused = nodes.focus.and_then(|focus| a11y.focus_ids.get(&focus));
+    if focused == Some(&list)
+        && nodes.active_descendant.is_none()
+        && nodes.has_node(node)
+        && nodes.focus_is_ancestor_of_current()
+    {
+        nodes.set_active_descendant(node);
+        nodes.fast.active_row = Some(node);
+    }
+}
+
+/// Notes that `list` has an active row, whether it is drawn or not.
+pub(crate) fn stays_at_row(a11y: &mut A11y, list: NodeId) {
+    let nodes = &mut a11y.nodes;
+    A11yLog::log(&mut nodes.fast, Op::StaysAtRow(list));
+    if nodes.focus == Some(list) {
+        nodes.fast.stays_at_row = Some(list);
+    }
+}
+
+/// Once all nodes are there: if the focused list has an active row that isn't
+/// drawn, the last one that was takes its place, so that assistive technology
+/// doesn't go to the list in between.
+pub(crate) fn stay_at_row(nodes: &mut A11yNodeBuilder) {
+    let last = nodes.fast.last_row.take();
+    let list = nodes.fast.stays_at_row.take();
+    let Some(list) = list.filter(|_| nodes.focus == list) else {
+        return;
+    };
+    if let Some(id) = nodes.active_descendant {
+        // Not the entry of a menu that is open over the list.
+        if nodes.fast.active_row != Some(id) {
+            nodes.fast.last_row = last.filter(|last| last.list == list);
+            return;
+        }
+        let row = nodes.all_nodes.iter().find(|(node, _)| *node == id);
+        nodes.fast.last_row = row.map(|(_, node)| {
+            let mut node = node.clone();
+            node.clear_children();
+            LastRow { list, id, node }
+        });
+        return;
+    }
+    let Some(last) = last.filter(|last| last.list == list) else {
+        return;
+    };
+    if !nodes.has_node(last.id) {
+        let Some((_, list)) = nodes.all_nodes.iter_mut().find(|(node, _)| *node == list) else {
+            return;
+        };
+        list.push_child(last.id);
+        nodes.seen_ids.insert(last.id);
+        nodes.all_nodes.push((last.id, last.node.clone()));
+    }
+    nodes.active_descendant = Some(last.id);
+    nodes.fast.last_row = Some(last);
+}
+
 /// Starts logging a frame in which accessibility is active, keeping what
 /// the last frame left that is about to be cleared: the bounds of its
 /// nodes, its action listeners and, in debug builds, where its nodes came
@@ -209,6 +319,9 @@ pub(crate) fn begin_frame(a11y: &mut A11y) {
     log.recording = true;
     log.replay_open.clear();
     log.ops.clear();
+    log.saying.begin_frame();
+    log.stays_at_row = None;
+    log.active_row = None;
     mem::swap(&mut log.previous_bounds, &mut a11y.node_bounds);
     let mut counts: FxHashMap<NodeId, usize> = FxHashMap::default();
     log.previous_actions.clear();
@@ -235,6 +348,7 @@ pub(crate) struct A11yCheckpoint {
     children: usize,
     focus: Option<NodeId>,
     active_descendant: Option<NodeId>,
+    saying: SayingCheckpoint,
 }
 
 /// Takes a checkpoint of the tree being built, before [`crate::Window::transact`]
@@ -250,6 +364,7 @@ pub(crate) fn checkpoint(window: &Window) -> A11yCheckpoint {
             .map_or(0, |node| node.children().len()),
         focus: nodes.focus,
         active_descendant: nodes.active_descendant,
+        saying: said::checkpoint(&nodes.fast.saying),
     }
 }
 
@@ -281,6 +396,7 @@ pub(crate) fn rollback(window: &mut Window, checkpoint: A11yCheckpoint, ops_inde
     nodes.focus = checkpoint.focus;
     nodes.active_descendant = checkpoint.active_descendant;
     nodes.fast.ops.truncate(ops_index);
+    said::rollback(&mut nodes.fast.saying, checkpoint.saying);
 }
 
 /// Where the frame being drawn stands in its log, for a stretch of its
@@ -309,11 +425,14 @@ pub(crate) fn stale(a11y: &A11y) -> bool {
     }
 }
 
-/// What drawing a stretch again draws from: a log, the finished nodes its
-/// indices point into, and the bounds and debug information of its nodes.
+/// What drawing a stretch again draws from: a log, the finished nodes and the
+/// texts its indices point into, and the bounds and debug information of its
+/// nodes.
 struct Source<'a> {
     ops: &'a [Op],
     nodes: &'a [(NodeId, accesskit::Node)],
+    texts: &'a [Said],
+    speakers: &'a [Speaker],
     bounds: &'a FxHashMap<NodeId, Bounds<Pixels>>,
     #[cfg(debug_assertions)]
     info: &'a FxHashMap<NodeId, crate::window::a11y::debug::NodeDebugInfo>,
@@ -341,6 +460,8 @@ fn reuse_ops(window: &mut Window, range: Range<usize>) {
         return;
     }
     let ops = mem::take(&mut log.previous_ops);
+    let texts = mem::take(&mut log.saying.previous_texts);
+    let speakers = mem::take(&mut log.saying.previous_speakers);
     let bounds = mem::take(&mut log.previous_bounds);
     #[cfg(debug_assertions)]
     let info = mem::take(&mut log.previous_info);
@@ -349,6 +470,8 @@ fn reuse_ops(window: &mut Window, range: Range<usize>) {
         let source = Source {
             ops: ops_range,
             nodes: update.as_ref().map_or(&[], |update| &update.nodes),
+            texts: &texts,
+            speakers: &speakers,
             bounds: &bounds,
             #[cfg(debug_assertions)]
             info: &info,
@@ -363,6 +486,8 @@ fn reuse_ops(window: &mut Window, range: Range<usize>) {
     window.a11y.debug.last_tree_update = update;
     let log = &mut window.a11y.nodes.fast;
     log.previous_ops = ops;
+    log.saying.previous_texts = texts;
+    log.saying.previous_speakers = speakers;
     log.previous_bounds = bounds;
     #[cfg(debug_assertions)]
     {
@@ -446,11 +571,30 @@ fn replay(window: &mut Window, source: &Source, delta: Point<Pixels>) {
             }
             Op::Focusable(node, focus) => {
                 window.a11y.set_focusable(node, focus);
-                if focus.is_focused(window) {
+                // Not a read of the view around it, as asking the handle would be.
+                if window.focus == Some(focus) {
                     window.a11y.set_focus(node);
                 }
             }
             Op::ActiveDescendant(node) => window.a11y.set_active_descendant(node),
+            Op::StandFor(node, list) => stand_for(&mut window.a11y, node, list),
+            Op::StaysAtRow(list) => stays_at_row(&mut window.a11y, list),
+            Op::Speaker(at, role) => {
+                // Not if its node wasn't pushed.
+                let nodes = &mut window.a11y.nodes;
+                if nodes.fast.replay_open.last() == Some(&true)
+                    && let Some(speaker) = source.speakers.get(at)
+                {
+                    let depth = nodes.ids_stack.len();
+                    said::opened(&mut nodes.fast, depth, role, Some(speaker.clone()));
+                }
+            }
+            Op::Text(at) => {
+                if let Some(text) = source.texts.get(at) {
+                    said::say_at(window, text.clone(), delta);
+                }
+            }
+            Op::Hidden(hidden) => said::set_hidden(&mut window.a11y.nodes.fast, hidden),
         }
     }
     let log = &mut window.a11y.nodes.fast;
@@ -501,6 +645,8 @@ fn reuse_actions(window: &mut Window, range: Range<usize>) {
 pub(crate) struct A11yStretch {
     ops: Vec<Op>,
     nodes: Vec<(NodeId, accesskit::Node)>,
+    texts: Vec<Said>,
+    speakers: Vec<Speaker>,
     bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     #[cfg(debug_assertions)]
     info: FxHashMap<NodeId, crate::window::a11y::debug::NodeDebugInfo>,
@@ -527,6 +673,8 @@ pub(crate) fn capture(
     let mut stretch = A11yStretch {
         ops: Vec::with_capacity(ops.len()),
         nodes: Vec::new(),
+        texts: Vec::new(),
+        speakers: Vec::new(),
         bounds: FxHashMap::default(),
         #[cfg(debug_assertions)]
         info: FxHashMap::default(),
@@ -561,6 +709,15 @@ pub(crate) fn capture(
                 }
                 Op::Push(id)
             }
+            Op::Text(at) => {
+                stretch.texts.push(builder.fast.saying.texts.get(at)?.clone());
+                Op::Text(stretch.texts.len() - 1)
+            }
+            Op::Speaker(at, role) => {
+                let speaker = builder.fast.saying.speakers.get(at)?.clone();
+                stretch.speakers.push(speaker);
+                Op::Speaker(stretch.speakers.len() - 1, role)
+            }
             other => other,
         };
         stretch.ops.push(op);
@@ -580,6 +737,8 @@ pub(crate) fn carry(window: &mut Window, stretch: Option<&A11yStretch>, delta: P
     let source = Source {
         ops: &stretch.ops,
         nodes: &stretch.nodes,
+        texts: &stretch.texts,
+        speakers: &stretch.speakers,
         bounds: &stretch.bounds,
         #[cfg(debug_assertions)]
         info: &stretch.info,

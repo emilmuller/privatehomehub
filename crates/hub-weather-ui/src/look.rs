@@ -1,16 +1,12 @@
 //! What the sky behind everything else shows, and about what it looks like. That is there at once, until there is a picture
 //! of it, and it stays where nothing can draw one.
 
-use std::time::Duration;
-
 use gpui_kit::prelude::*;
 use gpui_kit::{Div, Pixels, Rgba, div, linear_color_stop, linear_gradient, px};
 use hub_dates::sun_height;
 use hub_sky::Weather;
 use hub_views::weather::timestamp;
 
-/// How long the glass takes to make room for the table.
-pub const UNFOLDS: Duration = Duration::from_millis(220);
 /// The distance of the glass from the sides of the sky.
 pub const ASIDE_GLASS: Pixels = px(12.);
 
@@ -63,11 +59,19 @@ impl Look {
             .absolute()
             .inset_0()
             .bg(linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(low, 0.9)))
-            .children(self.glass.map(|(high, aside, round)| {
-                let glass = div().absolute().left(aside).right(aside).bottom(aside).h(high).rounded(round);
-                glass.bg(gpui_kit::black().opacity(0.5))
-            }))
+            .children(self.glass.map(|(high, aside, round)| pane(high, aside, round)))
     }
+
+    /// The same for a picture that has only the sky in it.
+    pub fn without_glass(self) -> Self {
+        Self { glass: None, has_table: false, ..self }
+    }
+}
+
+/// The glass where nothing can draw a real one.
+pub fn pane(high: Pixels, aside: Pixels, round: Pixels) -> Div {
+    let glass = div().absolute().left(aside).right(aside).bottom(aside).h(high).rounded(round);
+    glass.bg(gpui_kit::black().opacity(0.5))
 }
 
 fn mix(a: Rgba, b: Rgba, far: f32) -> Rgba {

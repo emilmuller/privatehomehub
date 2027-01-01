@@ -183,14 +183,35 @@ pub fn add(
     }
 }
 
-/// Lets a model step in for others, after those that already do. The one for small jobs is not as good as the others, so
-/// it stays the last one.
+/// Lets a model step in for others, in the order of the ranking.
 pub fn step_in(settings: &mut AiSettings, name: String) {
-    if settings.standins.contains(&name) {
-        return;
+    if !settings.standins.contains(&name) {
+        settings.standins.push(name);
     }
-    let small = settings.standins.iter().position(|standin| Some(standin) == settings.small_model.as_ref());
-    settings.standins.insert(small.unwrap_or(settings.standins.len()), name);
+}
+
+/// The models, the best one first.
+pub fn ranked(settings: &AiSettings) -> Vec<&AiModel> {
+    let order = settings.ranking.as_deref().unwrap_or_default();
+    let mut all: Vec<_> = settings.models.iter().collect();
+    // What the hub has not ranked yet comes last.
+    all.sort_by_key(|model| order.iter().position(|name| *name == model.name).unwrap_or(usize::MAX));
+    all
+}
+
+/// Puts a model where another one is, and everything between them moves by one.
+pub fn rank(settings: &mut AiSettings, name: &str, there: &str) {
+    let mut order: Vec<String> = ranked(settings).into_iter().map(|model| model.name.clone()).collect();
+    let place = |one: &str| order.iter().position(|other| other == one);
+    let Some((from, to)) = place(name).zip(place(there)) else { return };
+    let moved = order.remove(from);
+    order.insert(to, moved);
+    settings.ranking = Some(order);
+}
+
+/// Whether somebody has changed the order that the hub suggests.
+pub fn is_own_order(settings: &AiSettings) -> bool {
+    settings.ranking.as_ref().is_some_and(|order| *order != settings.suggested)
 }
 
 /// Takes a model out, and everything that only it needed.
@@ -198,6 +219,7 @@ pub fn remove(settings: &mut AiSettings, name: &str) {
     settings.models.retain(|model| model.name != name);
     settings.standins.retain(|standin| standin != name);
     settings.uses.retain(|_, model| model != name);
+    settings.ranking.iter_mut().for_each(|order| order.retain(|model| model != name));
     if settings.small_model.as_deref() == Some(name) {
         settings.small_model = None;
     }
