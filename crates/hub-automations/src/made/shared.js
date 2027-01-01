@@ -2969,17 +2969,21 @@ const known = /* @__PURE__ */ new Map();
 /** Changes when there is another device, or when one is something else. */
 const news = new Source(0, void 0);
 const readNews = accessor(news, readable);
-/** Takes in what the host says about some devices. Returns those in code that are another object from now on. */
+/** Takes in what the host says about some devices. Returns the names in code that stand for another object from now on. */
 function hear(told) {
 	const isNew = [];
 	const partsOf = (real) => madeOf([...real?.rows.values() ?? []]).join();
 	let hasOtherParts = false;
 	for (const one of told) {
 		const real = known.get(one.id);
-		const [before, parts] = [real?.device, partsOf(real)];
+		const [before, name, parts] = [
+			real?.device,
+			real?.as,
+			partsOf(real)
+		];
 		if (real) real.hear(one);
 		else known.set(one.id, new Real(one));
-		if (known.get(one.id).device !== before) isNew.push(one.as);
+		if (known.get(one.id).device !== before || name !== one.as) isNew.push(one.as);
 		hasOtherParts ||= partsOf(known.get(one.id)) !== parts;
 	}
 	if (isNew.length || hasOtherParts) news.set(news.latest + 1);

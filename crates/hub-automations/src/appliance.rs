@@ -133,6 +133,9 @@ pub fn split(appliance: &Row, parts: &[&Row], command: &Command, turns_on: bool)
 /// The same for right now: whoever is offline is left out if others answer. Nobody does for a lamp that should go off and has
 /// no power. Bulbs that only get their power with this are told as well, although they need a moment.
 pub fn split_now(appliance: &Row, parts: &[&Row], command: &Command, turns_on: bool) -> Option<Vec<(String, Command)>> {
+    if !appliance.can.contains(&command.name) {
+        return None;
+    }
     let mut all = split(appliance, parts, command, turns_on);
     let is_there = |key: &str| parts.iter().any(|part| part.key == key && part.reachable);
     if is_without_power(appliance, parts) {

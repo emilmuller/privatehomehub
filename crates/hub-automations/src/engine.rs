@@ -79,6 +79,7 @@ pub(crate) enum Do {
     Files(Vec<RuleFile>),
     Hear(Vec<Told>),
     Gone(Vec<String>),
+    Replace { gone: Vec<String>, devices: Vec<Told> },
     Happened { device: String, row: String, event: String },
     Answered { order: u64, problem: Option<String> },
     Place(Option<(f64, f64)>),
@@ -129,6 +130,12 @@ impl Automations {
 
     pub fn gone(&self, devices: Vec<String>) {
         self.send(Do::Gone(devices));
+    }
+
+    /// Some are gone and others are there instead. Nothing is decided in between, so a plug that code knows by another name
+    /// now isn't told anything.
+    pub fn replace(&self, gone: Vec<String>, devices: Vec<Told>) {
+        self.send(Do::Replace { gone, devices });
     }
 
     /// Something happened at a part of a device, such as `pressed`.
@@ -573,6 +580,10 @@ impl<A: Around> Engine<A> {
                     self.forget_since(&told);
                     self.look_at_appliances(&told.rows.into_iter().map(|row| row.key).collect::<Vec<_>>());
                 }
+            }
+            Do::Replace { gone, devices } => {
+                self.take(Do::Gone(gone));
+                self.hear(devices);
             }
             Do::Happened { device, row, event } => {
                 self.each(|group| group.take::<Value>("happened", &json!([device, row, event])).map(drop));

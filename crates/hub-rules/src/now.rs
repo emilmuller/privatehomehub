@@ -95,6 +95,8 @@ fn device(row: &Row) -> Device {
         hidden: false,
         changed_at: Timestamp::now(),
         silent_since: None,
+        parts: None,
+        part_of: None,
     }
 }
 

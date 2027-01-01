@@ -10,6 +10,7 @@
 //! - `matter` makes something for people out of what a Matter device says, and orders for the device out of what people
 //!   want.
 //! - `automations` runs the rules that people and the assistant have written (`hub-automations`), also while the hub is gone.
+//! - `appliances` has lamps and other things that aren't smart themselves, and the plugs and bulbs that control them.
 //! - [`Backup`] is what the hub takes over from Home Assistant, so that nobody has to add their devices again, and
 //!   `recorded` adds what it knows about the past.
 //! - `examples/pretend.rs` is a smart home with devices that only exist in memory, to try things with.
@@ -17,6 +18,7 @@
 
 mod adding;
 mod air;
+mod appliances;
 mod automations;
 mod backup;
 mod firmware;
