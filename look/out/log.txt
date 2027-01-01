@@ -3,3 +3,4 @@
 04:22:07 built: 0
 04:24:04 did 1-start.ps1: 0
 04:25:12 did 2-names.ps1: 0
+04:42:49 did 3-open.ps1: 0

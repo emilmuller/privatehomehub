@@ -1,0 +1,13 @@
+--- settings
+5352 1920x48 at 0,1032 [Shell_TrayWnd] 
+13436 996x708 at 0,324 [GpuiFast::Window] Test copy: Settings   <- in front
+13436 776x640 at 572,181 [GpuiFast::Window] Test copy: Private Home Hub
+5728 420x192 at 589,449 [#32770] System Properties
+5352 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+2244 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+2244 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+13436 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+13436 362x172 at 1548,200 [GpuiFast::Window] Weather
+13436 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+13436 362x172 at 1548,564 [GpuiFast::Window] For you
+5352 1920x1080 at 0,0 [Progman] Program Manager
