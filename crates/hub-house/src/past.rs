@@ -465,12 +465,16 @@ fn compare(
 ) -> RulesPreview {
     let time = |at: i64| Timestamp::from_millisecond(at).unwrap_or_default();
     // If one of them took too long, the rest can't be compared.
-    let to = before.until.into_iter().chain(after.until).fold(to, i64::min);
+    let stopped_at = before.until.into_iter().chain(after.until).min();
+    let end = stopped_at.unwrap_or(to);
     let (mut before_rows, mut rows) = (before.rows, Vec::new());
     let mut all: Vec<_> =
         after.rows.into_iter().map(|(key, after)| (before_rows.remove(&key).unwrap_or_default(), key, after)).collect();
     all.extend(before_rows.into_iter().map(|(key, before)| (before, key, Default::default())));
-    for (before, key, after) in all {
+    for (mut before, key, mut after) in all {
+        for steps in [&mut before.steps, &mut after.steps] {
+            steps.retain(|step| step.at.as_millisecond() <= end);
+        }
         let files = || before.files.iter().chain(&after.files);
         let is_different = before.steps != after.steps;
         let known = if after.name.is_empty() { &before } else { &after };
@@ -483,7 +487,7 @@ fn compare(
     }
     let mut messages: Vec<(String, PreviewMessage)> = Vec::new();
     for (played, is_after) in [(before.messages, false), (after.messages, true)] {
-        for one in played.into_iter().filter(|one| is_seen(&one.file) && one.at < to) {
+        for one in played.into_iter().filter(|one| is_seen(&one.file) && one.at <= end) {
             let new =
                 PreviewMessage { at: time(one.at), to: one.whom, words: one.words, before: !is_after, after: is_after };
             let is_same = |(_, known): &&mut (String, PreviewMessage)| {
@@ -502,6 +506,7 @@ fn compare(
     RulesPreview {
         from: time(from),
         to: time(to),
+        stopped_at: stopped_at.map(time),
         rows,
         messages,
         problems: problems.map(|(_, words)| words).collect(),

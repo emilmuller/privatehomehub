@@ -252,6 +252,9 @@ pub struct AskPreview {
 pub struct Preview {
     pub from: Timestamp,
     pub to: Timestamp,
+    /// It took too long, and there is nothing after this moment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped_at: Option<Timestamp>,
     /// Those that the automation does something with, and those that are different because of it.
     pub devices: Vec<PreviewDevice>,
     pub messages: Vec<PreviewMessage>,
@@ -260,6 +263,13 @@ pub struct Preview {
     /// Of the home.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_zone: Option<String>,
+}
+
+impl Preview {
+    /// Until when it knows what would have happened.
+    pub fn end(&self) -> Timestamp {
+        self.stopped_at.unwrap_or(self.to)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

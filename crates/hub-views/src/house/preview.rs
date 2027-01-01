@@ -103,16 +103,16 @@ fn short_day(day: Date, today: Date) -> String {
     }
 }
 
-/// The days of a preview, the newest first.
+/// The days of a preview, the newest first. The ones after it was stopped aren't there.
 pub fn days(device: &PreviewDevice, preview: &Preview, zone: &TimeZone, region: &Region) -> Vec<Day> {
     let day_of = |at: Timestamp| zone.to_datetime(at).date();
     let (first, today) = (day_of(preview.from), day_of(preview.to));
     let mut days = Vec::new();
-    let mut day = today;
+    let mut day = day_of(preview.end());
     while day >= first {
         let next = day.saturating_add(1.day());
         let span = (start(day, zone), start(next, zone));
-        let of = |steps: &[PreviewStep]| stretches(steps, device, span, preview.to, region);
+        let of = |steps: &[PreviewStep]| stretches(steps, device, span, preview.end(), region);
         days.push(Day { label: short_day(day, today), before: of(&device.before), after: of(&device.after) });
         day = day.saturating_sub(1.day());
     }
@@ -121,9 +121,9 @@ pub fn days(device: &PreviewDevice, preview: &Preview, zone: &TimeZone, region: 
 
 /// For how many hours of a day a device was on, on average.
 fn hours(steps: &[PreviewStep], preview: &Preview) -> f64 {
-    let all = preview.to.duration_since(preview.from).as_secs_f64();
+    let all = preview.end().duration_since(preview.from).as_secs_f64();
     let on = steps.iter().enumerate().filter(|(_, step)| step.is_on == Some(true)).map(|(index, step)| {
-        let end = steps.get(index + 1).map_or(preview.to, |next| next.at);
+        let end = steps.get(index + 1).map_or(preview.end(), |next| next.at);
         end.duration_since(step.at).as_secs_f64()
     });
     if all > 0. { on.sum::<f64>() / all * 24. } else { 0. }
@@ -204,6 +204,19 @@ mod tests {
         assert_eq!(spans(&days[1].before), [(0., 0.25)]);
         assert!(days[2].is_different() && !days[1].is_different() && days[0].before.is_empty());
         assert_eq!(sum(&device, &preview()), "On for 4 h 30 min a day instead of 6 h");
+    }
+
+    /// What took too long ends earlier, and nobody mistakes its last day for today.
+    #[test]
+    fn a_replay_can_end_earlier() {
+        let zone = TimeZone::fixed(jiff::tz::offset(1));
+        let stopped = Preview { stopped_at: Some(at("2026-12-30T12:00")), ..preview() };
+        let after = steps(&[("2026-12-29T12:00", false), ("2026-12-30T06:00", true)]);
+        let device = PreviewDevice { kind: DeviceKind::Light, after, ..PreviewDevice::default() };
+        let days = days(&device, &stopped, &zone, &Region::from_locale("en-GB"));
+        assert_eq!(days.iter().map(|day| day.label.as_str()).collect::<Vec<_>>(), ["Yesterday", "Tue 29"]);
+        assert_eq!((days[0].after[0].from, days[0].after[0].to), (0.25, 0.5));
+        assert_eq!(sum(&device, &stopped), "On for 6 h a day");
     }
 
     #[test]

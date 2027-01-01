@@ -265,8 +265,11 @@ fn previewed(preview: &Preview, zone: &TimeZone) -> String {
     let mut lines = vec![format!(
         "## The last days, replayed\nFrom {} to {}, with the recorded readings and without what people set by hand.",
         at(preview.from, zone),
-        at(preview.to, zone)
+        at(preview.end(), zone)
     )];
+    if preview.stopped_at.is_some() {
+        lines.push("It took too long and stopped there. What comes after that isn't known.".into());
+    }
     lines.extend(preview.problems.iter().map(|problem| format!("- Problem: {problem}")));
     for device in preview.devices.iter().take(MOST_DEVICES) {
         lines.push(format!("- {}: {}", device.name, sum(device, preview)));

@@ -651,7 +651,8 @@ impl Automations {
         }
         let days = ask.days.unwrap_or(DAYS);
         let ask = Ask::Preview { files: files(&compiled(all)), about: vec![about], days };
-        let RulesPreview { from, to, rows, messages, problems } = self.0.plugins.ask_smart_home(&ask).await?;
+        let RulesPreview { from, to, stopped_at, rows, messages, problems } =
+            self.0.plugins.ask_smart_home(&ask).await?;
         let ids = Now::of(self).await;
         let device = |PreviewRow { key, name, kind, unit, before, after }| PreviewDevice {
             id: ids.row(&key),
@@ -664,7 +665,8 @@ impl Automations {
         };
         let mut devices: Vec<PreviewDevice> = rows.into_iter().map(device).collect();
         devices.sort_by_key(|device| !device.is_different);
-        Ok(Preview { from, to, devices, messages, problems, time_zone: self.0.family.time_zone().await? })
+        let time_zone = self.0.family.time_zone().await?;
+        Ok(Preview { from, to, stopped_at, devices, messages, problems, time_zone })
     }
 
     /// Tells the smart home about the rooms if they are different now, or if it has just come.

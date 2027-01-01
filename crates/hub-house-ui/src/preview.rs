@@ -63,10 +63,15 @@ pub fn draw(preview: &Preview, names: Option<Names>, cx: &App) -> Div {
     let nothing = (devices.is_empty() && messages.is_empty()).then(|| {
         div().text_body(&style).text_color(c.text_secondary).child("It wouldn't have done anything in this time.")
     });
+    let stopped = preview.stopped_at.map(|at| {
+        Notice::new(Tone::Info, "The replay isn't complete")
+            .text(format!("It took too long and stopped. It ends here: {}.", clock.when(at)))
+    });
     div()
         .flex()
         .flex_col()
         .gap(px(14.))
+        .children(stopped)
         .children(preview.problems.first().map(|problem| Notice::new(Tone::Caution, "Something went wrong").text(problem.clone())))
         .children(is_same.then(|| div().text_body(&style).child("Nothing would have been different in this time.")))
         .children(legend)

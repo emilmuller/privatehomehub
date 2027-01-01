@@ -325,6 +325,9 @@ pub struct RuleFile {
 pub struct RulesPreview {
     pub from: Timestamp,
     pub to: Timestamp,
+    /// It took too long, and there is nothing after this moment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped_at: Option<Timestamp>,
     pub rows: Vec<PreviewRow>,
     pub messages: Vec<PreviewMessage>,
     /// What went wrong in the files that somebody wants to change.
