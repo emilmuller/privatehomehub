@@ -19,12 +19,12 @@ use hub_protocol::house::{AUTOMATIC, Command, Device, DeviceKind, Layout, is_sam
 use uuid::Uuid;
 
 pub use adding::{AddStep, CodeKind, StepState, add_steps, grouped, kind_of_code, new_device};
-pub use appliances::{TYPES, Type, effect, made_of, noun};
+pub use appliances::{TYPES, Type, appliances_before, effect, made_of, noun};
 pub use firmware::{about_update, how_far, share_done};
 pub use graph::{Mark, Range, Span, exactly, in_their_unit, levels, marks, yes_or_no};
 pub use notes::{AtHome, Note, Weight, at_home, notes, warmth, warmth_inside};
 pub use plugins::how_it_is;
-pub use rooms::{Over, Room, arranged, dragged, groups, ideas, place_in, rooms, things, with_ids};
+pub use rooms::{Over, Room, arranged, back, dragged, groups, ideas, place_in, rooms, things, with_ids};
 pub use wishes::{SETTLES, ToSend, Wishes};
 pub use words::{by_click, how, how_beside, icon, is_busy, level, measure, plain, question, says_nothing};
 

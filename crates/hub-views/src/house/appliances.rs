@@ -1,6 +1,6 @@
 //! Lamps, heaters and everything else that a plug or bulbs control, in the words and pictures that people have for them.
 
-use hub_protocol::house::{Device, DeviceKind, Role, roles};
+use hub_protocol::house::{ChangeAppliance, Device, DeviceKind, Role, roles};
 use hub_words::listed;
 use uuid::Uuid;
 
@@ -112,6 +112,17 @@ pub fn effect(kind: DeviceKind, ids: &[Uuid], all: &[Device]) -> String {
     format!("{does} {they_move} to the page of the {it}.")
 }
 
+/// What makes the appliances as they are now again after this one, or a new one, gets these parts. Another one that a part
+/// belongs to now loses it, and gets it back with this.
+pub fn appliances_before(all: &[Device], id: Option<Uuid>, parts: &[Uuid]) -> Vec<(Uuid, ChangeAppliance)> {
+    let is_other = |one: &&Device| Some(one.id) == id || one.parts.iter().flatten().any(|part| parts.contains(part));
+    let now = |one: &Device| {
+        let change = ChangeAppliance { kind: Some(one.kind), what: Some(one.what.clone()), parts: one.parts.clone() };
+        (one.id, change)
+    };
+    all.iter().filter(|one| one.is_appliance()).filter(is_other).map(now).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -151,5 +162,21 @@ mod tests {
         assert!(of(&ids[1..]).starts_with("The lamp controls “Left” and “Right” together. They move"));
         let power = "The lamp controls “Left” and “Right”. “Plug” supplies the power and turns on automatically. They";
         assert!(of(&ids).starts_with(power));
+    }
+
+    #[test]
+    fn whoever_loses_a_part_gets_it_back() {
+        let id = Uuid::from_u128;
+        let lamp = |number: u128, parts: &[u128]| {
+            let parts: Vec<Uuid> = parts.iter().copied().map(id).collect();
+            device(json!({ "id": id(number), "kind": "light", "what": "floor_lamp", "parts": parts }))
+        };
+        let all = [lamp(1, &[11, 12]), lamp(2, &[21]), lamp(3, &[]), device(json!({ "id": id(11), "kind": "light" }))];
+        let of = |one: Option<Uuid>, parts: &[Uuid]| -> Vec<(Uuid, Option<Vec<Uuid>>)> {
+            appliances_before(&all, one, parts).into_iter().map(|(id, change)| (id, change.parts)).collect()
+        };
+        assert_eq!(of(None, &[id(99)]), [], "a new one that takes nothing from others");
+        assert_eq!(of(None, &[id(11)]), [(id(1), Some(vec![id(11), id(12)]))]);
+        assert_eq!(of(Some(id(3)), &[id(21)]), [(id(2), Some(vec![id(21)])), (id(3), Some(vec![]))]);
     }
 }

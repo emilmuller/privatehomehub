@@ -4,14 +4,17 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, AskHub, can_restore, did_not_work, failure};
-use hub_client::protocol::house::{ChangeAppliance, Device, DeviceKind, NewAppliance, Role as Does};
+use hub_app::{Account, AskHub, can_restore, can_undo, did_not_work, failure};
+use hub_client::{
+    Session,
+    protocol::house::{ChangeAppliance, Device, DeviceKind, NewAppliance, Role as Does},
+};
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Choice, Field, FormGroup, FormOption, Icon, Kind, Link, Notice, Picked, Reachable, StyledText,
     Tone, close_dialog, close_dialog_then, dialog_buttons, dialog_content_above, form_block, form_clickable, form_name, high,
     motion::Appears, open_dialog, region, smooth,
 };
-use hub_views::house::{self, TYPES, Type, effect, groups, made_of, noun};
+use hub_views::house::{self, TYPES, Type, appliances_before, effect, groups, made_of, noun};
 use uuid::Uuid;
 
 use crate::{
@@ -83,16 +86,30 @@ pub fn remove(appliance: &Device, cx: &mut App) {
 pub fn take_out(part: Uuid, cx: &mut App) {
     House::of(cx).update(cx, |house, cx| {
         let Some(appliance) = house.device(part).and_then(|part| house.device(part.part_of?)) else { return };
+        let before = ChangeAppliance { parts: appliance.parts.clone(), ..ChangeAppliance::default() };
         let parts = appliance.parts.into_iter().flatten().filter(|id| *id != part).collect();
         let change = ChangeAppliance { parts: Some(parts), ..ChangeAppliance::default() };
         let (session, id) = (Account::session(cx), appliance.id);
-        cx.ask(async move { session.change_appliance(id, &change).await }, |_, answer, cx| {
-            if let Err(error) = answer {
-                did_not_work("Couldn't remove the device.", &error, cx);
-            }
+        cx.ask(async move { session.change_appliance(id, &change).await }, move |_, answer, cx| match answer {
+            Ok(_) => can_undo_all(None, vec![(id, before)], cx),
+            Err(error) => did_not_work("Couldn't remove the device.", &error, cx),
         })
         .detach();
     });
+}
+
+/// Lets Ctrl+Z remove the one that somebody has just made, and make the others as they were.
+fn can_undo_all(made: Option<Uuid>, before: Vec<(Uuid, ChangeAppliance)>, cx: &mut App) {
+    let back = async move |session: Session| {
+        if let Some(made) = made {
+            session.remove_appliance(made).await?;
+        }
+        for (id, before) in before {
+            session.change_appliance(id, &before).await?;
+        }
+        Ok(())
+    };
+    can_undo(back, cx);
 }
 
 /// What controls an appliance, or the appliance that a device is a part of. A dialog makes room for what opens from it.
@@ -301,6 +318,7 @@ impl Form {
         let (session, kind, what, parts) = (Account::session(cx), self.kind(), self.what(), self.parts.clone());
         let all = self.house.read(cx).devices().unwrap_or_default();
         let (id, name, room) = (self.id, self.name.read(cx).value().trim().to_owned(), self.room(&all));
+        let before = appliances_before(&all, id, &parts);
         let saved = hub_app::online(cx, async move {
             match id {
                 Some(id) => {
@@ -314,7 +332,10 @@ impl Form {
             let saved = saved.await;
             this.update_in(cx, |this, window, cx| {
                 match saved {
-                    Ok(_) => close_dialog(window, cx),
+                    Ok(saved) => {
+                        can_undo_all(id.is_none().then_some(saved.id), before, cx);
+                        close_dialog(window, cx);
+                    }
                     Err(error) => (this.is_asked, this.trouble) = (false, Some(failure(&error, cx))),
                 }
                 cx.notify();
