@@ -308,6 +308,7 @@ impl Index {
     /// Lets the model read whatever it has not read yet, at half of the speed that it could.
     async fn read_meanings(&self) {
         let mut last = None;
+        let mut behind: Option<Instant> = None;
         loop {
             let places: Vec<Arc<Place>> = self.0.places.lock().values().cloned().collect();
             let mut left = false;
@@ -327,7 +328,13 @@ impl Index {
             }
             if error.is_some() {
                 tokio::time::sleep(MINUTE).await;
-            } else if !left {
+            } else if left {
+                behind.get_or_insert_with(Instant::now);
+            } else {
+                // That keeps the processor busy for a long time after much has come in, such as a whole mailbox.
+                if let Some(took) = behind.take().map(|since| since.elapsed()).filter(|took| *took > MINUTE) {
+                    tracing::info!(minutes = took.as_secs() / 60, "Everything new can be found by its meaning again");
+                }
                 self.0.unread.notified().await;
             }
             last = error;
