@@ -55,6 +55,10 @@ const AHEAD: SignedDuration = SignedDuration::from_mins(2);
 /// hour ago, so rules only hear of what is as new as this.
 const FRESH: SignedDuration = SignedDuration::from_secs(10);
 
+/// So long it takes to get into the network, to find everything there and to connect with one after the other. Until then,
+/// nobody has to hear that a device is offline.
+const TO_CONNECT: SignedDuration = SignedDuration::from_mins(15);
+
 #[derive(Debug, thiserror::Error)]
 pub enum SmartHomeError {
     #[error(transparent)]
@@ -123,6 +127,8 @@ pub(crate) struct Device {
     by_hand: BTreeMap<String, ByHand>,
     /// When the device was started, if it says so.
     started: Option<Timestamp>,
+    /// Since when this looks for it.
+    begun: Timestamp,
     /// Something is not in the store yet.
     pub is_new: bool,
     /// Something was not told yet.
@@ -147,6 +153,7 @@ impl Device {
             update: ForOne::default(),
             by_hand: BTreeMap::new(),
             started: None,
+            begun: Timestamp::now(),
             is_new: false,
             is_untold: false,
         };
@@ -168,6 +175,7 @@ impl Device {
             row.details.update_problem.clone_from(&self.update.problem);
             row.details.is_updating = self.update.is_going;
             row.details.is_stuck = self.contact.state == State::Silent && self.contact.is_there == Some(true);
+            row.details.connecting_until = self.contact.heard.is_none().then(|| self.begun + TO_CONNECT);
             row.details.by_hand = self.by_hand.get(&row.key).cloned();
             if row.details.by_hand.is_some() {
                 row.can.push(AUTOMATIC.into());

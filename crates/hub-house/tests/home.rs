@@ -104,12 +104,14 @@ async fn a_plug_is_switched_recorded_and_remembered() {
     let home = Home::open(folder.path(), &[(7, "Heater")]);
     let row = home.until("Heater", |_| true).await;
     assert!(!row.reachable && row.can.is_empty(), "nobody knows yet what it is");
+    assert!(row.details.connecting_until.is_some(), "nobody knows yet whether it's offline");
 
     // It has a button that says when it is pressed.
     let mut model = Model::switched("Plug", PLUG);
     model.values.set(1, 0x3B, 1, Value::Uint(0));
     let plug = home.add(7, model);
     let row = home.until("Heater", |row| row.reachable).await;
+    assert_eq!(row.details.connecting_until, None);
     assert_eq!((row.is_on, row.can.join(" ")), (Some(false), "on off".into()));
     let begun = Timestamp::now();
     // The history counts in milliseconds, and the plug answers sooner than that.

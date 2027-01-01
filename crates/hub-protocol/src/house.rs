@@ -128,6 +128,11 @@ impl Device {
         if is_triggered { Some(Danger::Alarm) } else { self.watches_for() }
     }
 
+    /// Whether nobody can say yet that it's offline, because the smart home has just begun to look for it.
+    pub fn is_connecting(&self) -> bool {
+        !self.reachable && self.details.connecting_until.is_some_and(|until| Timestamp::now() < until)
+    }
+
     /// What somebody can do when it's offline.
     pub fn help_if_offline(&self) -> &'static str {
         if self.details.is_stuck { RESTART_IT } else { "Check that it has power, or a battery that isn't empty." }
@@ -261,6 +266,9 @@ pub struct DeviceDetails {
     /// It is offline, but still in the network: it has stopped working and needs a restart.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_stuck: bool,
+    /// The smart home has just started or imported it, and looks for it. Only until then, it doesn't count as offline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connecting_until: Option<Timestamp>,
     /// The names of those that heat a room right now, for a thermostat that uses others for that.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub through: Vec<String>,

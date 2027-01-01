@@ -99,7 +99,7 @@ pub fn how(device: &Device, region: &Region) -> String {
         return "Not connected".into();
     }
     if !device.reachable {
-        return "Offline".into();
+        return if device.is_connecting() { "Connecting" } else { "Offline" }.into();
     }
     let unit = device.unit.as_deref();
     let state = || device.state.as_deref().map(plain).unwrap_or_default();

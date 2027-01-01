@@ -601,7 +601,9 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
 fn list(devices: &[Device], place: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let option = |device: &Device| {
         let how = match (device.silent_since, device.details.battery) {
-            (Some(moment), _) if !device.reachable => format!("Offline since {}", since(moment)),
+            (Some(moment), _) if !device.reachable && !device.is_connecting() => {
+                format!("Offline since {}", since(moment))
+            }
             (_, Some(left)) if house::is_low(left) => format!("Battery: {}%", left.round()),
             _ => house::how(device, region()),
         };

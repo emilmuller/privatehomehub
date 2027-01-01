@@ -134,14 +134,23 @@ pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
     let is_gone = |device: &&Device| {
         !device.reachable && !device.hidden && !device.details.is_updating && !is_offline_with_appliance(device, all)
     };
-    let gone = all.iter().filter(is_gone).filter(|device| device.plugin == OWN);
-    let gone = once_each(gone.filter(|device| is_news(device)).collect());
+    let (coming, gone): (Vec<&Device>, Vec<&Device>) =
+        all.iter().filter(is_gone).filter(|device| device.plugin == OWN).partition(|device| device.is_connecting());
+    let gone = once_each(gone.into_iter().filter(|device| is_news(device)).collect());
     if !gone.is_empty() {
         let words = match gone.as_slice() {
             [one] => format!("{} is offline", in_its_room(one)),
             all => format!("{} are offline", many(all.len(), "device", "devices")),
         };
         notes.push(note(Weight::Mind, "unlink", words, &gone));
+    }
+    let coming = once_each(coming);
+    if !coming.is_empty() {
+        let words = match coming.as_slice() {
+            [one] => format!("Connecting to {}", one.name),
+            all => format!("Connecting to {}", many(all.len(), "device", "devices")),
+        };
+        notes.push(note(Weight::Fine, "router", words, &coming));
     }
 
     let lamps = find(&|device| device.kind == DeviceKind::Light && is_on(device) && device.part_of.is_none());
@@ -279,11 +288,16 @@ mod tests {
             device(about)
         };
         let low = json!({ "details": { "battery": 9, "inside": inside } });
+        let soon = Timestamp::now() + SignedDuration::from_mins(1);
         let all = [
             part("Weather station", low.clone()),
             part("Weather station humidity", low),
             part("Plug", json!({ "reachable": false, "details": { "inside": uuid::Uuid::from_u128(2) } })),
             part("Lamp of a plugin", json!({ "reachable": false, "plugin": uuid::Uuid::from_u128(4) })),
+            part(
+                "New lamp",
+                json!({ "reachable": false, "details": { "inside": uuid::Uuid::from_u128(5), "connecting_until": soon } }),
+            ),
             part(
                 "Fan heater",
                 json!({ "reachable": false, "changed_at": "2026-06-01T00:00:00Z", "details": { "inside": uuid::Uuid::from_u128(3) } }),
@@ -291,7 +305,7 @@ mod tests {
         ];
         let notes = notes(&all, &Region::from_locale("nb-NO"));
         let said: Vec<&str> = notes.iter().map(|note| note.words.as_str()).collect();
-        assert_eq!(said, ["Weather station: battery low", "Plug is offline"]);
+        assert_eq!(said, ["Weather station: battery low", "Plug is offline", "Connecting to New lamp"]);
     }
 
     #[test]
