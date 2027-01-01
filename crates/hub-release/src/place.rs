@@ -15,9 +15,6 @@ pub enum Source {
 
 /// The app under the name that people download it by. It puts itself in place when they open it.
 const SETUP_FILE: &str = "PrivateHomeHubSetup.exe";
-/// What goes onto a memory card, so that a Home Assistant Green starts from it. `image.yml` makes it.
-const CARD_FILE: &str = "PrivateHomeHub-HomeAssistantGreen.img.xz";
-
 impl FromStr for Source {
     type Err = io::Error;
 
@@ -37,6 +34,9 @@ impl FromStr for Source {
 }
 
 impl Source {
+    /// What goes onto a memory card, so that a Home Assistant Green starts from it. `image.yml` makes it.
+    pub const CARD_FILE: &str = "PrivateHomeHub-HomeAssistantGreen.img.xz";
+
     /// Where people get the app who do not have it yet. Nothing if that is not a place that others can go to.
     pub fn app(&self) -> Option<Url> {
         self.file(SETUP_FILE)
@@ -44,7 +44,7 @@ impl Source {
 
     /// Where they get what goes onto a memory card.
     pub fn card(&self) -> Option<Url> {
-        self.file(CARD_FILE)
+        self.file(Self::CARD_FILE)
     }
 
     /// One of the scripts that install something on a computer without the app, such as `helper.sh`.

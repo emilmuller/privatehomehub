@@ -40,14 +40,20 @@ impl Welcome {
     pub(super) fn look_for_card(&self, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
             let secret = prepared().ok_or(std::io::ErrorKind::NotFound.into()).and_then(|prepared| prepared.make());
+            let mut had_trouble = false;
             loop {
                 let secret = secret.as_ref().map(Clone::clone).map_err(ToString::to_string);
                 let Ok(purpose) = this.read_with(cx, |this, _| this.card_for) else { return };
                 let look = cx.background_executor().spawn(async move {
-                    secret.and_then(|secret| prepare_card(&secret, purpose).map_err(|error| error.to_string()))
+                    let found =
+                        secret.and_then(|secret| prepare_card(&secret, purpose).map_err(|error| error.to_string()));
+                    (found, hub_setup::disks())
                 });
-                let found = look.await;
+                let (found, disks) = look.await;
                 let shown = this.update_in(cx, |this, _, cx| {
+                    if this.write.found(disks) {
+                        cx.notify();
+                    }
                     // Somebody has changed their mind in the meantime, so the card has to be written again.
                     if this.card_for != purpose {
                         return;
@@ -59,8 +65,13 @@ impl Welcome {
                         Ok(now) => (now, None),
                         Err(error) => (None, Some(error)),
                     };
-                    let has_changed = *before != now || this.trouble.is_some() != trouble.is_some();
+                    // What else went wrong, such as writing it, stays where people can read it.
+                    let has_changed = *before != now || had_trouble != trouble.is_some();
+                    had_trouble = trouble.is_some();
                     *before = now;
+                    if now == Some(CardIs::Ready) {
+                        this.write.is_ready();
+                    }
                     if !has_changed {
                         return;
                     }
@@ -259,10 +270,12 @@ impl Welcome {
             None => waiting("card", say("Waiting for the card…", "Waiting for the stick…"), cx).into_any_element(),
         };
         let next = cx.listener(|this, _, window, cx| this.go_to(Step::Arrives, window, cx));
-        let links = div().flex().flex_wrap().gap(px(16.)).children(
-            hub_release::card().map(|card| Link::new("file", "Download file", move |_, _, cx| cx.open_url(&card))),
-        );
-        column()
+        let next = Button::new("next", "Continue").primary().large().wide().disabled(!is_ready).on_click(next);
+        if let Some(disk) = self.write.goes_on() {
+            let text = "This takes about 10 minutes. You can keep using this computer in the meantime.";
+            return column().child(heading(format!("Writing to {disk}"), text, cx)).child(self.writing(cx));
+        }
+        let page = column()
             .child(heading(
                 "Install on a Home Assistant Green",
                 "Choose what happens to Home Assistant on the Green.",
@@ -270,11 +283,24 @@ impl Welcome {
             ))
             .child(self.notice(cx))
             .child(FormGroup::new().children(ways))
-            .child(smooth("replacing").in_gap(GAP).children(replacing))
-            .child(numbered(steps, cx))
-            .child(links.child(Link::new("imager", "Download Raspberry Pi Imager", |_, _, cx| cx.open_url(IMAGER))))
-            .child(state)
-            .child(Button::new("next", "Continue").primary().large().wide().disabled(!is_ready).on_click(next))
+            .child(smooth("replacing").in_gap(GAP).children(replacing));
+        if self.write.is_shown(is_ready) {
+            let used = (found == Some(CardIs::Used)).then_some(state);
+            return page.children(used).child(self.writing(cx));
+        }
+        if self.write.is_ours() {
+            return page.child(state).child(next).child(div().flex().children(self.write_again_link(cx)));
+        }
+        let file =
+            hub_release::card().map(|card| Link::new("file", "Download file", move |_, _, cx| cx.open_url(&card)));
+        let links = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(16.))
+            .children(file)
+            .child(Link::new("imager", "Download Raspberry Pi Imager", |_, _, cx| cx.open_url(IMAGER)))
+            .children(self.write_here_link(cx));
+        page.child(numbered(steps, cx)).child(links).child(state).child(next)
     }
 
     pub(super) fn arrives(&self, cx: &mut Context<Self>) -> Div {

@@ -3,7 +3,8 @@
 //! - [`install_app`] puts the app onto this computer. The file that people download, see `hub-installer`, unpacks the app
 //!   and lets it do this.
 //! - [`set_up_hub`] puts a hub onto this computer, or onto another one in the same network, such as a Raspberry Pi.
-//! - [`prepare_card`] prepares a memory card or a USB stick that a small computer starts from, which then is a hub.
+//! - [`write_disk`] writes the system of a hub onto a memory card or a USB stick.
+//! - [`prepare_card`] prepares it, so that the computer that starts from it is a hub that this app knows.
 //!   [`start_from_stick`] has Home Assistant OS start from such a stick.
 //! - [`keep_parts`] puts every part of the app into the Start menu, as an app of its own.
 //! - [`take_away`] removes all programs from this computer.
@@ -17,6 +18,7 @@
 
 mod app;
 mod card;
+mod disk;
 mod home_assistant;
 mod hub;
 #[cfg(windows)]
@@ -28,6 +30,9 @@ mod windows;
 
 pub use app::{has_hub, has_packages, install_app, is_installed, keep_entry, newer_app, take_away};
 pub use card::{CardFor, CardIs, prepare_card};
+pub use disk::{
+    Disk, WRITE_DISK, WRITES_DISKS, Writing, disks, forget_image, get_image, write_disk, write_disk_for_app,
+};
 pub use home_assistant::start_from_stick;
 pub use hub::{
     Done, Place, Stage, has_hub_for_here, has_hub_for_others, let_in, set_automatic, set_up_hub, sleeps,

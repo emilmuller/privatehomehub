@@ -356,6 +356,7 @@ opendal = { version = "0.60.0", default-features = false, features = ["executors
 # Group chats by RFC 9420. The feature brings the post-quantum ciphersuites, whose numbers are still a draft.
 libcrux-ml-dsa = { version = "0.0.13", default-features = false, features = ["mldsa65"] }
 libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
+lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "xz"] }
 openmls = { version = "0.10.0", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_libcrux_crypto = { version = "0.5.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_memory_storage = "0.7.0"

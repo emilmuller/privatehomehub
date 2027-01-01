@@ -15,7 +15,7 @@ use std::{
 use anyhow::{Context, bail, ensure};
 use clap::{Parser, Subcommand};
 use hub_blobs::Key;
-use hub_release::{Download, FROM, Fingerprint, Package, Part, Release, ReleaseKey, Sealed, TARGET, Version};
+use hub_release::{Download, FROM, Fingerprint, Package, Part, Release, ReleaseKey, Sealed, Source, TARGET, Version};
 use jiff::Timestamp;
 
 const RELEASE: &str = "release.json";
@@ -233,7 +233,9 @@ fn describe(folder: &Path, version: Version, news: &Path) -> anyhow::Result<()> 
     let (mut packages, mut extras) = (Vec::new(), Vec::new());
     for path in sorted(folder)? {
         match path.file_name().and_then(|name| name.to_str()) {
-            Some(file) if file.starts_with(EXTRA) && file.ends_with(ENDING) => extras.push(download(&path, file)?),
+            Some(file) if file.starts_with(EXTRA) && file.ends_with(ENDING) || file == Source::CARD_FILE => {
+                extras.push(download(&path, file)?);
+            }
             _ => packages.extend(read_package(&path)?),
         }
     }
@@ -318,6 +320,7 @@ mod tests {
         pack(Part::Hub, windows, &built, &out).unwrap();
         pack(Part::App, windows, &built, &out).unwrap();
         fs::write(out.join("PrivateHomeHubSetup.exe"), "").unwrap();
+        fs::write(out.join(Source::CARD_FILE), "a whole system").unwrap();
         let files = here.join("files");
         fs::create_dir_all(files.join("noise-cancellation")).unwrap();
         fs::write(files.join("noise-cancellation/noise.onnx"), "a model").unwrap();
@@ -338,7 +341,8 @@ mod tests {
         assert_eq!(release.news, ["Snow on the first page", "Faster"]);
         assert_eq!(release.packages.len(), 2);
         let names: Vec<&str> = release.extras.iter().map(|extra| extra.file.as_str()).collect();
-        assert_eq!(names, ["extra-diagrams-x86_64-pc-windows-msvc.tar.zst", "extra-noise-cancellation.tar.zst"]);
+        let [diagrams, noise] = ["extra-diagrams-x86_64-pc-windows-msvc.tar.zst", "extra-noise-cancellation.tar.zst"];
+        assert_eq!(names, [Source::CARD_FILE, diagrams, noise]);
         let hub = &release.package_for(Part::Hub, windows).unwrap().download;
         hub_release::unpack(&out.join(&hub.file), &here.join("programs")).unwrap();
         assert_eq!(fs::read_dir(here.join("programs")).unwrap().count(), 7);

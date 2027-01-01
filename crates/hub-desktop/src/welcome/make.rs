@@ -473,7 +473,7 @@ pub(super) async fn meet_new(
     Ok((hub, Some((link, details))))
 }
 
-fn sentence(words: &str) -> String {
+pub(super) fn sentence(words: &str) -> String {
     let words = capital(words.trim());
     if words.ends_with(['.', '!', '?']) { words.to_string() } else { format!("{words}.") }
 }

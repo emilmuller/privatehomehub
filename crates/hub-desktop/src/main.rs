@@ -59,6 +59,12 @@ fn main() {
     if installing::does(&mut asked) {
         return;
     }
+    if asked.first().is_some_and(|first| first == hub_setup::WRITE_DISK) {
+        if let Err(error) = hub_setup::write_disk_for_app(&asked[1..]) {
+            tracing::error!(%error, "nobody hears how writing the disk went");
+        }
+        return;
+    }
     let mut is = |what: &str| {
         let is = asked.first().is_some_and(|first| first == what);
         if is {

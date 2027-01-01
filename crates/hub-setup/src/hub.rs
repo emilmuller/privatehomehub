@@ -101,7 +101,7 @@ fn as_administrator(arguments: &[&str]) -> Result<()> {
 
 /// Somebody has answered the question of Windows with no.
 #[cfg(windows)]
-fn refused(error: std::io::Error) -> Error {
+pub(crate) fn refused(error: std::io::Error) -> Error {
     if error.raw_os_error() == Some(hub_service::WAS_REFUSED) { Error::Refused } else { error.into() }
 }
 
@@ -229,7 +229,8 @@ async fn get(target: &str, packages: Option<&Path>, to: &Path, heard: &(impl Fn(
     Ok(())
 }
 
-async fn find(packages: Option<&Path>) -> Result<(Source, hub_release::Sealed)> {
+/// The release of this version. `packages` is a folder that may have it.
+pub(crate) async fn find(packages: Option<&Path>) -> Result<(Source, hub_release::Sealed)> {
     if let Some(folder) = packages {
         let source = Source::Folder(folder.to_owned());
         if let Ok(sealed) = source.newest().await {

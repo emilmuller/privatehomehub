@@ -4,6 +4,7 @@ mod make;
 mod recover;
 mod restore;
 mod view;
+mod write;
 
 use std::{
     path::PathBuf,
@@ -43,6 +44,7 @@ use form::{Ask, Form};
 pub use make::PACKAGES;
 use make::{Making, STARTS_BY_ITSELF};
 use restore::Source;
+use write::Write;
 
 /// Where the copies are with which somebody can go on while their hub cannot be reached. Whoever has their hub on this very
 /// computer can start it, which helps them more.
@@ -109,6 +111,7 @@ pub struct Welcome {
     prepared: Option<String>,
     /// Whether that hub runs from the card or goes into the computer's own storage.
     card_for: CardFor,
+    write: Write,
     /// The computer has started from the stick.
     has_started: bool,
     /// Somebody wants to use a link although there are hubs to pick from.
@@ -318,6 +321,7 @@ impl Welcome {
             looks_for_card: None,
             prepared: None,
             card_for: CardFor::default(),
+            write: Write::default(),
             has_started: false,
             has_link: false,
             starts_by_itself: STARTS_BY_ITSELF,
@@ -483,6 +487,7 @@ impl Welcome {
         self.looks_here = (self.has_no_hub() && test_account().is_none()).then(|| self.look_here(window, cx));
         self.looks_for_computer = matches!(self.step, Step::There).then(|| self.look_for_computer(window, cx));
         self.prepared = card::secret();
+        self.write = Write::default();
         self.looks_for_card = match self.step {
             Step::Card(_) => Some(self.look_for_card(window, cx)),
             Step::Arrives => Some(self.look_for_prepared(window, cx)),
