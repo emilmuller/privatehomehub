@@ -35,6 +35,7 @@ mod program;
 mod recorded;
 mod secrets;
 mod store;
+mod unsaid;
 
 pub use backup::{Backup, BackupError};
 pub use home::{Matter, SmartHome, SmartHomeError};

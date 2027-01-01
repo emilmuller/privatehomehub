@@ -25,6 +25,10 @@ pub(crate) mod cluster {
     pub const INFORMATION: u32 = 0x28;
     pub const POWER_SOURCE: u32 = 0x2F;
     pub const DIAGNOSTICS: u32 = 0x33;
+    pub const SOFTWARE: u32 = 0x34;
+    pub const THREAD: u32 = 0x35;
+    pub const WIFI: u32 = 0x36;
+    pub const ETHERNET: u32 = 0x37;
     pub const BRIDGED: u32 = 0x39;
     pub const BUTTON: u32 = 0x3B;
     pub const CREDENTIALS: u32 = 0x3E;

@@ -202,10 +202,60 @@ fn rounded(value: f64) -> f64 {
     if value.abs() < 1e9 { (value * 1000.0).round() / 1000.0 } else { value }
 }
 
-/// Makes words out of a name in the standard: `LocalTemperature` becomes `Local temperature`.
-pub fn words(name: &str) -> String {
+/// How people write what the standard shortens or writes like any other word.
+const WRITTEN: [(&str, &str); 46] = [
+    ("Ac", "AC"),
+    ("Acl", "ACL"),
+    ("Addr", "address"),
+    ("Agc", "AGC"),
+    ("Bat", "battery"),
+    ("Ble", "Bluetooth"),
+    ("Bssid", "BSSID"),
+    ("Ca", "CA"),
+    ("Cca", "CCA"),
+    ("Co", "CO"),
+    ("Dest", "destination"),
+    ("Dns", "DNS"),
+    ("Dst", "DST"),
+    ("Err", "error"),
+    ("Evse", "EVSE"),
+    ("Fcs", "FCS"),
+    ("Hdr", "HDR"),
+    ("Hepa", "HEPA"),
+    ("Hvac", "HVAC"),
+    ("Icd", "ICD"),
+    ("Id", "ID"),
+    ("Ids", "IDs"),
+    ("Led", "LED"),
+    ("Mac", "MAC"),
+    ("Nocs", "NOCs"),
+    ("Ntp", "NTP"),
+    ("Ota", "OTA"),
+    ("Pin", "PIN"),
+    ("Pir", "PIR"),
+    ("Pm1", "PM1"),
+    ("Pm10", "PM10"),
+    ("Pm25", "PM2.5"),
+    ("Rfid", "RFID"),
+    ("Rms", "RMS"),
+    ("Rssi", "RSSI"),
+    ("Rtc", "RTC"),
+    ("Rx", "RX"),
+    ("Src", "source"),
+    ("Ssid", "SSID"),
+    ("Tc", "TC"),
+    ("Temp", "temperature"),
+    ("Tls", "TLS"),
+    ("Tx", "TX"),
+    ("Url", "URL"),
+    ("Utc", "UTC"),
+    ("WiFi", "Wi-Fi"),
+];
+
+/// The words that a name in the standard is made of: `LocalTemperature` is `Local` and `Temperature`.
+pub fn split(name: &str) -> Vec<String> {
     let letters: Vec<char> = name.chars().collect();
-    let mut words = String::with_capacity(name.len() + 8);
+    let mut parts: Vec<String> = Vec::new();
     for (at, letter) in letters.iter().enumerate() {
         let before = at.checked_sub(1).and_then(|before| letters.get(before)).copied().unwrap_or(' ');
         let is_followed_by_small = letters.get(at + 1).is_some_and(char::is_ascii_lowercase);
@@ -213,14 +263,39 @@ pub fn words(name: &str) -> String {
             && (before.is_ascii_lowercase()
                 || before.is_ascii_digit()
                 || (before.is_ascii_uppercase() && is_followed_by_small));
-        if begins {
-            words.push(' ');
+        match parts.last_mut() {
+            Some(part) if !begins => part.push(*letter),
+            _ => parts.push(letter.to_string()),
         }
+    }
+    parts
+}
+
+/// Makes words for people out of a name in the standard: `LocalTemperature` becomes `Local temperature`.
+pub fn words(name: &str) -> String {
+    let mut parts = split(name);
+    if let Some(at) = parts.windows(2).position(|two| two == ["Wi", "Fi"]) {
+        parts.splice(at..at + 2, ["WiFi".to_owned()]);
+    }
+    let mut words = String::with_capacity(name.len() + 8);
+    for part in parts {
+        let written = WRITTEN.iter().find(|(short, _)| *short == part).map(|(_, written)| *written);
         // `DC` stays as it is, while other words get small unless they are the first one.
-        if at > 0 && begins && is_followed_by_small {
-            words.push(letter.to_ascii_lowercase());
+        let is_word = part.chars().nth(1).is_some_and(|second| second.is_ascii_lowercase());
+        let word = match written {
+            Some(written) => written.to_owned(),
+            None if is_word => part.to_lowercase(),
+            None => part,
+        };
+        if words.is_empty() && name.starts_with(|first: char| first.is_ascii_uppercase()) {
+            let mut letters = word.chars();
+            words.extend(letters.next().map(|first| first.to_ascii_uppercase()));
+            words.push_str(letters.as_str());
         } else {
-            words.push(*letter);
+            if !words.is_empty() {
+                words.push(' ');
+            }
+            words.push_str(&word);
         }
     }
     words
@@ -312,6 +387,10 @@ mod tests {
         assert_eq!(words("LocalTemperature"), "Local temperature");
         assert_eq!(words("ACPhase1"), "AC phase1");
         assert_eq!(words("DC"), "DC");
-        assert_eq!(words("BatPercentRemaining"), "Bat percent remaining");
+        assert_eq!(words("BatPercentRemaining"), "Battery percent remaining");
+        assert_eq!(words("WiFiNetworkDiagnostics"), "Wi-Fi network diagnostics");
+        assert_eq!(words("SupportedWiFiBands"), "Supported Wi-Fi bands");
+        assert_eq!(words("VendorId"), "Vendor ID");
+        assert_eq!(split("WiFiBand"), ["Wi", "Fi", "Band"]);
     }
 }

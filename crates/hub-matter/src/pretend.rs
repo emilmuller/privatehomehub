@@ -21,6 +21,7 @@ use std::{
 
 pub use foreign::home_assistant;
 use futures::FutureExt;
+use hub_matter_standard::Standard;
 use rand_core::Rng;
 use rs_matter::{
     Matter,
@@ -577,7 +578,11 @@ impl<'a, 'm> Device<'a, 'm> {
 
     /// Tells everybody who has subscribed what has changed.
     fn tell(&self, to: &impl AttrChangeNotifier) {
-        let changed = std::mem::take(&mut self.model.borrow_mut().values.changed);
+        let mut changed = std::mem::take(&mut self.model.borrow_mut().values.changed);
+        changed.retain(|at| {
+            let known = Standard::get().cluster(at.cluster).and_then(|cluster| cluster.attribute(at.attribute));
+            !known.is_some_and(|known| known.is_silent)
+        });
         for Attribute { endpoint, cluster, .. } in &changed {
             self.is_changed(*endpoint, *cluster);
         }

@@ -176,7 +176,10 @@ async fn one_that_nobody_knows_shows_up_by_itself() {
 async fn a_device_that_is_gone_leaves_a_gap() {
     let folder = tempfile::tempdir().unwrap();
     let home = Home::open(folder.path(), &[(7, "Plug")]);
-    let plug = home.add(7, Model::switched("Plug", PLUG));
+    let mut model = Model::switched("Plug", PLUG);
+    // How well it receives Wi-Fi. It doesn't tell when that changes.
+    model.values.set(0, 0x36, 4, Value::Int(-50));
+    let plug = home.add(7, model);
     let row = home.until("Plug", |row| row.reachable).await;
     let since = Timestamp::now() - SignedDuration::from_secs(60);
     plug.fault(Fault::Silent);
@@ -192,6 +195,7 @@ async fn a_device_that_is_gone_leaves_a_gap() {
     assert_ne!(look.contact.state, ContactState::Connected);
 
     // It doesn't repeat what is still the same, and that is known again all the same.
+    plug.set(0, 0x36, 4, Value::Int(-70));
     plug.fault(Fault::None);
     home.matter.place(7, Some(plug.place));
     home.until("Plug", |row| row.reachable).await;
@@ -200,7 +204,13 @@ async fn a_device_that_is_gone_leaves_a_gap() {
     let graph = home.home.graph(id(&row), &AskGraph { to: Timestamp::now(), ..ask }).unwrap();
     let last = graph.moments.last().unwrap();
     assert_eq!((last.is_gone, &last.value), (false, &json!(false)), "{graph:?}");
-    let again = home.home.look(id(&row)).unwrap();
+    // Whoever looks at it gets the rest a moment later.
+    let again = soon(async || {
+        let again = home.home.look(id(&row)).unwrap();
+        let signal = again.values.iter().find(|value| value.key == "0/54/4").unwrap();
+        (signal.value.as_f64() == Some(-70.)).then_some(again)
+    });
+    let again = again.await;
     assert_eq!(again.values.len(), look.values.len());
     assert!(again.values.iter().zip(&look.values).all(|(again, before)| again.at > before.at));
 }

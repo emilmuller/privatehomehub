@@ -54,7 +54,7 @@ fn read(at: Attribute, value: &Value) -> Meaning {
 }
 
 /// What people call what most homes have. The standard's own words are for those who build devices.
-const PLAIN: [(u32, u32, &str); 34] = [
+const PLAIN: [(u32, u32, &str); 35] = [
     (cluster::ON_OFF, 0, "On"),
     (0x08, 0, "Level"),
     (0x300, 7, "Color temperature"),
@@ -89,10 +89,11 @@ const PLAIN: [(u32, u32, &str); 34] = [
     (0x5C, 2, "Carbon monoxide"),
     (0x5C, 3, "Battery warning"),
     (0x101, 0, "Lock"),
+    (cluster::WIFI, 4, "Signal strength"),
 ];
 
 /// The same for what values belong to.
-const PLAIN_GROUPS: [(u32, &str); 13] = [
+const PLAIN_GROUPS: [(u32, &str); 16] = [
     (cluster::ON_OFF, "On and off"),
     (0x08, "Level"),
     (0x300, "Color"),
@@ -106,6 +107,9 @@ const PLAIN_GROUPS: [(u32, &str); 13] = [
     (0x405, "Humidity"),
     (0x406, "Occupancy"),
     (cluster::YES_OR_NO, "Sensor"),
+    (cluster::THREAD, "Thread"),
+    (cluster::WIFI, "Wi-Fi"),
+    (cluster::ETHERNET, "Ethernet"),
 ];
 
 fn group(cluster: u32) -> String {

@@ -3,7 +3,7 @@
 
 use hub_house_line::Row;
 use hub_matter::{Attribute, Value};
-use hub_matter_standard::{Parts, Standard, words};
+use hub_matter_standard::{Parts, Standard, split, words};
 use hub_protocol::house::{DeviceDetails, DeviceKind};
 
 use super::{
@@ -154,7 +154,7 @@ fn can(names: &[&str]) -> Vec<String> {
 
 /// From one name in the standard to one word for programs: `SeekingCharger` is `seeking_charger`.
 fn word(name: &str) -> String {
-    words(name).to_lowercase().replace(' ', "_")
+    split(name).join("_").to_lowercase()
 }
 
 /// The name of a choice in the standard, such as `Running` for 1.

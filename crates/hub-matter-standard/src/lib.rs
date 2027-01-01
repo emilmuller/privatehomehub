@@ -15,7 +15,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 use serde::Deserialize;
 
-pub use meaning::{Meaning, words};
+pub use meaning::{Meaning, split, words};
 pub use unit::{Scale, Unit};
 pub use value::Value;
 
@@ -110,6 +110,11 @@ impl Cluster {
 
     pub fn event(&self, id: u32) -> Option<&Event> {
         self.events.iter().find(|one| one.id == id)
+    }
+
+    /// Whether some of its values change without the device saying so.
+    pub fn has_silent(&self) -> bool {
+        self.attributes.iter().any(|attribute| attribute.is_silent)
     }
 
     /// What the value of an attribute means.

@@ -35,6 +35,7 @@ use crate::{
     matter::{self, Order, Values},
     recorded::take_over,
     store::{Known, Last, Moves, Store, StoreError},
+    unsaid::Unsaid,
 };
 
 /// So much of what the devices last said is lost in a power cut at most. The history loses less.
@@ -93,6 +94,8 @@ pub(crate) struct Inner {
     pub guests: Guests,
     /// Somebody adds a device that may need the Thread network.
     pub wants_thread: Notify,
+    /// Somebody looks at a device.
+    pub looks: Notify,
     pub import: Import,
     pub folder: PathBuf,
 }
@@ -106,12 +109,13 @@ pub struct Matter {
 
 pub(crate) struct Device {
     pub known: Known,
-    contact: Contact,
+    pub contact: Contact,
     heard: Option<Timestamp>,
     pub values: Values,
     /// Which of them it doesn't have to say again after a break, if they are still the same.
     versions: Arc<Versions>,
     happened: VecDeque<Happened>,
+    pub unsaid: Unsaid,
     /// As the hub last heard of them.
     pub rows: Vec<Row>,
     /// The newer software that there is for it, and whether it gets it right now.
@@ -121,9 +125,9 @@ pub(crate) struct Device {
     /// When the device was started, if it says so.
     started: Option<Timestamp>,
     /// Something is not in the store yet.
-    is_new: bool,
+    pub is_new: bool,
     /// Something was not told yet.
-    is_untold: bool,
+    pub is_untold: bool,
 }
 
 impl Device {
@@ -139,6 +143,7 @@ impl Device {
             values,
             versions: last.versions.into(),
             happened: last.happened.into(),
+            unsaid: Unsaid::default(),
             rows: Vec::new(),
             update: ForOne::default(),
             by_hand: BTreeMap::new(),
@@ -264,6 +269,7 @@ impl SmartHome {
             rules: Rules::default(),
             guests,
             wants_thread: Notify::new(),
+            looks: Notify::new(),
             import: Import::default(),
             folder: folder.to_owned(),
         }));
@@ -409,7 +415,9 @@ impl SmartHome {
         mut heard: mpsc::UnboundedReceiver<Heard>,
         until: impl Future<Output = ()>,
     ) {
-        tokio::pin!(until);
+        let devices = matter.devices.clone();
+        let unsaid = self.ask_unsaid(&devices);
+        tokio::pin!(until, unsaid);
         *self.0.matter.write() = Some(matter);
         let (mut tell, mut keep) = (interval(TELL_EVERY), interval(KEEP_EVERY));
         for ticks in [&mut tell, &mut keep] {
@@ -424,6 +432,7 @@ impl SmartHome {
                 () = &mut until => break,
                 _ = tell.tick() => self.tell_who_looks(),
                 _ = keep.tick() => self.keep(),
+                never = &mut unsaid => match never {},
             }
         }
         *self.0.matter.write() = None;
@@ -457,6 +466,7 @@ impl SmartHome {
         match heard {
             Heard::Said { mut said, is_all, versions, .. } => {
                 if is_all {
+                    device.unsaid.connected(&device.values, &said, at);
                     said.extend(device.values.still(&versions, &said));
                 }
                 device.versions = versions;
@@ -475,7 +485,7 @@ impl SmartHome {
 
     /// Tells the hub and the rules what is different about a device. Nobody else can change anything meanwhile, so news come
     /// in the order in which they are true.
-    fn show(&self, device: &mut Device) {
+    pub(crate) fn show(&self, device: &mut Device) {
         let news = device.see_again();
         if news.is_empty() {
             return;
@@ -487,15 +497,16 @@ impl SmartHome {
         self.0.rules.hear(told(device).into_iter().chain(lamps).collect());
     }
 
-    fn said(&self, device: &mut Device, said: Vec<Said>, is_all: bool, at: Timestamp) {
+    /// Takes in what a device says or repeats.
+    pub(crate) fn said(&self, device: &mut Device, said: Vec<Said>, repeats: bool, at: Timestamp) {
         const RUNS_FOR: (u16, u32, u32) = (0, matter::cluster::DIAGNOSTICS, 2);
         device.heard = Some(at);
         let id = device.known.id.to_string();
         for said in said {
             for (series, reading) in matter::readings(&id, &said) {
-                // After a break, a device repeats all that it has. What is the same as before is nothing new.
+                // What is the same as before is nothing new.
                 let is_known = || self.0.history.latest(&series).is_some_and(|last| last.reading == reading);
-                if !(is_all && is_known()) {
+                if !(repeats && is_known()) {
                     self.0.history.record(&series, at, reading);
                 }
             }
@@ -616,13 +627,16 @@ impl SmartHome {
         self.0.rules.take_messages()
     }
 
-    /// Everything about one device.
+    /// Everything about one device. What it doesn't tell by itself comes a moment later, as news.
     pub fn look(&self, id: Uuid) -> Result<Inside, SmartHomeError> {
-        let devices = self.0.devices.lock();
-        let Some(device) = devices.get(&id) else {
+        let mut devices = self.0.devices.lock();
+        let Some(device) = devices.get_mut(&id) else {
             let made = self.0.rules.look(id).or_else(|| self.0.guests.look(id));
             return made.map_or_else(|| refused(NO_LONGER), Ok);
         };
+        if device.unsaid.is_looked_at(Timestamp::now()) {
+            self.0.looks.notify_one();
+        }
         let mut about = matter::about(&device.values);
         let added = device.known.added_at;
         about.push(Fact::new("Added", added.strftime("%-d %B %Y").to_string()));
