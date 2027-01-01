@@ -18,6 +18,10 @@ use crate::house::{MATTER, Registered, WAITS};
 /// More than any message of Matter.
 const LONGEST: usize = 2048;
 
+/// Where devices reach this home. After a restart, they go on sending there. If another program has it, any port does, and
+/// then they learn the new one with the first message.
+pub(crate) const OWN_PORT: u16 = 25540;
+
 /// Messages to devices and from them.
 pub(crate) struct Lan {
     six: Option<UdpSocket>,
@@ -27,8 +31,12 @@ pub(crate) struct Lan {
 impl Lan {
     /// A computer may have only one of the two kinds of addresses.
     pub async fn open() -> io::Result<Self> {
-        let six = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).await;
-        let four = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await;
+        let open = async |address: IpAddr| match UdpSocket::bind((address, OWN_PORT)).await {
+            Ok(socket) => Ok(socket),
+            Err(_) => UdpSocket::bind((address, 0)).await,
+        };
+        let six = open(Ipv6Addr::UNSPECIFIED.into()).await;
+        let four = open(Ipv4Addr::UNSPECIFIED.into()).await;
         match (six, four) {
             (Err(error), Err(_)) => Err(error),
             (six, four) => Ok(Self { six: six.ok(), four: four.ok() }),

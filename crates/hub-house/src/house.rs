@@ -17,7 +17,7 @@ use hub_thread::{Host, Join, Network, Pinger, Port, Socket, State as ThreadState
 use tokio::sync::{mpsc, watch};
 
 use crate::{
-    lan::{Lan, look_around, place_of},
+    lan::{Lan, OWN_PORT, look_around, place_of},
     network::{InThread, Messages},
 };
 
@@ -160,7 +160,7 @@ impl House {
     pub async fn join(&self, antenna: Port, join: Join) -> Result<Network, HouseError> {
         let network = Network::join(antenna, join).await?;
         let messages = Arc::<Messages>::default();
-        let socket = network.open(0).await?;
+        let socket = network.open(OWN_PORT).await?;
         let _ = self.threads.send(Thread { socket, state: network.state(), messages: messages.clone() });
         let lookout = network.lookout();
         self.in_network.send_replace(Some(InThread {

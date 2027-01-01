@@ -59,3 +59,9 @@ Changed: `rs-matter-transport/src/exchange.rs`.
 After a restart, many devices are asked at once, and some say that they're busy. They are asked again a moment later, so nobody has to read about it.
 
 Changed: `rs-matter-sc/src/case/initiator.rs`.
+
+## A session can go on after a restart
+
+`Sessions::keep` returns what is needed for that, and `Sessions::go_on` takes it: the keys, the numbers of both sides, and the counters in both directions. The device doesn't notice anything. That's only safe if nobody sends anything between the two, and if each is used once, because no two messages with the same key may ever have the same counter.
+
+Changed: `rs-matter-transport/src/session.rs`, `rs-matter-transport/src/dedup.rs`.

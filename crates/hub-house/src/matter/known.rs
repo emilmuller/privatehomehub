@@ -6,6 +6,9 @@ use jiff::Timestamp;
 
 use super::{COMMANDS, FEATURES, cluster};
 
+/// For how many seconds a device has been running.
+pub const RUNS_FOR: Attribute = Attribute { endpoint: 0, cluster: cluster::DIAGNOSTICS, attribute: 2 };
+
 /// What a device last said of each of its values, and when.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Values(pub BTreeMap<Attribute, (Value, Timestamp)>);
@@ -20,6 +23,8 @@ impl Values {
         let said: BTreeSet<_> = said.iter().map(|one| (one.attribute.endpoint, one.attribute.cluster)).collect();
         let is_same =
             |at: &Attribute| versions.has(at.endpoint, at.cluster) && !said.contains(&(at.endpoint, at.cluster));
+        // This one goes on by itself, and was only right when the device said it.
+        let is_same = |at: &Attribute| *at != RUNS_FOR && is_same(at);
         let same = self.0.iter().filter(|(at, _)| is_same(at));
         same.map(|(at, (value, _))| Said { attribute: *at, value: value.clone() }).collect()
     }

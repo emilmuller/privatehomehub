@@ -43,6 +43,24 @@ impl RxCtrState {
         }
     }
 
+    /// What [`Self::go_on`] takes after a restart, if anything was received.
+    pub(crate) const fn kept(&self) -> Option<(u32, u32)> {
+        if self.synced {
+            Some((self.max_ctr, self.ctr_bitmap))
+        } else {
+            None
+        }
+    }
+
+    /// The state from before a restart, so that nobody can send again what was received then.
+    pub(crate) const fn go_on((max_ctr, ctr_bitmap): (u32, u32)) -> Self {
+        Self {
+            max_ctr,
+            ctr_bitmap,
+            synced: true,
+        }
+    }
+
     /// Create a state for a peer whose counter is not known yet: the first message
     /// received is accepted and synchronizes the state to its counter (see `post_recv`).
     pub const fn new_unsynced() -> Self {

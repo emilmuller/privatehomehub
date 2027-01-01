@@ -29,7 +29,7 @@ use rs_matter::{
     transport::{
         exchange::Exchange,
         network::{Address, NoNetwork},
-        session::PeerMrpParams,
+        session::{KeptSession, PeerMrpParams},
     },
 };
 use serde::{Deserialize, Serialize};
@@ -71,6 +71,9 @@ const BEGIN_ANYWAY: Duration = Duration::from_secs(8);
 
 /// So much later a device that sleeps gets in line for that. Then all others are before it.
 const SLEEPERS_LATER: Duration = Duration::from_millis(500);
+
+/// After a restart, a connection goes on as soon as the home is in the network again, which takes at most this long.
+const UNTIL_IN_NETWORK: Duration = Duration::from_secs(30);
 
 /// A device that has said something in this time has its power.
 const JUST_NOW: Duration = Duration::from_secs(2);
@@ -219,6 +222,7 @@ impl Default for Contact {
 
 type Answer<T> = oneshot::Sender<Result<T, MatterError>>;
 type Updated = oneshot::Sender<Result<(), UpdateError>>;
+type Rested = oneshot::Sender<Zeroizing<Vec<u8>>>;
 
 enum Job {
     Follow { node: u64, after: Option<u64>, known: Versions },
@@ -230,6 +234,7 @@ enum Job {
     Invite { node: u64, made: (u16, u16), answer: Answer<Invitation> },
     Add { new: Box<New>, steps: mpsc::UnboundedSender<Step>, answer: oneshot::Sender<Result<(), AddError>> },
     Update { node: u64, firmware: Firmware, steps: mpsc::UnboundedSender<UpdateStep>, answer: Updated },
+    Rest { answer: Rested },
 }
 
 /// The controller of a home. The connections end when the last copy of it is dropped.
@@ -266,10 +271,21 @@ impl Controller {
                 Err(error) => return drop(began.send(Err(error))),
             };
             let _ = began.send(Ok(()));
+            let mut devices = HashMap::new();
             matter.with_state(|state| {
                 memory::read(&memory.known).into_iter().for_each(|one| state.resumption.insert_or_update(one));
+                for one in memory::read_connections(&memory.connections) {
+                    if one.fab_idx == index && state.sessions.go_on(&one).is_ok() {
+                        let device = Device::new(one.peer_nodeid);
+                        device.goes_on.set(true);
+                        devices.insert(one.peer_nodeid, Rc::new(device));
+                    }
+                }
             });
-            let (devices, begins) = (RefCell::default(), Semaphore::new(BEGIN_TOGETHER));
+            if !devices.is_empty() {
+                tracing::info!(count = devices.len(), "Going on with the connections from before the restart");
+            }
+            let (devices, begins) = (RefCell::new(devices), Semaphore::new(BEGIN_TOGETHER));
             let (radio, to_radio) = Radio::new();
             let out = Out { to_devices: wire.to_devices, to_radio };
             let from = In::new(wire.from_devices, radio.pieces.clone());
@@ -380,6 +396,14 @@ impl Controller {
         self.ask(|answer| Job::Command { node, command, answer }).await
     }
 
+    /// Ends, without the devices noticing. What this returns is for [`Memory::connections`] the next time, so that
+    /// everything goes on if that is soon. Nobody can do anything with this controller any more.
+    pub async fn rest(&self) -> Zeroizing<Vec<u8>> {
+        let (answer, answered) = oneshot::channel();
+        let _ = self.jobs.send(Job::Rest { answer });
+        answered.await.unwrap_or_default()
+    }
+
     async fn ask<T>(&self, job: impl FnOnce(Answer<T>) -> Job) -> Result<T, MatterError> {
         let (answer, answered) = oneshot::channel();
         self.jobs.send(job(answer)).map_err(|_| MatterError::Closed)?;
@@ -426,6 +450,8 @@ pub(crate) struct Device {
     order: Mutex<()>,
     reads: Semaphore,
     is_followed: Cell<bool>,
+    /// Its connection is from before a restart, and nothing else has happened with it yet.
+    goes_on: Cell<bool>,
     subscription: Cell<Option<u32>>,
     is_subscribing: Cell<bool>,
     last_heard: Cell<Instant>,
@@ -451,6 +477,7 @@ impl Device {
             order: Mutex::new(()),
             reads: Semaphore::new(READS),
             is_followed: Cell::new(false),
+            goes_on: Cell::new(false),
             subscription: Cell::new(None),
             is_subscribing: Cell::new(false),
             last_heard: Cell::new(Instant::now()),
@@ -482,8 +509,29 @@ pub(crate) struct Home<'a, C> {
 }
 
 impl<C: Crypto> Home<'_, C> {
-    async fn run(self, out: Out, from: In, mut jobs: mpsc::UnboundedReceiver<Job>) {
-        let home = &self;
+    async fn run(self, out: Out, from: In, jobs: mpsc::UnboundedReceiver<Job>) {
+        if let Some(answer) = self.work(out, from, jobs).await {
+            // Nothing is sent any more, which would count as another message.
+            let _ = answer.send(memory::write_connections(self.connections()));
+        }
+    }
+
+    /// Those that work, and whose device says by itself what changes.
+    fn connections(&self) -> Vec<KeptSession> {
+        let devices = self.devices.borrow();
+        let works = |device: &&Rc<Device>| device.subscription.get().is_some() || device.goes_on.get();
+        let all = devices.values().filter(works).filter_map(|device| {
+            self.matter.with_state(|state| {
+                let session = state.sessions.get_for_node(self.index, device.node)?.id();
+                state.sessions.keep(session)
+            })
+        });
+        all.collect()
+    }
+
+    /// Until nobody needs it any longer. Returns where to say that, if somebody wants to know.
+    async fn work(&self, out: Out, from: In, mut jobs: mpsc::UnboundedReceiver<Job>) -> Option<Rested> {
+        let home = self;
         let mut transport = pin!(home.matter.run(&home.crypto, out, from, NoNetwork));
         let mut working: FuturesUnordered<LocalBoxFuture<'_, ()>> = FuturesUnordered::new();
         for _ in 0..LISTENERS {
@@ -496,18 +544,20 @@ impl<C: Crypto> Home<'_, C> {
                     if let Err(error) = ended {
                         tracing::warn!(%error, "The connection to the Matter devices has ended");
                     }
-                    return;
+                    return None;
                 }
                 Some(()) = working.next() => {}
                 job = jobs.recv() => {
-                    let Some(job) = job else { return };
-                    home.begin(job, &mut |work| working.push(work));
+                    if let Some(answer) = home.begin(job?, &mut |work| working.push(work)) {
+                        return Some(answer);
+                    }
                 }
             }
         }
     }
 
-    fn begin<'h>(&'h self, job: Job, work: &mut dyn FnMut(LocalBoxFuture<'h, ()>)) {
+    /// Returns who waits for the end, if that was the job.
+    fn begin<'h>(&'h self, job: Job, work: &mut dyn FnMut(LocalBoxFuture<'h, ()>)) -> Option<Rested> {
         match job {
             Job::Follow { node, after, known } => {
                 let device = self.device(node);
@@ -556,7 +606,9 @@ impl<C: Crypto> Home<'_, C> {
                 };
                 work(update.boxed_local());
             }
+            Job::Rest { answer } => return Some(answer),
         }
+        None
     }
 
     /// Has nothing to do with a device any longer.
@@ -795,21 +847,34 @@ impl<C: Crypto> Home<'_, C> {
     /// Keeps in touch with a device for as long as somebody wants that.
     async fn follow(&self, device: Rc<Device>) {
         let mut failed = 0_u32;
+        if device.goes_on.get() {
+            // The values are right, because it would have said a change until somebody hears it.
+            device.is_subscribing.set(true);
+            self.contact(&device, |contact| contact.state = State::Connected);
+        }
         while device.is_followed.get() {
             let Some(place) = *device.place.borrow() else {
+                if device.goes_on.get() && timeout(UNTIL_IN_NETWORK, device.news.notified()).await.is_ok() {
+                    continue;
+                }
+                device.goes_on.set(false);
+                device.is_subscribing.set(false);
                 self.contact(&device, |contact| contact.state = State::NotFound);
                 device.news.notified().await;
                 continue;
             };
+            // It doesn't know that there was a restart. So it's connected, and is only asked again for what nobody heard.
+            let goes_on = device.goes_on.get();
             self.contact(&device, |contact| {
                 // It stays silent for whoever looks until it really answers.
-                if contact.state != State::Silent {
+                if contact.state != State::Silent && !goes_on {
                     contact.state = State::Connecting;
                 }
             });
             device.is_subscribing.set(true);
-            let subscribed = self.begin_in_turn(place.pace.sleeps(), self.subscribe(&device)).await;
+            let subscribed = self.begin_in_turn(place.pace.sleeps() && !goes_on, self.subscribe(&device)).await;
             device.is_subscribing.set(false);
+            device.goes_on.set(false);
             match subscribed {
                 Ok(every) => {
                     failed = 0;

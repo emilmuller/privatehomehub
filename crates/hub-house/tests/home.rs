@@ -10,7 +10,7 @@ use data_encoding::BASE64;
 use hub_house::{Around, Matter, Moves, Node, SmartHome};
 use hub_house_line::{Appliance, Guest, GuestNow, News, Offer, Row, RuleFile};
 use hub_matter::{
-    Controller, Keys, Packets, Value,
+    Controller, Keys, Memory, Packets, Value,
     pretend::{CODE, Fault, Model, Network, Pretend, Unboxed, Updates, firmware},
 };
 use hub_protocol::house::{
@@ -39,6 +39,11 @@ struct Home {
 
 impl Home {
     fn open(folder: &Path, names: &[(u64, &str)]) -> Self {
+        Self::open_with(folder, names, Network::new().0, Keys::new().unwrap(), Memory::default())
+    }
+
+    /// With devices that were there before.
+    fn open_with(folder: &Path, names: &[(u64, &str)], network: Network, keys: Keys, memory: Memory) -> Self {
         let filter = tracing_subscriber::EnvFilter::from_default_env();
         let _ = tracing_subscriber::fmt().with_env_filter(filter).with_test_writer().try_init();
         // What one before it has begun ends a moment after it.
@@ -52,10 +57,8 @@ impl Home {
         };
         let moves = names.iter().map(|(node, name)| (*node, Moves { name: (*name).into(), room: None }));
         home.take_over(&moves.collect()).unwrap();
-        let (network, wire) = Network::new();
-        let keys = Keys::new().unwrap();
         let (say, heard) = unbounded_channel();
-        let matter = Controller::start(&keys, wire, say).unwrap();
+        let matter = Controller::start_with(&keys, network.connect(), say, memory).unwrap();
         for Node { number: node, last_event, versions, .. } in home.nodes() {
             matter.follow_on(node, last_event, versions);
         }
@@ -549,6 +552,49 @@ async fn rules_run_next_to_the_devices() {
     };
     timeout(Duration::from_secs(10), renamed).await.unwrap();
     assert!(home.home.follow().0.iter().all(|row| row.name != "We have guests"));
+}
+
+/// An update takes the smart home a few seconds, and somebody may press a button just then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_button_pressed_during_a_restart_counts() {
+    let folder = tempfile::tempdir().unwrap();
+    let names = [(7, "Bed button"), (8, "Sofa lamp")];
+    let home = Home::open(folder.path(), &names);
+    home.home.start_rules().unwrap();
+    let mut model = Model::new("Button", &[(1, 0x000F)]);
+    model.values.set(0, 0x33, 2, Value::Uint(0));
+    model.values.set(1, 0x3B, 0xFFFC, Value::Uint(0b10));
+    model.values.set(1, 0x3B, 1, Value::Uint(0));
+    let (button, lamp) = (home.add(7, model), home.add(8, Model::switched("Lamp", 0x0100)));
+    for (_, name) in names {
+        home.until(name, |row| row.reachable).await;
+    }
+    home.home.in_code().await.unwrap();
+    let toggles = "import { whenever } from \"home\";\nimport { bedButton, sofaLamp } from \"devices\";\n\
+                   whenever(bedButton.pressed, () => sofaLamp.toggle());";
+    home.home.set_rules(vec![rule("bed", &["bedButton", "sofaLamp"], toggles)]).unwrap();
+
+    let connections = home.matter.rest().await;
+    let Home { home: old, network, keys, live, .. } = home;
+    live.await.unwrap();
+    old.stop_rules();
+    old.keep();
+    drop(old);
+    button.happen(1, 0x3B, 1, Value::Struct(vec![(0, Value::Uint(1))]));
+
+    let home = Home::open_with(folder.path(), &names, network, keys, Memory { connections, ..Memory::default() });
+    home.home.start_rules().unwrap();
+    home.matter.place(7, Some(button.place));
+    home.matter.place(8, Some(lamp.place));
+    let row = home.until("Sofa lamp", |row| row.is_on == Some(true)).await;
+    let ask = AskGraph {
+        key: "connected".into(),
+        from: Timestamp::now() - SignedDuration::from_mins(1),
+        to: Timestamp::now(),
+        columns: 10,
+    };
+    let graph = home.home.graph(id(&row), &ask).unwrap();
+    assert!(graph.moments.iter().all(|moment| moment.value != json!(false)), "nobody lost it: {:?}", graph.moments);
 }
 
 #[tokio::test(flavor = "multi_thread")]

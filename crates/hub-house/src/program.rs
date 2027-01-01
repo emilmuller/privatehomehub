@@ -185,6 +185,7 @@ pub(crate) async fn keep_in_touch(
         if is_over {
             return Ok(());
         }
+        home.lets_go();
         home.change_keys().await;
     }
 }
@@ -207,6 +208,11 @@ async fn with_keys(home: &SmartHome, antenna: Option<&str>, end: impl Future<Out
     tokio::join!(
         async {
             end.await;
+            // First of all, so that a device says again to the next start what nobody here would hear any more.
+            let connections = house.devices.rest().await;
+            if let Err(error) = home.secrets().keep_connections(&connections) {
+                tracing::warn!(%error, "Every device has to connect again");
+            }
             ends.send_replace(true);
         },
         home.live(matter, heard, is_over(ended.clone())),

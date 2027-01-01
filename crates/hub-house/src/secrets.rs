@@ -17,6 +17,8 @@ use zeroize::Zeroizing;
 
 const MATTER: &str = "matter/keys";
 const SESSIONS: &str = "matter/sessions";
+/// Only there while no smart home runs.
+const CONNECTIONS: &str = "matter/connections";
 const THREAD: &str = "thread/network";
 const REMEMBERED: &str = "thread/remembered";
 const WIFI: &str = "wifi/network";
@@ -41,6 +43,7 @@ impl Secrets {
     pub fn keep_matter(&self, keys: &Keys) -> anyhow::Result<()> {
         if self.matter().ok().flatten().is_none_or(|known| known != *keys) {
             self.0.remove(SESSIONS)?;
+            self.0.remove(CONNECTIONS)?;
         }
         Ok(self.0.put(MATTER, &keys.to_text())?)
     }
@@ -98,7 +101,23 @@ impl Secrets {
         let known = text.ok().flatten().and_then(|text| BASE64.decode(text.as_bytes()).ok()).unwrap_or_default();
         let to_text = |all: &Zeroizing<Vec<u8>>| Ok(Zeroizing::new(BASE64.encode(all)));
         let says = self.keep_writing(SESSIONS, to_text);
-        Memory { known: known.into(), keep: Box::new(move |all| drop(says.send(all))) }
+        let connections = self.connections().unwrap_or_else(|error| {
+            tracing::warn!(%error, "Every device has to connect again");
+            Zeroizing::default()
+        });
+        Memory { known: known.into(), connections, keep: Box::new(move |all| drop(says.send(all))) }
+    }
+
+    /// Nobody may go on with the same connections twice, so they are gone before anybody does.
+    fn connections(&self) -> anyhow::Result<Zeroizing<Vec<u8>>> {
+        let Some(text) = self.0.get(CONNECTIONS)? else { return Ok(Zeroizing::default()) };
+        self.0.remove(CONNECTIONS)?;
+        Ok(BASE64.decode(text.as_bytes())?.into())
+    }
+
+    /// Lets the next start go on with the connections to the devices, as if there had been no break.
+    pub fn keep_connections(&self, connections: &[u8]) -> anyhow::Result<()> {
+        Ok(self.0.put(CONNECTIONS, &Zeroizing::new(BASE64.encode(connections)))?)
     }
 
     /// Writes down the newest of what comes, on a thread of its own: whoever says it can't wait for a disk.
@@ -139,8 +158,8 @@ mod tests {
         let secrets = Secrets::open(folder.path()).unwrap();
         let keys = Keys::new().unwrap();
         secrets.keep_matter(&keys).unwrap();
-        let Memory { known, keep } = secrets.sessions();
-        assert!(known.is_empty());
+        let Memory { known, connections, keep } = secrets.sessions();
+        assert!(known.is_empty() && connections.is_empty());
         keep(vec![1, 2].into());
         keep(vec![1, 2, 3].into());
         let is_kept = |wanted: &[u8]| {
@@ -154,5 +173,20 @@ mod tests {
         assert!(is_kept(&[1, 2, 3]));
         secrets.keep_matter(&Keys::new().unwrap()).unwrap();
         assert!(secrets.sessions().known.is_empty());
+    }
+
+    #[test]
+    fn connections_go_on_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let secrets = Secrets::open(folder.path()).unwrap();
+        secrets.keep_matter(&Keys::new().unwrap()).unwrap();
+        secrets.keep_connections(&[1, 2]).unwrap();
+        let again = Secrets::open(folder.path()).unwrap();
+        assert_eq!(**again.sessions().connections, [1, 2]);
+        assert!(again.sessions().connections.is_empty());
+        assert!(Secrets::open(folder.path()).unwrap().sessions().connections.is_empty());
+        secrets.keep_connections(&[1, 2]).unwrap();
+        secrets.keep_matter(&Keys::new().unwrap()).unwrap();
+        assert!(secrets.sessions().connections.is_empty(), "those of other keys");
     }
 }

@@ -429,7 +429,8 @@ async fn devices_are_remembered_over_a_restart() {
     let lamp = Pretend::start(&network, &keys, 8, Model::switched("Lamp", PLUG)).unwrap();
     let begin = async |known: &[u8]| {
         let ((say, heard), (keep, mut kept)) = (unbounded_channel(), unbounded_channel());
-        let memory = Memory { known: known.to_vec().into(), keep: Box::new(move |new| drop(keep.send(new))) };
+        let keep = Box::new(move |new| drop(keep.send(new)));
+        let memory = Memory { known: known.to_vec().into(), keep, ..Memory::default() };
         let controller = Controller::start_with(&keys, network.connect(), say, memory).unwrap();
         let mut house = House { network: network.clone(), keys: keys.clone(), controller, heard };
         house.controller.follow(8);
@@ -450,6 +451,51 @@ async fn devices_are_remembered_over_a_restart() {
     for known in [&first[..], &[3, 1, 2, 3, 200]] {
         assert!(!are_the_same(&first, &begin(known).await));
     }
+}
+
+/// An update of the home takes a moment, and no device notices it. What one says meanwhile, it says again to the next start.
+#[tokio::test(flavor = "multi_thread")]
+async fn connections_go_on_after_a_restart() {
+    let mut house = house();
+    let lamp = house.add(8, Model::switched("Lamp", PLUG));
+    house.until_connected(8).await;
+    let gone = house.add(9, Model::switched("Gone", PLUG));
+    house.until_connected(9).await;
+    let connections = house.controller.rest().await;
+    assert!(!connections.is_empty());
+    assert_eq!(house.controller.read(8, vec![IS_ON.into()]).await, Err(MatterError::Closed));
+    gone.fault(Fault::Silent);
+    lamp.set(1, ON_OFF, 0, Value::Bool(true));
+
+    let again = |connections| {
+        let (say, heard) = unbounded_channel();
+        let memory = Memory { connections, ..Memory::default() };
+        let controller = Controller::start_with(&house.keys, house.network.connect(), say, memory).unwrap();
+        House { network: house.network.clone(), keys: house.keys.clone(), controller, heard }
+    };
+    let mut next = again(connections.clone());
+    for (node, place) in [(8, lamp.place), (9, gone.place)] {
+        next.controller.follow(node);
+        next.controller.place(node, Some(place));
+    }
+    let states = next.until(|heard| match heard {
+        Heard::Contact { node: 8, contact } => Some(contact.state),
+        _ => None,
+    });
+    assert_eq!(states.await, State::Connected, "it was never gone");
+    next.until_on(8, true).await;
+    next.controller.command((8, 1, ON_OFF, 0), Value::NOTHING, false).await.unwrap();
+    next.until_on(8, false).await;
+    next.until_state(9, State::Silent).await;
+
+    // Once more, because a hub that goes back to the last version starts twice.
+    let connections = next.controller.rest().await;
+    let mut last = again(connections);
+    last.controller.follow(8);
+    last.controller.place(8, Some(lamp.place));
+    last.until_connected(8).await;
+    last.controller.command((8, 1, ON_OFF, 1), Value::NOTHING, false).await.unwrap();
+    last.until_on(8, true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

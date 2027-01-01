@@ -49,7 +49,7 @@ use super::dedup::GroupCtrStore;
 use super::dedup::RxCtrState;
 use super::exchange::{ExchangeState, MessageMeta, Role};
 use super::mrp::mrp_log;
-use super::network::Address;
+use super::network::{Address, SocketAddr};
 use super::packet::PacketHdr;
 use super::plain_hdr::PlainHdr;
 use super::proto_hdr::ProtoHdr;
@@ -194,6 +194,31 @@ pub struct Session {
     /// Peer's `MAX_TCP_MESSAGE_SIZE`: the largest message it receives over TCP.
     peer_max_tcp_message_size: u32,
     state: SessionState,
+}
+
+/// A CASE session at the moment when this node has sent its last message, to go on with it after a
+/// restart, see [`Sessions::keep`] and [`Sessions::go_on`].
+///
+/// Use it only once: nobody may ever send two messages with the same counter. Its keys are as secret
+/// as those of the fabric.
+#[derive(Clone)]
+pub struct KeptSession {
+    pub fab_idx: NonZeroU8,
+    pub peer_cat_ids: NocCatIds,
+    pub local_nodeid: u64,
+    pub peer_nodeid: u64,
+    pub peer_addr: SocketAddr,
+    pub local_sess_id: u16,
+    pub peer_sess_id: u16,
+    pub dec_key: CanonAeadKey,
+    pub enc_key: CanonAeadKey,
+    /// The counter of the next message.
+    pub msg_ctr: u32,
+    /// The highest counter that came from the peer, and which ones before it did.
+    pub received: (u32, u32),
+    pub peer_active_interval_ms: u32,
+    pub peer_idle_interval_ms: u32,
+    pub peer_active_threshold_ms: u16,
 }
 
 impl Session {
@@ -2020,6 +2045,61 @@ impl Sessions {
 }
 
 impl Sessions {
+    /// What is needed to go on with a session after a restart, or nothing if it isn't one that can.
+    /// Nobody may send anything in it any more.
+    pub fn keep(&mut self, id: u32) -> Option<KeptSession> {
+        let session = self.get(id)?;
+        let (SessionMode::Case { fab_idx, cat_ids }, Address::Udp(peer_addr), SessionState::Active) =
+            (&session.mode, session.peer_addr, session.state)
+        else {
+            return None;
+        };
+
+        Some(KeptSession {
+            fab_idx: *fab_idx,
+            peer_cat_ids: *cat_ids,
+            local_nodeid: session.local_nodeid,
+            peer_nodeid: session.peer_nodeid?,
+            peer_addr,
+            local_sess_id: session.local_sess_id,
+            peer_sess_id: session.peer_sess_id,
+            dec_key: session.dec_key.clone(),
+            enc_key: session.enc_key.clone(),
+            msg_ctr: session.msg_ctr,
+            received: session.rx_ctr_state.kept()?,
+            peer_active_interval_ms: session.peer_active_interval_ms,
+            peer_idle_interval_ms: session.peer_idle_interval_ms,
+            peer_active_threshold_ms: session.peer_active_threshold_ms,
+        })
+    }
+
+    /// Goes on with a session from before a restart. The peer doesn't notice that there was one.
+    pub fn go_on(&mut self, kept: &KeptSession) -> Result<(), Error> {
+        let session = self.add(
+            0,
+            false,
+            Address::Udp(kept.peer_addr),
+            Some(kept.peer_nodeid),
+        )?;
+
+        session.mode = SessionMode::Case {
+            fab_idx: kept.fab_idx,
+            cat_ids: kept.peer_cat_ids,
+        };
+        session.local_nodeid = kept.local_nodeid;
+        session.local_sess_id = kept.local_sess_id;
+        session.peer_sess_id = kept.peer_sess_id;
+        session.dec_key.load(kept.dec_key.reference());
+        session.enc_key.load(kept.enc_key.reference());
+        session.msg_ctr = kept.msg_ctr;
+        session.rx_ctr_state = RxCtrState::go_on(kept.received);
+        session.peer_active_interval_ms = kept.peer_active_interval_ms;
+        session.peer_idle_interval_ms = kept.peer_idle_interval_ms;
+        session.peer_active_threshold_ms = kept.peer_active_threshold_ms;
+
+        Ok(())
+    }
+
     /// Counts from here on. Without it, everybody begins with 1 after a restart, and what others
     /// still send in a session from before then ends up in a new one with the same number.
     pub fn count_from(&mut self, sess_id: u16) {

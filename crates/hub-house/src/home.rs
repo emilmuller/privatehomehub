@@ -9,7 +9,9 @@ use std::{
 
 use hub_history::{History, HistoryError, Kind, Moment, Reading, Series};
 use hub_house_line::{News, OPEN_FILES, Row};
-use hub_matter::{Clock, Contact, Controller, Happened as Event, Heard, MatterError, Said, State, Value, Versions};
+use hub_matter::{
+    Attribute, Clock, Contact, Controller, Happened as Event, Heard, MatterError, Said, State, Value, Versions,
+};
 use hub_protocol::house::{
     AUTOMATIC, AskGraph, ByHand, Command, Contact as ContactNow, ContactState, Fact, Graph, GraphColumn, GraphKind,
     GraphMoment, Happened, Inside, LATER, Later, MOST_COLUMNS, RESTART_IT,
@@ -148,10 +150,17 @@ pub(crate) struct Device {
     pub is_untold: bool,
 }
 
+/// When a device was started, if this says for how long it was running at that time.
+fn runs_since(attribute: Attribute, value: &Value, at: Timestamp) -> Option<Timestamp> {
+    let runs_for = value.as_int().filter(|_| attribute == matter::RUNS_FOR)?;
+    at.checked_sub(SignedDuration::from_secs(runs_for)).ok()
+}
+
 impl Device {
     fn new(known: Known, last: Last) -> Self {
-        let mut values = Values::default();
+        let (mut values, mut started) = (Values::default(), None);
         for (attribute, value, at) in last.values {
+            started = started.or_else(|| runs_since(attribute, &value, at));
             values.take(Said { attribute, value }, at);
         }
         let mut device = Self {
@@ -169,7 +178,7 @@ impl Device {
             by_hand: BTreeMap::new(),
             later: BTreeMap::new(),
             automatic: BTreeMap::new(),
-            started: None,
+            started,
             begun: Timestamp::now(),
             is_new: false,
             is_untold: false,
@@ -469,10 +478,17 @@ impl SmartHome {
                 never = &mut unsaid => match never {},
             }
         }
+        while let Ok(one) = heard.try_recv() {
+            self.take(one, Timestamp::now());
+        }
         *self.0.matter.write() = None;
-        let nodes: Vec<u64> = self.nodes().into_iter().map(|node| node.number).collect();
-        for node in nodes {
-            self.take(Heard::Contact { node, contact: Contact::default() }, Timestamp::now());
+        self.keep();
+    }
+
+    /// Nobody is connected any more, because the home gets other keys.
+    pub(crate) fn lets_go(&self) {
+        for node in self.nodes() {
+            self.take(Heard::Contact { node: node.number, contact: Contact::default() }, Timestamp::now());
         }
         self.keep();
     }
@@ -533,7 +549,6 @@ impl SmartHome {
 
     /// Takes in what a device says or repeats.
     pub(crate) fn said(&self, device: &mut Device, said: Vec<Said>, repeats: bool, at: Timestamp) {
-        const RUNS_FOR: (u16, u32, u32) = (0, matter::cluster::DIAGNOSTICS, 2);
         device.heard = Some(at);
         let id = device.known.id.to_string();
         for said in said {
@@ -544,11 +559,7 @@ impl SmartHome {
                     self.0.history.record(&series, at, reading);
                 }
             }
-            let attribute = said.attribute;
-            if (attribute.endpoint, attribute.cluster, attribute.attribute) == RUNS_FOR {
-                let runs_for = said.value.as_int().map(SignedDuration::from_secs);
-                device.started = runs_for.and_then(|runs_for| at.checked_sub(runs_for).ok());
-            }
+            device.started = runs_since(said.attribute, &said.value, at).or(device.started);
             device.values.take(said, at);
         }
         if !device.known.is_named && device.known.name != device.own_name() {
@@ -600,11 +611,11 @@ impl SmartHome {
         } else if let Some(problem) = now.problem.as_ref().filter(|_| now.failed > 1) {
             tracing::debug!(name, address, failed = now.failed, "Can't connect: {problem}");
         }
+        if is {
+            device.known.place = device.contact.place.or(device.known.place);
+        }
         if was == is {
             return;
-        }
-        if is {
-            device.known.place = device.contact.place;
         }
         let id = device.known.id.to_string();
         // Its values were true for as long as it was heard, and not until somebody noticed that it's gone.
