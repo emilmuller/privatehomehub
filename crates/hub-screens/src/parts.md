@@ -9,7 +9,7 @@ The table `absences` says who is away or ill, from `starts_on` until the day bef
 
 `use("name", { … }, "What it does")` is whatever you can do yourself: any of your tools by its name, and any action that a tool lists, such as `use("to_dos.add", { list, name }, "Add a task")`. It is done for whoever looks or presses, as far as they may. What only looks something up answers at once, as it answers you. What changes something is for a press: `button("Add", use(…))`, or a call in an action, where it happens when the action is through. The hub itself asks people first where that is needed, so do not ask as well. What was done shows as done, because you look it up again. Open its tools before you write it, and look once at what they answer. On a page that others have too, it cannot look up what is private.
 
-An action can also switch something in the house, once it is through: `use_device(id, "on")`, `use_device(id, "level", 40)`. This does not work for commands in the column careful of house_devices: a person has to confirm those.
+An action can also control devices, once it is through: `use_device(id, "on")`, `use_device(id, "level", 40)`. Not for what house_devices lists as careful: a person has to confirm that.
 
 ## Parts
 `more` is always an object and optional.
@@ -29,8 +29,8 @@ An action can also switch something in the house, once it is through: `use_devic
 - `event(id, { day })` one event of the calendar, which people open and change right there. `day` says which one of those that repeat. `agenda(from, until, { calendars, text })` is what is on between two days. Do not write events out by hand.
 - `photos([ids], { title })` or `photos("Emma on the beach")`, which finds them by what and who is on them and where. `files(…)` does the same with other files. Everyone only sees what they may see.
 - `attachments(id)` what is attached to the row with this id, to open, add and remove, such as files, emails and links. Use it instead of a field for them.
-- `devices([ids])`, `devices({ room: "Kitchen" })`, `devices({ floor: "Upstairs" })` or `devices({ kind: "light" })` shows devices of the house as they are right now, with everything to switch and set them. ids are from house_devices in home.
-- `automation(id, { code })` shows an automation as it is right now: what it is for, what each rule is doing, and its code, unfolded with `code: true`. The id is from open_automations. Do not write out what an automation does or copy its code, both change.
+- `devices([ids])` or `devices({ room: "Kitchen" })`, also with `floor` or `kind: "light"`, shows devices live, with everything to control them. ids are from house_devices in home.
+- `automation(id, { code })` shows what an automation is for, what each rule is doing right now, and its code, unfolded with `code: true`. The id is from open_automations. Never write that out: it changes.
 - `tabs(name, [options])` and `search(name, placeholder)` keep their value in `state[name]`, which is undefined until someone uses them. An option of tabs can be `{ value, label, person, progress: [done, all] }`: with a `person` in any of them, the tabs are faces with a ring that shows how much is done. `slider(name, { least, most, value, label, step, unit })` does the same with a number, and what depends on it moves along while someone slides.
 - `message_to("Kari", text, { phone, email, subject, send })` is a message for anyone that people can still change. A new `text` replaces the old one.
 - ``html`…` `` is whatever you design yourself, with HTML, Tailwind classes and `<svg>`.

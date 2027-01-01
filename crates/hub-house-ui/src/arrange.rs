@@ -14,10 +14,10 @@ use hub_client::{
     protocol::house::{ChangeDevice, ChangeFloor, ChangeRoom, Device, Floor, Layout, NewFloor, NewRoom, Room},
 };
 use hub_ui::{
-    ActiveStyle, AskName, Button, Field, FormGroup, FormOption, Icon, Kind, OnGlass, Picked, StyledText, close_dialog,
-    dialog_buttons, dialog_content, glass, high, in_order, open_dialog, open_menu, open_one_beside,
+    ActiveStyle, AskName, Button, Choice, Field, FormGroup, FormOption, Icon, Kind, OnGlass, Picked, StyledText,
+    close_dialog, dialog_buttons, dialog_content, glass, high, in_order, open_dialog, open_menu, open_one_beside,
 };
-use hub_views::house::{Over, arranged, dragged, groups, ideas, place_in, things};
+use hub_views::house::{Over, arranged, dragged, groups, ideas, name_of_thing, place_in, things};
 use uuid::Uuid;
 
 use crate::{
@@ -45,6 +45,29 @@ const SEARCH: &str = "Search devices";
 /// Whether this person can change which floors and rooms there are.
 pub fn may_arrange(cx: &mut App) -> bool {
     add::may_add(cx) && House::of(cx).read(cx).has_layout()
+}
+
+/// Lets somebody choose the room of something new, as a line of a form. None if there are no rooms yet.
+pub fn choice_of_room(
+    layout: &Layout,
+    now: Option<Uuid>,
+    on_pick: impl Fn(Option<Uuid>, &mut Window, &mut App) + 'static,
+) -> Option<Choice> {
+    let (mut rooms, mut options) = (vec![None], vec![Picked::from("No room")]);
+    for (floor, on) in groups(layout) {
+        for (index, room) in on.into_iter().enumerate() {
+            let option = Picked::from(room.name.clone());
+            let heading = floor.map_or(OTHER_ROOMS, |floor| &floor.name).to_owned();
+            let begins = index == 0 && !layout.floors.is_empty();
+            options.push(if begins { option.heading(heading) } else { option });
+            rooms.push(Some(room.id));
+        }
+    }
+    let selected = rooms.iter().position(|room| *room == now);
+    let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+        on_pick(rooms.get(index).copied().flatten(), window, cx);
+    };
+    (!layout.rooms.is_empty()).then(|| Choice::new("room", options, selected).label("Room").on_pick(pick))
 }
 
 /// Opens the window with all floors and rooms, or the one that is open already.
@@ -610,10 +633,10 @@ impl Choose {
         close_dialog(window, cx);
     }
 
-    fn line(&self, device: &Device, elsewhere: Option<String>, cx: &mut Context<Self>) -> FormOption {
+    fn line(&self, device: &Device, name: &str, elsewhere: Option<String>, cx: &mut Context<Self>) -> FormOption {
         let id = device.id;
         let is_chosen = self.chosen.get(&id).copied().unwrap_or(device.room_id == Some(self.room.id));
-        let option = FormOption::new(named("device", id), device.name.clone())
+        let option = FormOption::new(named("device", id), name.to_owned())
             .picture(signs::icon(device).size(px(20.)).flex_none())
             .ticked(is_chosen)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -631,19 +654,25 @@ impl Render for Choose {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let house = self.house.read(cx);
         let (all, layout) = (house.devices().unwrap_or_default(), house.layout());
-        let all = things(&all);
+        let (parts, all) = (&all, things(&all));
         let asked = self.search.read(cx).value().to_lowercase();
         let place = |device: &Device| device.room_id.and_then(|id| layout.room(id)).map(|room| layout.full_name(room));
         let is_found = |device: &Device| {
-            let text = format!("{} {}", device.name, place(device).unwrap_or_default()).to_lowercase();
+            // Somebody may look for what it measures.
+            let inside = device.details.inside;
+            let is_part = |other: &&Device| inside.is_some() && other.details.inside == inside;
+            let mut text = format!("{} {}", device.name, place(device).unwrap_or_default());
+            parts.iter().filter(is_part).for_each(|part| text.extend([" ", &part.name]));
+            let text = text.to_lowercase();
             asked.split_whitespace().all(|word| text.contains(word))
         };
         let (mut here, mut nowhere, mut elsewhere) = (Vec::new(), Vec::new(), Vec::new());
         for device in all.iter().filter(|device| is_found(device)) {
+            let name = name_of_thing(device, parts);
             match place(device) {
-                Some(_) if device.room_id == Some(self.room.id) => here.push(self.line(device, None, cx)),
-                Some(room) => elsewhere.push(self.line(device, Some(room), cx)),
-                None => nowhere.push(self.line(device, None, cx)),
+                Some(_) if device.room_id == Some(self.room.id) => here.push(self.line(device, name, None, cx)),
+                Some(room) => elsewhere.push(self.line(device, name, Some(room), cx)),
+                None => nowhere.push(self.line(device, name, None, cx)),
             }
         }
         let groups = [(None, here), (Some("Not in a room"), nowhere), (Some("In other rooms"), elsewhere)];

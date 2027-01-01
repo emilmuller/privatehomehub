@@ -218,7 +218,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::write(folder.join("values.txt"), all)?;
     let network = thread.state().borrow().clone();
     println!("\n{} neighbors, {} routers, {:?}", network.neighbors.len(), network.routers.len(), network.traffic);
-    thread.leave().await;
+    thread.stop().await;
     println!("Left the network");
     Ok(())
 }

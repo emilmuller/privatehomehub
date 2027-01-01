@@ -23,7 +23,7 @@ pub struct Join {
     pub keep: Keep,
 }
 
-/// A running node. It leaves the network when this is gone.
+/// A running node. It is no longer in the network when this is gone.
 pub struct Network {
     asks: UnboundedSender<Ask>,
     state: watch::Receiver<State>,
@@ -33,7 +33,7 @@ pub(crate) enum Ask {
     Open { port: u16, hears: UnboundedSender<Datagram>, answer: oneshot::Sender<Result<u16, ThreadError>> },
     Send { port: u16, datagram: Datagram },
     Close { port: u16 },
-    Leave { done: oneshot::Sender<()> },
+    Stop { done: oneshot::Sender<()> },
 }
 
 impl Network {
@@ -73,10 +73,15 @@ impl Network {
         Ok(Socket { port, heard, asks: self.asks.clone() })
     }
 
-    /// Says goodbye, so that the others don't look for this node for minutes.
-    pub async fn leave(self) {
+    /// Turns the radio off. The antenna would otherwise go on answering for a node that isn't there, and the devices that
+    /// reach the network through it would notice nothing.
+    ///
+    /// It doesn't sign off. The others keep its place for about a minute and a half, so it has it back at once when it
+    /// starts again in this time. As a new member it would need a quarter of a minute, and the devices would have to look
+    /// for it.
+    pub async fn stop(self) {
         let (done, is_done) = oneshot::channel();
-        if self.asks.send(Ask::Leave { done }).is_ok() {
+        if self.asks.send(Ask::Stop { done }).is_ok() {
             let _ = is_done.await;
         }
     }
