@@ -169,6 +169,7 @@ pub(crate) fn before_dispatch(window: &mut Window, cx: &mut App, event: &Platfor
     }
     crate::fast::layers::hover_freeze::note_pointer(window, event);
     crate::fast::layers::wheel::begin_dispatch(window, cx, event);
+    crate::fast::one_scrolls::begin(window, cx, event);
     if !COMPILED || window.fast_layers.layers.is_empty() {
         return;
     }

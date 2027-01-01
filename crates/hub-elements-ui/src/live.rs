@@ -902,6 +902,8 @@ impl Live {
             div()
                 .id("problem")
                 .pt(px(12.))
+                // For its bar.
+                .pr(px(12.))
                 .max_h(px(180.))
                 .scrolls()
                 .text_code(&style)

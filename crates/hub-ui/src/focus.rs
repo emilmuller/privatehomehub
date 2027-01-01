@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationElement, AnimationExt as _, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, Hsla, Pixels,
-    PlatformInput, Point, Role, ScrollDelta, ScrollEvent, SharedString, Stateful, Window, canvas, div, point, px,
+    Point, Role, ScrollDelta, ScrollEvent, SharedString, Stateful, Window, canvas, div, point, px,
 };
 
 use crate::{
@@ -75,12 +75,12 @@ fn come_into_view() -> impl IntoElement {
     canvas(look, |_, (), _, _| {}).absolute().inset_0()
 }
 
-/// Moves what is at `position` down by `distance`, or up, as the wheel of a mouse does.
+/// Moves what is at `position` down by `distance`, or up, whatever somebody scrolls with the wheel at the moment.
 pub(crate) fn scroll_by(distance: Pixels, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let delta = ScrollDelta::Pixels(point(px(0.), distance));
     let event = ScrollEvent { position, delta, ..Default::default() };
     window.defer(cx, move |window, cx| {
-        window.dispatch_event(PlatformInput::Scroll(event), cx);
+        window.scroll_alone(event, cx);
     });
 }
 

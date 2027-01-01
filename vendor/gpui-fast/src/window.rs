@@ -857,7 +857,7 @@ impl HitboxId {
     /// `is_hovered` should be used. See the documentation of `Hitbox::is_hovered` for details about
     /// this distinction.
     pub fn should_handle_scroll(self, window: &Window) -> bool {
-        window.mouse_hit_test.ids.contains(&self)
+        window.mouse_hit_test.ids.contains(&self) && crate::fast::one_scrolls::gets(window, self)
     }
 
     pub(crate) fn next(self) -> HitboxId {
@@ -1657,6 +1657,7 @@ pub struct Window {
     pub(crate) mouse_hit_test: HitTest,
     pub(crate) fast_clicked: Option<crate::fast::press::Clicked>,
     pub(crate) fast_pointer_outside: bool,
+    pub(crate) fast_one_scrolls: crate::fast::one_scrolls::OneScrolls,
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
@@ -2862,6 +2863,7 @@ impl Window {
             mouse_hit_test: HitTest::default(),
             fast_clicked: None,
             fast_pointer_outside: false,
+            fast_one_scrolls: Default::default(),
             modifiers,
             capslock,
             scale_factor,
@@ -7107,6 +7109,7 @@ impl Window {
             &mut cx.propagate_event,
         );
         crate::fast::layers::wheel::end_dispatch(self, cx);
+        crate::fast::one_scrolls::end(self, cx);
         if let PlatformInput::LongPress(long_press) = &event {
             match long_press.phase {
                 crate::TouchPhase::Started if !self.default_prevented => {

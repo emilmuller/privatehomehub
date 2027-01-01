@@ -960,6 +960,13 @@ impl StateInner {
         scroll_top.item_ix..cursor.start().count + 1
     }
 
+    /// How far the wheel can go.
+    pub(crate) fn wheel_max(&self, viewport_height: Pixels) -> Pixels {
+        let padding = self.last_padding.unwrap_or_default();
+        let height = self.items.summary().height + padding.top + padding.bottom;
+        (height - viewport_height).max(px(0.))
+    }
+
     fn scroll(
         &mut self,
         scroll_top: &ListOffset,
@@ -978,9 +985,7 @@ impl StateInner {
         }
 
         let height = fast_viewport.height;
-        let padding = self.last_padding.unwrap_or_default();
-        let scroll_max =
-            (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.));
+        let scroll_max = self.wheel_max(height);
         let new_scroll_top = crate::fast::page_wheel::ListWheelScroll::scroll_top(
             fast_wheel,
             fast_delta_y,
@@ -1859,11 +1864,13 @@ impl Element for List {
         let list_state = self.state.clone();
         let fast_viewport = bounds.size;
         let scroll_top = prepaint.layout.scroll_top;
-        let hitbox_id = prepaint.hitbox.id;
+        let hitbox = prepaint.hitbox.clone();
         let mut fast_wheel = crate::fast::page_wheel::ListWheelScroll::new(window);
         crate::fast::list_follow::go_on(&self.state, current_view, window);
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
+            if phase == DispatchPhase::Capture {
+                crate::fast::one_scrolls::note_list(window, &hitbox, &list_state);
+            } else if hitbox.should_handle_scroll(window) {
                 crate::fast::page_wheel::ListWheelScroll::accumulate(&mut fast_wheel, event.delta);
                 list_state.0.borrow_mut().scroll(
                     &scroll_top,

@@ -4,8 +4,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FocusHandle, KeyDownEvent, Role, SharedString, Task, Window, div, px};
 use hub_client::protocol::ai::computers::{Ask, FolderThere, FoldersThere};
 use hub_ui::{
-    ActiveStyle, AskName, Asked, Button, FileIcon, Icon, Kind, Notice, Reachable, StyledText, Tone, close_dialog,
-    dialog_buttons, high, open_dialog, progress_ring, smooth,
+    ActiveStyle, AskName, Asked, Button, FileIcon, Icon, Kind, Notice, Reachable, Scrolls, StyledText, Tone,
+    close_dialog, dialog_buttons, high, open_dialog, progress_ring, smooth,
 };
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -190,7 +190,7 @@ impl Render for Browse {
                 let rows = rows.collect::<Vec<_>>();
                 // Every folder begins at its top.
                 let id = SharedString::from(there.folder.clone());
-                div().id(id).size_full().overflow_y_scroll().p(px(6.)).children(rows).into_any_element()
+                div().id(id).size_full().scrolls().p(px(6.)).children(rows).into_any_element()
             }
             None if self.trouble.is_some() => quiet(""),
             None => div()
