@@ -1,6 +1,9 @@
 #!/bin/sh
 # Moves the whole system from the card into the storage of the computer, which is faster and lasts longer. Everything that
-# was there is gone then, such as Home Assistant.
+# was there is gone then, such as Home Assistant. Instead of a card, it can also be a USB stick.
+#
+# If the power goes meanwhile, the computer starts from the card again. So what makes its own storage start comes last, and
+# the program that it reads first stays until then.
 #
 #   move-in                    Shows what would be deleted
 #   move-in --delete <disk>    Does it, and turns the computer off. It starts from its own storage once the card is out
@@ -51,7 +54,12 @@ fi
 [ ! -e "$moved" ] || fail "The hub on this card has moved already"
 
 from=$(lsblk -ndo PKNAME "$(findmnt -no SOURCE /)")
-[ "$(cat "/sys/block/$from/device/type" 2> /dev/null)" = SD ] || fail "This computer didn't start from a card"
+stick=
+if [ "$(lsblk -ndo TRAN "/dev/$from")" = usb ]; then
+    stick=yes
+elif [ "$(cat "/sys/block/$from/device/type" 2> /dev/null)" != SD ]; then
+    fail "This computer didn't start from a card or a stick"
+fi
 to=
 for disk in /sys/block/mmcblk*; do
     if [ "$(cat "$disk/device/type" 2> /dev/null)" = MMC ]; then to=$(basename "$disk"); fi
@@ -95,7 +103,8 @@ fi
 blink on
 
 say "Deleting what is on $to. Don't turn this computer off"
-blkdiscard -qf "/dev/$to" || wipefs -qa "/dev/$to"
+# The first 16 MiB are for the program that the computer reads first, and the list of parts.
+blkdiscard -qf -o 16M "/dev/$to" || true
 # The same parts as on the card, each with a name of its own for Linux, and the last one as big as it gets.
 sfdisk --dump "/dev/$from" | awk -F', *' '
     /^(label|unit|sector-size):/ { print }
@@ -106,10 +115,8 @@ sfdisk --dump "/dev/$from" | awk -F', *' '
             if (i == n) sub(/, *size= *[0-9]+/, "", line[i])
             print line[i]
         }
-    }' | sfdisk -q --wipe always "/dev/$to"
+    }' | sfdisk -q --wipe always --wipe-partitions never "/dev/$to"
 udevadm settle
-# What the chip reads first is before the parts, and in the first one.
-dd if="/dev/$from" of="/dev/$to" bs=32K skip=1 seek=1 count=511 conv=fsync status=none
 
 part() { lsblk -rno PATH,PARTLABEL "/dev/$1" | awk -v name="$2" '$2 == name { print $1 }'; }
 id() { blkid -s PARTUUID -o value "$1"; }
@@ -122,13 +129,14 @@ say "Copying everything to $to. Don't turn this computer off"
 mount --bind / "$old"
 mount -o noatime "$(part "$to" homehub)" "$new"
 cp -a "$old/." "$new/"
-mount "$(part "$to" START)" "$new/boot/efi"
-cp -r /boot/efi/. "$new/boot/efi/"
-# What U-Boot remembers is about the card.
-rm -f "$new/boot/efi/ubootefi.var"
 mount "$(part "$to" HOMEHUB)" "$new/media/setup"
 cp -r "$setup/." "$new/media/setup/"
-rm -f "$new/media/setup/own-storage.txt"
+rm -f "$new/media/setup/own-storage.txt" "$new/media/setup/authorized_keys"
+mount "$(part "$to" START)" "$new/boot/efi"
+# All but what makes it start.
+(cd /boot/efi && find . -mindepth 1 -maxdepth 1 ! -name EFI ! -name boot.scr -exec cp -r {} "$new/boot/efi/" \;)
+# What U-Boot remembers is about the card.
+rm -f "$new/boot/efi/ubootefi.var"
 for name in START HOMEHUB homehub; do
     sed -i "s/$(id "$(part "$from" "$name")")/$(id "$(part "$to" "$name")")/g" \
         "$new/etc/fstab" "$new/etc/kernel/cmdline" "$new"/boot/efi/loader/entries/*.conf
@@ -137,9 +145,22 @@ umount -R "$new" "$old"
 
 say "Checking the copy"
 e2fsck -fn "$(part "$to" homehub)" > /dev/null 2>&1 || fail "The copy on $to isn't right"
+mount "$(part "$to" START)" "$new"
+# With a card, the computer has just started with the card's own U-Boot, so that works and comes along. With a stick, it
+# has started with the one that was in the computer, which starts ours from boot.scr, and so it stays.
+cp /boot/efi/boot.scr "$new/"
+sync
+cp -r /boot/efi/EFI "$new/EFI.new"
+sync
+mv "$new/EFI.new" "$new/EFI"
+umount "$new"
+if [ -z "$stick" ]; then
+    # It is before the parts, and in the first one.
+    dd if="/dev/$from" of="/dev/$to" bs=32K skip=1 seek=1 count=511 conv=fsync status=none
+fi
 if [ -n "$first" ]; then
-    # Without this, a card doesn't start any more, so the computer takes its own storage, also while the card is in it.
-    rm -rf /boot/efi/EFI
+    # Without these, a card doesn't start any more, so the computer takes its own storage, also while the card is in it.
+    rm -rf /boot/efi/EFI /boot/efi/boot.scr
     sync
     trap - EXIT
     # The app sees that the card is used. What was on it for the new hub is in the computer now.

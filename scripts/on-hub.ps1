@@ -7,6 +7,9 @@ A hub for people updates itself to each version that is published. This is for t
 that runs on another computer, such as a Home Assistant Green:
 
     scripts\on-hub.ps1 card             Before the first start: lets this computer sign in to the hub on the memory card
+    scripts\on-hub.ps1 stick            The same for a USB stick that replaces Home Assistant on a Home Assistant Green
+    scripts\on-hub.ps1 start-from-stick Starts that Green from the stick, once. Before that, insert the stick into it and
+                                        restart it, so that Home Assistant OS lets this computer sign in
     scripts\on-hub.ps1 update           Builds main on GitHub if that hasn't been done, and installs it on the hub
     scripts\on-hub.ps1 back             Installs the version that ran before
     scripts\on-hub.ps1 status           Version, processor, memory, disk, temperature, antenna
@@ -26,7 +29,7 @@ Needs the command line program of GitHub, https://cli.github.com, signed in as s
 repository of publisher.toml.
 
 .PARAMETER Hub
-The name or the address of the hub in your network.
+The name or the address of the hub in your network, or of Home Assistant for start-from-stick.
 
 .PARAMETER Commit
 Installs this one instead of the newest on main, if GitHub still has its programs. It keeps them for 30 days.
@@ -36,10 +39,11 @@ Builds the web app too, which takes half an hour. Otherwise it comes from an ear
 #>
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('card', 'update', 'back', 'status', 'log', 'log-level', 'restart', 'shell')]
+    [ValidateSet('card', 'stick', 'start-from-stick', 'update', 'back', 'status', 'log', 'log-level', 'restart', 'shell')]
     [string]$Action,
     [Parameter(Position = 1)][ValidatePattern('^[\w=,:\[\]{}./-]+$')][string]$Level = 'usual',
-    [ValidatePattern('^[\w.:-]+$')][string]$Hub = $(if ($env:HOMEHUB_ON) { $env:HOMEHUB_ON } else { 'homehub.local' }),
+    [ValidatePattern('^[\w.:-]+$')][string]$Hub = $(if ($env:HOMEHUB_ON) { $env:HOMEHUB_ON }
+        elseif ($Action -eq 'start-from-stick') { 'homeassistant.local' } else { 'homehub.local' }),
     [ValidatePattern('^[0-9a-f]{40}$')][string]$Commit,
     [switch]$Web,
     [int]$Lines = 200,
@@ -86,7 +90,7 @@ function Update-Hub {
     $programs = if (-not $Web) { Find-Programs $repository $name $Commit }
     if (-not $programs) {
         if ($Commit -ne $newest) { throw "GitHub doesn't have the programs of $Commit." }
-        Write-Host "GitHub builds the programs now, which takes about $(if ($Web) { 35 } else { 15 }) minutes."
+        Write-Host "GitHub builds the programs now, which takes about half an hour, or a minute if nothing in them has changed."
         $since = (Get-Date).ToUniversalTime().AddSeconds(-30).ToString('yyyy-MM-ddTHH:mm:ssZ')
         Invoke-Program 'gh' @('workflow', 'run', 'programs.yml', '--repo', $repository, '--ref', 'main',
             '-f', "processor=$processor", '-f', "web=$($Web.ToString().ToLower())")
@@ -115,9 +119,9 @@ function Update-Hub {
 }
 
 # So that nobody has to find out which drive it is.
-function Set-Card {
+function Set-Card([switch]$IsStick) {
     $card = Get-PSDrive -PSProvider FileSystem | Where-Object { Test-Path (Join-Path $_.Root 'card.json') }
-    if (@($card).Count -ne 1) { throw 'Insert the memory card with the hub, and only that one.' }
+    if (@($card).Count -ne 1) { throw 'Insert the memory card or the USB stick with the hub, and only that one.' }
     if (-not (Test-Path $key)) {
         New-Item $keys -ItemType Directory -Force | Out-Null
         # As one text, because an empty password gets lost between the arguments in Windows PowerShell.
@@ -126,11 +130,33 @@ function Set-Card {
     }
     Copy-Item "$key.pub" (Join-Path $card.Root 'ssh-key.pub')
     Remove-Item $known -ErrorAction SilentlyContinue
-    Write-Host 'This computer can sign in to the hub on this card. To stop that, delete ssh-key.pub on the card.'
+    if ($IsStick) {
+        # https://developers.home-assistant.io/docs/operating-system/debugging: this is where Home Assistant OS looks,
+        # and it needs the line to end as on Linux.
+        $letsIn = Join-Path $card.Root 'authorized_keys'
+        $line = (Get-Content "$key.pub" -Raw).Trim() + "`n"
+        $others = if (Test-Path $letsIn) { [IO.File]::ReadAllText($letsIn).Replace($line, '') }
+        [IO.File]::WriteAllText($letsIn, $others + $line)
+    }
+    Write-Host 'This computer can sign in to the hub on it. To stop that, delete ssh-key.pub and authorized_keys there.'
+}
+
+# The stick has the script for that, and it says what is wrong if it can't.
+function Start-FromStick {
+    $does = 'mkdir -p /tmp/homehub-stick && cd /tmp && { mountpoint -q homehub-stick || ' +
+        'mount -o ro /dev/disk/by-partlabel/START homehub-stick; } && ' +
+        'sh homehub-stick/from-home-assistant/start-from-stick'
+    $says = & ssh @signIn -p 22222 "root@$Hub" $does
+    $says | Write-Host
+    # It restarts, so the connection may end before everything is said.
+    if (-not ($says -match 'starts from the stick now')) { throw "$Hub doesn't start from the stick." }
+    Write-Host 'The hub is at homehub.local in 10 to 15 minutes. If it is not, turn the Green off and on: Home Assistant starts.'
 }
 
 switch ($Action) {
     'card' { Set-Card }
+    'stick' { Set-Card -IsStick }
+    'start-from-stick' { Start-FromStick }
     'update' { Update-Hub }
     'log' { Invoke-OnHub (@('log', "$Lines") + @(if ($Follow) { 'follow' })) }
     'log-level' { Invoke-OnHub 'log-level', "'$Level'" }

@@ -1,7 +1,7 @@
 # A card with everything on it
 
-`build.sh` makes one file that somebody writes onto a microSD card. A small computer that starts from the card is a hub:
-no system to install, no commands to type. There are two ways, and the app asks which one:
+`build.sh` makes one file that somebody writes onto a microSD card or a USB stick. A small computer that starts from it
+is a hub: no system to install, no commands to type. There are two ways, and the app asks which one:
 
 - **From the card.** What was on the computer before stays as it is, and starts again when the card is taken out. That is
   good for trying a hub, but databases write a lot, and a card is slow and doesn't last forever.
@@ -35,13 +35,38 @@ Assistant back.
 Somebody who develops the hub can sign in to it from their computer: `scripts/on-hub.ps1 card` puts a key onto the card.
 The same script then replaces the hub, goes back and shows the logs.
 
+## From a USB stick
+
+The same file works on a USB stick, but a Green with Home Assistant OS only starts from a stick when there is nothing
+else to start. So somebody has to ask it to, and the app does that once:
+
+1. It prepares the stick like a card, and puts a key of its own onto it. Home Assistant OS
+   [lets whoever has that key sign in](https://developers.home-assistant.io/docs/operating-system/debugging) if the stick
+   is there when it starts. That is why the part `HOMEHUB` shows up as a drive with the name `CONFIG`.
+2. Somebody inserts the stick into the Green, and restarts the Green in Home Assistant.
+3. The app signs in and runs `from-home-assistant/start-from-stick` from the stick. That puts a small script in front of
+   the one that starts Home Assistant OS, and restarts.
+
+`scripts/on-hub.ps1 stick` and `start-from-stick` do the same from a command line.
+
+The U-Boot of Nabu Casa stays where it is. It runs that script, which first deletes the note that asks for the stick and
+then starts from it. It can't start `systemd-boot`, so it starts our own U-Boot as if that was Linux (`start.cmd`,
+`as-linux.py`). When the hub installs itself in the Green, it writes what makes the Green start from there last. So:
+
+| What goes wrong | What happens |
+| --- | --- |
+| The stick isn't found, or can't start | Home Assistant starts |
+| It hangs while it starts | Home Assistant starts when somebody turns the Green off and on |
+| The Green has too little storage, or another problem that shows before something is deleted | The hub runs from the stick, and Home Assistant starts when somebody turns the Green off and on |
+| The power goes while the hub is being installed | The Green starts from the stick, which begins again |
+
 ## Parts of the card
 
 | What | Why |
 | --- | --- |
 | Boot loader | Where the chip of the board looks for its first program. Only on boards that need it |
 | `START` | Read before Linux runs: systemd-boot, and the newest versions of Linux |
-| `HOMEHUB` | The only part that Windows and macOS show. For what the first start should know |
+| `HOMEHUB` | The only part that Windows and macOS show, as the drive `CONFIG`. For what the first start should know |
 | `homehub` | The system and your data. It grows to the end of the card at the first start |
 
 ## Another board
@@ -53,7 +78,7 @@ boot loader is built. Everything else is the same for all of them.
 
 `try.sh` starts the card on a simulated computer, waits until the hub has installed itself, restarts it with a new
 version of Linux, and then with one that is broken. Then it moves everything into the computer and starts it without the
-card. With `own`, it tries the other way, where the card only brings the system. The workflow "Card for small computers"
-does all of it after every change in this folder. The workflow "Release" does
-the same with the programs of each version. What only the real board can show is whether its own boot loader and
-hardware description work.
+card. With `own`, it tries the other way, where the card only brings the system. With `stick`, that comes from a USB
+stick, on a computer that starts as Home Assistant OS left it. The workflow "Card for small computers" does all of it
+after every change in this folder. The workflow "Release" does the same with the programs of each version. What only the
+real board can show is whether its own boot loader and hardware description work.

@@ -3,13 +3,14 @@
 # itself, that it belongs to the app that has prepared the card, that the system uses the whole card, that whoever
 # develops the hub can replace it from another computer, that Linux goes back by itself when a new version doesn't start,
 # and that everything can move from the card into the computer. With `own`, the app has asked for that before the first
-# start, so the card only brings the hub into the computer.
+# start, so the card only brings the hub into the computer. With `stick`, the same comes from a USB stick, and the
+# computer starts as Home Assistant OS left it.
 #
 # The simulated computer is another one than the board, so this doesn't try what the board's own U-Boot and description
 # do. Everything after that is the same.
 set -euo pipefail
 
-usage="usage: try.sh <card> <folder for what the computer says> <folder with the programs of the hub> [own]"
+usage="usage: try.sh <card> <folder for what the computer says> <folder with the programs of the hub> [own | stick]"
 way=${4:-card}
 card=$(realpath "${1:?$usage}") logs=$(realpath "${2:?$usage}") programs=$(realpath "${3:?$usage}")
 here=$(dirname "$(realpath "$0")")
@@ -30,15 +31,20 @@ apt-get install -yq --no-install-recommends bc bison ca-certificates device-tree
 say "Building U-Boot for the simulated computer"
 . "$here/boards/green/board.sh"
 git clone -q --depth 1 --branch "$u_boot" https://github.com/u-boot/u-boot "$work/u-boot"
-(
-    cd "$work/u-boot"
-    make -s qemu_arm64_defconfig
-    printf '%s\n' CONFIG_MMC=y CONFIG_MMC_PCI=y CONFIG_MMC_SDHCI=y CONFIG_MMC_SDHCI_SDMA=y \
-        '# CONFIG_ENV_IS_IN_FLASH is not set' > more
-    scripts/kconfig/merge_config.sh -m .config "$here/boards/green/u-boot.config" more > /dev/null
-    make -s olddefconfig
-    make -s -j"$(nproc)"
-)
+printf '%s\n' CONFIG_MMC=y CONFIG_MMC_PCI=y CONFIG_MMC_SDHCI=y CONFIG_MMC_SDHCI_SDMA=y \
+    '# CONFIG_ENV_IS_IN_FLASH is not set' > "$work/simulated.config"
+build_u_boot() { # <file for the result> <settings>...
+    (
+        cd "$work/u-boot"
+        make -s qemu_arm64_defconfig
+        scripts/kconfig/merge_config.sh -m .config "${@:2}" "$work/simulated.config" > /dev/null
+        make -s olddefconfig
+        make -s -j"$(nproc)"
+        cp u-boot.bin "$1"
+    )
+}
+build_u_boot "$work/ours.bin" "$here/boards/green/u-boot.config"
+u_boot_at_start="$work/ours.bin"
 
 say "Writing the card"
 cp --sparse=always "$card" "$work/card"
@@ -53,7 +59,7 @@ echo '--unlisted --homes-only-here' | mcopy -i "$work/card@@$(offset HOMEHUB)" -
 secret=$(head -c 32 /dev/urandom | basenc --base64url -w 0 | tr -d =)
 printf %s "$secret" | mcopy -i "$work/card@@$(offset HOMEHUB)" - ::/owner.txt
 mtype -i "$work/card@@$(offset HOMEHUB)" ::/card.json
-[ "$way" != own ] || mcopy -i "$work/card@@$(offset HOMEHUB)" /dev/null ::/own-storage.txt
+[ "$way" = card ] || mcopy -i "$work/card@@$(offset HOMEHUB)" /dev/null ::/own-storage.txt
 entry=$(mdir -b -i "$start" ::/loader/entries)
 mcopy -i "$start" "$entry" "$work/entry"
 sed -i '/^devicetree/d; s/console=[^ ]*//g; s/^options.*/& console=ttyAMA0/' "$work/entry"
@@ -61,26 +67,53 @@ mcopy -o -i "$start" "$work/entry" "$entry"
 
 # The storage inside the computer, with something on it that nobody needs any more.
 truncate -s 32G "$work/own"
-printf '%s\n' label:gpt 'size=64M, name=hassos-boot' 'size=1G, name=hassos-system0' 'name=hassos-data' \
-    | sfdisk -q "$work/own"
-mkfs.ext4 -qF -L hassos-data -E "offset=$((1100 * 1024 * 1024))" "$work/own" 20G
+printf '%s\n' label:gpt 'start=16M, size=64M, type=uefi, name=hassos-boot' 'size=1G, name=hassos-system0' \
+    'name=hassos-data' | sfdisk -q "$work/own"
+mkfs.ext4 -qF -L hassos-data -E "offset=$((1200 * 1024 * 1024))" "$work/own" 20G
 # A disk that somebody plugs in, as it comes from the shop.
 truncate -s 1G "$work/disk"
 mkfs.vfat -n BACKUP "$work/disk" > /dev/null
 
+if [ "$way" = stick ]; then
+    say "Making the computer start as Home Assistant OS left it"
+    ha="$work/ha/buildroot-external"
+    get home-assistant/operating-system "$home_assistant_os" "$work/ha" /buildroot-external/board/nabucasa/green/ \
+        /buildroot-external/bootloader/
+    # In the same order as the Green: a card, its own storage, and then USB.
+    echo 'CONFIG_BOOTCOMMAND="setenv boot_targets mmc1 mmc0 nvme scsi usb; bootflow scan -lb"' > "$work/order.config"
+    build_u_boot "$work/theirs.bin" "$ha/bootloader/uboot.config" "$ha/board/nabucasa/green/uboot.config" "$work/order.config"
+    u_boot_at_start="$work/theirs.bin"
+    # The memory begins somewhere else here than in the Green.
+    sed 's/@PLACE@/0x48000000/' "$here/start.cmd" > "$work/start.cmd"
+    pack_script "$work/start.cmd" "$work/boot.scr"
+    "$here/as-linux.py" "$work/ours.bin" "$work/u-boot.img"
+    mcopy -o -i "$start" "$work/boot.scr" "$work/u-boot.img" ::/
+    boot="$work/own@@$((16 * 1024 * 1024))"
+    mformat -i "$boot" -v hassos-boot -T $((64 * 2048)) ::
+    pack_script "$ha/board/nabucasa/green/uboot-boot.ush" "$work/boot-ha.scr"
+    mcopy -i "$boot" "$work/boot-ha.scr" ::/boot.scr
+fi
+
 : > "$logs/console.log"
 # It sees the card first, like the board.
 turn_on() { # [without the card]
-    local card=(-drive "file=$work/card,format=raw,if=none,id=card" -device sd-card,drive=card,bus=pcie.0/slot/sd-bus)
-    [ $# = 0 ] || card=()
-    qemu-system-aarch64 -M virt -cpu cortex-a55 -smp 4 -m 2G -display none -bios "$work/u-boot/u-boot.bin" \
+    local card=()
+    if [ $# != 0 ]; then
+        :
+    elif [ "$way" = stick ]; then
+        card=(-drive "file=$work/card,format=raw,if=none,id=card" -device "usb-storage,drive=card,removable=on")
+    else
+        card=(-drive "file=$work/card,format=raw,if=none,id=card" -device "sd-card,drive=card,bus=pcie.0/slot/sd-bus")
+    fi
+    qemu-system-aarch64 -M virt -cpu cortex-a55 -smp 4 -m 2G -display none -bios "$u_boot_at_start" \
         -device sdhci-pci,id=inside -drive "file=$work/own,format=raw,if=none,id=own" \
-        -device emmc,drive=own,bus=pcie.0/inside/sd-bus -device sdhci-pci,id=slot "${card[@]}" \
+        -device emmc,drive=own,bus=pcie.0/inside/sd-bus -device sdhci-pci,id=slot \
         -device qemu-xhci -drive "file=$work/disk,format=raw,if=none,id=disk" -device usb-storage,drive=disk,removable=on \
-        -netdev user,id=home,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=home,romfile= \
+        "${card[@]}" -netdev user,id=home,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=home,romfile= \
         -chardev "file,id=console,path=$logs/console.log,append=on" -serial chardev:console &
     computer=$!
 }
+turn_off() { kill "$computer"; wait "$computer" || true; }
 
 # A computer that restarts doesn't always say goodbye.
 on() {
@@ -105,9 +138,38 @@ restart() {
     wait_for "$1" "sign-in after the restart" has_restarted
 }
 
+if [ "$way" = stick ]; then
+    # It can't get further than this, because the simulated computer isn't a Green.
+    starts_home_assistant() { grep -aq "boot devtype: mmc" "$logs/console.log"; }
+    say "Home Assistant starts while the stick is in the computer"
+    turn_on
+    wait_for 120 "start of Home Assistant" starts_home_assistant
+    turn_off
+    say "It starts too when it should start from the stick once and there is none"
+    mkdir "$work/stick-start" "$work/ha-start"
+    mcopy -s -i "$start" ::/boot.scr ::/u-boot.img ::/from-home-assistant "$work/stick-start/"
+    mcopy -i "$boot" ::/boot.scr "$work/ha-start/"
+    sh "$work/stick-start/from-home-assistant/start-from-stick" "$work/stick-start" "$work/ha-start"
+    mcopy -o -i "$boot" "$work"/ha-start/* ::/
+    : > "$logs/console.log"
+    turn_on without the card
+    wait_for 120 "start of Home Assistant" starts_home_assistant
+    turn_off
+    ! mdir -b -i "$boot" ::/ | grep -q homehub-once || fail "it would try the stick again and again"
+    mcopy -o -i "$boot" "$work/ha-start/homehub-once" ::/
+    : > "$logs/console.log"
+fi
+
 say "Starting it for the first time"
 turn_on
-if [ "$way" = own ]; then
+if [ "$way" = stick ]; then
+    say "The power goes while the hub installs itself"
+    is_copying() { on '[ "$(df --output=used -BM /run/move-in/new | tail -1 | tr -dc 0-9)" -gt 300 ] && findmnt /run/move-in/new'; }
+    wait_for 1200 "copy" is_copying
+    turn_off
+    turn_on
+fi
+if [ "$way" != card ]; then
     least=28
     is_inside() { on 'grep -qx MMC "/sys/block/$(lsblk -ndo PKNAME "$(findmnt -no SOURCE /)")/device/type"'; }
     wait_for 2400 "start from the computer's own storage" is_inside
@@ -134,7 +196,7 @@ on 'ls /media/setup; test -s /media/setup/installed.txt && ! test -e /media/setu
 key() { on 'cat "$(find /var/lib/private-home-hub -name hub-key.txt)"'; }
 runs() { on systemctl is-active --quiet private-home-hub; }
 
-if [ "$way" = own ]; then
+if [ "$way" != card ]; then
     say "Starting without the card"
     ! mdir -b -i "$start" ::/EFI > /dev/null 2>&1 || fail "the card still starts"
     mdir -b -i "$work/card@@$(offset HOMEHUB)" ::/ | tee /dev/stderr | grep -q installed.txt \

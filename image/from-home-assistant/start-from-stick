@@ -1,0 +1,54 @@
+#!/bin/sh
+# Runs on Home Assistant OS, as root, while the stick with the hub is in the same computer. At the next start, that
+# computer starts from the stick once. Nothing of Home Assistant is deleted. If the stick doesn't start, Home Assistant
+# does, at the latest when the computer is turned off and on.
+#
+#   start-from-stick           Does it and restarts
+#   start-from-stick --undo    Home Assistant starts as before, without looking at the stick
+#
+# With two folders after that, it uses those instead of looking for the stick and for what starts Home Assistant, and
+# doesn't restart.
+set -eu
+fail() { echo "$*" >&2; exit 1; }
+
+undo=
+if [ "${1:-}" = --undo ]; then undo=yes; shift; fi
+if [ $# = 2 ]; then
+    stick=$1 start=$2
+else
+    grep -q rk3566-ha-green /proc/device-tree/compatible || fail "This isn't a Home Assistant Green"
+    stick=/tmp/homehub-stick start=/mnt/boot
+    systemctl start mnt-boot.mount
+    # What starts the computer is in front of this partition. An old one may not know how to read a stick, or how to
+    # note that it has tried.
+    loader=/tmp/homehub-loader
+    dd if=/dev/mmcblk0 of=$loader bs=1M count=16 2> /dev/null
+    for needs in usb_mass_storage fatrm booti; do
+        grep -q $needs $loader || fail "Update Home Assistant OS first, because what starts this computer is too old"
+    done
+    rm $loader
+    if [ -z "$undo" ]; then
+        [ -e /dev/disk/by-partlabel/HOMEHUB ] || fail "The stick with the hub isn't in this computer"
+        mkdir -p "$stick"
+        mountpoint -q "$stick" || mount -o ro /dev/disk/by-partlabel/START "$stick"
+    fi
+fi
+
+# Each file is there as a whole or not at all, also when the power goes.
+put() { cp "$1" "$start/homehub.new" && sync && mv "$start/homehub.new" "$start/$2" && sync; }
+
+if [ -n "$undo" ]; then
+    rm -f "$start/homehub-once"
+    [ ! -f "$start/boot-ha.scr" ] || mv "$start/boot-ha.scr" "$start/boot.scr"
+    sync
+    exit
+fi
+for one in boot.scr u-boot.img from-home-assistant/once.scr; do
+    [ -s "$stick/$one" ] || fail "This stick can't start this computer"
+done
+[ -f "$start/boot-ha.scr" ] || put "$start/boot.scr" boot-ha.scr
+put "$stick/from-home-assistant/once.scr" boot.scr
+: > "$start/homehub-once"
+sync
+echo "This computer starts from the stick now"
+[ $# = 2 ] || systemctl reboot

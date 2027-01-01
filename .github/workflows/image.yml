@@ -3,6 +3,10 @@ name: Card for small computers
 # Makes the card that a small computer starts from, see image/README.md, and tries it on a simulated one.
 on:
   workflow_dispatch:
+    inputs:
+      run:
+        description: "Number of a run that has the programs already, if only the card has changed"
+        type: string
   # By release.yml, with the programs of that version.
   workflow_call:
     inputs:
@@ -21,12 +25,12 @@ permissions:
 
 concurrency:
   # A version that is being made doesn't make room for a change that somebody tries.
-  group: image-${{ inputs.programs || 'try' }}-${{ inputs.programs && github.run_id }}
+  group: image-${{ inputs.programs || inputs.run || 'try' }}-${{ inputs.programs && github.run_id }}
   cancel-in-progress: true
 
 jobs:
   programs:
-    if: "!inputs.programs"
+    if: "!inputs.programs && !inputs.run"
     uses: ./.github/workflows/programs.yml
 
   green:
@@ -41,6 +45,8 @@ jobs:
         with:
           name: ${{ inputs.programs || 'hub-arm64' }}
           path: package
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Unpack the hub
         run: |
           mkdir programs
@@ -77,6 +83,7 @@ jobs:
         include:
           - { way: card, name: run from the card }
           - { way: own, name: install on the computer's own storage }
+          - { way: stick, name: install from a stick instead of Home Assistant }
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
@@ -87,6 +94,8 @@ jobs:
         with:
           name: ${{ inputs.programs || 'hub-arm64' }}
           path: package
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - uses: actions/download-artifact@v7
         with:

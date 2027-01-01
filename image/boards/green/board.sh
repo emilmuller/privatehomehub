@@ -52,6 +52,20 @@ boot_loader() { # <folder for the result>
     # A partition has whole sectors.
     truncate -s %512 "$1/second"
     first_at=$((32 * 1024))
+
+    # The same once more for the U-Boot that Nabu Casa ships, see start.cmd. It is for 8 MiB, so the header is at 6 MiB.
+    grep -qx CONFIG_TEXT_BASE=0x00800000 "$work/u-boot/.config"
+    "$here/as-linux.py" "$work/u-boot/u-boot.bin" "$1/start/u-boot.img"
+    sed 's/@PLACE@/0x600000/' "$here/start.cmd" > "$work/start.cmd"
+    pack_script "$work/start.cmd" "$1/start/boot.scr"
+    mkdir "$1/start/from-home-assistant"
+    pack_script "$here/from-home-assistant/once.cmd" "$1/start/from-home-assistant/once.scr"
+    cp "$here/from-home-assistant/start-from-stick" "$1/start/from-home-assistant/"
+}
+
+# Packs a script for U-Boot.
+pack_script() { # <script> <file for the result>
+    "$work/u-boot/tools/mkimage" -q -A arm64 -T script -C none -d "$1" "$2" > /dev/null
 }
 
 # Describes the board to Linux.

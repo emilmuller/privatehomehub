@@ -1,8 +1,8 @@
 Private Home Hub
 
-While this card is in a computer with the app, open "Set up a new hub" there and choose "Home Assistant Green". The app
-then prepares the card, so that it recognizes your hub. Without that, a screen on the hub's computer shows a link that
-you can enter in the app.
+This card, or this USB stick, turns a small computer into your hub. While it is in a computer with the app, open "Set up
+a new hub" there and choose "Home Assistant Green". The app then prepares it, so that it recognizes your hub, and shows
+what to do next. Without the app, a screen on the hub's computer shows a link that you can enter in the app later.
 
 Put the card into the computer that should run your hub, connect it to your router with a cable, and turn it on. The
 first start takes a few minutes, because it downloads the database.

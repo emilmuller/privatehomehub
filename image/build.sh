@@ -39,7 +39,7 @@ say "Describing the board to Linux"
 make_device_tree "$work/board.dtb"
 
 say "Building the program that starts it"
-mkdir "$work/boot-loader"
+mkdir -p "$work/boot-loader/start"
 boot_loader "$work/boot-loader"
 
 say "Installing Debian"
@@ -108,6 +108,7 @@ for linux in "$root"/boot/vmlinuz-*; do
     run kernel-install add "$version" "/boot/vmlinuz-$version" "/boot/initrd.img-$version"
 done
 cp -a "$root/boot/efi" "$work/start"
+cp -r "$work/boot-loader/start/." "$work/start/"
 umount "$root/boot/efi" "$root/dev" "$root/proc"
 trap 'rm -rf "$work"' EXIT
 cp -a "$work/start/." "$root/boot/efi"
@@ -138,5 +139,8 @@ systemd-repart --empty=create --size=auto --sector-size=512 --offline=yes --dry-
     --definitions="$work/partitions" "$result"
 number=$(sfdisk --dump "$result" | sed -n 's/^.*[^0-9]\([0-9]*\) : .*name="START".*/\1/p')
 sfdisk -q --part-type "$result" "${number:?}" C12A7328-F81F-11D2-BA4B-00A0C93EC93B
+# Home Assistant OS looks at what has this name when it starts, see "From a USB stick" in README.md.
+setup_at=$(sfdisk --dump "$result" | sed -n 's/.*start= *\([0-9]*\),.*name="HOMEHUB".*/\1/p')
+mlabel -i "$result@@$((setup_at * 512))" ::CONFIG
 dd if="$work/boot-loader/first" of="$result" bs=4k seek=$((first_at / 4096)) conv=notrunc status=none
 ls -l "$result"

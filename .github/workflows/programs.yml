@@ -1,8 +1,8 @@
 name: Programs for a hub
 
 # Builds the hub as main has it now, for somebody who wants to try it on a real one with scripts/on-hub.ps1, and for the card in
-# image.yml. It is there in a few minutes, because nothing is packed as small as it gets and what comes from elsewhere is
-# kept. Nobody gets these programs by themselves: versions for people come from release.yml.
+# image.yml. That takes about half an hour, and a minute if the programs haven't changed since they were built the last time.
+# Nobody gets these programs by themselves: versions for people come from release.yml.
 on:
   workflow_dispatch:
     inputs:
@@ -41,18 +41,37 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+
+      # Everything that could change the programs.
+      - name: Look for the same programs
+        id: same
+        if: ${{ !inputs.web }}
+        run: |
+          echo "sources=$(git ls-tree -r HEAD | grep -vP '\t(image|scripts|docs|\.github)/' | sha256sum | cut -d' ' -f1)" \
+            >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        id: built
+        if: ${{ !inputs.web }}
+        with:
+          path: out
+          key: hub-${{ runner.os }}-${{ runner.arch }}-${{ steps.same.outputs.sources }}
+
       - uses: Swatinem/rust-cache@v2
+        if: steps.built.outputs.cache-hit != 'true'
 
       # It comes before the next version and after all that are public, so the next one replaces it.
       - name: Choose a version
+        if: steps.built.outputs.cache-hit != 'true'
         run: |
           next="$(sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' NEWS.md | head -1)"
           echo "HOMEHUB_VERSION=$next-dev.$(date -u +%y%m%d%H%M)" | tee -a "$GITHUB_ENV"
 
       - name: Build the hub
+        if: steps.built.outputs.cache-hit != 'true'
         run: cargo build --release --locked --bin homehub-server --bin homehub-background --bin homehub-smart-home
 
       - name: Get the web app
+        if: steps.built.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           THIS: ${{ inputs.web && github.run_id || '' }}
@@ -63,6 +82,7 @@ jobs:
           fi
 
       - name: Pack the hub
+        if: steps.built.outputs.cache-hit != 'true'
         run: |
           mkdir programs
           cp target/release/homehub-{server,background,smart-home} programs/
