@@ -18,3 +18,4 @@
 04:49:49 did 15-menu.ps1: 0
 04:51:02 did 16-build.sh: 0
 04:51:39 did 17-rank.ps1: 0
+04:52:27 did 18-home.ps1: 0
