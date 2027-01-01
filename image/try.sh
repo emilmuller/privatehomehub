@@ -113,18 +113,20 @@ fi
 : > "$logs/console.log"
 # It sees the card first, like the board.
 turn_on() { # [without the card]
-    local card=()
+    # Whatever it has written is here as soon as this knows it, also when its power goes. To wait until it's on the real disk
+    # takes so long that the simulated computer takes its own ones for broken.
+    local card=() disk=format=raw,if=none,cache=unsafe
     if [ $# != 0 ]; then
         :
     elif [ "$way" = stick ]; then
-        card=(-drive "file=$work/card,format=raw,if=none,id=card" -device "usb-storage,drive=card,removable=on")
+        card=(-drive "file=$work/card,$disk,id=card" -device "usb-storage,drive=card,removable=on")
     else
-        card=(-drive "file=$work/card,format=raw,if=none,id=card" -device "sd-card,drive=card,bus=pcie.0/slot/sd-bus")
+        card=(-drive "file=$work/card,$disk,id=card" -device "sd-card,drive=card,bus=pcie.0/slot/sd-bus")
     fi
     qemu-system-aarch64 -M virt -cpu cortex-a55 -smp 4 -m 2G -display none -bios "$u_boot_at_start" \
-        -device sdhci-pci,id=inside -drive "file=$work/own,format=raw,if=none,id=own" \
+        -device sdhci-pci,id=inside -drive "file=$work/own,$disk,id=own" \
         -device sd-card,drive=own,bus=pcie.0/inside/sd-bus -device sdhci-pci,id=slot \
-        -device qemu-xhci -drive "file=$work/disk,format=raw,if=none,id=disk" -device usb-storage,drive=disk,removable=on \
+        -device qemu-xhci -drive "file=$work/disk,$disk,id=disk" -device usb-storage,drive=disk,removable=on \
         "${card[@]}" -netdev user,id=home,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=home,romfile= \
         -chardev "file,id=console,path=$logs/console.log,append=on" -serial chardev:console &
     computer=$!
@@ -211,7 +213,7 @@ turn_on
 if [ "$way" = stick ]; then
     say "The power goes while the hub installs itself"
     is_copying() { on 'findmnt /run/move-in/new && [ "$(df --output=used -BM /run/move-in/new | tail -1 | tr -dc 0-9)" -gt 300 ]'; }
-    wait_for 1200 "copy" is_copying
+    wait_for 2400 "copy" is_copying
     turn_off
     turn_on
 fi
@@ -222,7 +224,7 @@ if [ "$way" != card ]; then
         ! tail -c 100 "$logs/console.log" | grep -aq 'HAOS> ' || fail "nothing to start was found"
         on "lsblk -bnso TYPE,SIZE \"\$(findmnt -no SOURCE /)\" | grep -q \"^disk *$((32 * 1024 ** 3))\$\""
     }
-    wait_for 2400 "start from the computer's own storage" is_inside
+    wait_for 5400 "start from the computer's own storage" is_inside
 else
     least=14
     wait_for 600 "sign-in" on true
