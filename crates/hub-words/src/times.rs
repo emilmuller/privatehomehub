@@ -88,6 +88,9 @@ impl Region {
         let time = self.time(then.time());
         match () {
             () if then.date() == now.date() => format!("at {time}"),
+            () if now.date().yesterday().is_ok_and(|yesterday| yesterday == then.date()) => {
+                format!("yesterday at {time}")
+            }
             () if then.year() == now.year() => format!("{} at {time}", then.strftime("on %-d %B")),
             () => then.strftime("on %-d %B %Y").to_string(),
         }
@@ -172,7 +175,8 @@ mod tests {
         assert_eq!(ago("2025-06-01T09:00"), "1 June 2025");
         let at = |then| region.at(moment(then), &now());
         assert_eq!(at("2026-12-22T21:35"), "at 21:35");
-        assert_eq!(at("2026-12-21T23:59"), "on 21 December at 23:59");
+        assert_eq!(at("2026-12-21T23:59"), "yesterday at 23:59");
+        assert_eq!(at("2026-12-05T09:00"), "on 5 December at 09:00");
         assert_eq!(at("2025-06-01T09:00"), "on 1 June 2025");
         let shortly = |then| region.shortly(moment(then), &now());
         let all = ["2026-12-22T08:05", "2026-12-21T23:59", "2026-12-18T09:00", "2026-12-05T09:00", "2025-06-01T09:00"];

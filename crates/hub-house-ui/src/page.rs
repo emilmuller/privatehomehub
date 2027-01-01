@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, CONNECTIONS, Go, Hit, Loaded, ModelPicker, Reference, could_not_load, go_to, go_to_and,
-    keep_in, kept,
+    keep_in, kept, words::since,
 };
 use hub_client::protocol::{
     ai::AiUse,
@@ -549,7 +549,7 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
     }
     let chips = notes.into_iter().enumerate().map(|(index, note)| {
         let devices: Vec<Device> = all.iter().filter(|device| note.devices.contains(&device.id)).cloned().collect();
-        let first = devices.first().cloned();
+        let listed = if note.is_update { Vec::new() } else { devices.clone() };
         let act_on = note.act.map(|(label, command)| {
             Button::new(("do", index), label).kind(Kind::Subtle).on_click(move |_, window, cx| {
                 cx.stop_propagation();
@@ -584,15 +584,38 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
                 Weight::Mind => this.bg(c.waiting_background),
                 Weight::Fine => this.child(paper(px(12.))),
             })
-            // One thing leads to what it can do. Several are on the page anyway.
-            .when_some(first.filter(|_| note.devices.len() == 1 && !note.is_update), |this, device| {
-                this.on_click(move |_, window, cx| controls::open(&device, window, cx))
+            .when(!listed.is_empty(), |this| {
+                this.hover(|this| this.opacity(0.75)).on_click(move |event, window, cx| match listed.as_slice() {
+                    [one] => controls::open(one, window, cx),
+                    several => list(several, event.position(), window, cx),
+                })
             })
             .child(signs::named(note.icon).size(px(20.)).flex_none())
             .child(div().min_w_0().truncate().text_strong(&style).child(note.words))
             .children(act_on)
     });
     Some(div().flex().flex_wrap().gap(px(10.)).children(chips))
+}
+
+/// Which devices it is about, with where and how each of them is. One of them leads to its controls.
+fn list(devices: &[Device], place: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let option = |device: &Device| {
+        let how = match (device.silent_since, device.details.battery) {
+            (Some(moment), _) if !device.reachable => format!("Offline since {}", since(moment)),
+            (_, Some(left)) if house::is_low(left) => format!("Battery: {}%", left.round()),
+            _ => house::how(device, region()),
+        };
+        let about: Vec<String> = device.room.iter().cloned().chain([how]).filter(|words| !words.is_empty()).collect();
+        Picked::from(device.name.clone()).icon(signs::icon(device)).note(about.join(" · "))
+    };
+    let options = devices.iter().map(option).collect();
+    let devices = devices.to_vec();
+    let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+        if let Some(device) = devices.get(index) {
+            controls::open(device, window, cx);
+        }
+    };
+    open_menu(place, options, pick, window, cx);
 }
 
 /// There is nothing to show before somebody has added a device, or has connected something that has some.
@@ -932,7 +955,9 @@ fn ask_what_to_add(room: Option<Uuid>, place: Point<Pixels>, window: &mut Window
     type Does = fn(Option<Uuid>, &mut Window, &mut App);
     let mut options: Vec<(Picked, Does)> = Vec::new();
     if add::may_add(cx) {
-        options.push((Picked::from("Add device").icon(Icon::Named("plug")), |room, window, cx| add::open(room, window, cx)));
+        options.push((Picked::from("Add device").icon(Icon::Named("plug")), |room, window, cx| {
+            add::open(room, window, cx)
+        }));
     }
     if arrange::may_arrange(cx) {
         options.push((Picked::from("New lamp or appliance").icon(Icon::Named("idea")), |room, window, cx| {

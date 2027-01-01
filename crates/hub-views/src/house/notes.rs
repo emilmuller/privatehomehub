@@ -48,8 +48,10 @@ fn in_its_room(device: &Device) -> String {
     if is_plain { format!("{room} {small}") } else { format!("{room} · {name}") }
 }
 
-/// Below this many percent, a battery is about to be empty.
-const LOW: f64 = 15.;
+/// Whether a battery with this many percent is about to be empty.
+pub fn is_low(left: f64) -> bool {
+    left < 15.
+}
 
 /// A device that has been offline for longer than this isn't news. It may be in the cellar until summer.
 const OLD_NEWS: SignedDuration = SignedDuration::from_hours(7 * 24);
@@ -115,7 +117,7 @@ pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
         notes.push(note(Weight::Mind, icon, words, &open));
     }
     // Some have a battery that is a device of its own, and others say it with everything else.
-    let is_empty = |left: Option<f64>| left.is_some_and(|left| left < LOW);
+    let is_empty = |left: Option<f64>| left.is_some_and(is_low);
     let is_own = |device: &Device| !is(device, &["battery"]) && is_empty(device.details.battery);
     let low = find(&|device| is(device, &["battery"]) && (is_empty(device.value) || is_on(device)) || is_own(device));
     let low = once_each(low);
