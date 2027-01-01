@@ -2,6 +2,7 @@
 
 import { explain, onActivity, onError, type Activity, type Explanation, type Reaction } from "../../observable/src/index.ts";
 import { NODE, rememberConditions, type Accessor } from "../../observable/src/inside.ts";
+import { place } from "./clock.ts";
 import { currentFile, File, fileAt, files, RULES, type Saved } from "./file.ts";
 import { connect as connectHost, host, type Host } from "./host.ts";
 import { OwnKeep } from "./keep.ts";
@@ -137,9 +138,11 @@ function reasonOf({ kind, label, of, value, error, since, changesAt, because }: 
   const known = value !== undefined && typeof value !== "symbol" ? plain(value) : undefined;
   const unit = unitOf(value);
   const device = typeof of === "function" ? rowOf(of as Accessor) : undefined;
+  // That the sun is up at home says it all.
+  const causes = because.filter((one) => one.of !== place);
   return {
     kind, ...(label && { label }), ...device, ...(known !== undefined && known !== null && { value: known }), ...(unit && { unit }),
     ...(error !== undefined && { problem: String((error as Error)?.message ?? error) }), ...(since && { since: since.getTime() }),
-    ...(changesAt && { changesAt: changesAt.getTime() }), ...(because.length && { because: because.map(reasonOf) }),
+    ...(changesAt && { changesAt: changesAt.getTime() }), ...(causes.length && { because: causes.map(reasonOf) }),
   };
 }

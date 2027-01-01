@@ -1,12 +1,16 @@
 //! From TypeScript to JavaScript, one file at a time.
 
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    ArrowFunctionExpression, AwaitExpression, Class, Declaration, Decorator, ExportAllDeclaration,
-    ExportFromDeclaration, ForOfStatement, Function, ImportDeclaration, ImportDeclarationSpecifier, ImportExpression,
-    Program, Statement, StringLiteral, TSTypeName, VariableDeclaration, VariableDeclarationKind,
+    Argument, ArrowFunctionExpression, AwaitExpression, BindingPattern, Class, Declaration, Decorator,
+    ExportAllDeclaration, ExportFromDeclaration, Expression, ForOfStatement, Function, ImportDeclaration,
+    ImportDeclarationSpecifier, ImportExpression, Program, PropertyDefinition, Statement, StringLiteral, TSTypeName,
+    VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_codegen::{Codegen, CodegenOptions};
@@ -30,6 +34,8 @@ const ROOMS: &str = "rooms";
 const FLOORS: &str = "floors";
 /// Those with something of this home, each by its name.
 const OF_THIS_HOME: [&str; 3] = [DEVICES, ROOMS, FLOORS];
+/// What makes a value in the module `home`, and how many arguments it has before the options.
+const MAKES: [(&str, usize); 4] = [("computed", 1), ("event", 0), ("loaded", 1), ("observable", 1)];
 
 /// A file that can run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -69,6 +75,7 @@ pub fn compile(code: &str, is_there: impl Fn(&str) -> bool) -> Result<Compiled, 
         put: Insertions::default(),
         awaits: false,
         classes: Vec::new(),
+        makes: BTreeMap::new(),
     };
     look.visit_program(&parsed.program);
     let Look { problems: found, mut put, awaits, classes, .. } = look;
@@ -161,9 +168,26 @@ struct Look<'a, 'b> {
     awaits: bool,
     /// Classes that are more than what they extend: where their bodies are, and what they implement.
     classes: Vec<(Span, Vec<&'a str>)>,
+    /// Those of [`MAKES`] that this file uses, by what it calls them.
+    makes: BTreeMap<String, usize>,
 }
 
 impl Look<'_, '_> {
+    /// Gives a value without a label the name that it has in the code, so that people can read what a rule looks at.
+    fn name(&mut self, name: &str, value: &Expression<'_>) {
+        let Expression::CallExpression(call) = value.get_inner_expression() else { return };
+        let Expression::Identifier(maker) = &call.callee else { return };
+        let Some(&before) = self.makes.get(maker.name.as_str()) else { return };
+        if call.arguments.len() != before || call.arguments.iter().any(Argument::is_spread) {
+            return;
+        }
+        let options = format!("{{ label: {:?} }}", words(name));
+        match call.arguments.last() {
+            Some(last) => self.put.add(last.span().end, format!(", {options}")),
+            None => self.put.add(call.span.end - 1, options),
+        }
+    }
+
     fn problem(&mut self, span: Span, words: impl Into<String>) {
         self.problems.push((span.start, words.into()));
     }
@@ -234,6 +258,21 @@ impl<'a> Visit<'a> for Look<'a, '_> {
         walk::walk_variable_declaration(self, it);
     }
 
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        walk::walk_variable_declarator(self, it);
+        if let (BindingPattern::BindingIdentifier(name), Some(value)) = (&it.id, &it.init) {
+            self.name(&name.name, value);
+        }
+    }
+
+    fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
+        walk::walk_property_definition(self, it);
+        let name = it.key.name().and_then(|name| name.into_cow_str());
+        if let (Some(name), Some(value)) = (name, &it.value) {
+            self.name(&name, value);
+        }
+    }
+
     fn visit_decorator(&mut self, it: &Decorator<'a>) {
         self.problem(it.span, "Decorators don't work in a rule.");
     }
@@ -257,6 +296,10 @@ impl<'a> Visit<'a> for Look<'a, '_> {
                 }
                 ImportDeclarationSpecifier::ImportSpecifier(one) if one.local.name.starts_with("__") => {
                     self.problem(one.span, "Names that begin with two underscores are for the hub.");
+                }
+                ImportDeclarationSpecifier::ImportSpecifier(one) if it.source.value == HOME => {
+                    let made = MAKES.iter().find(|(name, _)| one.imported.name() == *name);
+                    self.makes.extend(made.map(|(_, before)| (one.local.name.to_string(), *before)));
                 }
                 _ => {}
             }
@@ -290,6 +333,24 @@ impl<'a> Visit<'a> for Look<'a, '_> {
 /// Something with half of a letter in it is the name of nothing.
 fn text(it: &StringLiteral<'_>) -> String {
     it.value.as_str().unwrap_or_default().to_owned()
+}
+
+/// What people read instead of a name in code, as `wordsOf` in `packages/home/src/words.ts` does it.
+fn words(name: &str) -> String {
+    let mut words = String::with_capacity(name.len() + 8);
+    let mut before = None;
+    for letter in name.trim_start_matches(['_', '#', '$']).chars() {
+        if letter.is_uppercase() && before.is_some_and(|before: char| before.is_lowercase() || before.is_numeric()) {
+            words.push(' ');
+        }
+        match letter {
+            '_' => words.push(' '),
+            _ if words.is_empty() => words.extend(letter.to_uppercase()),
+            _ => words.extend(letter.to_lowercase()),
+        }
+        before = Some(letter);
+    }
+    words
 }
 
 /// How code gets at something that a class implements. `None` if that is only an interface in this file.
@@ -408,6 +469,22 @@ mod tests {
         assert!(made.code.contains("await __carry(first(await __carry(second())))"), "{}", made.code);
         let line = made.code.lines().position(|line| line.contains("throw a")).unwrap() as u32 + 1;
         assert_eq!(made.places.written(line, 2), Some((4, 3)));
+    }
+
+    #[test]
+    fn a_value_has_its_name_from_the_code() {
+        let made = made(
+            "import { computed, event, observable as value, observable, time } from \"home\";\n\
+             const isLate = computed(() => time.isBetween(\"22:00\", \"06:00\"));\n\
+             export const guests = value(false), named = observable(1, { label: \"Mine\" }), none = observable<number>();\n\
+             const rang = event<void>();\n\
+             class Hall { readonly #isWarm = computed(() => isLate(),); size = loaded(1); }\n\
+             function loaded(is: number) { const inside = is; return inside; }\n\
+             console.log(rang, none, Hall);",
+        );
+        let labels: Vec<&str> =
+            made.code.split("label: \"").skip(1).filter_map(|rest| rest.split('"').next()).collect();
+        assert_eq!(labels, ["Is late", "Guests", "Mine", "Rang", "Is warm"], "{}", made.code);
     }
 
     #[test]

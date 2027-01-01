@@ -243,6 +243,7 @@ function reasonOf({ kind, label, of, value, error, since, changesAt, because }) 
 	const known = value !== void 0 && typeof value !== "symbol" ? plain(value) : void 0;
 	const unit = unitOf(value);
 	const device = typeof of === "function" ? rowOf(of) : void 0;
+	const causes = because.filter((one) => one.of !== place);
 	return {
 		kind,
 		...label && { label },
@@ -252,7 +253,7 @@ function reasonOf({ kind, label, of, value, error, since, changesAt, because }) 
 		...error !== void 0 && { problem: String(error?.message ?? error) },
 		...since && { since: since.getTime() },
 		...changesAt && { changesAt: changesAt.getTime() },
-		...because.length && { because: because.map(reasonOf) }
+		...causes.length && { because: causes.map(reasonOf) }
 	};
 }
 // src/inside.ts
