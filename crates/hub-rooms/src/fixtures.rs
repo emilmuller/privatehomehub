@@ -137,6 +137,87 @@ pub(crate) fn tube(model: &mut Model, along: &[Vec3], bend: f32, radius: f32, lo
     }
 }
 
+/// The handle of a door, on the side that looks at its front. `way` is which way it points, and `plate` is for narrow frames.
+pub(crate) fn lever(model: &mut Model, frame: Frame, way: f32, plate: bool, look: Look) {
+    let soft = |radius: f32, out: f32| {
+        profile([
+            (radius, 0.),
+            (radius, out - 0.0025),
+            (radius - 0.0008, out - 0.0008),
+            (radius - 0.0025, out),
+            (0., out),
+        ])
+    };
+    let lock = frame.moved(0., 0., -0.073);
+    if plate {
+        let size = Vec3::new(0.03, 0.17, 0.008);
+        rounded(model, frame.moved(0., 0., -0.035).forward(), size, 0.0149, look);
+    } else {
+        for at in [frame, lock] {
+            turned(model, at.forward(), &soft(0.026, 0.009), look);
+        }
+    }
+    // The lock, with the cylinder that the key goes into.
+    turned(model, lock.moved(0., 0., 0.004).forward(), &soft(0.0085, 0.0125), look);
+    block(model, lock.moved(0., -0.00625, -0.014), Vec3::new(0.0095, 0.0125, 0.014), look, false);
+    turned(model, frame.forward(), &soft(0.0125, 0.016), look);
+    let along = [(0., 0.), (0., -0.052), (0.126, -0.052)].map(|(x, y)| frame.point(way * x, y, 0.));
+    tube(model, &along, 0.021, 0.0092, look);
+    // Its end is round.
+    let end = Frame::along(along[2], along[2] + (along[2] - along[1]));
+    turned(
+        model,
+        end,
+        &profile([(0.0092, 0.), (0.0085, 0.003), (0.0062, 0.0058), (0.0032, 0.0072), (0., 0.0076)]),
+        look,
+    );
+}
+
+/// The handle of a window. It points down while the window is closed.
+pub(crate) fn catch(model: &mut Model, frame: Frame, look: Look) {
+    rounded(model, frame.forward(), Vec3::new(0.029, 0.064, 0.009), 0.0144, look);
+    let neck = profile([(0.0105, 0.), (0.0105, 0.016), (0.0095, 0.018), (0., 0.018)]);
+    turned(model, frame.forward(), &neck, look);
+    let along = [(0., 0.), (-0.04, 0.), (-0.047, -0.118)].map(|(y, z)| frame.point(0., y, z));
+    tube(model, &along, 0.016, 0.0078, look);
+}
+
+/// A small upright grip, such as on the door of a closet.
+pub(crate) fn grip(model: &mut Model, frame: Frame, look: Look) {
+    let along = [(0., 0.055), (-0.026, 0.055), (-0.026, -0.055), (0., -0.055)].map(|(y, z)| frame.point(0., y, z));
+    tube(model, &along, 0.012, 0.0055, look);
+}
+
+/// A drain in the floor. Around a smooth plate there is a gap, and in the others there are slots.
+pub(crate) fn drain(model: &mut Model, frame: Frame, size: Vec2, smooth: bool, [look, gap]: [Look; 2]) {
+    let high = 0.003;
+    rounded(model, frame, size.extend(high), 0.004, look);
+    // Flat on it. A little higher is enough, as one never sees it from the side.
+    let mut flat = |middle: Vec2, half: Vec2, z: f32, look: Look| {
+        let corners = [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)];
+        model.quad(corners.map(|(x, y)| frame.point(middle.x + half.x * x, middle.y + half.y * y, high + z)), look);
+    };
+    if smooth {
+        let half = size / 2.;
+        flat(Vec2::ZERO, half - 0.006, 0.0003, gap);
+        flat(Vec2::ZERO, half - 0.015, 0.0006, look);
+        return;
+    }
+    // Four groups of slots, each turned by a quarter.
+    const SLOTS: i32 = 6;
+    for quarter in 0..4 {
+        let turn = Vec2::from_angle(quarter as f32 * TAU / 4.);
+        for slot in 0..SLOTS {
+            let along = (slot as f32 - (SLOTS - 1) as f32 / 2.) * 0.062;
+            // They get shorter towards one end, so that the four of them look like a wheel.
+            let long = 0.1 - 0.008 * slot as f32;
+            let middle = turn.rotate(Vec2::new(along, -0.3 + (0.1 - long) / 2.)) * size;
+            let half = turn.rotate(Vec2::new(0.014, long)).abs() * size;
+            flat(middle, half, 0.0003, gap);
+        }
+    }
+}
+
 /// A bowl with a drain. `edge` is what it is let into: one sees how thick that is above the bowl.
 pub(crate) fn basin(
     model: &mut Model,

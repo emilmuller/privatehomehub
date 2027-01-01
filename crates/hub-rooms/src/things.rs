@@ -7,7 +7,7 @@ use glam::{Quat, Vec2, Vec3};
 use crate::{
     area::Area,
     fixtures,
-    home::{Bars, Column, Hand, Lamp, LampKind, Opening, OpeningKind, Shape, Thing},
+    home::{Bars, Column, Lamp, LampKind, Opening, OpeningKind, Shape, Thing},
     model::{FaceKind, Light, Look, Model, PieceKind, Post, Sheet, Sunk},
 };
 
@@ -214,7 +214,9 @@ pub(crate) fn opening(
         block(model, at(right, z), Vec3::new(wide, depth, thick), look, true);
     };
     bar(model, 0., wide - 2. * thick, high - thick, thick);
-    if outer {
+    // A door that begins above the floor has a frame on all four sides.
+    let lifted = opening.from > 0.03;
+    if outer || lifted {
         bar(model, 0., wide - 2. * thick, low, thick);
     }
     if !outer && opening.kind == OpeningKind::Door {
@@ -222,37 +224,74 @@ pub(crate) fn opening(
         let (broad, flat) = (0.06, 0.016);
         for side in [-1., 1.] {
             let front = side * (deep as f32 + flat) / 2.;
-            let size = Vec3::new(broad, flat, high - low + broad - 0.015);
+            let foot = if lifted { broad - 0.015 } else { 0. };
+            let size = Vec3::new(broad, flat, high - low + broad - 0.015 + foot);
             for right in [-1., 1.] {
                 let right = right * (wide / 2. + broad / 2. - 0.015);
-                block(model, at(right, low).moved(0., front, 0.), size, look, true);
+                block(model, at(right, low - foot).moved(0., front, 0.), size, look, true);
             }
             let size = Vec3::new(wide - 0.03, flat, broad);
-            block(model, at(0., high - 0.015).moved(0., front, 0.), size, look, true);
+            for z in [Some(high - 0.015), lifted.then_some(low - foot)].into_iter().flatten() {
+                block(model, at(0., z).moved(0., front, 0.), size, look, true);
+            }
         }
     }
-    let inside = [low + if outer { thick } else { 0.005 }, high - thick];
+    let inside = [low + if outer || lifted { thick } else { 0.005 }, high - thick];
+    let grip = opening.grip.as_deref().unwrap_or("handle");
     if let Some(leaf) = &opening.leaf {
         let look = Look::new(leaf, piece);
         let size = Vec3::new(wide - 2. * thick, 0.04, inside[1] - inside[0] - 0.005);
-        let frame = match opening.open {
+        // Which way its handle is from its hinges, and the side that it opens to.
+        let (frame, way, opens) = match opening.open {
             Some(end) => {
                 let hinges = [-1., 1.].map(|side| at(side * size.x / 2., inside[0]).at);
                 // It hangs on the side that is as far from its end as it is wide.
                 let off = |hinge: &Vec3| (hinge.truncate().distance(end) - size.x).abs();
-                let hinge = if off(&hinges[0]) < off(&hinges[1]) { hinges[0] } else { hinges[1] };
-                let far = (end - hinge.truncate()).normalize_or(Vec2::X);
-                Frame::new(hinge, far.y.atan2(far.x).to_degrees()).moved(size.x / 2., 0., 0.)
+                let other = usize::from(off(&hinges[0]) < off(&hinges[1]));
+                let hinge = hinges[1 - other].truncate();
+                let far = (end - hinge).normalize_or(Vec2::X);
+                let opens = (hinges[other].truncate() - hinge).perp_dot(far).signum();
+                let frame = Frame::new(hinges[1 - other], far.y.atan2(far.x).to_degrees());
+                (frame.moved(size.x / 2., 0., 0.), 1., opens)
             }
-            None => at(0., inside[0]),
+            None => (at(0., inside[0]), opening.hand.side(), -1.),
         };
-        block(model, frame, size, look, opening.kind != OpeningKind::Gate);
-        if opening.kind == OpeningKind::Door {
-            let handle = Look::new("handle", piece);
+        let cut = opening.kind != OpeningKind::Gate;
+        if opening.framed {
+            // A thin panel, and the four boards around it.
+            let (broad, panel) = ((size.x * 0.17).min(0.11), 0.018);
+            let middle = size - Vec3::new(broad, 0., broad) * 2.;
+            block(model, frame.moved(0., 0., broad), middle.with_y(panel), look, cut);
             for side in [-1., 1.] {
-                let high = (1.02 - (inside[0] - low)).min(size.z * 0.55);
-                let from = frame.moved(size.x / 2. - 0.06, side * 0.06, high);
-                rod(model, from.at, from.point(-0.11, 0., 0.), 0.009, handle);
+                let right = side * (size.x - broad) / 2.;
+                block(model, frame.moved(right, 0., 0.), size.with_x(broad), look, cut);
+            }
+            for z in [0., size.z - broad] {
+                block(model, frame.moved(0., 0., z), middle.with_y(size.y).with_z(broad), look, cut);
+            }
+        } else {
+            block(model, frame, size, look, cut);
+        }
+        if opening.kind == OpeningKind::Door {
+            let look = Look::new(grip, piece);
+            let small = size.z < 1.4;
+            let high = if small { size.z * 0.55 } else { low + 1.04 - inside[0] };
+            for side in [1., -1.] {
+                let front =
+                    frame.moved(way * (size.x / 2. - if small { 0.05 } else { 0.062 }), -side * size.y / 2., high);
+                let front =
+                    Frame { turn: front.turn * Quat::from_rotation_z(if side > 0. { 0. } else { TAU / 2. }), ..front };
+                if small {
+                    fixtures::grip(model, front, look);
+                } else {
+                    fixtures::lever(model, front, -way * side, false, look);
+                }
+            }
+            // What one sees of its hinges
+            let hinges = if size.z < 1.4 { [0.12, 0.12] } else { [0.2, 0.2] };
+            for z in [hinges[0], size.z - hinges[1] - 0.08] {
+                let from = frame.moved(-way * (size.x / 2. + 0.002), opens * (size.y / 2. + 0.003), z);
+                rod(model, from.at, from.at + Vec3::Z * 0.08, 0.0065, look);
             }
         }
         return;
@@ -277,16 +316,18 @@ pub(crate) fn opening(
             block(model, at(from + pane / 2., z).moved(0., out, 0.), size, look, true);
         }
         if let Some(sash) = sash {
-            let right = match sash.handle {
-                Hand::Left => from + edge / 2.,
-                Hand::Right => from + pane - edge / 2.,
-            };
-            let high = if opening.from > 0.3 { (inside[0] + inside[1]) / 2. } else { low + 1.05 };
-            let look = Look::new("handle", piece);
-            let front = at(right, high).moved(0., out - thick / 2., 0.);
-            block(model, front.moved(0., -0.005, 0.), Vec3::new(0.026, 0.01, 0.06), look, true);
-            block(model, front.moved(0., -0.022, 0.02), Vec3::new(0.016, 0.026, 0.02), look, true);
-            block(model, front.moved(0., -0.041, -0.075), Vec3::new(0.018, 0.012, 0.115), look, true);
+            let side = sash.handle.side();
+            let right = from + pane / 2. + side * (pane - edge) / 2.;
+            let look = Look::new(grip, piece);
+            let front = at(right, 0.).moved(0., out - thick / 2., 0.);
+            if opening.kind == OpeningKind::Door {
+                fixtures::lever(model, front.moved(0., 0., low + 1.04), -side, true, look);
+                let back = Frame { turn: front.turn * Quat::from_rotation_z(TAU / 2.), ..front };
+                fixtures::lever(model, back.moved(0., -thick, low + 1.04), side, true, look);
+            } else {
+                let high = if opening.from > 0.3 { (inside[0] + inside[1]) / 2. } else { low + 1.05 };
+                fixtures::catch(model, front.moved(0., 0., high), look);
+            }
         }
         let corner = |right: f32, z: f32| at(from + right, z).at;
         let glass = [corner(0., inside[0]), corner(pane, inside[0]), corner(pane, inside[1]), corner(0., inside[1])];
@@ -323,7 +364,12 @@ fn hangs(thing: &Thing) -> bool {
 
 /// When something is built: what stands, what hangs on it, and then what is let in.
 pub(crate) fn turn(thing: &Thing) -> usize {
-    if matches!(thing.shape, Shape::Basin { .. } | Shape::Tap { .. }) { 2 } else { usize::from(hangs(thing)) }
+    match thing.shape {
+        Shape::Basin { .. } | Shape::Tap { .. } => 2,
+        // A railing can end at a column.
+        Shape::Railing { .. } => 1,
+        _ => usize::from(hangs(thing)),
+    }
 }
 
 /// The hole that something needs in what is around it.
@@ -416,7 +462,16 @@ impl Place<'_> {
                 let along = along.iter().map(|at| frame.point(at.x, at.y, at.z)).collect::<Vec<_>>();
                 let until = until.map(|until| frame.at.z + until);
                 let look = Look::new(paint, self.rest);
-                for post in posts(thing, self.level) {
+                // Where a railing ends at a column, that holds it instead of a post.
+                let held = |at: Vec3| {
+                    self.standing.iter().any(|(column, size, _)| {
+                        let inside = column.turn.inverse() * (at - column.at);
+                        inside.x.abs() < size.x / 2. + 0.03
+                            && inside.y.abs() < size.y / 2. + 0.03
+                            && size.z > high + 0.3
+                    })
+                };
+                for post in posts(thing, self.level).into_iter().filter(|post| !held(post.foot)) {
                     // There is only one where several railings meet, and it is as high as the highest of them.
                     // It is as wide as it takes for all of them to end in it.
                     let all = model.posts.iter_mut().filter(|other| other.meets(&post)).collect::<Vec<_>>();
@@ -472,6 +527,10 @@ impl Place<'_> {
             Shape::Oven { size, paint, trim } => {
                 let (piece, _) = self.piece(model, thing, frame, Vec3::new(size.x, 0.02, size.y));
                 fixtures::oven(model, frame, *size, [paint, trim].map(|paint| Look::new(paint, piece)));
+            }
+            Shape::Drain { size, paint, gap, smooth } => {
+                let looks = [paint, gap].map(|paint| Look::new(paint, self.rest));
+                fixtures::drain(model, frame, *size, *smooth, looks);
             }
             Shape::Hob { size, paint, trim, extractor } => {
                 let (piece, _) = self.piece(model, thing, frame, size.extend(0.01));
@@ -782,7 +841,8 @@ pub(crate) fn posts(thing: &Thing, level: f32) -> Vec<Post> {
             Post { foot: at - Vec3::Z * down, top: top.max(at.z + 0.02), drawn: false }
         })
     });
-    parts.collect()
+    // Where stairs come close to the ceiling above them, their board meets the bar below the ceiling without a post.
+    parts.filter(|post| until.is_none() || post.top - post.foot.z > 0.4).collect()
 }
 
 fn railing(model: &mut Model, along: &[Vec3], high: f32, until: Option<f32>, bars: Bars, [look, rail]: [Look; 2]) {
@@ -801,7 +861,7 @@ fn railing(model: &mut Model, along: &[Vec3], high: f32, until: Option<f32>, bar
         match until {
             Some(until) => {
                 let level = |at: Vec3| at.truncate().extend(until - 0.02);
-                bar(model, level(from), level(to), 0.06, 0.04, look);
+                bar(model, level(from), level(to), SIDE, 0.04, look);
             }
             None if rail.paint == look.paint => {
                 bar(model, from + Vec3::Z * high, to + Vec3::Z * high, 0.06, 0.04, look)

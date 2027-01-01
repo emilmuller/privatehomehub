@@ -98,6 +98,15 @@ pub struct Opening {
     pub open: Option<Vec2>,
     /// The paint of the door itself, if it isn't made of glass.
     pub leaf: Option<String>,
+    /// Whether that is a panel in a frame, and not one smooth board.
+    #[serde(skip_serializing_if = "is_false")]
+    pub framed: bool,
+    /// The side its handle is on while it is closed, as seen from inside.
+    #[serde(skip_serializing_if = "is_right")]
+    pub hand: Hand,
+    /// The paint of its handles. Without it, they are like all others: `handle`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grip: Option<String>,
     /// The paint of the sides of the wall around it. Without it, they are like the ceiling.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lining: Option<String>,
@@ -116,11 +125,19 @@ pub struct Sash {
     pub handle: Hand,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Hand {
     Left,
+    #[default]
     Right,
+}
+
+impl Hand {
+    /// Which way that is, from 0 at the middle.
+    pub(crate) fn side(self) -> f32 {
+        if self == Self::Left { -1. } else { 1. }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,6 +290,15 @@ pub enum Shape {
     },
     /// The front of an oven on a cupboard, with how wide and high it is.
     Oven { size: Vec2, paint: String, trim: String },
+    /// A drain in the floor, with how wide and deep it is: a plate with slots, or a smooth one with a gap around it.
+    Drain {
+        size: Vec2,
+        paint: String,
+        /// What one sees through its slots or its gap.
+        gap: String,
+        #[serde(default)]
+        smooth: bool,
+    },
     /// A hob on a worktop, with how wide and deep it is.
     Hob {
         size: Vec2,
@@ -387,7 +413,7 @@ pub struct Paint {
     /// For the joints or the grain.
     pub second: Option<String>,
     pub pattern: Pattern,
-    /// How large a plank, tile or board is.
+    /// How large a plank, tile or board is. For boards, that is how wide they are and how wide the joint is between them.
     pub size: Vec2,
     /// Where the first one begins, to the right and up.
     #[serde(skip_serializing_if = "nowhere")]
@@ -439,6 +465,8 @@ pub enum Material {
     PaleOak,
     /// Wood that is outside in all weathers.
     RoughWood,
+    /// Sawn wood under a coat of paint: one still feels its grain, but it has only one colour.
+    PaintedWood,
     /// A wall that was painted with a roller.
     Plaster,
     /// Tiles that look like cloudy stone.
@@ -456,7 +484,7 @@ pub enum Material {
 
 impl Material {
     /// The photographed ones, in the order of the layers that the drawing reads them from.
-    pub const PHOTOGRAPHED: [Self; 11] = [
+    pub const PHOTOGRAPHED: [Self; 12] = [
         Self::Oak,
         Self::PaleOak,
         Self::RoughWood,
@@ -468,6 +496,7 @@ impl Material {
         Self::Meadow,
         Self::Bark,
         Self::Leaves,
+        Self::PaintedWood,
     ];
 
     /// How many metres its picture shows, how deep its bumps are, and how much its colour differs.
@@ -477,6 +506,7 @@ impl Material {
             Self::Oak => [1.2, 0.03, 0.2],
             Self::PaleOak => [1.2, 0.04, 0.11],
             Self::RoughWood => [0.9, 0.12, 0.1],
+            Self::PaintedWood => [1., 0.06, 0.016],
             Self::Plaster => [0.9, 0.035, 0.006],
             Self::Stone => [1.9, 0.02, 0.24],
             Self::Concrete => [1.6, 0.03, 0.07],
@@ -495,7 +525,7 @@ impl Paint {
         self.material.unwrap_or(match self.pattern {
             Pattern::Plain | Pattern::Leaves => Material::Smooth,
             Pattern::Wood => Material::Oak,
-            Pattern::Boards | Pattern::Panels => Material::RoughWood,
+            Pattern::Boards | Pattern::Panels => Material::PaintedWood,
             Pattern::Tiles | Pattern::RoofTiles | Pattern::Concrete => Material::Concrete,
             Pattern::Grass => Material::Grass,
             Pattern::Stone => Material::Stone,
@@ -505,6 +535,14 @@ impl Paint {
 
 fn right() -> Hand {
     Hand::Right
+}
+
+fn is_false(is: &bool) -> bool {
+    !is
+}
+
+fn is_right(hand: &Hand) -> bool {
+    *hand == Hand::Right
 }
 
 fn zero(far: &f32) -> bool {
