@@ -57,7 +57,7 @@ then starts from it. It can't start `systemd-boot`, so it starts our own U-Boot 
 | --- | --- |
 | The stick isn't found, or can't start | Home Assistant starts |
 | It hangs while it starts | Home Assistant starts when somebody turns the Green off and on |
-| The Green has too little storage, or another problem that shows before something is deleted | The hub runs from the stick, and Home Assistant starts when somebody turns the Green off and on |
+| The network doesn't work, the Green has too little storage, or another problem that shows before something is deleted | The hub runs from the stick, and Home Assistant starts when somebody turns the Green off and on |
 | The power goes while the hub is being installed | The Green starts from the stick, which begins again |
 
 ## Parts of the card
@@ -72,7 +72,9 @@ then starts from it. It can't start `systemd-boot`, so it starts our own U-Boot 
 ## Another board
 
 Each board has a folder in `boards`, with a `board.sh` that says which description of the hardware Linux gets and how the
-boot loader is built. Everything else is the same for all of them.
+boot loader is built. Everything else is the same for all of them. `drivers.py` checks that Linux has a driver for what a
+hub needs on that board, and that the ones for starting from a card, a stick and the board's own storage are in the
+initrd.
 
 ## Trying it
 

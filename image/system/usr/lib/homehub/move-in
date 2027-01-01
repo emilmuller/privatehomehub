@@ -62,7 +62,9 @@ elif [ "$(cat "/sys/block/$from/device/type" 2> /dev/null)" != SD ]; then
 fi
 to=
 for disk in /sys/block/mmcblk*; do
-    if [ "$(cat "$disk/device/type" 2> /dev/null)" = MMC ]; then to=$(basename "$disk"); fi
+    [ "${disk##*/}" != "$from" ] || continue
+    # In a simulated computer, its own storage is a card too, and so try.sh says that.
+    if [ "$(cat "$disk/device/type" 2> /dev/null)" = "${HOMEHUB_STORAGE:-MMC}" ]; then to=${disk##*/}; fi
 done
 [ -n "$to" ] || fail "This computer has no storage of its own"
 
@@ -77,6 +79,13 @@ needs=$(df --output=used -B1M / | tail -1) has=$(($(blockdev --getsize64 "/dev/$
 # What is before the system, and some space to live in.
 [ "$has" -gt $((needs * 5 / 4 + 1024)) ] || fail "The hub has ${needs} MB, which is too much for $to with its ${has} MB"
 ! findmnt -rno SOURCE | grep -q "^/dev/$to" || fail "$to is being used"
+if [ -n "$first" ]; then
+    # The hub downloads its database, so without the internet there would be nothing in the place of what gets deleted. And
+    # if this system can't use the network of this computer at all, what was there has to stay.
+    has_internet() { getent ahosts github.com > /dev/null; }
+    has_internet || say "Waiting for the internet. Connect this computer to your router with a cable"
+    until has_internet; do sleep 5; done
+fi
 systemctl stop apt-daily-upgrade.timer apt-daily.timer
 if [ -n "$first" ]; then
     while is_updating; do sleep 5; done

@@ -62,7 +62,7 @@ mtype -i "$work/card@@$(offset HOMEHUB)" ::/card.json
 [ "$way" = card ] || mcopy -i "$work/card@@$(offset HOMEHUB)" /dev/null ::/own-storage.txt
 entry=$(mdir -b -i "$start" ::/loader/entries)
 mcopy -i "$start" "$entry" "$work/entry"
-sed -i '/^devicetree/d; s/console=[^ ]*//g; s/^options.*/& console=ttyAMA0/' "$work/entry"
+sed -i '/^devicetree/d; s/console=[^ ]*//g; s/^options.*/& console=ttyAMA0 systemd.setenv=HOMEHUB_STORAGE=SD/' "$work/entry"
 mcopy -o -i "$start" "$work/entry" "$entry"
 
 # The storage inside the computer, with something on it that nobody needs any more.
@@ -107,7 +107,7 @@ turn_on() { # [without the card]
     fi
     qemu-system-aarch64 -M virt -cpu cortex-a55 -smp 4 -m 2G -display none -bios "$u_boot_at_start" \
         -device sdhci-pci,id=inside -drive "file=$work/own,format=raw,if=none,id=own" \
-        -device emmc,drive=own,bus=pcie.0/inside/sd-bus -device sdhci-pci,id=slot \
+        -device sd-card,drive=own,bus=pcie.0/inside/sd-bus -device sdhci-pci,id=slot \
         -device qemu-xhci -drive "file=$work/disk,format=raw,if=none,id=disk" -device usb-storage,drive=disk,removable=on \
         "${card[@]}" -netdev user,id=home,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=home,romfile= \
         -chardev "file,id=console,path=$logs/console.log,append=on" -serial chardev:console &
@@ -171,7 +171,8 @@ if [ "$way" = stick ]; then
 fi
 if [ "$way" != card ]; then
     least=28
-    is_inside() { on 'grep -qx MMC "/sys/block/$(lsblk -ndo PKNAME "$(findmnt -no SOURCE /)")/device/type"'; }
+    # Only that one is as big.
+    is_inside() { on "lsblk -bnso TYPE,SIZE \"\$(findmnt -no SOURCE /)\" | grep -q \"^disk *$((32 * 1024 ** 3))\$\""; }
     wait_for 2400 "start from the computer's own storage" is_inside
 else
     least=14
@@ -252,11 +253,13 @@ on 'ls /boot/efi/loader/entries' | grep -q '9999+0-3.conf$' || fail "it hasn't t
 wait_for 600 "the hub after that" on 'systemctl is-active --quiet private-home-hub || systemctl list-units --no-legend "*hub*" | grep -q running'
 
 say "Moving from the card into the computer"
-on /usr/lib/homehub/move-in
+move_in="HOMEHUB_STORAGE=SD /usr/lib/homehub/move-in"
+on "$move_in"
+own=$(on "$move_in" | sed -n 's/^To do it: move-in --delete //p')
 hub=$(key)
-on /usr/lib/homehub/move-in --delete mmcblk9 && fail "it deletes a disk that isn't there"
+on "$move_in --delete mmcblk9" && fail "it deletes a disk that isn't there"
 # It may turn off before it has said so.
-on '/usr/lib/homehub/move-in --delete "$(basename "$(dirname "$(dirname "$(grep -lx MMC /sys/block/mmcblk*/device/type)")")")"' || true
+on "$move_in --delete ${own:?}" || true
 since=$SECONDS
 while kill -0 "$computer" 2> /dev/null; do
     [ $((SECONDS - since)) -lt 600 ] || fail "the computer doesn't turn off"
