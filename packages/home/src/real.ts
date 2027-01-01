@@ -17,6 +17,8 @@ export interface Told {
   /** What it is called in code. */
   as: string;
   rows: Row[];
+  /** When each part last changed in something that is true or false, by its key. */
+  since?: Readonly<Record<string, number>>;
 }
 
 /** One device object: the device itself, or one of several equal parts of it. */
@@ -63,7 +65,7 @@ export function planOf(rows: readonly Row[]): Plan[] {
 /** The rows of the plugs and bulbs that control this, if it's a lamp or something else that isn't smart itself. */
 const madeOf = (rows: readonly Row[]): string[] => rows.flatMap((row) => row.details.made_of ?? []);
 
-type Teller = (row: Row) => void;
+type Teller = (row: Row, since?: number) => void;
 
 class Real {
   id: string;
@@ -99,7 +101,7 @@ class Real {
     }
     (this.device as { name: string }).name = told.name;
     this.#isReachable.set(told.rows.some((row) => row.reachable));
-    for (const row of told.rows) for (const tell of this.#tell.get(row.key) ?? []) tell(row);
+    for (const row of told.rows) for (const tell of this.#tell.get(row.key) ?? []) tell(row, told.since?.[row.key]);
   }
 
   happened(row: string, event: string): void {
@@ -145,17 +147,20 @@ class Real {
 
   #state(key: string, label: string, name: string, property: Property<any>): Accessor {
     let state: Accessor;
-    let tell: (value: unknown) => void;
+    let tell: (value: unknown, at?: number) => void;
     if (property.order) {
       ({ state, tell } = realState(key, name, label, (value) => property.order!(value, this.rows.get(key)!)));
     } else {
       const source = new Source(unknown, label);
       state = accessor(source, readable);
-      tell = (value) => source.set(value);
+      tell = (value, at) => source.set(value, at);
     }
     belongsTo(state, key, name);
     const tellers = this.#tell.get(key) ?? [];
-    tellers.push((row) => tell(row.reachable ? (property.from(row) ?? unknown) : unknown));
+    tellers.push((row, since) => {
+      const value = row.reachable ? (property.from(row) ?? unknown) : unknown;
+      tell(value, typeof value === "boolean" ? since : undefined);
+    });
     this.#tell.set(key, tellers);
     return state;
   }

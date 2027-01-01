@@ -2,7 +2,7 @@
 
 import { wake } from "./prelude.ts";
 import { place } from "./clock.ts";
-import { connect, overview, startFile, stopFile } from "./engine.ts";
+import { connect, overview, startFile, stopFile, stopFiles } from "./engine.ts";
 import type { Command, Host } from "./host.ts";
 import { act } from "./publish.ts";
 import { describeDevices, deviceAs, gone, happened, hear, namesFor, type Told } from "./real.ts";
@@ -33,7 +33,7 @@ export function connectTo(call: (what: string, given: string) => string | undefi
 const does = {
   act: (row: string, command: Command) => act(row, command),
   answered: (order: number, problem: string | null) => answered(order, problem ?? undefined),
-  describeDevices, gone, happened, hear, namesFor, overview, wake,
+  describeDevices, gone, happened, hear, namesFor, overview, stopFiles, wake,
   place: (to: { latitude: number; longitude: number } | null) => place.set(to ?? undefined),
 };
 

@@ -89,6 +89,9 @@ pub enum Ask {
     ByHand { device: Uuid, command: Command },
     /// What there is in this backup of Home Assistant. The answer is an [`InBackup`](hub_protocol::house::InBackup).
     LookInto { backup: PathBuf },
+    /// What Home Assistant has saved in this backup to connect with `service`, such as the token of an account: one object
+    /// for each connection. Only the hub itself may see that.
+    Saved { backup: PathBuf, service: String },
     /// Takes over the devices, the network and the history out of it. The file isn't needed any longer after the answer,
     /// which is empty and comes before all of the history is there.
     Import { backup: PathBuf },

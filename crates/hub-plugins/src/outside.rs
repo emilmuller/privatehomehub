@@ -101,10 +101,12 @@ pub struct Clients {
     tls: Arc<rustls::ClientConfig>,
     /// Only ever false in tests, which run the services of others on the same computer.
     only_public: bool,
+    instead: Arc<BTreeMap<String, Url>>,
 }
 
 impl Clients {
-    pub fn new(only_public: bool) -> anyhow::Result<Self> {
+    /// `instead` has other addresses for some services, which tests need.
+    pub fn new(only_public: bool, instead: BTreeMap<String, Url>) -> anyhow::Result<Self> {
         let client = || {
             Client::builder()
                 .user_agent("PrivateHomeHub")
@@ -120,7 +122,8 @@ impl Clients {
             .with_platform_verifier()?
             .with_no_client_auth();
         // The system knows no proxy for what is at home.
-        Ok(Self { anywhere: client().no_proxy().build()?, public: public.build()?, tls: Arc::new(tls), only_public })
+        let anywhere = client().no_proxy().build()?;
+        Ok(Self { anywhere, public: public.build()?, tls: Arc::new(tls), only_public, instead: Arc::new(instead) })
     }
 }
 
@@ -238,6 +241,11 @@ impl Doors {
             }
             if self.clients.only_public {
                 check_public(&url).map_err(|error| error.to_string())?;
+            }
+            if let Some(instead) = url.host_str().and_then(|host| self.clients.instead.get(host)) {
+                let path = url.as_str().split_once("://").and_then(|(_, rest)| rest.split_once('/'));
+                let path = path.map(|(_, path)| path.to_owned()).unwrap_or_default();
+                return Ok((instead.join(&format!("/{path}")).map_err(|error| error.to_string())?, Way::Anywhere));
             }
             return Ok((url, Way::Public));
         }
@@ -482,7 +490,11 @@ mod tests {
 
     fn doors(entered: &[&str], reaches: &[&str]) -> Doors {
         let hosts = reaches.iter().map(|text| Host::read(text, true).unwrap()).collect();
-        Doors::new(Clients::new(true).unwrap(), entered.iter().map(|text| address(text).unwrap()).collect(), hosts)
+        Doors::new(
+            Clients::new(true, BTreeMap::new()).unwrap(),
+            entered.iter().map(|text| address(text).unwrap()).collect(),
+            hosts,
+        )
     }
 
     #[test]

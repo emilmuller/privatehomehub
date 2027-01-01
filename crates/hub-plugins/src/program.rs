@@ -471,6 +471,8 @@ fn read_input<T: DeserializeOwned>(input: &str) -> Result<T, No> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::outside::Clients;
 
@@ -478,7 +480,7 @@ mod tests {
         let mut secrets = Secrets::default();
         secrets.put("token", Zeroizing::new("abc-12345".into()));
         World {
-            doors: Doors::new(Clients::new(true).unwrap(), vec![], vec![]),
+            doors: Doors::new(Clients::new(true, BTreeMap::new()).unwrap(), vec![], vec![]),
             secrets: Arc::new(RwLock::new(secrets)),
             settings: Map::new(),
             tables: None,

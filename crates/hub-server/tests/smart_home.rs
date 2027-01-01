@@ -4,6 +4,11 @@ mod common;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+use axum::{
+    Json, Router,
+    http::{HeaderMap, StatusCode},
+    routing::get,
+};
 use common::{TestHub, family, hears, refusal};
 use futures::StreamExt;
 use hub_client::{
@@ -13,14 +18,14 @@ use hub_client::{
         homes::AUTOMATIONS,
         house::{
             AUTOMATIC, AskGraph, AskPreview, AutomationState, ByHand, ChangeDevice, Command, Contact, ContactState,
-            Device, DeviceDetails, DeviceKind, Graph, GraphColumn, HOUSE, InBackup, Inside, OldAutomation, OldKind,
-            OtherSystem, PreviewStep, SaveAutomation, UseDevice, inside_topic,
+            Device, DeviceDetails, DeviceKind, Graph, GraphColumn, HOUSE, InBackup, Inside, Link, OldAutomation,
+            OldKind, OtherSystem, PreviewStep, SaveAutomation, UseDevice, inside_topic,
         },
         plugins::{BuildPlugin, Step},
     },
 };
 use hub_house_line::{
-    Ask, Door, Floor, FileNow, Guest, GuestNow, News, PreviewRow, Row, RuleFile, RuleLine, RulesNow, RulesPreview,
+    Ask, Door, FileNow, Floor, Guest, GuestNow, News, PreviewRow, Row, RuleFile, RuleLine, RulesNow, RulesPreview,
 };
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
@@ -127,6 +132,10 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                     let content = tokio::fs::read(&backup).await.unwrap();
                     json!(in_backup(&content))
                 }
+                Ask::Saved { service, .. } => {
+                    assert_eq!(service, "melcloud", "nothing else has a plugin");
+                    json!([{ "username": "bob@example.com", "token": KEY }])
+                }
                 Ask::Guests { guests, .. } => {
                     let known = |guest: Guest| guest_now(guest.id, by_hand.get(&guest.id).cloned());
                     news(News::Guests { guests: guests.into_iter().map(known).collect() });
@@ -171,9 +180,32 @@ fn in_backup(content: &[u8]) -> InBackup {
             old("automation.1", "Hall light", OldKind::Automation),
             old("climate.bed", "Bedroom", OldKind::Thermostat),
         ],
-        others: vec![OtherSystem { key: "melcloud".into(), name: "MELCloud".into(), devices: 1, plugin: None }],
+        others: vec![
+            OtherSystem { key: "melcloud".into(), name: "MELCloud".into(), devices: 1, link: Link::Unknown },
+            OtherSystem { key: "sonos".into(), name: "Sonos".into(), devices: 2, link: Link::Unknown },
+        ],
         ..InBackup::default()
     }
+}
+
+/// What Home Assistant signs in with at MELCloud.
+const KEY: &str = "made-up-key";
+
+/// A made-up MELCloud that lets in whoever has one of the `keys`.
+async fn melcloud(keys: Arc<Mutex<Vec<&'static str>>>) -> String {
+    let list = async move |headers: HeaderMap| {
+        let is_right = headers.get("x-mitscontextkey").is_some_and(|key| keys.lock().iter().any(|right| key == right));
+        let about =
+            json!({ "DeviceType": 0, "Power": true, "OperationMode": 1, "SetTemperature": 21, "RoomTemperature": 20 });
+        let pump = json!({ "DeviceID": 7, "BuildingID": 3, "DeviceName": "Heat pump", "Device": about });
+        let all = json!([{ "Structure": { "Devices": [pump], "Areas": [], "Floors": [] } }]);
+        if is_right { Ok(Json(all)) } else { Err(StatusCode::UNAUTHORIZED) }
+    };
+    let door = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = door.local_addr().unwrap();
+    let service = Router::new().route("/Mitsubishi.Wifi.Client/User/ListDevices", get(list));
+    tokio::spawn(async move { axum::serve(door, service).await.unwrap() });
+    format!("app.melcloud.com=http://{address}")
 }
 
 /// What the hub hears of nowhere else if the file is private.
@@ -379,7 +411,9 @@ fn runs(asked: &Mutex<Vec<Ask>>) -> Vec<RuleFile> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_home_moves_here_from_home_assistant() {
-    let hub = TestHub::start().await;
+    let keys = Arc::new(Mutex::new(vec![KEY]));
+    let service = melcloud(keys.clone()).await;
+    let hub = TestHub::start_with(|config| config.plugin_services = vec![service]).await;
     let (emil, anna) = family(&hub).await;
     let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
     let folder = hub.folder.path().join("smart-home");
@@ -407,12 +441,20 @@ async fn a_home_moves_here_from_home_assistant() {
     assert!(steps.len() > 2 && steps.iter().all(|(of, _)| *of == id), "{steps:?}");
     assert!(matches!(refusal(anna.look_into_backup(id).await.unwrap_err()), ProblemCode::NotAllowed));
     let found = emil.look_into_backup(id).await.unwrap();
-    assert_eq!((found.devices.len(), found.others[0].plugin.as_deref()), (1, Some("melcloud")));
+    let links = |found: InBackup| found.others.into_iter().map(|other| other.link).collect::<Vec<_>>();
+    assert_eq!((found.devices.len(), links(found)), (1, vec![Link::SignIn, Link::Unknown]));
     assert!(!asked.lock().iter().any(|ask| matches!(ask, Ask::Import { .. })), "nobody has said yes yet");
     assert!(emil.waiting_automations().await.unwrap().is_empty());
-    emil.finish_import(id).await.unwrap();
+    assert!(emil.plugins().await.unwrap().added.is_empty());
+    let now = emil.finish_import(id).await.unwrap();
     assert!(asked.lock().iter().any(|ask| matches!(ask, Ask::Import { .. })));
     assert!(!uploads.exists(), "the passwords in it don't stay");
+
+    // The heat pump came along, and nobody had to sign in.
+    assert_eq!(links(now), [Link::Connected, Link::Unknown]);
+    let added = emil.plugins().await.unwrap().added.remove(0);
+    assert_eq!((added.account.as_deref(), &*added.secrets), (Some("bob@example.com"), &["token".to_owned()][..]));
+    when(&anna, "The heat pump", |device| device.name == "Heat pump" && device.value == Some(20.)).await;
 
     // What it did there waits for somebody to set it up, and what nobody wants doesn't come back.
     let waiting = anna.waiting_automations().await.unwrap();
@@ -420,10 +462,26 @@ async fn a_home_moves_here_from_home_assistant() {
     assert_eq!(names, ["Hall light", "Bedroom"]);
     anna.dismiss_waiting_automation(waiting[0].id).await.unwrap();
     let again = emil.upload_backup(&file, |_, _| {}).await.unwrap();
-    emil.look_into_backup(again).await.unwrap();
+    assert_eq!(links(emil.look_into_backup(again).await.unwrap())[0], Link::Connected);
     emil.finish_import(again).await.unwrap();
     let waiting = emil.waiting_automations().await.unwrap();
     assert_eq!(waiting.iter().map(|one| &*one.name).collect::<Vec<_>>(), ["Bedroom"]);
+    assert_eq!(emil.plugins().await.unwrap().added.len(), 1);
+
+    // If the sign-in from there isn't accepted, the plugin stays, and a backup with one that is makes it work.
+    let import = async || {
+        let id = emil.upload_backup(&file, |_, _| {}).await.unwrap();
+        emil.look_into_backup(id).await.unwrap();
+        links(emil.finish_import(id).await.unwrap()).remove(0)
+    };
+    emil.remove_plugin(added.id).await.unwrap();
+    keys.lock().clear();
+    let refused = Link::Failed { why: "Your MELCloud sign-in has expired. Sign in again".into() };
+    assert_eq!(import().await, refused);
+    assert_eq!(emil.plugins().await.unwrap().added.len(), 1);
+    keys.lock().push(KEY);
+    assert_eq!(import().await, Link::Connected);
+    assert_eq!(emil.plugins().await.unwrap().added.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

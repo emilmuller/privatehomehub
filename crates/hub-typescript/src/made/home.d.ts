@@ -301,6 +301,12 @@ interface KeepOptions {
    */
   byHand?: Time | TimeOfDay | "next change";
   /**
+   * Who decides when several automations want something else for the same device. With `"high"`, this comes before all
+   * others, and before what they do once, such as `lamp.turnOff()`. With `"low"`, all others come first. Among equals, the
+   * older automation decides. What somebody sets by hand always comes first. Only for devices that are not virtual.
+   */
+  priority?: "high" | "low";
+  /**
    * For a heater, and whatever else must not stay on when nobody controls it. Only for `isOn`. The device goes off when
    * the rule can't tell for 15 minutes what it should do, for example because a sensor doesn't answer. And it turns itself
    * off within half an hour after the hub has stopped, lost the connection to it, or the automation doesn't work any more.

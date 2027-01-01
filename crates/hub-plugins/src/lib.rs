@@ -45,7 +45,7 @@ use hub_live::{Live, To};
 use hub_protocol::{
     house::{
         AUTOMATIC, AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice, Command, Device,
-        Graph, Inside, Invitation, Layout, NewAppliance, OWN, Removed,
+        Graph, Inside, Invitation, Layout, Link, NewAppliance, OWN, Removed,
     },
     plugins::{
         About, ActionAbout, BuildPlugin, ChangePlugin, Given, NewPlugin, Offer, PLUGINS, Plugin, PluginProgram,
@@ -64,7 +64,7 @@ use url::Url;
 use uuid::Uuid;
 
 use firmware::Makers;
-use manifest::Manifest;
+use manifest::{Manifest, Moved};
 use outside::{Clients, Secrets};
 pub use own::FromRules;
 use own::Own;
@@ -88,6 +88,8 @@ const BUILT_IN: &[(&str, &str)] = &[
 /// Somebody waits for these.
 const SIGN_IN_WITHIN: Duration = Duration::from_secs(60);
 const DO_WITHIN: Duration = Duration::from_secs(20);
+/// How long it takes until one that has just been added has brought its devices, or says why not.
+const STARTS_WITHIN: Duration = Duration::from_secs(40);
 
 #[derive(Debug, thiserror::Error)]
 pub enum PluginsError {
@@ -123,6 +125,14 @@ pub struct Ability {
 /// Cheap to clone.
 #[derive(Clone)]
 pub struct Plugins(Arc<Inner>);
+
+/// How plugins reach the services that they name.
+pub struct Services {
+    /// False in tests, which run the services of others on the same computer.
+    pub only_public: bool,
+    /// Another address for some of them, by their host.
+    pub instead: BTreeMap<String, Url>,
+}
 
 /// The hub's own smart home, which is a program next to it.
 pub struct SmartHome {
@@ -170,7 +180,6 @@ fn secret(plugin: Uuid, name: &str) -> String {
 }
 
 impl Plugins {
-    /// `only_public` is false in tests, which run the services of others on the same computer.
     pub async fn open(
         pool: PgPool,
         safe: Safe,
@@ -178,7 +187,7 @@ impl Plugins {
         live: Live,
         journal: Journal,
         SmartHome { folder, register }: SmartHome,
-        only_public: bool,
+        Services { only_public, instead }: Services,
     ) -> anyhow::Result<Self> {
         hub_migrations::update(sqlx::migrate!(), &pool).await?;
         let mut built_in = BTreeMap::new();
@@ -194,7 +203,7 @@ impl Plugins {
             safe,
             home,
             live,
-            clients: Clients::new(only_public)?,
+            clients: Clients::new(only_public, instead)?,
             only_public,
             built_in,
             added: RwLock::default(),
@@ -428,6 +437,120 @@ impl Plugins {
         self.0.store.add(&row, by).await?;
         self.keep_all(row.id, &kept)?;
         self.done(self.put(row).await?).await
+    }
+
+    /// The plugin that connects with the same as `service` of Home Assistant.
+    fn like(&self, service: &str) -> Option<(&'static str, &Arc<Manifest>)> {
+        let all = self.0.built_in.iter().map(|(key, (_, manifest))| (*key, manifest));
+        all.into_iter().find(|(_, manifest)| manifest.is_like(service))
+    }
+
+    /// The one that is there for the same sign-in, or that waits for one.
+    fn same(&self, key: &str, moved: &Moved) -> Option<Arc<Added>> {
+        let is_it = |added: &Arc<Added>| {
+            let given = &added.row.given;
+            let is_same = |(name, value): (&String, &String)| given.get(name).is_none_or(|known| known == value);
+            added.row.built_in.as_deref() == Some(key) && moved.given.iter().all(is_same)
+        };
+        let mut all: Vec<_> = self.added().into_iter().filter(is_it).collect();
+        all.sort_by_key(|added| !added.row.ready);
+        all.into_iter().next()
+    }
+
+    /// Whether there is nothing to do for it. One that somebody has paused is left alone.
+    fn is_connected(&self, key: &str, moved: &Moved) -> bool {
+        self.same(key, moved).is_some_and(|added| match added.state() {
+            _ if added.row.paused => true,
+            PluginState::Starting | PluginState::Working => true,
+            PluginState::Unfinished | PluginState::Trouble { .. } => false,
+        })
+    }
+
+    /// How the hub connects with a service that Home Assistant was connected with. `saved` is what that has kept for each of
+    /// the connections.
+    pub fn link(&self, service: &str, saved: &[Map<String, Value>]) -> Link {
+        let Some((key, manifest)) = self.like(service) else { return Link::Unknown };
+        let moved: Vec<_> = saved.iter().filter_map(|saved| manifest.moved(service, saved)).collect();
+        match moved.iter().all(|moved| self.is_connected(key, moved)) {
+            _ if moved.is_empty() => Link::Plugin,
+            true => Link::Connected,
+            false => Link::SignIn,
+        }
+    }
+
+    /// Adds the plugin for a service of Home Assistant, signed in with what that has saved. Returns when it has brought its
+    /// devices. If that isn't accepted any more, it stays, so that somebody only has to sign in again.
+    pub async fn move_in(&self, by: Uuid, service: &str, saved: &[Map<String, Value>]) -> Result<Link> {
+        let (key, manifest) = self.like(service).ok_or(PluginsError::NotFound)?;
+        for moved in saved.iter().filter_map(|saved| manifest.moved(service, saved)) {
+            if self.is_connected(key, &moved) {
+                continue;
+            }
+            let known = self.same(key, &moved).map(|added| added.row.clone());
+            let id = match moved.kept.is_empty() {
+                true => match self.enter(by, key, known, moved.given).await {
+                    Ok(Step::Done { plugin }) => plugin.id,
+                    Ok(Step::Asks { why, .. }) | Err(PluginsError::Refused(why)) => return Ok(Link::Failed { why }),
+                    Err(error) => return Err(error),
+                },
+                false => self.take_sign_in(by, key, known, manifest, moved).await?,
+            };
+            if let Some(why) = self.trouble_of(id).await {
+                return Ok(Link::Failed { why });
+            }
+        }
+        Ok(Link::Connected)
+    }
+
+    async fn enter(&self, by: Uuid, key: &str, known: Option<Row>, given: Given) -> Result<Step> {
+        match known {
+            Some(row) => self.change(row.id, ChangePlugin { given: Some(given), paused: None }).await,
+            None => self.add(by, NewPlugin { key: key.into(), given }).await,
+        }
+    }
+
+    /// Goes on with a sign-in that somebody made elsewhere.
+    async fn take_sign_in(
+        &self,
+        by: Uuid,
+        key: &str,
+        known: Option<Row>,
+        manifest: &Manifest,
+        moved: Moved,
+    ) -> Result<Uuid> {
+        let _changing = self.0.changing.lock().await;
+        let is_secret = |name: &str| manifest.setting(name).is_some_and(|it| it.kind == SettingKind::Secret);
+        let (entered, given): (Given, Given) = moved.given.into_iter().partition(|(name, _)| is_secret(name));
+        let mut secrets = Secrets::default();
+        entered.into_iter().chain(moved.kept).for_each(|(name, value)| secrets.put(&name, value.into()));
+        let account = manifest.about.settings.iter().find_map(|setting| given.get(&setting.name)).cloned();
+        let is_known = known.is_some();
+        let id = known.as_ref().map_or_else(Uuid::now_v7, |row| row.id);
+        let before = known.map(|row| row.given.0).unwrap_or_default();
+        let given = Json(before.into_iter().chain(given).collect());
+        let row = Row { id, built_in: Some(key.into()), given, account, ready: true, paused: false, code: None };
+        match is_known {
+            true => self.0.store.change(&row).await?,
+            false => self.0.store.add(&row, by).await?,
+        }
+        self.keep_all(id, &secrets)?;
+        self.put(row).await?;
+        Ok(id)
+    }
+
+    /// Why one that was just added doesn't work, if that is so.
+    async fn trouble_of(&self, id: Uuid) -> Option<String> {
+        let looks = async {
+            loop {
+                match self.one(id).ok()?.state() {
+                    PluginState::Working => return None,
+                    PluginState::Trouble { why, .. } => return Some(why),
+                    PluginState::Starting | PluginState::Unfinished => {}
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::time::timeout(STARTS_WITHIN, looks).await.unwrap_or_default()
     }
 
     async fn build(&self, by: Uuid, new: BuildPlugin) -> Result<Step> {

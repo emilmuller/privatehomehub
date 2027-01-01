@@ -136,6 +136,7 @@ export class File {
     }
   }
 
+  /** Ends everything in it. Code that waits goes on with its `finally`, and devices with their `dispose`. */
   stop(): void {
     this.#scope?.cancel();
     for (const saver of this.#savers) saver.stop();

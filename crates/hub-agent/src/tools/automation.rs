@@ -106,11 +106,17 @@ fn at(moment: Timestamp, zone: &TimeZone) -> String {
     clock::written(moment, zone)
 }
 
-/// Such as `Hall lamp isOn = true, since 2026-12-24 08:00`.
+/// Such as `Hall lamp isOn = true, since 2026-12-24 08:00`, or `Every day at 23:00, the next time 2026-12-24 23:00`.
 fn said(reason: &Reason, zone: &TimeZone) -> String {
     let of =
         [reason.device_name.as_deref(), reason.state.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
     let of = if of.is_empty() { reason.label.clone().unwrap_or_else(|| "a value".into()) } else { of };
+    if reason.is_event {
+        return match reason.changes_at {
+            Some(next) => format!("{of}, the next time {}", at(next, zone)),
+            None => of,
+        };
+    }
     let value = match &reason.value {
         Value::Null => "unknown".into(),
         Value::String(text) => text.clone(),
@@ -157,6 +163,10 @@ fn rule(rule: &RuleNow, zone: &TimeZone, lines: &mut Vec<String>) {
             });
         }
     }
+    text.extend(rule.decided_by.as_ref().map(|name| match &**name {
+        "" => ". It has no effect now, because someone else's personal automation comes first".to_owned(),
+        name => format!(". It has no effect now, because “{name}” comes first"),
+    }));
     text.extend(rule.problem.as_ref().map(|problem| format!(". It failed the last time: {problem}")));
     lines.push(text);
     let keeps = rule.keeps.iter().flat_map(|keeps| &keeps.because);
@@ -279,7 +289,8 @@ fn waiting(all: &[WaitingAutomation]) -> String {
     if all.is_empty() {
         return String::new();
     }
-    let list = all.iter().map(|one| format!("- “{}” ({}, id {})", one.name, waiting_kind(one), one.id)).collect::<Vec<_>>();
+    let list =
+        all.iter().map(|one| format!("- “{}” ({}, id {})", one.name, waiting_kind(one), one.id)).collect::<Vec<_>>();
     format!(
         "\n\n# Waiting since the import from Home Assistant\nThese don't run here. Set them up when someone asks for it: \
          open one by its name to see what it did there.\n{}",
@@ -292,7 +303,8 @@ fn old(one: &OldAutomation) -> String {
     let means = one.means.iter().map(|meaning| format!("- `{}`: {}", meaning.name, meaning.what));
     let means = means.collect::<Vec<_>>().join("\n");
     let means = if means.is_empty() { means } else { format!("\n\nWhat the names in it are:\n{means}") };
-    let on = if one.is_on { "" } else { " It was turned off there, so turn it off here as well after you've saved it." };
+    let on =
+        if one.is_on { "" } else { " It was turned off there, so turn it off here as well after you've saved it." };
     format!(
         "# “{}” from Home Assistant\nIt doesn't run here.{on}\n\n```yaml\n{}\n```{means}\n\n## Setting it up here\nWrite \
          what it does for people, not how it did it: often one `keep` is enough where it needed several triggers. Its devices \
@@ -473,6 +485,7 @@ impl Job for SaveAutomationJob {
         match input.is_on {
             _ if input.only_try => format!("Trying a change of the automation “{}”", input.name),
             Some(false) => format!("Turning off the automation “{}”", input.name),
+            _ if input.code.is_some() => format!("Saving the automation “{}”", input.name),
             _ => format!("Changing the automation “{}”", input.rename_to.as_ref().unwrap_or(&input.name)),
         }
     }
@@ -671,11 +684,24 @@ mod tests {
             because: vec![motion],
             ..Reason::default()
         };
-        let now = RuleNow { kind: RuleKind::Keep, line: Some(6), keeps: Some(keeps), ..RuleNow::default() };
+        let mut now = RuleNow { kind: RuleKind::Keep, line: Some(6), keeps: Some(keeps), ..RuleNow::default() };
         let mut lines = Vec::new();
         rule(&now, &clock::zone("Europe/Oslo"), &mut lines);
         assert_eq!(lines[0], "- line 6, keep: keeps Hall lamp isOn = true");
         assert!(lines[1].starts_with("  - Hall sensor hasMotion = true, since "), "{lines:?}");
+        now.decided_by = Some("Away".into());
+        lines.clear();
+        rule(&now, &TimeZone::UTC, &mut lines);
+        assert!(lines[0].ends_with("isOn = true. It has no effect now, because “Away” comes first"), "{lines:?}");
+
+        let event = Reason {
+            label: Some("Every day at 08:00".into()),
+            is_event: true,
+            changes_at: Some(then),
+            ..Reason::default()
+        };
+        assert!(said(&event, &clock::zone("Europe/Oslo")).starts_with("Every day at 08:00, the next time "));
+        assert_eq!(said(&Reason { changes_at: None, ..event }, &TimeZone::UTC), "Every day at 08:00");
     }
 
     #[test]

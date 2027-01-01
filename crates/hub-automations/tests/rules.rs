@@ -554,7 +554,7 @@ fn a_rule_about_a_lamp_goes_to_what_controls_it() {
     assert_eq!(ordered(&rules), ["socket/1 on"]);
     rules.hear(floor_lamp(&[&socket(true), &bulb("one", true, true), &bulb("two", true, true)]));
     home.after(&rules);
-    assert_eq!(ordered(&rules), ["one/1 level 20", "two/1 level 20", "one/1 on", "two/1 on"]);
+    assert_eq!(ordered(&rules), ["one/1 level 20", "one/1 on", "two/1 level 20", "two/1 on"]);
     assert_eq!(by_hand(), Vec::<String>::new());
 
     // By hand, in the app and at one of the bulbs.

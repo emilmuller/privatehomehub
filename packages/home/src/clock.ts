@@ -52,6 +52,10 @@ class Moments extends Happening {
     this.#isAboutPlace = isAboutPlace;
   }
 
+  override nextAt(): number | undefined {
+    return this.#next(Date.now());
+  }
+
   listen(listener: Listener): Stoppable {
     let timer: Timer | undefined;
     let isOver = false;

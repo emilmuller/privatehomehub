@@ -58,4 +58,5 @@ pub const HOUSE: Section =
         .about("Lights, heating, locks and sensors")
         .also("home assistant, lamps, temperature inside, door lock, smarthus, lys, varme")
         .finds(page::find_everywhere)
+        .opens(page::opens)
         .shows(page::shown);

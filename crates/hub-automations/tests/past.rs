@@ -47,6 +47,7 @@ fn past(days: i64, devices: Vec<Told>, then: Vec<(i64, Then)>) -> Past {
     Past {
         from: MONDAY,
         to: MONDAY + days * DAY,
+        since: devices.iter().map(|told| (told.rows[0].key.clone(), MONDAY - DAY)).collect(),
         devices,
         then,
         place: Some((59.9, 10.7)),

@@ -25,6 +25,8 @@ use crate::time::Time;
 /// Code that computes for longer without a break has lost its way.
 const LONGEST_THOUGHT: Duration = Duration::from_secs(5);
 const MEMORY: usize = 64 * 1024 * 1024;
+/// Code that gives more commands in one go has lost its way as well.
+const MOST_ORDERS: usize = 1000;
 const STACK: usize = 512 * 1024;
 /// What modules of rules are called in the engine. The same name is in `packages/home/src/file.ts`.
 const RULES: &str = "rules/";
@@ -89,6 +91,8 @@ struct Shared {
     /// Those that nobody wants any more.
     unwanted: RefCell<HashSet<u64>>,
     since: Cell<Instant>,
+    /// How many commands it has given since then.
+    orders: Cell<usize>,
     time: Time,
     /// Promises that failed without anybody hearing of it.
     unheard: RefCell<Vec<String>>,
@@ -168,6 +172,7 @@ impl Group {
             timers: RefCell::default(),
             unwanted: RefCell::default(),
             since: Cell::new(Instant::now()),
+            orders: Cell::new(0),
             time: before.time.clone(),
             unheard: RefCell::default(),
         });
@@ -175,7 +180,7 @@ impl Group {
         runtime.set_memory_limit(MEMORY);
         runtime.set_max_stack_size(STACK);
         let watched = shared.clone();
-        runtime.set_interrupt_handler(Some(Box::new(move || watched.since.get().elapsed() > LONGEST_THOUGHT)));
+        runtime.set_interrupt_handler(Some(Box::new(move || watched.is_lost())));
         let watched = shared.clone();
         runtime.set_host_promise_rejection_tracker(Some(Box::new(move |_, _, reason, is_heard| {
             let words = in_words(&reason);
@@ -287,6 +292,18 @@ impl Group {
         Ok(())
     }
 
+    /// Ends all files, so that code in the middle of something can put things in order: in `finally`, with `using` or in the
+    /// `dispose` of a device. It can't wait for anything there.
+    pub fn stop(&mut self) -> Result<(), Broken> {
+        self.take::<Value>("stopFiles", &json!([])).map(drop)
+    }
+
+    /// Gone as soon as the engine is gone, with all that the code had.
+    #[cfg(test)]
+    pub fn is_there(&self) -> std::rc::Weak<impl Sized + use<>> {
+        Rc::downgrade(&self.shared)
+    }
+
     /// What the code did since the last time.
     pub fn did(&self) -> Vec<Did> {
         self.shared.did.take()
@@ -294,6 +311,7 @@ impl Group {
 
     fn begin(&self) {
         self.shared.since.set(Instant::now());
+        self.shared.orders.set(0);
     }
 
     /// Runs what waits for something that is there already, and looks whether it can go on.
@@ -304,7 +322,7 @@ impl Group {
                     .unheard
                     .borrow_mut()
                     .push(error.into_value(&ctx).map_or_else(|error| error.to_string(), |value| in_words(&value)));
-                if self.shared.since.get().elapsed() > LONGEST_THOUGHT {
+                if self.shared.is_lost() {
                     break;
                 }
             }
@@ -315,7 +333,10 @@ impl Group {
                 .borrow_mut()
                 .push(Did { what: "log".into(), given: vec![Value::Null, "error".into(), words.into()] });
         }
-        if self.shared.since.get().elapsed() > LONGEST_THOUGHT {
+        if self.shared.orders.get() > MOST_ORDERS {
+            return Err(Broken(format!("This gave more than {MOST_ORDERS} commands at once, so it was stopped.")));
+        }
+        if self.shared.is_lost() {
             let seconds = LONGEST_THOUGHT.as_secs();
             return Err(Broken(format!(
                 "This computed for more than {seconds} seconds without a break, so it was stopped."
@@ -326,6 +347,11 @@ impl Group {
 }
 
 impl Shared {
+    /// Whether the code has to be stopped.
+    fn is_lost(&self) -> bool {
+        self.since.get().elapsed() > LONGEST_THOUGHT || self.orders.get() > MOST_ORDERS
+    }
+
     fn call(&self, what: String, given: &str, offset: &dyn Fn(i64) -> i32) -> Option<String> {
         let given: Vec<Value> = serde_json::from_str(given).unwrap_or_default();
         let number = |index: usize| given.get(index).and_then(Value::as_f64).unwrap_or_default();
@@ -339,7 +365,13 @@ impl Shared {
             "unwait" => {
                 self.unwanted.borrow_mut().insert(number(0) as u64);
             }
-            _ => self.did.borrow_mut().push(Did { what, given }),
+            _ => {
+                self.orders.set(self.orders.get() + usize::from(what == "order"));
+                // What comes until the engine notices would only take memory.
+                if self.orders.get() <= MOST_ORDERS {
+                    self.did.borrow_mut().push(Did { what, given });
+                }
+            }
         }
         None
     }

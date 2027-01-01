@@ -5,6 +5,7 @@ use std::{path::PathBuf, time::Duration};
 
 use hub_protocol::house::InBackup;
 use parking_lot::Mutex;
+use serde_json::Value;
 use tokio::{
     sync::{Notify, oneshot},
     task::spawn_blocking,
@@ -38,6 +39,11 @@ impl SmartHome {
     pub(crate) async fn look_into(&self, file: PathBuf) -> Result<InBackup, SmartHomeError> {
         let backup = self.open_backup(file).await?;
         Ok(InBackup { problem: self.problem(&backup)?.map(str::to_owned), ..backup.found() })
+    }
+
+    /// What is in there to connect with a service.
+    pub(crate) async fn saved_for(&self, file: PathBuf, service: &str) -> Result<Vec<Value>, SmartHomeError> {
+        Ok(self.open_backup(file).await?.saved_for(service))
     }
 
     /// Why its devices can't be taken over.

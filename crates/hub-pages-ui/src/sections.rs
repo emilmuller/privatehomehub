@@ -3,8 +3,11 @@
 use std::{rc::Rc, sync::LazyLock};
 
 use gpui_kit::{App, Context, SharedString, px, size};
-use hub_app::{Create, Go, Hit, Reference, Section, Thing, arrangement, on_arrangement};
-use hub_client::protocol::customize::{self, Arrangement, BuiltIn};
+use hub_app::{Create, Go, Hit, Reference, Section, Thing, arrangement, go_to_screen, on_arrangement};
+use hub_client::protocol::{
+    changes::has_entry,
+    customize::{self, Arrangement, BuiltIn},
+};
 use hub_screens_ui::Screens;
 use hub_ui::Icon;
 use hub_views::pages::{self, Page};
@@ -12,6 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     device::device,
+    leads::open_settings,
     pages as ours,
     settings::{self, Settings},
 };
@@ -210,13 +214,21 @@ pub fn way(thing: &Reference, cx: &App) -> Option<Go> {
     if let Some(paper) = thing.is("home", "paper") {
         return Some(Rc::new(move |_, cx| hub_day_ui::open_paper(paper, cx)));
     }
+    // What the assistant built: a page, or what it did with the app itself.
+    if let Some(page) = thing.is("home", "page") {
+        return Some(Rc::new(move |_, cx| go_to_screen(page, cx)));
+    }
+    if thing.is("home", "app menu").is_some() {
+        return Some(Rc::new(|_, cx| open_settings(Some(&ours::CUSTOMIZE), cx)));
+    }
     let way = sections().filter(|section| section.is_for_me(cx)).find_map(|section| (section.opens?)(thing, cx));
     // What the assistant made a table for may have no page at all, and people can still see what there is. The pages for
     // talks know all that this person can read, so there is nothing to see of any other.
     let is_talk = matches!(thing.source.as_str(), "messages" | "conversations");
+    let has_entry = !is_talk && has_entry(&thing.source, &thing.kind);
     way.or_else(|| Some(shown(thing, cx)?.open))
         .or_else(|| hub_find_ui::show_on_page(thing))
-        .or_else(|| (!is_talk).then(|| hub_find_ui::show_entry(thing.clone())))
+        .or_else(|| has_entry.then(|| hub_find_ui::show_entry(thing.clone())))
 }
 
 /// What a section knows about it that the search of the hub does not.

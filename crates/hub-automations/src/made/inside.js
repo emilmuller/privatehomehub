@@ -42,10 +42,12 @@ function explain(what) {
 	function ofOther(thing) {
 		if (thing instanceof Happening) {
 			const { kind, label, from } = thing;
+			const next = thing.nextAt();
 			return {
 				kind,
 				label,
 				of: thing,
+				...next !== void 0 && { changesAt: new Date(next) },
 				because: from.map(describe)
 			};
 		}
@@ -183,6 +185,10 @@ function startFile(name, version, saved, evaluate) {
 function stopFile(name) {
 	for (const file of [...files()]) if (file.name === name) file.stop();
 }
+/** Those that use others end before these do. */
+function stopFiles() {
+	for (const file of [...files()].reverse()) file.stop();
+}
 /** Everything that a file is doing right now, and why. */
 function overview() {
 	return [...files()].map((file) => ({
@@ -199,13 +205,14 @@ function ruleNow({ reaction, at, times, startedAt, endedAt, problem }) {
 		...problem && { problem }
 	};
 	if (reaction instanceof OwnKeep) {
-		const { label, state, wanted } = reaction;
+		const { label, state, wanted, claim } = reaction;
 		const { value, unit, problem, because = [], since } = reasonOf(explain(wanted));
 		const target = reasonOf(explain(state));
 		return {
 			...all,
 			kind: "keep",
 			...label && { label },
+			...claim && { claim },
 			state: "waiting",
 			because,
 			keeps: {
@@ -281,6 +288,7 @@ const does = {
 	hear,
 	namesFor,
 	overview,
+	stopFiles,
 	wake,
 	place: (to) => place.set(to ?? void 0)
 };

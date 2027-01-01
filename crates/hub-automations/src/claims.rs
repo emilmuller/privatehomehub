@@ -2,7 +2,8 @@
 //!
 //! A `keep` in a file wants something, wants nothing right now, or can't tell because a sensor doesn't answer. The first
 //! one with a wish decides, in the order of the files and of the lines in them. The device is only told when the result is
-//! another one than before, also when the program starts again.
+//! another one than before, also when the program starts again. A rule can have a higher or lower [`Priority`], which
+//! comes before this order.
 //!
 //! What somebody sets by hand comes before all of them, as long as they want something else. It ends when they want the
 //! same or nothing any more, and after a time that the app shows, see [`Until`].
@@ -161,12 +162,24 @@ pub struct ByHand {
     pub wants: Command,
 }
 
+/// What a rule says about itself, before the order of the files counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Priority {
+    /// It also comes before what other rules do once.
+    High,
+    #[default]
+    Normal,
+    Low,
+}
+
 /// Which rule it is, for whoever wants to know.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Of {
     pub file: String,
     pub at: Option<String>,
     pub by_hand: Option<HowLong>,
+    pub priority: Priority,
     /// The device goes off when nobody knows what it should do, and doesn't stay on without the hub.
     pub is_fail_safe: bool,
     /// The row of the appliance that the rule is about, if this is a part of one.
@@ -191,8 +204,8 @@ pub(crate) struct FailSafe {
 #[derive(Debug)]
 struct Claim {
     id: ClaimId,
-    /// Where it stands among the files, and then in its file.
-    order: (usize, u64),
+    /// How important it is, where its file stands among the others, and where it stands in there.
+    order: (Priority, usize, u64),
     of: Of,
     wish: Wish,
     /// Since when nobody knows.
@@ -262,6 +275,7 @@ impl Claims {
             Some(claim) if wish == Wish::Unknown => claim.unknown_since = claim.unknown_since.or(unknown_since),
             Some(claim) => (claim.wish, claim.unknown_since) = (wish, None),
             None => {
+                let order = (of.priority, order.0, order.1);
                 let claim = Claim { id, order, of, wish, unknown_since };
                 let index = claims.partition_point(|other| other.order < order);
                 claims.insert(index, claim);
@@ -295,6 +309,11 @@ impl Claims {
         self.places.get(&id).is_some_and(|places| places.contains(place))
     }
 
+    #[cfg(test)]
+    pub fn has_none(&self) -> bool {
+        self.places.is_empty() && self.by_place.is_empty() && self.touched.is_empty() && self.owed.is_empty()
+    }
+
     /// A group has ended, together with all that it wanted.
     pub fn let_go_of(&mut self, group: u64) {
         let ids: Vec<_> = self.places.keys().filter(|id| id.group == group).copied().collect();
@@ -326,6 +345,27 @@ impl Claims {
     pub fn wanted(&self, row: &str) -> impl Iterator<Item = &Command> {
         let of_row = self.by_place.iter().filter(move |(place, _)| place.row == row);
         of_row.filter_map(|(_, claims)| decides(claims).map(|(_, command)| command))
+    }
+
+    /// Whether a rule wants something else so much that others can't even do this once.
+    pub fn forbids(&self, row: &str, command: &Command) -> bool {
+        let of_row = self.by_place.iter().filter(|(place, _)| place.row == row);
+        of_row.filter_map(|(_, claims)| decides(claims)).any(|(claim, wanted)| {
+            claim.of.priority == Priority::High
+                && Aspect::of(wanted) == Aspect::of(command)
+                && !are_same(wanted, command)
+        })
+    }
+
+    /// The file whose rule decides instead of this one, although this one wants something too.
+    pub fn instead_of(&self, id: ClaimId) -> Option<&str> {
+        self.places.get(&id)?.iter().find_map(|place| {
+            let claims = self.by_place.get(place)?;
+            let (decides, command) = decides(claims)?;
+            let own = claims.iter().find(|claim| claim.id == id)?;
+            let is_other = matches!(&own.wish, Wish::Wants(wish) if decides.id != id && !are_same(wish, command));
+            is_other.then_some(&*decides.of.file)
+        })
     }
 
     /// A rule told the device something once. That is newer than what somebody set by hand.
@@ -583,6 +623,29 @@ mod tests {
         assert_eq!(home.wish(1, Wish::Nothing), ["off"]);
         home.claims.let_go_of(1);
         assert!(home.settle().is_empty());
+    }
+
+    #[test]
+    fn priority_comes_before_the_order() {
+        let mut home = Home::new(None);
+        home.wish(1, wants("off"));
+        let of = |priority| Of { priority, ..Of::default() };
+        let id = |number| ClaimId { group: 1, number };
+        home.claims.set(id(0), (0, 0), of(Priority::Low), lamp(), wants("on"), home.now);
+        assert!(home.settle().is_empty(), "all others come first");
+        assert!(!home.claims.forbids("lamp/1", &Command::new("on")));
+        home.claims.set(id(2), (1, 2), of(Priority::High), lamp(), wants("on"), home.now);
+        assert_eq!(home.settle(), ["on"]);
+        assert!(home.claims.forbids("lamp/1", &Command::new("off")));
+        assert!(!home.claims.forbids("lamp/1", &Command::new("on")));
+        assert!(!home.claims.forbids("lamp/1", &Command::to("level", 10)));
+        assert_eq!(home.claims.instead_of(id(1)), Some(""));
+        assert_eq!((home.claims.instead_of(id(0)), home.claims.instead_of(id(2))), (None, None));
+        assert_eq!(home.by_hand("off", Until::Change), [""; 0]);
+        assert!(home.is_by_hand(), "people always come first");
+        assert_eq!(home.claims.set(id(2), (1, 2), Of::default(), lamp(), Wish::Nothing, home.now), ());
+        home.settle();
+        assert!(!home.claims.forbids("lamp/1", &Command::new("on")));
     }
 
     #[test]

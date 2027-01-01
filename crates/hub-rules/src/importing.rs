@@ -12,7 +12,8 @@ use std::{
 use axum::body::BodyDataStream;
 use futures::StreamExt;
 use hub_house_line::Ask;
-use hub_protocol::house::{ImportState, InBackup, OtherSystem};
+use hub_protocol::house::{ImportState, InBackup, Link};
+use serde_json::{Map, Value};
 use tokio::{
     fs::{self, File},
     io::{AsyncSeekExt, AsyncWriteExt},
@@ -28,9 +29,6 @@ const LARGEST: u64 = 32 * 1024 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(60 * 60);
 /// Where the backup is meanwhile, in the folder of the smart home.
 const FOLDER: &str = "import";
-/// What the hub is connected with through a plugin of its own, by what Home Assistant calls it.
-const PLUGINS: &[(&str, &str)] =
-    &[("melcloud", "melcloud"), ("melcloud_home", "melcloud-home"), ("melcloudhome", "melcloud-home")];
 
 /// The one backup that is on the hub right now.
 pub struct Import {
@@ -124,26 +122,49 @@ impl Automations {
         if import.offset != import.size {
             return Err(RulesError::Refused("The upload isn't finished".into()));
         }
-        let mut found: InBackup = self.0.plugins.ask_smart_home(&Ask::LookInto { backup: self.import_file(id) }).await?;
+        let mut found: InBackup =
+            self.0.plugins.ask_smart_home(&Ask::LookInto { backup: self.import_file(id) }).await?;
         for other in &mut found.others {
-            other.plugin = plugin_for(other);
+            other.link = self.0.plugins.link(&other.key, &self.saved_for(id, &other.key).await);
         }
         (import.found, import.used_at) = (Some(found.clone()), Instant::now());
         Ok(found)
     }
 
-    /// Takes over everything that can be.
-    pub(crate) async fn finish_import(&self, id: Uuid) -> Result<()> {
+    /// What Home Assistant has saved to connect with something, if a plugin can connect with the same.
+    async fn saved_for(&self, id: Uuid, service: &str) -> Vec<Map<String, Value>> {
+        if self.0.plugins.link(service, &[]) == Link::Unknown {
+            return Vec::new();
+        }
+        let ask = Ask::Saved { backup: self.import_file(id), service: service.to_owned() };
+        // A smart home of an older version doesn't know the question, and then somebody signs in again.
+        self.0.plugins.ask_smart_home(&ask).await.unwrap_or_default()
+    }
+
+    /// Takes over everything that can be, in the name of `by`. Says how it went with the other connections.
+    pub(crate) async fn finish_import(&self, id: Uuid, by: Uuid) -> Result<InBackup> {
         let mut import = self.0.import.lock().await;
         let found = import.as_ref().filter(|import| import.id == id).and_then(|import| import.found.clone());
-        let found = found.ok_or(RulesError::NotFound)?;
+        let mut found = found.ok_or(RulesError::NotFound)?;
+        let mut connections = Vec::new();
+        for other in found.others.iter_mut().filter(|other| other.link == Link::SignIn) {
+            let saved = self.saved_for(id, &other.key).await;
+            connections.push((other, saved));
+        }
         if found.problem.is_none() {
             self.0.plugins.ask_smart_home::<serde_json::Value>(&Ask::Import { backup: self.import_file(id) }).await?;
         }
         self.add_old(&found.automations).await?;
         *import = None;
         self.clear_imports().await;
-        Ok(())
+        drop(import);
+        for (other, saved) in connections {
+            other.link = self.0.plugins.move_in(by, &other.key, &saved).await.unwrap_or_else(|error| {
+                tracing::warn!("{} can't be connected after the import: {error}", other.name);
+                Link::Plugin
+            });
+        }
+        Ok(found)
     }
 
     pub(crate) async fn cancel_import(&self, id: Uuid) {
@@ -153,8 +174,4 @@ impl Automations {
             self.clear_imports().await;
         }
     }
-}
-
-fn plugin_for(other: &OtherSystem) -> Option<String> {
-    PLUGINS.iter().find(|(theirs, _)| *theirs == other.key).map(|(_, plugin)| (*plugin).to_owned())
 }

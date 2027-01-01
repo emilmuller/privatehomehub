@@ -35,6 +35,7 @@ struct SaidRule {
     at: Option<String>,
     state: String,
     keeps: Option<SaidReason>,
+    decided_by: Option<String>,
     times: u32,
     started_at: Option<f64>,
     ended_at: Option<f64>,
@@ -45,6 +46,7 @@ struct SaidRule {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct SaidReason {
+    kind: String,
     label: Option<String>,
     row: Option<String>,
     state: Option<String>,
@@ -173,6 +175,7 @@ impl Now {
     fn reason(&self, said: SaidReason) -> Reason {
         let (device, device_name) = self.device(said.row.as_ref());
         Reason {
+            is_event: !matches!(&*said.kind, "" | "observable" | "computed"),
             label: said.label,
             device,
             device_name,
@@ -186,7 +189,8 @@ impl Now {
         }
     }
 
-    pub fn rules(&self, file: &str) -> Vec<RuleNow> {
+    /// What the rules of a file are doing. `name` is what this person knows another file by.
+    pub fn rules(&self, file: &str, name: impl Fn(&str) -> Option<String>) -> Vec<RuleNow> {
         let Some(now) = self.files.get(file) else { return Vec::new() };
         let read = |rule: &Value| {
             let said = SaidRule::deserialize(rule);
@@ -201,6 +205,7 @@ impl Now {
             line: said.at.and_then(|at| self.line(&at)),
             is_running: said.state == "running",
             keeps: said.keeps.map(|keeps| self.reason(keeps)),
+            decided_by: said.decided_by.map(|file| name(&file).unwrap_or_default()),
             times: said.times,
             started_at: time(said.started_at),
             ended_at: time(said.ended_at),
@@ -229,7 +234,7 @@ impl Now {
     }
 
     pub fn ran_at(&self, file: &str) -> Option<Timestamp> {
-        let ran = self.rules(file).into_iter().filter_map(|rule| rule.started_at).max();
+        let ran = self.rules(file, |_| None).into_iter().filter_map(|rule| rule.started_at).max();
         let did = self.lines.iter().filter(|line| line.file.as_deref() == Some(file)).map(|line| line.at).max();
         ran.max(did)
     }
