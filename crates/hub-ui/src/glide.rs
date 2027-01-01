@@ -4,8 +4,7 @@ use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, DispatchPhase, Global, HitboxBehavior, PlatformInput, Point, ScrollDelta, ScrollEvent, Window, WindowId,
-    canvas, point,
+    App, DispatchPhase, Global, HitboxBehavior, Point, ScrollDelta, ScrollEvent, Window, WindowId, canvas, point,
 };
 use web_time::Instant;
 
@@ -146,7 +145,7 @@ fn pass(what: Passes, by: Point<f32>, window: &mut Window, cx: &mut App) -> bool
         modifiers: window.modifiers(),
         ..ScrollEvent::default()
     };
-    window.dispatch_event(PlatformInput::Scroll(event), cx);
+    window.go_on_scrolling(event, cx);
     let glides = cx.global_mut::<Glides>();
     glides.passes = None;
     glides.is_taken

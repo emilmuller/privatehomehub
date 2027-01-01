@@ -1,5 +1,10 @@
-//! What is longer than its place scrolls, with a bar that shows where you are and how much there is. As on a Mac, it
-//! shows for a moment when the page opens, while something scrolls, and under the pointer.
+//! What is longer than its place scrolls, with a bar that shows where you are and how much there is. As on a Mac, the bar
+//! of a page shows for a moment when the page opens, while something scrolls, and under the pointer.
+//!
+//! A box in a page, such as what a step of the assistant printed, always shows its bar while there is more in it. Nobody
+//! expects that something in the middle of a page goes on, and its last line can look like its end.
+//!
+//! The wheel moves one thing at a time, see `one_scrolls.rs` in `vendor/gpui-fast`.
 //!
 //! Everything that scrolls uses [`Scrolls`] or [`with_bar`] and nothing else, so that no place is without its bar.
 
@@ -20,7 +25,7 @@ use web_time::Instant;
 use crate::{
     ActiveStyle, Colors,
     ambience::Light,
-    frame::{clear_of_frame, goes_behind, scroll_edge, tools_veil},
+    frame::{Says, clear_of_frame, goes_behind, scroll_edge, tools_veil},
 };
 
 /// The strip at the edge that the bar has for itself.
@@ -40,6 +45,15 @@ const IDLE: Duration = Duration::from_millis(1100);
 const FADE: Duration = Duration::from_millis(260);
 /// It is there, or as wide as under the pointer.
 const COMES: Duration = Duration::from_millis(120);
+
+/// Said to everything that is in something that scrolls.
+#[derive(Clone, PartialEq)]
+struct Within;
+
+/// Lays out what is in something that scrolls, so that the boxes in there know it.
+pub(crate) fn within<R>(window: &mut Window, prepaint: impl FnOnce(&mut Window) -> R) -> R {
+    window.with_surroundings(Within, prepaint)
+}
 
 /// How the bars look, here and in the parts of the kit that have their own, such as long text fields and chats.
 pub(crate) fn bars(colors: &Colors) -> ScrollbarTheme {
@@ -89,6 +103,7 @@ pub fn with_bar(list: impl IntoElement, handle: &(impl ScrollbarHandle + Clone))
     let bar = canvas(place, paint).absolute().inset_0();
     let edge = move |at, (), window: &mut Window, cx: &mut App| scroll_edge(at, -handle.offset().y, window, cx);
     let edge = canvas(|_, _, _| {}, edge).absolute().inset_0();
+    let list = Says(Within, list.into_any_element());
     div().relative().size_full().child(list).child(edge).child(bar)
 }
 
@@ -103,7 +118,8 @@ fn bar<H: ScrollbarHandle + Clone>(
     let room = clear_of_frame(at, window, cx);
     // It can be shorter than the box, and still gets to its end together with it.
     let whole = room.size + handle.content_size() - handle.viewport_bounds().size;
-    let now = Bar { handle: handle.clone(), axis, room, whole, greets: true };
+    let stays = window.surroundings::<Within>().is_some();
+    let now = Bar { handle: handle.clone(), axis, room, whole, greets: true, stays };
     let known = |known: Option<Entity<Bar<H>>>, _: &mut Window| {
         let bar = match known {
             Some(bar) => {
@@ -132,6 +148,8 @@ struct Bar<H> {
     whole: Size<Pixels>,
     /// Whether its page has just opened.
     greets: bool,
+    /// Whether it's in something else that scrolls, and always shows.
+    stays: bool,
 }
 
 impl<H: ScrollbarHandle + Clone> Bar<H> {
@@ -150,7 +168,7 @@ impl<H: ScrollbarHandle + Clone> Bar<H> {
 
     /// It can have another box now, or another place.
     fn goes_with(&mut self, now: Self, cx: &mut Context<Self>) {
-        if (self.axis, self.room, self.whole) != (now.axis, now.room, now.whole) {
+        if (self.axis, self.room, self.whole, self.stays) != (now.axis, now.room, now.whole, now.stays) {
             cx.notify();
         }
         *self = Self { greets: self.greets, ..now };
@@ -159,7 +177,7 @@ impl<H: ScrollbarHandle + Clone> Bar<H> {
 
 impl<H: ScrollbarHandle + Clone> Render for Bar<H> {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let mode = if self.greets { ScrollbarMode::Always } else { ScrollbarMode::Hover };
+        let mode = if self.greets || self.stays { ScrollbarMode::Always } else { ScrollbarMode::Hover };
         Scrollbar::new(&self.handle).axis(self.axis).mode(mode).viewport_bounds(self.room).scroll_size(self.whole)
     }
 }
@@ -371,7 +389,8 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
             *padding = Some((own + behind).into());
         }
         handle.goes_on_above(behind);
-        let inside = self.inside_mut().prepaint(id, inspector, whole, state, window, cx);
+        let inside = self.inside_mut();
+        let inside = within(window, |window| inside.prepaint(id, inspector, whole, state, window, cx));
         if self.axis != ScrollbarAxis::Horizontal {
             follow(handle, bounds, window, cx);
         }
