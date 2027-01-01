@@ -14,7 +14,10 @@ use crate::HubKey;
 pub const CARD: &str = "card.json";
 /// The app puts the secret here.
 pub const SECRET: &str = "owner.txt";
-/// The first start makes this file, so from then on there is a hub on the card.
+/// The app puts this empty file there if the card is only to bring the hub to the computer's own storage, which deletes
+/// what was there. Without it, the hub runs from the card.
+pub const OWN_STORAGE: &str = "own-storage.txt";
+/// The first start makes this file, so from then on the card can't make another hub.
 pub const INSTALLED: &str = "installed.txt";
 
 /// What [`CARD`] says.

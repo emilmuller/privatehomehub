@@ -106,6 +106,8 @@ pub struct Welcome {
     looks_for_card: Option<Task<()>>,
     /// The secret of that hub, until it has an owner.
     prepared: Option<String>,
+    /// That hub goes into the computer's own storage, where everything else gets deleted, and not onto the card.
+    replaces: bool,
     /// Somebody wants to use a link although there are hubs to pick from.
     has_link: bool,
     /// Whether the hub that this computer gets starts with it.
@@ -312,6 +314,7 @@ impl Welcome {
             looks_for_computer: None,
             looks_for_card: None,
             prepared: None,
+            replaces: false,
             has_link: false,
             starts_by_itself: STARTS_BY_ITSELF,
             found_computer: false,

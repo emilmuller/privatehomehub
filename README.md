@@ -42,7 +42,7 @@ There is no public release yet. Releases will come with an installer, `PrivateHo
 
 ### Install on a Home Assistant Green
 
-The hub runs from a microSD card, so Home Assistant stays as it is and starts again when you remove the card. In the app, select **Set up a new hub**, then **Home Assistant Green**, and follow the steps. Every release will have the file for the card, `PrivateHomeHub-HomeAssistantGreen.img.xz`. Until then, the workflow "Card for small computers" makes it, see [A card with everything on it](image/README.md).
+You need a microSD card. Either the hub runs from the card, so Home Assistant stays as it is and starts again when you remove the card, or the card installs the hub on the Green's own storage, which deletes Home Assistant. In the app, select **Set up a new hub**, then **Home Assistant Green**, and follow the steps. Every release will have the file for the card, `PrivateHomeHub-HomeAssistantGreen.img.xz`. Until then, the workflow "Card for small computers" makes it, see [A card with everything on it](image/README.md).
 
 ### Install on a small server
 

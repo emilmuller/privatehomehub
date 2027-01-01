@@ -8,19 +8,23 @@ use gpui_kit::{Context, Div, Task, Window, div, px};
 use hub_app::{folder, follow};
 use hub_client::{Hub, here::Prepared, protocol::HubLink};
 use hub_setup::{CardIs, prepare_card};
-use hub_ui::{ActiveStyle, Button, Icon, Link, Notice, StyledText, Tone, high, motion::Appears, progress_ring};
+use hub_ui::{
+    ActiveStyle, Button, FormGroup, FormOption, Icon, Link, Notice, StyledText, Tone, high, motion::Appears,
+    progress_ring, smooth,
+};
 
 use super::{
     Step, Welcome,
     make::{IMAGER, meet_new, numbered},
-    view::{column, heading},
+    view::{GAP, column, heading},
 };
 
 /// A card that the app waits for. `None` while there is none in this computer.
 pub type Found = Option<CardIs>;
 
-/// The first start takes about five minutes, and longer with a slow connection.
-const PATIENCE: Duration = Duration::from_secs(12 * 60);
+/// The first start takes about five minutes, ten if the card installs the hub in the Green, and longer with a slow
+/// connection.
+const PATIENCE: Duration = Duration::from_secs(15 * 60);
 
 fn prepared() -> Option<Prepared> {
     Some(Prepared::of(&folder()?))
@@ -38,11 +42,16 @@ impl Welcome {
             let secret = prepared().ok_or(std::io::ErrorKind::NotFound.into()).and_then(|prepared| prepared.make());
             loop {
                 let secret = secret.as_ref().map(Clone::clone).map_err(ToString::to_string);
+                let Ok(replaces) = this.read_with(cx, |this, _| this.replaces) else { return };
                 let look = cx.background_executor().spawn(async move {
-                    secret.and_then(|secret| prepare_card(&secret).map_err(|error| error.to_string()))
+                    secret.and_then(|secret| prepare_card(&secret, replaces).map_err(|error| error.to_string()))
                 });
                 let found = look.await;
                 let shown = this.update_in(cx, |this, _, cx| {
+                    // Somebody has changed their mind in the meantime, so the card has to be written again.
+                    if this.replaces != replaces {
+                        return;
+                    }
                     let Step::Card(before) = &mut this.step else { return };
                     let (now, trouble) = match found {
                         // It is ready, so somebody has taken it out to put it into the other computer.
@@ -68,6 +77,16 @@ impl Welcome {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
             }
         })
+    }
+
+    fn replace(&mut self, replaces: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.replaces != replaces {
+            self.replaces = replaces;
+            // The card says something else until it has been written again.
+            self.step = Step::Card(None);
+            self.looks_for_card = Some(self.look_for_card(window, cx));
+            cx.notify();
+        }
     }
 
     /// Goes on with the new hub as soon as it is on the network.
@@ -130,18 +149,46 @@ impl Welcome {
     }
 
     pub(super) fn card(&self, found: Found, cx: &mut Context<Self>) -> Div {
-        let text = "The hub runs from a microSD card, so Home Assistant isn't deleted. It starts again when you remove \
-                    the card.";
+        let text = "You need a microSD card. Choose what happens to Home Assistant on the Green.";
+        let ways = [
+            (
+                false,
+                "Keep Home Assistant",
+                "The hub runs from the card. When you remove the card, Home Assistant starts again.",
+            ),
+            (
+                true,
+                "Replace Home Assistant",
+                "The card installs the hub on the Green, where it is faster and lasts longer. Home Assistant and \
+                 everything else on the Green is deleted.",
+            ),
+        ];
+        let ways = ways.map(|(replaces, title, text)| {
+            FormOption::new(title, title)
+                .text(text)
+                .chosen(self.replaces == replaces)
+                .on_click(cx.listener(move |this, _, window, cx| this.replace(replaces, window, cx)))
+        });
+        let backup = self.replaces.then(|| {
+            Notice::new(Tone::Caution, "Download a Home Assistant backup first").text(
+                "Your hub can import your devices and automations from it. In Home Assistant, go to Settings > System > \
+                 Backups, and download the backup and its encryption key to this computer.",
+            )
+        });
         let steps = [
             "Download the file for the card.",
-            "Insert a microSD card of at least 16 GB into this computer, and write the file to it with Raspberry Pi \
-             Imager (free). Choose “Use custom” as the operating system. Everything on the card is deleted.",
+            match self.replaces {
+                true => "Insert the card into this computer. It needs at least 8 GB.",
+                false => "Insert the card into this computer. It needs at least 16 GB.",
+            },
+            "Write the file to the card with Raspberry Pi Imager (free). Choose “Use custom” as the operating system. \
+             Everything on the card is deleted.",
             "If Raspberry Pi Imager ejects the card, insert it again, so that the app can prepare it for your hub.",
         ];
         let is_ready = found == Some(CardIs::Ready);
         let state = match found {
-            Some(CardIs::Used) => Notice::new(Tone::Caution, "There's already a hub on this card")
-                .text("To set up a new one, write the file to the card again.")
+            Some(CardIs::Used) => Notice::new(Tone::Caution, "This card was already used")
+                .text("To set up another hub, write the file to the card again.")
                 .into_any_element(),
             Some(CardIs::Ready) => state(Icon::Check, "The card is ready", cx).into_any_element(),
             None => waiting("card", "Waiting for the card…", cx).into_any_element(),
@@ -153,6 +200,8 @@ impl Welcome {
         column()
             .child(heading("Install on a Home Assistant Green", text, cx))
             .child(self.notice(cx))
+            .child(FormGroup::new().children(ways))
+            .child(smooth("backup").in_gap(GAP).children(backup))
             .child(numbered(steps, cx))
             .child(links.child(Link::new("imager", "Download Raspberry Pi Imager", |_, _, cx| cx.open_url(IMAGER))))
             .child(state)
@@ -160,8 +209,13 @@ impl Welcome {
     }
 
     pub(super) fn arrives(&self, cx: &mut Context<Self>) -> Div {
-        let text = "Your hub appears here automatically. The first start takes about five minutes, because the hub \
-                    downloads its database.";
+        let text = if self.replaces {
+            "Your hub appears here automatically after about 10 minutes. First it replaces Home Assistant on the Green, then \
+             it downloads its database. When it appears, you can remove the card."
+        } else {
+            "Your hub appears here automatically. The first start takes about five minutes, because the hub downloads \
+             its database."
+        };
         let steps = [
             "Shut down Home Assistant, and disconnect the Green from power.",
             "Push the card into the Green until it clicks.",
