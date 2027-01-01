@@ -4,12 +4,12 @@ use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, EventEmitter, Window, div, px};
-use hub_app::{AccessChip, Fact, Loaded, Standings, audiences, on_change, who_can_see_and_change};
+use hub_app::{AccessChip, Fact, Loaded, Standings, on_change, who_can_see_and_change};
 use hub_client::protocol::{
     Audience,
-    wiki::{AppliesTo, WikiCard, WikiTopic},
+    wiki::{AppliesTo, Topic, WikiCard, WikiTopic},
 };
-use hub_instructions_ui::{Instructions, on_their_own};
+use hub_instructions_ui::{ABOUT_AUTOMATIONS, Instructions, everyone_after, on_their_own};
 use hub_ui::{Card, PAGE_EDGE, Scrolls, in_order, intro, page_column, screen, section, signed_section};
 use uuid::Uuid;
 
@@ -26,7 +26,7 @@ pub struct AllInstructions {
     standings: Entity<Standings>,
     topics: Loaded<Vec<WikiTopic>>,
     /// By what they apply to, and by who has that.
-    each: HashMap<(AppliesTo, Option<Audience>), Entity<Instructions>>,
+    each: HashMap<(AppliesTo, Vec<Audience>), Entity<Instructions>>,
 }
 
 impl EventEmitter<Leads> for AllInstructions {}
@@ -46,26 +46,18 @@ impl AllInstructions {
         Self { pages: pages.clone(), standings, topics: Loaded::Loading, each: HashMap::new() }
     }
 
-    /// `whose` wiki it is in, if there is only one that can say something about it.
+    /// `whose` are the wikis that can say something about it, the one for new instructions first.
     fn about(
         &mut self,
         applies_to: AppliesTo,
-        whose: Option<Audience>,
+        whose: Vec<Audience>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Instructions> {
-        let key = (applies_to.clone(), whose);
+        let key = (applies_to.clone(), whose.clone());
         if let Some(known) = self.each.get(&key) {
             return known.clone();
         }
-        let whose = match whose {
-            Some(whose) => vec![whose],
-            None => {
-                let mut whose = audiences(cx);
-                whose.sort_by_key(|of| *of != Audience::Private);
-                whose
-            }
-        };
         let new = cx.new(|cx| Instructions::of(vec![applies_to], whose, window, cx));
         self.each.insert(key, new.clone());
         new
@@ -90,7 +82,7 @@ impl AllInstructions {
 impl Render for AllInstructions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let topics = self.topics.ready().cloned().unwrap_or_default();
-        let general = self.about(AppliesTo::Everything, None, window, cx);
+        let general = self.about(AppliesTo::Everything, everyone_after(Audience::Private, cx), window, cx);
         let about = "Your assistant always follows these. If one needs a scheduled task, it is set up automatically and shown \
                      below the instruction. You choose who each one is visible to. They can change it as well, and their \
                      assistants follow it too.";
@@ -100,9 +92,16 @@ impl Render for AllInstructions {
         let mut parts = vec![every.into_any_element()];
         for (at, topic) in topics.into_iter().enumerate() {
             let of = topic.audience;
+            if topic.is_in_every_wiki {
+                let is_automations = topic.applies_to == Topic::automations().into();
+                let words = if is_automations { ABOUT_AUTOMATIONS } else { "" };
+                let about = self.about(topic.applies_to, everyone_after(of, cx), window, cx);
+                parts.push(section(topic.name, words, cx).child(about).into_any_element());
+                continue;
+            }
             let sign = AccessChip::for_all_of(("topic-seen", at), of, [Fact::in_the_database()], cx);
             let who = who_can_see_and_change(of, "these instructions", cx);
-            let about = self.about(topic.applies_to, Some(of), window, cx);
+            let about = self.about(topic.applies_to, vec![of], window, cx);
             parts.push(signed_section(topic.name, sign, who, cx).child(about).into_any_element());
         }
         parts.extend(on_their_own(self.standings.read(cx), cx));

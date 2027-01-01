@@ -357,6 +357,7 @@ pub async fn topics(account: &Account) -> anyhow::Result<Vec<WikiTopic>> {
         applies_to: topic(project.id).into(),
         name: page_name(&project.name),
         audience: project.audience,
+        is_in_every_wiki: false,
     });
     Ok(topics.collect())
 }

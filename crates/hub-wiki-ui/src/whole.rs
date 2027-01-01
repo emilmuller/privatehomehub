@@ -1,15 +1,19 @@
 //! A page as somebody reads it: all of its [parts](crate::reading) below each other, the one that most people can see
-//! first, and around them what can be done with the page.
+//! first. What somebody wrote is what the page is for, so around it is only who can see it and two buttons. Everything else
+//! is in the menu or below the text.
+
+use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, Context, Entity, EventEmitter, ScrollAnchor, ScrollHandle, Subscription, Window, div, px};
-use hub_client::protocol::Audience;
-use hub_ui::{ActiveStyle, Beside, Button, Icon, Kind, Scrolls, Toolbar, menu, screen};
+use gpui_kit::{Anchor, App, Context, Entity, EventEmitter, ScrollAnchor, ScrollHandle, Subscription, Window, div, px};
+use hub_app::AccessChip;
+use hub_client::protocol::{Audience, search::Named};
+use hub_ui::{ActiveStyle, Beside, Button, Icon, Scrolls, Toolbar, menu, screen};
 use hub_views::wiki::{subjects::Subject, tree::in_words};
 use uuid::Uuid;
 
 use crate::{
-    deeds::{deeds, download},
+    deeds::deeds_on_page,
     guide::{LIST_NAME, Told},
     pages::Pages,
     reading::{Leads, Reading, ShowHistory},
@@ -70,7 +74,7 @@ impl Whole {
     }
 
     /// The pages in it, as far as they are known by now.
-    pub fn subject(&self, cx: &gpui_kit::App) -> Option<Subject> {
+    pub fn subject(&self, cx: &App) -> Option<Subject> {
         let pages = self.pages.read(cx);
         self.parts.iter().find_map(|part| {
             let reading = part.reading.read(cx);
@@ -103,7 +107,7 @@ impl Whole {
         cx.notify();
     }
 
-    pub fn has(&self, of: Audience, id: Uuid, cx: &gpui_kit::App) -> bool {
+    pub fn has(&self, of: Audience, id: Uuid, cx: &App) -> bool {
         self.parts.iter().any(|part| (part.reading.read(cx).of, part.reading.read(cx).id) == (of, id))
     }
 
@@ -140,48 +144,30 @@ impl Whole {
         let empty = Toolbar::new("").inner();
         let Some(main) = self.parts.first().map(|part| part.reading.clone()) else { return empty };
         let Some(page) = main.read(cx).page().cloned() else { return empty };
-        let kind = Told::of(&page.card);
-        let toolbar = match kind {
+        let card = &page.card;
+        let toolbar = match Told::of(card) {
             // The way back to all of them, as nothing beside it lists them.
-            Some(kind) => Toolbar::new(page.card.name.clone())
+            Some(kind) => Toolbar::new(card.name.clone())
                 .inner()
                 .places(LIST_NAME)
                 .inside(kind.all(), cx.listener(|_, _, _, cx| cx.emit(Leads::Away))),
-            None => empty.places("Wiki"),
+            None => empty.places("Wiki").detail(in_words(&card.folder)),
         };
-        let subject = self.subject(cx).unwrap_or_else(|| Subject::alone(page.card.clone()));
-        let (options, run) = deeds(&subject);
+        // It stays in view when somebody scrolls, so nobody has to wonder for whom they write.
+        let toolbar = toolbar.left(AccessChip::new("page-access", Named::wiki_page(card.id), card.of).plain());
+        let subject = self.subject(cx).unwrap_or_else(|| Subject::alone(card.clone()));
+        let (this, of_history) = (cx.weak_entity(), main.clone());
+        let show_history = move |_: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.toggle_history(&of_history, cx));
+        };
+        let (options, run) = deeds_on_page(&subject, Rc::new(show_history));
         let trigger = Button::icon_only("more", Icon::More, "More");
-        let more = menu("page-menu", trigger, Anchor::TopRight, options, run);
-        let of_history = main.clone();
-        let history = Button::icon_only("history", Icon::History, "Version history")
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_history(&of_history, cx)));
-        let is_current = main.read(cx).is_current();
-        let share = Button::new("share-page", "Share")
-            .icon(Icon::Named("share"))
-            .kind(Kind::Subtle)
-            .folds()
-            .on_click(move |_, window, cx| main.update(cx, |main, cx| main.share(window, cx)));
-        // The other two have only one place.
-        let folder = if kind.is_none() { page.card.folder.clone() } else { String::new() };
-        let of_download = page.card.clone();
-        let download = (kind == Some(Told::Skill)).then(|| {
-            Button::new("download-skill", "Download")
-                .icon(Icon::Download)
-                .kind(Kind::Subtle)
-                .folds()
-                .on_click(move |_, _, cx| download(&of_download, cx))
+        let edit = main.read(cx).is_current().then(|| {
+            Button::icon_only("edit-page", Icon::Edit, "Edit")
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::Edit(page.clone()))))
         });
-        let edit = Button::new("edit-page", "Edit")
-            .icon(Icon::Edit)
-            .folds()
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::Edit(page.clone()))));
-        let toolbar = if folder.is_empty() { toolbar } else { toolbar.detail(in_words(&folder)) };
-        let toolbar = match is_current {
-            true => download.into_iter().fold(toolbar, Toolbar::right).right(share).right(edit),
-            false => toolbar,
-        };
-        toolbar.right(history).right(more)
+        let toolbar = edit.into_iter().fold(toolbar, Toolbar::right);
+        toolbar.right(menu("page-menu", trigger, Anchor::TopRight, options, run))
     }
 }
 

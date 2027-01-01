@@ -9,7 +9,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    AccessChip, Account, AskHub, Loaded, ToShare, audiences, can_restore, every_minute, failure, on_change,
+    AccessChip, Account, AskHub, Loaded, ToShare, audiences, can_restore, every_minute, failure, go_to, on_change,
     seen_by_means, seen_by_option, share, visible_to, words::shortened,
 };
 use hub_client::protocol::{
@@ -27,7 +27,10 @@ use hub_views::wiki::{memory, quote};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::source::{icon_of_place, said};
+use crate::{
+    INSTRUCTIONS,
+    source::{icon_of_place, said},
+};
 
 /// What the hub sends at once.
 const AT_ONCE: usize = 50;
@@ -324,7 +327,12 @@ impl Render for Memories {
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
         let about = "Facts from your chats that your assistant uses in the wiki. If you delete one or hide it from others, \
-                     it's also removed from their pages.";
+                     it's also removed from their pages. How your assistant should do things is under Instructions.";
+        let instructions = Button::new("open-instructions", "Open instructions")
+            .small()
+            .on_click(|_, _, cx| go_to(INSTRUCTIONS.id, cx));
+        let about =
+            div().flex().items_end().gap(px(12.)).child(intro(about, cx).flex_1().min_w_0()).child(instructions);
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Something went wrong").text(words));
         let content = div()
             .id("wiki-memories")
@@ -337,7 +345,7 @@ impl Render for Memories {
             .child(
                 page_column()
                     .gap(px(16.))
-                    .child(intro(about, cx))
+                    .child(about)
                     .child(new)
                     .child(smooth("trouble").in_gap(px(16.)).children(trouble))
                     .child(div().flex().child(parts))

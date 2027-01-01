@@ -6,7 +6,7 @@ use hub_protocol::{
 };
 use uuid::Uuid;
 
-use super::{Change, heading, mark, next_mark, put, rewritten, speaks_for_itself};
+use super::{Change, heading, mark, next_mark, picture, put, rewritten, speaks_for_itself};
 
 /// Which line somebody writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,10 +77,14 @@ impl Writing {
         let with = (!words.is_empty()).then(|| match code {
             Some(code) => with_notes(&code, notes),
             None => {
-                let words = in_one_line(words);
-                // Somebody who writes a sign knows what it does.
-                let mark = if mark(&words).0.is_empty() { self.mark.as_str() } else { "" };
-                with_notes(&format!("{mark}{words}"), notes)
+                let mut lines = in_lines(words);
+                if let Some(first) = lines.first_mut().filter(|first| picture(first).is_none()) {
+                    // Somebody who writes a sign knows what it does.
+                    let mark = if mark(first).0.is_empty() { self.mark.as_str() } else { "" };
+                    *first = with_notes(&format!("{mark}{first}"), notes);
+                }
+                // Without a gap, a picture would go on with the list above.
+                lines.join("\n\n")
             }
         });
         let change = match (self.place, with) {
@@ -120,6 +124,18 @@ fn replaced(page: &WikiPage, line: u32, with: Option<String>) -> SaveWikiPage {
 
 fn with_its_notes(text: &str, line: &WikiLine) -> String {
     with_notes(text, line.sources.iter().map(|cite| cite.source))
+}
+
+/// What is one line on the page stays one, but a picture has a line to itself.
+fn in_lines(words: &str) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for line in words.lines().map(in_one_line).filter(|line| !line.is_empty()) {
+        match lines.last_mut() {
+            Some(before) if picture(before).is_none() && picture(&line).is_none() => *before += &format!(" {line}"),
+            _ => lines.push(line),
+        }
+    }
+    lines
 }
 
 /// What is one line on the page stays one.
@@ -247,6 +263,24 @@ pub mod tests {
         assert_eq!(said_anew(&page, 2, Some("Rope")).unwrap().text, "## To do\n- [ ] Rope [^2]\n- [X] Map [^1]\n");
         assert_eq!(said_anew(&page, 9, None), None);
         assert!(!is_last(&page, 2));
+    }
+
+    #[test]
+    fn a_picture_has_a_line_to_itself() {
+        let there = page(&[("Our boiler", &[], None), ("- The pump", &[], None)]);
+        let after = |words: &str| {
+            let writing = Writing::begin(&there, Place::After(Some(2)));
+            writing.done(&there, words).unwrap().text
+        };
+        assert_eq!(
+            after("It is\nold\n![Boiler](boiler-1.jpg)\n"),
+            "Our boiler\n- The pump\n- It is old\n\n![Boiler](boiler-1.jpg)\n"
+        );
+        assert_eq!(after("![Boiler](boiler-1.jpg)"), "Our boiler\n- The pump\n\n![Boiler](boiler-1.jpg)\n");
+        assert_eq!(picture("![](boiler-1.jpg) "), Some(("", "boiler-1.jpg")));
+        for other in ["See ![Boiler](boiler-1.jpg)", "[Boiler](boiler-1.jpg)", "![A](a.jpg) ![B](b.jpg)"] {
+            assert_eq!(picture(other), None, "{other}");
+        }
     }
 
     #[test]

@@ -224,7 +224,7 @@ struct Memos(Library);
 impl Memos {
     async fn rows(&self, audience: Audience, only: Option<&[Uuid]>) -> anyhow::Result<Vec<From>> {
         match self.0.wiki(audience).await? {
-            Some(wiki) => Ok(wiki.memo_rows(only).await?),
+            Some(wiki) => Ok(wiki.found_memos(only).await?),
             None => Ok(Vec::new()),
         }
     }

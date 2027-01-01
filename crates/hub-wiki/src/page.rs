@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::{
     Result, Wiki, WikiError,
     check::says,
+    files::Belongs,
     mentions::{Mention, Names},
     text::{self, Written, heading, links},
 };
@@ -455,7 +456,9 @@ impl Wiki {
         let written: Vec<Written> = shown.iter().map(written).collect();
         let linked_from = self.linking_to(&row, &cards, sight).await?;
         let links = self.leading_to(&row, &mut shown, &cards, sight).await?;
-        let files = self.files_of(id, version.map(|version| version as i32)).await?;
+        let belongs = Belongs::to(&row.cover, shown.iter().map(|line| &*line.text));
+        let mut files = self.files_of(id, version.map(|version| version as i32)).await?;
+        files.retain(|file| belongs.has(&file.path));
         let origin = match version {
             Some(version) => self.cover_then(id, version as i32).await?.origin,
             None => row.cover.origin.clone(),

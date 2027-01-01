@@ -52,7 +52,7 @@ async fn a_deleted_memo_can_be_restored() {
     kit.wikis.delete_everywhere(asking(ANNA), boiler).await.unwrap();
     assert_eq!(texts(&page(&wiki, "Heating").await), ["The plumber is Rolf"]);
     assert!(matches!(own.page_called("Boiler", Sight::All).await, Err(WikiError::NotFound)));
-    assert!(wiki.memo(boiler).await.unwrap().is_none() && own.memos(10, None).await.unwrap().is_empty());
+    assert!(wiki.memo(boiler).await.unwrap().is_none() && own.memos(10).await.unwrap().is_empty());
     assert_eq!(
         wiki.waiting_memos(Sight::All, 10).await.unwrap().iter().map(|memo| memo.id).collect::<Vec<_>>(),
         [plumber]
@@ -100,6 +100,6 @@ async fn a_deleted_memo_can_be_restored() {
     kit.remember(&both, "The filter is new", "a new filter", false).await;
     kit.wikis.delete_talk(asking(ANNA), CHAT).await.unwrap();
     assert!(kit.wikis.kept_from(CHAT).await.unwrap().is_empty());
-    assert!(wiki.memos(10, None).await.unwrap().is_empty());
+    assert!(wiki.memos(10).await.unwrap().is_empty());
     kit.end().await;
 }

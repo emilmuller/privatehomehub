@@ -16,11 +16,12 @@ use hub_client::protocol::{
     house::{self as house_model, APPLIANCE, Device, DeviceKind, Floor, Layout},
     search::Named,
 };
+use hub_instructions_ui::{ABOUT_AUTOMATIONS, Instructions};
 use hub_ui::{
     ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picked, Picture,
     Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, apart, cheer, fitting_icon, high, list_room,
-    motion::Appears, open_menu, page_width, paper, progress_ring, region, screen, side, side_heading, side_icon,
-    side_item, side_title, smooth, wide, with_list, with_title_sign,
+    motion::Appears, open_menu, page_width, paper, progress_ring, region, screen, section, side, side_heading,
+    side_icon, side_item, side_title, smooth, wide, with_list, with_title_sign,
 };
 use hub_views::{
     house::{self, Note, Room, Weight, notes, rooms},
@@ -75,6 +76,8 @@ pub struct HousePage {
     /// Instead of the devices, what the house does by itself.
     with_automations: bool,
     automation: Option<Entity<AutomationPage>>,
+    /// What the assistant follows when it writes one, from the first time that somebody sees them.
+    instructions: Option<Entity<Instructions>>,
     /// How the devices with Thread are connected.
     network: Option<Entity<NetworkPage>>,
     /// Which model writes them.
@@ -124,6 +127,7 @@ impl HousePage {
                 details: None,
                 with_automations: false,
                 automation: None,
+                instructions: None,
                 network: None,
                 writes: cx.new(|cx| ModelPicker::new(models::picker::Place::Mine(AiUse::Building), cx)),
                 place: Place::Everywhere,
@@ -777,7 +781,7 @@ impl HousePage {
             return self.details(details, cx);
         }
         if seen.with_automations {
-            return self.automations(seen.automation.as_ref(), cx);
+            return self.automations(seen.automation.as_ref(), window, cx);
         }
         if let Some(network) = &seen.network {
             let toolbar = Toolbar::new(THREAD_NETWORK).detail(network.read(cx).about()).inner();
@@ -800,8 +804,22 @@ impl HousePage {
         screen(toolbar, content, cx).into_any_element()
     }
 
+    fn instructions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Instructions> {
+        if let Some(known) = &self.instructions {
+            return known.clone();
+        }
+        let new = cx.new(|cx| Instructions::for_automations(window, cx));
+        cx.observe(&new, |_, _, cx| cx.notify()).detach();
+        self.instructions.insert(new).clone()
+    }
+
     /// What the house does by itself, or everything about one of these.
-    fn automations(&self, one: Option<&Entity<AutomationPage>>, cx: &mut Context<Self>) -> AnyElement {
+    fn automations(
+        &mut self,
+        one: Option<&Entity<AutomationPage>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(page) = one else {
             let new = Button::new("new-automation", "New automation").icon(Icon::Add);
             let toolbar = Toolbar::new(AUTOMATIONS)
@@ -813,8 +831,22 @@ impl HousePage {
                 this.update(cx, |this, cx| this.show_automations(Some(id), cx));
             };
             let list = automations::list(open, cx);
-            let content =
-                div().id("automations").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(32.)).child(list);
+            let instructions = self.instructions(window, cx);
+            // Before there is an automation, nobody has to think about how they are written.
+            let has_some = AllAutomations::of(cx).read(cx).count().is_some_and(|count| count > 0);
+            let instructions = (has_some || instructions.read(cx).has_any()).then(|| {
+                let all = section("Instructions", ABOUT_AUTOMATIONS, cx).child(instructions);
+                automations::column().pt(px(12.)).child(all)
+            });
+            let content = div()
+                .id("automations")
+                .size_full()
+                .scrolls()
+                .px(PAGE_EDGE)
+                .pt(px(18.))
+                .pb(px(32.))
+                .child(list)
+                .children(instructions);
             let list = screen(toolbar, content, cx);
             // Then each of them says it.
             return match AllAutomations::of(cx).read(cx).differ() {

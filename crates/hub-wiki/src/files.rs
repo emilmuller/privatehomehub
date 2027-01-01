@@ -8,6 +8,9 @@
 //! So nothing is ever brought in or updated without somebody who has read it and wants it. The page remembers where it is
 //! from. An update changes what is different there, and leaves alone what people and the AI have changed here meanwhile.
 //!
+//! The pictures in the text of a page are such files too. They go when nothing shows them any more, and come back with the
+//! line that does.
+//!
 //! Nothing on such a page comes from the databases by itself. A query or a program in it is only code to read, because the
 //! person has said yes to a text.
 
@@ -16,7 +19,10 @@ use std::collections::BTreeSet;
 use hub_protocol::{
     Bytes,
     skills::INCLUDED,
-    wiki::{AppliesTo, BringWikiPage, SaveWikiPage, SavedWikiPage, WikiFile, WikiFileCopy, WikiOrigin},
+    wiki::{
+        AppliesTo, BringWikiPage, SaveWikiPage, SaveWithPictures, SavedWikiPage, WikiFile, WikiFileCopy, WikiOrigin,
+        pictures_in,
+    },
 };
 use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
@@ -25,7 +31,7 @@ use crate::{
     Person, Result, Wiki, WikiError,
     edit::Draft,
     instructions::FOLDER,
-    page::{Sight, known_as, written},
+    page::{Cover, Sight, known_as, written},
     refused, text,
 };
 
@@ -118,17 +124,25 @@ impl Wiki {
             None => String::new(),
         };
         let why = format!("{}{from}", if page.is_some() { "Updated" } else { "Added" });
-        Ok(self.save_with(who, &change, Some(Besides { files: &files, origin, why })).await?.page.card.id)
+        Ok(self.save_with(who, &change, Some(Besides { files: &files, origin, why }), &[]).await?.page.card.id)
+    }
+
+    /// Saves what somebody wrote, with the pictures that they put into it.
+    pub async fn save_with_pictures(&self, who: &Person, what: SaveWithPictures) -> Result<SavedWikiPage> {
+        let pictures = copied(what.pictures);
+        if let Some(other) = pictures.iter().find(|file| !is_picture(&file.path)) {
+            return Err(refused(format!("“{}” isn't a picture", other.path)));
+        }
+        self.save_with(who, &what.page, None, &pictures).await
     }
 
     /// Brings in a page from another hub, with everything that belongs to it.
     pub async fn bring_along(&self, who: &Person, what: BringWikiPage) -> Result<SavedWikiPage> {
         let BringWikiPage { page, files, origin } = what;
-        let files: Vec<PageFile> =
-            files.into_iter().map(|WikiFileCopy { path, content: Bytes(bytes) }| PageFile { path, bytes }).collect();
+        let files = copied(files);
         check(&files)?;
         let page = SaveWikiPage { id: None, version: 0, shown: Vec::new(), sources: Vec::new(), ..page };
-        self.save_with(who, &page, Some(Besides { files: &files, origin, why: "Imported".into() })).await
+        self.save_with(who, &page, Some(Besides { files: &files, origin, why: "Imported".into() }), &[]).await
     }
 
     /// The text of a page as it was when it was brought in the last time, to compare it with a newer one.
@@ -181,24 +195,35 @@ impl Wiki {
 
     /// Everything that belongs to a page, with what is in it.
     pub async fn files(&self, page: Uuid, sight: Sight) -> Result<Vec<PageFile>> {
-        self.must_see(page, sight).await?;
+        let belongs = self.must_see(page, None, sight).await?;
         let query = "select path, content from page_files where page = $1 and gone_in is null order by path";
-        Ok(sqlx::query_as(query).bind(page).fetch_all(&self.pool).await?)
+        let files: Vec<PageFile> = sqlx::query_as(query).bind(page).fetch_all(&self.pool).await?;
+        Ok(files.into_iter().filter(|file| belongs.has(&file.path)).collect())
     }
 
-    /// One of these, by its path.
-    pub async fn file(&self, page: Uuid, path: &str, sight: Sight) -> Result<PageFile> {
-        self.must_see(page, sight).await?;
-        let query = "select path, content from page_files where page = $1 and path = $2 and gone_in is null";
-        let file = sqlx::query_as(query).bind(page).bind(path).fetch_optional(&self.pool).await?;
+    /// One of these, by its path, as it is now or was in an earlier version.
+    pub async fn file(&self, page: Uuid, path: &str, version: Option<u32>, sight: Sight) -> Result<PageFile> {
+        let version = version.map(|version| version as i32);
+        if !self.must_see(page, version, sight).await?.has(path) {
+            return Err(WikiError::NotFound);
+        }
+        let file = sqlx::query_as(
+            "select path, content from page_files where page = $1 and path = $2
+                 and case when $3::int is null then gone_in is null
+                          else made_in <= $3 and (gone_in is null or gone_in > $3) end",
+        );
+        let file = file.bind(page).bind(path).bind(version).fetch_optional(&self.pool).await?;
         file.ok_or(WikiError::NotFound)
     }
 
     /// Whoever sees nothing of a page does not learn either what belongs to it.
-    async fn must_see(&self, page: Uuid, sight: Sight) -> Result<()> {
-        self.page_row(page).await?;
-        let seen = self.seen(self.lines_of(page, None).await?, sight, false).await?;
-        if seen.lines.is_empty() { Err(WikiError::NotFound) } else { Ok(()) }
+    async fn must_see(&self, page: Uuid, version: Option<i32>, sight: Sight) -> Result<Belongs> {
+        let row = self.page_row(page).await?;
+        let seen = self.seen(self.lines_of(page, version).await?, sight, false).await?;
+        if seen.lines.is_empty() {
+            return Err(WikiError::NotFound);
+        }
+        Ok(Belongs::to(&row.cover, seen.lines.iter().map(|line| &*line.text)))
     }
 
     pub(crate) async fn files_of(&self, page: Uuid, version: Option<i32>) -> Result<Vec<WikiFile>> {
@@ -216,7 +241,66 @@ impl Wiki {
     }
 }
 
+/// Which files of a page are there for whoever sees these lines of it.
+pub(crate) struct Belongs {
+    shown: BTreeSet<String>,
+    /// A skill says in its own words what its files are for.
+    all: bool,
+}
+
+impl Belongs {
+    pub fn to<'a>(cover: &Cover, lines: impl Iterator<Item = &'a str>) -> Self {
+        let shown = lines.flat_map(pictures_in).map(str::to_owned).collect();
+        Self { shown, all: cover.applies_to().is_some_and(|applies_to| applies_to.is_skill()) }
+    }
+
+    /// A picture is part of the line that shows it, so nobody else learns that there is one.
+    pub fn has(&self, path: &str) -> bool {
+        self.all || !is_picture(path) || self.shown.contains(path)
+    }
+}
+
+fn is_picture(path: &str) -> bool {
+    let ending = path.rsplit_once('.').map(|(_, ending)| ending.to_lowercase());
+    ending.is_some_and(|ending| ["jpg", "jpeg", "png", "webp", "gif"].contains(&&*ending))
+}
+
+fn copied(files: Vec<WikiFileCopy>) -> Vec<PageFile> {
+    files.into_iter().map(|WikiFileCopy { path, content: Bytes(bytes) }| PageFile { path, bytes }).collect()
+}
+
 impl Draft {
+    /// Adds the pictures that somebody put into the text.
+    pub async fn take_pictures(&mut self, pictures: &[PageFile]) -> Result<()> {
+        if pictures.is_empty() {
+            return Ok(());
+        }
+        let mut files = self.files(None).await?;
+        let new: Vec<_> = pictures.iter().filter(|picture| !files.contains(picture)).cloned().collect();
+        files.extend(new);
+        // Two with the same path are refused, because a line that is there already would show another one then.
+        check(&files)?;
+        self.has_files(&files).await
+    }
+
+    /// Takes away the pictures that no line shows any more, and brings back those that one shows again, such as when
+    /// somebody undoes a change.
+    pub async fn follow_pictures(&mut self) -> Result<()> {
+        let belongs = Belongs::to(&self.page.cover, self.lines.iter().map(|line| &*line.text));
+        if belongs.all {
+            return Ok(());
+        }
+        let now = self.files(None).await?;
+        let missing: Vec<&String> =
+            belongs.shown.iter().filter(|path| !now.iter().any(|file| file.path == **path)).collect();
+        let query = "select distinct on (path) path, content from page_files where page = $1 and path = any($2)
+                     order by path, made_in desc";
+        let former: Vec<PageFile> =
+            sqlx::query_as(query).bind(self.page.id).bind(missing).fetch_all(&mut *self.tx).await?;
+        let files: Vec<_> = now.into_iter().filter(|file| belongs.has(&file.path)).chain(former).collect();
+        self.has_files(&files).await
+    }
+
     /// From now on, exactly these files belong to the page.
     pub async fn has_files(&mut self, files: &[PageFile]) -> Result<()> {
         let query = "select path, content from page_files where page = $1 and gone_in is null";

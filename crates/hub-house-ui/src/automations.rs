@@ -185,7 +185,7 @@ pub fn list(open: impl Fn(Uuid, &mut Window, &mut App) + Clone + 'static, cx: &m
         .into_any_element()
 }
 
-fn column() -> Div {
+pub fn column() -> Div {
     div().w_full().max_w(px(760.)).mx_auto().flex().flex_col().gap(px(12.))
 }
 

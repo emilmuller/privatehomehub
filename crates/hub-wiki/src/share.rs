@@ -186,7 +186,7 @@ impl Wikis {
         let mut all = Vec::new();
         for wiki in self.all_of(user, person).await? {
             if !only_shared || wiki.is_shared {
-                all.extend(wiki.memos_by(only_shared.then_some(user), most, before).await?);
+                all.extend(wiki.memories(only_shared.then_some(user), most, before).await?);
             }
         }
         all.sort_by_key(|memo| (Reverse(memo.id), from_most(memo.of)));

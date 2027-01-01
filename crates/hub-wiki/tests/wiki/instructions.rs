@@ -20,7 +20,12 @@ struct Mail;
 
 impl Topics for Mail {
     fn topics(&self, user: Uuid, _: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<WikiTopic>>> {
-        let all = WikiTopic { applies_to: Topic::mail().into(), name: "Mail".into(), audience: Private };
+        let all = WikiTopic {
+            applies_to: Topic::mail().into(),
+            name: "Mail".into(),
+            audience: Private,
+            is_in_every_wiki: false,
+        };
         let own = WikiTopic { name: "Mail to emil@example.org".into(), applies_to: account(), ..all.clone() };
         Box::pin(async move { Ok(if user == EMIL { vec![all, own] } else { vec![all] }) })
     }
@@ -363,5 +368,49 @@ async fn a_suggestion_is_an_instruction_once_somebody_says_yes() {
     wiki.settle_question(other).await.unwrap();
     assert_eq!(wiki.ask(&ask("Say hello first.")).await.unwrap(), other);
     assert!(wiki.questions(Sight::All).await.unwrap().is_empty());
+    kit.end().await;
+}
+
+/// Somebody tells the AI what to do. They find that once, among the instructions, and there they change and delete it.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_an_instruction_is_no_memory() {
+    let kit = Kit::new().await;
+    let mine = kit.wikis.of(Private, EMIL, EMIL).await.unwrap();
+    let keep = async |text: &str, quote: &str| {
+        let whose = For { whose: Audience::Own(EMIL), private: false };
+        let memo = NewMemo { by: Some(EMIL), by_name: "Emil".into(), ..memo(text, quote) };
+        kit.wikis.remember(memo, &[whose], &TimeZone::UTC).await.unwrap().id
+    };
+    let listed = async || {
+        let all = kit.wikis.memos((EMIL, EMIL), false, 10, None).await.unwrap();
+        let here = mine.memories(None, 10, None).await.unwrap();
+        assert_eq!(all, here);
+        all.into_iter().map(|memo| memo.id).collect::<Vec<_>>()
+    };
+    let boiler = keep("The boiler is from 2019", "our boiler is from 2019").await;
+    let short = keep("Emil wants short names for automations", "keep the names of automations short").await;
+    assert_eq!(listed().await, [short, boiler]);
+    let automations = AppliesTo::from(Topic::automations());
+    let line = mine.instruct_as_said(&automations, "Keep the names short", short).await.unwrap();
+    assert_eq!(listed().await, [boiler]);
+
+    // It stays what the AI goes by, and anybody can look at where it is known from.
+    let told = mine.instructions(std::slice::from_ref(&automations), Sight::All).await.unwrap();
+    assert_eq!(asked(&told), [("Automations", "Keep the names short")]);
+    assert!(mine.memo(short).await.unwrap().is_some());
+
+    // Whoever changes or deletes it doesn't find what they said before among the memories.
+    let longer = mine.reword(&emil(), line, "Keep the names shorter than 20 letters").await.unwrap();
+    assert!(longer.is_none(), "these are the words of the AI");
+    let page = mine.page_about(&automations, Sight::All).await.unwrap();
+    mine.remove_page(&emil(), page.card.id).await.unwrap();
+    assert!(mine.instructions(&[automations], Sight::All).await.unwrap().is_empty());
+    assert_eq!(listed().await, [boiler]);
+
+    // What a page with facts rests on as well is a memory.
+    let steps =
+        vec![add("He wants short names.", from(Evidence::Source(short), "keep the names of automations short"))];
+    mine.write(Write { name: Some("Emil".into()), folder: Some("People".into()), ..write(None, steps) }).await.unwrap();
+    assert_eq!(listed().await, [short, boiler]);
     kit.end().await;
 }

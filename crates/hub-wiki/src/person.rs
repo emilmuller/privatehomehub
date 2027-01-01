@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::{
     Result, Wiki, WikiError,
     edit::{Draft, MOST_LINES, NewLine, Why},
-    files::Besides,
+    files::{Besides, PageFile},
     instructions::folder_for,
     page::{COVER, Cited, Cover, LINE, Line, Sight},
     refused, sources,
@@ -58,7 +58,7 @@ struct Work<'a> {
 impl Wiki {
     /// Works a change into the page as it is by now.
     pub async fn save(&self, who: &Person, change: &SaveWikiPage) -> Result<SavedWikiPage> {
-        self.save_with(who, change, None).await
+        self.save_with(who, change, None, &[]).await
     }
 
     pub(crate) async fn save_with(
@@ -66,6 +66,7 @@ impl Wiki {
         who: &Person,
         change: &SaveWikiPage,
         besides: Option<Besides<'_>>,
+        pictures: &[PageFile],
     ) -> Result<SavedWikiPage> {
         if change.text.len() > LONGEST {
             return Err(refused("The page is too long. Split it into several pages that link to each other"));
@@ -136,6 +137,7 @@ impl Wiki {
         if let Some(Besides { files, .. }) = &besides {
             work.draft.has_files(files).await?;
         }
+        work.draft.take_pictures(pictures).await?;
         if let Some(before) = &base.cover {
             if besides.is_none() {
                 cover.origin.clone_from(&before.origin);

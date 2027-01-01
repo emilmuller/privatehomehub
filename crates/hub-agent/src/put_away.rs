@@ -106,7 +106,12 @@ pub fn instructions(person: &str) -> String {
 
 /// People can say how they want it, on a page of their wiki.
 pub fn topic() -> WikiTopic {
-    WikiTopic { applies_to: Topic::files().into(), name: "Uploaded files".into(), audience: Audience::Private }
+    WikiTopic {
+        applies_to: Topic::files().into(),
+        name: "Uploaded files".into(),
+        audience: Audience::Private,
+        is_in_every_wiki: false,
+    }
 }
 
 impl Agents {

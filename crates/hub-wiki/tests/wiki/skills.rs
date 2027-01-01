@@ -61,8 +61,8 @@ async fn an_update_keeps_what_was_changed_here() {
     assert_eq!((page.card.applies_to.clone(), page.origin.clone()), (Some(AppliesTo::WhenItFits), origin("1")));
     assert_eq!(paths(&page), ["Notes.md", "scripts/plan.py"]);
     assert_eq!((page.files[1].size, page.lines[0].by.as_deref()), (8, Some("Anna")));
-    assert_eq!(wiki.file(id, "scripts/plan.py", Sight::Open).await.unwrap().bytes, b"print(1)");
-    assert!(matches!(wiki.file(id, "scripts", Sight::Open).await, Err(WikiError::NotFound)));
+    assert_eq!(wiki.file(id, "scripts/plan.py", None, Sight::Open).await.unwrap().bytes, b"print(1)");
+    assert!(matches!(wiki.file(id, "scripts", None, Sight::Open).await, Err(WikiError::NotFound)));
 
     // Emil and the AI change it, and then a newer version comes that says something else in one of the same places.
     let ours = |text: String| text.replace("Look at the calendar.", "Look at the calendar of the children.");
@@ -78,7 +78,7 @@ async fn an_update_keeps_what_was_changed_here() {
     }
     assert!(now.contains(&"4. No nuts for Emma.") && !now.contains(&"3. Ask who is at home."), "{now:?}");
     assert_eq!((page.origin.clone(), paths(&page)), (origin("2"), vec!["scripts/plan.py"]));
-    assert_eq!(wiki.file(id, "scripts/plan.py", Sight::Open).await.unwrap().bytes, b"print(2)");
+    assert_eq!(wiki.file(id, "scripts/plan.py", None, Sight::Open).await.unwrap().bytes, b"print(2)");
 
     // Every version has the files that it had, also when it is restored, and also after the page was gone.
     let history = wiki.history(id, 10, Sight::Open).await.unwrap();
@@ -91,7 +91,7 @@ async fn an_update_keeps_what_was_changed_here() {
     assert!(matches!(wiki.files(id, Sight::Open).await, Err(WikiError::NotFound)));
     let back = wiki.go_back(&anna(), id, 1).await.unwrap();
     assert_eq!((paths(&back), back.origin.clone()), (vec!["Notes.md", "scripts/plan.py"], origin("1")));
-    assert_eq!(wiki.file(id, "scripts/plan.py", Sight::Open).await.unwrap().bytes, b"print(1)");
+    assert_eq!(wiki.file(id, "scripts/plan.py", None, Sight::Open).await.unwrap().bytes, b"print(1)");
 
     // Nothing leads out of the page.
     let wrong = menu(None, "1", MENU, vec![file("../plan.py", "print(1)")]);
@@ -189,13 +189,13 @@ async fn files_go_with_their_page() {
     let mine = kit.wikis.of(Private, EMIL, EMIL).await.unwrap();
     let id = mine.bring(&emil(), menu(None, "1", MENU, vec![file("scripts/plan.py", "print(1)")])).await.unwrap();
     let annas = kit.wikis.of(Private, ANNA, ANNA).await.unwrap();
-    assert!(matches!(annas.file(id, "scripts/plan.py", Sight::All).await, Err(WikiError::NotFound)));
+    assert!(matches!(annas.file(id, "scripts/plan.py", None, Sight::All).await, Err(WikiError::NotFound)));
     kit.wikis.show_to(&emil(), EMIL, id, Home).await.unwrap();
     let home = kit.wikis.home();
     let page = home.page(id, None, Sight::Open).await.unwrap();
     assert_eq!((paths(&page), page.origin.clone()), (vec!["scripts/plan.py"], origin("1")));
-    assert_eq!(home.file(id, "scripts/plan.py", Sight::Open).await.unwrap().bytes, b"print(1)");
-    assert!(matches!(mine.file(id, "scripts/plan.py", Sight::All).await, Err(WikiError::NotFound)));
+    assert_eq!(home.file(id, "scripts/plan.py", None, Sight::Open).await.unwrap().bytes, b"print(1)");
+    assert!(matches!(mine.file(id, "scripts/plan.py", None, Sight::All).await, Err(WikiError::NotFound)));
     kit.end().await;
 }
 

@@ -6,7 +6,7 @@
 //! the [`skills`] in the window of the assistant. What several audiences have written about
 //! the same is one page here, and [`reading`] is one of its parts. [`pages`] knows all of them. `hub_views::wiki` says what
 //! belongs together, makes something to draw of the lines of a page and changes them, [`source`] opens what they are known
-//! from, and [`sign`] is the picture that a page is known by. What can be done with a page is in [`deeds`].
+//! from, and [`sign`] is the picture that a table is known by. What can be done with a page is in [`deeds`], and [`pictures`] puts them into its text.
 
 mod deeds;
 mod editor;
@@ -17,6 +17,7 @@ mod memories;
 mod overview;
 mod page;
 mod pages;
+mod pictures;
 mod reading;
 mod sign;
 mod skills;

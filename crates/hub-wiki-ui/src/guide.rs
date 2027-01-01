@@ -5,7 +5,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, ClickEvent, Context, Entity, FocusHandle, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, AnyView, App, ClickEvent, Context, Entity, FocusHandle, Subscription, Window, div};
 use hub_app::{Print, go_to_and, keep_in, seen_sign};
 use hub_chat_ui::{ASSISTANT, show_part};
 use hub_client::protocol::{
@@ -13,7 +13,7 @@ use hub_client::protocol::{
     activity::Area,
     wiki::{AppliesTo, WikiCard, WikiPage},
 };
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, Toolbar, leads_to, short_row, turns};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, Toolbar, leads_to, row_icon, short_row, turns};
 use uuid::Uuid;
 
 use crate::{
@@ -24,7 +24,6 @@ use crate::{
     pages::Pages,
     reading::Leads,
     show_wiki_page,
-    sign::sign,
     skills::AllSkills,
     whole::Whole,
 };
@@ -120,7 +119,8 @@ pub fn line(
     let used = used.map(|used| div().text_caption(&cx.style()).child(used).into_any_element());
     let seen = seen_sign(("seen", card.id.as_u64_pair().1), card.of, cx).into_any_element();
     let actions = used.into_iter().chain([seen]).collect();
-    let line = short_row(sign(card, px(24.), cx), card.name.clone(), card.about.clone(), actions, is_first, cx);
+    let icon = row_icon(Told::of(card).map_or(Icon::Book, Told::icon), cx);
+    let line = short_row(icon, card.name.clone(), card.about.clone(), actions, is_first, cx);
     leads_to(line, card.id, card.name.clone(), go, cx).into_any_element()
 }
 

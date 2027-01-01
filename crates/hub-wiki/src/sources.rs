@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_index::Audience;
 use hub_postgres::trash;
-use hub_protocol::wiki::{SaidIn, WikiMemo};
+use hub_protocol::wiki::{AppliesTo, SaidIn, WikiMemo};
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::ToSqlx;
 use sqlx::PgConnection;
@@ -25,6 +25,14 @@ const LONGEST_MEMO: usize = 2000;
 
 /// Longer texts are not said, they are pasted.
 const LONGEST: usize = 20_000;
+
+/// Somebody said what the AI should do, and it is among the instructions. There people read, change and delete it, so it is
+/// no memory besides, also when they have changed or deleted it since. `$1` is what the instructions are about.
+const IS_NO_INSTRUCTION: &str = "not exists (
+    select from line_sources s join lines l on l.id = s.line join pages p on p.id = l.page
+    where s.source = sources.id
+    having bool_or(p.applies_to = any($1))
+        and not coalesce(bool_or(l.gone_in is null and p.gone_at is null and p.applies_to is null), false))";
 
 /// The place where something was said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -352,21 +360,35 @@ impl Wiki {
         Ok(self.with_pages(memo).await?.pop())
     }
 
-    /// Memos, the last first, with the pages that rest on them. If there is a `before`, only the ones that are older.
-    pub async fn memos(&self, most: u32, before: Option<Uuid>) -> Result<Vec<WikiMemo>> {
-        self.memos_by(None, most, before).await
+    /// Memos, the last first, with the pages that rest on them.
+    pub async fn memos(&self, most: u32) -> Result<Vec<WikiMemo>> {
+        let query = format!(
+            "select {SOURCE} from sources where kind = 'memo' and deleted_at is null order by id desc limit $1"
+        );
+        let memos = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(i64::from(most));
+        self.with_pages(memos.fetch_all(&self.pool).await?).await
     }
 
-    /// The same for only what one account has said.
-    pub(crate) async fn memos_by(&self, who: Option<Uuid>, most: u32, before: Option<Uuid>) -> Result<Vec<WikiMemo>> {
+    /// The same for the list that people see, without what is among the instructions already. `who` is for only what one
+    /// account has said. If there is a `before`, only the ones that are older.
+    pub async fn memories(&self, who: Option<Uuid>, most: u32, before: Option<Uuid>) -> Result<Vec<WikiMemo>> {
         let query = format!(
             "select {SOURCE} from sources
-             where kind = 'memo' and deleted_at is null
-                 and ($1::uuid is null or said_by = $1) and ($2::uuid is null or id < $2)
-             order by id desc limit $3"
+             where kind = 'memo' and deleted_at is null and {IS_NO_INSTRUCTION}
+                 and ($2::uuid is null or said_by = $2) and ($3::uuid is null or id < $3)
+             order by id desc limit $4"
         );
-        let memos = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(who).bind(before).bind(i64::from(most));
+        let memos = sqlx::query_as(sqlx::AssertSqlSafe(query));
+        let memos = memos.bind(self.instructed().await?).bind(who).bind(before).bind(i64::from(most));
         self.with_pages(memos.fetch_all(&self.pool).await?).await
+    }
+
+    /// What the instructions here are about, for [`IS_NO_INSTRUCTION`].
+    async fn instructed(&self) -> Result<Vec<String>> {
+        let query = "select distinct applies_to from pages where applies_to is not null";
+        let all: Vec<String> = sqlx::query_scalar(query).fetch_all(&self.pool).await?;
+        let is_instruction = |words: &String| words.parse().is_ok_and(|about: AppliesTo| about.is_instruction());
+        Ok(all.into_iter().filter(is_instruction).collect())
     }
 
     /// The last ones that come from there, such as from posts, the last first.
@@ -475,7 +497,18 @@ impl Wiki {
         Ok(())
     }
 
-    /// What the wiki keeps itself is found by the search, too.
+    /// The memos that the search finds.
+    pub(crate) async fn found_memos(&self, only: Option<&[Uuid]>) -> Result<Vec<Source>> {
+        let query = format!(
+            "select {SOURCE} from sources
+             where kind = 'memo' and deleted_at is null and {IS_NO_INSTRUCTION} and ($2::uuid[] is null or id = any($2))
+             order by id desc"
+        );
+        let memos = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(self.instructed().await?).bind(only);
+        Ok(memos.fetch_all(&self.pool).await?)
+    }
+
+    /// All of these memos, whatever they are used for.
     pub(crate) async fn memo_rows(&self, only: Option<&[Uuid]>) -> Result<Vec<Source>> {
         let query = format!(
             "select {SOURCE} from sources

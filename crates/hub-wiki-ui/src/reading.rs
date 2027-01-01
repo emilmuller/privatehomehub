@@ -1,7 +1,7 @@
 //! One part of a page, to read it and to change single lines of it. What is around the parts is in [`whole`](crate::whole).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     path::PathBuf,
     sync::Arc,
@@ -12,22 +12,25 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, EventEmitter, MouseButton, ScrollAnchor,
-    ScrollHandle, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px,
+    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, EventEmitter, ExternalPaths, ImageSource,
+    MouseButton, ScrollAnchor, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window,
+    div, px,
 };
 use hub_app::{
-    AccessChip, Account, AskHub, Loaded, ToShare, ask_where_to, did_not_work, every_minute, failure, on_any_change,
-    on_change, online, open, share,
-    words::{ago, capital, size},
+    AccessChip, Account, AskHub, DraggedFiles, Loaded, ask_where_to, did_not_work, every_minute, failure,
+    on_any_change, on_change, online, open,
+    words::{ago, capital, many, size},
 };
 use hub_client::{
     Error, Session,
     protocol::{
         Audience,
-        homes::WIKI,
         search::Named,
         skills::INCLUDED,
-        wiki::{AppliesTo, SaveWikiPage, WikiCard, WikiEdit, WikiLine, WikiPage, WikiSource},
+        wiki::{
+            AppliesTo, SaveWikiPage, SaveWithPictures, WikiCard, WikiEdit, WikiFileCopy, WikiLine, WikiPage,
+            WikiSource, pictures_in,
+        },
         wiki_data::{LiveBlock, Shows, live_values},
     },
 };
@@ -46,7 +49,7 @@ use hub_views::{
         detail::detail,
         edited,
         edits::besides,
-        known_from, linked_file, pieces, target,
+        known_from, linked_file, picture, pieces, target,
         writing::{self, Place, Writing, line, said_anew, ticked},
     },
     wiki_sources::{details, numbers, title},
@@ -58,9 +61,11 @@ use crate::{
     deeds::{can_undo_change, part_deeds, use_skill},
     guide::Told,
     live,
-    sign::sign,
+    pictures::{Shown, Writes, drop_files, drop_from_hub, paste, with_pictures},
     source::{self, Preview, changed_since},
 };
+
+const NOT_IN_SHARED_CHATS: &str = "Your assistant doesn't use this in shared chats";
 
 /// What a skill is written in, wherever it goes.
 pub const SKILL_FILE: &str = "SKILL.md";
@@ -83,6 +88,16 @@ pub enum Leads {
 /// Somebody wants to see the earlier versions of this part, or has seen enough of them.
 pub struct ShowHistory;
 
+impl Writes for Reading {
+    fn writes(&mut self) -> Option<(Entity<TextareaState>, &mut Vec<WikiFileCopy>)> {
+        self.line.as_mut().map(|edit| (edit.text.clone(), &mut edit.pictures))
+    }
+
+    fn has_trouble(&mut self, words: SharedString) {
+        self.trouble = Some(words);
+    }
+}
+
 impl EventEmitter<Leads> for Reading {}
 impl EventEmitter<ShowHistory> for Reading {}
 
@@ -104,11 +119,22 @@ pub struct Reading {
     /// Somebody else changed the same lines, so both are there now.
     is_both: bool,
     scroll: ScrollHandle,
+    /// What somebody has opened below the text.
+    unfolded: Option<Below>,
     /// The source that somebody asked for, in the list of them.
     lit: Option<u32>,
     /// What somebody wrote here themselves, while the page is shown as it was then.
     written: Option<Written>,
     lit_at: ScrollAnchor,
+    /// The pictures in the text, as far as they are here.
+    pictures: Shown,
+}
+
+/// What is about the text and not in it. It stands below the text, and only its name until somebody wants it.
+#[derive(Clone, Copy, PartialEq)]
+enum Below {
+    Sources,
+    Links,
 }
 
 /// Lines that came with one version of the page.
@@ -128,6 +154,8 @@ struct Laid {
     texts: HashMap<String, Entity<TextViewState>>,
     /// What shows data, in the same way.
     data: live::Blocks,
+    /// Whether the assistant may use some of the lines in shared chats and others not, so that each has to say so.
+    is_mixed: bool,
 }
 
 /// A line that somebody is writing.
@@ -135,6 +163,8 @@ struct LineEdit {
     /// Without the sources that they have just taken away.
     writing: Writing,
     text: Entity<TextareaState>,
+    /// Those that are new in it.
+    pictures: Vec<WikiFileCopy>,
     in_view: InView,
     _typing: Subscription,
 }
@@ -154,7 +184,8 @@ impl Laid {
             texts.insert(block.markdown.clone(), text);
         }
         let data = live::blocks(&page, before.map(|before| &before.data), cx);
-        Self { page: Arc::new(page), numbers, pieces, targets: Arc::new(targets), texts, data }
+        let is_mixed = page.lines.iter().any(|line| line.private) && !page.lines.iter().all(|line| line.private);
+        Self { page: Arc::new(page), numbers, pieces, targets: Arc::new(targets), texts, data, is_mixed }
     }
 }
 
@@ -180,9 +211,11 @@ impl Reading {
             is_busy: false,
             trouble: None,
             is_both: false,
+            unfolded: None,
             lit: None,
             written: None,
             lit_at: ScrollAnchor::for_handle(scroll.clone()),
+            pictures: Shown::default(),
             scroll: scroll.clone(),
         };
         this.load(cx);
@@ -243,7 +276,22 @@ impl Reading {
 
     fn show(&mut self, page: WikiPage, cx: &mut Context<Self>) {
         if self.laid.ready().is_none_or(|laid| *laid.page != page) {
+            self.bring_pictures(&page, cx);
             self.laid = Loaded::Ready(Laid::new(page, self.laid.ready(), cx));
+        }
+    }
+
+    fn bring_pictures(&self, page: &WikiPage, cx: &mut Context<Self>) {
+        for path in self.pictures.missing(page) {
+            let (session, of, id, version, asked) = (Account::session(cx), self.of, self.id, self.then, path.clone());
+            cx.ask(async move { session.wiki_file(of, id, &asked, version).await }, |this, answer, cx| {
+                // Without an answer, its words stand there.
+                if let Ok(content) = answer {
+                    this.pictures.add(path, content);
+                    cx.notify();
+                }
+            })
+            .detach();
         }
     }
 
@@ -362,8 +410,12 @@ impl Reading {
 
     /// Changes the page and offers to undo that.
     fn save(&mut self, change: SaveWikiPage, cx: &mut Context<Self>) {
+        self.save_with(with_pictures(change, Vec::new()), cx);
+    }
+
+    fn save_with(&mut self, change: SaveWithPictures, cx: &mut Context<Self>) {
         let call = async move |session: Session| {
-            let saved = session.save_wiki_page(&change).await?;
+            let saved = session.save_wiki_page_with(&change).await?;
             Ok((saved.page, !saved.both.is_empty()))
         };
         self.change(call, |this| this.line = None, cx);
@@ -415,14 +467,14 @@ impl Reading {
             InputEvent::PressEnter { shift: false, .. } if !is_code => this.write_done(cx),
             _ => cx.notify(),
         });
-        self.line = Some(LineEdit { writing, text, in_view: InView::default(), _typing: typing });
+        self.line = Some(LineEdit { writing, text, pictures: Vec::new(), in_view: InView::default(), _typing: typing });
         cx.notify();
     }
 
     fn write_done(&mut self, cx: &mut Context<Self>) {
         let (Some(edit), Some(laid)) = (&self.line, self.laid.ready()) else { return };
         match edit.writing.done(&laid.page, &edit.text.read(cx).value()) {
-            Some(save) => self.save(save, cx),
+            Some(save) => self.save_with(with_pictures(save, edit.pictures.clone()), cx),
             None => {
                 self.line = None;
                 cx.notify();
@@ -485,8 +537,9 @@ impl Reading {
             let source = source.id;
             self.show_written(source, version, cx);
         } else {
-            self.lit = Some(number);
-            self.lit_at.scroll_to(window, cx);
+            (self.lit, self.unfolded) = (Some(number), Some(Below::Sources));
+            // Where it is, is known once the list is there.
+            cx.on_next_frame(window, |this, window, cx| this.lit_at.scroll_to(window, cx));
             cx.notify();
         }
     }
@@ -528,6 +581,22 @@ impl Reading {
 
     fn words(&self, laid: &Laid, block: &Block, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
+        if let Some((words, path)) = picture(&block.markdown)
+            && let Some(path) = linked_file(&laid.page, path)
+        {
+            // It is here in a moment.
+            let Some(shown) = self.pictures.draw(path) else { return div().into_any_element() };
+            let (words, path) = (SharedString::from(words.to_owned()), path.to_owned());
+            return div()
+                .id("picture")
+                .flex()
+                .py(px(6.))
+                .child(shown)
+                .cursor_pointer()
+                .as_button(words, cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_file(path.clone(), cx)))
+                .into_any_element();
+        }
         let Some(state) = laid.texts.get(&block.markdown) else { return div().into_any_element() };
         let this: WeakEntity<Self> = cx.weak_entity();
         let (targets, page) = (laid.targets.clone(), laid.page.clone());
@@ -563,7 +632,9 @@ impl Reading {
         let is_current = self.is_current();
         let ink =
             if block.heading.is_some_and(|level| level > 3) { style.colors.text_secondary } else { style.colors.text };
+        let pictures = self.pictures.clone();
         with_figures(TextView::new(state))
+            .image_source(move |url| pictures.get(url).unwrap_or_else(|| ImageSource::from(url.clone())))
             .selectable(true)
             .style(look::markdown(&style, cx))
             .text_reading(&style)
@@ -607,7 +678,7 @@ impl Reading {
         let last = block.lines.last().copied();
         let lines = || block.lines.iter().filter_map(|number| line(&laid.page, *number));
         let name = SharedString::from(format!("line-{}", last.unwrap_or_default()));
-        let is_private = self.of == Audience::Private && lines().any(|line| line.private);
+        let is_private = self.of == Audience::Private && laid.is_mixed && lines().any(|line| line.private);
         let notes = lines().flat_map(|line| &line.sources).any(|cite| cite.changed).then(|| changed_since(cx));
         let tools = (self.is_current() && !self.is_busy && self.line.is_none()).then(|| self.tools(&name, block, cx));
         let text = div()
@@ -624,14 +695,13 @@ impl Reading {
                     .children(notes.map(|notes| div().pt(px(2.)).child(notes))),
             )
             .when(is_private, |this| {
-                let hint = "Your assistant doesn't use this in shared chats";
                 this.child(
                     div()
                         .id("private")
                         .flex_none()
                         .pt(px(5.))
                         .child(Icon::Lock.size(px(13.)).text_color(style.colors.text_tertiary))
-                        .tooltip(move |window, cx| Tooltip::new(hint).build(window, cx)),
+                        .tooltip(|window, cx| Tooltip::new(NOT_IN_SHARED_CHATS).build(window, cx)),
                 )
             })
             .children(tools);
@@ -742,7 +812,10 @@ impl Reading {
             .on_click(cx.listener(|this, _, window, cx| this.ask_source(window, cx)));
         let words = edit.text.read(cx).value();
         let is_code = edit.writing.is_code_now(&words);
-        let field = Textarea::new(&edit.text).appearance(false).px(px(0.)).py(px(0.)).aria_label("Text");
+        let this = cx.weak_entity();
+        let field = Textarea::new(&edit.text).appearance(false).px(px(0.)).py(px(0.)).aria_label("Text").on_paste(
+            move |item, window, cx| this.update(cx, |this, cx| paste(this, item, window, cx)).unwrap_or(false),
+        );
         let field = if is_code { field.text_code(&style) } else { field.text_reading(&style) };
         let this = cx.weak_entity();
         let shows = edit.writing.shows_rows_as(&words).map(|shows| {
@@ -767,6 +840,9 @@ impl Reading {
         let done = Button::new("save-line", done).primary().small().busy(self.is_busy).disabled(is_nothing);
         let done = done.on_click(cx.listener(|this, _, _, cx| this.write_done(cx)));
         div()
+            .id("writing")
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| drop_files(this, paths, window, cx)))
+            .on_drop(cx.listener(|this, files: &DraggedFiles, window, cx| drop_from_hub(this, files, window, cx)))
             .relative()
             .flex()
             .flex_col()
@@ -857,12 +933,16 @@ impl Reading {
             .into_any_element()
     }
 
-    fn sources(&self, laid: &Laid, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // Who wrote what the assistant is told is in the version history.
+    /// How many sources there are to look at. Who wrote what the assistant is told is in the version history.
+    fn count_sources(laid: &Laid) -> usize {
         let is_told = laid.page.card.tells_the_assistant();
-        if laid.page.sources.iter().all(|source| is_told && source.kind == "hand") {
-            return None;
+        match laid.page.sources.iter().all(|source| is_told && source.kind == "hand") {
+            true => 0,
+            false => laid.numbers.iter().collect::<HashSet<_>>().len(),
         }
+    }
+
+    fn sources(&self, laid: &Laid, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let lit = self.lit.and_then(|lit| laid.numbers.get(lit as usize - 1));
@@ -911,20 +991,21 @@ impl Reading {
                 .into_any_element()
             })
             .collect();
-        Some(section("Sources", div().mx(px(-10.)).children(rows), cx))
+        div().mx(px(-10.)).children(rows).into_any_element()
     }
 
     /// What belongs to the page besides its text, such as the scripts of a skill.
     fn files(&self, laid: &Laid, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if laid.page.files.is_empty() {
+        // The pictures in the text are there already.
+        let shown: HashSet<&str> = laid.page.lines.iter().flat_map(|line| pictures_in(&line.text)).collect();
+        let files: Vec<_> = laid.page.files.iter().filter(|file| !shown.contains(&*file.path)).collect();
+        if files.is_empty() {
             return None;
         }
         let style = cx.style();
         let c = &style.colors;
-        let rows: Vec<AnyElement> = laid
-            .page
-            .files
-            .iter()
+        let rows: Vec<AnyElement> = files
+            .into_iter()
             .enumerate()
             .map(|(at, file)| {
                 let path = file.path.clone();
@@ -952,14 +1033,16 @@ impl Reading {
     /// Shows the text of a file. One that this computer would run can only be downloaded.
     fn open_file(&self, path: String, cx: &mut Context<Self>) {
         let Some(version) = self.laid.ready().map(|laid| laid.page.version) else { return };
+        let then = self.then;
         // Every version of a file is another one.
         let mut known = DefaultHasher::new();
         (self.id, version, &path).hash(&mut known);
         let id = Uuid::from_u64_pair(self.id.as_u64_pair().0, known.finish());
         let name = path.rsplit('/').next().unwrap_or_default().to_owned();
         let (session, of, page) = (Account::session(cx), self.of, self.id);
-        let bring =
-            move |to: PathBuf| async move { Ok(hub_disk::write(to, session.wiki_file(of, page, &path).await?).await?) };
+        let bring = move |to: PathBuf| async move {
+            Ok(hub_disk::write(to, session.wiki_file(of, page, &path, then).await?).await?)
+        };
         let opened = if open::can_open(&name) {
             open::open(id, &name, bring, cx)
         } else {
@@ -977,10 +1060,7 @@ impl Reading {
         .detach();
     }
 
-    fn linked_from(&self, laid: &Laid, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if laid.page.linked_from.is_empty() {
-            return None;
-        }
+    fn linked_from(&self, laid: &Laid, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let pages: Vec<AnyElement> = laid
@@ -993,7 +1073,6 @@ impl Reading {
                     .id(id)
                     .flex()
                     .items_center()
-                    .gap(px(7.))
                     .h(high(30.))
                     .px(px(11.))
                     .rounded(px(9.))
@@ -1001,17 +1080,53 @@ impl Reading {
                     .hover(|this| this.bg(c.subtle_pressed))
                     .cursor_pointer()
                     .text_body(&style)
-                    .child(sign(card, px(16.), cx))
                     .child(card.name.clone())
                     .as_button(card.name.clone(), cx)
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::To(of, id))))
                     .into_any_element()
             })
             .collect();
-        Some(section("Linked from", div().flex().flex_wrap().gap(px(8.)).pt(px(2.)).children(pages), cx))
+        div().flex().flex_wrap().gap(px(8.)).children(pages).into_any_element()
     }
 
-    /// Who can see it, and who changed it last.
+    /// What is below the text: who changed it last, what it rests on, and where else it is mentioned.
+    fn below(&self, laid: &Laid, cx: &mut Context<Self>) -> AnyElement {
+        let links = laid.page.linked_from.len();
+        let sources = many(Self::count_sources(laid), "source", "sources");
+        let all = [
+            (Below::Sources, Self::count_sources(laid), sources),
+            (Below::Links, links, format!("Linked from {}", many(links, "page", "pages"))),
+        ];
+        let buttons: Vec<Button> = all
+            .into_iter()
+            .filter(|(_, count, _)| *count > 0)
+            .map(|(which, _, words)| {
+                let is_open = self.unfolded == Some(which);
+                Button::new(("below", which as usize), words).kind(Kind::Subtle).small().unfolds(is_open).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        (this.unfolded, this.lit) = (Some(which).filter(|_| !is_open), None);
+                        cx.notify();
+                    }),
+                )
+            })
+            .collect();
+        let unfolded = self.unfolded.map(|which| match which {
+            Below::Sources => self.sources(laid, cx),
+            Below::Links => self.linked_from(laid, cx),
+        });
+        div()
+            .pt(px(36.))
+            .flex()
+            .flex_col()
+            .child(self.facts(&laid.page, cx))
+            .when(!buttons.is_empty(), |this| {
+                this.child(div().flex().flex_wrap().gap(px(4.)).ml(-Button::SMALL_EDGE).pt(px(6.)).children(buttons))
+            })
+            .child(smooth("below").children(unfolded.map(|unfolded| div().pt(px(6.)).child(unfolded))))
+            .into_any_element()
+    }
+
+    /// Who changed it last, and when the assistant uses it.
     fn facts(&self, page: &WikiPage, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let card = &page.card;
         let style = cx.style();
@@ -1050,17 +1165,20 @@ impl Reading {
             })
         });
         let needs = page.origin.as_ref().and_then(|origin| origin.needs());
+        // Otherwise, the lines say it themselves.
+        let is_private = self.of == Audience::Private && page.lines.iter().all(|line| line.private);
+        let is_private = is_private && !page.lines.is_empty();
         let needs = needs.map(|needs| quiet(Icon::Info, format!("Compatibility: {needs}").into()));
         div()
             .flex()
             .flex_wrap()
             .gap_x(px(16.))
             .gap_y(px(4.))
-            .child(AccessChip::new("page-access", Named::wiki_page(card.id), card.of).plain())
             .when(self.is_current(), |this| this.child(quiet(by, changed.into())))
             .when(card.always || card.applies_to == Some(AppliesTo::Everything), |this| {
                 this.child(quiet(Icon::Named("pin"), "Used in every conversation".into()))
             })
+            .when(is_private, |this| this.child(quiet(Icon::Lock, NOT_IN_SHARED_CHATS.into())))
             .children(origin)
             .children(needs)
     }
@@ -1091,34 +1209,29 @@ impl Reading {
         Some(FormGroup::new().child(choice).into_any_element())
     }
 
+    /// What the page is called, and nothing else before the text. What the assistant goes by has its name in the toolbar.
     fn head(&self, laid: &Laid, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let c = &style.colors;
         let card = &laid.page.card;
-        let about = (!card.about.is_empty())
-            .then(|| div().text_reading(&style).text_color(c.text_secondary).child(card.about.clone()));
         if !self.is_main {
-            let line = div()
+            let whose = AccessChip::new("part-access", Named::wiki_page(card.id), card.of).plain();
+            return div()
                 .flex()
-                .items_start()
-                .gap(px(12.))
-                .child(div().flex_1().min_w_0().pt(px(6.)).child(self.facts(&laid.page, cx)))
-                .child(self.actions(&laid.page, cx));
-            return div().flex().flex_col().gap(px(6.)).pb(px(14.)).child(line).children(about).into_any_element();
+                .items_center()
+                .pb(px(8.))
+                .child(div().flex_1().min_w_0().flex().child(whose))
+                .child(self.actions(&laid.page, cx))
+                .into_any_element();
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .pb(px(18.))
-            .mb(px(20.))
-            .border_b_1()
-            .border_color(c.divider)
-            .child(div().pb(px(8.)).child(sign(card, px(56.), cx)))
-            .child(div().text_title(&style).child(card.name.clone()))
-            .children(about)
-            .child(div().pt(px(4.)).child(self.facts(&laid.page, cx)))
-            .into_any_element()
+        let told = Told::of(card);
+        let name = told.is_none().then(|| div().text_title(&style).child(card.name.clone()));
+        // The assistant goes by the description of a skill. What a page is about is on the page, if it has anything on it.
+        let is_shown = !card.about.is_empty() && (told == Some(Told::Skill) || laid.page.lines.is_empty());
+        let about = is_shown
+            .then(|| div().text_reading(&style).text_color(style.colors.text_secondary).child(card.about.clone()));
+        let is_empty = name.is_none() && about.is_none();
+        let head = div().flex().flex_col().gap(px(6.)).when(!is_empty, |this| this.pb(px(16.)));
+        head.children(name).children(about).into_any_element()
     }
 
     /// What can be done with a part that is not the first. For the first one, the toolbar has it.
@@ -1140,12 +1253,6 @@ impl Reading {
             options,
             run,
         ))
-    }
-
-    pub fn share(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(laid) = self.laid.ready() {
-            share(ToShare::new(WIKI, self.id, laid.page.card.name.clone()), window, cx);
-        }
     }
 
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1212,8 +1319,9 @@ impl Reading {
             let add = Button::new("add-line", what)
                 .icon(Icon::Add)
                 .kind(Kind::Subtle)
+                .small()
                 .on_click(cx.listener(move |this, _, window, cx| this.write(Place::After(last), window, cx)));
-            div().flex().ml(-Button::EDGE).pt(px(10.)).child(add)
+            div().flex().ml(-Button::SMALL_EDGE).pt(px(10.)).child(add)
         });
         let text = div().children(pieces).children(add);
         let is_skill = told == Some(Told::Skill);
@@ -1229,8 +1337,7 @@ impl Reading {
             .child(text)
             .children(self.fields(laid))
             .children(self.files(laid, cx))
-            .children(self.sources(laid, cx))
-            .children(self.linked_from(laid, cx))
+            .child(self.below(laid, cx))
             .shown("page-text", !self.is_busy || self.line.is_some())
             .into_any_element()
     }

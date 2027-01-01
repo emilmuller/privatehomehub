@@ -230,7 +230,7 @@ async fn question(account: &Account, what: &AboutToShare, seen_by: &str, ways: &
 
 /// What they told the AI about themselves lately.
 async fn wishes(account: &Account) -> anyhow::Result<String> {
-    let memos = account.own_shelf(false).await?.wiki.memos(MOST_MEMOS, None).await?;
+    let memos = account.own_shelf(false).await?.wiki.memos(MOST_MEMOS).await?;
     let theirs = memos.into_iter().rev().filter(|memo| !memo.outside).map(|memo| format!("- {}", memo.text));
     Ok(theirs.collect::<Vec<_>>().join("\n"))
 }
