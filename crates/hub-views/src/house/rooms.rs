@@ -129,6 +129,17 @@ pub fn name_of_thing<'a>(device: &'a Device, all: &[Device]) -> &'a str {
     }
 }
 
+/// The name next to what it measures. An icon and the unit say already what “Balcony humidity” is about, so it's only
+/// “Balcony” there. “Front door” stays as it is, because nothing else in that device needs a name.
+pub fn name_beside<'a>(device: &'a Device, others: &[&Device]) -> &'a str {
+    let Some(what) = device.what.as_deref().filter(|_| device.reachable) else { return &device.name };
+    let is_part = |other: &&&Device| device.details.inside.is_some() && other.details.inside == device.details.inside;
+    let short = device.name.strip_suffix(&what.replace('_', " ")).map(str::trim_end).filter(|short| !short.is_empty());
+    let Some(short) = short else { return &device.name };
+    let have_it = others.iter().filter(is_part).filter(|other| other.name.starts_with(short)).count();
+    if have_it > 1 { short } else { &device.name }
+}
+
 /// Rooms that most homes have, without those that are there already.
 pub fn ideas(layout: &Layout) -> Vec<&'static str> {
     const USUAL: [&str; 8] =
@@ -369,5 +380,21 @@ mod tests {
         let all = [part("Left"), part("Right")];
         assert_eq!(name_of_thing(&all[0], &all), "Left");
         assert_eq!(ideas(&home())[..3], ["Living room", "Hallway", "Office"]);
+    }
+
+    #[test]
+    fn a_name_does_not_repeat_what_the_icon_says() {
+        let one = |inside, name: &str, what: &str| {
+            device(json!({ "kind": "sensor", "name": name, "what": what, "details": { "inside": id(inside) } }))
+        };
+        let all = [
+            one(1, "Balcony temperature", "temperature"),
+            one(1, "Balcony humidity", "humidity"),
+            one(2, "Front door", "door"),
+            one(3, "Humidity", "humidity"),
+        ];
+        let all: Vec<&Device> = all.iter().collect();
+        let names: Vec<&str> = all.iter().map(|device| name_beside(device, &all)).collect();
+        assert_eq!(names, ["Balcony", "Balcony", "Front door", "Humidity"]);
     }
 }

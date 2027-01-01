@@ -60,24 +60,37 @@ fn names(name: &str, values: &Values, faces: &[Face]) -> Vec<String> {
         let is_only = |said: &Option<String>, of: &dyn Fn(&Face) -> Option<String>| {
             said.is_some() && others().filter(|other| of(other) == *said).count() == 1
         };
-        let labelled = |face: &Face| label(values, face.endpoint);
-        let (label, what_it_is) = (labelled(face), what(face));
-        let more = if is_only(&label, &labelled) {
-            label
+        // The first of them that no other part has says enough: a button that is “top”, “on” and “up” is the top one.
+        let labels = |face: &Face| labels(values, face.endpoint);
+        let is_enough = |label: &String| others().filter(|other| labels(other).contains(label)).count() == 1;
+        let all_labels = |face: &Face| Some(labels(face).join(" ")).filter(|all| !all.is_empty());
+        let label = labels(face).into_iter().find(is_enough);
+        let label = label.or_else(|| all_labels(face).filter(|all| is_only(&Some(all.clone()), &all_labels)));
+        let what_it_is = what(face);
+        let is_button = face.row.what.as_deref() == Some("button");
+        let more = if let Some(label) = label {
+            let needs_noun = is_button && !label.to_lowercase().contains("button");
+            Some(if needs_noun { format!("{label} button") } else { label })
         } else if is_only(&what_it_is, &what) {
             what_it_is
         } else {
             // Two of a kind: they are counted, as people would do it.
             let place = others().position(|other| other.row.key == face.row.key).unwrap_or_default();
-            Some((place + 1).to_string())
+            Some(if is_button { format!("button {}", place + 1) } else { (place + 1).to_string() })
         };
         names.push(format!("{base} {}", more.unwrap_or_default().to_lowercase()));
     }
     names
 }
 
-/// What a part says it is for, such as `Left`.
-fn label(values: &Values, endpoint: u16) -> Option<String> {
+/// What a part says it is for, such as `Left`. Where it is comes first, because people see that.
+fn labels(values: &Values, endpoint: u16) -> Vec<String> {
+    /// `Left`, `Right`, `Top`, `Bottom` and `Middle`.
+    const POSITION: (i64, std::ops::Range<i64>) = (8, 0..5);
+    let is_position = |tag: &&Value| {
+        let number = |at| tag.field(at).and_then(Value::as_int);
+        number(1) == Some(POSITION.0) && number(2).is_some_and(|tag| POSITION.1.contains(&tag))
+    };
     let tag = |tag: &Value| {
         let own = tag.field(3).and_then(Value::as_text).map(str::trim).filter(|own| !own.is_empty());
         if let Some(own) = own {
@@ -86,11 +99,13 @@ fn label(values: &Values, endpoint: u16) -> Option<String> {
         let (space, number) = (tag.field(1)?.as_int()?, tag.field(2)?.as_int()?);
         Some(words(Standard::get().tag(space.try_into().ok()?, number.try_into().ok()?)?))
     };
-    let tags: Vec<String> = values.list(endpoint, cluster::DESCRIPTOR, 4).iter().filter_map(tag).collect();
+    let all = values.list(endpoint, cluster::DESCRIPTOR, 4);
+    let (places, others): (Vec<&Value>, Vec<&Value>) = all.iter().partition(is_position);
+    let tags: Vec<String> = places.into_iter().chain(others).filter_map(tag).collect();
     let label = |label: &Value| label.field(1)?.as_text().map(str::to_owned);
     let labels = [cluster::USER_LABEL, cluster::FIXED_LABEL];
     let labels = || labels.iter().find_map(|cluster| values.list(endpoint, *cluster, 0).iter().find_map(label));
-    if tags.is_empty() { labels() } else { Some(tags.join(" ")) }
+    if tags.is_empty() { labels().into_iter().collect() } else { tags }
 }
 
 /// In percent, if it has one. It can say so at the part itself, or for the whole device.
@@ -770,11 +785,34 @@ mod tests {
         assert_eq!(names(&two), ["Balcony 1", "Balcony 2"]);
         let tagged = [said.as_slice(), &[(1, 0x1D, 4, tag(0)), (2, 0x1D, 4, tag(1))]].concat();
         let tagged = names(&device(&[(1, 0x10A), (2, 0x10A)], &tagged));
-        assert_ne!(tagged, ["Balcony 1", "Balcony 2"]);
+        assert_eq!(tagged, ["Balcony left", "Balcony right"]);
         let said = [(1, 0x402, 0, Value::Int(-312)), (2, 0x405, 0, Value::Uint(8150))];
         let weather = shown(&device(&[(1, 0x302), (2, 0x307)], &said));
         assert_eq!((weather[0].name.as_str(), weather[0].value), ("Balcony temperature", Some(-3.12)));
         assert_eq!((weather[1].name.as_str(), weather[1].value), ("Balcony humidity", Some(81.5)));
+    }
+
+    #[test]
+    fn buttons_are_called_what_people_see() {
+        let tag = |space: u64, tag: u64, own: Option<&str>| {
+            let own = own.map_or(Value::Null, |own| Value::Text(own.into()));
+            Value::Struct(vec![(1, Value::Uint(space)), (2, Value::Uint(tag)), (3, own)])
+        };
+        let names = |one: Vec<Value>, two: Vec<Value>| -> Vec<String> {
+            let said = [(1, 0x3B, 0, Value::Uint(2)), (2, 0x3B, 0, Value::Uint(2))];
+            let tags = [(1, 0x1D, 4, Value::List(one)), (2, 0x1D, 4, Value::List(two))];
+            let values = device(&[(1, 0xF), (2, 0xF)], &[said.as_slice(), &tags].concat());
+            shown(&values).into_iter().map(|row| row.name).collect()
+        };
+        // They say everything that somebody could call them: `On`, `Top` and the number that is on the package.
+        let (on, off) = (tag(0x43, 0, None), tag(0x43, 1, None));
+        let (top, bottom) = (tag(8, 2, None), tag(8, 3, None));
+        let (first, second) = (tag(0x43, 8, Some("Button 1")), tag(0x43, 8, Some("Button 2")));
+        let both = names(vec![on.clone(), top, first.clone()], vec![off.clone(), bottom, second.clone()]);
+        assert_eq!(both, ["Balcony top button", "Balcony bottom button"]);
+        assert_eq!(names(vec![on.clone(), first], vec![on.clone(), second]), ["Balcony button 1", "Balcony button 2"]);
+        assert_eq!(names(vec![on.clone()], vec![off]), ["Balcony on button", "Balcony off button"]);
+        assert_eq!(names(vec![on.clone()], vec![on]), ["Balcony button 1", "Balcony button 2"]);
     }
 
     #[test]
