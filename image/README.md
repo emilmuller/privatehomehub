@@ -12,7 +12,8 @@ Nobody looks after the system, so it does that itself:
 
 - Fixes for security come from Debian every day. If one needs a restart, that happens at night.
 - A new version of Linux has three tries. If it doesn't start, the version before does. `systemd-boot` counts the tries
-  in the names of files, which U-Boot can rename.
+  in the names of files, which U-Boot can rename. Debian often writes a fix over the version that runs, so
+  `10-homehub-keep.install` puts the files of the last good one aside first.
 - If everything hangs, a timer in the chip restarts the computer.
 
 ## Parts of the card

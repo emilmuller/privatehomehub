@@ -31,7 +31,7 @@ add_settings() { # <file>
 
 say "Getting what builds it"
 apt-get update -q
-apt-get install -yq --no-install-recommends ca-certificates cpp device-tree-compiler dosfstools e2fsprogs git \
+apt-get install -yq --no-install-recommends ca-certificates cpp device-tree-compiler dosfstools e2fsprogs fdisk git \
     mmdebstrap mtools patch systemd-repart uuid-runtime xz-utils "${build_packages[@]}" > /dev/null
 get_sources
 
@@ -87,7 +87,7 @@ run() { chroot "$root" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin SYSTEMD_R
 mount -t proc proc "$root/proc"
 mount --bind /dev "$root/dev"
 # It has to be a file system of its own, like on the card. Otherwise what is written there says that it is below /boot/efi.
-mount -t tmpfs start "$root/boot/efi"
+mount -t tmpfs -o mode=755 start "$root/boot/efi"
 trap 'umount "$root/boot/efi" "$root/dev" "$root/proc" || true; rm -rf "$work"' EXIT
 run systemctl enable -q systemd-networkd systemd-resolved systemd-timesyncd systemd-time-wait-sync \
     homehub-first-start homehub-key
@@ -129,5 +129,7 @@ rm -f "$result"
 # U-Boot doesn't read a file system with bigger sectors than the card has.
 systemd-repart --empty=create --size=auto --sector-size=512 --offline=yes --dry-run=no --copy-source="$root" \
     --definitions="$work/partitions" "$result"
+number=$(sfdisk --dump "$result" | sed -n 's/^.*[^0-9]\([0-9]*\) : .*name="START".*/\1/p')
+sfdisk -q --part-type "$result" "${number:?}" C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 dd if="$work/boot-loader/first" of="$result" bs=4k seek=$((first_at / 4096)) conv=notrunc status=none
 ls -l "$result"

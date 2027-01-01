@@ -7,7 +7,8 @@ if [ ! -s "$key" ]; then
     systemctl disable --now ssh.service ssh.socket 2> /dev/null || true
     exit 0
 fi
-install -d -m 700 /root/.ssh
-tr -d '\r' < "$key" | install -m 600 /dev/stdin /root/.ssh/authorized_keys
+umask 077
+mkdir -p /root/.ssh
+tr -d '\r' < "$key" > /root/.ssh/authorized_keys
 ssh-keygen -A
 systemctl enable --now ssh.service

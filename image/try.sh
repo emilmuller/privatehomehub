@@ -96,16 +96,17 @@ on 'update-initramfs -u > /dev/null 2>&1; bootctl list --no-pager | head; ls /bo
 on 'ls /boot/efi/loader/entries' | grep -q '+3.conf$' || fail "a new version isn't on trial"
 on "sed -i '/^devicetree/d; s/console=[^ ]*//g; s/^options.*/& console=ttyAMA0/' /boot/efi/loader/entries/*.conf"
 restart 900
-is_blessed() { ! on ls /boot/efi/loader/entries | grep -q +; }
+# Debian has a plus in its version names too, so only the one with the tries counts.
+is_blessed() { ! on ls /boot/efi/loader/entries | grep -q '+[0-9][-0-9]*\.conf$'; }
 wait_for 300 "proof that it works" is_blessed
 
 say "A new version of Linux that doesn't start"
 on 'cd /boot/efi/loader/entries; for e in *.conf; do
-    sed "s/^version .*/version 9999/; s/^title .*/title broken/; s/^options.*/& init=\/nothing/" "$e" > homehub-9999+3.conf; done
+    sed "s/^version .*/version 9999/; s/^title .*/title broken/; s/PARTUUID=/&0/" "$e" > homehub-9999+3.conf; done
     ls; grep -h ^version *.conf'
 restart 1500
 on 'cat /proc/cmdline; ls /boot/efi/loader/entries'
-! on cat /proc/cmdline | grep -q init=/nothing || fail "it runs with the broken version"
+! on cat /proc/cmdline | grep -q PARTUUID=0 || fail "it runs with the broken version"
 on 'ls /boot/efi/loader/entries' | grep -q '9999+0-3.conf$' || fail "it hasn't tried three times"
 wait_for 600 "the hub after that" on 'systemctl is-active --quiet private-home-hub || systemctl list-units --no-legend "*hub*" | grep -q running'
 

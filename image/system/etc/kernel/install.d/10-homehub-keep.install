@@ -1,0 +1,24 @@
+#!/bin/sh
+# What starts Linux gets made anew more often than there is a new version, and then the same files are written again. If
+# that goes wrong, or the power goes meanwhile, there has to be something left that starts. So the files that have started
+# before stay, under another name, until this happens the next time.
+set -e
+command=$1 version=$2 files=$3
+[ "$KERNEL_INSTALL_LAYOUT" = bls ] || exit 0
+entry="$KERNEL_INSTALL_BOOT_ROOT/loader/entries/$KERNEL_INSTALL_ENTRY_TOKEN-$version"
+case "$command" in
+    add)
+        # One with a number behind it hasn't started yet, and isn't worth keeping.
+        [ -f "$entry.conf" ] && [ -d "$files" ] || exit 0
+        rm -rf "$entry.before.conf" "$files.before"
+        cp -r "$files" "$files.before"
+        # The older of two versions is the one with the tilde.
+        sed "s|^version .*|&~before|; s|^title .*|& (before the last change)|; s|/$version/|/$version.before/|" \
+            "$entry.conf" > "$files.before/entry"
+        sync -f "$files.before/entry"
+        mv "$files.before/entry" "$entry.before.conf"
+        rm "$entry.conf"
+        sync -f "$entry.before.conf"
+        ;;
+    remove) rm -rf "$entry.before.conf" "$files.before" ;;
+esac
