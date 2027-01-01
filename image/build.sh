@@ -121,7 +121,8 @@ for one in "$here"/partitions/*.conf; do
         > "$work/partitions/$(basename "$one")"
 done
 rm -f "$result"
-systemd-repart --empty=create --size=auto --offline=yes --dry-run=no --copy-source="$root" \
+# U-Boot doesn't read a file system with bigger sectors than the card has.
+systemd-repart --empty=create --size=auto --sector-size=512 --offline=yes --dry-run=no --copy-source="$root" \
     --definitions="$work/partitions" "$result"
 dd if="$work/boot-loader/first" of="$result" bs=4k seek=$((first_at / 4096)) conv=notrunc status=none
 ls -l "$result"

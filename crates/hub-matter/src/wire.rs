@@ -83,7 +83,10 @@ impl Pace {
 
     /// It has a battery, or saves power for another reason.
     pub fn sleeps(&self) -> bool {
-        self.idle.is_some_and(|idle| idle > 1500)
+        /// What a device with Thread says that always listens, because messages take long there. One that sleeps adds its
+        /// own time to that.
+        const AWAKE: u32 = 2000;
+        self.idle.is_some_and(|idle| idle > AWAKE)
     }
 }
 
