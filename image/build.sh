@@ -86,7 +86,9 @@ printf '\\e{bold}Private Home Hub\\e{reset}\n\nAddress of this computer: \\4\n\n
 run() { chroot "$root" /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin SYSTEMD_RELAX_ESP_CHECKS=1 "$@"; }
 mount -t proc proc "$root/proc"
 mount --bind /dev "$root/dev"
-trap 'umount "$root/dev" "$root/proc" || true; rm -rf "$work"' EXIT
+# The program that starts Linux only gets installed into something that is mounted.
+mount --bind "$root/boot/efi" "$root/boot/efi"
+trap 'umount "$root/boot/efi" "$root/dev" "$root/proc" || true; rm -rf "$work"' EXIT
 run systemctl enable -q systemd-networkd systemd-resolved systemd-timesyncd systemd-time-wait-sync \
     homehub-first-start homehub-key
 # Nobody is there to answer what it asks at the first start.
@@ -98,7 +100,8 @@ for linux in "$root"/boot/vmlinuz-*; do
     version=${linux##*/vmlinuz-}
     run kernel-install add "$version" "/boot/vmlinuz-$version" "/boot/initrd.img-$version"
 done
-umount "$root/dev" "$root/proc"
+umount "$root/boot/efi" "$root/dev" "$root/proc"
+trap 'rm -rf "$work"' EXIT
 
 # What must not be the same on every card.
 rm -f "$root"/boot/efi/loader/random-seed "$root"/var/lib/systemd/random-seed "$root"/etc/ssh/ssh_host_* \

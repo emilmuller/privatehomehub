@@ -47,6 +47,8 @@ boot_loader() { # <folder for the result>
     # `partitions/10-boot-loader.conf` begins at 1 MiB, and this file belongs at 32 KiB.
     head -c $((1024 * 1024 - 32 * 1024)) "$work/u-boot/u-boot-rockchip.bin" > "$1/first"
     tail -c +$((1024 * 1024 - 32 * 1024 + 1)) "$work/u-boot/u-boot-rockchip.bin" > "$1/second"
+    # A partition has whole sectors.
+    truncate -s %512 "$1/second"
     first_at=$((32 * 1024))
 }
 
