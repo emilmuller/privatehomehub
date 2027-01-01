@@ -9814,6 +9814,7 @@ dependencies = [
  "futures",
  "parking_lot 0.13.0",
  "reqwest",
+ "sysinfo 0.40.5",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

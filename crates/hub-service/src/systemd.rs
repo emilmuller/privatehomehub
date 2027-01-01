@@ -116,7 +116,11 @@ fn unit(programs: &Path, arguments: &[String]) -> anyhow::Result<String> {
          PrivateTmp=yes\n\
          Restart=on-failure\n\
          RestartSec=10\n\
-         TimeoutStopSec=90\n\n\
+         TimeoutStopSec=90\n\
+         # When there isn't enough memory for everything, Linux ends one program, and the keeper starts that again. The\n\
+         # keeper lets the hub go first, so the smart home goes on.\n\
+         OOMPolicy=continue\n\
+         OOMScoreAdjust=-500\n\n\
          [Install]\n\
          WantedBy=multi-user.target\n",
         line.join(" ")

@@ -221,6 +221,9 @@ nothing_has_failed
 # The smart home runs next to the hub, and is started again when it ends. Linux only keeps the beginning of its name.
 keeps_running() { on '[ "$(ps -C homehub-smart-h -o etimes= | tr -dc 0-9)" -gt 60 ]'; }
 wait_for 300 "smart home that keeps running" keeps_running
+# When there isn't enough memory, the hub goes first.
+goes_first() { on '[ "$(cat "/proc/$(pgrep -o homehub-server)/oom_score_adj")" -gt "$(cat "/proc/$(pgrep -o homehub-smart-h)/oom_score_adj")" ]'; }
+goes_first || fail "the smart home could end before the hub when there isn't enough memory"
 on 'free -m; uptime; ps -eo rss,times,comm --sort=-rss | awk "{ count[\$3]++; size[\$3] += \$1; time[\$3] += \$2 }
     END { for (name in size) if (size[name] > 20000) print int(size[name] / 1024) \" MB\", time[name] \" s\", count[name], name }" | sort -rn'
 on resolvectl mdns | grep -q ': yes' || fail "nobody finds it as homehub.local"

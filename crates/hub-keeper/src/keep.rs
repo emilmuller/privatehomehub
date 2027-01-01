@@ -143,6 +143,7 @@ fn keep_with(programs: &Path, arguments: &[String], quit: &Quit, mut breaks: Bre
         let ended = match start(&programs.join(file_name(SERVER)), arguments, &Environment::new()) {
             Ok((mut hub, input)) => {
                 quit.hold(input);
+                goes_first(&hub);
                 let proven = if is_new { update.watch(&mut hub, PATIENCE) } else { Ok(()) };
                 match proven {
                     Err(reason) => {
@@ -257,6 +258,15 @@ pub(crate) fn start(
     let mut child = command.spawn()?;
     let input = child.stdin.take();
     Ok((child, input))
+}
+
+/// Linux ends programs when there isn't enough memory for all of them. What the service protects should be the smart home and
+/// this program, and not the hub with its models and its browser. Whatever the hub starts after this goes first as well.
+fn goes_first(hub: &Child) {
+    if cfg!(target_os = "linux") {
+        // Not protected in the first place, if it isn't a service.
+        let _ = fs::write(format!("/proc/{}/oom_score_adj", hub.id()), "0");
+    }
 }
 
 fn lock_file(update: &Update) -> PathBuf {
