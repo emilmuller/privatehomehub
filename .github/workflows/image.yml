@@ -7,6 +7,9 @@ on:
       run:
         description: "Number of a run that has the programs already, if only the card has changed"
         type: string
+      card:
+        description: "Number of a run that has the card already, if only how it is tried has changed"
+        type: string
   # By release.yml, with the programs of that version.
   workflow_call:
     inputs:
@@ -35,7 +38,7 @@ jobs:
 
   green:
     needs: programs
-    if: ${{ !cancelled() && needs.programs.result != 'failure' }}
+    if: ${{ !cancelled() && needs.programs.result != 'failure' && !inputs.card }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     steps:
@@ -76,7 +79,7 @@ jobs:
 
   try:
     needs: green
-    if: ${{ !cancelled() && needs.green.result == 'success' }}
+    if: ${{ !cancelled() && (needs.green.result == 'success' || inputs.card) }}
     strategy:
       fail-fast: false
       matrix:
@@ -101,6 +104,8 @@ jobs:
         with:
           name: card-for-green
           path: out
+          run-id: ${{ inputs.card || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Unpack both
         run: |

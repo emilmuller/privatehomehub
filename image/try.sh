@@ -130,6 +130,12 @@ wait_for() { # <seconds> <what> <command>...
     done
     echo "$2 after $((SECONDS - since)) s"
 }
+# A sign-in from here that didn't work out is a failed session.
+nothing_has_failed() {
+    local failed
+    failed=$(on systemctl --failed --no-legend --no-pager --type=service,mount,automount,socket,timer,swap,device)
+    [ -z "$failed" ] || fail "something in the system has failed: $failed"
+}
 boot_id() { on cat /proc/sys/kernel/random/boot_id; }
 restart() {
     before=$(boot_id)
@@ -183,8 +189,8 @@ on 'cat /etc/debian_version; uname -r; df -h / | tail -1; bootctl status --no-pa
 [ "$(on df --output=size -BG / | tail -1 | tr -dc 0-9)" -ge "$least" ] || fail "the system doesn't use the whole storage"
 is_installed() { on '! test -e /usr/lib/homehub/programs'; }
 wait_for 1500 "installed hub" is_installed
-on 'ls /opt/private-home-hub/bin; systemctl --failed --no-legend --no-pager'
-[ -z "$(on systemctl --failed --no-legend)" ] || fail "something in the system has failed"
+on ls /opt/private-home-hub/bin
+nothing_has_failed
 on resolvectl mdns | grep -q ': yes' || fail "nobody finds it as homehub.local"
 on grep -q homehub: /run/issue.d/homehub.issue || fail "the screen doesn't show the link for the owner"
 ! on journalctl --no-pager | grep -q "homehub:[A-Za-z0-9]" || fail "the link for the owner is in the log"
@@ -210,7 +216,7 @@ if [ "$way" != card ]; then
     wait_for 600 "sign-in without the card" on true
     wait_for 600 "the hub" runs
     [ "$(key)" = "$hub" ] || fail "it's another hub"
-    [ -z "$(on systemctl --failed --no-legend)" ] || fail "something in the system has failed"
+    nothing_has_failed
     say "All of it works"
     exit
 fi
@@ -271,6 +277,6 @@ on 'findmnt /; df -h /; cat /etc/fstab; ls /media/setup'
 [ "$(on df --output=size -BG / | tail -1 | tr -dc 0-9)" -ge 28 ] || fail "the system doesn't use the whole storage"
 wait_for 600 "the hub" runs
 [ "$(key)" = "$hub" ] || fail "it's another hub"
-[ -z "$(on systemctl --failed --no-legend)" ] || fail "something in the system has failed"
+nothing_has_failed
 
 say "All of it works"
