@@ -22,9 +22,12 @@ const DEVICES: &str = "select jsonb_build_object(
         'details', d.details || coalesce(d.from_smart_home, '{}'),
         'can', case when d.from_smart_home ? 'by_hand' then d.can || $3 else d.can end, 'careful', d.careful,
         'reachable', d.reachable, 'minor', d.minor, 'hidden', d.hidden, 'changed_at', d.changed_at,
-        'silent_since', d.silent_since)
+        'silent_since', d.silent_since, 'part_of', a.appliance,
+        'parts', case when d.id in (select id from house_appliances) then
+            (select coalesce(jsonb_agg(o.part order by o.rank), '[]') from house_parts o where o.appliance = d.id) end)
     from house_devices d join entities e on e.id = d.id
-    left join house_places p on p.device = d.id left join entities r on r.id = p.room where";
+    left join house_parts a on a.part = d.id
+    left join house_places p on p.device = coalesce(a.appliance, d.id) left join entities r on r.id = p.room where";
 
 /// What the plugins call some of their devices.
 pub type Keys = BTreeSet<(Uuid, String)>;

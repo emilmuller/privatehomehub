@@ -374,7 +374,11 @@ pub fn rename(device: &Device, window: &mut Window, cx: &mut App) {
 /// Whether other parts of the same device are on the page as well.
 fn has_parts(device: &Device, cx: &mut App) -> bool {
     let is_part = |other: &Device| {
-        other.id != device.id && !other.minor && !other.hidden && other.details.inside == device.details.inside
+        other.id != device.id
+            && !other.minor
+            && !other.hidden
+            && other.part_of.is_none()
+            && other.details.inside == device.details.inside
     };
     device.details.inside.is_some() && House::of(cx).read(cx).devices().is_some_and(|all| all.iter().any(is_part))
 }

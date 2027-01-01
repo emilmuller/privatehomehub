@@ -1,8 +1,9 @@
 use hub_protocol::{
     changes::DeletedBy,
     house::{
-        AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeDevice, ChangeFloor, ChangeRoom, Command, Device,
-        Floor, Graph, Inside, Invitation, Layout, NewFloor, NewRoom, Removed, Room, UseDevice,
+        AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice, ChangeFloor, ChangeRoom,
+        Command, Device, Floor, Graph, Inside, Invitation, Layout, NewAppliance, NewFloor, NewRoom, Removed, Room,
+        UseDevice,
     },
     plugins::{BuildPlugin, ChangePlugin, NewPlugin, PluginProgram, Plugins, Step},
 };
@@ -47,6 +48,22 @@ impl Session {
     /// Its rooms stay.
     pub async fn remove_floor(&self, id: Uuid) -> Result<DeletedBy, Error> {
         read(self.send(Method::DELETE, &format!("/house/floors/{id}"), |request| request).await?).await
+    }
+
+    /// Adds a lamp or something else that isn't smart itself, with the devices that work it. It's one of the devices of
+    /// [`house`](Self::house) then. A hub before 0.5.0 doesn't know any.
+    pub async fn add_appliance(&self, new: &NewAppliance) -> Result<Device, Error> {
+        self.post("/house/appliances", new).await
+    }
+
+    /// Everything that isn't the same for all devices, see [`change_device`](Self::change_device).
+    pub async fn change_appliance(&self, id: Uuid, change: &ChangeAppliance) -> Result<Device, Error> {
+        read(self.send(Method::PATCH, &format!("/house/appliances/{id}"), |request| request.json(change)).await?).await
+    }
+
+    /// The devices that worked it stay.
+    pub async fn remove_appliance(&self, id: Uuid) -> Result<DeletedBy, Error> {
+        read(self.send(Method::DELETE, &format!("/house/appliances/{id}"), |request| request).await?).await
     }
 
     /// Lets a device do something. `confirmed` says that somebody was asked, which careful commands need. How the

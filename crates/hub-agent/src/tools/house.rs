@@ -63,10 +63,14 @@ fn find<'a>(
     is_there: &dyn Fn(&&'a Device) -> bool,
     place: &str,
 ) -> Result<&'a Device, Failure> {
-    let known: Vec<_> = match name.trim().parse::<uuid::Uuid>() {
+    let mut known: Vec<_> = match name.trim().parse::<uuid::Uuid>() {
         Ok(id) => all.iter().filter(|device| device.id == id).collect(),
         Err(_) => all.iter().filter(|device| is_there(device)).filter(|device| is_same(&device.name, name)).collect(),
     };
+    // A lamp is often called like its plug, and people mean the lamp.
+    if known.iter().any(|device| device.part_of.is_none()) {
+        known.retain(|device| device.part_of.is_none());
+    }
     match known[..] {
         [one] => Ok(one),
         [] => {
@@ -134,7 +138,8 @@ fn plan(all: &[Device], layout: &Layout, orders: &[Order]) -> Result<Vec<(Device
             if order.room.is_none() && order.floor.is_none() && order.kind.is_none() {
                 return Err(Failure("Say which devices, or a room, floor or kind".into()));
             }
-            found.extend(all.iter().filter(is_there).filter(|device| !device.hidden && device.can(&order.does)));
+            let is_meant = |device: &&Device| !device.hidden && device.part_of.is_none() && device.can(&order.does);
+            found.extend(all.iter().filter(is_there).filter(is_meant));
             if found.is_empty() {
                 return Err(Failure(format!("There is nothing{place} that can do “{}”", order.does)));
             }
@@ -306,11 +311,15 @@ pub async fn known(account: &Account) -> Option<String> {
 
 fn all_by_room(all: &[Device], layout: &Layout) -> Option<String> {
     const MOST: usize = 6000;
-    let is_shown = |device: &&Device| !device.hidden && !device.minor;
+    let is_shown = |device: &&Device| !device.hidden && !device.minor && device.part_of.is_none();
     let with_kind = |device: &Device| {
         let kind = serde_json::to_value(device.kind).unwrap_or_default();
-        let kind = device.what.as_deref().or(kind.as_str()).unwrap_or_default().to_owned();
-        format!("{} ({kind})", device.name)
+        let kind = kind.as_str().unwrap_or_default();
+        match device.what.as_deref() {
+            // A Christmas tree is one of the lights for whoever turns them off.
+            Some(what) if device.is_appliance() => format!("{} ({kind}, {what})", device.name),
+            what => format!("{} ({})", device.name, what.unwrap_or(kind)),
+        }
     };
     let is_in = |device: &Device, room: Option<uuid::Uuid>| match device.room_id {
         Some(id) if layout.room(id).is_some() => room == Some(id),
@@ -343,6 +352,7 @@ fn all_by_room(all: &[Device], layout: &Layout) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use hub_protocol::house::DeviceKind;
     use serde_json::json;
 
     use super::*;
@@ -406,6 +416,24 @@ mod tests {
         assert!(order(json!({ "room": "Attic", "do": "off" })).unwrap_err().contains("Kitchen, Hall, Ground floor"));
         assert!(order(json!({ "floor": "Attic", "do": "off" })).unwrap_err().contains("Ground floor, Upstairs"));
         assert!(order(json!({ "do": "off" })).is_err());
+    }
+
+    #[test]
+    fn a_plug_is_the_lamp_on_it() {
+        let mut house = house();
+        let mut plug = house[1].clone();
+        (plug.id, plug.name, plug.kind, plug.part_of) = (id(6), "Porch".into(), DeviceKind::Light, Some(id(5)));
+        (plug.room, plug.room_id) = (None, None);
+        house.push(plug);
+        (house[4].parts, house[4].what) = (Some(vec![id(6)]), Some("string_lights".into()));
+        let order = |order: Value| {
+            let plan = plan(&house, &home(), &[Order::deserialize(order).unwrap()]).map_err(|failure| failure.0)?;
+            Ok::<_, String>(plan.iter().map(|(device, _)| device.id.as_u128()).collect::<Vec<_>>())
+        };
+        assert_eq!(order(json!({ "kind": "light", "do": "off" })), Ok(vec![1, 2, 4, 5]));
+        assert_eq!(order(json!({ "devices": ["porch"], "do": "off" })), Ok(vec![5]));
+        assert_eq!(order(json!({ "devices": [id(6)], "do": "off" })), Ok(vec![6]), "who says so means it");
+        assert!(all_by_room(&house, &home()).unwrap().ends_with("- No room: Porch (light, string_lights)"));
     }
 
     #[test]

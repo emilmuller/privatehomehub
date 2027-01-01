@@ -90,6 +90,9 @@ pub fn how(device: &Device, region: &Region) -> String {
     if device.details.is_updating {
         return "Updating".into();
     }
+    if device.parts.as_ref().is_some_and(Vec::is_empty) {
+        return "Not connected".into();
+    }
     if !device.reachable {
         return "Offline".into();
     }

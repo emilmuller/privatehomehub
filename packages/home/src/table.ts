@@ -179,6 +179,7 @@ function make(): readonly Spec[] {
     { kind: kinds.Light, fits: is("light", "on"), as: { kind: "light" }, properties: { isOn } },
     { kind: kinds.Fan, fits: is("fan", "on", "level"), as: { kind: "fan" }, properties: { isOn, speed: level } },
     { kind: kinds.Plug, fits: (row) => is("switch", "on")(row) && ["outlet", "plug"].includes(row.what ?? ""), as: { kind: "switch", what: "outlet" }, properties: { isOn } },
+    { kind: kinds.Heater, fits: (row) => is("switch", "on")(row) && row.what === "heater", as: { kind: "switch", what: "heater" }, properties: { isOn } },
     { kind: kinds.Switch, fits: (row) => switches.includes(row.kind) && row.can.includes("on"), as: { kind: "switch" }, properties: { isOn } },
     { kind: kinds.PowerMeter, fits: (row) => row.details.power !== undefined, properties: { power } },
     {

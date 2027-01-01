@@ -1689,6 +1689,44 @@ pub static DEEDS: &[Deed] = &[
     )
     .tells(Tells::Home),
     deed(
+        "house.add_appliance",
+        "POST",
+        "/house/appliances",
+        Shared,
+        "{ name: string, kind: \"light\" | \"fan\" | \"switch\", what?: string, parts: id[], room?: id from house.rooms }",
+        "Adds a lamp, heater or anything else that isn't smart itself and says which devices control it: its smart plug, a \
+         relay, or all smart bulbs in it. It becomes a device of its own with its own name, room and history, and its parts \
+         are no longer listed on their own. Automations for all lights include a lamp on a plug then. kind is switch for \
+         everything that is no lamp or fan, and what says more exactly what it is, such as ceiling_lamp, pendant_lamp, \
+         floor_lamp, table_lamp, wall_lamp, string_lights, christmas_tree or heater. Without a room, it is where its first \
+         part is. Offer this when you notice that a plug is called like a lamp, or when several bulbs are in one lamp. Undo \
+         it with changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.change_appliance",
+        "PATCH",
+        "/house/appliances/{id}",
+        Shared,
+        "{ id, kind?: \"light\" | \"fan\" | \"switch\", what?: string | null, parts?: id[] /* all of them */ }",
+        "Says what one of the house_appliances is, or which devices control it now, such as after someone put in another \
+         bulb or plug. Its name, room, history and automations stay. Use house.change for its name and room. Undo it with \
+         changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.remove_appliance",
+        "DELETE",
+        "/house/appliances/{id}",
+        Shared,
+        "{ id }",
+        "Removes one of the house_appliances. The devices that control it stay, and are listed on their own again. Undo it \
+         with changes.undo.",
+    )
+    .open(),
+    deed(
         "house.rooms",
         "GET",
         "/house/rooms",

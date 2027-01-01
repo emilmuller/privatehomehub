@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 mod adding;
+mod appliances;
 mod automations;
 mod firmware;
 mod importing;
@@ -16,6 +17,7 @@ mod inside;
 mod layout;
 
 pub use adding::*;
+pub use appliances::*;
 pub use automations::*;
 pub use firmware::*;
 pub use importing::*;
@@ -86,6 +88,12 @@ pub struct Device {
     /// When it stopped answering.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub silent_since: Option<Timestamp>,
+    /// The devices that work it, for an appliance. That is a lamp or something else that isn't smart itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<Vec<Uuid>>,
+    /// The appliance that it works. People look for that one then, and not for its plug or bulb.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_of: Option<Uuid>,
 }
 
 /// What stands in the place of a plugin at the devices of the hub's own smart home.
@@ -95,7 +103,7 @@ impl Device {
     /// Whether the hub talks with it itself, and neither a plugin nor an automation is in between. Only these can be
     /// shared, updated and removed here.
     pub fn is_direct(&self) -> bool {
-        self.plugin == OWN && self.details.made_by.is_none()
+        self.plugin == OWN && self.details.made_by.is_none() && !self.is_appliance()
     }
 
     pub fn can(&self, command: &str) -> bool {
@@ -225,6 +233,9 @@ pub struct DeviceDetails {
     /// The file of the automation that makes it. Left out for a device that really exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub made_by: Option<String>,
+    /// For an appliance, the keys that the devices it is made of have in the smart home.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub made_of: Option<Vec<String>>,
     /// The value in there that says most about it over time, by its key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graph: Option<String>,

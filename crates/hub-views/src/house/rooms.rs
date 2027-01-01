@@ -45,7 +45,9 @@ pub fn groups(layout: &Layout) -> Vec<(Option<&Floor>, Vec<&house::Room>)> {
 /// All rooms in that order, and what is in none of them at the end. Those that only devices know of, because the hub is an
 /// older one or has just heard of them, come after the others, the ones with the most in them first.
 pub fn rooms<'a>(all: &'a [Device], layout: &'a Layout, with_hidden: bool) -> Vec<Room<'a>> {
-    let shown: Vec<&Device> = all.iter().filter(|device| with_hidden || !device.hidden).collect();
+    // The plug of a lamp is on the page of the lamp.
+    let is_shown = |device: &&Device| (with_hidden || !device.hidden) && device.part_of.is_none();
+    let shown: Vec<&Device> = all.iter().filter(is_shown).collect();
     let of = |id: Option<Uuid>, name: Option<&'a str>, floor: Option<&'a Floor>| {
         let here: Vec<&Device> = shown.iter().copied().filter(|device| device.room_id == id).collect();
         let of = |wanted: &dyn Fn(&Device) -> bool| -> Vec<&Device> {
@@ -92,7 +94,8 @@ pub fn with_ids(mut devices: Vec<Device>) -> Vec<Device> {
 /// What people would look for in a room, by name. One for each real device, because some have several parts, and without
 /// the settings of automations.
 pub fn things(all: &[Device]) -> Vec<&Device> {
-    let is_thing = |device: &&Device| !device.hidden && device.kind != DeviceKind::Setting;
+    let is_thing =
+        |device: &&Device| !device.hidden && device.kind != DeviceKind::Setting && device.part_of.is_none();
     let mut things: Vec<&Device> = all.iter().filter(is_thing).collect();
     let mut known = HashSet::new();
     // What people know it by.

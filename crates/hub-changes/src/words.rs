@@ -110,6 +110,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("is_on", "On"),
     ("links", "Website"),
     ("people", "Assignees"),
+    ("part", "Controlled by"),
     ("phones", "Phone"),
     ("addresses", "Address"),
     ("repeat", "Repeats"),
