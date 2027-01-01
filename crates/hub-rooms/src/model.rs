@@ -81,6 +81,8 @@ pub enum PieceKind {
     Inner,
     /// Something high that stands in a room.
     High,
+    /// Beams and what else is a part of the ceiling. From above one only sees it together with the ceiling.
+    Hanging,
     Roof,
     Ground,
 }

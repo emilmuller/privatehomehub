@@ -5,6 +5,7 @@ struct View {
     clip: mat4x4f,
     // From a place to the picture of what the sun sees, all from 0 to 1.
     sun_sees: mat4x4f,
+    // Where the eye is, and 1 when nothing is cut.
     eye: vec4f,
     // Where the sun is, and how strong.
     sun: vec4f,
@@ -43,9 +44,10 @@ const CLEAR: i32 = 5;
 
 struct Point {
     @builtin(position) clip: vec4f,
-    @location(0) at: vec3f,
+    // Within the triangle also at its edges. Otherwise the sun shines on points that are already behind a wall.
+    @location(0) @interpolate(perspective, centroid) at: vec3f,
     @location(1) normal: vec3f,
-    @location(2) light: vec2f,
+    @location(2) @interpolate(perspective, centroid) light: vec2f,
     // How high its piece reaches.
     @location(3) @interpolate(flat, either) height: f32,
     // Paint, kind, lamp that it is a part of, whether it is cut here.
@@ -81,7 +83,7 @@ fn point(@location(0) at: vec3f, @location(1) normal: vec4f, @location(2) light:
     let more = face_part(face, 3);
     var out: Point;
     out.clip = view.clip * vec4f(here, 1.0);
-    if height < -50.0 {
+    if height < -50.0 || kind == JOINT && view.eye.w > 0.5 {
         out.clip = vec4f(0.0, 0.0, 2.0, 1.0);
     }
     out.at = here;
@@ -230,7 +232,7 @@ fn sun_reaches(at: vec3f, normal: vec3f) -> f32 {
 
 fn sky_towards(direction: vec3f) -> vec3f {
     let up = clamp(direction.z, 0.0, 1.0);
-    return mix(vec3f(0.95, 0.97, 1.0), vec3f(0.45, 0.62, 0.9), sqrt(up)) * view.sky.rgb;
+    return mix(vec3f(0.95, 0.97, 1.0), vec3f(0.45, 0.62, 0.9), up) * view.sky.rgb;
 }
 
 // Keeps the colours of the paints true, and only bends what is brighter than white.

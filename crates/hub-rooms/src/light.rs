@@ -102,7 +102,9 @@ impl Model {
         let corner = |index: u32| Vec3A::from(self.corners[index as usize].at);
         let solid = (0..self.clear_from).filter(|&index| {
             let face = &self.faces[self.corners[self.triangles[index][0] as usize].face as usize];
-            face.shines.is_none() && !matches!(face.kind, FaceKind::Joint | FaceKind::Lintel { .. })
+            // What is very narrow, such as the edge of a spotlight, would only leave a spot where it touches something.
+            let wide = face.size.min_element() > 0.02;
+            wide && face.shines.is_none() && !matches!(face.kind, FaceKind::Joint | FaceKind::Lintel { .. })
         });
         let rays = Rays::new(&solid.map(|index| (self.triangles[index].map(corner), index as u32)).collect::<Vec<_>>());
         let sheets = self.sheets(home);
@@ -191,8 +193,11 @@ impl Model {
             let known = spots.iter().flatten().collect::<Vec<_>>();
             let inside = !matches!(piece.kind, PieceKind::Ground | PieceKind::Roof)
                 && known.get(known.len() / 2).is_some_and(|spot| {
-                    let at = spot.at + spot.normal * 0.02;
-                    rooms[piece.floor].contains([f64::from(at.x), f64::from(at.y)])
+                    // A sliding door or the frame of a window is within the wall, a little away from the room it looks at.
+                    [0.02, 0.12, 0.3].iter().any(|far| {
+                        let at = spot.at + spot.normal * *far;
+                        rooms[piece.floor].contains([f64::from(at.x), f64::from(at.y)])
+                    })
                 });
             Sheet { wide, inside, spots }
         };
@@ -301,14 +306,18 @@ impl Scene<'_> {
             |(index, spot): (usize, &Option<Spot>)| spot.as_ref().and_then(|spot| lit(face, seed + index, spot));
         let mut found = sheet.spots.par_iter().enumerate().with_min_len(256).map(point).collect::<Vec<_>>();
         let wide = sheet.wide;
-        for _ in 0..4 {
-            if found.iter().all(Option::is_some) {
+        // From their edges to their middle, as one may see them after all when what is in front of them is cut off.
+        let mut open = (0..found.len()).filter(|&index| found[index].is_none()).collect::<Vec<_>>();
+        while !open.is_empty() {
+            let filled = open.iter().filter_map(|&index| Some((index, average(&found, wide, index, |_| 1.)?)));
+            let filled = filled.collect::<Vec<_>>();
+            if filled.is_empty() {
                 break;
             }
-            let before = found.clone();
-            for index in (0..found.len()).filter(|&index| before[index].is_none()) {
-                found[index] = average(&before, wide, index, |_| 1.);
+            for (index, lit) in filled {
+                found[index] = Some(lit);
             }
+            open.retain(|&index| found[index].is_none());
         }
         for _ in 0..2 {
             let before = found.clone();
@@ -341,12 +350,14 @@ impl Scene<'_> {
                 None if direction.z > -0.05 => lit.day += Vec3A::new(0.97, 0.99, 1.03) * (sky * open),
                 None => lit.day += Vec3A::new(0.9, 1., 0.8) * 0.25,
                 // One looks into a room from above, when there is nothing left of the floors above it.
-                Some(hit) if inside && self.is_above(hit.id, floor) => lit.day += Vec3A::splat(sky * ABOVE),
+                Some(hit) if inside && self.is_above(hit.id, hit.front, floor) => lit.day += Vec3A::splat(sky * ABOVE),
                 Some(hit) if !hit.front => hidden += 1,
                 Some(_) => {}
             }
         }
-        if hidden * 5 > care.sky * 2 {
+        // Most of what is around it is the inside of something, or there is no way out to any light.
+        let closed = lit.day == Vec3A::ZERO && hidden * 10 > care.sky;
+        if closed || hidden * 5 > care.sky * 2 {
             return None;
         }
         lit.day /= care.sky as f32;
@@ -358,10 +369,12 @@ impl Scene<'_> {
         Some(lit)
     }
 
-    fn is_above(&self, triangle: u32, floor: usize) -> bool {
+    fn is_above(&self, triangle: u32, front: bool, floor: usize) -> bool {
         let face =
             &self.model.faces[self.model.corners[self.model.triangles[triangle as usize][0] as usize].face as usize];
-        face.kind == FaceKind::Ceiling || self.model.pieces[usize::from(face.piece)].floor > floor
+        let piece = &self.model.pieces[usize::from(face.piece)];
+        let ceiling = face.kind == FaceKind::Ceiling || piece.kind == PieceKind::Hanging;
+        front && ceiling || piece.floor > floor
     }
 
     /// The light that something else throws back to a point.
@@ -378,6 +391,9 @@ impl Scene<'_> {
                 continue;
             }
             let colour = self.paints[usize::from(known.paint)];
+            let grey = (colour.x + colour.y + colour.z) / 3.;
+            // After it bounced off several things, light has less of the colour of each of them.
+            let colour = colour.lerp(Vec3A::splat(grey), 0.6);
             let share = [1. - hit.share[0] - hit.share[1], hit.share[0], hit.share[1]];
             let place = |axis: usize| {
                 let light =
@@ -387,7 +403,6 @@ impl Scene<'_> {
             };
             let source = before[there][place(1) * (known.points[0] as usize + 2) + place(0)];
             lit.day += source.day * colour;
-            let grey = (colour.x + colour.y + colour.z) / 3.;
             for (index, lamp) in lamps.iter().enumerate().filter(|(_, lamp)| lamp.is_some()) {
                 if let Some(same) = known.lamps.iter().position(|other| other == lamp) {
                     // Right next to a bulb it is so bright that a single way there would leave a white dot.
@@ -396,7 +411,9 @@ impl Scene<'_> {
             }
         }
         // What bounces more often is about as much as the first time again, only weaker.
-        let part = 1.45 / care.again as f32;
+        // A ceiling only gets light that way, and there it goes back and forth between it and the floor.
+        let more = if self.model.faces[face].kind == FaceKind::Ceiling { 1.8 } else { 1. };
+        let part = 1.45 * more / care.again as f32;
         lit.day *= part;
         lit.lamps = lit.lamps.map(|lamp| lamp * part);
         lit
