@@ -187,7 +187,20 @@ fn target(device: &Device, cx: &App) -> Option<AnyElement> {
     Some(row.child(middle).child(more).into_any_element())
 }
 
-fn modes(device: &Device) -> Option<AnyElement> {
+/// Which of its modes it is in, and a list of all of them to pick another one.
+pub fn mode(device: &Device) -> Option<Choice> {
+    let (names, now, pick) = modes_of(device)?;
+    let options = names.into_iter().map(Picked::from).collect();
+    Some(
+        Choice::new(SharedString::from(format!("mode {}", device.id)), options, now)
+            .placeholder("Choose")
+            .on_pick(pick),
+    )
+}
+
+type Modes<Pick> = (Vec<SharedString>, Option<usize>, Pick);
+
+fn modes_of(device: &Device) -> Option<Modes<impl Fn(usize, &mut Window, &mut App) + 'static>> {
     let modes = &device.details.modes;
     if modes.is_empty() || !device.can("mode") {
         return None;
@@ -200,6 +213,11 @@ fn modes(device: &Device) -> Option<AnyElement> {
             act(&of, Command::to("mode", mode.clone()), window, cx);
         }
     };
+    Some((names, now, pick))
+}
+
+fn modes(device: &Device) -> Option<AnyElement> {
+    let (names, now, pick) = modes_of(device)?;
     let letters: usize = names.iter().map(|name| name.len()).sum();
     if let (Some(now), true) = (now, names.len() <= SIDE_BY_SIDE && letters <= 24) {
         return Some(div().flex().justify_center().child(Segmented::of("mode", names, now, pick)).into_any_element());
