@@ -13,18 +13,19 @@ use gpui_kit::{App, Context, Div, Entity, SharedString, Window, div, px, relativ
 use hub_app::{Account, AskHub, CONNECTIONS, Loaded, Offer, ask_file, failure, go_to, keep, online_aside};
 use hub_client::{
     Error, Progress, Session,
-    protocol::house::{InBackup, OLD_AUTOMATIONS, OldKind, WaitingAutomation},
+    protocol::house::{FinishImport, InBackup, OLD_AUTOMATIONS, OldKind, WaitingAutomation},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Cheer, Icon, Kind, Notice, Smooth, StyledText, Tone, cheer, close_dialog,
-    dialog_buttons, dialog_content, open_one_beside, progress_ring, row, row_icon, section_with, smooth, steps,
+    ActiveStyle, Button, Card, Cheer, FormGroup, FormOption, Icon, Kind, Notice, Smooth, StyledText, Tone, cheer,
+    close_dialog, dialog_buttons, dialog_content, open_one_beside, progress_ring, row, row_icon, section_with, smooth,
+    steps,
 };
 use hub_views::house::importing::{
     self as told, Found, FoundKind, after_import, ask_to_set_up, before_import, import_button, in_backup,
 };
 use uuid::Uuid;
 
-use crate::{automations::AUTOMATION, heating, page::show_automations};
+use crate::{automations::AUTOMATION, heating, page::show_automations, signs};
 
 const WIDTH: f32 = 480.;
 
@@ -61,7 +62,8 @@ enum Now {
     Uploads(SharedString, Sent),
     /// The hub looks into it.
     Reads(Uuid),
-    Ready(Uuid, InBackup),
+    /// With the keys of the lamps and appliances that are selected.
+    Ready(Uuid, InBackup, Vec<String>),
     Imports,
     Done(InBackup),
 }
@@ -131,14 +133,29 @@ impl Import {
     fn look(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let session = Account::session(cx);
         let look = async move { session.look_into_backup(id).await };
-        self.step(Now::Reads(id), look, move |this, found, _| this.now = Now::Ready(id, found), cx);
+        self.step(
+            Now::Reads(id),
+            look,
+            move |this, found, _| {
+                let chosen = told::sure_ones(&found);
+                this.now = Now::Ready(id, found, chosen);
+            },
+            cx,
+        );
     }
 
     fn import(&mut self, cx: &mut Context<Self>) {
-        let Now::Ready(id, _) = &self.now else { return };
-        let (session, id) = (Account::session(cx), *id);
-        let import = async move { session.finish_import(id).await };
+        let Now::Ready(id, _, chosen) = &self.now else { return };
+        let (session, id, chosen) = (Account::session(cx), *id, FinishImport { appliances: Some(chosen.clone()) });
+        let import = async move { session.finish_import(id, &chosen).await };
         self.step(Now::Imports, import, move |this, found, _| this.now = Now::Done(found), cx);
+    }
+
+    fn select(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Now::Ready(_, found, chosen) = &mut self.now {
+            told::select(found, chosen, key);
+            cx.notify();
+        }
     }
 
     /// Begins anew. The hub deletes the backup.
@@ -146,7 +163,7 @@ impl Import {
         self.turn += 1;
         let id = match &self.now {
             Now::Uploads(_, sent) => sent.lock().unwrap_or_else(PoisonError::into_inner).map(|(id, _)| id),
-            Now::Reads(id) | Now::Ready(id, _) => Some(*id),
+            Now::Reads(id) | Now::Ready(id, ..) => Some(*id),
             Now::Nothing | Now::Imports | Now::Done(_) => None,
         };
         (self.now, self.trouble) = (Now::Nothing, None);
@@ -250,7 +267,24 @@ impl Form {
         ))
     }
 
-    fn found(&self, found: &InBackup, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    /// The lamps and everything else that isn't smart itself, for people to select.
+    fn appliances(&self, found: &InBackup, chosen: &[String], cx: &mut Context<Self>) -> Option<FormGroup> {
+        let options = found.appliances.iter().enumerate().map(|(index, one)| {
+            let key = one.key.clone();
+            FormOption::new(("appliance", index), one.name.clone())
+                .text(told::controlled_by(one))
+                .picture(signs::named(told::icon_of(one)).size(px(20.)).flex_none())
+                .ticked(chosen.contains(&one.key))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.import.update(cx, |import, cx| import.select(&key, cx));
+                }))
+        });
+        let options: Vec<_> = options.collect();
+        let group = FormGroup::new().title("Lamps and appliances").note(told::about_appliances(found));
+        (!options.is_empty()).then(|| group.children(options))
+    }
+
+    fn found(&self, found: &InBackup, chosen: &[String], window: &mut Window, cx: &mut Context<Self>) -> Div {
         let lines = in_backup(found);
         let rows = lines.iter().enumerate().map(|(index, one)| found_row(one, index == 0, cx));
         let problem = found.problem.clone().map(|words| Notice::new(Tone::Caution, words));
@@ -262,6 +296,7 @@ impl Form {
             .gap(px(14.))
             .children(problem)
             .when(!lines.is_empty(), |this| this.child(Card::new().flush().children(rows.collect::<Vec<_>>())))
+            .children(self.appliances(found, chosen, cx))
             .children(before);
         let import = cx.listener(|this: &mut Self, _, _, cx| this.import.update(cx, |import, cx| import.import(cx)));
         let other = self.cancel("Choose another backup", cx);
@@ -290,8 +325,9 @@ impl Form {
             .min_w_0()
             .child(div().text_subtitle(&style).child("Import complete"))
             .child(div().text_body(&style).text_color(style.colors.text_secondary).child(after_import(found)));
-        let next = in_backup(found).into_iter().filter_map(|one| match one.kind {
-            FoundKind::Connected => Some((one, None)),
+        let all = told::imported_appliances(found).into_iter().chain(in_backup(found));
+        let next = all.filter_map(|one| match one.kind {
+            FoundKind::Connected | FoundKind::Appliances => Some((one, None)),
             FoundKind::Failed => Some((one, Some("Sign in"))),
             FoundKind::Plugin => Some((Found { about: String::new(), ..one }, Some("Add plugin"))),
             _ => None,
@@ -335,6 +371,7 @@ fn icon(kind: FoundKind) -> Icon {
         FoundKind::Network => Icon::Named("router"),
         FoundKind::History => Icon::History,
         FoundKind::Automations => Icon::Named(AUTOMATION),
+        FoundKind::Appliances => Icon::Named("idea"),
         FoundKind::Plugin | FoundKind::Connected => Icon::Named("plug"),
         FoundKind::Failed => Icon::Warning,
         FoundKind::Unknown => Icon::Info,
@@ -360,7 +397,7 @@ impl Render for Form {
         enum Page {
             Begin,
             Goes(&'static str, SharedString, Option<f32>, bool),
-            Found(InBackup),
+            Found(InBackup, Vec<String>),
             Done(InBackup),
         }
         let shown = match &self.import.read(cx).now {
@@ -371,14 +408,14 @@ impl Render for Form {
                 Page::Goes("Uploading the backup to your hub", name.clone(), Some(share), true)
             }
             Now::Reads(_) => Page::Goes("Reading the backup", "This can take a minute".into(), None, true),
-            Now::Ready(_, found) => Page::Found(found.clone()),
+            Now::Ready(_, found, chosen) => Page::Found(found.clone(), chosen.clone()),
             Now::Imports => Page::Goes("Importing", "This can take a minute".into(), None, false),
             Now::Done(found) => Page::Done(found.clone()),
         };
         match shown {
             Page::Begin => self.begin(window, cx),
             Page::Goes(title, words, share, can_cancel) => self.going(title, words, share, can_cancel, window, cx),
-            Page::Found(found) => self.found(&found, window, cx),
+            Page::Found(found, chosen) => self.found(&found, &chosen, window, cx),
             Page::Done(found) => self.done(&found, window, cx),
         }
     }

@@ -2,7 +2,10 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::{Child, ChildStdin},
-    sync::Arc,
+    sync::{
+        Arc,
+        mpsc::{Sender, channel},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -11,7 +14,7 @@ use parking_lot::Mutex;
 
 use crate::{
     file_name,
-    keep::{Breaks, start},
+    keep::{Breaks, Environment, start},
 };
 
 /// How often to look whether it still runs, and whether somebody wants something.
@@ -40,16 +43,19 @@ struct Wanted {
 
 impl Beside {
     /// Starts it, and again whenever it ends. If it isn't there, this waits for [`Self::renew`].
-    pub fn keep(program: PathBuf, arguments: Vec<String>) -> Self {
-        Self::keep_with(program, arguments, Breaks::default())
+    pub fn keep(program: PathBuf, arguments: Vec<String>, environment: Environment) -> Self {
+        Self::keep_with(program, arguments, environment, Breaks::default())
     }
 
-    pub(crate) fn keep_with(program: PathBuf, arguments: Vec<String>, breaks: Breaks) -> Self {
+    fn keep_with(program: PathBuf, arguments: Vec<String>, environment: Environment, breaks: Breaks) -> Self {
         let wanted = Arc::new(Mutex::new(Wanted::default()));
+        let (begins, begun) = channel::<()>();
         let thread = thread::spawn({
             let wanted = wanted.clone();
-            move || run(&program, &arguments, &wanted, breaks)
+            move || run(&program, &arguments, &environment, &wanted, breaks, begins)
         });
+        // So that it is this version that runs, whatever somebody puts in its place next.
+        let _ = begun.recv();
         Self { wanted, thread: Some(thread) }
     }
 
@@ -75,12 +81,22 @@ impl Drop for Beside {
     }
 }
 
-fn run(program: &Path, arguments: &[String], wanted: &Mutex<Wanted>, mut breaks: Breaks) {
+fn run(
+    program: &Path,
+    arguments: &[String],
+    environment: &Environment,
+    wanted: &Mutex<Wanted>,
+    mut breaks: Breaks,
+    begins: Sender<()>,
+) {
     let name = program.file_name().unwrap_or_default().display();
+    let mut begins = Some(begins);
     while !wanted.lock().is_over {
         wanted.lock().is_renewed = false;
         let since = Instant::now();
-        let ended = match program.exists().then(|| start(program, arguments)) {
+        let started = program.exists().then(|| start(program, arguments, environment));
+        drop(begins.take());
+        let ended = match started {
             Some(Ok((mut child, input))) => {
                 let mut now = wanted.lock();
                 now.input = input.filter(|_| !now.is_over && !now.is_renewed);
@@ -129,5 +145,5 @@ fn wait(child: &mut Child, wanted: &Mutex<Wanted>) -> io::Result<std::process::E
 /// The smart home of the programs in this folder, with the data of the hub that is started with these arguments.
 pub(crate) fn smart_home(programs: &Path, arguments: &[String], breaks: Breaks) -> Beside {
     let data = arguments.iter().filter(|argument| argument.starts_with("--data=")).cloned().collect();
-    Beside::keep_with(programs.join(file_name(crate::SMART_HOME)), data, breaks)
+    Beside::keep_with(programs.join(file_name(crate::SMART_HOME)), data, Environment::new(), breaks)
 }

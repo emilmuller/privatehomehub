@@ -2299,7 +2299,25 @@ impl<'a, C: Crypto> TransportRunner<'a, C> {
 
             let exchange_id = ExchangeId::new(session_id, exch_index);
 
-            if close_session {
+            // Whoever began the conversation decides what follows from the silence. The peer may only have
+            // missed this one message, and then the session goes on, see `CHANGES.md`.
+            let goes_on = close_session && {
+                let session = unwrap!(sessions.get(session_id));
+                let is_ours = session.exchanges[exch_index]
+                    .as_ref()
+                    .is_some_and(|exchange| matches!(exchange.role, Role::Initiator(_)));
+
+                is_ours && matches!(session.get_session_mode(), SessionMode::Case { .. })
+            };
+
+            if goes_on {
+                debug!(
+                    "Dropped exchange {}: Gone without an answer, the session goes on",
+                    exchange_id.display(unwrap!(sessions.get(session_id)))
+                );
+
+                unwrap!(sessions.get(session_id)).exchanges[exch_index] = None;
+            } else if close_session {
                 // Found a dropped exchange which has an incomplete (re)transmission
                 // Close the whole session
 
@@ -3012,7 +3030,7 @@ mod tests {
         assert!(block_on(transport.get_if_tx(|_| true)).buf.is_empty());
     }
 
-    /// The `CloseSession` for a session closed over a dropped exchange that
+    /// The `CloseSession` for a session closed over a dropped exchange of the peer that
     /// still retransmits is encoded right away, as the session is gone by the
     /// time the TX loop gets to the packet.
     #[test]
@@ -3043,7 +3061,7 @@ mod tests {
         host.0.with_sessions(|sessions| {
             let sess = sessions.iter_mut().next().unwrap();
             let index = sess
-                .add_exch(1, Role::Initiator(Default::default()))
+                .add_exch(1, Role::Responder(Default::default()))
                 .unwrap();
             let exch = sess.exchanges[index].as_mut().unwrap();
 

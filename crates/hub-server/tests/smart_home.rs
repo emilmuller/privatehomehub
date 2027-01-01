@@ -18,16 +18,16 @@ use hub_client::{
         homes::AUTOMATIONS,
         house::{
             AUTOMATIC, AskGraph, AskPreview, AutomationState, ByHand, ChangeAppliance, ChangeDevice, Command, Contact,
-            ContactState, Device, DeviceDetails, DeviceKind, Graph, GraphColumn, HOUSE, InBackup, Inside, Link,
-            Meaning, NewAppliance, OldAutomation, OldKind, OtherSystem, PreviewStep, SaveAutomation, SetRoomHeating,
-            UseDevice, inside_topic,
+            ContactState, Device, DeviceDetails, DeviceKind, FinishImport, Graph, GraphColumn, HOUSE, InBackup, Inside,
+            Link, Meaning, NewAppliance, OldAppliance, OldAutomation, OldKind, OtherSystem, PreviewStep,
+            SaveAutomation, SetRoomHeating, UseDevice, inside_topic,
         },
         plugins::{BuildPlugin, Step},
     },
 };
 use hub_house_line::{
-    Appliance, Ask, Door, FileNow, Floor, Guest, GuestNow, InCode, News, PreviewRow, Rooms, Row, RuleFile, RuleLine,
-    RulesNow, RulesPreview,
+    Appliance, Ask, Door, FileNow, Floor, Guest, GuestNow, Imported, InCode, News, PreviewRow, Rooms, Row, RuleFile,
+    RuleLine, RulesNow, RulesPreview,
 };
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
@@ -145,15 +145,19 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                     json!(in_backup(&content))
                 }
                 // Now it knows which of its devices the old ones meant.
-                Ask::Import { .. } => {
-                    let mut old = in_backup(&backup()).automations;
+                Ask::Import { all, .. } => {
+                    assert!(all, "the lamps as well");
+                    let InBackup { automations: mut old, mut appliances, .. } = in_backup(&backup());
+                    for part in appliances.iter_mut().flat_map(|one| &mut one.parts) {
+                        part.part = Some(format!("{device}/{}", &part.name[part.name.len() - 1..]));
+                    }
                     let means = |name: &str, part| Meaning {
                         name: name.into(),
                         part: Some(format!("{device}/{part}")),
                         ..Meaning::default()
                     };
-                    old[1].means = vec![means("switch.heater", 1), means("sensor.bed", 2), means("fan.ceiling", 3)];
-                    json!(old)
+                    old[1].means = vec![means("switch.heater", 1), means("sensor.bed", 2), means("fan.ceiling", 9)];
+                    json!(Imported::All { automations: old, appliances })
                 }
                 Ask::Saved { service, .. } => {
                     assert_eq!(service, "melcloud", "nothing else has a plugin");
@@ -215,8 +219,22 @@ fn in_backup(content: &[u8]) -> InBackup {
         .to_string(),
         means: vec![],
     };
+    let appliance = |name: &str, what: Option<&str>, parts: &[&str], is_sure| OldAppliance {
+        key: format!("group {name}"),
+        name: name.into(),
+        kind: DeviceKind::Light,
+        what: what.map(Into::into),
+        parts: parts.iter().map(|&name| Meaning { name: name.into(), ..Meaning::default() }).collect(),
+        is_sure,
+        ..OldAppliance::default()
+    };
     InBackup {
         devices: vec!["Lamp".into()],
+        appliances: vec![
+            appliance("Floor lamp", Some("floor_lamp"), &["switch.heater_1"], true),
+            appliance("Ceiling lamp", None, &["light.bulb_3", "light.bulb_4"], false),
+            appliance("Everything", None, &["light.bulb_3", "switch.heater_1"], false),
+        ],
         automations: vec![
             old("automation.1", "Hall light", OldKind::Automation),
             old("climate.bed", "Bedroom", OldKind::Thermostat),
@@ -604,6 +622,7 @@ async fn a_home_moves_here_from_home_assistant() {
     let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
     let heater = when(&emil, "The heater being there", |device| device.name == "Heater").await;
 
+    let nothing_else = FinishImport { appliances: Some(vec![]) };
     let (elsewhere, uploads) = (tempfile::tempdir().unwrap(), folder.join("import"));
     let file = elsewhere.path().join("backup.tar");
     std::fs::write(&file, backup()).unwrap();
@@ -615,7 +634,7 @@ async fn a_home_moves_here_from_home_assistant() {
     assert_eq!(std::fs::read_dir(&uploads).unwrap().count(), 1);
     emil.cancel_import(first).await.unwrap();
     assert!(!uploads.exists());
-    assert!(matches!(refusal(emil.finish_import(first).await.unwrap_err()), ProblemCode::NotFound));
+    assert!(matches!(refusal(emil.finish_import(first, &nothing_else).await.unwrap_err()), ProblemCode::NotFound));
 
     let mut steps = Vec::new();
     let id = emil.upload_backup(&file, |id, now| steps.push((id, now.sent))).await.unwrap();
@@ -627,7 +646,7 @@ async fn a_home_moves_here_from_home_assistant() {
     assert!(!asked.lock().iter().any(|ask| matches!(ask, Ask::Import { .. })), "nobody has said yes yet");
     assert!(emil.waiting_automations().await.unwrap().is_empty());
     assert!(emil.plugins().await.unwrap().added.is_empty());
-    let now = emil.finish_import(id).await.unwrap();
+    let now = emil.finish_import(id, &nothing_else).await.unwrap();
     assert!(asked.lock().iter().any(|ask| matches!(ask, Ask::Import { .. })));
     assert!(!uploads.exists(), "the passwords in it don't stay");
 
@@ -644,7 +663,7 @@ async fn a_home_moves_here_from_home_assistant() {
     anna.dismiss_waiting_automation(waiting[0].id).await.unwrap();
     let again = emil.upload_backup(&file, |_, _| {}).await.unwrap();
     assert_eq!(links(emil.look_into_backup(again).await.unwrap())[0], Link::Connected);
-    emil.finish_import(again).await.unwrap();
+    emil.finish_import(again, &nothing_else).await.unwrap();
     let waiting = emil.waiting_automations().await.unwrap();
     assert_eq!(waiting.iter().map(|one| &*one.name).collect::<Vec<_>>(), ["Bedroom"]);
     assert_eq!(emil.plugins().await.unwrap().added.len(), 1);
@@ -663,7 +682,7 @@ async fn a_home_moves_here_from_home_assistant() {
     let import = async || {
         let id = emil.upload_backup(&file, |_, _| {}).await.unwrap();
         emil.look_into_backup(id).await.unwrap();
-        links(emil.finish_import(id).await.unwrap()).remove(0)
+        links(emil.finish_import(id, &nothing_else).await.unwrap()).remove(0)
     };
     emil.remove_plugin(added.id).await.unwrap();
     keys.lock().clear();
@@ -815,4 +834,75 @@ async fn automations_are_kept_and_run() {
     emil.save_automation(&pause).await.unwrap();
     emil.show_to(AUTOMATIONS, &guests.id.to_string(), Audience::Home).await.unwrap();
     assert_eq!(anna.automation(guests.id).await.unwrap().versions.len(), 2);
+}
+
+/// One of the bulbs of a lamp, once it has connected.
+fn bulb(device: Uuid, part: u16) -> Row {
+    Row {
+        key: format!("{device}/{part}"),
+        name: format!("Bulb {part}"),
+        kind: DeviceKind::Light,
+        room: Some("Living room".into()),
+        ..heater(device, true)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lamps_move_here_with_their_plugs_and_bulbs() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (say, says) = mpsc::unbounded_channel();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
+    let plug = when(&emil, "The plug being there", |device| device.name == "Heater").await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let file = elsewhere.path().join("backup.tar");
+    std::fs::write(&file, backup()).unwrap();
+    // What there is to choose from, and what comes after that.
+    let import = async |chosen: Option<&[&str]>| {
+        let id = emil.upload_backup(&file, |_, _| {}).await.unwrap();
+        let names = |found: InBackup| found.appliances.into_iter().map(|one| one.name).collect::<Vec<_>>();
+        let found = names(emil.look_into_backup(id).await.unwrap());
+        let chosen = chosen.map(|all| all.iter().map(|name| format!("group {name}")).collect());
+        (found, names(emil.finish_import(id, &FinishImport { appliances: chosen }).await.unwrap()))
+    };
+    let appliances = async || {
+        let all = anna.house().await.unwrap().into_iter().filter(Device::is_appliance);
+        let mut names: Vec<_> = all.map(|one| (one.name, one.parts.unwrap().len())).collect();
+        names.sort();
+        names
+    };
+
+    // One is there at once, because its plug is, and the other one comes with its first bulb.
+    let (found, imported) = import(Some(&["Floor lamp", "Ceiling lamp"])).await;
+    assert_eq!(found, ["Floor lamp", "Ceiling lamp", "Everything"]);
+    assert_eq!(imported, ["Floor lamp", "Ceiling lamp"]);
+    let lamp = when(&anna, "The lamp being on", |one| one.name == "Floor lamp" && one.is_on == Some(true)).await;
+    assert_eq!((lamp.kind, lamp.what.as_deref()), (DeviceKind::Light, Some("floor_lamp")));
+    assert_eq!((&lamp.parts, lamp.room_id), (&Some(vec![plug.id]), plug.room_id));
+    assert_eq!(appliances().await, [("Floor lamp".into(), 1)]);
+    say.send(News::Changed { rows: vec![bulb(device, 4)] }).unwrap();
+    let first = when(&anna, "The ceiling lamp being there", |one| one.name == "Ceiling lamp").await;
+    assert_eq!((first.parts.map(|parts| parts.len()), first.room.as_deref()), (Some(1), Some("Living room")));
+
+    // Meanwhile somebody calls it something else, and the second bulb joins it all the same.
+    let change = ChangeDevice { name: Some("Chandelier".into()), ..ChangeDevice::default() };
+    anna.change_device(first.id, &change).await.unwrap();
+    say.send(News::Changed { rows: vec![bulb(device, 3)] }).unwrap();
+    let both = |one: &Device| one.id == first.id && one.parts.as_ref().is_some_and(|parts| parts.len() == 2);
+    assert_eq!(when(&anna, "Both bulbs being in it", both).await.name, "Chandelier");
+
+    // What somebody has removed here doesn't come back, and nothing is there twice.
+    anna.remove_appliance(lamp.id).await.unwrap();
+    let (found, imported) = import(None).await;
+    assert_eq!((found, imported), (vec!["Everything".into()], vec![]), "nobody knows whether that is a lamp");
+    assert_eq!(appliances().await, [("Chandelier".into(), 2)]);
+    // Its bulbs belong to something here that people have decided about.
+    let (_, imported) = import(Some(&["Everything"])).await;
+    assert_eq!(imported, ["Everything"]);
+    assert!(import(None).await.0.is_empty());
+    assert_eq!(appliances().await, [("Chandelier".into(), 2)]);
 }

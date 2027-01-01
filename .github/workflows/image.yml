@@ -1,0 +1,76 @@
+name: Card for small computers
+
+# Makes the card that a small computer starts from, see image/README.md, and tries it on a simulated one.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["image/**", ".github/workflows/image.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # As people get it, except that it has to be here soon and not run fast.
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 64
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+  HOMEHUB_VERSION: 0.0.0-test
+
+jobs:
+  green:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      # Older programs are good enough to try a change of the system around them.
+      - uses: actions/cache@v5
+        id: programs
+        with:
+          path: programs
+          key: hub-for-card-${{ hashFiles('Cargo.lock', 'crates/**') }}
+          restore-keys: hub-for-card-
+
+      - name: Build the hub
+        if: steps.programs.outputs.cache-matched-key == ''
+        run: |
+          cargo build --release --locked --bin homehub-server --bin homehub-background --bin homehub-smart-home
+          mkdir -p programs
+          cp target/release/homehub-{server,background,smart-home} programs/
+          strip programs/*
+          rm -rf target
+
+      - name: Make the card
+        run: |
+          mkdir -p out logs
+          docker run --rm --privileged -v "$PWD:/repo" -w /repo debian:trixie image/build.sh green programs out/green.img
+
+      - name: Try it
+        run: docker run --rm --privileged -v "$PWD:/repo" -w /repo debian:trixie image/try.sh out/green.img logs
+
+      - name: Pack it
+        run: |
+          df -h .
+          sudo zstd -T0 -10 --rm out/green.img
+          ls -l out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: card-for-green
+          path: out/*
+          retention-days: 14
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: logs
+          path: logs/*
+          retention-days: 7

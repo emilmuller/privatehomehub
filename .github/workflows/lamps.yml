@@ -1,6 +1,6 @@
 name: Try lamps
 
-# Only on this branch: opens the app on a real Windows with a test home, uses lamps on smart plugs with a real mouse and
+# Only on this branch: opens the app on a real Windows with a test home, imports a made-up Home Assistant with a real mouse and
 # keyboard, and puts the pictures of it into the log.
 on:
   push:
@@ -51,4 +51,4 @@ jobs:
       - run: pip install --quiet uiautomation pyautogui pillow
       - shell: pwsh
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - run: python -u .github/try/lamps.py
+      - run: python -u .github/try/import.py

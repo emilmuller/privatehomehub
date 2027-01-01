@@ -20,6 +20,10 @@ parking_lot.workspace = true
 peniko.workspace = true
 tracing.workspace = true
 
+# A server often has no library for fonts. This way the hub starts there too, and uses the fonts that it brings along.
+[target.'cfg(target_os = "linux")'.dependencies]
+fontique.workspace = true
+
 [target.'cfg(target_family = "wasm")'.dependencies]
 hub-tasks.workspace = true
 

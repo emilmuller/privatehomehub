@@ -1,4 +1,4 @@
-"""Uses lamps that aren't smart themselves on Windows, like someone would, and puts pictures into the log."""
+"""Imports lamps that aren't smart themselves from a made-up Home Assistant on Windows, like someone would."""
 
 import base64, io, os, subprocess, sys, time, traceback
 
@@ -96,8 +96,10 @@ def click(name, window=None, button="left", last=False):
 
 
 HOME = os.path.join(TRY, "home")
-CODE = "MT:Y.K9042C00KA0648G00"
-home = start("homehub-test-home", "--data", HOME, "--pretend-weather", "--no-photo-search", HOMEHUB_HAS_SMART_HOME="1")
+BACKUP = os.path.join(TRY, "made-up-home.tar")
+subprocess.run([os.path.join(HERE, "hub-pretend-house.exe"), "--backup", BACKUP], check=True)
+print(f"The backup has {os.path.getsize(BACKUP)} bytes")
+home = start("homehub-test-home", "--data", HOME, "--pretend-weather", "--no-photo-search")
 house = None
 began = time.time()
 while "The test home is ready" not in log_of("homehub-test-home"):
@@ -131,74 +133,94 @@ def step(does):
         time.sleep(1)
 
 
+IMPORT = "Import from Home Assistant"
+
+
+LAMPS = ["Ceiling lamp", "Floor lamp", "Christmas tree", "Smart plug by the sofa", "Ceiling lamp 1", "Ceiling lamp 2"]
+
+
+def lamps():
+    """Which of them are in the window of the smart home, and how often."""
+    names = [one.Name for window in windows() if IN in window.Name for one, _ in everything(window) if one.Name]
+    return {lamp: sum(name == lamp or name.startswith(lamp + ". ") for name in names) for lamp in LAMPS}
+
+
+def choose_the_backup():
+    click("Add", IN)
+    click(IMPORT)
+    time.sleep(1)
+    picture("how-" + str(time.time_ns())[-4:])
+    click("Choose backup")
+    time.sleep(3)
+    picture("file-" + str(time.time_ns())[-4:])
+    pyautogui.write(BACKUP, interval=0.02)
+    pyautogui.press("enter")
+    where("Living room", "Import", wait=90)
+
+
 @step
-def its_room():
+def looks_into_it():
     click("Smart home")
     time.sleep(3)
     click("Living room", IN)
     time.sleep(2)
-    picture("1-room")
+    picture("1-room-before")
+    print("BEFORE", lamps())
+    choose_the_backup()
+    picture("2-found")
     say_all()
 
 
 @step
-def takes_the_lamp_away_and_back():
-    click("Christmas tree", IN, button="right")
-    picture("2-menu")
-    click("Remove lamp")
-    picture("3-removed")
-    pyautogui.hotkey("ctrl", "z")
-    time.sleep(2)
-    picture("4-undone")
+def chooses_lamps():
+    click("Living room", "Import")
+    picture("3-the-group")
+    click("Floor lamp", "Import")
+    click("Ceiling lamp", "Import")
+    picture("4-back")
 
 
 @step
-def controls():
-    click("Floor lamp", IN, button="right")
-    click("All controls")
-    picture("5-controls")
-    click("Edit")
-    picture("6-edit")
-    say_all()
-    click("Cancel")
-
-
-@step
-def a_new_heater():
-    click("Kitchen", IN)
-    click("Add", IN)
-    click("New lamp or appliance")
-    click("Heater")
-    picture("7-new")
-    say_all()
-    click("Cancel")
-
-
-@step
-def a_plug_that_is_new():
-    click("Add", IN)
-    click("Add device")
+def imports():
+    click("Import", "Import", last=True)
+    where("Import complete", wait=90)
     time.sleep(1)
-    pyautogui.write(CODE, interval=0.02)
-    time.sleep(1)
-    if CODE not in typed("Setup code"):
-        print("The code did not get into the field on its own:", repr(typed("Setup code")))
-        failed.append("starts_in_the_field")
-        click("1234-567-8901" if found("1234-567-8901") else "Setup code", last=True)
-        pyautogui.hotkey("ctrl", "a")
-        pyautogui.write(CODE, interval=0.02)
-    picture("8-code")
-    pyautogui.press("enter")
-    where("Show as lamp or appliance", wait=60)
-    picture("9-plug-added")
-    click("Show as lamp or appliance")
-    picture("10-its-lamp")
-    click("Table lamp")
-    click("Create")
+    picture("5-complete")
+    say_all()
+    click("Done")
+
+
+@step
+def they_come():
+    where("Ceiling lamp", IN, wait=90)
+    time.sleep(10)
+    picture("6-room-after")
+    print("AFTER", lamps())
+    say_all()
+
+
+@step
+def imports_it_again():
+    before = lamps()
+    choose_the_backup()
+    picture("7-second")
+    say_all()
+    click("Import", "Import", last=True)
+    where("Import complete", wait=90)
+    picture("8-second-complete")
+    click("Done")
+    time.sleep(20)
+    picture("9-room-after-second")
+    print("AGAIN", lamps())
+    if lamps() != before:
+        failed.append("it is different after the second import")
+
+
+@step
+def turns_one_on():
+    click("Floor lamp", IN, last=True)
     time.sleep(2)
-    picture("11-made")
-    # It is in the room that was open.
-    where("Smart plug", IN)
+    picture("10-clicked")
 
 
 print("APP LOG", log_of("homehub")[-3000:])

@@ -16,7 +16,7 @@ use std::{
 };
 
 use hub_house::{Backup, House};
-use hub_matter::{Attribute, Contact, Heard, State, Value};
+use hub_matter::{Attribute, Contact, Heard, Memory, State, Value};
 use hub_matter_standard::{Meaning, Standard, words};
 use hub_thread::{Join, Port, SPEED, Saved};
 use tokio::sync::mpsc;
@@ -106,7 +106,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let (say, mut heard) = mpsc::unbounded_channel();
     let join = Join { dataset: dataset.to_vec(), saved, keep };
-    let house = House::open(&keys, &[], BTreeSet::new(), say).await?;
+    let house = House::open(&keys, &[], BTreeSet::new(), say, Memory::default()).await?;
     let thread = house.join(Port::open(port, SPEED)?, join).await?;
     println!("{:>6.1} s  The antenna answers", secs(start));
 

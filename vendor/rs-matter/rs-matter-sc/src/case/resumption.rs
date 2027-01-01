@@ -80,8 +80,14 @@ const KV_BUDGET_CAP: usize = if KV_BUF_SIZE > RESUMPTION_ENVELOPE_TLV_MAX {
 ///   `kv-blob-store-*` Cargo feature. Small MCUs building with
 ///   `kv-blob-store-1024` therefore cap out at ~7 records regardless
 ///   of `MAX_FABRICS`.
-pub const MAX_RESUMPTION_RECORDS: usize =
-    min(min(min(3 * MAX_FABRICS, MAX_SESSIONS), 16), KV_BUDGET_CAP);
+///
+/// A controller has one record for each device of a home, so a build with many
+/// sessions keeps one for each of them, and stores them itself (see `CHANGES.md`).
+pub const MAX_RESUMPTION_RECORDS: usize = if MAX_SESSIONS >= 64 {
+    MAX_SESSIONS
+} else {
+    min(min(min(3 * MAX_FABRICS, MAX_SESSIONS), 16), KV_BUDGET_CAP)
+};
 
 /// A single peer's CASE session resumption state.
 ///

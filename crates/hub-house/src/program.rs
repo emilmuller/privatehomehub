@@ -198,7 +198,7 @@ async fn with_keys(home: &SmartHome, antenna: Option<&str>, end: impl Future<Out
         }
     };
     let (say, heard) = mpsc::unbounded_channel();
-    let house = House::open(&keys, &home.nodes(), home.removed()?, say).await?;
+    let house = House::open(&keys, &home.nodes(), home.removed()?, say, home.secrets().sessions()).await?;
     let matter = Matter { devices: house.devices.clone(), around: house.around.clone() };
     let (ends, ended) = watch::channel(false);
     tokio::join!(
@@ -380,7 +380,10 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
         }
         Ask::LookInto { backup } => written(serde_json::to_value(home.look_into(backup).await?)),
         Ask::Saved { backup, service } => written(serde_json::to_value(home.saved_for(backup, &service).await?)),
-        Ask::Import { backup } => written(serde_json::to_value(home.import(backup).await?)),
+        Ask::Import { backup, all } => {
+            let imported = home.import(backup).await?;
+            written(if all { serde_json::to_value(imported) } else { serde_json::to_value(imported.into_parts().0) })
+        }
         Ask::Copy { to } => {
             let home = home.clone();
             let copied = tokio::task::spawn_blocking(move || home.copy_to(&to)).await;

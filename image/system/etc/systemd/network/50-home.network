@@ -1,0 +1,10 @@
+# Whatever cable somebody plugs in.
+[Match]
+Type=ether
+
+[Network]
+DHCP=yes
+
+[DHCPv4]
+# Routers then show it under the same name as the app.
+SendHostname=yes

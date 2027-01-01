@@ -1,6 +1,6 @@
 //! Lamps, heaters and everything else that a plug or bulbs control, in the words and pictures that people have for them.
 
-use hub_protocol::house::{ChangeAppliance, Device, DeviceKind, HEATER, Role, roles};
+use hub_protocol::house::{ChangeAppliance, Device, DeviceKind, HEATER, Role, guess_appliance, roles};
 use hub_words::listed;
 use uuid::Uuid;
 
@@ -13,58 +13,32 @@ pub struct Type {
     pub what: Option<&'static str>,
     /// The name of its icon in `hub-icons`.
     pub icon: &'static str,
-    /// What people call one, in the languages that the hub knows. A short one has to be a whole word.
-    words: &'static [&'static str],
 }
 
-const fn new(
-    name: &'static str,
-    kind: DeviceKind,
-    what: Option<&'static str>,
-    icon: &'static str,
-    words: &'static [&'static str],
-) -> Type {
-    Type { name, kind, what, icon, words }
+const fn new(name: &'static str, kind: DeviceKind, what: Option<&'static str>, icon: &'static str) -> Type {
+    Type { name, kind, what, icon }
 }
 
 /// All there are to choose from: first the lamps, and then everything else. The last one of each is for all others.
 pub const TYPES: [Type; 16] = {
     use DeviceKind::{Fan, Light, Switch};
     [
-        new("Ceiling lamp", Light, Some("ceiling_lamp"), "ceiling-lamp", &["ceiling", "taklampe"]),
-        new("Pendant lamp", Light, Some("pendant_lamp"), "pendant-lamp", &["pendant", "chandelier", "pendel"]),
-        new("Floor lamp", Light, Some("floor_lamp"), "floor-lamp", &["floor lamp", "standing lamp", "gulvlampe"]),
-        new(
-            "Table lamp",
-            Light,
-            Some("table_lamp"),
-            "table-lamp",
-            &["table", "desk", "bedside", "bordlampe", "nattlampe"],
-        ),
-        new("Wall lamp", Light, Some("wall_lamp"), "wall-lamp", &["wall", "sconce", "vegglampe"]),
-        new(
-            "String lights",
-            Light,
-            Some("string_lights"),
-            "string-lights",
-            &["string", "fairy", "lyslenke", "lysslynge"],
-        ),
-        new(
-            "Christmas tree",
-            Light,
-            Some("christmas_tree"),
-            "christmas-tree",
-            &["christmas tree", "xmas tree", "juletre"],
-        ),
-        new("Other lamp", Light, None, "idea", &["lamp", "light", "lys"]),
-        new("Fan", Fan, None, "fan", &["fan", "ventilator", "vifte"]),
-        new("Heater", Switch, Some(HEATER), "heater", &["heater", "radiator", "panelovn", "ovn"]),
-        new("Coffee maker", Switch, Some("coffee_maker"), "coffee", &["coffee", "espresso", "kaffe"]),
-        new("Humidifier", Switch, Some("humidifier"), "water", &["humidifier", "luftfukter"]),
-        new("TV", Switch, Some("tv"), "tv", &["tv", "television"]),
-        new("Computer", Switch, Some("computer"), "computer", &["computer", "pc", "printer"]),
-        new("Washing machine", Switch, Some("washing_machine"), "laundry", &["washing", "washer", "vaskemaskin"]),
-        new("Other", Switch, None, "plug", &[]),
+        new("Ceiling lamp", Light, Some("ceiling_lamp"), "ceiling-lamp"),
+        new("Pendant lamp", Light, Some("pendant_lamp"), "pendant-lamp"),
+        new("Floor lamp", Light, Some("floor_lamp"), "floor-lamp"),
+        new("Table lamp", Light, Some("table_lamp"), "table-lamp"),
+        new("Wall lamp", Light, Some("wall_lamp"), "wall-lamp"),
+        new("String lights", Light, Some("string_lights"), "string-lights"),
+        new("Christmas tree", Light, Some("christmas_tree"), "christmas-tree"),
+        new("Other lamp", Light, None, "idea"),
+        new("Fan", Fan, None, "fan"),
+        new("Heater", Switch, Some(HEATER), "heater"),
+        new("Coffee maker", Switch, Some("coffee_maker"), "coffee"),
+        new("Humidifier", Switch, Some("humidifier"), "water"),
+        new("TV", Switch, Some("tv"), "tv"),
+        new("Computer", Switch, Some("computer"), "computer"),
+        new("Washing machine", Switch, Some("washing_machine"), "laundry"),
+        new("Other", Switch, None, "plug"),
     ]
 };
 
@@ -76,15 +50,7 @@ impl Type {
 
     /// What something with this name is most likely. None if the name doesn't say.
     pub fn guess(name: &str) -> Option<&'static Self> {
-        /// A word this short is a part of many others.
-        const SHORT: usize = 3;
-        let name = name.to_lowercase();
-        let has = |word: &&str| match word.len() <= SHORT {
-            true => name.split(|letter: char| !letter.is_alphanumeric()).any(|part| part == *word),
-            false => name.contains(*word),
-        };
-        // What a lamp is more exactly stands before the word for all of them.
-        TYPES.iter().find(|one| one.words.iter().any(|word| has(&word)))
+        guess_appliance(name).and_then(|(kind, what)| Self::of(kind, what))
     }
 }
 
@@ -153,13 +119,11 @@ mod tests {
 
     #[test]
     fn a_name_says_what_it_is() {
-        let of = |name| Type::guess(name).map(|one| one.name);
-        assert_eq!(of("Christmas tree"), Some("Christmas tree"));
-        assert_eq!(of("Floor lamp by the sofa"), Some("Floor lamp"));
-        assert_eq!(of("Window light"), Some("Other lamp"));
-        assert_eq!(of("Stasjonær PC"), Some("Computer"));
-        assert_eq!(of("Smart plug 3"), None);
-        assert_eq!(of("Infant monitor"), None, "a short word has to be a whole one");
+        // All that a name can say are known here.
+        for one in TYPES.iter().filter(|one| one.name != "Other") {
+            assert_eq!(Type::guess(one.name), Some(one));
+        }
+        assert_eq!(Type::guess("Smart plug 3"), None);
     }
 
     #[test]

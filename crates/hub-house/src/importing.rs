@@ -3,7 +3,8 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use hub_protocol::house::{InBackup, OldAutomation};
+use hub_house_line::Imported;
+use hub_protocol::house::InBackup;
 use parking_lot::Mutex;
 use serde_json::Value;
 use tokio::{
@@ -24,7 +25,7 @@ const NOTHING: &str = "There are no Matter devices in this backup";
 /// A backup that somebody imports right now.
 #[derive(Default)]
 pub struct Import {
-    next: Mutex<Option<(Backup, oneshot::Sender<Result<Vec<OldAutomation>, SmartHomeError>>)>>,
+    next: Mutex<Option<(Backup, oneshot::Sender<Result<Imported, SmartHomeError>>)>>,
     begins: Notify,
 }
 
@@ -38,7 +39,12 @@ impl SmartHome {
     /// What there is in a backup of Home Assistant.
     pub(crate) async fn look_into(&self, file: PathBuf) -> Result<InBackup, SmartHomeError> {
         let backup = self.open_backup(file).await?;
-        Ok(InBackup { problem: self.problem(&backup)?.map(str::to_owned), ..backup.found() })
+        let mut found = InBackup { problem: self.problem(&backup)?.map(str::to_owned), ..backup.found() };
+        if found.problem.is_some() {
+            // Nobody knows here which plug is which one there.
+            found.appliances.clear();
+        }
+        Ok(found)
     }
 
     /// What is in there to connect with a service.
@@ -56,13 +62,12 @@ impl SmartHome {
         Ok((!is_free).then_some(TAKEN))
     }
 
-    /// Takes over the devices and the network. The history follows. Returns what Home Assistant did automatically, now with
-    /// the devices that are here.
-    pub(crate) async fn import(&self, file: PathBuf) -> Result<Vec<OldAutomation>, SmartHomeError> {
+    /// Takes over the devices and the network. The history follows. Returns what the hub has to go on with.
+    pub(crate) async fn import(&self, file: PathBuf) -> Result<Imported, SmartHomeError> {
         self.hand_over(self.open_backup(file).await?).await
     }
 
-    async fn hand_over(&self, backup: Backup) -> Result<Vec<OldAutomation>, SmartHomeError> {
+    async fn hand_over(&self, backup: Backup) -> Result<Imported, SmartHomeError> {
         if let Some(problem) = self.problem(&backup)? {
             return refused(problem);
         }
@@ -72,17 +77,20 @@ impl SmartHome {
         is_done.await.unwrap_or_else(|_| refused("The import was interrupted. Try again."))
     }
 
-    /// Returns when nobody may talk with the devices any more, because the keys change.
-    pub(crate) async fn begins_anew(&self) {
+    /// Returns when nobody may talk with the devices any more, because the keys change. After that comes
+    /// [`change_keys`](Self::change_keys).
+    pub async fn begins_anew(&self) {
         self.0.import.begins.notified().await;
     }
 
     /// Does what waits, now that nobody talks with the devices.
-    pub(crate) async fn change_keys(&self) {
+    pub async fn change_keys(&self) {
         let Some((backup, done)) = self.0.import.next.lock().take() else { return };
         sleep(SETTLED).await;
         let part = |node, endpoint| Some(format!("{}/{endpoint}", self.with_number(node)?));
-        let taken = self.take_backup(&backup).map(|()| backup.automations(part));
+        let taken = self.take_backup(&backup);
+        let taken = taken
+            .map(|()| Imported::All { automations: backup.automations(&part), appliances: backup.appliances(&part) });
         if taken.is_ok() {
             let home = self.clone();
             drop(spawn_blocking(move || home.take_history(&backup)));

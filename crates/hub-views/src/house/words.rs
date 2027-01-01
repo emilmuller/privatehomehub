@@ -148,7 +148,7 @@ pub fn says_nothing(device: &Device) -> bool {
 /// The same beside the number that somebody can set. For a setting, that says all of it.
 pub fn how_beside(device: &Device, region: &Region) -> String {
     match device.kind {
-        DeviceKind::Setting if device.target.is_some() => String::new(),
+        DeviceKind::Setting if device.target.is_some() || device.can("mode") => String::new(),
         _ => how(device, region),
     }
 }

@@ -147,11 +147,34 @@ impl<'a, C: Crypto + 'a> CaseInitiator<'a, C> {
     ///   (or Sigma2_Resume).
     pub async fn perform<M: ScHost>(
         matter: &M,
+        exchange: Exchange<'_>,
+        crypto: &'a C,
+        fab_idx: NonZeroU8,
+        peer_node_id: u64,
+        peer_mrp: Option<&PeerMrpParams>,
+    ) -> Result<(), Error> {
+        Self::perform_telling(
+            matter,
+            exchange,
+            crypto,
+            fab_idx,
+            peer_node_id,
+            peer_mrp,
+            || {},
+        )
+        .await
+    }
+
+    /// The same as [`Self::perform`], and calls `on_answer` as soon as the peer has taken
+    /// part in the handshake, which is then under way on both sides.
+    pub async fn perform_telling<M: ScHost>(
+        matter: &M,
         mut exchange: Exchange<'_>,
         crypto: &'a C,
         fab_idx: NonZeroU8,
         peer_node_id: u64,
         peer_mrp: Option<&PeerMrpParams>,
+        on_answer: impl FnOnce(),
     ) -> Result<(), Error> {
         // Step 1: Reserve a session slot
         let mut session = ReservedSession::reserve(exchange.transport(), crypto).await?;
@@ -288,6 +311,8 @@ impl<'a, C: Crypto + 'a> CaseInitiator<'a, C> {
             );
             return Err(status_error(&status));
         }
+
+        on_answer();
 
         // We only ever offer resumption when `case-resumption` is on, so a
         // spec-compliant responder never sends Sigma2_Resume otherwise; the

@@ -92,6 +92,16 @@ pub(crate) async fn known_room(tx: &mut PgConnection, id: Uuid) -> Result<Uuid> 
     room.ok_or(PluginsError::NotFound)
 }
 
+/// The room that is called like this, or a new one.
+pub(crate) async fn room_called(tx: &mut PgConnection, name: &str) -> Result<Uuid> {
+    takes_turn(tx).await?;
+    let name = name_of("room", name)?;
+    match read(tx).await?.rooms.iter().find(|room| is_same(&room.name, &name)) {
+        Some(room) => Ok(room.id),
+        None => Ok(make_room(tx, &name, None).await?),
+    }
+}
+
 // Their order
 
 /// The rank of something among others that comes after `at` of them. Nothing if nothing fits between two of them.

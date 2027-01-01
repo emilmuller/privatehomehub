@@ -1,0 +1,13 @@
+#!/bin/sh
+# If there is a file `ssh-key.pub` on the part of the card that other computers show, whoever has that key can sign in with
+# SSH. Without the file, SSH stays off.
+set -e
+key=/media/setup/ssh-key.pub
+if [ ! -s "$key" ]; then
+    systemctl disable --now ssh.service ssh.socket 2> /dev/null || true
+    exit 0
+fi
+install -d -m 700 /root/.ssh
+tr -d '\r' < "$key" | install -m 600 /dev/stdin /root/.ssh/authorized_keys
+ssh-keygen -A
+systemctl enable --now ssh.service

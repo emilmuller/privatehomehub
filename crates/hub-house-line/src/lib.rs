@@ -13,7 +13,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use hub_protocol::house::{
     AddDevice, Adding, AirReport, AskGraph, ByHand, Command, DeviceDetails, DeviceKind, Layout, NewFirmware,
-    PreviewMessage, PreviewStep,
+    OldAppliance, OldAutomation, PreviewMessage, PreviewStep,
 };
 use jiff::Timestamp;
 pub use line::{Caller, Door, Line, LineError, Reply, call};
@@ -95,9 +95,13 @@ pub enum Ask {
     /// for each connection. Only the hub itself may see that.
     Saved { backup: PathBuf, service: String },
     /// Takes over the devices, the network and the history out of it. The file isn't needed any longer after the answer,
-    /// which comes before all of the history is there. It has every [`OldAutomation`](hub_protocol::house::OldAutomation)
-    /// again, now with the devices that are here.
-    Import { backup: PathBuf },
+    /// which comes before all of the history is there. It is [`Imported`]. An older smart home only knows the first part of
+    /// that, and a hub that only wants this doesn't ask for `all`.
+    Import {
+        backup: PathBuf,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        all: bool,
+    },
     /// For a backup: a copy of the files that the smart home has open, which nobody else can read then, in this empty
     /// folder. They have the same names there. The answer is empty.
     Copy { to: PathBuf },
@@ -381,6 +385,29 @@ pub struct InCode {
     /// The same for rooms and floors. There, the hub knows the rest itself.
     pub rooms: BTreeMap<Uuid, String>,
     pub floors: BTreeMap<Uuid, String>,
+}
+
+/// What was in a backup and isn't a device, now with the devices that are here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Imported {
+    Automations(Vec<OldAutomation>),
+    /// Everything new in here has to be optional.
+    All {
+        #[serde(default)]
+        automations: Vec<OldAutomation>,
+        #[serde(default)]
+        appliances: Vec<OldAppliance>,
+    },
+}
+
+impl Imported {
+    pub fn into_parts(self) -> (Vec<OldAutomation>, Vec<OldAppliance>) {
+        match self {
+            Self::Automations(automations) => (automations, Vec::new()),
+            Self::All { automations, appliances } => (automations, appliances),
+        }
+    }
 }
 
 /// What goes over the line from the hub.

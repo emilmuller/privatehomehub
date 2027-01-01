@@ -867,9 +867,11 @@ impl Render for AutomationPage {
             .children(self.days(&inside, cx))
             .children(self.makes("Uses", &inside.automation.uses, cx))
             .child(self.code(&inside, cx));
-        let others =
-            div().flex().flex_col().gap(px(14.)).children(self.did(&inside, cx)).children(self.versions(&inside, cx));
-        let below = match is_wide {
+        let (did, versions) = (self.did(&inside, cx), self.versions(&inside, cx));
+        // A new one has done nothing yet, and then everything else gets the room.
+        let is_beside = is_wide && (did.is_some() || versions.is_some());
+        let others = div().flex().flex_col().gap(px(14.)).children(did).children(versions);
+        let below = match is_beside {
             true => div()
                 .flex()
                 .items_start()

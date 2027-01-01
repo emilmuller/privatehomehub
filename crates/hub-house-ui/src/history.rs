@@ -445,9 +445,12 @@ impl History {
         }
         let mut known: Vec<&Value> = Vec::new();
         let width = self.plot().size.width.as_f32();
-        let ends = graph.moments.iter().skip(1).map(|next| next.at.as_millisecond() as f64).chain([now()]);
+        // It can say the same several times, such as after each start of the hub.
+        let is_same = |a: &GraphMoment, b: &GraphMoment| a.value == b.value && a.is_gone == b.is_gone;
+        let runs: Vec<&GraphMoment> = graph.moments.chunk_by(is_same).map(|run| &run[0]).collect();
+        let ends = runs.iter().skip(1).map(|next| next.at.as_millisecond() as f64).chain([now()]);
         let mut blocks = Vec::new();
-        for (moment, end) in graph.moments.iter().zip(ends) {
+        for (moment, end) in runs.iter().zip(ends) {
             if moment.is_gone {
                 continue;
             }
@@ -476,12 +479,11 @@ impl History {
                             .size_full()
                             .flex()
                             .items_center()
-                            .px(px(8.))
                             .rounded(px(6.))
                             .overflow_hidden()
                             .bg(color.opacity(0.24))
                             .when(has_room, |this| {
-                                this.child(
+                                this.px(px(8.)).child(
                                     div()
                                         .min_w_0()
                                         .truncate()

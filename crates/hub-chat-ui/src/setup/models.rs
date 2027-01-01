@@ -70,15 +70,16 @@ fn place_sign(place: usize, cx: &App) -> impl IntoElement + use<> {
 impl Setup {
     /// All models, the best one first.
     pub(super) fn ranking(&self, settings: &AiSettings, cx: &Context<Self>) -> AnyElement {
+        // What is above the list waits until a dragged model is let go, or else the rows would move away from under it.
+        let is_own_order = models::is_own_order(settings);
         let settings = self.dragged.as_ref().map_or(settings, |(_, settings)| settings);
         // A hub that is older than this app has no ranking.
         if settings.models.len() < 2 || settings.ranking.is_none() {
             return self.models(settings, false, cx).into_any_element();
         }
-        let is_own_order = models::is_own_order(settings);
         let words = match is_own_order {
-            true => "Best first. Drag a model to change the order.",
-            false => "Best first, suggested by independent tests, size and price. Drag a model to change the order.",
+            true => "Best first. Drag to reorder.",
+            false => "Best first, suggested by independent tests, size and price. Drag to reorder.",
         };
         let reset =
             Button::new("reset-ranking", "Reset order").icon(Icon::Undo).on_click(cx.listener(|this, _, _, cx| {

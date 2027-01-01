@@ -9,7 +9,7 @@ use std::{
     net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6},
 };
 
-use hub_matter::{Controller, Datagram, Heard, Keys, KeysError, Place, Wire};
+use hub_matter::{Controller, Datagram, Heard, Keys, KeysError, Memory, Place, Wire};
 use hub_thread::{Host, Join, Network, Port, Socket, State as ThreadState, ThreadError};
 use tokio::sync::{mpsc, watch};
 
@@ -101,12 +101,16 @@ impl House {
     pub async fn open(
         keys: &Keys,
         known: &[Node],
-        gone: BTreeSet<u64>,
+        mut gone: BTreeSet<u64>,
         heard: mpsc::UnboundedSender<Heard>,
+        memory: Memory,
     ) -> Result<Self, HouseError> {
+        // That isn't a device. Home Assistant may still be running, and then it is there under the number that it had, which
+        // is the hub's own now.
+        gone.insert(keys.node());
         let (to_devices, goes) = mpsc::unbounded_channel();
         let (came, from_devices) = mpsc::unbounded_channel();
-        let devices = Controller::start(keys, Wire { to_devices, from_devices }, heard)?;
+        let devices = Controller::start_with(keys, Wire { to_devices, from_devices }, heard, memory)?;
         for node in known {
             devices.follow(node.number, node.last_event);
         }

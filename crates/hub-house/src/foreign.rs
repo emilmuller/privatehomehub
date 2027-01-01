@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hub_protocol::house::{Link, Meaning, OldAutomation, OldKind, OtherSystem};
 use serde_json::{Value as Json, json};
 
-use crate::Entity;
+use crate::{Entity, lamps::Registry};
 
 /// They come with Home Assistant, or are no devices.
 const NOT_ONE: &[&str] = &[
@@ -245,11 +245,11 @@ fn said(kind: OldKind) -> &'static str {
     }
 }
 
-fn text<'a>(of: &'a Json, name: &str) -> &'a str {
+pub(crate) fn text<'a>(of: &'a Json, name: &str) -> &'a str {
     of[name].as_str().unwrap_or_default()
 }
 
-fn list<'a>(file: &'a Json, name: &str) -> impl Iterator<Item = &'a Json> {
+pub(crate) fn list<'a>(file: &'a Json, name: &str) -> impl Iterator<Item = &'a Json> {
     file["data"][name].as_array().into_iter().flatten()
 }
 
@@ -341,6 +341,8 @@ struct Named<'a> {
     what: String,
     /// The part of a device that it is here.
     part: Option<String>,
+    /// The parts that a helper is made of here, if there are several.
+    parts: Vec<String>,
     /// How it works, for a helper.
     how: Option<&'a Json>,
 }
@@ -349,10 +351,12 @@ impl<'a> Names<'a> {
     fn new(files: &'a Files, part_of: impl Fn(u64, u16) -> Option<String>) -> Self {
         let mut all = HashMap::new();
         let mut called = HashMap::new();
+        let registry = Registry::new(files);
         for device in list(&files.devices, "devices") {
             let name = device["name_by_user"].as_str().or(device["name"].as_str()).unwrap_or_default();
             called.insert(text(device, "id"), name);
-            all.insert(text(device, "id"), Named { what: format!("the device “{name}”"), part: None, how: None });
+            let what = format!("the device “{name}”");
+            all.insert(text(device, "id"), Named { what, part: None, parts: Vec::new(), how: None });
         }
         for entity in list(&files.entities, "entities") {
             let (id, from) = (text(entity, "entity_id"), text(entity, "platform"));
@@ -377,7 +381,9 @@ impl<'a> Names<'a> {
             let matter = Some(text(entity, "unique_id")).filter(|_| from == "matter");
             let part = matter.and_then(|unique| Entity::read(id, unique));
             let part = part.and_then(|one| part_of(one.node, one.attribute.endpoint));
-            let named = Named { what: format!("{what}, from {}", name_of(from)), part, how };
+            let mut parts = registry.parts(entity, &part_of);
+            let only = if parts.len() == 1 { parts.pop() } else { None };
+            let named = Named { what: format!("{what}, from {}", name_of(from)), part: part.or(only), parts, how };
             // An automation that was made in the app names the entity by its id.
             all.insert(text(entity, "id"), named.clone());
             all.insert(id, named);
@@ -401,7 +407,8 @@ impl<'a> Names<'a> {
                     Some(how) => format!("{}: {how}", named.what),
                     None => named.what.clone(),
                 };
-                found.push(Meaning { name: name.to_owned(), what, part: named.part.clone() });
+                let (part, parts) = (named.part.clone(), named.parts.clone());
+                found.push(Meaning { name: name.to_owned(), what, part, parts });
                 texts.extend(how);
             }
         }

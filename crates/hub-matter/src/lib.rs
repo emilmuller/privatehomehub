@@ -18,6 +18,7 @@ mod controller;
 mod firmware;
 mod invite;
 mod keys;
+mod memory;
 #[cfg(feature = "pretend")]
 pub mod pretend;
 mod radio;
@@ -45,6 +46,7 @@ pub use firmware::{Firmware, UpdateError, UpdateStep};
 pub use hub_matter_standard::Value;
 pub use invite::Invitation;
 pub use keys::{Keys, KeysError};
+pub use memory::Memory;
 pub use report::{Attribute, Clock, Happened, Priority, Said, Where};
 pub use wire::{Datagram, Pace, Place, Wire, name_of, node_of};
 

@@ -8294,10 +8294,13 @@ name = "hub-current"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "hub-keeper",
  "hub-setup",
  "hub-stamp",
  "serde",
  "serde_json",
+ "tracing",
+ "tracing-subscriber",
  "windows 0.62.2",
 ]
 
@@ -9870,6 +9873,7 @@ dependencies = [
  "blitz-paint",
  "blitz-traits",
  "bytes",
+ "fontique",
  "futures",
  "hub-tasks",
  "image",
@@ -10166,6 +10170,7 @@ dependencies = [
  "hub-matter",
  "jiff 1.1.1",
  "serde_json",
+ "tar",
  "tokio",
 ]
 

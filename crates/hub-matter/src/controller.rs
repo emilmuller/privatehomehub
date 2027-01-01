@@ -36,11 +36,13 @@ use tokio::{
     sync::{Mutex, Notify, Semaphore, mpsc, oneshot, watch},
     time::{Instant, sleep, sleep_until, timeout},
 };
+use zeroize::Zeroizing;
 
 use crate::{
-    AddError, Attribute, Firmware, Happened, Invitation, Keys, KeysError, New, Pace, Place, Random, Said, Step,
+    AddError, Attribute, Firmware, Happened, Invitation, Keys, KeysError, Memory, New, Pace, Place, Random, Said, Step,
     UpdateError, UpdateStep, Value, Where, Wire,
     firmware::Offers,
+    memory,
     radio::Radio,
     report::Report,
     talk::{self, Command},
@@ -67,6 +69,16 @@ const BEGIN_ANYWAY: Duration = Duration::from_secs(8);
 
 /// A device that has said something in this time has its power.
 const JUST_NOW: Duration = Duration::from_secs(2);
+
+/// A device that is in the middle of saying everything says the next piece within this time, also one that sleeps
+/// otherwise. After a few seconds without an answer it gives up and never goes on, so waiting longer is for nothing.
+const NEXT_PIECE: Duration = Duration::from_secs(15);
+
+/// A device that has begun to prove who it is waits this long for the end of it at most, and is busy until then.
+const ONCE_BEGUN: Duration = Duration::from_secs(60);
+/// When to ask a busy device again, and for how long.
+const WHILE_BUSY: Duration = Duration::from_secs(5);
+const BUSY_AT_MOST: Duration = Duration::from_secs(90);
 
 /// Why something didn't work.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
@@ -218,6 +230,16 @@ pub struct Controller {
 impl Controller {
     /// Starts on a thread of its own. What devices say goes to `heard`.
     pub fn start(keys: &Keys, wire: Wire, heard: mpsc::UnboundedSender<Heard>) -> Result<Self, KeysError> {
+        Self::start_with(keys, wire, heard, Memory::default())
+    }
+
+    /// The same, with what was remembered of the devices before.
+    pub fn start_with(
+        keys: &Keys,
+        wire: Wire,
+        heard: mpsc::UnboundedSender<Heard>,
+        memory: Memory,
+    ) -> Result<Self, KeysError> {
         let (jobs, asked) = mpsc::unbounded_channel();
         let keys = keys.clone();
         let (began, begins) = std::sync::mpsc::channel();
@@ -233,12 +255,16 @@ impl Controller {
                 Err(error) => return drop(began.send(Err(error))),
             };
             let _ = began.send(Ok(()));
+            matter.with_state(|state| {
+                memory::read(&memory.known).into_iter().for_each(|one| state.resumption.insert_or_update(one));
+            });
             let (devices, begins) = (RefCell::default(), Semaphore::new(BEGIN_TOGETHER));
             let (radio, to_radio) = Radio::new();
             let out = Out { to_devices: wire.to_devices, to_radio };
             let from = In::new(wire.from_devices, radio.pieces.clone());
             let (crypto, offers) = (crate::crypto(), Offers::default());
-            let home = Home { matter: &matter, crypto, keys, index, heard, devices, begins, radio, offers };
+            let keep = memory.keep;
+            let home = Home { matter: &matter, crypto, keys, index, heard, devices, begins, radio, offers, keep };
             runtime.block_on(home.run(out, from, asked));
         };
         // Matter keeps all its connections in one piece, which is big while it is made.
@@ -414,6 +440,7 @@ pub(crate) struct Home<'a, C> {
     begins: Semaphore,
     pub radio: Radio,
     pub offers: Offers,
+    keep: Box<dyn Fn(Zeroizing<Vec<u8>>) + Send>,
 }
 
 impl<C: Crypto> Home<'_, C> {
@@ -424,6 +451,7 @@ impl<C: Crypto> Home<'_, C> {
         for _ in 0..LISTENERS {
             working.push(home.listen().boxed_local());
         }
+        working.push(home.remember().boxed_local());
         loop {
             tokio::select! {
                 ended = &mut transport => {
@@ -499,7 +527,19 @@ impl<C: Crypto> Home<'_, C> {
             device.subscription.set(None);
             device.news.notify_one();
         }
-        self.matter.with_state(|state| state.sessions.remove_case_for_peer(self.index, node));
+        self.matter.with_state(|state| {
+            state.sessions.remove_case_for_peer(self.index, node);
+            state.resumption.remove_by_peer(self.index, node);
+        });
+        self.matter.transport().notify_resumption_dirty();
+    }
+
+    /// Passes on what both sides need to go on after a restart, whenever it changes.
+    async fn remember(&self) {
+        loop {
+            self.matter.transport().wait_resumption_dirty().await;
+            (self.keep)(self.matter.with_state(|state| memory::write(state.resumption.iter())));
+        }
     }
 
     pub fn device(&self, node: u64) -> Rc<Device> {
@@ -566,34 +606,47 @@ impl<C: Crypto> Home<'_, C> {
     /// A message without an answer is sent again after longer and longer breaks. So a device that sleeps, or that is only
     /// just back, would often be there for a minute until it hears the next one. That's why another try begins meanwhile,
     /// and right away when the device says that it is there. The first one that gets through counts.
+    ///
+    /// Once the device has begun to answer one of them, it's busy for everybody else until that has worked out or it has
+    /// waited long enough. So that one gets all the time it needs, and no other begins.
     async fn prove(&self, device: &Device) -> Result<(), MatterError> {
         let mut place = device.place.subscribe();
         let now = (*place.borrow_and_update()).ok_or(MatterError::NotFound)?;
         let (first, again) = (Instant::now(), another_try(now.pace));
-        let late = first + patience(now.pace);
+        let mut late = first + patience(now.pace);
+        let has_begun = Cell::new(false);
         let (mut tries, mut count, mut next, mut last) = (FuturesUnordered::new(), 0_u32, first, MatterError::Silent);
         loop {
             tokio::select! {
                 () = sleep_until(next) => {
-                    count += 1;
-                    tracing::debug!(node = device.node, count, "Connecting to a device");
-                    // The next one is on its way long before this one ends.
-                    tries.push(timeout(again * 2, self.prove_once(device, now)).map(|done| match done {
-                        Ok(done) => done,
-                        Err(_) => Err(MatterError::Silent),
-                    }));
                     next = Instant::now() + again;
-                }
-                Some(done) = tries.next() => match done {
-                    Ok(()) => {
-                        let took = first.elapsed().as_secs_f32();
-                        tracing::debug!(node = device.node, count, took, "A device has proved who it is");
-                        return Ok(());
+                    if !has_begun.get() {
+                        count += 1;
+                        tracing::debug!(node = device.node, count, "Connecting to a device");
+                        // The next one is on its way long before this one ends.
+                        tries.push(self.prove_once(device, now, again * 2, &has_begun));
                     }
-                    Err(problem) if tries.is_empty() => return Err(problem),
-                    // The others may still get through. It can also say that it's busy with one of them.
-                    Err(problem) => last = problem,
-                },
+                }
+                Some(done) = tries.next() => {
+                    let (problem, had_begun) = match done {
+                        Ok(()) => {
+                            let took = first.elapsed().as_secs_f32();
+                            tracing::debug!(node = device.node, count, took, "A device has proved who it is");
+                            return Ok(());
+                        }
+                        Err(ended) => ended,
+                    };
+                    if problem == MatterError::Busy {
+                        // It's busy with one of the others, or still waits for one that nobody here knows any more.
+                        next = Instant::now() + WHILE_BUSY;
+                        late = late.max(first + BUSY_AT_MOST);
+                    } else if had_begun {
+                        next = Instant::now();
+                    } else if tries.is_empty() && last != MatterError::Busy {
+                        return Err(problem);
+                    }
+                    last = problem;
+                }
                 changed = place.changed() => {
                     // Waiting for an answer from where it no longer is would take long.
                     if changed.is_err() || place.borrow_and_update().is_none_or(|place| place.address != now.address) {
@@ -601,17 +654,50 @@ impl<C: Crypto> Home<'_, C> {
                     }
                     next = next.min(Instant::now());
                 }
-                () = sleep_until(late) => return Err(last),
+                () = sleep_until(late) => match has_begun.get() {
+                    true => late = Instant::now() + WHILE_BUSY,
+                    false => return Err(last),
+                },
             }
         }
     }
 
-    async fn prove_once(&self, device: &Device, place: Place) -> Result<(), MatterError> {
+    /// One try, which ends after `longest` unless the device has begun to answer until then. If it fails, this says
+    /// whether the device had.
+    async fn prove_once(
+        &self,
+        device: &Device,
+        place: Place,
+        longest: Duration,
+        has_begun: &Cell<bool>,
+    ) -> Result<(), (MatterError, bool)> {
         let to = Address::Udp(place.address);
-        let exchange = Exchange::initiate_plaintext(self.matter.transport(), &self.crypto, to).await?;
         let pace = PeerMrpParams::from(place.pace);
-        CaseInitiator::perform(self.matter, exchange, &self.crypto, self.index, device.node, Some(&pace)).await?;
-        Ok(())
+        let (answered, is_this) = (Notify::new(), Cell::new(false));
+        let prove = async {
+            let exchange = Exchange::initiate_plaintext(self.matter.transport(), &self.crypto, to).await?;
+            let on_answer = || {
+                has_begun.set(true);
+                is_this.set(true);
+                answered.notify_one();
+            };
+            let (crypto, node) = (&self.crypto, device.node);
+            CaseInitiator::perform_telling(self.matter, exchange, crypto, self.index, node, Some(&pace), on_answer)
+                .await
+        };
+        let mut prove = pin!(prove);
+        let done = tokio::select! {
+            done = &mut prove => done.map_err(MatterError::from),
+            () = answered.notified() => match timeout(patience(place.pace).min(ONCE_BEGUN), prove).await {
+                Ok(done) => done.map_err(MatterError::from),
+                Err(_) => Err(MatterError::Silent),
+            },
+            () = sleep(longest) => Err(MatterError::Silent),
+        };
+        if is_this.get() {
+            has_begun.set(false);
+        }
+        done.map_err(|problem| (problem, is_this.get()))
     }
 
     /// Does something with a device that takes one conversation, within its time.
@@ -766,8 +852,7 @@ impl<C: Crypto> Home<'_, C> {
         let all_events = [EventPath { is_urgent: Some(true), ..EventPath::default() }];
         let after = device.last_event.get().map(|number| EventFilter { node: None, event_min: Some(number + 1) });
         let exchange = self.talk(device).await?;
-        // All values of a device are many messages, so this has more time than anything else.
-        let limit = patience(pace) * 4;
+        let began = Instant::now();
         let subscribe = async {
             let mut report = Report::default();
             let request = exchange.subscribe_with(|request| {
@@ -777,19 +862,20 @@ impl<C: Crypto> Home<'_, C> {
                 let request = request.attr_requests_from(&everything)?.event_requests_from(&all_events)?;
                 request.event_filters_from(after.as_slice())?.fabric_filtered(false)?.end()
             });
-            let mut piece = request.await?;
+            let mut piece = timeout(patience(pace), request).await.map_err(|_| MatterError::Silent)??;
             loop {
                 report.add(&piece.response()?)?;
                 self.is_there(device);
-                match piece.complete().await? {
+                match timeout(NEXT_PIECE, piece.complete()).await.map_err(|_| MatterError::Silent)?? {
                     SubscribeOutcome::NextChunk(next) => piece = next,
                     SubscribeOutcome::Established(done) => return Ok((report, done)),
                 }
             }
         };
-        let done = timeout(limit, subscribe).await.unwrap_or(Err(MatterError::Silent));
+        let done: Result<_, MatterError> = subscribe.await;
         let (report, done) = done.inspect_err(|problem| {
-            if *problem == MatterError::Silent {
+            // One that has just said something knows who we are. Proving it again would take long.
+            if *problem == MatterError::Silent && device.last_heard.get() < began {
                 self.forget_session(device);
             }
         })?;

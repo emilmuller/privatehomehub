@@ -1,6 +1,6 @@
 use std::{io, path::Path, pin::pin};
 
-use hub_keeper::{Beside, HAS_SMART_HOME, SMART_HOME, Update};
+use hub_keeper::{Beside, Environment, HAS_SMART_HOME, SMART_HOME, Update};
 use tokio::sync::oneshot;
 
 use crate::{Config, Hub, control::Control, programs, trial, write_private};
@@ -71,7 +71,7 @@ pub async fn run(config: &Config, started: impl Fn(&Hub)) -> anyhow::Result<End>
 fn keep_smart_home(data: &Path) -> Option<Beside> {
     let program = hub_keeper::beside(&hub_keeper::file_name(SMART_HOME))?;
     let is_missing = std::env::var_os(HAS_SMART_HOME).is_none();
-    is_missing.then(|| Beside::keep(program, vec![format!("--data={}", data.display())]))
+    is_missing.then(|| Beside::keep(program, vec![format!("--data={}", data.display())], Environment::new()))
 }
 
 /// If the hub can't start, an app on this computer can say why.

@@ -30,7 +30,7 @@ use std::{
 pub use aside::Aside;
 pub use beside::Beside;
 pub use files::{remove, rename};
-pub use keep::{Asked, HAS_SMART_HOME, KEPT, Quit, UPDATE, ask_to_stop, is_kept, keep, wait_until_gone};
+pub use keep::{Asked, Environment, HAS_SMART_HOME, KEPT, Quit, UPDATE, ask_to_stop, is_kept, keep, wait_until_gone};
 pub use update::{State, Step, Update, why_not_started};
 
 /// The program that keeps the hub running. It is replaced last, by itself.

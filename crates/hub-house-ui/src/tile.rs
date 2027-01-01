@@ -134,7 +134,7 @@ impl RenderOnce for DeviceTile {
         };
         let shines = motion::follow(SharedString::from(format!("{key} shines")), shines, motion::USUAL, window, cx);
         let sign = signs::badge(&device, px(34.), &style);
-        let tools = div().flex().items_center().gap(px(2.)).children(tools(&device, cx));
+        let tools = div().h(px(30.)).flex().items_center().gap(px(2.)).children(tools(&device, cx));
         let text = div()
             .relative()
             .flex()
@@ -182,7 +182,7 @@ impl RenderOnce for DeviceTile {
             .id(key.clone())
             .group(key.clone())
             .role(Role::Button)
-            .aria_label(format!("{}. {said}", device.name))
+            .aria_label(format!("{}. {}", device.name, trouble.unwrap_or_else(|| house::how(&device, region()).into())))
             .relative()
             .h(px(HIGH))
             .min_w_0()
@@ -259,6 +259,10 @@ fn tools(device: &Rc<Device>, cx: &App) -> Vec<AnyElement> {
                 tools.push(colder.into_any_element());
                 tools.push(div().text_strong(&style).child(target).into_any_element());
                 tools.push(warmer.into_any_element());
+                return tools;
+            }
+            DeviceKind::Setting if let Some(mode) = controls::mode(device) => {
+                tools.push(div().min_w_0().child(mode).into_any_element());
                 return tools;
             }
             DeviceKind::Media if device.can("next") && device.state.as_deref() == Some("playing") => {

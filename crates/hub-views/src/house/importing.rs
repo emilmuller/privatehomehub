@@ -1,8 +1,9 @@
 //! What there is in a backup of Home Assistant, and what becomes of it here.
 
-use hub_protocol::house::{InBackup, Link, OldKind, OtherSystem, WaitingAutomation};
+use hub_protocol::house::{DeviceKind, InBackup, Link, OldAppliance, OldKind, OtherSystem, WaitingAutomation};
+use hub_words::listed_in_short;
 
-use super::heating::names;
+use super::{Type, heating::names};
 
 /// More names than this don't help anybody to recognize their home.
 const NAMES: usize = 4;
@@ -14,6 +15,8 @@ pub enum FoundKind {
     Network,
     History,
     Automations,
+    /// Lamps and everything else that isn't smart itself. People choose them, so they only are here after the import.
+    Appliances,
     /// Another system that a plugin can connect with once somebody signs in.
     Plugin,
     /// One that is connected, or will be with the import.
@@ -106,7 +109,10 @@ pub fn in_backup(backup: &InBackup) -> Vec<Found> {
     let automations = (!backup.automations.is_empty()).then(|| Found {
         kind: FoundKind::Automations,
         title: all_automations(backup),
-        about: "The assistant can set them up for you after the import".into(),
+        about: match backup.automations.len() {
+            1 => "The assistant can set it up for you after the import".into(),
+            _ => "The assistant can set them up for you after the import".into(),
+        },
     });
     let first = [devices, network, history, automations].into_iter().flatten();
     // What works comes first.
@@ -133,6 +139,68 @@ pub fn before_import(backup: &InBackup) -> Option<String> {
     let antenna = " Then connect the Thread antenna to the computer that your hub runs on.";
     let antenna = if backup.has_network { antenna } else { "" };
     has_devices(backup).then(|| format!("Only one of them can control your devices.{antenna}"))
+}
+
+/// The lamps and appliances that are selected at first.
+pub fn sure_ones(backup: &InBackup) -> Vec<String> {
+    backup.appliances.iter().filter(|one| one.is_sure).map(|one| one.key.clone()).collect()
+}
+
+/// Selects one of them, or takes it back. Two that the same bulb controls can't both be selected.
+pub fn select(backup: &InBackup, chosen: &mut Vec<String>, key: &str) {
+    if let Some(at) = chosen.iter().position(|one| one == key) {
+        chosen.remove(at);
+        return;
+    }
+    let one = |key: &str| backup.appliances.iter().find(|one| one.key == key);
+    let Some(new) = one(key) else { return };
+    chosen.retain(|other| !one(other).is_some_and(|other| other.shares_with(new)));
+    chosen.push(key.to_owned());
+}
+
+/// The name of the icon of one of them.
+pub fn icon_of(one: &OldAppliance) -> &'static str {
+    let exact = Type::of(one.kind, one.what.as_deref()).or_else(|| Type::of(one.kind, None));
+    exact.or_else(|| Type::of(DeviceKind::Light, None)).map_or("idea", |one| one.icon)
+}
+
+/// What controls one of them.
+pub fn controlled_by(one: &OldAppliance) -> String {
+    match &one.parts[..] {
+        [only] if only.what.trim() == one.name.trim() => "Controlled by a device with the same name".into(),
+        parts => {
+            let names: Vec<&str> = parts.iter().map(|part| part.what.as_str()).collect();
+            format!("Controlled by {}", listed_in_short(&names))
+        }
+    }
+}
+
+/// What people read below all of them.
+pub fn about_appliances(backup: &InBackup) -> String {
+    let about = "Home Assistant shows these instead of the plugs and bulbs that control them.";
+    match backup.appliances.iter().all(|one| one.is_sure) {
+        true => about.into(),
+        false => {
+            format!("{about} Select a group only if it's one lamp, because it can also be all the lamps in a room.")
+        }
+    }
+}
+
+/// The ones that were imported, once it's done.
+pub fn imported_appliances(backup: &InBackup) -> Option<Found> {
+    let count = backup.appliances.len();
+    (count > 0).then(|| Found {
+        kind: FoundKind::Appliances,
+        title: match &backup.appliances[..] {
+            [only] => only.name.clone(),
+            all if all.iter().all(|one| one.kind == DeviceKind::Light) => format!("{count} lamps"),
+            _ => format!("{count} lamps and appliances"),
+        },
+        about: match count {
+            1 => "Shown in Smart home as soon as a device that controls it is online".into(),
+            _ => "Each one is shown in Smart home as soon as a device that controls it is online".into(),
+        },
+    })
 }
 
 /// What is said about it once it's done.
@@ -192,7 +260,7 @@ pub fn ask_to_set_up(one: &WaitingAutomation) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::house::OldAutomation;
+    use hub_protocol::house::{Meaning, OldAutomation};
 
     use super::*;
 
@@ -207,7 +275,7 @@ mod tests {
             has_history: false,
             automations: vec![old(OldKind::Thermostat), old(OldKind::Automation), old(OldKind::Thermostat)],
             others: vec![system("Sonos", Link::Unknown), system("MELCloud", Link::SignIn)],
-            problem: None,
+            ..InBackup::default()
         }
     }
 
@@ -220,6 +288,43 @@ mod tests {
         assert_eq!(found[0].about, "Lamp, Plug, Blind, Button, 2 more");
         assert_eq!(found[4].kind, FoundKind::Unknown);
         assert!(before_import(&home()).unwrap().contains("antenna"));
+    }
+
+    #[test]
+    fn people_choose_which_group_is_a_lamp() {
+        let one = |name: &str, parts: &[&str], is_sure| {
+            let part =
+                |name: &&str| Meaning { name: format!("light.{name}"), what: (*name).into(), ..Meaning::default() };
+            let parts = parts.iter().map(part).collect();
+            OldAppliance {
+                key: name.into(),
+                name: name.into(),
+                kind: DeviceKind::Light,
+                parts,
+                is_sure,
+                ..Default::default()
+            }
+        };
+        let appliances = vec![
+            one("Floor lamp", &["Floor lamp"], true),
+            one("Chandelier", &["1", "2"], false),
+            one("Hall", &["Floor lamp", "1", "2"], false),
+        ];
+        let backup = InBackup { appliances, ..home() };
+        let mut chosen = sure_ones(&backup);
+        assert_eq!(chosen, ["Floor lamp"]);
+        select(&backup, &mut chosen, "Chandelier");
+        assert_eq!(chosen, ["Floor lamp", "Chandelier"]);
+        select(&backup, &mut chosen, "Hall");
+        assert_eq!(chosen, ["Hall"], "each bulb is only in one lamp");
+        select(&backup, &mut chosen, "Hall");
+        assert!(chosen.is_empty());
+        let told: Vec<String> = backup.appliances.iter().map(controlled_by).collect();
+        let same = "Controlled by a device with the same name";
+        assert_eq!(told, [same, "Controlled by 1 and 2", "Controlled by Floor lamp, 1 and 2"]);
+        assert!(about_appliances(&backup).contains("only if it's one lamp"));
+        assert_eq!(imported_appliances(&backup).unwrap().title, "3 lamps");
+        assert_eq!(imported_appliances(&home()), None);
     }
 
     #[test]
