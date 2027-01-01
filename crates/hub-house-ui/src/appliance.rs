@@ -10,15 +10,15 @@ use hub_client::{
     protocol::house::{ChangeAppliance, Device, DeviceKind, NewAppliance, Role as Does},
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Choice, Field, FormGroup, FormOption, Icon, Kind, Link, Notice, Picked, Reachable,
-    StyledText, Tone, close_dialog, close_dialog_then, dialog_buttons, dialog_content_above, form_block,
-    form_clickable, form_name, high, motion::Appears, open_dialog, region, smooth,
+    ActiveStyle, Button, CARD_EDGE, Field, FormGroup, FormOption, Icon, Kind, Link, Notice, Reachable, StyledText,
+    Tone, close_dialog, close_dialog_then, dialog_buttons, dialog_content_above, form_block, form_clickable, form_name,
+    high, motion::Appears, open_dialog, region, smooth,
 };
-use hub_views::house::{self, TYPES, Type, appliances_before, effect, groups, made_of, noun};
+use hub_views::house::{self, TYPES, Type, appliances_before, effect, made_of, noun};
 use uuid::Uuid;
 
 use crate::{
-    arrange::{OTHER_ROOMS, may_arrange, named},
+    arrange::{choice_of_room, may_arrange, named},
     controls, signs,
     state::House,
 };
@@ -354,28 +354,15 @@ impl Form {
         let sign = div().flex().flex_none().items_center().justify_center().size(px(36.)).child(icon);
         let layout = self.house.read(cx).layout();
         let now = self.room(all);
-        let (mut rooms, mut options) = (vec![None], vec![Picked::from("No room")]);
-        for (floor, on) in groups(&layout) {
-            for (index, room) in on.into_iter().enumerate() {
-                let option = Picked::from(room.name.clone());
-                let heading = floor.map_or(OTHER_ROOMS, |floor| &floor.name).to_owned();
-                let begins = index == 0 && !layout.floors.is_empty();
-                options.push(if begins { option.heading(heading) } else { option });
-                rooms.push(Some(room.id));
-            }
-        }
-        let selected = rooms.iter().position(|room| *room == now);
         let this = cx.weak_entity();
-        let pick = move |index: usize, _: &mut Window, cx: &mut App| {
-            let room = rooms.get(index).copied().flatten();
-            _ = this.update(cx, |this: &mut Self, cx| {
+        let room = choice_of_room(&layout, now, move |room, _, cx| {
+            _ = this.update(cx, |this, cx| {
                 (this.room, this.is_room_chosen) = (room, true);
                 cx.notify();
             });
-        };
-        let room = Choice::new("room", options, selected).label("Room").on_pick(pick);
+        });
         let name = form_name(sign, Field::new(&self.name, "Name"));
-        Some(FormGroup::new().child(name).children((!layout.rooms.is_empty()).then_some(room)))
+        Some(FormGroup::new().child(name).children(room))
     }
 
     /// Everything that it can be, as pictures.

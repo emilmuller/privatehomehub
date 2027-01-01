@@ -14,8 +14,8 @@ use hub_client::{
     protocol::house::{ChangeDevice, ChangeFloor, ChangeRoom, Device, Floor, Layout, NewFloor, NewRoom, Room},
 };
 use hub_ui::{
-    ActiveStyle, AskName, Button, Field, FormGroup, FormOption, Icon, Kind, OnGlass, Picked, StyledText, close_dialog,
-    dialog_buttons, dialog_content, glass, high, in_order, open_dialog, open_menu, open_one_beside,
+    ActiveStyle, AskName, Button, Choice, Field, FormGroup, FormOption, Icon, Kind, OnGlass, Picked, StyledText,
+    close_dialog, dialog_buttons, dialog_content, glass, high, in_order, open_dialog, open_menu, open_one_beside,
 };
 use hub_views::house::{Over, arranged, dragged, groups, ideas, name_of_thing, place_in, things};
 use uuid::Uuid;
@@ -45,6 +45,29 @@ const SEARCH: &str = "Search devices";
 /// Whether this person can change which floors and rooms there are.
 pub fn may_arrange(cx: &mut App) -> bool {
     add::may_add(cx) && House::of(cx).read(cx).has_layout()
+}
+
+/// Lets somebody choose the room of something new, as a line of a form. None if there are no rooms yet.
+pub fn choice_of_room(
+    layout: &Layout,
+    now: Option<Uuid>,
+    on_pick: impl Fn(Option<Uuid>, &mut Window, &mut App) + 'static,
+) -> Option<Choice> {
+    let (mut rooms, mut options) = (vec![None], vec![Picked::from("No room")]);
+    for (floor, on) in groups(layout) {
+        for (index, room) in on.into_iter().enumerate() {
+            let option = Picked::from(room.name.clone());
+            let heading = floor.map_or(OTHER_ROOMS, |floor| &floor.name).to_owned();
+            let begins = index == 0 && !layout.floors.is_empty();
+            options.push(if begins { option.heading(heading) } else { option });
+            rooms.push(Some(room.id));
+        }
+    }
+    let selected = rooms.iter().position(|room| *room == now);
+    let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+        on_pick(rooms.get(index).copied().flatten(), window, cx);
+    };
+    (!layout.rooms.is_empty()).then(|| Choice::new("room", options, selected).label("Room").on_pick(pick))
 }
 
 /// Opens the window with all floors and rooms, or the one that is open already.
