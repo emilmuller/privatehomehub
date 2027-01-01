@@ -63,6 +63,8 @@ pub enum Fault {
     None,
     /// It has no power, or is out of reach.
     Silent,
+    /// It hears everything, but nobody hears it.
+    Mute,
     /// Each of its messages takes this long, in each direction.
     Slow(Duration),
     /// So many of a hundred messages don't arrive.
@@ -89,12 +91,13 @@ impl Way {
     fn takes(&mut self, message: &[u8], is_to_device: bool) -> Option<Duration> {
         match self.fault {
             Fault::Silent => None,
+            Fault::Mute if !is_to_device => None,
             Fault::Loses(share) if Random.next_u32() % 100 < share.into() => None,
             Fault::LosesEachOnce if message.len() > 100 && self.sent.insert((is_to_device, message[..8].into())) => {
                 None
             }
             Fault::Slow(time) => Some(time),
-            Fault::None | Fault::Loses(_) | Fault::LosesEachOnce => Some(Duration::ZERO),
+            Fault::None | Fault::Mute | Fault::Loses(_) | Fault::LosesEachOnce => Some(Duration::ZERO),
         }
     }
 }

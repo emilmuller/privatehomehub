@@ -88,7 +88,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         println!("{:?}", before.traffic);
     }
-    network.leave().await;
+    network.stop().await;
     println!("Left the network");
     Ok(())
 }

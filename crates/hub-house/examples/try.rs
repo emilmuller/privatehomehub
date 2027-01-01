@@ -275,7 +275,7 @@ async fn main() -> Result<(), Failed> {
         let after = test.read(node, &what).await;
         test.say(node, &format!("before {before:?}, after {after:?}\n"));
     }
-    thread.leave().await;
+    thread.stop().await;
     println!("{:>6.1} s  Left the network", start.elapsed().as_secs_f32());
     Ok(())
 }
