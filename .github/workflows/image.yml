@@ -10,6 +10,9 @@ on:
       card:
         description: "Number of a run that has the card already, if only how it is tried has changed"
         type: string
+      way:
+        description: "Try only this one: card, own or stick, see image/try.sh"
+        type: string
   # By release.yml, with the programs of that version.
   workflow_call:
     inputs:
@@ -83,11 +86,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { way: card, name: run from the card }
-          - { way: own, name: install on the computer's own storage }
-          - { way: stick, name: install from a stick instead of Home Assistant }
-    name: ${{ matrix.name }}
+        # From the card, onto the computer's own storage, and from a stick instead of Home Assistant.
+        way: ${{ fromJSON(inputs.way && format('["{0}"]', inputs.way) || '["card", "own", "stick"]') }}
+    name: try ${{ matrix.way }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     steps:
