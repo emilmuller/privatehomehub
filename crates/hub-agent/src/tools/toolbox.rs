@@ -136,7 +136,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: DATA,
-        about: "everything else that they keep track of, in databases: read, add and change it with SQL",
+        about: "everything else that they keep track of: read, add and change it with SQL",
         tools: &[
             <data::DescribeData as Job>::NAME,
             <data::Query as Job>::NAME,
@@ -211,7 +211,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "assistant",
-        about: "yourself: name, models and costs, what you do unasked, renaming and deleting conversations",
+        about: "yourself: name, models, costs, what you do unasked, renaming and deleting chats",
         tools: &[of(deeds::ASSISTANT)],
         guides: &[],
         kinds: &[],
@@ -262,7 +262,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: FILES,
-        about: "organize, rename, save, attach and like photos, videos and files, also those from emails and chats",
+        about: "organize, rename, save, attach and like photos, videos and files, also from emails and chats",
         tools: &[
             <library::ChangeFiles as Job>::NAME,
             <library::ArrangePhotos as Job>::NAME,
@@ -274,7 +274,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: HOUSE,
-        about: "lights, heating, locks and other devices: control, add, share, update and remove them, look for problems. Also what plugins do",
+        about: "lights, heating, locks and other devices: use, add, share, update, remove, find problems. Also plugins",
         tools: &[
             <house::UseDevices as Job>::NAME,
             <device::LookAtDevice as Job>::NAME,
@@ -286,7 +286,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: AUTOMATIONS,
-        about: "what the house does by itself: rules for devices, house modes and virtual devices",
+        about: "what the house does by itself: rules, modes, virtual devices",
         tools: &[
             <automation::OpenAutomations as Job>::NAME,
             <automation::SaveAutomationJob as Job>::NAME,
@@ -297,7 +297,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "map",
-        about: "weather, places, businesses and directions, and where people are now",
+        about: "weather, places, businesses, directions, and where people are now",
         tools: &[<map::FindPlaces as Job>::NAME, <whereabouts::WhereAreThey as Job>::NAME, of(deeds::PLACES)],
         guides: &[],
         kinds: &["event", "place"],
@@ -322,7 +322,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: PLUGINS,
-        about: "connect another service, or a smart home that runs elsewhere, such as Home Assistant",
+        about: "connect another service or smart home, such as Home Assistant",
         tools: &[<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME],
         guides: &[Guide::Building],
         kinds: &[],
