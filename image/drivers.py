@@ -2,7 +2,9 @@
 """Checks that Linux has a driver for every part of a board, and early enough to start from a card or a stick. Nobody sees
 what is missing otherwise until the board doesn't start.
 
-usage: drivers.py <device tree> <Linux> <folder of the modules> <list of files in the initrd>
+usage: drivers.py <device tree> <Linux> <folder of the modules> <list of files in the initrd> <driver>...
+
+The drivers at the end are those that the description of the board doesn't name, because they belong to a part of a part.
 """
 
 import gzip
@@ -34,7 +36,7 @@ def nodes(tree):
             stack[-1]["on"] = '"ok' in line
 
 
-def main(tree, linux, modules, initrd):
+def main(tree, linux, modules, initrd, *others):
     def read(name):
         path = os.path.join(modules, name)
         with open(path, errors="replace") as file:
@@ -79,12 +81,18 @@ def main(tree, linux, modules, initrd):
             if late == found:
                 wrong.append(f"{name} needs {' or '.join(sorted(found))}, which isn't in the initrd")
         print(f"{name:32} {names[0]:40} {says}")
+    builtin = {key(path) for path in read("modules.builtin")}
+    for one in others:
+        says = "always there" if key(one) in builtin else "ok" if key(one) in early else "no driver"
+        if says == "no driver":
+            wrong.append(f"{one} isn't in the initrd")
+        print(f"{'':32} {one:40} {says}")
     for one in wrong:
         print(f"This board wouldn't work: {one}", file=sys.stderr)
     return 1 if wrong else 0
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5:
+    if len(sys.argv) < 5:
         sys.exit(__doc__)
     sys.exit(main(*sys.argv[1:]))

@@ -12,6 +12,8 @@ memory=bin/rk35/rk3566_ddr_1056MHz_v1.18.bin
 firmware=bin/rk35/rk3568_bl31_v1.43.elf
 
 device_tree=rockchip/rk3566-ha-green.dtb
+# What regulates the power of the card, the storage and USB, and the network, see drivers.py.
+drivers=(rk808-regulator clk-rk808 realtek)
 # The serial port inside, and the screen.
 consoles="console=ttyS2,1500000n8 console=tty0"
 
