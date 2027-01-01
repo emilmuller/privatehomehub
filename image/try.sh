@@ -73,6 +73,14 @@ mcopy -i "$start" "$entry" "$work/entry"
 sed -i '/^devicetree/d; s/console=[^ ]*//g; s/^options.*/& console=ttyAMA0 systemd.setenv=HOMEHUB_STORAGE=SD/' "$work/entry"
 mcopy -o -i "$start" "$work/entry" "$entry"
 
+# When it's told to forget what is on it, a simulated storage writes all of it instead, which takes longer than an hour.
+forget_nothing='for disk in /sys/block/mmcblk*; do echo 0 > "$disk/queue/discard_max_bytes"; done'
+system="$work/card?offset=$(offset homehub)" settings=/etc/systemd/system/homehub-move-in.service.d
+printf '[Service]\nExecStartPre=/bin/sh -c '"'%s'"'\n' "${forget_nothing//\$/\$\$}" > "$work/simulated.conf"
+printf '%s\n' "mkdir $settings" "cd $settings" "write $work/simulated.conf simulated.conf" > "$work/settings"
+debugfs -w -f "$work/settings" "$system" > /dev/null
+debugfs -R "cat $settings/simulated.conf" "$system" | grep . || fail "the settings of the simulated computer aren't on the card"
+
 # The storage inside the computer, with something on it that nobody needs any more.
 truncate -s 32G "$work/own"
 printf '%s\n' label:gpt 'start=16M, size=64M, type=uefi, name=hassos-boot' 'size=1G, name=hassos-system0' \
@@ -305,6 +313,7 @@ move_in="HOMEHUB_STORAGE=SD /usr/lib/homehub/move-in"
 on "$move_in"
 own=$(on "$move_in" | sed -n 's/^To do it: move-in --delete //p')
 hub=$(key)
+on "$forget_nothing"
 on "$move_in --delete mmcblk9" && fail "it deletes a disk that isn't there"
 # It may turn off before it has said so.
 on "$move_in --delete ${own:?}" || true
