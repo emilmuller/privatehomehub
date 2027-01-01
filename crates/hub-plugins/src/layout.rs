@@ -7,12 +7,13 @@
 use std::collections::HashMap;
 
 use hub_home::Home;
+use hub_house_line::Rooms;
 use hub_protocol::house::{ChangeFloor, ChangeRoom, FLOOR, Floor, Layout, NewFloor, NewRoom, ROOM, Room, is_same};
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, types::Json};
 use uuid::Uuid;
 
-use crate::{PluginsError, Result};
+use crate::{PluginsError, Result, house};
 
 const LONGEST_NAME: usize = 80;
 
@@ -24,7 +25,7 @@ async fn takes_turn(tx: &mut PgConnection) -> Done<()> {
 }
 
 /// A name that somebody has given.
-fn name_of(what: &str, name: &str) -> Result<String> {
+pub(crate) fn name_of(what: &str, name: &str) -> Result<String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     match name.chars().count() {
         0 => Err(PluginsError::Refused(format!("Enter a name for the {what}"))),
@@ -56,21 +57,39 @@ pub async fn all(home: &Home) -> Result<Layout> {
     Ok(read(&mut *home.connection().await?).await?)
 }
 
-/// Writes the names of the rooms into the table with the devices, wherever they are different there.
+/// All of it for the smart home, with the keys that it knows the devices by.
+pub async fn rooms(home: &Home) -> Result<Rooms> {
+    let mut connection = home.connection().await?;
+    let layout = read(&mut connection).await?;
+    let places: Vec<(Uuid, String, Uuid, Uuid)> = sqlx::query_as(
+        "select d.plugin, d.key, d.id, p.room from house_places p join house_devices d on d.id = p.device
+         where p.room is not null",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    let places = places.into_iter().map(|(plugin, key, id, room)| (house::key_of(plugin, key, id), room)).collect();
+    Ok(Rooms { layout, places })
+}
+
+/// Writes the names of the rooms into the table with the devices, and which ones are parts of an appliance, wherever that is
+/// different there. A plug is where its lamp is.
 pub async fn settle(tx: &mut PgConnection) -> Done<()> {
     sqlx::query(
-        "update house_devices d set room = n.name from (
-             select d.id, e.name from house_devices d
-             left join house_places p on p.device = d.id left join entities e on e.id = p.room) n
-         where n.id = d.id and d.room is distinct from n.name",
+        "update house_devices d set room = n.name, part_of = n.appliance from (
+             select d.id, a.appliance, e.name from house_devices d
+             left join house_parts a on a.part = d.id
+             left join house_places p on p.device = coalesce(a.appliance, d.id) left join entities e on e.id = p.room) n
+         where n.id = d.id and (d.room, d.part_of) is distinct from (n.name, n.appliance)",
     )
     .execute(tx)
     .await
     .map(drop)
 }
 
-pub async fn settle_all(home: &Home) -> Result<()> {
-    Ok(settle(&mut *home.connection().await?).await?)
+/// Says so if there is no such room.
+pub(crate) async fn known_room(tx: &mut PgConnection, id: Uuid) -> Result<Uuid> {
+    let room = sqlx::query_scalar("select id from house_rooms where id = $1").bind(id).fetch_optional(tx).await?;
+    room.ok_or(PluginsError::NotFound)
 }
 
 // Their order
@@ -134,7 +153,7 @@ fn floor_of(layout: &Layout, floor: Option<Uuid>) -> Result<Option<Uuid>> {
 }
 
 /// Something new with a name.
-async fn make(tx: &mut PgConnection, kind: &str, name: &str) -> Done<Uuid> {
+pub(crate) async fn make(tx: &mut PgConnection, kind: &str, name: &str) -> Done<Uuid> {
     let id = Uuid::now_v7();
     let query = sqlx::query("insert into entities (id, kind, name) values ($1, $2, $3)");
     query.bind(id).bind(kind).bind(name).execute(tx).await?;
@@ -279,6 +298,12 @@ pub async fn place(home: &Home, device: Uuid, to: To, only_this_part: bool) -> R
     let mut tx = connection.begin().await?;
     takes_turn(&mut tx).await?;
     let layout = read(&mut tx).await?;
+    // Whoever moves a plug moves the lamp on it.
+    let appliance: Option<Uuid> = sqlx::query_scalar("select appliance from house_parts where part = $1")
+        .bind(device)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let device = appliance.unwrap_or(device);
     let now: Option<Uuid> = sqlx::query_scalar("select room from house_places where device = $1")
         .bind(device)
         .fetch_optional(&mut *tx)
@@ -304,6 +329,7 @@ pub async fn place(home: &Home, device: Uuid, to: To, only_this_part: bool) -> R
          select o.id, $2, true from house_devices d join house_devices o on o.id = d.id
              or not $3 and o.plugin = d.plugin and o.details ->> 'inside' = d.details ->> 'inside'
                 and (select p.room from house_places p where p.device = o.id) is not distinct from $4
+                and o.id not in (select part from house_parts)
          where d.id = $1
          on conflict (device) do update set room = excluded.room, chosen = true",
     )
@@ -326,6 +352,19 @@ fn read_floor(floor: &Value) -> Option<(String, Option<f64>)> {
 /// Follows where a plugin says that its devices are, before that is written into `house_devices`. What somebody at home has
 /// decided stays, and so do the names of rooms and floors: here, they are only what the plugin knows them by.
 pub async fn follow(tx: &mut PgConnection, plugin: Uuid, rows: &[Value]) -> Done<()> {
+    if rows.iter().any(|row| row["room_id"].is_string()) {
+        // What an automation makes, and it knows the rooms of the hub themselves.
+        let placed = sqlx::query(
+            "insert into house_places as p (device, room)
+             select d.id, h.id from jsonb_to_recordset($2) r (key text, room_id text)
+             join house_devices d on d.plugin = $1 and d.key = r.key join house_rooms h on h.id::text = r.room_id
+             on conflict (device) do update set room = excluded.room
+             where not p.chosen and p.room is distinct from excluded.room",
+        );
+        if placed.bind(plugin).bind(Json(rows)).execute(&mut *tx).await?.rows_affected() > 0 {
+            settle(tx).await?;
+        }
+    }
     #[derive(sqlx::FromRow)]
     struct Moved {
         id: Uuid,

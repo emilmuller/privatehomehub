@@ -2,6 +2,8 @@
 
 use hub_protocol::house::{InBackup, Link, OldKind, OtherSystem, WaitingAutomation};
 
+use super::heating::names;
+
 /// More names than this don't help anybody to recognize their home.
 const NAMES: usize = 4;
 
@@ -147,7 +149,7 @@ pub fn after_import(backup: &InBackup) -> String {
 }
 
 /// What one that waits is, below its name.
-pub fn waiting_kind(one: &WaitingAutomation) -> &'static str {
+fn waiting_kind(one: &WaitingAutomation) -> &'static str {
     match (one.kind, one.is_on) {
         (OldKind::Automation, true) => "Automation",
         (OldKind::Automation, false) => "Automation, turned off in Home Assistant",
@@ -156,6 +158,25 @@ pub fn waiting_kind(one: &WaitingAutomation) -> &'static str {
         (OldKind::Thermostat, _) => "Virtual thermostat",
         (OldKind::Other, _) => "Other",
     }
+}
+
+/// The same with what keeps somebody from setting it up.
+pub fn about_waiting(one: &WaitingAutomation) -> String {
+    let kind = waiting_kind(one);
+    match &one.waits_for[..] {
+        [] => kind.into(),
+        [_] => format!("{kind} · {} hasn't been online since the import", waits_for(one)),
+        _ => format!("{kind} · {} haven't been online since the import", waits_for(one)),
+    }
+}
+
+/// What to do before. Nobody knows what a device can do that hasn't said anything yet.
+pub fn turn_on_first(one: &WaitingAutomation) -> String {
+    format!("Turn on {} first", waits_for(one))
+}
+
+fn waits_for(one: &WaitingAutomation) -> String {
+    names(one.waits_for.iter().map(String::as_str))
 }
 
 /// What the assistant is asked to do with one of them.
@@ -199,6 +220,21 @@ mod tests {
         assert_eq!(found[0].about, "Lamp, Plug, Blind, Button, 2 more");
         assert_eq!(found[4].kind, FoundKind::Unknown);
         assert!(before_import(&home()).unwrap().contains("antenna"));
+    }
+
+    #[test]
+    fn says_which_devices_to_turn_on_first() {
+        let of = |names: &[&str]| WaitingAutomation {
+            id: uuid::Uuid::nil(),
+            name: "Bedroom".into(),
+            kind: OldKind::Thermostat,
+            is_on: true,
+            heating: None,
+            waits_for: names.iter().map(|&name| name.into()).collect(),
+        };
+        assert_eq!(about_waiting(&of(&[])), "Virtual thermostat");
+        assert_eq!(about_waiting(&of(&["Plug"])), "Virtual thermostat · “Plug” hasn't been online since the import");
+        assert_eq!(turn_on_first(&of(&["Plug", "Air"])), "Turn on “Plug” and “Air” first");
     }
 
     #[test]

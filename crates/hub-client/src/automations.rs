@@ -1,11 +1,11 @@
 use hub_protocol::house::{
-    AskPreview, Automation, AutomationInside, CheckAutomation, CheckedAutomation, Preview, SaveAutomation,
-    SavedAutomation, UseDevice,
+    AskPreview, Automation, AutomationInside, CheckAutomation, CheckedAutomation, Preview, RoomHeating, SaveAutomation,
+    SavedAutomation, SetRoomHeating, UseDevice,
 };
 use reqwest::Method;
 use uuid::Uuid;
 
-use crate::{Error, Session};
+use crate::{Error, Session, hub::read};
 
 impl Session {
     /// What the house does automatically. Follow the topics [`AUTOMATIONS`](hub_protocol::house::AUTOMATIONS) and
@@ -33,6 +33,16 @@ impl Session {
     /// What a change would have done in the last days, next to what is there now. It changes nothing.
     pub async fn preview_automation(&self, ask: &AskPreview) -> Result<Preview, Error> {
         self.post("/house/automations/preview", ask).await
+    }
+
+    /// What keeps the temperature of each room that has something for it. Follow the same topics as for the automations.
+    pub async fn heating(&self) -> Result<Vec<RoomHeating>, Error> {
+        self.get("/house/heating").await
+    }
+
+    /// Has an automation keep the temperature of a room with these devices. To end that, delete the automation.
+    pub async fn heat_room(&self, room: Uuid, new: &SetRoomHeating) -> Result<RoomHeating, Error> {
+        read(self.send(Method::PUT, &format!("/house/rooms/{room}/heating"), |request| request.json(new)).await?).await
     }
 
     /// Saves a new one or a new version of one, if nothing is wrong with it. Otherwise the answer says what.

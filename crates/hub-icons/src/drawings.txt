@@ -455,7 +455,7 @@ heart: loved love
   *ink blob 12,20.5 6.5,16.5 3,13 3,8.8 3,5.8 5.2,3.8 7.7,3.8 9.5,3.8 11.2,4.8 12,6.5 12.8,4.8 14.5,3.8 16.3,3.8 18.8,3.8 21,5.8 21,8.8 21,13 17.5,16.5 12,20.5
   red blob 12,21 6.5,17 2,13.3 2,8.6 2,5.3 4.4,3.2 7.2,3.2 9.2,3.2 11,4.2 12,6 13,4.2 14.8,3.2 16.8,3.2 19.6,3.2 22,5.3 22,8.6 22,13.3 17.5,17 12,21
   on pink
-idea: lightbulb light lamp-ceiling bulb
+idea: lightbulb light bulb lamp
   *ink blob 9,17 9,15.2 8.4,14.3 7.4,13.2 6.2,12 5.5,10.6 5.5,8.9 5.5,5.4 8.4,2.7 12,2.7 15.6,2.7 18.5,5.4 18.5,8.9 18.5,10.6 17.8,12 16.6,13.2 15.6,14.3 15,15.2 15,17 13,17 11,17 9,17
   accent line 9.5,20.8 14.5,20.8
   slate rect 9,17 15,22 1.4
@@ -810,7 +810,7 @@ umbrella:
   slate w1.76 line 12,11 12,21.5~2.02 7.5,21.5~1.58 7.5,18.5
   ^blue blob 1.5,13 1.5,6.7 6.2,2 12,2 17.8,2 22.5,6.7 22.5,13 20.5,11.3 17.8,11.3 15.8,13 13.8,11.3 10.2,11.3 8.2,13 6.2,11.3 3.5,11.3 1.5,13
   on purple
-temperature: thermometer heating heater
+temperature: thermometer heating
   *ink line 9,14 9,3~3 15,3~3 15,14
   *ink arc 12,17 4.3 -45 225
   accent line 12,8 12,15.5
@@ -832,6 +832,66 @@ water: droplet droplets drop humidity
   blue blob 12,1.5 15,5.5 19.5,10.5 19.5,15 19.5,19.3 16.2,22.5 12,22.5 7.8,22.5 4.5,19.3 4.5,15 4.5,10.5 9,5.5 12,1.5
   white w1.58 curve 8.2,15 8.2,17 9.5,18.6 11.3,19
   on cyan
+ceiling-lamp: lamp-ceiling ceiling-light
+  ink line 8.5,3.5 15.5,3.5
+  ink line 12,3.5 12,7
+  *ink blob 3.8,13 3.8,9.5 7.4,7 12,7 16.6,7 20.2,9.5 20.2,13 14.7,13 9.3,13 3.8,13
+  accent line 12,17 12,20.5
+  accent line 6.8,16.5 5.2,19.5
+  accent line 17.2,16.5 18.8,19.5
+  slate rect 7.5,1.5 16.5,4.5 1.2
+  slate w1.9 line 12,4 12,8
+  ^amber blob 2.5,14 2.5,9.4 6.6,6.2 12,6.2 17.4,6.2 21.5,9.4 21.5,14 15.2,14 8.8,14 2.5,14
+  amber w1.9 line 12,17.5 12,21.5
+  amber w1.9 line 6.4,17 4.6,20.4
+  amber w1.9 line 17.6,17 19.4,20.4
+  on yellow
+pendant-lamp: hanging-lamp chandelier
+  ink line 12,2.5 12,7
+  accent curve 9,15.5 9,19.6 15,19.6 15,15.5
+  *ink shape 9.7,7~0.9 14.3,7~0.9 20,15.5~0.9 4,15.5~0.9
+  slate w1.9 line 12,1 12,8
+  amber circle 12,16.5 4.2
+  ^slate shape 9.2,6.5~0.9 14.8,6.5~0.9 21.5,16~1.1 2.5,16~1.1
+  on yellow
+floor-lamp: lamp-floor standing-lamp
+  ink line 12,10 12,21
+  ink line 8.3,21 15.7,21
+  accent line 15.2,10 15.2,13.6
+  *ink shape 8.8,3~0.9 15.2,3~0.9 18.2,10~0.9 5.8,10~0.9
+  slate w1.9 line 12,10 12,22
+  slate rect 7.3,20.4 16.7,22.8 1.2
+  ^amber shape 8.3,1.5~1 15.7,1.5~1 19.6,11~1.1 4.4,11~1.1
+  on yellow
+table-lamp: lamp-desk desk-lamp bedside-lamp
+  *ink shape 8.8,3~0.9 15.2,3~0.9 18.8,11.5~0.9 5.2,11.5~0.9
+  accent line 12,11.5 12,14.5
+  ink blob 9.2,21 7.4,18.6 8.6,14.5 12,14.5 15.4,14.5 16.6,18.6 14.8,21 12.9,21 11.1,21 9.2,21
+  slate w1.9 line 12,11 12,15
+  slate blob 8.8,22.5 6.2,19.2 7.8,13.8 12,13.8 16.2,13.8 17.8,19.2 15.2,22.5 13.1,22.5 10.9,22.5 8.8,22.5
+  ^amber shape 8.3,1.5~1 15.7,1.5~1 20.2,12.5~1.1 3.8,12.5~1.1
+  on yellow
+wall-lamp: lamp-wall-up lamp-wall-down sconce
+  ink line 4,9.5 4,20.5
+  accent line 4,16 14,16~2.5 14,11
+  *ink shape 11.2,3~0.9 16.8,3~0.9 20,11~0.9 8,11~0.9
+  slate rect 2,8.5 5.2,21.5 1.2
+  slate w1.9 line 4,16.5 14,16.5~2.5 14,11
+  ^amber shape 10.7,1.5~1 17.3,1.5~1 21.4,12~1.1 6.6,12~1.1
+  on yellow
+string-lights: fairy-lights light-chain christmas-lights
+  ink curve 2.5,5.5 6.5,10.5 17.5,10.5 21.5,5.5
+  ink line 6.6,8.6 6.6,11
+  ink line 12,9.3 12,13
+  ink line 17.4,8.6 17.4,11
+  *accent circle 6.6,13.2 2.2
+  *accent circle 12,15.2 2.2
+  *accent circle 17.4,13.2 2.2
+  slate w1.9 curve 1.5,3.5 6,10.5 18,10.5 22.5,3.5
+  ^amber circle 5,13.2 3.4
+  ^amber circle 12,17.2 3.4
+  ^amber circle 19,13.2 3.4
+  on yellow
 energy: zap bolt power-meter electricity lightning
   *ink shape 13.5,2.5~0.6 4.5,13.5~0.7 11,13.5~0.3 10,21.5~0.6 19.5,10.5~0.7 13,10.5~0.3
   amber shape 14.5,1~0.58 3.5,13.5~0.72 11,13.5 9,23~0.58 20.5,10~0.72 13,10
@@ -1992,7 +2052,7 @@ fan: ventilator ventilation
   sky blob 12,12 11.9,17.1 5.4,21.4 2.8,16.9 0.2,12.4 6.5,9.6 12,12
   ^slate circle 12,12 2.6
   on teal
-thermostat: climate dial radiator
+thermostat: climate dial
   *ink circle 12,12 9.3
   accent arc 12,12 5.5 150 300
   ink line 12,12 14.7,8.8
@@ -2001,6 +2061,24 @@ thermostat: climate dial radiator
   ^blue w2.2 arc 12,12 8.8 150 300
   coal w1.8 line 12,12 15,8.4
   on teal
+heater: radiator space-heater electric-heater
+  *ink rect 3.5,9.5 20.5,19 2
+  ink line 8,13 8,15.5
+  ink line 12,13 12,15.5
+  ink line 16,13 16,15.5
+  ink line 6.5,19 6.5,21.5
+  ink line 17.5,19 17.5,21.5
+  accent curve 8.5,6.5 7.3,5.3 9.7,3.9 8.5,2.7
+  accent curve 15.5,6.5 14.3,5.3 16.7,3.9 15.5,2.7
+  coal w1.9 line 6.5,19 6.5,22.5
+  coal w1.9 line 17.5,19 17.5,22.5
+  ^steel rect 2,8.5 22,20 2.4
+  slate w1.9 line 7.5,12 7.5,16.5
+  slate w1.9 line 12,12 12,16.5
+  slate w1.9 line 16.5,12 16.5,16.5
+  amber w1.9 curve 8,6.4 6.9,4.9 9.1,2.9 8,1.4
+  amber w1.9 curve 16,6.4 14.9,4.9 17.1,2.9 16,1.4
+  on orange
 security-camera: cctv webcam
   *ink shape 4,4~1 19.5,7.5~1 17.3,14.5~1 2.5,10~1
   ink line 4.5,20.5 4.5,15.5~1 9,15.5 9,12.3

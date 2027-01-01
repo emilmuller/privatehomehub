@@ -364,7 +364,7 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
         }
         Ask::LookInto { backup } => written(serde_json::to_value(home.look_into(backup).await?)),
         Ask::Saved { backup, service } => written(serde_json::to_value(home.saved_for(backup, &service).await?)),
-        Ask::Import { backup } => home.import(backup).await.map(|()| Value::Null),
+        Ask::Import { backup } => written(serde_json::to_value(home.import(backup).await?)),
         Ask::Copy { to } => {
             let home = home.clone();
             let copied = tokio::task::spawn_blocking(move || home.copy_to(&to)).await;
@@ -396,7 +396,9 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
         Ask::RulesNow => written(serde_json::to_value(home.rules_now().await?)),
         Ask::InCode => written(serde_json::to_value(home.in_code().await?)),
         Ask::Place { place } => home.set_place(&place).map(|()| Value::Null),
+        Ask::Rooms { rooms } => home.set_rooms(rooms).await.map(|()| Value::Null),
         Ask::Guests { guests, all } => home.hear_guests(guests, all).map(|()| Value::Null),
+        Ask::Appliances { appliances } => home.set_appliances(appliances).map(|()| Value::Null),
         Ask::Did { wish, problem } => {
             home.guest_did(wish, problem);
             Ok(Value::Null)

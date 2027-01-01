@@ -7,6 +7,10 @@ on:
     branches: ["claude/project-thread-5g9yoc"]
     paths: [.github/workflows/look.yml]
 
+concurrency:
+  group: look
+  cancel-in-progress: true
+
 permissions:
   contents: write
 

@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::SetRoomHeating;
+
 /// The topic that says when an old automation was added, set up or dismissed.
 pub const OLD_AUTOMATIONS: &str = "house_old_automations";
 
@@ -58,6 +60,9 @@ pub struct Meaning {
     /// Such as `light.sofa`.
     pub name: String,
     pub what: String,
+    /// The part of a device that it is here, by the key that it has in the smart home.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
 }
 
 /// What the other system was connected with besides Matter.
@@ -110,4 +115,10 @@ pub struct WaitingAutomation {
     pub kind: OldKind,
     /// Whether it was turned on there.
     pub is_on: bool,
+    /// What a thermostat was made of, if all of that is here as well. Then nobody has to write anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heating: Option<SetRoomHeating>,
+    /// The names of its devices that moved here and haven't answered since. Nobody knows yet what they can do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits_for: Vec<String>,
 }

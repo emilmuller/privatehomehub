@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, App, Context, DragMoveEvent, ElementId, Entity, MouseButton, MouseDownEvent, Pixels, Point,
     SharedString, Subscription, Window, WindowId, div, px,
 };
-use hub_app::{Account, AskHub, ask_hub, can_restore, did_not_work, words::many};
+use hub_app::{Account, AskHub, ask_hub, can_restore, can_undo, did_not_work, words::many};
 use hub_client::{
     Session,
     protocol::house::{ChangeDevice, ChangeFloor, ChangeRoom, Device, Floor, Layout, NewFloor, NewRoom, Room},
@@ -21,7 +21,7 @@ use hub_views::house::{Over, arranged, dragged, groups, ideas, place_in, things}
 use uuid::Uuid;
 
 use crate::{
-    add,
+    add, heating,
     page::{self, sign_of},
     signs,
     state::House,
@@ -73,6 +73,7 @@ pub fn new_room(floor: Option<Uuid>, go: bool, window: &mut Window, cx: &mut App
         ask_hub(async move |session: Session| session.add_room(&new).await, cx)
     };
     let then = move |room: Room, _: &mut Window, cx: &mut App| {
+        can_undo_new(room.id, cx);
         if go {
             page::show_room(room.id, cx);
         }
@@ -82,8 +83,29 @@ pub fn new_room(floor: Option<Uuid>, go: bool, window: &mut Window, cx: &mut App
     ask.ask(make, then, window, cx);
 }
 
+/// Lets Ctrl+Z remove a room that somebody has just added.
+fn can_undo_new(room: Uuid, cx: &mut App) {
+    can_undo(async move |session| session.remove_room(room).await.map(drop), cx);
+}
+
+/// Lets Ctrl+Z change a room back.
+fn can_undo_change(room: Uuid, before: ChangeRoom, cx: &mut App) {
+    can_undo(async move |session| session.change_room(room, &before).await.map(drop), cx);
+}
+
+fn can_undo_floor(floor: Uuid, before: ChangeFloor, cx: &mut App) {
+    can_undo(async move |session| session.change_floor(floor, &before).await.map(drop), cx);
+}
+
+/// What puts a room somewhere.
+fn to_place((floor, at): (Option<Uuid>, usize)) -> ChangeRoom {
+    ChangeRoom { name: None, floor: Some(floor), at: Some(at) }
+}
+
 /// If `room` says so, that room goes there at once.
 fn new_floor(room: Option<Uuid>, window: &mut Window, cx: &mut App) {
+    let layout = House::of(cx).read(cx).layout();
+    let before = room.and_then(|room| Some((room, to_place(place_in(&layout, room)?))));
     let make = move |name: String, cx: &mut App| {
         let make = async move |session: Session| {
             let floor = session.add_floor(&NewFloor { name, at: None }).await?;
@@ -91,11 +113,21 @@ fn new_floor(room: Option<Uuid>, window: &mut Window, cx: &mut App) {
                 let change = ChangeRoom { floor: Some(Some(floor.id)), ..ChangeRoom::default() };
                 session.change_room(room, &change).await?;
             }
-            Ok(())
+            Ok(floor.id)
         };
         ask_hub(make, cx)
     };
-    AskName::new("New floor", "Name, such as “Upstairs”", "Create").ask(make, |(), _, _| {}, window, cx);
+    let then = move |floor: Uuid, _: &mut Window, cx: &mut App| {
+        let before = before.clone();
+        let back = async move |session: Session| {
+            if let Some((room, before)) = before {
+                session.change_room(room, &before).await?;
+            }
+            session.remove_floor(floor).await.map(drop)
+        };
+        can_undo(back, cx);
+    };
+    AskName::new("New floor", "Name, such as “Upstairs”", "Create").ask(make, then, window, cx);
 }
 
 fn rename_room(room: &Room, window: &mut Window, cx: &mut App) {
@@ -104,7 +136,9 @@ fn rename_room(room: &Room, window: &mut Window, cx: &mut App) {
         let change = ChangeRoom { name: Some(name), ..ChangeRoom::default() };
         ask_hub(async move |session: Session| session.change_room(id, &change).await, cx)
     };
-    AskName::new("Rename room", "Name", "Rename").now(room.name.clone()).ask(rename, |_, _, _| {}, window, cx);
+    let before = ChangeRoom { name: Some(room.name.clone()), ..ChangeRoom::default() };
+    let then = move |_: Room, _: &mut Window, cx: &mut App| can_undo_change(id, before.clone(), cx);
+    AskName::new("Rename room", "Name", "Rename").now(room.name.clone()).ask(rename, then, window, cx);
 }
 
 fn rename_floor(floor: &Floor, window: &mut Window, cx: &mut App) {
@@ -113,7 +147,9 @@ fn rename_floor(floor: &Floor, window: &mut Window, cx: &mut App) {
         let change = ChangeFloor { name: Some(name), at: None };
         ask_hub(async move |session: Session| session.change_floor(id, &change).await, cx)
     };
-    AskName::new("Rename floor", "Name", "Rename").now(floor.name.clone()).ask(rename, |_, _, _| {}, window, cx);
+    let before = ChangeFloor { name: Some(floor.name.clone()), at: None };
+    let then = move |_: Floor, _: &mut Window, cx: &mut App| can_undo_floor(id, before.clone(), cx);
+    AskName::new("Rename floor", "Name", "Rename").now(floor.name.clone()).ask(rename, then, window, cx);
 }
 
 fn remove_room(id: Uuid, cx: &mut App) {
@@ -142,14 +178,13 @@ fn remove_floor(id: Uuid, cx: &mut App) {
 fn put(room: Uuid, floor: Option<Uuid>, at: usize, cx: &mut App) {
     House::of(cx).update(cx, |house, cx| {
         let before = house.layout();
-        if place_in(&before, room) == Some((floor, at)) {
-            return;
-        }
+        let Some(from) = place_in(&before, room).filter(|from| *from != (floor, at)) else { return };
         house.expects(arranged(&before, room, floor, at), cx);
         let session = Account::session(cx);
-        let change = ChangeRoom { name: None, floor: Some(floor), at: Some(at) };
-        cx.ask(async move { session.change_room(room, &change).await }, move |house, answer, cx| {
-            if let Err(error) = answer {
+        let change = to_place((floor, at));
+        cx.ask(async move { session.change_room(room, &change).await }, move |house, answer, cx| match answer {
+            Ok(_) => can_undo_change(room, to_place(from), cx),
+            Err(error) => {
                 house.expects(before, cx);
                 did_not_work("Couldn't move the room.", &error, cx);
             }
@@ -169,8 +204,9 @@ fn put_floor(id: Uuid, at: usize, cx: &mut App) {
         house.expects(after, cx);
         let session = Account::session(cx);
         let change = ChangeFloor { name: None, at: Some(at) };
-        cx.ask(async move { session.change_floor(id, &change).await }, move |house, answer, cx| {
-            if let Err(error) = answer {
+        cx.ask(async move { session.change_floor(id, &change).await }, move |house, answer, cx| match answer {
+            Ok(_) => can_undo_floor(id, ChangeFloor { name: None, at: Some(now) }, cx),
+            Err(error) => {
                 house.expects(before, cx);
                 did_not_work("Couldn't move the floor.", &error, cx);
             }
@@ -196,6 +232,14 @@ fn menu_of(id: Uuid, is_sorting: bool, place: Point<Pixels>, window: &mut Window
         Picked::from("Add devices").icon(Icon::Add),
         Box::new(move |window, cx| choose_devices(&named, window, cx)),
     ));
+    if heating::may_set(cx) {
+        let is_there = House::of(cx).read(cx).heating(id).is_some();
+        let words = if is_there { "Edit heating" } else { "Set up heating" };
+        options.push((
+            Picked::from(words).icon(Icon::Named("thermostat")),
+            Box::new(move |window, cx| heating::open(id, None, window, cx)),
+        ));
+    }
     if may_arrange(cx) {
         let (named, moved) = (room.clone(), room.clone());
         options.push((
@@ -455,10 +499,9 @@ impl Arrange {
                 move |_, _, _, cx| {
                     let session = Account::session(cx);
                     let new = NewRoom { name: name.into(), floor: None };
-                    cx.ask(async move { session.add_room(&new).await }, |_, answer, cx| {
-                        if let Err(error) = answer {
-                            did_not_work("Couldn't add the room.", &error, cx);
-                        }
+                    cx.ask(async move { session.add_room(&new).await }, |_, answer, cx| match answer {
+                        Ok(room) => can_undo_new(room.id, cx),
+                        Err(error) => did_not_work("Couldn't add the room.", &error, cx),
                     })
                     .detach();
                 },
@@ -557,13 +600,13 @@ impl Choose {
         let Room { id, name, .. } = &self.room;
         let all = self.house.read(cx).devices().unwrap_or_default();
         let now = |device: Uuid| all.iter().find(|one| one.id == device).and_then(|one| one.room_id) == Some(*id);
-        for (device, is_here) in self.chosen.drain().filter(|(device, is_here)| now(*device) != *is_here) {
-            let change = match is_here {
-                true => ChangeDevice { room: Some(name.clone()), room_id: Some(*id), ..ChangeDevice::default() },
-                false => ChangeDevice { room: Some(String::new()), ..ChangeDevice::default() },
-            };
-            self.house.update(cx, |house, cx| house.change(device, change, cx));
-        }
+        let different = self.chosen.drain().filter(|(device, is_here)| now(*device) != *is_here);
+        let changes = different.map(|(device, is_here)| match is_here {
+            true => (device, ChangeDevice { room: Some(name.clone()), room_id: Some(*id), ..ChangeDevice::default() }),
+            false => (device, ChangeDevice { room: Some(String::new()), ..ChangeDevice::default() }),
+        });
+        let changes = changes.collect();
+        self.house.update(cx, |house, cx| house.change_all(changes, cx));
         close_dialog(window, cx);
     }
 

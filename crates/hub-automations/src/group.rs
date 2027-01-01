@@ -6,7 +6,7 @@
 use std::{
     cell::{Cell, RefCell},
     cmp::Reverse,
-    collections::{BTreeMap, BinaryHeap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -20,7 +20,7 @@ use rquickjs::{
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::time::Time;
+use crate::{Layout, time::Time};
 
 /// Code that computes for longer without a break has lost its way.
 const LONGEST_THOUGHT: Duration = Duration::from_secs(5);
@@ -156,6 +156,7 @@ impl Loader for Files {
 /// What has to be there before the files start.
 pub(crate) struct Before<'a> {
     pub place: &'a Value,
+    pub layout: &'a Layout,
     /// All devices that aren't made in this group, as JSON.
     pub devices: &'a [Value],
     pub offset: Rc<dyn Fn(i64) -> i32>,
@@ -196,7 +197,14 @@ impl Group {
         })));
         let mut sources: HashMap<String, String> =
             LIBRARY.iter().map(|(name, code)| ((*name).to_owned(), (*code).to_owned())).collect();
-        sources.insert("devices".into(), devices_module(&files));
+        let of_home: [(&str, fn(&RuleFile) -> &[String], &str); 3] = [
+            ("devices", |file| &file.devices, "deviceAs"),
+            ("rooms", |file| &file.rooms, "roomAs"),
+            ("floors", |file| &file.floors, "floorAs"),
+        ];
+        for (module, names, made_by) in of_home {
+            sources.insert(module.into(), names_module(files.iter().flat_map(names), made_by));
+        }
         for file in &files {
             sources.insert(format!("{RULES}{}", file.name), file.code.clone());
         }
@@ -221,6 +229,7 @@ impl Group {
         let mut group =
             Self { id, files, problems: BTreeMap::new(), shared, take, start_file, context, _runtime: runtime };
         group.take::<Value>("place", &json!([before.place]))?;
+        group.take::<Value>("arrange", &json!([before.layout]))?;
         group.take::<Value>("hear", &json!([before.devices]))?;
         for file in group.files.clone() {
             if let Err(problem) = group.start_file(&file, before)? {
@@ -233,8 +242,14 @@ impl Group {
     /// An engine without any file, to ask the library something.
     pub fn empty() -> Result<Self, Broken> {
         let saved = |_: &str| Map::new();
-        let before =
-            Before { place: &Value::Null, devices: &[], offset: Rc::new(|_| 0), saved: &saved, time: &Time::default() };
+        let before = Before {
+            place: &Value::Null,
+            layout: &Layout::default(),
+            devices: &[],
+            offset: Rc::new(|_| 0),
+            saved: &saved,
+            time: &Time::default(),
+        };
         Self::start(0, Vec::new(), &before)
     }
 
@@ -386,13 +401,12 @@ fn run<'js>(ctx: &Ctx<'js>, name: &str, code: &str) -> rquickjs::Result<Object<'
     }
 }
 
-/// The module with all devices that the files use. One that isn't there any more is there all the same.
-fn devices_module(files: &[RuleFile]) -> String {
-    let mut names: Vec<&String> = files.iter().flat_map(|file| &file.devices).filter(|name| is_name(name)).collect();
-    names.sort();
-    names.dedup();
-    let lines = names.iter().map(|name| format!("export const {name} = deviceAs({name:?});\n"));
-    format!("import {{ deviceAs }} from \"inside\";\n{}", lines.collect::<String>())
+/// The module with all devices that the files use, or the same for rooms and floors. One that isn't there any more is there
+/// all the same.
+fn names_module<'a>(names: impl Iterator<Item = &'a String>, made_by: &str) -> String {
+    let names: BTreeSet<&String> = names.filter(|name| is_name(name)).collect();
+    let lines = names.iter().map(|name| format!("export const {name} = {made_by}({name:?});\n"));
+    format!("import {{ {made_by} }} from \"inside\";\n{}", lines.collect::<String>())
 }
 
 /// Nothing else gets into code from here.

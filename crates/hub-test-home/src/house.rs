@@ -5,7 +5,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience,
-        house::{ChangeDevice, Device, OWN, SaveAutomation},
+        house::{ChangeDevice, Device, DeviceKind, NewAppliance, OWN, SaveAutomation},
         plugins::BuildPlugin,
         wiki::SaveWikiPage,
     },
@@ -19,6 +19,23 @@ pub async fn build(owner: &Session) -> Result<(), Error> {
     let code = include_str!("house.js").to_owned();
     let why = "So that there is something to switch on".to_owned();
     owner.build_plugin(&BuildPlugin { id: None, code, why }).await.map(drop)
+}
+
+/// Lamps that aren't smart themselves: a tree on a plug, and one with two smart bulbs behind another plug.
+pub async fn add_lamps(owner: &Session) -> Result<(), Error> {
+    const LAMPS: [(&str, &str, &[&str]); 2] = [
+        ("Christmas tree", "christmas_tree", &["Christmas tree"]),
+        ("Floor lamp", "floor_lamp", &["Plug in the corner", "Upper bulb", "Lower bulb"]),
+    ];
+    let all = owner.house().await?;
+    let is_new = |name: &str| all.iter().all(|device| !(device.is_appliance() && device.name == name));
+    for (name, what, parts) in LAMPS.into_iter().filter(|(name, ..)| is_new(name)) {
+        let part = |name: &&str| all.iter().find(|device| device.name == *name).map(|device| device.id);
+        let parts = parts.iter().filter_map(part).collect();
+        let (name, what, kind) = (name.into(), Some(what.into()), DeviceKind::Light);
+        owner.add_appliance(&NewAppliance { name, kind, what, parts, room: None }).await?;
+    }
+    Ok(())
 }
 
 /// Whether the smart home of `hub-house` runs next to it, see its example `pretend`.

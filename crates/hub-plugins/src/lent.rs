@@ -1,12 +1,12 @@
-//! Devices of plugins in automations. The smart home gets to know how they are, and asks here when an automation wants
-//! something from one.
+//! What the smart home gets to know from the hub: how the devices of plugins are, so that automations can use them, and
+//! which appliances there are. When an automation wants something from a device of a plugin, it asks here.
 
 use std::{
     collections::{BTreeSet, HashMap},
     time::Duration,
 };
 
-use hub_house_line::{Ask, Guest};
+use hub_house_line::{Appliance, Ask, Guest};
 use hub_protocol::house::{Command, OWN};
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -17,7 +17,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    FromRules, Plugins, PluginsError, Result,
+    FromRules, Plugins, PluginsError, Result, appliances,
     house::{self, Keys},
 };
 
@@ -52,6 +52,11 @@ impl Changes {
 
     pub fn is_unclear(&self) {
         *self.keys.lock() = None;
+        self.news.notify_one();
+    }
+
+    /// Something else may be different, such as the appliances.
+    pub fn look(&self) {
         self.news.notify_one();
     }
 
@@ -99,7 +104,10 @@ impl Plugins {
         // Before looking, so that nothing is missed in between.
         changes.take();
         let mut told = self.lend_all().await?;
+        let mut appliances = None;
         loop {
+            // After the devices that they are made of.
+            appliances = self.tell_appliances(appliances).await?;
             let which = changes.next().await;
             let now = house::guests(&self.0.home, which.as_ref(), |id| self.name_of(id)).await?;
             let is_there = |id: &Uuid| now.iter().any(|guest| guest.id == *id);
@@ -114,6 +122,19 @@ impl Plugins {
                 self.tell_smart_home(new, false).await?;
             }
         }
+    }
+
+    /// Returns what the smart home knows now. For a moment during an update, it can be one that doesn't know what they are.
+    async fn tell_appliances(&self, known: Option<Vec<Appliance>>) -> Result<Option<Vec<Appliance>>> {
+        let appliances = appliances::all(&self.0.home).await?;
+        if known.as_ref() != Some(&appliances) {
+            let ask = Ask::Appliances { appliances: appliances.clone() };
+            if let Err(error) = self.ask_smart_home::<Value>(&ask).await {
+                tracing::debug!(%error, "The smart home doesn't take the appliances");
+                return Ok(None);
+            }
+        }
+        Ok(Some(appliances))
     }
 
     async fn lend_all(&self) -> Result<Told> {

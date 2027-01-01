@@ -8,13 +8,15 @@ export {
 export { at, sun, time, type AtOptions, type TimeOfDay, type Weekday } from "./clock.ts";
 export { keep, type Keep, type KeepOptions } from "./keep.ts";
 export {
-  AdjustableBlind, Appliance, BatteryPowered, Blind, Button, ColorLight, ContactSensor, Cover, Device, DimmableLight, Fan, Gate, HumiditySensor,
+  AdjustableBlind, Appliance, BatteryPowered, Blind, Button, ColorLight, ContactSensor, Cover, Device, DimmableLight, Fan, Gate, Heater, HumiditySensor,
   Light, LightSensor, Lock, MediaPlayer, MotionSensor, MultiMode, Plug, PowerMeter, RainSensor, Scene, Sensor, SmokeAlarm, Switch,
   TemperatureSensor, Thermostat, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor, type Kind,
 } from "./kinds.ts";
 export { Mode, observable, type Observable, type ValueOptions } from "./own.ts";
 export { tell, type People } from "./people.ts";
 export { devices, type Devices } from "./real.ts";
+export { RoomThermostat, type RoomHeating } from "./room.ts";
+export type { Floor, Room } from "./rooms.ts";
 export { once, whenever } from "./when.ts";
 export type { State } from "./state.ts";
 export {

@@ -26,6 +26,10 @@ const TARGET: &str = "es2023";
 const COMPILED: &str = "compiled";
 const HOME: &str = "home";
 const DEVICES: &str = "devices";
+const ROOMS: &str = "rooms";
+const FLOORS: &str = "floors";
+/// Those with something of this home, each by its name.
+const OF_THIS_HOME: [&str; 3] = [DEVICES, ROOMS, FLOORS];
 
 /// A file that can run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -35,6 +39,9 @@ pub struct Compiled {
     pub imports: Vec<String>,
     /// The devices that it uses, by their names in code.
     pub devices: Vec<String>,
+    /// The rooms and floors that it uses, in the same way.
+    pub rooms: Vec<String>,
+    pub floors: Vec<String>,
     pub places: Places,
 }
 
@@ -121,7 +128,8 @@ pub fn compile(code: &str, is_there: impl Fn(&str) -> bool) -> Result<Compiled, 
     if !errors.is_empty() {
         return Err(of_edited(&errors));
     }
-    let (imports, devices) = uses(&program);
+    let Uses { files, home: [devices, rooms, floors] } = uses(&program);
+    let all = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>();
     let made = Codegen::new()
         .with_options(CodegenOptions { source_map_path: Some(path.into()), ..CodegenOptions::default() })
         .build(&program);
@@ -133,7 +141,14 @@ pub fn compile(code: &str, is_there: impl Fn(&str) -> bool) -> Result<Compiled, 
     });
     let mut places: Vec<[u32; 4]> = places.collect();
     places.sort_unstable();
-    Ok(Compiled { code: made.code, imports, devices, places: Places(places) })
+    Ok(Compiled {
+        code: made.code,
+        imports: all(files),
+        devices: all(devices),
+        rooms: all(rooms),
+        floors: all(floors),
+        places: Places(places),
+    })
 }
 
 /// Looks for what can't work in a rule, and for where something has to be put in.
@@ -155,11 +170,12 @@ impl Look<'_, '_> {
 
     fn source(&mut self, span: Span, name: &str) {
         match name.strip_prefix("./") {
-            None if matches!(name, HOME | DEVICES) => {}
+            None if name == HOME || OF_THIS_HOME.contains(&name) => {}
             None => self.problem(
                 span,
                 format!(
-                    "There is no “{name}”. A rule can use \"home\", \"devices\" and other files, such as \"./guests\"."
+                    "There is no “{name}”. A rule can use \"home\", \"devices\", \"rooms\", \"floors\" and other files, \
+                     such as \"./guests\"."
                 ),
             ),
             Some(file) if (self.is_there)(file) => {}
@@ -231,10 +247,12 @@ impl<'a> Visit<'a> for Look<'a, '_> {
         self.source(it.source.span, &text(&it.source));
         for specifier in it.specifiers.iter().flatten() {
             match specifier {
-                ImportDeclarationSpecifier::ImportNamespaceSpecifier(all) if it.source.value == DEVICES => {
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(all)
+                    if OF_THIS_HOME.contains(&&*text(&it.source)) =>
+                {
                     self.problem(
                         all.span,
-                        "Import each device by its name, such as import { sofaLamp } from \"devices\".",
+                        "Import each one by its name, such as import { sofaLamp } from \"devices\".",
                     );
                 }
                 ImportDeclarationSpecifier::ImportSpecifier(one) if one.local.name.starts_with("__") => {
@@ -251,8 +269,8 @@ impl<'a> Visit<'a> for Look<'a, '_> {
 
     fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
         self.source(it.source.span, &text(&it.source));
-        if it.source.value == DEVICES {
-            self.problem(it.span, "Export each device by its name.");
+        if OF_THIS_HOME.contains(&&*text(&it.source)) {
+            self.problem(it.span, "Export each one by its name.");
         }
     }
 
@@ -310,9 +328,16 @@ fn whence(program: &Program<'_>, name: &str, modules: &mut Vec<String>) -> Optio
     None
 }
 
-/// The files and the devices that are still used when all types are gone.
-fn uses(program: &Program<'_>) -> (Vec<String>, Vec<String>) {
-    let (mut files, mut devices) = (BTreeSet::new(), BTreeSet::new());
+/// What is still used when all types are gone.
+#[derive(Default)]
+struct Uses {
+    files: BTreeSet<String>,
+    /// For each of [`OF_THIS_HOME`], the names in code.
+    home: [BTreeSet<String>; 3],
+}
+
+fn uses(program: &Program<'_>) -> Uses {
+    let mut uses = Uses::default();
     for statement in &program.body {
         let (source, names): (String, Vec<String>) = match statement {
             Statement::ImportDeclaration(it) => {
@@ -329,12 +354,15 @@ fn uses(program: &Program<'_>) -> (Vec<String>, Vec<String>) {
             _ => continue,
         };
         match source.strip_prefix("./") {
-            Some(file) => drop(files.insert(file.to_owned())),
-            None if source == DEVICES => devices.extend(names),
-            None => {}
+            Some(file) => drop(uses.files.insert(file.to_owned())),
+            None => {
+                if let Some(index) = OF_THIS_HOME.iter().position(|module| *module == source) {
+                    uses.home[index].extend(names);
+                }
+            }
         }
     }
-    (files.into_iter().collect(), devices.into_iter().collect())
+    uses
 }
 
 #[cfg(test)]
@@ -360,6 +388,16 @@ mod tests {
         assert!(!made.code.contains("interface") && !made.code.contains("unused"), "{}", made.code);
         let line = made.code.lines().position(|line| line.starts_with("keep(")).unwrap() as u32 + 1;
         assert_eq!(made.places.written(line, 6), Some((8, 6)));
+    }
+
+    #[test]
+    fn rooms_and_floors_are_used_like_devices() {
+        let made = made(
+            "import { bedroom, type attic } from \"rooms\";\nimport { upstairs } from \"floors\";\n\
+             console.log(bedroom.name, upstairs.name);",
+        );
+        assert_eq!((made.devices, made.rooms, made.floors), (vec![], vec!["bedroom".into()], vec!["upstairs".into()]));
+        assert_eq!(wrong("import * as all from \"rooms\";\nconsole.log(all);")[0].0, 1);
     }
 
     #[test]

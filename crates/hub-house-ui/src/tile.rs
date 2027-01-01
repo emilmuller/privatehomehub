@@ -19,8 +19,8 @@ use hub_views::house::{self, groups, step};
 use uuid::Uuid;
 
 use crate::{
-    add,
-    arrange::OTHER_ROOMS,
+    add, appliance,
+    arrange::{OTHER_ROOMS, may_arrange},
     automations::AllAutomations,
     controls, page, signs,
     state::{House, act},
@@ -307,12 +307,16 @@ pub fn menu(device: &Device, on: MenuOn, place: Point<Pixels>, window: &mut Wind
             }
         }));
     }
-    let is_there = is_on_desktop(&OnDesktop::Device(device.id), cx);
-    let show = Picked::from(show_on_desktop_words(cx)).icon(Icon::Named("computer")).chosen(is_there);
-    options.push((show, |device, _, _, cx| {
-        let widget = OnDesktop::Device(device.id);
-        show_on_desktop(&widget, !is_on_desktop(&widget, cx), cx);
-    }));
+    // What controls a lamp is shown on the page of the lamp, and moves along with it.
+    let is_part = device.part_of.is_some();
+    if !is_part {
+        let is_there = is_on_desktop(&OnDesktop::Device(device.id), cx);
+        let show = Picked::from(show_on_desktop_words(cx)).icon(Icon::Named("computer")).chosen(is_there);
+        options.push((show, |device, _, _, cx| {
+            let widget = OnDesktop::Device(device.id);
+            show_on_desktop(&widget, !is_on_desktop(&widget, cx), cx);
+        }));
+    }
     // The name of a virtual device is in the code of its automation.
     let is_made = device.details.made_by.is_some();
     if !is_made {
@@ -320,18 +324,37 @@ pub fn menu(device: &Device, on: MenuOn, place: Point<Pixels>, window: &mut Wind
             rename(device, window, cx);
         }));
     }
-    let move_it = Picked::from("Move to another room").icon(Icon::Named("door"));
-    let move_it = if is_made { move_it.divided() } else { move_it };
-    options.push((move_it, |device, place, window, cx| ask_room(device, false, place, window, cx)));
-    if has_parts(device, cx) {
-        // Such as one button of a switch, which turns on the lamp in the next room.
-        let only = Picked::from("Move only this part").icon(Icon::Named("move"));
-        options.push((only, |device, place, window, cx| ask_room(device, true, place, window, cx)));
+    if !is_part {
+        let move_it = Picked::from("Move to another room").icon(Icon::Named("door"));
+        let move_it = if is_made { move_it.divided() } else { move_it };
+        options.push((move_it, |device, place, window, cx| ask_room(device, false, place, window, cx)));
+        if has_parts(device, cx) {
+            // Such as one button of a switch, which turns on the lamp in the next room.
+            let only = Picked::from("Move only this part").icon(Icon::Named("move"));
+            options.push((only, |device, place, window, cx| ask_room(device, true, place, window, cx)));
+        }
+        let (words, icon) = if device.hidden { ("Unhide", Icon::Eye) } else { ("Hide", Icon::Named("eye-off")) };
+        options.push((Picked::from(words).icon(icon), |device, _, _, cx| {
+            change(device.id, ChangeDevice { hidden: Some(!device.hidden), ..Default::default() }, cx);
+        }));
     }
-    let (words, icon) = if device.hidden { ("Unhide", Icon::Eye) } else { ("Hide", Icon::Named("eye-off")) };
-    options.push((Picked::from(words).icon(icon), |device, _, _, cx| {
-        change(device.id, ChangeDevice { hidden: Some(!device.hidden), ..Default::default() }, cx);
-    }));
+    if appliance::can_show_as(device, cx) {
+        let show = Picked::from("Show as lamp or appliance").icon(Icon::Named("idea")).divided();
+        options.push((show, |device, _, window, cx| appliance::open_new(Some(device), None, window, cx)));
+    }
+    if is_part && may_arrange(cx) {
+        let whole = device.part_of.and_then(|id| House::of(cx).read(cx).device(id));
+        let name = whole.map_or_else(|| "appliance".into(), |whole| whole.name);
+        let take = Picked::from(format!("Remove from {name}")).icon(Icon::Named("unlink")).divided();
+        options.push((take, |device, _, _, cx| appliance::take_out(device.id, cx)));
+    }
+    if device.is_appliance() && may_arrange(cx) {
+        let noun = house::noun(device.kind);
+        let edit = Picked::from(format!("Edit {noun}")).icon(Icon::Edit).divided();
+        options.push((edit, |device, _, window, cx| appliance::edit(device, window, cx)));
+        let remove = Picked::from(format!("Remove {noun}")).icon(Icon::Delete);
+        options.push((remove, |device, _, _, cx| appliance::remove(device, cx)));
+    }
     if device.is_direct() && add::may_add(cx) {
         let share = Picked::from("Share with another app").icon(Icon::Named("share")).divided();
         options.push((share, |device, _, window, cx| add::share(device, window, cx)));
@@ -374,7 +397,11 @@ pub fn rename(device: &Device, window: &mut Window, cx: &mut App) {
 /// Whether other parts of the same device are on the page as well.
 fn has_parts(device: &Device, cx: &mut App) -> bool {
     let is_part = |other: &Device| {
-        other.id != device.id && !other.minor && !other.hidden && other.details.inside == device.details.inside
+        other.id != device.id
+            && !other.minor
+            && !other.hidden
+            && other.part_of.is_none()
+            && other.details.inside == device.details.inside
     };
     device.details.inside.is_some() && House::of(cx).read(cx).devices().is_some_and(|all| all.iter().any(is_part))
 }

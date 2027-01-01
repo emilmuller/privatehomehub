@@ -10,8 +10,9 @@ use hub_protocol::{
     changes::DeletedBy,
     children::{ChildArea, Lasts},
     house::{
-        AddDevice, Adding, AirReport, AirTasks, AskAir, AskGraph, ChangeDevice, ChangeFloor, ChangeRoom, Device, Floor,
-        Graph, Inside, Invitation, Layout, NewFloor, NewRoom, Removed, Room, UseDevice,
+        AddDevice, Adding, AirReport, AirTasks, AskAir, AskGraph, ChangeAppliance, ChangeDevice, ChangeFloor,
+        ChangeRoom, Device, Floor, Graph, Inside, Invitation, Layout, NewAppliance, NewFloor, NewRoom, Removed, Room,
+        UseDevice,
     },
     plugins::{BuildPlugin, ChangePlugin, NewPlugin, PluginProgram, Plugins as List, Step},
 };
@@ -35,6 +36,8 @@ pub fn router(gate: Gate, plugins: Plugins) -> Router {
         .route("/house/rooms/{id}", patch(change_room).delete(remove_room))
         .route("/house/floors", post(add_floor))
         .route("/house/floors/{id}", patch(change_floor).delete(remove_floor))
+        .route("/house/appliances", post(add_appliance))
+        .route("/house/appliances/{id}", patch(change_appliance).delete(remove_appliance))
         .route("/house/adding", get(adding).post(add_device).delete(stop_adding))
         .route("/house/adding/{id}/air", get(air_tasks).post(air_heard))
         .route("/house/updates", post(check_updates))
@@ -142,6 +145,27 @@ async fn change_floor(
 async fn remove_floor(State(plugins): State<Plugins>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
     is_adult(&me)?;
     layout::remove_floor(plugins.home(), id).await?;
+    Ok(Json(DeletedBy { change: Doer::change() }))
+}
+
+async fn add_appliance(State(plugins): State<Plugins>, me: SignedIn, Body(new): Body<NewAppliance>) -> Reply<Device> {
+    is_adult(&me)?;
+    Ok(Json(plugins.add_appliance(new).await?))
+}
+
+async fn change_appliance(
+    State(plugins): State<Plugins>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(change): Body<ChangeAppliance>,
+) -> Reply<Device> {
+    is_adult(&me)?;
+    Ok(Json(plugins.change_appliance(id, change).await?))
+}
+
+async fn remove_appliance(State(plugins): State<Plugins>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    is_adult(&me)?;
+    plugins.remove_appliance(id).await?;
     Ok(Json(DeletedBy { change: Doer::change() }))
 }
 

@@ -3,7 +3,7 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use hub_protocol::house::InBackup;
+use hub_protocol::house::{InBackup, OldAutomation};
 use parking_lot::Mutex;
 use serde_json::Value;
 use tokio::{
@@ -24,7 +24,7 @@ const NOTHING: &str = "There are no Matter devices in this backup";
 /// A backup that somebody imports right now.
 #[derive(Default)]
 pub struct Import {
-    next: Mutex<Option<(Backup, oneshot::Sender<Result<(), SmartHomeError>>)>>,
+    next: Mutex<Option<(Backup, oneshot::Sender<Result<Vec<OldAutomation>, SmartHomeError>>)>>,
     begins: Notify,
 }
 
@@ -56,12 +56,13 @@ impl SmartHome {
         Ok((!is_free).then_some(TAKEN))
     }
 
-    /// Takes over the devices and the network. The history follows.
-    pub(crate) async fn import(&self, file: PathBuf) -> Result<(), SmartHomeError> {
+    /// Takes over the devices and the network. The history follows. Returns what Home Assistant did automatically, now with
+    /// the devices that are here.
+    pub(crate) async fn import(&self, file: PathBuf) -> Result<Vec<OldAutomation>, SmartHomeError> {
         self.hand_over(self.open_backup(file).await?).await
     }
 
-    async fn hand_over(&self, backup: Backup) -> Result<(), SmartHomeError> {
+    async fn hand_over(&self, backup: Backup) -> Result<Vec<OldAutomation>, SmartHomeError> {
         if let Some(problem) = self.problem(&backup)? {
             return refused(problem);
         }
@@ -80,7 +81,8 @@ impl SmartHome {
     pub(crate) async fn change_keys(&self) {
         let Some((backup, done)) = self.0.import.next.lock().take() else { return };
         sleep(SETTLED).await;
-        let taken = self.take_backup(&backup);
+        let part = |node, endpoint| Some(format!("{}/{endpoint}", self.with_number(node)?));
+        let taken = self.take_backup(&backup).map(|()| backup.automations(part));
         if taken.is_ok() {
             let home = self.clone();
             drop(spawn_blocking(move || home.take_history(&backup)));

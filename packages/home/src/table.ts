@@ -83,6 +83,14 @@ const targetTemperature = property<Temperature>({
   take: ({ do: name, to: value }) => (name === "target" ? celsius(Number(value)) : undefined),
 });
 
+/** Which devices do the work right now, by what people call them. */
+const through = property<readonly string[]>({
+  from: () => undefined,
+  into(row, value) {
+    row.details.through = [...value];
+  },
+});
+
 const does = (states: readonly string[], idle: string): Property<boolean> => ({
   from: ({ state }) => (state === undefined ? undefined : states.includes(state)),
   into(row, value) {
@@ -179,13 +187,14 @@ function make(): readonly Spec[] {
     { kind: kinds.Light, fits: is("light", "on"), as: { kind: "light" }, properties: { isOn } },
     { kind: kinds.Fan, fits: is("fan", "on", "level"), as: { kind: "fan" }, properties: { isOn, speed: level } },
     { kind: kinds.Plug, fits: (row) => is("switch", "on")(row) && ["outlet", "plug"].includes(row.what ?? ""), as: { kind: "switch", what: "outlet" }, properties: { isOn } },
+    { kind: kinds.Heater, fits: (row) => is("switch", "on")(row) && row.what === "heater", as: { kind: "switch", what: "heater" }, properties: { isOn } },
     { kind: kinds.Switch, fits: (row) => switches.includes(row.kind) && row.can.includes("on"), as: { kind: "switch" }, properties: { isOn } },
     { kind: kinds.PowerMeter, fits: (row) => row.details.power !== undefined, properties: { power } },
     {
       kind: kinds.Thermostat,
       fits: is("climate", "target"),
       as: { kind: "climate" },
-      properties: { temperature, targetTemperature, isHeating: does(["heating"], "idle") },
+      properties: { temperature, targetTemperature, isHeating: does(["heating"], "idle"), heatingWith: through },
     },
     { kind: kinds.MultiMode, fits: (row) => row.can.includes("mode"), as: { kind: "setting" }, properties: { mode } },
     {

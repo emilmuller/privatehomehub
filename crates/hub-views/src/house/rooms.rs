@@ -6,7 +6,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
 };
 
-use hub_protocol::house::{self, Device, DeviceKind, Floor, Layout, is_same};
+use hub_protocol::house::{self, ChangeDevice, Device, DeviceKind, Floor, Layout, is_same};
 use uuid::Uuid;
 
 use super::warmth;
@@ -45,7 +45,9 @@ pub fn groups(layout: &Layout) -> Vec<(Option<&Floor>, Vec<&house::Room>)> {
 /// All rooms in that order, and what is in none of them at the end. Those that only devices know of, because the hub is an
 /// older one or has just heard of them, come after the others, the ones with the most in them first.
 pub fn rooms<'a>(all: &'a [Device], layout: &'a Layout, with_hidden: bool) -> Vec<Room<'a>> {
-    let shown: Vec<&Device> = all.iter().filter(|device| with_hidden || !device.hidden).collect();
+    // The plug of a lamp is on the page of the lamp.
+    let is_shown = |device: &&Device| (with_hidden || !device.hidden) && device.part_of.is_none();
+    let shown: Vec<&Device> = all.iter().filter(is_shown).collect();
     let of = |id: Option<Uuid>, name: Option<&'a str>, floor: Option<&'a Floor>| {
         let here: Vec<&Device> = shown.iter().copied().filter(|device| device.room_id == id).collect();
         let of = |wanted: &dyn Fn(&Device) -> bool| -> Vec<&Device> {
@@ -54,13 +56,15 @@ pub fn rooms<'a>(all: &'a [Device], layout: &'a Layout, with_hidden: bool) -> Ve
             some
         };
         let is_scene = |device: &Device| device.kind == DeviceKind::Scene;
+        // A lamp is no reading, also when nothing controls it yet.
+        let is_tile = |device: &Device| device.is_appliance() || !device.can.is_empty();
         Room {
             id,
             name,
             floor,
             scenes: of(&|device| !device.minor && is_scene(device)),
-            tiles: of(&|device| !device.minor && !is_scene(device) && !device.can.is_empty()),
-            readings: of(&|device| !device.minor && !is_scene(device) && device.can.is_empty()),
+            tiles: of(&|device| !device.minor && !is_scene(device) && is_tile(device)),
+            readings: of(&|device| !device.minor && !is_scene(device) && !is_tile(device)),
             more: of(&|device| device.minor),
             warmth: id.and_then(|_| warmth(&here)),
         }
@@ -92,7 +96,7 @@ pub fn with_ids(mut devices: Vec<Device>) -> Vec<Device> {
 /// What people would look for in a room, by name. One for each real device, because some have several parts, and without
 /// the settings of automations.
 pub fn things(all: &[Device]) -> Vec<&Device> {
-    let is_thing = |device: &&Device| !device.hidden && device.kind != DeviceKind::Setting;
+    let is_thing = |device: &&Device| !device.hidden && device.kind != DeviceKind::Setting && device.part_of.is_none();
     let mut things: Vec<&Device> = all.iter().filter(is_thing).collect();
     let mut known = HashSet::new();
     // What people know it by.
@@ -109,6 +113,32 @@ pub fn ideas(layout: &Layout) -> Vec<&'static str> {
     const USUAL: [&str; 8] =
         ["Living room", "Kitchen", "Bedroom", "Bathroom", "Hallway", "Office", "Laundry room", "Garage"];
     USUAL.into_iter().filter(|name| !layout.rooms.iter().any(|room| is_same(&room.name, name))).collect()
+}
+
+/// What makes devices as they are now again after a change to one of them. The other parts of the same thing come along into
+/// another room if they were in the same one, so they go back as well. Whatever controls a lamp is always where the lamp is.
+pub fn back(all: &[Device], id: Uuid, change: &ChangeDevice) -> Vec<(Uuid, ChangeDevice)> {
+    let Some(device) = all.iter().find(|device| device.id == id) else { return Vec::new() };
+    let mut before = ChangeDevice {
+        name: change.name.as_ref().map(|_| device.name.clone()),
+        hidden: change.hidden.map(|_| device.hidden),
+        ..ChangeDevice::default()
+    };
+    if change.room.is_none() && change.room_id.is_none() {
+        return vec![(id, before)];
+    }
+    // A hub that knows no ids goes by the name.
+    before.room = Some(device.room.clone().unwrap_or_default());
+    before.room_id = device.room_id;
+    before.only_this_part = true;
+    let only_room = ChangeDevice { name: None, hidden: None, ..before.clone() };
+    let comes_along = |other: &&Device| {
+        let is_part = other.plugin == device.plugin && other.details.inside == device.details.inside;
+        let is_free = other.part_of.is_none() && other.id != id;
+        is_part && is_free && device.details.inside.is_some() && other.room_id == device.room_id
+    };
+    let others = all.iter().filter(comes_along).filter(|_| !change.only_this_part);
+    [(id, before)].into_iter().chain(others.map(|other| (other.id, only_room.clone()))).collect()
 }
 
 // Sorting them
@@ -210,6 +240,7 @@ mod tests {
             device(json!({ "name": "Battery", "room": "Kitchen", "room_id": id(12), "kind": "sensor", "minor": true })),
             device(json!({ "name": "Air", "room": "Bathroom", "room_id": id(22), "kind": "sensor",
                 "what": "temperature", "value": 23 })),
+            device(json!({ "name": "Lamp", "room": "Shed", "room_id": id(31), "kind": "light", "parts": [] })),
             device(json!({ "name": "Old", "room": "Attic", "room_id": id(99), "hidden": true })),
         ];
         let home = home();
@@ -220,6 +251,7 @@ mod tests {
         let rooms = rooms(&all, &home, false);
         assert_eq!((rooms[1].readings.len(), rooms[1].warmth.clone()), (1, Some((23., "°C".into()))));
         assert_eq!((rooms[3].tiles.len(), rooms[3].more.len(), rooms[0].is_empty()), (1, 1, true));
+        assert_eq!((rooms[4].tiles.len(), rooms[4].readings.len()), (1, 0), "nothing controls the lamp yet");
         assert_eq!(rooms[1].floor.map(|floor| floor.name.as_str()), Some("Upstairs"));
     }
 
@@ -257,6 +289,39 @@ mod tests {
         // There is nothing above the highest.
         assert_eq!(drag(21, Over::Floor(Some(id(2)))), told(&home));
         assert_eq!(place_in(&dragged(&home, id(31), Over::Room(id(12))), id(31)), Some((Some(id(1)), 1)));
+    }
+
+    #[test]
+    fn a_change_is_undone_for_everything_that_came_along() {
+        let of = |number, room: Option<u128>| {
+            let room_name = room.and_then(|room| home().room(id(room)).map(|room| room.name.clone()));
+            device(json!({ "id": id(number), "name": format!("Button {number}"), "room": room_name,
+                "room_id": room.map(id), "details": { "inside": id(50) } }))
+        };
+        let all = [
+            of(1, Some(12)),
+            of(2, Some(12)),
+            of(3, Some(11)),
+            device(json!({ "id": id(4), "room_id": id(12) })),
+            Device { part_of: Some(id(4)), ..of(5, Some(12)) },
+        ];
+        let to_bath = ChangeDevice { room: Some("Bathroom".into()), room_id: Some(id(22)), ..ChangeDevice::default() };
+        let to_kitchen = ChangeDevice { room: Some("Kitchen".into()), room_id: Some(id(12)), ..to_bath.clone() };
+        let to_kitchen = ChangeDevice { only_this_part: true, ..to_kitchen };
+        let expected = [(id(1), to_kitchen.clone()), (id(2), to_kitchen)];
+        assert_eq!(back(&all, id(1), &to_bath), expected);
+        let only = ChangeDevice { only_this_part: true, ..to_bath.clone() };
+        assert_eq!(back(&all, id(1), &only), expected[..1]);
+        assert_eq!(back(&all, id(4), &to_bath).len(), 1, "it has no other parts");
+        // Out of every room again.
+        let nowhere = back(&[of(1, None)], id(1), &to_bath);
+        assert_eq!((nowhere[0].1.room.as_deref(), nowhere[0].1.room_id), (Some(""), None));
+        // What didn't change stays out of it.
+        let hide = ChangeDevice { hidden: Some(true), ..ChangeDevice::default() };
+        assert_eq!(
+            back(&all, id(1), &hide),
+            [(id(1), ChangeDevice { hidden: Some(false), ..ChangeDevice::default() })]
+        );
     }
 
     #[test]

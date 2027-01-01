@@ -9,7 +9,11 @@ use std::{
     time::Duration,
 };
 
-use hub_automations::{Past, Played, RuleFile, Then, Told, play};
+use hub_automations::{
+    Past, Played, RuleFile, Then, Told,
+    appliance::{made_of, see},
+    play,
+};
 use hub_history::{History, HistoryError, Kind, Moment, Reading, Series};
 use hub_house_line::{PreviewRow, Row, RulesPreview};
 use hub_matter::{Attribute, Said, Value};
@@ -21,9 +25,9 @@ use uuid::Uuid;
 
 use crate::{
     SmartHome, SmartHomeError,
-    automations::{APP, in_words, offset, told},
-    guests::{Visitor, put},
-    home::{CONNECTED, Device, refused, written},
+    automations::{APP, in_words, offset, reading, told},
+    guests::{Visitor, put, says, series},
+    home::{CONNECTED, Device, part_of, refused, written},
     matter::{self, Values},
 };
 
@@ -114,8 +118,14 @@ impl SmartHome {
         let to = Timestamp::now();
         let from = to - SignedDuration::from_hours(24 * i64::from(days.clamp(1, MOST_DAYS)));
         let mut devices: Vec<Recorded> = self.0.devices.lock().values().filter_map(Recorded::of).collect();
-        devices.extend(self.0.guests.all.lock().values().filter_map(Recorded::of_guest));
         let (mut first, mut since, mut then) = (Vec::new(), BTreeMap::new(), Vec::new());
+        {
+            // How a lamp was comes from what its plug did.
+            let guests = self.0.guests.all.lock();
+            let (lamps, guests): (Vec<_>, Vec<_>) = guests.values().partition(|one| one.known.appliance.is_some());
+            devices.extend(guests.into_iter().filter_map(Recorded::of_guest));
+            first.extend(lamps.into_iter().filter_map(Visitor::told));
+        }
         let early = from - LEAD;
         for device in devices {
             let (mut begin, changes) = device.past(&self.0.history, early, to)?;
@@ -151,9 +161,84 @@ impl SmartHome {
             since,
             then,
             place: rules.place(),
+            layout: rules.layout.read().clone(),
             offset: Arc::new(move |at| offset(&zone, at)),
             saved,
         })
+    }
+
+    /// A new appliance begins with the past of its parts, so that people can look at the last weeks of a lamp that was a plug
+    /// until today. This takes a moment, and nobody waits for it.
+    pub(crate) fn bring_past(&self, id: Uuid) {
+        let (home, name) = (self.clone(), "past of an appliance".to_owned());
+        let work = move || {
+            if let Err(error) = home.take_past(id) {
+                tracing::warn!(%error, "An appliance begins without the past of its parts");
+            }
+        };
+        if let Err(error) = std::thread::Builder::new().name(name).spawn(work) {
+            tracing::warn!(%error, "An appliance begins without the past of its parts");
+        }
+    }
+
+    fn take_past(&self, id: Uuid) -> Result<(), HistoryError> {
+        let devices = self.0.devices.lock();
+        let guests = self.0.guests.all.lock();
+        let Some(visitor) = guests.get(&id) else { return Ok(()) };
+        let (to, lamp) = (visitor.known.added_at, visitor.known.guest.row.clone());
+        let mut from = to - SignedDuration::from_hours(24 * i64::from(MOST_DAYS));
+        let parts: BTreeSet<Uuid> = visitor.parts.keys().filter_map(|key| Some(part_of(key)?.0)).collect();
+        let mut recorded = Vec::new();
+        for part in parts {
+            // It doesn't matter here what code calls it.
+            let named = |rows: &[Row]| Told { rows: rows.to_vec(), ..Told::default() };
+            if let Some(Device { known, values, rows, .. }) = devices.get(&part) {
+                from = from.max(known.added_at);
+                recorded.push(Recorded { told: named(rows), id: part, was: Was::Matter(values.clone()) });
+            } else if let Some(Visitor { known, .. }) = guests.get(&part) {
+                from = from.max(known.added_at);
+                let row = &known.guest.row;
+                let was = Was::Guest(Box::new(row.clone()));
+                recorded.push(Recorded { told: named(std::slice::from_ref(row)), id: part, was });
+            }
+        }
+        drop(guests);
+        drop(devices);
+        if recorded.is_empty() || from >= to {
+            return Ok(());
+        }
+        let (mut rows, mut then): (BTreeMap<String, Row>, Vec<_>) = Default::default();
+        for part in recorded {
+            let (begin, changes) = part.past(&self.0.history, from, to)?;
+            rows.extend(begin.rows.into_iter().map(|row| (row.key.clone(), row)));
+            then.extend(changes.into_iter().filter_map(|(at, then)| match then {
+                Then::Said(told) => Some((at, told.rows)),
+                _ => None,
+            }));
+        }
+        then.sort_by_key(|(at, _)| *at);
+        let history = &self.0.history;
+        let mut last: BTreeMap<&str, (Series, Reading)> = BTreeMap::new();
+        for (at, changed) in std::iter::once((from.as_millisecond(), Vec::new())).chain(then) {
+            rows.extend(changed.into_iter().map(|row| (row.key.clone(), row)));
+            let now = see(&lamp, &made_of(&lamp, |key| rows.get(key)));
+            let Ok(at) = Timestamp::from_millisecond(at) else { continue };
+            if !now.reachable {
+                for (series, _) in std::mem::take(&mut last).into_values() {
+                    history.record(&series, at, Reading::Silence);
+                }
+                continue;
+            }
+            for one in says(&now) {
+                let now = reading(&one.value, one.unit.as_deref());
+                if last.get(one.key).is_none_or(|(_, before)| *before != now) {
+                    let series = series(id, one.key, one.unit);
+                    history.record(&series, at, now.clone());
+                    last.insert(one.key, (series, now));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The values of the files. A switch or a mode, such as a vacation, begins the way it was, and changes when somebody

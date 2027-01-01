@@ -17,7 +17,8 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value};
 
 use crate::{
-    Around, Order,
+    Around, Layout, Order,
+    appliance::{is_appliance, made_of, see},
     claims::{Aspect, ByHand, are_same},
     engine::{Do, Engine, OF_ALL, Shown, Told, effect_of},
     time::Time,
@@ -39,6 +40,8 @@ pub struct Past {
     pub then: Vec<(i64, Then)>,
     /// Where the home is: latitude and longitude.
     pub place: Option<(f64, f64)>,
+    /// The rooms as they are today.
+    pub layout: Layout,
     pub offset: Offset,
     /// The values that each file begins with, by their names.
     pub saved: BTreeMap<String, Map<String, Value>>,
@@ -182,13 +185,20 @@ impl Play {
         saved.values_mut().for_each(|all| all.retain(|name, _| !name.starts_with(['#', '?'])));
         let wanted = Arc::new(Mutex::new(Wanted { saved, ..Wanted::default() }));
         let mut engine = Engine::new(Stage { wanted: wanted.clone(), offset: past.offset.clone() }, time.clone());
+        let mut here: BTreeMap<_, _> = past.devices.iter().map(|told| (told.id.clone(), told.clone())).collect();
+        let recorded = here.clone();
+        see_appliances(&mut here);
         engine.take(Do::Place(past.place));
-        engine.take(Do::Hear(past.devices.clone()));
-        engine.has_been_so(&past.since);
+        engine.take(Do::Arrange(past.layout.clone()));
+        engine.take(Do::Hear(here.values().cloned().collect()));
+        let mut since = past.since.clone();
+        for row in here.values().flat_map(|told| &told.rows).filter(|row| is_appliance(row)) {
+            let parts = row.details.made_of.iter().flatten().filter_map(|part| past.since.get(part));
+            since.extend(parts.max().map(|at| (row.key.clone(), *at)));
+        }
+        engine.has_been_so(&since);
         engine.take(Do::Files(files));
         engine.go_on();
-        let here: BTreeMap<_, _> = past.devices.iter().map(|told| (told.id.clone(), told.clone())).collect();
-        let recorded = here.clone();
         let mut play =
             Self { time, engine, wanted, here, recorded, ordered: HashMap::new(), played: Played::default() };
         play.obey();
@@ -217,7 +227,8 @@ impl Play {
                     return;
                 }
                 self.here.insert(told.id.clone(), now.clone());
-                self.engine.take(Do::Hear(vec![now]));
+                let changed = [vec![now], see_appliances(&mut self.here)].concat();
+                self.engine.take(Do::Hear(changed));
             }
             Then::Happened { device, row, event } => {
                 self.engine.take(Do::Happened { device: device.clone(), row: row.clone(), event: event.clone() });
@@ -277,7 +288,7 @@ impl Play {
                 break;
             }
             let mut changed = Vec::new();
-            for Order { id, row: key, command, stays_off, origin } in orders {
+            for Order { id, row: key, command, stays_off, origin, appliance, .. } in orders {
                 let found = self.here.values_mut().find(|told| told.rows.iter().any(|row| row.key == key));
                 if let Some(told) = found {
                     if let Some(row) = told.rows.iter_mut().find(|row| row.key == key) {
@@ -290,9 +301,11 @@ impl Play {
                     }
                     changed.push(told.clone());
                 }
-                self.played.rows.entry(key).or_default().files.extend(origin.map(|origin| origin.file));
+                let seen = self.played.rows.entry(appliance.unwrap_or(key)).or_default();
+                seen.files.extend(origin.map(|origin| origin.file));
                 self.engine.take(Do::Answered { order: id, problem: None });
             }
+            changed.extend(see_appliances(&mut self.here));
             self.engine.take(Do::Hear(changed));
             self.engine.go_on();
         }
@@ -335,6 +348,19 @@ impl Play {
             }
         }
     }
+}
+
+/// Lamps that aren't smart themselves are the way that their parts are. Returns those that are different now.
+fn see_appliances(here: &mut BTreeMap<String, Told>) -> Vec<Told> {
+    let is_one = |told: &&Told| told.rows.first().is_some_and(is_appliance);
+    let see = |told: &Told| {
+        let find = |key: &str| here.values().flat_map(|told| &told.rows).find(|row| row.key == key);
+        let now: Vec<Row> = told.rows.iter().map(|row| see(row, &made_of(row, find))).collect();
+        (now != told.rows).then(|| Told { rows: now, ..told.clone() })
+    };
+    let changed: Vec<Told> = here.values().filter(is_one).filter_map(see).collect();
+    here.extend(changed.iter().map(|told| (told.id.clone(), told.clone())));
+    changed
 }
 
 fn step(row: &Row, clock: i64) -> PreviewStep {

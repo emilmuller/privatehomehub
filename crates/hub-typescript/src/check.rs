@@ -21,7 +21,7 @@ const SETTINGS: &str = r#"{
     "types": [],
     "module": "preserve",
     "moduleResolution": "bundler",
-    "paths": { "home": ["./home.d.ts"], "devices": ["./devices.d.ts"] },
+    "paths": { "home": ["./home.d.ts"], "devices": ["./devices.d.ts"], "rooms": ["./rooms.d.ts"], "floors": ["./floors.d.ts"] },
     "strict": true,
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,
@@ -42,6 +42,14 @@ pub enum CheckError {
     Unclear(String),
 }
 
+/// The modules with what there is in this home. Each is the text of a `.d.ts`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OfHome {
+    pub devices: String,
+    pub rooms: String,
+    pub floors: String,
+}
+
 /// The compiler of TypeScript, see `typescript` in `hub-libraries`.
 #[derive(Debug, Clone)]
 pub struct Checker {
@@ -53,12 +61,11 @@ impl Checker {
         Self { program }
     }
 
-    /// Checks rules, each with its name, together with what they know about the devices at home. Says what is wrong in
-    /// which one.
+    /// Checks rules, each with its name, together with what they know about this home. Says what is wrong in which one.
     pub async fn check<'a>(
         &self,
         files: impl IntoIterator<Item = (&'a str, &'a str)>,
-        devices: &str,
+        home: &OfHome,
     ) -> Result<Vec<(String, Problem)>, CheckError> {
         let folder = tempfile::tempdir()?;
         let at = |name: &str| folder.path().join(name);
@@ -67,7 +74,9 @@ impl Checker {
             ("tsconfig.json", SETTINGS),
             ("everywhere.d.ts", EVERYWHERE),
             ("home.d.ts", HOME),
-            ("devices.d.ts", devices),
+            ("devices.d.ts", &home.devices),
+            ("rooms.d.ts", &home.rooms),
+            ("floors.d.ts", &home.floors),
         ] {
             std::fs::write(at(name), text)?;
         }
@@ -146,17 +155,24 @@ mod tests {
     async fn mistakes_that_people_and_ais_make_are_found() {
         let Some(checker) = checker() else { return };
         let good = "import { keep, sun, celsius, Thermostat, observable, percent, whenever, delayAsync } from \"home\";\n\
-                    import { sofaLamp, hallMotion, heater, bathroom } from \"devices\";\n\
+                    import { sofaLamp, hallMotion, heater, bathroom } from \"devices\"; import { bedroom } from \"rooms\";\n\
                     export const warm = observable(celsius(21), { label: \"Warm enough\" });\n\
                     keep(sofaLamp.isOn, () => hallMotion.hasMotion() && sun.isDown());\n\
                     keep(heater.isOn, () => bathroom.temperature() < warm());\n\
                     whenever(hallMotion.hasMotion, async () => {\n  sofaLamp.level.set(percent(40));\n  await delayAsync(\"5 min\");\n  await sofaLamp.turnOffAsync();\n}, { label: \"Someone is in the hall\" });\n\
-                    console.log(\"ready\", Thermostat.name);";
+                    console.log(\"ready\", Thermostat.name, bedroom.devices.of(Thermostat).length, heater.room === bedroom);";
         let bad = "import { keep } from \"home\";\nimport { sofaLap, heater, bathroom } from \"devices\";\nimport { warm } from \"./good\";\n\
-                   keep(heater.isOn, () => bathroom.temperature() < 21);\nkeep(heater.isOn, 1);\nheater.turnOnn();\nwarm.set(21);\nwindow.alert(1);";
-        let found = checker.check([("good", good), ("bad", bad)], DEVICES).await.unwrap();
+                   keep(heater.isOn, () => bathroom.temperature() < 21);\nkeep(heater.isOn, 1);\nheater.turnOnn();\nwarm.set(21);\nwindow.alert(1);\nimport { upstairs } from \"floors\";";
+        let here = OfHome {
+            devices: DEVICES.into(),
+            rooms: "export declare const bedroom: import(\"home\").Room;".into(),
+            floors: "export {};".into(),
+        };
+        let found = checker.check([("good", good), ("bad", bad)], &here).await.unwrap();
         assert!(found.iter().all(|(file, _)| file == "bad"), "{found:#?}");
-        for (line, words) in [(2, "sofaLap"), (4, "<"), (5, "number"), (6, "turnOnn"), (7, "21"), (8, "window")] {
+        for (line, words) in
+            [(2, "sofaLap"), (4, "<"), (5, "number"), (6, "turnOnn"), (7, "21"), (8, "window"), (9, "upstairs")]
+        {
             assert!(
                 found.iter().any(|(_, problem)| problem.line == line && problem.words.contains(words)),
                 "{line} {words}"

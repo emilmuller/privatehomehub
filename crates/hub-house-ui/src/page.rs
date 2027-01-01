@@ -8,12 +8,12 @@ use gpui_kit::{
     Pixels, Point, Role, SharedString, Task, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, CONNECTIONS, Go, Hit, Loaded, ModelPicker, Reference, could_not_load, go_to, go_to_and, keep_in,
-    kept,
+    AccessChip, Account, CONNECTIONS, Go, Hit, Loaded, ModelPicker, Reference, could_not_load, go_to, go_to_and,
+    keep_in, kept,
 };
 use hub_client::protocol::{
     ai::AiUse,
-    house::{self as house_model, Device, DeviceKind, Floor, Layout},
+    house::{self as house_model, APPLIANCE, Device, DeviceKind, Floor, Layout},
     search::Named,
 };
 use hub_ui::{
@@ -29,12 +29,12 @@ use hub_views::{
 use uuid::Uuid;
 
 use crate::{
-    HOUSE, add,
+    HOUSE, add, appliance,
     arrange::{self, OTHER_ROOMS, named},
     automations::{self, AUTOMATION, AllAutomations, AutomationPage},
     controls,
     details::Details,
-    import, signs,
+    heating, import, signs,
     state::{House, act},
     tile::{MenuOn, Tiles, menu},
     update,
@@ -242,8 +242,12 @@ impl HousePage {
                 cx.notify();
             }))
         });
-        let new = div().id("something-new").capture_any_mouse_down(|event: &MouseDownEvent, window, cx| {
-            ask_what_to_add(event.position, window, cx);
+        let here = match place {
+            Place::Room(id) => Some(id),
+            _ => None,
+        };
+        let new = div().id("something-new").capture_any_mouse_down(move |event: &MouseDownEvent, window, cx| {
+            ask_what_to_add(here, event.position, window, cx);
         });
         let tools = Tools::new().tool(new.child(Button::icon_only("new", Icon::Add, "Add")));
         let content = div().size_full().flex().flex_col().child(side_title(HOUSE.name, tools, window, cx)).child(
@@ -349,20 +353,29 @@ impl HousePage {
                 None => name.into_any_element(),
             }
         });
-        let has_heading = name.is_some() || off.is_some();
+        let warms = id.filter(|id| is_alone && heating::may_set(cx) && heating::is_worth_it(*id, cx)).map(|id| {
+            let set = Button::new("heating", "Set up heating").icon(Icon::Named("thermostat")).kind(Kind::Subtle);
+            set.on_click(move |_, window, cx| heating::open(id, None, window, cx))
+        });
+        let has_heading = name.is_some() || off.is_some() || warms.is_some();
+        // A room that keeps its temperature says what it is doing about it.
+        let heats = id.filter(|_| !is_alone).and_then(|id| heating::says(id, cx));
         let warm = room.warmth.as_ref().filter(|_| !is_alone);
-        let warm = warm.map(|(value, unit)| house::measure(*value, Some(unit), region()));
+        let warm = heats.or_else(|| warm.map(|(value, unit)| house::measure(*value, Some(unit), region())));
         let heading = has_heading.then(|| {
             div()
                 .flex()
                 .items_center()
                 .gap(px(10.))
                 .min_h(style.metrics.control_height)
-                .child(div().flex_1().min_w_0().flex().items_baseline().gap(px(10.)).children(name).children(
-                    warm.map(|warm| div().flex_none().text_body(&style).text_color(c.text_secondary).child(warm)),
-                ))
+                .child(div().flex_1().min_w_0().flex().items_baseline().gap(px(10.)).children(name).children(warm.map(
+                    |warm| {
+                        div().flex_1().min_w_0().truncate().text_body(&style).text_color(c.text_secondary).child(warm)
+                    },
+                )))
                 .children(start)
                 .children(sorts)
+                .children(warms)
                 .children(off)
         });
         let of = |devices: &[&Device]| -> Vec<Device> { devices.iter().map(|device| (*device).clone()).collect() };
@@ -647,9 +660,10 @@ impl Render for HousePage {
         if all.is_empty() {
             return screen(Toolbar::new(HOUSE.name), nothing(cx), cx).into_any_element();
         }
-        let hidden = all.iter().filter(|device| device.hidden).count();
+        let hidden = all.iter().filter(|device| device.hidden && device.part_of.is_none()).count();
         let layout = house.layout();
-        let rooms = rooms(&all, &layout, self.with_hidden);
+        let sorted = heating::in_rooms(all.to_vec(), cx);
+        let rooms = rooms(&sorted, &layout, self.with_hidden);
         // A room can go away while somebody looks at it, and then this is the whole house again.
         let is_there = match self.place {
             Place::Everywhere => true,
@@ -676,8 +690,10 @@ impl Render for HousePage {
                 Place::Room(id) => {
                     let room = rooms.iter().find(|room| room.id == Some(id));
                     let floor = room.and_then(|room| room.floor).map(|floor| floor.name.clone());
-                    let warmth = room.and_then(|room| room.warmth.as_ref());
-                    let warmth = warmth.map(|(value, unit)| house::measure(*value, Some(unit), region()));
+                    let warmth = heating::says(id, cx).or_else(|| {
+                        let (value, unit) = room.and_then(|room| room.warmth.as_ref())?;
+                        Some(house::measure(*value, Some(unit), region()))
+                    });
                     let about: Vec<String> = floor.into_iter().chain(warmth).collect();
                     (room.and_then(|room| room.name).map(str::to_owned), about.join(" · "))
                 }
@@ -791,7 +807,8 @@ impl HousePage {
     fn devices(&mut self, seen: &Seen, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let house = self.house.read(cx);
         let (all, layout) = (Rc::new(house.devices().unwrap_or_default()), house.layout());
-        let rooms = rooms(&all, &layout, self.with_hidden);
+        let sorted = heating::in_rooms(all.to_vec(), cx);
+        let rooms = rooms(&sorted, &layout, self.with_hidden);
         let is_seen = |room: &Room<'_>| match seen.place {
             Place::Everywhere => true,
             Place::Floor(id) => room.floor.is_some_and(|floor| floor.id == id),
@@ -910,26 +927,31 @@ fn options(open: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> But
     button.on_click(move |event, window, cx| open(event.position(), window, cx))
 }
 
-fn ask_what_to_add(place: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    type Does = fn(&mut Window, &mut App);
+/// `room` is the one that somebody looks at.
+fn ask_what_to_add(room: Option<Uuid>, place: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    type Does = fn(Option<Uuid>, &mut Window, &mut App);
     let mut options: Vec<(Picked, Does)> = Vec::new();
     if add::may_add(cx) {
-        options.push((Picked::from("Add device").icon(Icon::Named("plug")), add::open));
+        options.push((Picked::from("Add device").icon(Icon::Named("plug")), |_, window, cx| add::open(window, cx)));
     }
     if arrange::may_arrange(cx) {
-        options.push((Picked::from("New room").icon(Icon::Named("door")), |window, cx| {
+        options.push((Picked::from("New lamp or appliance").icon(Icon::Named("idea")), |room, window, cx| {
+            appliance::open_new(None, room, window, cx);
+        }));
+        options.push((Picked::from("New room").icon(Icon::Named("door")), |_, window, cx| {
             arrange::new_room(None, true, window, cx);
         }));
     }
-    options
-        .push((Picked::from("New automation").icon(Icon::Named("automation")), |_, cx| automations::ask_for_new(cx)));
+    let automation = Picked::from("New automation").icon(Icon::Named("automation"));
+    options.push((automation, |_, _, cx| automations::ask_for_new(cx)));
     if import::may_import(cx) {
-        options.push((Picked::from("Import from Home Assistant").icon(Icon::Download), import::open));
+        let import = Picked::from("Import from Home Assistant").icon(Icon::Download);
+        options.push((import, |_, window, cx| import::open(window, cx)));
     }
     let (options, does): (Vec<_>, Vec<_>) = options.into_iter().unzip();
     let pick = move |index: usize, window: &mut Window, cx: &mut App| {
         if let Some(does) = does.get(index) {
-            does(window, cx);
+            does(room, window, cx);
         }
     };
     open_menu(place, options, pick, window, cx);
@@ -1005,7 +1027,7 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         let name = device.name.to_lowercase();
         let room = house.room_of(&device).unwrap_or_default().to_lowercase();
         if has_all(&format!("{name} {room}")) {
-            found.push((!name.starts_with(words) || device.minor, device));
+            found.push((!name.starts_with(words) || device.minor || device.part_of.is_some(), device));
         }
     }
     found.sort_by_key(|(is_far, device)| (*is_far, device.kind, device.name.to_lowercase()));
@@ -1018,11 +1040,12 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     Task::ready(places.into_iter().chain(devices).chain(automations).collect())
 }
 
-/// A device with its room and how it is now.
+/// A device with its room or the lamp that it controls, and how it is now.
 fn hit(device: &Device, house: &House) -> Hit {
     let device = device.clone();
     let how = Some(house::how(&device, region())).filter(|how| !how.is_empty());
-    let note: Vec<String> = house.room_of(&device).into_iter().chain(how).collect();
+    let whole = device.part_of.and_then(|id| house.device(id)).map(|whole| format!("Controls {}", whole.name));
+    let note: Vec<String> = whole.or_else(|| house.room_of(&device)).into_iter().chain(how).collect();
     Hit::new(signs::icon(&device), device.name.clone(), note.join(" · "), move |window, cx| {
         controls::open(&device, window, cx);
     })
@@ -1043,7 +1066,7 @@ fn floor_hit(floor: &Floor) -> Hit {
 /// The same for one that the hub has found.
 pub fn shown(thing: &Reference, cx: &App) -> Option<Hit> {
     let house = kept::<House>(cx)?.read(cx);
-    if let Some(id) = thing.is("home", "device") {
+    if let Some(id) = thing.is("home", "device").or_else(|| thing.is("home", APPLIANCE)) {
         return house.device(id).map(|device| hit(&device, house));
     }
     let layout = house.layout();

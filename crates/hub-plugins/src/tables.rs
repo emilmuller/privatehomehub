@@ -108,6 +108,8 @@ pub(crate) const OF_A_DEVICE: &[(&str, Kind)] = &[
     ("what", Kind::Text),
     ("room", Kind::Text),
     ("floor", Kind::Json),
+    // Only the hub's own automations know it.
+    ("room_id", Kind::Text),
     ("state", Kind::Text),
     ("is_on", Kind::Boolean),
     ("level", Kind::Number),
@@ -347,7 +349,8 @@ impl Tables {
         // Long enough for somebody who has moved a lamp to another room of Home Assistant, or lent it to a friend.
         sqlx::query(
             "delete from entities where id in (
-                 select id from house_devices where plugin = $1 and missing_since < now() - interval '14 days')",
+                 select id from house_devices where plugin = $1 and missing_since < now() - interval '14 days')
+                 and id not in (select id from house_appliances)",
         )
         .bind(self.plugin)
         .execute(&mut *self.home.connection().await?)
@@ -536,8 +539,10 @@ impl Tables {
                 .bind(&keys)
                 .fetch_all(&mut *tx)
                 .await?;
-        let new: Vec<&Value> =
-            rows.iter().filter(|row| row["key"].as_str().is_some_and(|key| !known.iter().any(|k| k == key))).collect();
+        // An appliance is there because people have said so, see `appliances`. This one is gone in the meantime.
+        let is_gone = |row: &Value| !row["details"]["made_of"].is_null();
+        let is_new = |row: &&Value| row["key"].as_str().is_some_and(|key| !known.iter().any(|k| k == key));
+        let new: Vec<&Value> = rows.iter().filter(is_new).filter(|row| !is_gone(row)).collect();
         if !new.is_empty() {
             let ids: Vec<Uuid> = new.iter().map(|_| Uuid::now_v7()).collect();
             let names: Vec<&str> = new.iter().map(|row| row["name"].as_str().unwrap_or_default()).collect();
@@ -566,7 +571,8 @@ impl Tables {
         sqlx::query(
             "update entities e set name = r.name, updated_at = now()
              from jsonb_to_recordset($2) r (key text, name text) join house_devices d on d.plugin = $1 and d.key = r.key
-             where e.id = d.id and r.name is distinct from d.their_name and e.name is not distinct from d.their_name",
+             where e.id = d.id and r.name is distinct from d.their_name and e.name is not distinct from d.their_name
+                 and d.id not in (select id from house_appliances)",
         )
         .bind(self.plugin)
         .bind(Json(&rows))
@@ -612,6 +618,12 @@ static HOUSE: HubTables = HubTables::new(
         ("house_places", "device", "uuid"),
         ("house_places", "room", "uuid"),
         ("house_places", "chosen", "boolean"),
+        ("house_appliances", "kind", "text"),
+        ("house_appliances", "what", "text"),
+        ("house_parts", "part", "uuid"),
+        ("house_parts", "appliance", "uuid"),
+        ("house_parts", "rank", "double precision"),
+        ("house_devices", "part_of", "uuid"),
     ],
 )
 .for_people(&[
@@ -623,6 +635,12 @@ static HOUSE: HubTables = HubTables::new(
     },
     ForPeople { table: "house_rooms", title: "Rooms", about: "The rooms of your home", kind: "room" },
     ForPeople { table: "house_floors", title: "Floors", about: "The floors that the rooms are on", kind: "floor" },
+    ForPeople {
+        table: "house_appliances",
+        title: "Lamps and appliances",
+        about: "What isn’t smart itself, but controlled by a smart plug or smart bulbs",
+        kind: "appliance",
+    },
 ]);
 
 /// What nobody looks for, and what changes with every click on a lamp.
@@ -648,6 +666,7 @@ const NOT_FOUND: &[&str] = &[
     "missing_since",
     "silent_since",
     "from_smart_home",
+    "part_of",
 ];
 
 /// Puts the table with the devices into the hub's database.
@@ -658,6 +677,7 @@ pub async fn furnish(home: &Home) -> Result<(), HomeError> {
         ("house_floors", &["rank"]),
         ("house_rooms", &["rank"]),
         ("house_places", &["*"]),
+        ("house_parts", &["*"]),
     ])
     .await?;
     home.follows_elsewhere(&["house_devices"], &["device"]).await

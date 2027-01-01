@@ -3,13 +3,13 @@ use axum::{
     body::Body as Content,
     extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, State},
     http::{StatusCode, request::Parts},
-    routing::{delete, get, patch, post},
+    routing::{delete, get, patch, post, put},
 };
 use hub_protocol::{
     Role,
     house::{
         AskPreview, Automation, AutomationInside, CheckAutomation, CheckedAutomation, ImportState, InBackup, NewImport,
-        Preview, SaveAutomation, SavedAutomation, UseDevice, WaitingAutomation,
+        Preview, RoomHeating, SaveAutomation, SavedAutomation, SetRoomHeating, UseDevice, WaitingAutomation,
     },
 };
 use hub_web::{Administrator, ApiError, Body, Gate, SignedIn};
@@ -32,6 +32,8 @@ pub fn router(gate: Gate, automations: Automations) -> Router {
         .route("/house/import/{id}/finish", post(finish_import))
         // The pieces are as large as the app makes them.
         .layer(DefaultBodyLimit::disable())
+        .route("/house/heating", get(heating))
+        .route("/house/rooms/{id}/heating", put(heat))
         .route("/house/automations/old", get(waiting))
         .route("/house/automations/old/{id}", delete(dismiss))
         .route("/house/automations", get(list).post(save))
@@ -115,6 +117,20 @@ async fn use_own(
 
 async fn restore(State(all): State<Automations>, Asks(who): Asks, Path(version): Path<Uuid>) -> Reply<Automation> {
     Ok(Json(all.restore(&who, version).await?))
+}
+
+/// What keeps the temperature of each room that has something for it.
+async fn heating(State(all): State<Automations>, Asks(who): Asks) -> Reply<Vec<RoomHeating>> {
+    Ok(Json(all.heating(&who).await?))
+}
+
+async fn heat(
+    State(all): State<Automations>,
+    Asks(who): Asks,
+    Path(room): Path<Uuid>,
+    Body(new): Body<SetRoomHeating>,
+) -> Reply<RoomHeating> {
+    Ok(Json(all.heat(&who, room, new).await?))
 }
 
 /// Those of Home Assistant that nobody has set up here yet.

@@ -710,14 +710,14 @@ pub static DEEDS: &[Deed] = &[
         "/ai/settings",
         Looks,
         "",
-        "How the models of the home are set up: providers, models, stand-ins, web search and limits. Only for administrators.",
+        "How the models of the home are set up: providers, models, their ranking, stand-ins, web search and limits. Only for administrators.",
     ),
     deed(
         "assistant.change_settings",
         "PUT",
         "/ai/settings",
         Final,
-        "{ what should be different of what assistant.settings shows, such as uses, standins, small_model, daily_tokens or people_dollars }",
+        "{ what should be different of what assistant.settings shows, such as uses, ranking /* names, the best first */, standins, small_model, daily_tokens or people_dollars }",
         "Changes how the models are set up for the whole home. A list is replaced as a whole. Keys stay as they are, and \
          new ones are up to people. Only for administrators.",
     )
@@ -1689,6 +1689,45 @@ pub static DEEDS: &[Deed] = &[
     )
     .tells(Tells::Home),
     deed(
+        "house.add_appliance",
+        "POST",
+        "/house/appliances",
+        Shared,
+        "{ name: string, kind: \"light\" | \"fan\" | \"switch\", what?: string, parts: id[], room?: id from house.rooms }",
+        "Adds a lamp, heater or anything else that isn't smart itself and says which devices control it: its smart plug, a \
+         relay, or all smart bulbs in it. It becomes a device of its own with its own name, room and history, and its parts \
+         are no longer listed on their own. Automations for all lights include a lamp on a plug then. kind is switch for \
+         everything that is no lamp or fan, and what says more exactly what it is, such as ceiling_lamp, pendant_lamp, \
+         floor_lamp, table_lamp, wall_lamp, string_lights, christmas_tree, heater, coffee_maker, humidifier, tv, computer \
+         or washing_machine. Without a room, it is where its first \
+         part is. Offer this when you notice that a plug is called like a lamp, or when several bulbs are in one lamp. Undo \
+         it with changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.change_appliance",
+        "PATCH",
+        "/house/appliances/{id}",
+        Shared,
+        "{ id, kind?: \"light\" | \"fan\" | \"switch\", what?: string | null, parts?: id[] /* all of them */ }",
+        "Says what one of the house_appliances is, or which devices control it now, such as after someone put in another \
+         bulb or plug. Its name, room, history and automations stay. Use house.change for its name and room. Undo it with \
+         changes.undo.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.remove_appliance",
+        "DELETE",
+        "/house/appliances/{id}",
+        Shared,
+        "{ id }",
+        "Removes one of the house_appliances. The devices that control it stay, and are listed on their own again. Undo it \
+         with changes.undo.",
+    )
+    .open(),
+    deed(
         "house.rooms",
         "GET",
         "/house/rooms",
@@ -1754,6 +1793,29 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Removes a floor. Its rooms stay, and are on no floor then. Undo it with changes.undo.",
     )
+    .open(),
+    deed(
+        "house.heating",
+        "GET",
+        "/house/heating",
+        Looks,
+        "",
+        "What keeps the temperature of each room that has something for it. Without a setup, its automation does more, and you \
+         change that one with save_automation.",
+    )
+    .open(),
+    deed(
+        "house.heat",
+        "PUT",
+        "/house/rooms/{id}/heating",
+        Shared,
+        "{ id: id of the room, sensors: id[], heaters: id[] /* the best first, the others only help */, target?: number /* \
+         in °C, to begin with */ }",
+        "Has the hub keep one temperature in a room, with everything that heats it: heaters on a plug, thermostats, a heat \
+         pump. It makes an automation and a thermostat in that room, and use_devices sets the temperature there. Use this \
+         instead of an automation of your own, unless it has to do more. To end it, delete the automation.",
+    )
+    .tells(Tells::Home)
     .open(),
     deed(
         "house.dismiss_old",

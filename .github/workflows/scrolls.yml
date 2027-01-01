@@ -1,0 +1,61 @@
+name: What the wheel moves
+
+# Turns the wheel of a real mouse on a real Windows, and checks that it moves one thing at a time, and that a box in a page
+# shows its bar: crates/hub-ui/examples/scrolls.rs. What it finds is in the log, with a picture as base64 at the end.
+#
+# It runs when the program changes on a branch, or when somebody starts it.
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [crates/hub-ui/examples/scrolls.rs, .github/workflows/scrolls.yml]
+  workflow_dispatch:
+    inputs:
+      before:
+        description: Another commit to compare with
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  # Before the wheel moved one thing at a time, the same program finds something wrong.
+  turn:
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [now, before]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - if: matrix.code == 'before'
+        shell: bash
+        run: |
+          git checkout -q --detach "${{ inputs.before || '3a47b4382' }}"
+          git checkout -q "$GITHUB_SHA" -- crates/hub-ui/examples/scrolls.rs
+      - run: cargo build --locked -p hub-ui --example scrolls
+      - name: Turn the wheel
+        shell: pwsh
+        run: |
+          @'
+          param($name)
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+          $picture.Save("$env:RUNNER_TEMP\$name.png")
+          '@ | Set-Content "$env:RUNNER_TEMP\take.ps1"
+          & target/debug/examples/scrolls.exe pwsh -NoProfile -File "$env:RUNNER_TEMP\take.ps1" 2>&1
+          $went = $LASTEXITCODE
+          foreach ($picture in Get-ChildItem "$env:RUNNER_TEMP\*.png") {
+            "picture $($picture.BaseName)"
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($picture), "InsertLineBreaks")
+            "end"
+          }
+          if ("${{ matrix.code }}" -eq "now") { exit $went } else { exit 0 }

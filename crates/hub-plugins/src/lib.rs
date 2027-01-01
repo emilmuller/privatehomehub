@@ -14,6 +14,7 @@
 //! What it brings are rows in the home. Everything that works with those works with every plugin: the page with the
 //! house, the AI, the screens it builds and the schedules that watch something.
 
+mod appliances;
 mod firmware;
 mod for_home;
 mod house;
@@ -39,12 +40,12 @@ use std::{
 
 use hub_firmware::Register;
 use hub_home::{Home, HomeError, Journal};
-use hub_house_line::{Ask, Guest};
+use hub_house_line::{Ask, Guest, Rooms};
 use hub_live::{Live, To};
 use hub_protocol::{
     house::{
-        AUTOMATIC, AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeDevice, Command, Device, Graph, Inside,
-        Invitation, Layout, Link, OWN, Removed,
+        AUTOMATIC, AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice, Command, Device,
+        Graph, Inside, Invitation, Layout, Link, NewAppliance, OWN, Removed,
     },
     plugins::{
         About, ActionAbout, BuildPlugin, ChangePlugin, Given, NewPlugin, Offer, PLUGINS, Plugin, PluginProgram,
@@ -730,15 +731,41 @@ impl Plugins {
         layout::all(&self.0.home).await
     }
 
+    /// The same for the smart home, and which device is where.
+    pub async fn rooms(&self) -> Result<Rooms> {
+        layout::rooms(&self.0.home).await
+    }
+
     async fn change_device(&self, id: Uuid, change: ChangeDevice, may_add_rooms: bool) -> Result<Device> {
         let (device, seen) = house::one(&self.0.home, id).await?;
-        if let Some(name) = change.name.as_ref().filter(|_| device.plugin == OWN) {
+        // Which appliances there are and what they are called is up to the hub.
+        if let Some(name) = change.name.as_ref().filter(|_| device.plugin == OWN && !device.is_appliance()) {
             // There, rules know it by its name.
             self.0.own.ask::<Value>(&Ask::Rename { row: key(&seen), name: name.clone() }).await?;
         }
         let changed = house::change(&self.0.home, id, change, may_add_rooms).await?;
         self.0.own.changes.add(device.plugin, [&key(&seen)]);
+        self.0.own.changes.look();
         Ok(changed)
+    }
+
+    /// Adds a lamp or something else that isn't smart itself, and says which devices work it.
+    async fn add_appliance(&self, new: NewAppliance) -> Result<Device> {
+        let added = appliances::add(&self.0.home, new).await?;
+        self.0.own.changes.look();
+        Ok(added)
+    }
+
+    async fn change_appliance(&self, id: Uuid, change: ChangeAppliance) -> Result<Device> {
+        let changed = appliances::change(&self.0.home, id, change).await?;
+        self.0.own.changes.look();
+        Ok(changed)
+    }
+
+    async fn remove_appliance(&self, id: Uuid) -> Result<()> {
+        appliances::remove(&self.0.home, id).await?;
+        self.0.own.changes.look();
+        Ok(())
     }
 
     /// Lets a device do something. Returns when the other side has taken it, and how it is afterwards is heard of as

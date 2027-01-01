@@ -8,14 +8,14 @@ use std::{
 
 use data_encoding::BASE64;
 use hub_house::{Around, Matter, Moves, Node, SmartHome};
-use hub_house_line::{Guest, GuestNow, News, Offer, Row, RuleFile};
+use hub_house_line::{Appliance, Guest, GuestNow, News, Offer, Row, RuleFile};
 use hub_matter::{
     Controller, Keys, Packets, Value,
     pretend::{CODE, Fault, Model, Network, Pretend, Unboxed, Updates, firmware},
 };
 use hub_protocol::house::{
-    AUTOMATIC, AddDevice, AirHeard, AirReport, AirTask, AskGraph, Command, ContactState, NewFirmware, PreviewStep,
-    Removed, Stage, UpdateStage,
+    AUTOMATIC, AddDevice, AirHeard, AirReport, AirTask, AskGraph, Command, ContactState, DeviceKind, NewFirmware,
+    PreviewStep, Removed, Stage, UpdateStage,
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
@@ -112,6 +112,8 @@ async fn a_plug_is_switched_recorded_and_remembered() {
     let row = home.until("Heater", |row| row.reachable).await;
     assert_eq!((row.is_on, row.can.join(" ")), (Some(false), "on off".into()));
     let begun = Timestamp::now();
+    // The history counts in milliseconds, and the plug answers sooner than that.
+    tokio::time::sleep(Duration::from_millis(5)).await;
     home.home.order(&row.key, &Command::new("on")).await.unwrap();
     home.until("Heater", |row| row.is_on == Some(true)).await;
     // Somebody presses the button on the plug.
@@ -553,10 +555,8 @@ async fn a_heater_turns_itself_off_without_the_hub() {
     let folder = tempfile::tempdir().unwrap();
     let home = Home::open(folder.path(), &[(7, "Heater"), (8, "Old heater")]);
     home.home.start_rules().unwrap();
-    let _plugs = [
-        home.add(7, Model::switched("Plug", PLUG).counts_down()),
-        home.add(8, Model::switched("Old plug", PLUG)),
-    ];
+    let _plugs =
+        [home.add(7, Model::switched("Plug", PLUG).counts_down()), home.add(8, Model::switched("Old plug", PLUG))];
     let heater = home.until("Heater", |row| row.reachable).await;
     home.until("Old heater", |row| row.reachable).await;
     const WARM: &str = r#"import { keep } from "home";
@@ -725,4 +725,190 @@ async fn automations_use_what_plugins_bring() {
     assert_eq!(home.home.in_code().await.unwrap().names[&Uuid::from_u128(1)], "heatPump");
     home.home.hear_guests(vec![pump(20.)], true).unwrap();
     assert!(home.home.look(Uuid::from_u128(2)).is_err(), "it's gone");
+}
+
+fn floor_lamp(name: &str, parts: &[&str]) -> Appliance {
+    let parts = parts.iter().map(|part| (*part).to_owned()).collect();
+    let what = Some("floor_lamp".to_owned());
+    Appliance { id: Uuid::from_u128(9), name: name.into(), kind: DeviceKind::Light, what, parts }
+}
+
+async fn soon<T>(is_it: impl AsyncFn() -> Option<T>) -> T {
+    let wait = async {
+        loop {
+            if let Some(it) = is_it().await {
+                return it;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(Duration::from_secs(20), wait).await.expect("it never happened")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plug_becomes_the_lamp_on_it() {
+    const ON: &str = r#"import { keep } from "home";
+import { windowPlug } from "devices";
+keep(windowPlug.isOn, () => true);"#;
+    let folder = tempfile::tempdir().unwrap();
+    let home = Home::open(folder.path(), &[(7, "Window plug")]);
+    home.home.start_rules().unwrap();
+    let pretend = home.add(7, Model::switched("Plug", PLUG));
+    let plug = home.until("Window plug", |row| row.reachable).await;
+    home.home.set_rules(vec![rule("window", &["windowPlug"], ON)]).unwrap();
+    home.until("Window plug", |row| row.is_on == Some(true)).await;
+    let told = async || {
+        let lines = home.home.rules_now().await.unwrap().lines;
+        lines.into_iter().filter(|line| line.command.is_some()).filter_map(|line| line.row).collect::<Vec<_>>()
+    };
+    assert_eq!(told().await, [plug.key.clone()]);
+
+    // The automation is about the lamp from now on, and nothing is switched because of that.
+    home.home.set_appliances(vec![floor_lamp("Floor lamp", &[&plug.key])]).unwrap();
+    let lamp = home.until("Floor lamp", |_| true).await;
+    assert_eq!((lamp.key.as_str(), lamp.kind), (Appliance::key(Uuid::from_u128(9)).as_str(), DeviceKind::Light));
+    assert_eq!((lamp.reachable, lamp.is_on, lamp.can.join(" ")), (true, Some(true), "on off".into()));
+    assert_eq!(lamp.details.made_of, Some(vec![plug.key.clone()]));
+    let names = home.home.in_code().await.unwrap().names;
+    assert_eq!((names[&id(&lamp)].as_str(), names[&id(&plug)].as_str()), ("windowPlug", "windowPlug2"));
+    assert_eq!(told().await, [plug.key.clone()]);
+    // Its past is that of the plug.
+    let ask = AskGraph {
+        key: "is_on".into(),
+        from: Timestamp::now() - SignedDuration::from_mins(2),
+        to: Timestamp::now(),
+        columns: 10,
+    };
+    soon(async || {
+        let values = home.home.graph(id(&lamp), &ask).unwrap().moments;
+        let mut values: Vec<_> = values.iter().map(|moment| moment.value.clone()).collect();
+        values.dedup();
+        values.ends_with(&[json!(false), json!(true)]).then_some(())
+    })
+    .await;
+
+    // Somebody turns the lamp off in the app, and later at the plug.
+    home.home.order(&lamp.key, &Command::new("off")).await.unwrap();
+    home.until("Window plug", |row| row.is_on == Some(false)).await;
+    home.until("Floor lamp", |row| row.is_on == Some(false) && row.details.by_hand.is_some()).await;
+    home.home.order(&lamp.key, &Command::new(AUTOMATIC)).await.unwrap();
+    home.until("Floor lamp", |row| row.is_on == Some(true) && row.details.by_hand.is_none()).await;
+    assert_eq!(told().await, [plug.key.clone(), lamp.key.clone()], "people read about the lamp");
+    let inside = home.home.look(id(&lamp)).unwrap();
+    let started: Vec<_> = inside.happened.iter().map(|one| one.value["Started by"].as_str().unwrap()).collect();
+    assert_eq!(started, ["Automation window", "App", "App"]);
+    assert_eq!(inside.contact.way[0].value, "Window plug");
+    let refused = home.home.order(&lamp.key, &Command::to("level", 20)).await.unwrap_err();
+    assert_eq!(refused.to_string(), "Floor lamp can't do this");
+    let other = rule("window", &["windowPlug"], &ON.replace("true", "false"));
+    let preview = home.home.preview(vec![other], &["window".into()], 1).await.unwrap();
+    assert_eq!(preview.rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["Floor lamp"]);
+
+    // It's there after a restart, and the same.
+    home.home.stop_rules();
+    home.close().await;
+    drop(pretend);
+    let home = Home::open(folder.path(), &[]);
+    home.home.start_rules().unwrap();
+    let again = home.until("Floor lamp", |_| true).await;
+    assert_eq!((again.reachable, again.is_on, &again.details.made_of), (false, Some(true), &lamp.details.made_of));
+    assert_eq!(home.home.in_code().await.unwrap().names[&id(&lamp)], "windowPlug");
+    let inside = home.home.look(id(&lamp)).unwrap();
+    assert_eq!(inside.contact.problem.as_deref(), Some("Window plug can't be reached"));
+
+    // Without the lamp, the automation is about the plug again.
+    home.home.hear_guests(Vec::new(), true).unwrap();
+    assert!(home.home.look(id(&lamp)).is_ok(), "it isn't a guest");
+    home.home.set_appliances(Vec::new()).unwrap();
+    assert!(home.home.look(id(&lamp)).is_err());
+    assert_eq!(home.home.in_code().await.unwrap().names[&id(&plug)], "windowPlug");
+    home.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn smart_bulbs_behind_a_plug_are_one_lamp() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = Home::open(folder.path(), &[]);
+    home.home.start_rules().unwrap();
+    let one = |id: u128, kind: &str, is_on: bool, reachable: bool, level: Option<f64>| {
+        let can = if level.is_some() { vec!["on", "off", "level"] } else { vec!["on", "off"] };
+        let row = json!({ "kind": kind, "is_on": is_on, "level": level, "can": can, "reachable": reachable });
+        guest(id, &format!("{kind} {id}"), row)
+    };
+    let guests = |is_on: bool, starts: bool| {
+        let bulb = |id| one(id, "light", is_on && starts, is_on && starts, Some(50.));
+        vec![one(1, "switch", is_on, true, None), bulb(2), bulb(3)]
+    };
+    let mut news = home.home.follow().1;
+    home.home.hear_guests(guests(false, false), true).unwrap();
+    let keys = [1, 2, 3].map(|id| Guest::key(Uuid::from_u128(id)));
+    home.home.set_appliances(vec![floor_lamp("Floor lamp", &keys.each_ref().map(String::as_str))]).unwrap();
+    let lamp = home.until("Floor lamp", |_| true).await;
+    assert_eq!((lamp.reachable, lamp.is_on, lamp.level), (true, Some(false), Some(50.)), "it's off, and not offline");
+
+    let mut wish = async || {
+        let next = async {
+            loop {
+                if let News::Wish { wish, device, command } = news.recv().await.unwrap() {
+                    return (wish, device.as_u128(), command);
+                }
+            }
+        };
+        timeout(Duration::from_secs(10), next).await.expect("nobody wants anything")
+    };
+    // The plug first, and the bulbs once they are there.
+    let (own, key) = (home.home.clone(), lamp.key.clone());
+    let done =
+        tokio::spawn(
+            async move { own.order(&key, &Command::to("level", 30)).await.map_err(|error| error.to_string()) },
+        );
+    let (number, device, command) = wish().await;
+    assert_eq!((device, command), (1, Command::new("on")));
+    home.home.hear_guests(guests(true, false), true).unwrap();
+    home.home.guest_did(number, None);
+    done.await.unwrap().unwrap();
+    home.home.hear_guests(guests(true, true), true).unwrap();
+    let mut wanted = [wish().await, wish().await];
+    wanted.sort_by_key(|(_, device, _)| *device);
+    let wanted = wanted.map(|(number, device, command)| {
+        home.home.guest_did(number, None);
+        (device, command)
+    });
+    assert_eq!(wanted, [(2, Command::to("level", 30)), (3, Command::to("level", 30))]);
+    home.until("Floor lamp", |row| row.reachable && row.is_on == Some(true)).await;
+
+    // The bulbs go off one after the other, and the lamp once.
+    let bulbs = |upper: bool, lower: bool| {
+        let bulb = |id, is_on, level| one(id, "light", is_on, true, Some(level));
+        home.home
+            .hear_guests(vec![one(1, "switch", true, true, None), bulb(2, upper, 20.), bulb(3, lower, 80.)], true)
+            .unwrap();
+    };
+    bulbs(true, true);
+    home.until("Floor lamp", |row| row.level == Some(50.)).await;
+    let (own, key) = (home.home.clone(), lamp.key.clone());
+    let done =
+        tokio::spawn(async move { own.order(&key, &Command::new("off")).await.map_err(|error| error.to_string()) });
+    let wanted = [wish().await, wish().await];
+    bulbs(false, true);
+    assert!(
+        home.home.follow().0.iter().any(|row| row.key == lamp.key && row.is_on == Some(true) && row.level == Some(50.))
+    );
+    bulbs(false, false);
+    assert!(
+        home.home
+            .follow()
+            .0
+            .iter()
+            .any(|row| row.key == lamp.key && row.is_on == Some(false) && row.level == Some(50.))
+    );
+    wanted.into_iter().for_each(|(number, ..)| home.home.guest_did(number, None));
+    done.await.unwrap().unwrap();
+
+    // When the hub is gone, so is what it reaches, and the lamp with it. And with nothing in it, nothing works it.
+    home.home.hear_guests(Vec::new(), true).unwrap();
+    home.until("Floor lamp", |row| !row.reachable && row.can.is_empty()).await;
+    let refused = home.home.order(&lamp.key, &Command::new("on")).await.unwrap_err();
+    assert_eq!(refused.to_string(), "Floor lamp isn't controlled by any device");
+    home.close().await;
 }

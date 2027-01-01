@@ -13,7 +13,7 @@ use gpui_kit::{App, Context, Div, Entity, SharedString, Window, div, px, relativ
 use hub_app::{Account, AskHub, CONNECTIONS, Loaded, Offer, ask_file, failure, go_to, keep, online_aside};
 use hub_client::{
     Error, Progress, Session,
-    protocol::house::{InBackup, OLD_AUTOMATIONS, WaitingAutomation},
+    protocol::house::{InBackup, OLD_AUTOMATIONS, OldKind, WaitingAutomation},
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Cheer, Icon, Kind, Notice, Smooth, StyledText, Tone, cheer, close_dialog,
@@ -24,7 +24,7 @@ use hub_views::house::importing::{
 };
 use uuid::Uuid;
 
-use crate::{automations::AUTOMATION, page::show_automations};
+use crate::{automations::AUTOMATION, heating, page::show_automations};
 
 const WIDTH: f32 = 480.;
 
@@ -423,9 +423,16 @@ impl Waiting {
         });
         let rows = all.iter().enumerate().map(|(index, one)| {
             let (id, ask, waiting) = (one.id, ask_to_set_up(one), this.clone());
-            let set_up = Button::new(("set-up", index), "Set up")
-                .icon(Icon::Assistant)
-                .on_click(move |_, _, cx| hub_chat_ui::ask(ask.clone(), cx));
+            let set_up = Button::new(("set-up", index), "Set up");
+            // For a thermostat there is a window, and nobody has to write anything.
+            let is_open = one.kind == OldKind::Thermostat && !one.waits_for.is_empty();
+            let set_up = set_up.needs(is_open.then(|| told::turn_on_first(one)));
+            let set_up = match one.heating.clone().filter(|_| heating::may_set(cx)) {
+                Some(setup) => set_up.icon(Icon::Named("thermostat")).on_click(move |_, window, cx| {
+                    heating::take_over(setup.clone(), ask.clone(), window, cx);
+                }),
+                None => set_up.icon(Icon::Assistant).on_click(move |_, _, cx| hub_chat_ui::ask(ask.clone(), cx)),
+            };
             let dismiss = Button::new(("dismiss", index), "Dismiss")
                 .kind(Kind::Subtle)
                 .on_click(move |_, _, cx| waiting.update(cx, |this, cx| this.dismiss(id, cx)));
@@ -433,14 +440,20 @@ impl Waiting {
             row(
                 row_icon(Icon::Named(AUTOMATION), cx),
                 one.name.clone(),
-                told::waiting_kind(one),
+                told::about_waiting(one),
                 actions,
                 index == 0,
                 cx,
             )
         });
         let rows: Vec<_> = rows.collect();
-        let words = "These don't run on your hub yet. The assistant can write them for it.";
+        let words = match all.iter().any(|one| one.kind == OldKind::Thermostat) {
+            true => {
+                "These don't run on your hub yet. The assistant can write the automations for it, and a virtual \
+                 thermostat becomes the heating of its room."
+            }
+            false => "These don't run on your hub yet. The assistant can write them for it.",
+        };
         Some(section_with("From Home Assistant", words, set_up_all, cx).child(Card::new().flush().children(rows)))
     }
 }

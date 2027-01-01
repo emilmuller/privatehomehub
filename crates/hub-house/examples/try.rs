@@ -244,7 +244,7 @@ async fn main() -> Result<(), Failed> {
     let (say, heard) = mpsc::unbounded_channel();
     let house = House::open(&keys, &[], BTreeSet::new(), say).await?;
     let thread = house.join(Port::open(port, SPEED)?, Join { dataset: dataset.to_vec(), saved, keep }).await?;
-    let names = backup.names.into_iter().collect();
+    let names = backup.devices.into_iter().map(|(node, moves)| (node, moves.name)).collect();
     let mut test = Test { house, heard, names, contacts: BTreeMap::new(), values: BTreeMap::new(), start };
 
     // Whoever is there after this is tried. The others are off.

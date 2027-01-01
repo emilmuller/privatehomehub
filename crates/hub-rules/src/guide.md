@@ -34,6 +34,13 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
   next time.
 - **All devices of a kind** are in `devices` from `"home"`, not from `"devices"`, and it also has those that come later:
   `for (const light of devices.of(Light)) light.turnOff();`
+- **A lamp, fan or heater on a plug** is a device of its own, as `Light`, `Fan` or `Heater`. Use it and not its plug: it stays
+  the same with another plug or bulb. If a person calls a plug a lamp, and it's none yet, offer to add one with
+  `house.add_appliance` first. Then `devices.of(Light)` has it, too.
+- **Rooms and floors** have names in code, too, if people have set some up: `import { bedroom } from "rooms"` and
+  `import { upstairs } from "floors"`. `bedroom.devices.of(Light)` and `upstairs.devices.of(Light)` are what is there now, and
+  they change when somebody moves a device. Use them when a person means a room or a floor and not single devices. Read them
+  inside the function, like a value. A home doesn't need rooms: if what you need is missing, name the devices.
 - **Read a value with `()`,** and inside the function: `() => door.isOpen()`. Outside of it you get the value once and the
   rule never hears of a change.
 - **A value is unknown while a device is offline.** A `computed` or `keep` that reads it then does nothing. Use
@@ -89,6 +96,27 @@ whenever(waterButton.pressed, async () => {
   }
 });
 ```
+
+**The temperature of a room** is a `RoomThermostat`. It shows up in the app as a thermostat with one target, and whatever
+heats the room reaches it: a heater on a plug, a real thermostat or a heat pump, the best first. Don't write these rules
+yourself. People can set it up in the app, too, without you, so look first whether the room has one:
+
+```ts
+import { celsius, RoomThermostat } from "home";
+import { bedroomHeater, bedroomSensor } from "devices";
+
+export const roomTemperature = new RoomThermostat("Bedroom", {
+  sensors: [bedroomSensor],
+  heatWith: [bedroomHeater],
+  target: celsius(21),
+});
+```
+
+If the room is in `"rooms"`, give it `bedroom` instead of its name. Then it's in that room in the app. Colder at night or
+while everybody is away is another automation, which uses the thermostat of the room like any device:
+`keep(roomTemperature.targetTemperature, () => (time.isBetween("22:00", "06:00") ? celsius(18) : undefined))` with
+`import { roomTemperature } from "./temperature-in-bedroom"`. Don't change the file that the app has made for the room, so
+that people can go on changing it there.
 
 A virtual device is a class. It shows up in the app like any other device, with its history, and other rules can use it:
 

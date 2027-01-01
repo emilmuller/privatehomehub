@@ -79,7 +79,7 @@ fn device(row: &Row) -> Device {
         kind: row.kind,
         what: row.what,
         room: None,
-        room_id: None,
+        room_id: row.room_id,
         state: row.state,
         is_on: row.is_on,
         level: row.level,
@@ -95,6 +95,8 @@ fn device(row: &Row) -> Device {
         hidden: false,
         changed_at: Timestamp::now(),
         silent_since: None,
+        parts: None,
+        part_of: None,
     }
 }
 

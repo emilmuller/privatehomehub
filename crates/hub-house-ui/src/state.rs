@@ -5,11 +5,17 @@ use std::{
     time::Duration,
 };
 
+use futures::future::join_all;
 use gpui_kit::{App, Context, Entity, SharedString, Window};
-use hub_app::{Account, AskHub, Loaded, failure, keep, online};
-use hub_client::protocol::house::{ChangeDevice, Command, Device, FLOORS, HOUSE, Layout, ROOMS, Room, UseDevice};
+use hub_app::{Account, AskHub, Loaded, can_undo, failure, keep, online};
+use hub_client::{
+    Session,
+    protocol::house::{
+        AUTOMATIONS, ChangeDevice, Command, Device, FLOORS, HOUSE, Layout, ROOMS, Room, RoomHeating, UseDevice,
+    },
+};
 use hub_ui::Sure;
-use hub_views::house::{self, SETTLES, ToSend, Wishes, question, with_ids};
+use hub_views::house::{self, SETTLES, ToSend, Wishes, back, question, with_ids};
 use uuid::Uuid;
 
 /// How long words about something that did not work stay.
@@ -19,6 +25,8 @@ pub struct House {
     all: Loaded<Vec<Device>>,
     /// The floors and rooms. A hub before 0.5.0 doesn't have them.
     layout: Loaded<Layout>,
+    /// The rooms that keep a temperature. An older hub doesn't know of that.
+    heating: Loaded<Vec<RoomHeating>>,
     wishes: Wishes,
     trouble: HashMap<Uuid, SharedString>,
     /// What only private automations have, and which one it is. Known for as long as somebody looks at it.
@@ -34,9 +42,12 @@ impl House {
             Loaded::follow(cx, &[HOUSE], |this: &mut Self| &mut this.all, fetch);
             let layout = |session: hub_client::Session| async move { session.layout().await };
             Loaded::follow(cx, &[ROOMS, FLOORS, "entities"], |this: &mut Self| &mut this.layout, layout);
+            let heating = |session: hub_client::Session| async move { session.heating().await };
+            Loaded::follow(cx, &[AUTOMATIONS, ROOMS], |this: &mut Self| &mut this.heating, heating);
             Self {
                 all: Loaded::Loading,
                 layout: Loaded::Loading,
+                heating: Loaded::Loading,
                 wishes: Wishes::default(),
                 trouble: HashMap::new(),
                 own: HashMap::new(),
@@ -100,6 +111,26 @@ impl House {
             let rooms = rooms.filter_map(|room| Some(Room { id: room.id?, name: room.name?.into(), floor: None }));
             Layout { rooms: rooms.collect(), floors: Vec::new() }
         })
+    }
+
+    /// Whether the hub can keep the temperature of a room.
+    pub fn has_heating(&self) -> bool {
+        self.heating.ready().is_some()
+    }
+
+    /// What keeps the temperature of a room.
+    pub fn heating(&self, room: Uuid) -> Option<&RoomHeating> {
+        self.heating.ready()?.iter().find(|heating| heating.room == room)
+    }
+
+    /// The same for all rooms that have something.
+    pub fn heated(&self) -> &[RoomHeating] {
+        self.heating.ready().map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// The room that an automation keeps warm.
+    pub fn heated_by(&self, automation: Uuid) -> Option<Uuid> {
+        self.heating.ready()?.iter().find(|heating| heating.automation == automation).map(|heating| heating.room)
     }
 
     /// What people call the room of a device.
@@ -181,16 +212,37 @@ impl House {
 
     /// For everybody at home.
     pub fn change(&mut self, id: Uuid, change: ChangeDevice, cx: &mut Context<Self>) {
+        self.change_all(vec![(id, change)], cx);
+    }
+
+    /// The same for several devices. Ctrl+Z undoes it for all of them at once.
+    pub fn change_all(&mut self, changes: Vec<(Uuid, ChangeDevice)>, cx: &mut Context<Self>) {
+        let all = self.devices().unwrap_or_default();
         let session = Account::session(cx);
-        cx.ask(async move { session.change_device(id, &change).await }, move |this, answer, cx| {
-            if let Err(error) = answer {
-                let words = failure(&error, cx);
-                this.trouble.insert(id, words);
-                cx.notify();
+        let changes = changes.into_iter().map(|(id, change)| {
+            let (session, back) = (session.clone(), back(&all, id, &change));
+            async move { (id, session.change_device(id, &change).await, back) }
+        });
+        cx.ask(join_all(changes.collect::<Vec<_>>()), |this, answers, cx| {
+            let mut undo = Vec::new();
+            for (id, answer, back) in answers {
+                match answer {
+                    Ok(_) => undo.extend(back),
+                    Err(error) => drop(this.trouble.insert(id, failure(&error, cx))),
+                }
             }
+            if !undo.is_empty() {
+                can_undo(async move |session| all_back(&session, undo).await, cx);
+            }
+            cx.notify();
         })
         .detach();
     }
+}
+
+async fn all_back(session: &Session, devices: Vec<(Uuid, ChangeDevice)>) -> Result<(), hub_client::Error> {
+    let back = devices.iter().map(|(id, change)| session.change_device(*id, change));
+    join_all(back).await.into_iter().try_for_each(|answer| answer.map(drop))
 }
 
 /// Lets a device do something, after asking if it has to be on purpose.

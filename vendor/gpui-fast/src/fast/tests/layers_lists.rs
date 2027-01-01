@@ -3441,6 +3441,8 @@ mod list {
         let inner = with_layers
             .update(cx, |page, _, _| page.inner.clone())
             .unwrap();
+        // The page keeps the wheel until it has rested.
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
         compare_with_layers_off(
             cx,
             with_layers.into(),
@@ -3509,6 +3511,8 @@ mod list {
         );
         assert_eq!(inner.logical_scroll_top().offset_in_item, px(0.));
 
+        // The page keeps the wheel until it has rested.
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
         compare_with_layers_off(
             cx,
             with_layers.into(),
@@ -3656,6 +3660,8 @@ mod list {
         });
         assert_eq!((sibling_color.get(), plain_sibling_color.get()), (0, 0));
 
+        // The page keeps the wheel until it has rested.
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
         compare_with_layers_off(
             cx,
             with_layers,

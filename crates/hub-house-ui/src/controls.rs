@@ -14,9 +14,11 @@ use hub_views::house::{self, step};
 use uuid::Uuid;
 
 use crate::{
+    appliance,
     automations::AllAutomations,
     details::find_cause,
     dial::Dial,
+    heating,
     history::{History, Place},
     page, signs,
     state::{House, act},
@@ -324,31 +326,37 @@ impl Render for Controls {
         let trouble = self.house.read(cx).trouble(self.id);
         let of = device.clone();
         let maker = maker(&device, cx);
+        let appliance = appliance::why_offline(&device, &self.house.read(cx).devices().unwrap_or_default());
         let offline = (!device.reachable).then(|| {
             let silent = match device.silent_since {
                 Some(moment) => format!("It hasn't answered since {}.", since(moment)),
                 None => "It doesn't answer.".into(),
             };
-            let why = match &device.details.made_by {
-                Some(_) => "The automation that makes this device isn't running.".into(),
-                None => format!("{silent} Check that it has power, or a battery that isn't empty."),
+            let why = match (&device.details.made_by, appliance) {
+                (_, Some(why)) => why,
+                (Some(_), _) => "The automation that makes this device isn't running.".into(),
+                (None, None) => format!("{silent} Check that it has power, or a battery that isn't empty."),
             };
             let help = match maker {
-                Some(automation) => Button::new("maker", "Show automation")
-                    .icon(Icon::Named("automation"))
-                    .kind(Kind::Subtle)
-                    .on_click(move |_, window, cx| {
-                        page::show_automation(automation, cx);
-                        close_dialog(window, cx);
-                    }),
-                None => find_cause(&device.name),
+                Some(automation) => Some(
+                    Button::new("maker", "Show automation")
+                        .icon(Icon::Named("automation"))
+                        .kind(Kind::Subtle)
+                        .on_click(move |_, window, cx| {
+                            page::show_automation(automation, cx);
+                            close_dialog(window, cx);
+                        }),
+                ),
+                // Nobody has to look for the cause if nothing controls it yet.
+                None => device.parts.as_ref().is_none_or(|parts| !parts.is_empty()).then(|| find_cause(&device.name)),
             };
             let words = div().text_body(&style).text_color(c.text_secondary).child(why);
-            div().flex().flex_col().gap(px(8.)).child(words).child(div().flex().child(help))
+            div().flex().flex_col().gap(px(8.)).child(words).children(help.map(|help| div().flex().child(help)))
         });
         let is_own = self.house.read(cx).is_own(self.id);
         // The graph says when it changed, and an offline device hasn't.
         let changed = device.reachable && self.history.is_none() && !is_own;
+        let heats = heating::in_thermostat(&device, cx);
         let details = device.details.inside.is_some().then(|| {
             Button::new("details", "Details").icon(Icon::Info).kind(Kind::Subtle).on_click(move |_, window, cx| {
                 page::show_details(&of, cx);
@@ -379,8 +387,10 @@ impl Render for Controls {
             .children(lamp)
             .children(target(&device, cx))
             .children(modes(&device))
+            .children(heats)
             .children(deeds)
             .children(self.history.clone())
+            .children(appliance::belongs(&device, true, cx))
             .children(automations(&device, true, cx))
             .child(
                 div()

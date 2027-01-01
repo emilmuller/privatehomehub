@@ -14,7 +14,7 @@ use std::{
 use flate2::read::GzDecoder;
 use hub_house_line::Floor;
 use hub_matter::{Keys, KeysError};
-use hub_protocol::house::InBackup;
+use hub_protocol::house::{InBackup, OldAutomation};
 use serde_json::Value as Json;
 use tar::Archive;
 use tempfile::TempDir;
@@ -106,10 +106,15 @@ impl Backup {
             rooms: rooms.into_iter().cloned().collect(),
             has_network: self.network.is_some(),
             has_history: self.recorded().is_some() && !self.entities.is_empty(),
-            automations: self.files.automations(),
+            automations: self.automations(|_, _| None),
             others: self.files.others(),
             problem: None,
         }
+    }
+
+    /// What it did automatically. `part` knows the devices that are here by now, by their number and the one of the part.
+    pub fn automations(&self, part: impl Fn(u64, u16) -> Option<String>) -> Vec<OldAutomation> {
+        self.files.automations(part)
     }
 
     /// What Home Assistant knew to connect with a service.

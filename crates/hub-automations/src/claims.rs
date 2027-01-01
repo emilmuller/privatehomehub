@@ -182,6 +182,8 @@ pub(crate) struct Of {
     pub priority: Priority,
     /// The device goes off when nobody knows what it should do, and doesn't stay on without the hub.
     pub is_fail_safe: bool,
+    /// The row of the appliance that the rule is about, if this is a part of one.
+    pub appliance: Option<String>,
 }
 
 impl Of {
@@ -228,24 +230,30 @@ pub(crate) struct ToTell {
     pub command: Command,
     pub file: String,
     pub at: Option<String>,
+    /// See [`Of::appliance`].
+    pub appliance: Option<String>,
 }
 
 impl ToTell {
     fn new(place: Place, claim: &Claim, command: &Command) -> Self {
-        Self { place, command: command.clone(), file: claim.of.file.clone(), at: claim.of.at.clone() }
+        let Of { file, at, appliance, .. } = claim.of.clone();
+        Self { place, command: command.clone(), file, at, appliance }
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Claims {
     by_place: BTreeMap<Place, Vec<Claim>>,
-    places: HashMap<ClaimId, Place>,
+    /// Where each one is. That of an appliance is at each of its parts.
+    places: HashMap<ClaimId, BTreeSet<Place>>,
     /// What the result was the last time. It is saved, so a start changes nothing.
     last: BTreeMap<Place, Command>,
     /// Where something may be different.
     touched: BTreeSet<Place>,
     /// What a device should still be told, because it wasn't there.
     owed: BTreeSet<Place>,
+    /// The rows that don't know any more what they were told, until the next time that everything is settled.
+    anew: BTreeSet<String>,
     hands: BTreeMap<Place, Hand>,
 }
 
@@ -261,7 +269,10 @@ impl Claims {
 
     pub fn set(&mut self, id: ClaimId, order: (usize, u64), of: Of, place: Place, wish: Wish, now: Instant) {
         self.touched.insert(place.clone());
-        self.places.insert(id, place.clone());
+        self.places.entry(id).or_default().insert(place.clone());
+        if self.anew.contains(&place.row) {
+            self.owed.insert(place.clone());
+        }
         let claims = self.by_place.entry(place).or_default();
         let unknown_since = (wish == Wish::Unknown).then_some(now);
         match claims.iter_mut().find(|claim| claim.id == id) {
@@ -278,14 +289,29 @@ impl Claims {
     }
 
     pub fn let_go(&mut self, id: ClaimId) {
-        let Some(place) = self.places.remove(&id) else { return };
-        if let Some(claims) = self.by_place.get_mut(&place) {
-            claims.retain(|claim| claim.id != id);
-            if claims.is_empty() {
-                self.by_place.remove(&place);
-            }
+        self.stay_only(id, |_| false);
+    }
+
+    /// It has nothing to do any more with the other places.
+    pub fn stay_only(&mut self, id: ClaimId, stays: impl Fn(&Place) -> bool) {
+        let Some(places) = self.places.get_mut(&id) else { return };
+        let over: Vec<Place> = places.extract_if(.., |place| !stays(place)).collect();
+        if places.is_empty() {
+            self.places.remove(&id);
         }
-        self.touched.insert(place);
+        for place in over {
+            if let Some(claims) = self.by_place.get_mut(&place) {
+                claims.retain(|claim| claim.id != id);
+                if claims.is_empty() {
+                    self.by_place.remove(&place);
+                }
+            }
+            self.touched.insert(place);
+        }
+    }
+
+    pub fn is_at(&self, id: ClaimId, place: &Place) -> bool {
+        self.places.get(&id).is_some_and(|places| places.contains(place))
     }
 
     #[cfg(test)]
@@ -338,11 +364,13 @@ impl Claims {
 
     /// The file whose rule decides instead of this one, although this one wants something too.
     pub fn instead_of(&self, id: ClaimId) -> Option<&str> {
-        let claims = self.by_place.get(self.places.get(&id)?)?;
-        let (decides, command) = decides(claims)?;
-        let own = claims.iter().find(|claim| claim.id == id)?;
-        let is_other = matches!(&own.wish, Wish::Wants(wish) if decides.id != id && !are_same(wish, command));
-        is_other.then_some(&*decides.of.file)
+        self.places.get(&id)?.iter().find_map(|place| {
+            let claims = self.by_place.get(place)?;
+            let (decides, command) = decides(claims)?;
+            let own = claims.iter().find(|claim| claim.id == id)?;
+            let is_other = matches!(&own.wish, Wish::Wants(wish) if decides.id != id && !are_same(wish, command));
+            is_other.then_some(&*decides.of.file)
+        })
     }
 
     /// A rule told the device something once. That is newer than what somebody set by hand.
@@ -440,6 +468,15 @@ impl Claims {
         }
     }
 
+    /// A device doesn't know any more what it was told. It hears that again.
+    pub fn begins_anew(&mut self, row: &str) {
+        let places: Vec<_> = self.by_place.keys().filter(|place| place.row == row).cloned().collect();
+        self.owed.extend(places.iter().cloned());
+        self.touched.extend(places);
+        // The rules about it may only come now, together with it.
+        self.anew.insert(row.into());
+    }
+
     /// A device is there again.
     pub fn is_back(&mut self, row: &str) {
         self.touched.extend(self.owed.iter().filter(|place| place.row == row).cloned());
@@ -487,6 +524,7 @@ impl Claims {
     /// What to tell which device, and what to save, after one or more changes.
     pub fn settle(&mut self, is_there: impl Fn(&str) -> bool) -> (Vec<ToTell>, Vec<ToSave>) {
         let (mut tell, mut save) = (Vec::new(), Vec::new());
+        self.anew.clear();
         for place in std::mem::take(&mut self.touched) {
             let claims = self.by_place.get(&place).map(Vec::as_slice).unwrap_or_default();
             let Some((claim, command)) = decides(claims) else {

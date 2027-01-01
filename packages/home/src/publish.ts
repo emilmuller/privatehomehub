@@ -3,8 +3,10 @@
 import { unknown, untracked } from "../../observable/src/index.ts";
 import { Derived, Failure, NODE, ValueWatcher, type Accessor } from "../../observable/src/inside.ts";
 import { host, type Command, type Details, type Row, type Shown } from "./host.ts";
-import { kindsOf, type Device } from "./kinds.ts";
+import { kindsOf, MultiMode, Thermostat, type Device } from "./kinds.ts";
 import { addVirtual } from "./real.ts";
+import { hasKeys, saidRoom } from "./rooms.ts";
+import { offer } from "./state.ts";
 import { table, withoutParents, type Spec } from "./table.ts";
 import { Amount, Color, percent, Percent, Temperature, celsius, unitOf } from "./units.ts";
 import { wordsOf } from "./words.ts";
@@ -24,6 +26,7 @@ function now(value: Accessor): unknown {
 export function plain(value: unknown): unknown {
   if (value instanceof Amount) return Number(value);
   if (value instanceof Color) return value.hex;
+  if (Array.isArray(value)) return value.length ? value.map(plain).join(", ") : "None";
   return value === undefined || value === unknown || typeof value === "function" ? null : value;
 }
 
@@ -59,11 +62,14 @@ const empty = (key: string, name: string, kind: string, what?: string): Row => (
 export function publish(file: string, key: string, device: Device): () => void {
   const kinds = kindsOf(device);
   const specs = withoutParents(table().filter((spec) => kinds.includes(spec.kind)));
-  const main = specs.filter((spec) => spec.as);
-  const aside = specs.filter((spec) => !spec.as);
+  // The modes of a heater go with it. Alone, they are a device of their own.
+  const isAlone = (spec: Spec) => spec.as && (spec.kind !== (MultiMode as unknown) || specs.filter((one) => one.as).length === 1);
+  const main = specs.filter(isAlone);
+  const aside = specs.filter((spec) => !isAlone(spec));
   const all = device as unknown as Record<string, unknown>;
   const rowKey = (index: number) => `${file}/${key}${index ? `/${index + 1}` : ""}`;
   const keys = (main.length ? main : [undefined]).map((_, index) => rowKey(index));
+  hasKeys(device, keys);
 
   const fill = (row: Row, { properties, acts }: Spec) => {
     for (const [name, property] of Object.entries(properties)) {
@@ -75,14 +81,25 @@ export function publish(file: string, key: string, device: Device): () => void {
       // What it measures says most over time, and otherwise the first value that it has.
       if (!row.details.graph || (!isMeasured && row.value !== undefined)) row.details.graph = name;
       if ("set" in value) row.can.push(...(property.can ?? []));
+      if ("modes" in value) row.details.modes = [...(value as unknown as { modes: readonly string[] }).modes];
     }
     for (const [method, command] of Object.entries(acts ?? {})) if (typeof all[method] === "function") row.can.push(command);
   };
+  // Other files can keep these states, also several at once.
+  const offerAll = (row: string, { properties }: Spec) => {
+    for (const [name, { order }] of Object.entries(properties)) {
+      const state = all[name];
+      if (order && isValue(state) && "set" in state) offer(state, { file, row, state: name, order: (value) => order(value as never, { unit: "°C" } as Row) });
+    }
+  };
+  main.forEach((spec, index) => offerAll(rowKey(index), spec));
+  if (main.length) aside.forEach((spec) => offerAll(rowKey(0), spec));
   const values = Object.entries(all).filter((entry): entry is [string, Accessor] => isValue(entry[1]));
 
   main.forEach((spec, index) => {
     takers.set(rowKey(index), (command) => {
-      for (const [name, property] of Object.entries(spec.properties)) {
+      const properties = index ? [spec.properties] : [spec, ...aside].map((one) => one.properties);
+      for (const [name, property] of properties.flatMap((all) => Object.entries(all))) {
         const value = property.take?.(command);
         const state = all[name];
         if (value === undefined || !isValue(state) || !("set" in state)) continue;
@@ -95,6 +112,7 @@ export function publish(file: string, key: string, device: Device): () => void {
     });
   });
 
+  const limits = device instanceof Thermostat ? device.limits : undefined;
   const leave = untracked(() => addVirtual(device));
   const stop = show(file, keys, () => {
     const rows = main.map((spec, index) => {
@@ -102,10 +120,13 @@ export function publish(file: string, key: string, device: Device): () => void {
       if (index) row.name = `${device.name} ${(spec.as!.what ?? spec.as!.kind).replaceAll("_", " ")}`;
       fill(row, spec);
       if (!index) aside.forEach((spec) => fill(row, spec));
+      if (limits && row.target !== undefined) Object.assign(row.details, { least: limits[0].celsius, most: limits[1].celsius, step: 0.5 });
       row.reachable = device.isReachable.ifUnknown(false);
       return row;
     });
     if (!rows.length) rows.push(empty(rowKey(0), device.name, "other"));
+    const room = saidRoom(device);
+    if (room) for (const row of rows) row.room_id = room;
     const shown = values.filter(([name]) => name !== "isReachable").map(([name, value]) => {
       const is = now(value);
       return { key: name, name: wordsOf(name), value: plain(is), ...(unitOf(is) && { unit: unitOf(is)! }) };
@@ -136,6 +157,10 @@ export function publishValue(file: string, key: string, value: Accessor, options
     own.set(next);
     return true;
   };
+  offer(value, {
+    file, row, state: options ? "mode" : "value",
+    order: (next) => (options ? { do: "mode", to: next } : typeof next === "boolean" ? { do: next ? "on" : "off" } : { do: "target", to: Number(next) }),
+  });
   takers.set(row, ({ do: name, to: given }) => {
     const before = untracked(() => now(value));
     if (options) return name === "mode" && options.includes(String(given)) && set(String(given));

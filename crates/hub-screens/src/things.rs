@@ -29,6 +29,7 @@ const OTHERS: &[&str] = &[
     "part",
     "album",
     "device",
+    "appliance",
     "room",
     "floor",
     "project",

@@ -1,4 +1,4 @@
-import { $ as currentFile, At as rememberConditions, B as describeDevices, Dt as connect$1, Ft as Wait, G as hear, K as namesFor, L as act, Mt as onError, Ot as host, P as implement, Q as RULES, R as plain, U as gone, V as deviceAs, W as happened, Wt as Happening, X as rowOf, Y as answered, Z as File, Zt as Alarm, an as Value, dn as look, en as Derived, et as fileAt, gn as valueOf, jt as onActivity, kt as OwnReaction, nn as NODE, on as Watcher, q as OwnKeep, tn as Failure, tt as files, wt as place, xt as unitOf } from "./shared.js";
+import { Bt as Wait, Et as unitOf, F as implement, Ft as rememberConditions, G as gone, H as describeDevices, It as onActivity, J as namesFor, K as happened, Lt as onError, Mt as connect$1, Nt as host, Pt as OwnReaction, Q as OwnKeep, R as act, U as deviceAs, V as calledInCode, X as floorAs, Y as arrange, Yt as Happening, Z as roomAs, an as Derived, at as fileAt, dn as Watcher, et as answered, gn as look, it as currentFile, kt as place, nn as Alarm, nt as File, on as Failure, ot as files, q as hear, rt as RULES, sn as NODE, tt as rowOf, un as Value, xn as valueOf, z as plain } from "./shared.js";
 // ../observable/src/explain.ts
 /**
 * Says what something comes from, down to the values that your code sets. An app can show it as a picture:
@@ -282,6 +282,8 @@ function connectTo(call) {
 const does = {
 	act: (row, command) => act(row, command),
 	answered: (order, problem) => answered(order, problem ?? void 0),
+	arrange,
+	calledInCode,
 	describeDevices,
 	gone,
 	happened,
@@ -296,4 +298,4 @@ const does = {
 function take(what, given) {
 	return JSON.stringify(does[what](...JSON.parse(given))) ?? "null";
 }
-export { RULES, Wait, act, answered, connect, connectTo, describeDevices, deviceAs, gone, happened, hear, implement, namesFor, overview, place, startFile, stopFile, take, wake };
+export { RULES, Wait, act, answered, arrange, calledInCode, connect, connectTo, describeDevices, deviceAs, floorAs, gone, happened, hear, implement, namesFor, overview, place, roomAs, startFile, stopFile, take, wake };

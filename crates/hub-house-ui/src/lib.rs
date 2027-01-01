@@ -10,6 +10,7 @@
 //! - `page` is the section, `widget` what the widget shows of it, `alone` the widget of a single device, and `element` shows devices between other things, such as the
 //!   words of the AI.
 //! - `arrange` is the window with all floors and rooms, and what can be done with each of them.
+//! - `appliance` is the window for a lamp or an appliance that a plug or bulbs control, and shows what does.
 //! - `add` is the window for a new device, `scan` reads its code with the camera, and both only exist for the hub's own
 //!   smart home.
 //! - `import` is the window for moving here from Home Assistant, and the list of the automations that wait since then.
@@ -17,6 +18,7 @@
 
 mod add;
 mod alone;
+mod appliance;
 mod arrange;
 mod automations;
 mod controls;
@@ -24,6 +26,7 @@ mod details;
 mod dial;
 mod element;
 mod form;
+mod heating;
 mod history;
 mod import;
 mod page;
