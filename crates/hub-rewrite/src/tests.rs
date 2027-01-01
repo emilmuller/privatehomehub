@@ -56,11 +56,15 @@ fn names() -> Vec<Name> {
 }
 
 fn read(code: &str) -> Option<Written> {
-    let written = rewrite(code, &names(), &Home::read(TYPES))?;
+    let written = try_read(code).ok()?;
     if let Err(mistakes) = compile(&written.code, |_| false) {
         panic!("{mistakes:?} in\n{}", written.code);
     }
     Some(written)
+}
+
+fn try_read(code: &str) -> Result<Written, Unknown> {
+    rewrite(code, &names(), &Home::read(TYPES))
 }
 
 /// What is written below the two lines that import something.
@@ -357,34 +361,49 @@ fn times_and_the_sun() {
 
 #[test]
 fn nothing_is_written_that_was_not_understood() {
-    let with = |trigger: &str, action: &str| read(&format!("- triggers: [{trigger}]\n  actions: [{action}]"));
+    let with = |trigger: &str, action: &str| {
+        let written = try_read(&format!("- triggers: [{trigger}]\n  actions: [{action}]"));
+        written.err().map(|what| what.to_string())
+    };
     let (at, off) = ("{trigger: time, at: '22:00'}", "{action: light.turn_off, target: {entity_id: light.hall}}");
-    assert!(with(at, off).is_some());
-    assert!(with("{trigger: device, domain: switch, type: turned_on, device_id: a, entity_id: 0f0f}", off).is_some());
-    for trigger in [
-        "{trigger: time, at: input_datetime.evening}",
-        "{trigger: sun, event: sunset, offset: '-00:30:00'}",
-        "{trigger: numeric_state, entity_id: sensor.air, above: 20}",
-        "{trigger: state, entity_id: binary_sensor.not_here, to: 'on'}",
-        "{trigger: state, entity_id: light.upstairs, to: 'on'}",
-        "{trigger: homeassistant, event: start}",
-        "",
+    assert_eq!(with(at, off), None);
+    assert_eq!(with("{trigger: device, domain: switch, type: turned_on, device_id: a, entity_id: 0f0f}", off), None);
+    for (trigger, what) in [
+        ("{trigger: time, at: input_datetime.evening}", "trigger time"),
+        ("{trigger: sun, event: sunset, offset: '-00:30:00'}", "trigger sun"),
+        ("{trigger: numeric_state, entity_id: sensor.air, above: 20}", "trigger numeric_state"),
+        ("{trigger: state, entity_id: binary_sensor.not_here, to: 'on'}", "a binary_sensor that isn't here"),
+        ("{trigger: state, entity_id: light.upstairs, to: 'on'}", "trigger state"),
+        ("{trigger: homeassistant, event: start}", "trigger homeassistant"),
+        ("", "combination of steps"),
     ] {
-        assert_eq!(with(trigger, off), None, "{trigger}");
+        assert_eq!(with(trigger, off).as_deref(), Some(what), "{trigger}");
     }
-    for action in [
-        "{action: cover.open_cover, target: {entity_id: cover.garage}}",
-        "{action: lock.unlock, target: {entity_id: lock.front}}",
-        "{action: light.turn_on, target: {entity_id: light.upstairs}, data: {brightness_pct: 20}}",
-        "{action: light.turn_on, target: {entity_id: light.hall}, data: {effect: colorloop}}",
-        "{action: light.turn_off, target: {area_id: hall}}",
-        "{action: notify.notify, data: {message: Hello}}",
-        "{repeat: {count: 3, sequence: [{action: light.toggle, target: {entity_id: light.hall}}]}}",
-        "{wait_template: \"{{ is_state('light.hall', 'on') }}\"}, {action: light.turn_off, target: {entity_id: light.hall}}",
-        "{if: [\"{{ is_state('light.hall', 'on') }}\"], then: []}",
-        "",
+    for (action, what) in [
+        ("{action: cover.open_cover, target: {entity_id: cover.garage}}", "action cover.open_cover"),
+        ("{action: lock.unlock, target: {entity_id: lock.front}}", "action lock.unlock"),
+        (
+            "{action: light.turn_on, target: {entity_id: light.upstairs}, data: {brightness_pct: 20}}",
+            "action light.turn_on",
+        ),
+        ("{action: light.turn_on, target: {entity_id: light.hall}, data: {effect: colorloop}}", "action light.turn_on"),
+        ("{action: light.turn_off, target: {area_id: hall}}", "action light.turn_off"),
+        ("{action: notify.to_bob, data: {message: Hello}}", "action notify"),
+        ("{repeat: {count: 3, sequence: [{action: light.toggle, target: {entity_id: light.hall}}]}}", "action repeat"),
+        (
+            "{wait_template: \"{{ is_state('light.hall', 'on') }}\"}, \
+             {action: light.turn_off, target: {entity_id: light.hall}}",
+            "action wait_template",
+        ),
+        (
+            "{if: [\"{{ is_state('light.hall', 'on') }}\"], \
+             then: [{action: light.turn_off, target: {entity_id: light.hall}}]}",
+            "condition template",
+        ),
+        ("{if: [\"{{ is_state('light.hall', 'on') }}\"], then: []}", "combination of steps"),
+        ("", "combination of steps"),
     ] {
-        assert_eq!(with(at, action), None, "{action}");
+        assert_eq!(with(at, action).as_deref(), Some(what), "{action}");
     }
     // Here, the second one ends the wait of the first.
     let waits = "- mode: restart
@@ -396,6 +415,6 @@ fn nothing_is_written_that_was_not_understood() {
     - conditions: [{condition: trigger, id: a}]
       sequence: [{delay: 60}, {action: light.turn_on, target: {entity_id: light.hall}}]
     default: [{action: light.turn_off, target: {entity_id: light.hall}}]";
-    assert_eq!(read(waits), None);
+    assert_eq!(try_read(waits), Err(Unknown::Together));
     assert!(read(&waits.replace("{delay: 60}, ", "")).is_some());
 }

@@ -35,7 +35,7 @@ impl Plan {
 pub fn has_waits(steps: &[Step]) -> bool {
     steps.iter().any(|step| match step {
         Step::Wait(_) | Step::Until { .. } => true,
-        Step::Do(..) | Step::Unclear => false,
+        Step::Do(..) | Step::Unclear(_) => false,
         Step::If(_, then, other) => has_waits(then) || has_waits(other),
     })
 }

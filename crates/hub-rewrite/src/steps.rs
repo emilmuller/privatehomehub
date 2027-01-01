@@ -2,11 +2,12 @@
 //! at that moment, so what it only decides by the button or by the trigger is decided here. Whatever isn't understood
 //! completely gives nothing at all, because half of an automation would be a new one.
 
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap};
 
 use serde_json::{Value, json};
 
 use crate::{
+    Unknown,
     facts::Facts,
     home::Thing,
     time::{Time, WEEK, of_day, weekday},
@@ -48,8 +49,8 @@ pub enum Step {
         after: Time,
     },
     If(Condition, Vec<Step>, Vec<Step>),
-    /// It waits for something that wasn't understood. That only matters if something happens before or after it.
-    Unclear,
+    /// Something that wasn't understood. That only matters if something happens before or after it.
+    Unclear(Unknown),
 }
 
 /// Whether it does more than wait. A blueprint for a button has a place for everything that somebody can do with it, and
@@ -62,11 +63,11 @@ fn does_something(steps: &[Step]) -> bool {
     })
 }
 
-fn is_clear(steps: &[Step]) -> bool {
-    steps.iter().all(|step| match step {
-        Step::Unclear => false,
-        Step::If(_, then, other) => is_clear(then) && is_clear(other),
-        _ => true,
+fn unclear(steps: &[Step]) -> Option<&Unknown> {
+    steps.iter().find_map(|step| match step {
+        Step::Unclear(what) => Some(what),
+        Step::If(_, then, other) => unclear(then).or_else(|| unclear(other)),
+        _ => None,
     })
 }
 
@@ -265,11 +266,24 @@ enum Start {
 pub struct Automation<'a> {
     item: &'a Table,
     targets: &'a Targets,
+    /// Why it has just given up on something.
+    because: RefCell<Option<Unknown>>,
 }
 
 impl<'a> Automation<'a> {
     pub fn new(item: &'a Table, targets: &'a Targets) -> Self {
-        Self { item, targets }
+        Self { item, targets, because: RefCell::default() }
+    }
+
+    /// Gives up, and remembers why. What was remembered deeper inside says more.
+    fn unknown<T>(&self, what: impl FnOnce() -> Unknown) -> Option<T> {
+        self.because.borrow_mut().get_or_insert_with(what);
+        None
+    }
+
+    /// Why it gave up.
+    pub fn because(&self) -> Unknown {
+        self.because.take().unwrap_or(Unknown::Together)
     }
 
     fn get(&self, names: [&str; 2]) -> Option<&'a Value> {
@@ -295,8 +309,8 @@ impl<'a> Automation<'a> {
                 if !does_something(&steps) {
                     continue;
                 }
-                if !is_clear(&steps) {
-                    return None;
+                if let Some(what) = unclear(&steps) {
+                    return self.unknown(|| what.clone());
                 }
                 match start {
                     Start::Event(event) => found.push((event, steps)),
@@ -329,6 +343,11 @@ impl<'a> Automation<'a> {
 
     /// Everything that one trigger can be, with what is known then.
     fn starts(&self, trigger: &Value, index: usize) -> Option<Vec<(Start, Facts)>> {
+        let kind = || trigger.get("trigger").or(trigger.get("platform")).and_then(Value::as_str).unwrap_or_default();
+        self.starts_of(trigger, index).or_else(|| self.unknown(|| Unknown::Trigger(kind().into())))
+    }
+
+    fn starts_of(&self, trigger: &Value, index: usize) -> Option<Vec<(Start, Facts)>> {
         if trigger.get("enabled") == Some(&Value::Bool(false)) {
             return Some(Vec::new());
         }
@@ -489,8 +508,12 @@ impl<'a> Automation<'a> {
         Some((Start::Event(Event::Becomes { of: of.clone(), state, is, after }), known))
     }
 
+    fn target(&self, name: &str) -> Option<&'a Target> {
+        self.targets.get(name).or_else(|| self.unknown(|| Unknown::Device(name.into())))
+    }
+
     fn one(&self, name: &str) -> Option<&'a Thing> {
-        match &self.targets.get(name)?.things[..] {
+        match &self.target(name)?.things[..] {
             [thing] => Some(thing),
             _ => None,
         }
@@ -504,7 +527,8 @@ impl<'a> Automation<'a> {
         let conditions = list(self.get(["conditions", "condition"]));
         let met: Option<Vec<Condition>> = conditions.into_iter().map(|one| self.condition(one, &known)).collect();
         let met = met.map(Condition::all);
-        if met == Some(Condition::Known(false)) {
+        let met = met.ok_or_else(|| self.because());
+        if met == Ok(Condition::Known(false)) {
             return Some(Vec::new());
         }
         let steps = self.sequence(self.get(["actions", "action"]), &mut known)?;
@@ -520,10 +544,10 @@ impl<'a> Automation<'a> {
             }
             // Only what comes after it in the same list depends on a condition.
             if action.is_string() || action.get("condition").is_some() {
-                let met = self.condition(action, known);
+                let met = self.condition(action, known).ok_or_else(|| self.because());
                 let rest = all[index + 1..].iter().map(|&action| action.clone()).collect();
                 let rest = match met {
-                    Some(Condition::Known(false)) => Vec::new(),
+                    Ok(Condition::Known(false)) => Vec::new(),
                     _ => self.sequence(Some(&Value::Array(rest)), known)?,
                 };
                 steps.extend(only_if(met, rest, Vec::new()));
@@ -535,6 +559,20 @@ impl<'a> Automation<'a> {
     }
 
     fn action(&self, action: &Value, known: &mut Facts) -> Option<Vec<Step>> {
+        let of = |name: &str| action.get(name).and_then(Value::as_str);
+        let name = || match of("action").or(of("service")) {
+            Some(service) => service.to_owned(),
+            None if let (Some(domain), Some(kind)) = (of("domain"), of("type")) => format!("{domain}.{kind}"),
+            None => {
+                let mut names = action.as_object().into_iter().flatten().map(|(name, _)| name);
+                names.find(|name| !matches!(&***name, "alias" | "enabled" | "metadata")).cloned().unwrap_or_default()
+            }
+        };
+        self.steps_of(action, known).or_else(|| self.unknown(|| Unknown::Action(name())))
+    }
+
+    fn steps_of(&self, action: &Value, known: &mut Facts) -> Option<Vec<Step>> {
+        let unclear = |name: &str| vec![Step::Unclear(Unknown::Action(name.into()))];
         if let Some(service) = action.get("action").or(action.get("service")) {
             return self.service(&known.text(service)?, action, known);
         }
@@ -548,19 +586,20 @@ impl<'a> Automation<'a> {
             return Some(match known.value(wait).and_then(|wait| Time::read(&wait)) {
                 Some(Time::NONE) => Vec::new(),
                 Some(time) => vec![Step::Wait(time)],
-                None => vec![Step::Unclear],
+                None => unclear("delay"),
             });
         }
         if let Some(waits) = action.get("wait_for_trigger") {
             let until = self.until(waits).filter(|_| action.get("timeout").is_none());
-            return Some(vec![until.unwrap_or(Step::Unclear)]);
+            self.because.take();
+            return Some(until.map_or_else(|| unclear("wait_for_trigger"), |until| vec![until]));
         }
-        if action.get("wait_template").or(action.get("stop")).is_some() {
-            return Some(vec![Step::Unclear]);
+        if let Some(name) = ["wait_template", "stop"].into_iter().find(|name| action.get(*name).is_some()) {
+            return Some(unclear(name));
         }
         if let Some(repeat) = action.get("repeat") {
             let steps = self.sequence(repeat.get("sequence"), &mut known.clone())?;
-            return (!does_something(&steps)).then(|| vec![Step::Unclear]);
+            return (!does_something(&steps)).then(|| unclear("repeat"));
         }
         if let Some(variables) = action.get("variables") {
             learn(Some(variables), known);
@@ -573,8 +612,8 @@ impl<'a> Automation<'a> {
             let then = || self.sequence(action.get("then"), &mut known.clone());
             let other = || self.sequence(action.get("else"), &mut known.clone());
             return Some(match self.all_of(Some(met), known) {
-                Some(Condition::Known(true)) => then()?,
-                Some(Condition::Known(false)) => other()?,
+                Ok(Condition::Known(true)) => then()?,
+                Ok(Condition::Known(false)) => other()?,
                 met => only_if(met, then()?, other()?),
             });
         }
@@ -600,18 +639,23 @@ impl<'a> Automation<'a> {
         };
         let then = || self.sequence(first.get("sequence"), &mut known.clone());
         Some(match self.all_of(first.get("conditions"), known) {
-            Some(Condition::Known(true)) => then()?,
-            Some(Condition::Known(false)) => self.choose(rest, default, known)?,
+            Ok(Condition::Known(true)) => then()?,
+            Ok(Condition::Known(false)) => self.choose(rest, default, known)?,
             met => only_if(met, then()?, self.choose(rest, default, known)?),
         })
     }
 
-    fn all_of(&self, conditions: Option<&Value>, known: &Facts) -> Option<Condition> {
-        let all = list(conditions).into_iter().map(|one| self.condition(one, known)).collect::<Option<_>>()?;
-        Some(Condition::all(all))
+    fn all_of(&self, conditions: Option<&Value>, known: &Facts) -> Result<Condition, Unknown> {
+        let all = list(conditions).into_iter().map(|one| self.condition(one, known)).collect::<Option<_>>();
+        all.map(Condition::all).ok_or_else(|| self.because())
     }
 
     fn condition(&self, condition: &Value, known: &Facts) -> Option<Condition> {
+        let kind = || condition.get("condition").and_then(Value::as_str).unwrap_or("template");
+        self.condition_of(condition, known).or_else(|| self.unknown(|| Unknown::Condition(kind().into())))
+    }
+
+    fn condition_of(&self, condition: &Value, known: &Facts) -> Option<Condition> {
         if let Value::String(template) = condition {
             return known.is_true(template).map(Condition::Known);
         }
@@ -703,7 +747,7 @@ impl<'a> Automation<'a> {
         let [wanted] = &wanted[..] else { return None };
         let mut all = Vec::new();
         for name in &of {
-            let (domain, things) = (name.split_once('.')?.0, &self.targets.get(name)?.things);
+            let (domain, things) = (name.split_once('.')?.0, &self.target(name)?.things);
             let is = side(wanted)?;
             let one = |thing: &Thing| {
                 let (state, is) = state_of(thing, domain, is)?;
@@ -750,7 +794,7 @@ impl<'a> Automation<'a> {
             ("lock", "lock") => vec![Act::Lock],
             _ => return None,
         };
-        let targets = of.iter().map(|name| self.targets.get(name)).collect::<Option<Vec<_>>>()?;
+        let targets = of.iter().map(|name| self.target(name)).collect::<Option<Vec<_>>>()?;
         let can = |thing: &Thing| {
             acts.iter().all(|act| {
                 thing.is(match act {
@@ -802,14 +846,14 @@ fn is_short(time: &Value) -> bool {
 }
 
 /// Without a condition that was understood, it's only clear if nothing happens either way.
-fn only_if(met: Option<Condition>, then: Vec<Step>, other: Vec<Step>) -> Vec<Step> {
+fn only_if(met: Result<Condition, Unknown>, then: Vec<Step>, other: Vec<Step>) -> Vec<Step> {
     match met {
-        Some(Condition::Known(true)) => then,
-        Some(Condition::Known(false)) => other,
+        Ok(Condition::Known(true)) => then,
+        Ok(Condition::Known(false)) => other,
         _ if then.is_empty() && other.is_empty() => Vec::new(),
-        None => [vec![Step::Unclear], then, other].concat(),
-        Some(met) if then.is_empty() => vec![Step::If(Condition::not(met), other, then)],
-        Some(met) => vec![Step::If(met, then, other)],
+        Err(why) => [vec![Step::Unclear(why)], then, other].concat(),
+        Ok(met) if then.is_empty() => vec![Step::If(Condition::not(met), other, then)],
+        Ok(met) => vec![Step::If(met, then, other)],
     }
 }
 

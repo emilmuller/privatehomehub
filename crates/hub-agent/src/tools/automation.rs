@@ -335,7 +335,10 @@ fn old(one: &OldAutomation, written: Option<&str>) -> String {
     let on =
         if one.is_on { "" } else { " It was turned off there, so turn it off here as well after you've saved it." };
     let written = written.map_or_else(String::new, |code| {
-        format!("\n\nThe hub has understood all of it and would write this. Save it as it is if nobody wants more:\n\n```ts\n{code}```")
+        format!(
+            "\n\nThe hub has understood all of it and would write this. If nobody wants more, let it do that with \
+             house.set_up_old of use_hub:\n\n```ts\n{code}```"
+        )
     });
     format!(
         "# “{}” from Home Assistant\nIt doesn't run here.{on}\n\n```yaml\n{}\n```{means}\n\n## Setting it up here\nWrite \

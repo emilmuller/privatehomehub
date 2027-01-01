@@ -163,6 +163,9 @@ pub struct WaitingAutomation {
     /// What the hub can make of it without the assistant, in words for people.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub does: Option<String>,
+    /// Why the assistant has to do it, in words for people without a full stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unknown: Option<String>,
     /// The names of its devices that moved here and haven't answered since. Nobody knows yet what they can do.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits_for: Vec<String>,

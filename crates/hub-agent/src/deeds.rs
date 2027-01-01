@@ -1818,6 +1818,18 @@ pub static DEEDS: &[Deed] = &[
     .tells(Tells::Home)
     .open(),
     deed(
+        "house.set_up_old",
+        "POST",
+        "/house/automations/old/{id}/set-up",
+        Shared,
+        "{ id: id from open_automations }",
+        "Has the hub write an automation from Home Assistant that waits anew, if open_automations says that it has \
+         understood all of it. It's for everyone at home and turned on if it was. Answers with the automation, which you can \
+         change with save_automation. To end it, delete the automation, and the old one waits again.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
         "house.dismiss_old",
         "DELETE",
         "/house/automations/old/{id}",

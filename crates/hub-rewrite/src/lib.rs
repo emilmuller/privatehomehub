@@ -11,6 +11,8 @@ mod time;
 mod write;
 mod yaml;
 
+use std::fmt;
+
 pub use home::Home;
 use plan::Plan;
 use steps::{Automation, Target, Targets};
@@ -33,9 +35,55 @@ pub struct Written {
     pub about: String,
 }
 
+/// What keeps the hub from writing one anew.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Unknown {
+    /// By its name in Home Assistant, as everything here.
+    Trigger(String),
+    Condition(String),
+    Action(String),
+    Device(String),
+    /// Each part is known, but not what they do together.
+    Together,
+    /// Nobody can read it, such as without its blueprint.
+    Code,
+}
+
+impl Unknown {
+    /// For people who look at what was in their Home Assistant.
+    pub fn words(&self) -> String {
+        match self {
+            Self::Trigger(name) => format!("The hub can't write its trigger “{name}” yet"),
+            Self::Condition(name) => format!("The hub can't write its condition “{name}” yet"),
+            Self::Action(name) => format!("The hub can't write its action “{name}” yet"),
+            Self::Device(name) => format!("The hub doesn't have “{name}”"),
+            Self::Together => "The hub can't write this combination of steps yet".into(),
+            Self::Code => "The hub can't read its code".into(),
+        }
+    }
+}
+
+/// For logs, without what people have called something.
+impl fmt::Display for Unknown {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = |name: &str| name.split_once('.').map_or(name, |(kind, _)| kind).to_owned();
+        match self {
+            Self::Trigger(name) => write!(to, "trigger {name}"),
+            Self::Condition(name) => write!(to, "condition {name}"),
+            Self::Action(name) if matches!(&*kind(name), "light" | "switch" | "fan" | "cover" | "lock") => {
+                write!(to, "action {name}")
+            }
+            Self::Action(name) => write!(to, "action {}", kind(name)),
+            Self::Device(name) => write!(to, "a {} that isn't here", kind(name)),
+            Self::Together => to.write_str("combination of steps"),
+            Self::Code => to.write_str("code"),
+        }
+    }
+}
+
 /// The automation as it would be here. `code` is as it was in the files of Home Assistant, with its blueprint.
-pub fn rewrite(code: &str, names: &[Name], home: &Home) -> Option<Written> {
-    let item = yaml::automation(code)?;
+pub fn rewrite(code: &str, names: &[Name], home: &Home) -> Result<Written, Unknown> {
+    let item = yaml::automation(code).ok_or(Unknown::Code)?;
     let target = |name: &Name| {
         let things: Vec<_> = name.things.iter().map(|path| home.thing(path).cloned()).collect::<Option<_>>()?;
         let target = Target { as_one: in_code(&name.name), called: name.called.clone(), things };
@@ -43,8 +91,9 @@ pub fn rewrite(code: &str, names: &[Name], home: &Home) -> Option<Written> {
     };
     let targets: Targets = names.iter().filter_map(target).collect();
     let automation = Automation::new(&item, &targets);
-    let plan = Plan::of(automation.rules()?, automation.mode()?)?;
-    Some(Written { code: write::write(&plan), about: say::say(&plan, home) })
+    let rules = automation.rules().ok_or_else(|| automation.because())?;
+    let plan = automation.mode().and_then(|mode| Plan::of(rules, mode)).ok_or(Unknown::Together)?;
+    Ok(Written { code: write::write(&plan), about: say::say(&plan, home) })
 }
 
 /// `light.living_room` is `livingRoom`.

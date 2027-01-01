@@ -1854,7 +1854,7 @@ function at(time, { on } = {}) {
 	};
 	return new Moments(on ? `${time} on ${on.join(", ")}` : `Every day at ${time}`, find);
 }
-/** One value for each time span that somebody asks for. */
+/** One value for each time span that people ask for. */
 const spans = /* @__PURE__ */ new Map();
 const time = {
 	/**

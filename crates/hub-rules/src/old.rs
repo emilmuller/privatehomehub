@@ -8,7 +8,7 @@ use hub_protocol::{
     Audience,
     house::{Automation, Meaning, OldAutomation, OldKind, SaveAutomation, SetRoomHeating, WaitingAutomation},
 };
-use hub_rewrite::{Home, Name, Written, rewrite};
+use hub_rewrite::{Home, Name, Unknown, Written, rewrite};
 use serde_json::Value;
 use sqlx::types::Json;
 use uuid::Uuid;
@@ -49,10 +49,22 @@ fn device<'a>(one: &Meaning, parts: &'a Parts) -> Option<&'a Part> {
     (is_all && here.all(|other| other.id == first.id)).then_some(first)
 }
 
+/// How people called it there, which is the first thing that it says about itself.
+fn called(one: &Meaning) -> &str {
+    one.what.split_once('“').and_then(|(_, rest)| Some(rest.split_once('”')?.0)).unwrap_or(&one.name)
+}
+
+/// What is missing if the hub doesn't have it: the device “Hall sensor” rather than its “Occupancy”.
+fn missing(one: &Meaning) -> &str {
+    let device = |(_, rest): (&_, &'_ str)| Some(rest.split_once('”')?.0);
+    one.what.split_once("the device “").and_then(device).unwrap_or_else(|| called(one))
+}
+
 impl Row {
     /// The devices of it that the hub hasn't heard yet.
     fn waits_for(&self, parts: &Parts) -> Vec<String> {
-        let unknown = self.means.0.iter().filter_map(|one| one.part.as_ref()).filter(|part| !parts.contains_key(*part));
+        let all = self.means.0.iter().flat_map(|one| one.part.iter().chain(&one.parts));
+        let unknown = all.filter(|part| !parts.contains_key(*part));
         // It has one part with this number until then.
         let name = |part: &String| Some(parts.get(&format!("{}/0", part.split_once('/')?.0))?.name.clone());
         let mut names: Vec<String> = unknown.filter_map(name).collect();
@@ -61,8 +73,8 @@ impl Row {
         names
     }
 
-    /// What the hub makes of it itself. Nothing if it doesn't understand all of it, or if something in it isn't here.
-    fn written(&self, parts: &Parts, here: &InCode, home: &Home) -> Option<Written> {
+    /// What the hub makes of it itself, or why it can't. It doesn't try that with anything but automations.
+    fn written(&self, parts: &Parts, here: &InCode, home: &Home) -> Option<Result<Written, String>> {
         if self.kind.0 != OldKind::Automation {
             return None;
         }
@@ -79,12 +91,19 @@ impl Row {
                     things.push(path.clone());
                 }
             }
-            // The first thing that it says is how people called it there.
-            let called = one.what.split_once('“').and_then(|(_, rest)| Some(rest.split_once('”')?.0));
-            Some(Name { name: one.name.clone(), called: called.unwrap_or(&one.name).into(), things })
+            Some(Name { name: one.name.clone(), called: called(one).into(), things })
         };
         let names: Vec<Name> = self.means.0.iter().filter_map(name).collect();
-        rewrite(&self.code, &names, home)
+        Some(rewrite(&self.code, &names, home).map_err(|what| {
+            tracing::debug!(%what, "The hub can't write an automation from Home Assistant itself");
+            match &what {
+                Unknown::Device(name) => match self.means.0.iter().find(|one| one.name == *name) {
+                    Some(one) => Unknown::Device(missing(one).into()).words(),
+                    None => what.words(),
+                },
+                _ => what.words(),
+            }
+        }))
     }
 
     /// What a thermostat was made of, if all of it is here.
@@ -129,7 +148,11 @@ impl Automations {
         let home = Home::read(&here.types);
         let shown = |row: Row| {
             let (heating, waits_for) = (row.heating(&parts), row.waits_for(&parts));
-            let does = row.written(&parts, &here, &home).map(|written| written.about);
+            let (does, unknown) = match row.written(&parts, &here, &home) {
+                Some(Ok(written)) => (Some(written.about), None),
+                Some(Err(why)) => (None, Some(why)),
+                None => (None, None),
+            };
             WaitingAutomation {
                 id: row.id,
                 name: row.name,
@@ -137,6 +160,7 @@ impl Automations {
                 is_on: row.is_on,
                 heating,
                 does,
+                unknown,
                 waits_for,
             }
         };
@@ -156,11 +180,13 @@ impl Automations {
         let row = self.old_rows().await?.into_iter().find(|row| row.id == id).ok_or(RulesError::NotFound)?;
         let parts = self.parts().await?;
         let here = self.in_code(&parts).await;
-        let Some(written) = row.written(&parts, &here, &Home::read(&here.types)) else {
-            return Err(RulesError::Refused(format!(
-                "The hub can't set up “{}” without the assistant. Ask the assistant to do it",
-                row.name
-            )));
+        let written = match row.written(&parts, &here, &Home::read(&here.types)) {
+            Some(Ok(written)) => written,
+            why => {
+                let why = why.and_then(Result::err).map(|why| format!(" {why}.")).unwrap_or_default();
+                let name = row.name;
+                return Err(RulesError::Refused(format!("The assistant has to set up “{name}”.{why}")));
+            }
         };
         let save = SaveAutomation {
             name: Some(row.name),
@@ -214,7 +240,8 @@ impl Automations {
         let Some(row) = self.old_rows().await?.into_iter().find(is_it) else { return Ok(None) };
         let parts = self.parts().await?;
         let here = self.in_code(&parts).await;
-        let code = row.written(&parts, &here, &Home::read(&here.types)).map(|written| written.code);
+        let written = row.written(&parts, &here, &Home::read(&here.types));
+        let code = written.and_then(Result::ok).map(|written| written.code);
         let (kind, mut means) = (row.kind.0, row.means.0);
         // Whoever writes it anew needs the names here.
         for one in &mut means {
@@ -326,6 +353,19 @@ mod tests {
         let cools = json!({ "heater": "switch.heater", "target_sensor": "sensor.air", "ac_mode": true });
         let cooled = SetRoomHeating { heaters: vec![], coolers: vec![heater], ..setup(Some(24.)).unwrap() };
         assert_eq!(of(cools, json!(24)), Some(cooled));
+    }
+
+    #[test]
+    fn it_names_the_device_that_is_missing() {
+        let of = |what: &str| {
+            let one = Meaning { name: "sensor.a".into(), what: what.into(), ..Meaning::default() };
+            (called(&one).to_owned(), missing(&one).to_owned())
+        };
+        let both = |one: &str, other: &str| (one.to_owned(), other.to_owned());
+        assert_eq!(of("“Occupancy” of the device “Hall”, from Matter"), both("Occupancy", "Hall"));
+        assert_eq!(of("the device “Lamp”, from Zigbee"), both("Lamp", "Lamp"));
+        assert_eq!(of("“Upstairs”, a group"), both("Upstairs", "Upstairs"));
+        assert_eq!(of(""), both("sensor.a", "sensor.a"));
     }
 
     #[test]

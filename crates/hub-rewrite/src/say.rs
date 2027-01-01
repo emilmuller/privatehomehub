@@ -131,7 +131,7 @@ fn steps(all: &[Step]) -> String {
             _ => ", ",
         };
         text += &match step {
-            Step::Unclear => String::new(),
+            Step::Unclear(_) => String::new(),
             Step::Do(what, target) => act(*what, target),
             Step::Wait(time) => format!("waits {}", time.in_words()),
             Step::Until { of, state, is, after } => format!("waits until {}", becomes(of, state, *is, *after)),

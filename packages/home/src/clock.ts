@@ -104,7 +104,7 @@ export function at(time: TimeOfDay, { on }: AtOptions = {}): Event {
   return new Moments(on ? `${time} on ${on.join(", ")}` : `Every day at ${time}`, find) as never;
 }
 
-/** One value for each time span that somebody asks for. */
+/** One value for each time span that people ask for. */
 const spans = new Map<string, () => boolean>();
 
 export const time = {

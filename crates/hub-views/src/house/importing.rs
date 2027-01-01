@@ -237,7 +237,7 @@ pub fn about_waiting(one: &WaitingAutomation) -> String {
     }
     let kind = waiting_kind(one);
     match &one.waits_for[..] {
-        [] => kind.into(),
+        [] => one.unknown.as_ref().map_or_else(|| kind.into(), |why| format!("{kind} · {why}")),
         [_] => format!("{kind} · {} hasn't been online since the import", waits_for(one)),
         _ => format!("{kind} · {} haven't been online since the import", waits_for(one)),
     }
@@ -362,6 +362,7 @@ mod tests {
             is_on: true,
             heating: None,
             does: None,
+            unknown: None,
             waits_for: names.iter().map(|&name| name.into()).collect(),
         };
         assert_eq!(about_waiting(&of(&[])), "Virtual thermostat");
@@ -378,8 +379,12 @@ mod tests {
             is_on: does.is_none(),
             heating: None,
             does: does.map(Into::into),
+            unknown: None,
             waits_for: vec![],
         };
+        let why = Some("The hub can't write its trigger “zone” yet".to_owned());
+        let other = WaitingAutomation { unknown: why, ..of(OldKind::Automation, None) };
+        assert_eq!(about_waiting(&other), "Automation · The hub can't write its trigger “zone” yet");
         let known = of(OldKind::Automation, Some("Turns off “Lamp” at 22:00."));
         assert!(about_waiting(&known).starts_with("Turns off “Lamp” at 22:00. It was turned off in Home Assistant"));
         let (script, room) = (of(OldKind::Script, None), of(OldKind::Thermostat, None));

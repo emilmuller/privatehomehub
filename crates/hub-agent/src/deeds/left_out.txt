@@ -141,6 +141,7 @@ GET /wiki/{of}/pages/{id}/skill.zip
 GET,POST /house/automations
 GET,DELETE /house/automations/{id}
 GET /house/automations/old
+GET /house/automations/{id}/tests
 POST /house/automations/check
 POST /house/automations/preview
 POST /house/automations/versions/{id}/restore

@@ -200,7 +200,7 @@ impl Writer {
         let line = |text: String| vec![format!("{space}{text}")];
         match step {
             // Nobody gets here with one.
-            Step::Unclear => Vec::new(),
+            Step::Unclear(_) => Vec::new(),
             Step::Do(act, target) => line(self.act(*act, target)),
             Step::Wait(time) => line(format!("await {}(\"{}\");", self.library("delayAsync"), time.in_code())),
             Step::Until { of, state, is, after } => {
