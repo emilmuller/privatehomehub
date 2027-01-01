@@ -4,7 +4,7 @@
 import { unknown, untracked, type Readable } from "../../observable/src/index.ts";
 import { accessor, NODE, readable, refuseInComputed, Source, type Accessor, type Value } from "../../observable/src/inside.ts";
 import { origin } from "./file.ts";
-import { host, type Command } from "./host.ts";
+import { host, type Command, type Row } from "./host.ts";
 
 /** Something of a device that can be set, such as whether a lamp is on. */
 export interface State<T> extends Readable<T> {
@@ -108,6 +108,10 @@ export function realState(row: string, name: string, label: string, order: (valu
 }
 
 const rows = new WeakMap<Accessor, { row: string; state: string }>();
+const pasts = new WeakMap<Accessor, { readonly row: string; from(row: Row): unknown }>();
+/** Says how this value comes from a row, so that it can be found in the history. */
+export const hasPast = (state: Accessor, row: string, from: (row: Row) => unknown): void => void pasts.set(state, { row, from });
+export const pastOf = (state: Accessor): { readonly row: string; from(row: Row): unknown } | undefined => pasts.get(state);
 
 /** Says which value of which row this is, so that an explanation can lead to the device. */
 export function belongsTo(state: Accessor, row: string, name: string): void {

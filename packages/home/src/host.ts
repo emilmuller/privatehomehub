@@ -140,6 +140,8 @@ export interface Host {
    * that the files use by name. Returns the others, the way they are now.
    */
   all(): Told[];
+  /** Looks up how a part of a device was in this time. `recalled` in `ago.ts` hears it a moment later. */
+  recall(id: number, row: string, from: number, until: number): void;
 }
 
 let around: Host | undefined;

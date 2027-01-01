@@ -1,6 +1,7 @@
 // For the program around the rules, and for the code that it adds to them.
 
 import { wake } from "./prelude.ts";
+import { recalled } from "./ago.ts";
 import { place } from "./clock.ts";
 import { learned } from "./early.ts";
 import { connect, overview, startFile, stopFile, stopFiles } from "./engine.ts";
@@ -16,12 +17,12 @@ import { setWeather } from "./weather.ts";
 export { Wait } from "../../observable/src/inside.ts";
 export { implement } from "./kinds.ts";
 export {
-  act, answered, arrange, borrow, borrowed, calledInCode, connect, describeDevices, deviceAs, floorAs, gone, happened, hear, learned, lend, lentNow, namesFor, overview, place, roomAs, setWeather, startFile, stepped, stopFile, testsOf, tryTest, wake, type Host, type Told,
+  act, answered, arrange, borrow, borrowed, calledInCode, connect, describeDevices, deviceAs, floorAs, gone, happened, hear, learned, lend, lentNow, namesFor, overview, place, recalled, roomAs, setWeather, startFile, stepped, stopFile, testsOf, tryTest, wake, type Host, type Told,
 };
 export type { Reason, RuleNow } from "./engine.ts";
 export { RULES } from "./file.ts";
 
-const TELLS = ["order", "claim", "letGo", "comes", "publish", "withdraw", "lend", "due", "save", "tell", "step", "tested", "log", "wait", "unwait", "offset", "all"] as const satisfies (keyof Host)[];
+const TELLS = ["order", "claim", "letGo", "comes", "publish", "withdraw", "lend", "due", "save", "tell", "step", "tested", "log", "wait", "unwait", "offset", "all", "recall"] as const satisfies (keyof Host)[];
 /** `undefined` and `null` are not the same to a claim, and JSON has only one of them. */
 const UNKNOWN = { unknown: true };
 
@@ -42,7 +43,7 @@ export function connectTo(call: (what: string, given: string) => string | undefi
 const does = {
   act: (row: string, command: Command) => act(row, command),
   answered: (order: number, problem: string | null) => answered(order, problem ?? undefined),
-  arrange, borrow, calledInCode, describeDevices, gone, happened, hear, learned, lend, lentNow, namesFor, overview, stepped, stopFiles, testsOf, tryTest, wake,
+  arrange, borrow, calledInCode, describeDevices, gone, happened, hear, learned, lend, lentNow, namesFor, overview, recalled, stepped, stopFiles, testsOf, tryTest, wake,
   weather: setWeather,
   place: (to: { latitude: number; longitude: number } | null) => place.set(to ?? undefined),
 };

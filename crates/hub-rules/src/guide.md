@@ -47,6 +47,9 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
   sensor, a door, a window or a button has noticed someone in this time, and `presence.lastSign()` is what it was and when. If
   it's false, someone may still be home, such as asleep. So use it for a message or to switch something on, and never to turn
   off what someone may need. Whether everybody is away is a mode of the house, which people set.
+- **What was before** is `ago(value, "7 days")` for any value of a device, such as the lamp at the same time a week ago. It's
+  unknown if nobody knows, and always in a test. So lamps go on and off as usual while everyone is away, which looks as if
+  someone were home: `keep(sofaLamp.isOn, () => (houseMode() === "Vacation" ? ago(sofaLamp.isOn, "7 days")() : undefined));`
 - **All devices of a kind** are in `devices` from `"home"`, not from `"devices"`, and it also has those that come later:
   `for (const light of devices.of(Light)) light.turnOff();`
 - **A lamp, fan or heater on a plug** is a device of its own, as `Light`, `Fan` or `Heater`. Use it and not its plug: it stays

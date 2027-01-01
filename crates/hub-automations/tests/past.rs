@@ -54,6 +54,7 @@ fn past(days: i64, devices: Vec<Told>, then: Vec<(i64, Then)>) -> Past {
         layout: Layout::default(),
         offset,
         saved: BTreeMap::new(),
+        earlier: Arc::new(|_, _, _| Vec::new()),
     }
 }
 
@@ -99,6 +100,22 @@ whenever(at("07:00"), () => tell("everyone", `Good morning on day ${new Date().g
         (2 * DAY + seven, "Good morning on day 10"),
     ];
     assert_eq!(mornings, expected);
+}
+
+#[test]
+fn a_lamp_goes_on_as_it_did_a_week_before() {
+    let mut past = past(2, vec![lamp(false)], vec![]);
+    past.earlier = Arc::new(|row, from, until| {
+        assert!(row == "lamp/1" && from >= MONDAY - 7 * DAY && until <= MONDAY, "{row} {from} {until}");
+        let hours = (-8 * 24..0).map(|hour| MONDAY + hour * HOUR).filter(|at| (from..until).contains(at));
+        let is_on = |at: i64| (19..21).contains(&((at - MONDAY).rem_euclid(DAY) / HOUR));
+        let row = |at: i64| lamp(is_on(at)).rows.remove(0);
+        std::iter::once(from).chain(hours).map(|at| (at, row(at))).collect()
+    });
+    let usual = "import { ago, keep } from \"home\"; import { sofaLamp } from \"devices\";\n\
+                 keep(sofaLamp.isOn, ago(sofaLamp.isOn, \"7 days\"));";
+    let evenings = ["0 00:00 off", "0 19:00 on", "0 21:00 off", "1 19:00 on", "1 21:00 off"];
+    assert_eq!(times(&run(&past, &["sofaLamp"], usual), "lamp/1"), evenings);
 }
 
 #[test]

@@ -22,9 +22,9 @@ mod trial;
 
 pub use ahead::Ahead;
 pub use claims::ByHand;
-pub use engine::{Automations, Described, Origin, Shown, Told, WeatherHour};
+pub use engine::{Automations, Described, Origin, Recall, Shown, Told, WeatherHour};
 pub use hub_house_line::{FileNow, RuleFile};
-pub use past::{Offset, Past, Played, PlayedMessage, PlayedRow, Then, play};
+pub use past::{Earlier, Offset, Past, Played, PlayedMessage, PlayedRow, Then, play};
 pub use trial::{OfTest, TestHome, try_out};
 
 use std::{collections::BTreeMap, time::Duration};
@@ -99,6 +99,8 @@ pub trait Around: Send + 'static {
     /// What rules will want of a part of a device next, one for each of its states, if that is only a matter of time. What
     /// personal ones will want is left out.
     fn comes(&self, _row: &str, _next: &[Ahead]) {}
+    /// Code wants to know how a part of a device was. The answer goes to [`Automations::recalled`].
+    fn recall(&self, _: Recall) {}
     /// A message to somebody at home, or to everyone.
     fn tell(&self, file: &str, whom: &str, words: &str);
     /// A test does something with the home that it runs in. In the real one, none ever runs.

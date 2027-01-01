@@ -38,6 +38,8 @@ const LONGEST: Duration = Duration::from_secs(20);
 const MOST_VALUES: usize = 200_000;
 /// Looks at so much of the time before, because a rule may ask since when something has been the way it is.
 const LEAD: SignedDuration = SignedDuration::from_hours(24);
+/// What is measured is only brought so often, in milliseconds. A plug says its power each second.
+const OFTEN: i64 = 60_000;
 /// The engine needs half a megabyte of it.
 const STACK: usize = 4 * 1024 * 1024;
 
@@ -182,7 +184,49 @@ impl SmartHome {
             layout: rules.layout.read().clone(),
             offset: Arc::new(move |at| offset(&zone, at)),
             saved,
+            earlier: {
+                let home = self.clone();
+                Arc::new(move |row, from, until| home.recall(row, from, until))
+            },
         })
+    }
+
+    /// How a part of a device was from one moment until another, in milliseconds since 1970: each change with its moment.
+    pub(crate) fn recall(&self, row: &str, from: i64, until: i64) -> Vec<(i64, Row)> {
+        let Some((id, _)) = part_of(row) else { return Vec::new() };
+        let device = self.0.devices.lock().get(&id).and_then(Recorded::of);
+        let device = device.or_else(|| self.0.guests.all.lock().get(&id).and_then(Recorded::of_guest));
+        let time = |at| Timestamp::from_millisecond(at).unwrap_or_default();
+        let Some(device) = device else { return Vec::new() };
+        let history = &self.0.history;
+        let past = device.begins(history, time(from), time(until)).and_then(|begins| match begins {
+            Some(begins) => Ok(Some((begins, device.past(history, begins, time(until))?))),
+            None => Ok(None),
+        });
+        let (begins, (begin, changes)) = match past {
+            Ok(Some(past)) => past,
+            Ok(None) => return Vec::new(),
+            Err(error) => {
+                tracing::warn!(%error, row, "An automation can't look at the history");
+                return Vec::new();
+            }
+        };
+        let changes = changes.into_iter().filter_map(|(at, then)| match then {
+            Then::Said(told) => Some((at, told)),
+            _ => None,
+        });
+        let mut all: Vec<(i64, Row)> = Vec::new();
+        for (at, told) in std::iter::once((begins.as_millisecond(), begin)).chain(changes) {
+            let Some(now) = told.rows.into_iter().find(|one| one.key == row) else { continue };
+            let is_new = all.last().is_none_or(|(before, last)| {
+                let of_interest = |row: &Row| (row.reachable, row.is_on, row.state.clone(), row.mode.clone());
+                of_interest(last) != of_interest(&now) || *last != now && at - before >= OFTEN
+            });
+            if is_new {
+                all.push((at, now));
+            }
+        }
+        all
     }
 
     /// A new appliance begins with the past of its parts, so that people can look at the last weeks of a lamp that was a plug
@@ -323,6 +367,19 @@ impl Recorded {
             }
         }
         told
+    }
+
+    /// From when on something is known about it in this time.
+    fn begins(&self, history: &History, from: Timestamp, until: Timestamp) -> Result<Option<Timestamp>, HistoryError> {
+        let mut first: Option<Timestamp> = None;
+        for series in history.series(&self.id.to_string()) {
+            if history.at(&series, from)?.is_some() {
+                return Ok(Some(from));
+            }
+            let moment = history.moments(&series, from, until, MOST_VALUES)?.first().map(|moment| moment.at);
+            first = first.into_iter().chain(moment).min();
+        }
+        Ok(first)
     }
 
     /// How it was at the beginning, and what came then.

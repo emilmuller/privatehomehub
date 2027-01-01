@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
 import {
-  celsius, computed, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
+  ago, celsius, computed, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
   Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Switch, toggleAll, watts, Temperature, type TemperatureSensor,
   type BatteryPowered, type Borrowed, type ContactSensor, Device, expect, presence, tell, test as aTest, time, weather,
 } from "../src/index.ts";
 import {
-  act, answer, arrange, borrow, borrowed, claims, coming, describeDevices, deviceAs, due, floorAs, gone, happened, hear, learned, lend, lent, lentNow, logged, namesFor, ordered, overview, published, roomAs, row, run, saved, stopFile,
+  act, answer, arrange, borrow, borrowed, claims, coming, describeDevices, deviceAs, due, floorAs, gone, happened, hear, learned, lend, lent, lentNow, logged, namesFor, ordered, overview, published, recalled, recalls, roomAs, row, run, saved, stopFile,
   stepped, steps, tested, testsOf, told, tryTest, unheard, values,
 } from "./pretend.ts";
 import type { Row } from "../src/host.ts";
@@ -247,6 +247,50 @@ test("settings go up and down in steps that make sense", () => {
   };
   assert.deepEqual(steps("bright"), [5, 0, 100]);
   assert.deepEqual(["warm", "most", "minutes", "times", "share"].map((key) => steps(key)[0]), [0.5, 100, 1, 1, 0.01]);
+});
+
+test("a lamp does what it did a week ago", (context) => {
+  const HOUR = 3_600_000;
+  const WEEK = 7 * 24 * HOUR;
+  const noon = Date.UTC(2027, 0, 15, 12);
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: noon });
+  const go = (hours: number) => context.mock.timers.tick(hours * HOUR);
+  const was = (is_on: boolean, more = {}) => lamp(is_on, more).rows[0]!;
+  hear([lamp(false)]);
+  recalls.length = 0;
+  run("vacation", () => {
+    const sofaLamp = deviceAs("sofaLamp") as Light;
+    keep(sofaLamp.isOn, () => ago(sofaLamp.isOn, "7 days")());
+    assert.throws(() => ago(computed(() => true), "7 days"), /needs a value of a real device/);
+    return {};
+  });
+  const wanted = () => [...claims.values()].map(({ wanted }) => wanted?.do);
+  const { next } = run("next", () => ({ next: ago((deviceAs("sofaLamp") as Light).isOn, "7 days").ahead("2 h") }));
+  assert.deepEqual(wanted(), [undefined]);
+  assert.deepEqual(recalls.map(({ row, from, until }) => [row, from, until]), [["lamp/1", noon - WEEK, noon - WEEK + 30 * HOUR]]);
+
+  const before = noon - WEEK;
+  recalled(recalls[0]!.id, [[before, was(true)], [before + HOUR, was(false)], [before + 7 * HOUR, was(false, { reachable: false })], [before + 8 * HOUR, was(true)]]);
+  assert.deepEqual(wanted(), ["on"]);
+  assert.deepEqual(next().map(({ at, value }) => [at - noon, value]), [[HOUR, false]]);
+  assert.equal(recalls.length, 1);
+  go(1);
+  assert.deepEqual(wanted(), ["off"]);
+  // It asks for the next day early enough, and goes on meanwhile.
+  go(5);
+  assert.deepEqual(recalls.slice(1).map(({ from, until }) => [from - before, until - before]), [[6 * HOUR, 36 * HOUR]]);
+  assert.deepEqual(wanted(), ["off"]);
+  go(1);
+  assert.deepEqual(wanted(), [undefined], "nobody knows, so the lamp stays as it is");
+  recalled(recalls[1]!.id, [[before + 6 * HOUR, was(false)], [before + 8 * HOUR, was(true)], [before + 31 * HOUR, was(false)]]);
+  assert.deepEqual(wanted(), ["off"]);
+  go(1);
+  assert.deepEqual(wanted(), ["on"]);
+  go(22.9);
+  const { id, from } = recalls.at(-1)!;
+  recalled(id, [[from, was(true)], [before + 31 * HOUR, was(false)]]);
+  go(0.2);
+  assert.deepEqual([wanted(), recalls.length], [["off"], 3]);
 });
 
 test("motion, doors and buttons show that someone is there", (context) => {

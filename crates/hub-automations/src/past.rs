@@ -20,13 +20,16 @@ use crate::{
     Around, Layout, Order,
     appliance::{is_appliance, made_of, see},
     claims::{Aspect, ByHand, are_same},
-    engine::{Do, Engine, OF_ALL, Shown, Told, WeatherHour, effect_of},
+    engine::{Do, Engine, OF_ALL, Recall, Shown, Told, WeatherHour, effect_of},
     time::Time,
     trial::OfTest,
 };
 
 /// How many minutes the clocks at home are ahead of UTC, at a moment in milliseconds since 1970.
 pub type Offset = Arc<dyn Fn(i64) -> i32 + Send + Sync>;
+
+/// How a part of a device was from one moment until another: each change with its moment, the first one at the beginning.
+pub type Earlier = Arc<dyn Fn(&str, i64, i64) -> Vec<(i64, Row)> + Send + Sync>;
 
 /// A time that was recorded, the way that rules would have seen it. All moments are in milliseconds since 1970.
 #[derive(Clone)]
@@ -48,6 +51,8 @@ pub struct Past {
     pub offset: Offset,
     /// The values that each file begins with, by their names.
     pub saved: BTreeMap<String, Map<String, Value>>,
+    /// For rules that go by what was some time ago, which can be before all of this.
+    pub earlier: Earlier,
 }
 
 #[derive(Debug, Clone)]
@@ -106,6 +111,7 @@ pub(crate) struct Wanted {
     messages: Vec<(String, String, String)>,
     pub problems: Vec<(Option<String>, String)>,
     pub of_test: VecDeque<OfTest>,
+    recalls: Vec<Recall>,
     saved: BTreeMap<String, Map<String, Value>>,
 }
 
@@ -134,6 +140,9 @@ impl Around for Stage {
         }
     }
     fn stay_on(&self, _: &str, _: &str, _: Duration) {}
+    fn recall(&self, recall: Recall) {
+        self.wanted.lock().recalls.push(recall);
+    }
     fn by_hand(&self, _: &str, _: Option<ByHand>) {}
     fn tell(&self, file: &str, whom: &str, words: &str) {
         self.wanted.lock().messages.push((file.into(), whom.into(), words.into()));
@@ -181,6 +190,7 @@ pub(crate) struct Play {
     recorded: BTreeMap<String, Told>,
     /// When a rule told a part of a device something in the real past.
     ordered: HashMap<(String, Aspect), i64>,
+    earlier: Earlier,
     pub played: Played,
 }
 
@@ -208,8 +218,8 @@ impl Play {
         engine.has_been_so(&since);
         engine.take(Do::Files(files));
         engine.go_on();
-        let mut play =
-            Self { time, engine, wanted, here, recorded, ordered: HashMap::new(), played: Played::default() };
+        let (ordered, earlier, played) = (HashMap::new(), past.earlier.clone(), Played::default());
+        let mut play = Self { time, engine, wanted, here, recorded, ordered, earlier, played };
         play.obey();
         play
     }
@@ -297,9 +307,16 @@ impl Play {
     pub fn obey(&mut self) {
         const ROUNDS: usize = 50;
         for _ in 0..ROUNDS {
-            let orders = std::mem::take(&mut self.wanted.lock().orders);
-            if orders.is_empty() {
+            let (orders, recalls) = {
+                let mut wanted = self.wanted.lock();
+                (std::mem::take(&mut wanted.orders), std::mem::take(&mut wanted.recalls))
+            };
+            if orders.is_empty() && recalls.is_empty() {
                 break;
+            }
+            for recall in recalls {
+                let rows = (self.earlier)(&recall.row, recall.from, recall.until);
+                self.engine.take(Do::Recalled { recall, rows });
             }
             let mut changed = Vec::new();
             for Order { id, row: key, command, stays_off, origin, appliance, .. } in orders {

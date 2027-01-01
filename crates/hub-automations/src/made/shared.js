@@ -263,7 +263,7 @@ let isUnrolling = false;
 /** The computeds that are being worked out, each of them needed for the one before. */
 const running$1 = [];
 /** What each of them, and before that whoever is outside, has asked for last. */
-const asked = [];
+const asked$1 = [];
 /** What the values that are read now belong to: a computed that is worked out, or something that watches. */
 let tracking;
 /** When the latest of the values that `tracking` has read changed. */
@@ -376,7 +376,7 @@ var Derived = class extends Value {
 			return error instanceof UnknownValueError ? unknown : new Failure(error);
 		} finally {
 			running$1.length = depth;
-			asked.length = depth + 1;
+			asked$1.length = depth + 1;
 		}
 	}
 	/** Brings this up to date where the flags of the algorithm alone don't say how. */
@@ -392,7 +392,7 @@ var Derived = class extends Value {
 		running$1.at(-1).flags |= LOOP;
 		const circle = [
 			...running$1.slice(running$1.indexOf(this)),
-			...wayTo(this, asked[running$1.length]),
+			...wayTo(this, asked$1[running$1.length]),
 			this
 		];
 		throw new Error(`This depends on itself: ${circle.map(describe).join(" → ")}.`);
@@ -433,7 +433,7 @@ var Derived = class extends Value {
 			newest = outerNewest;
 			tracking = outer;
 			running$1.length = depth;
-			asked.length = depth + 1;
+			asked$1.length = depth + 1;
 			this.flags = MUTABLE | heat | this.flags & 1536;
 			if (content === NOTHING_YET || tooDeep) this.#putOff();
 		}
@@ -689,10 +689,10 @@ function refresh(value) {
 function bring(value) {
 	const { flags } = value;
 	if (flags !== MUTABLE && flags !== 129) {
-		asked[running$1.length] = value;
+		asked$1[running$1.length] = value;
 		if (flags & 772) value.prepare();
 		else if (flags & 48) refresh(value);
-		asked[running$1.length] = void 0;
+		asked$1[running$1.length] = void 0;
 	}
 	if (!tracking) return;
 	if (value.changedAt > newest) newest = value.changedAt;
@@ -1770,204 +1770,6 @@ function host() {
 	if (!around) throw new Error("This only works in a rule of the hub.");
 	return around;
 }
-// src/clock.ts
-const MINUTE = 6e4;
-const DAY$1 = 1440 * MINUTE;
-const WEEKDAYS = [
-	"Sunday",
-	"Monday",
-	"Tuesday",
-	"Wednesday",
-	"Thursday",
-	"Friday",
-	"Saturday"
-];
-/** In milliseconds after midnight. */
-function sinceMidnight(time) {
-	const [, hours, minutes] = /^(\d\d?):(\d\d)$/.exec(time) ?? [];
-	if (!minutes || Number(hours) > 23 || Number(minutes) > 59) throw new TypeError(`${JSON.stringify(time)} isn't a time of day. Write it like "07:00" or "22:30".`);
-	return (Number(hours) * 60 + Number(minutes)) * MINUTE;
-}
-/** What the clocks at home show, as if they were in Greenwich. So the functions of `Date` that begin with `getUTC` say it. */
-const shownAt = (at) => at + host().offset(at) * MINUTE;
-/** When clocks at home will show this. An hour that is left out in spring counts as the one after it. */
-function whenShown(shown) {
-	const guess = shown - host().offset(shown) * MINUTE;
-	return shown - host().offset(guess) * MINUTE;
-}
-const midnight = (shown) => Math.floor(shown / DAY$1) * DAY$1;
-/** The next time that the clocks at home show this time of day. */
-function next(time, after) {
-	const today = midnight(shownAt(after));
-	for (let day = 0;; day++) {
-		const found = whenShown(today + day * DAY$1 + time);
-		if (found > after) return found;
-	}
-}
-/** The next time that the clocks at home show this. */
-const nextTime = (time) => next(sinceMidnight(time), Date.now());
-/** Something that happens at moments that can be worked out. */
-var Moments = class extends Happening {
-	kind = "every";
-	from = [];
-	#next;
-	#isAboutPlace;
-	constructor(label, next, isAboutPlace = false) {
-		super(label);
-		this.#next = next;
-		this.#isAboutPlace = isAboutPlace;
-	}
-	nextAt() {
-		return this.#next(Date.now());
-	}
-	listen(listener) {
-		let timer;
-		let isOver = false;
-		const plan = (after) => {
-			timer?.stop();
-			const at = this.#next(after);
-			timer = new Timer((at ?? after + DAY$1) - Date.now(), () => {
-				plan(Math.max(Date.now(), at ?? 0));
-				if (isOver || at === void 0) return;
-				listener.hear([]);
-				settle();
-			});
-		};
-		plan(Date.now());
-		const moved = this.#isAboutPlace ? placeChanged(() => plan(Date.now())) : void 0;
-		return { stop() {
-			isOver = true;
-			timer?.stop();
-			moved?.stop();
-		} };
-	}
-};
-/** Happens every day at this time: `whenever(at("07:00"), …)`. */
-function at(time, { on } = {}) {
-	const ms = sinceMidnight(time);
-	const isWanted = (moment) => !on || on.includes(WEEKDAYS[new Date(shownAt(moment)).getUTCDay()]);
-	if (on && !on.length) throw new TypeError("This needs at least one day.");
-	const find = (after) => {
-		let found = next(ms, after);
-		while (!isWanted(found)) found = next(ms, found);
-		return found;
-	};
-	return new Moments(on ? `${time} on ${on.join(", ")}` : `Every day at ${time}`, find);
-}
-/** One value for each time span that people ask for. */
-const spans = /* @__PURE__ */ new Map();
-const time = {
-	/**
-	* Whether it's between these two times of day at home, also over midnight:
-	*
-	*     const isNight = computed(() => time.isBetween("23:00", "06:00"));
-	*/
-	isBetween(from, to) {
-		const key = `${from} ${to}`;
-		let found = spans.get(key);
-		if (!found) {
-			const [begins, ends] = [sinceMidnight(from), sinceMidnight(to)];
-			const alarm = new Alarm();
-			found = computed(() => {
-				const at = now$3();
-				const [begin, end] = [next(begins, at), next(ends, at)];
-				alarm.hasCome(Math.min(begin, end));
-				return end < begin;
-			}, { label: `Between ${from} and ${to}` });
-			spans.set(key, found);
-		}
-		return found();
-	},
-	/** The day of the week at home. */
-	weekday() {
-		return today();
-	},
-	isWeekend() {
-		return ["Saturday", "Sunday"].includes(today());
-	}
-};
-const dayAlarm = new Alarm();
-const today = computed(() => {
-	const at = now$3();
-	dayAlarm.hasCome(next(0, at));
-	return WEEKDAYS[new Date(shownAt(at)).getUTCDay()];
-}, { label: "Day of the week" });
-/** Where the home is, if that is known. The host sets it. */
-const place = observable(void 0);
-var PlaceWatcher = class extends ValueWatcher {
-	#moved;
-	constructor(moved) {
-		super(valueOf(place));
-		this.#moved = moved;
-	}
-	see() {
-		this.#moved();
-	}
-};
-const placeChanged = (moved) => new PlaceWatcher(moved);
-const RADIANS = Math.PI / 180;
-/** How many degrees the middle of the sun is over the horizon. Right to a tenth of a degree, which is half a minute. */
-function heightOfSun(at, latitude, longitude) {
-	const days = at / DAY$1 + 2440587.5 - 2451545;
-	const anomaly = (357.529 + .98560028 * days) * RADIANS;
-	const along = (280.459 + .98564736 * days + 1.915 * Math.sin(anomaly) + .02 * Math.sin(2 * anomaly)) * RADIANS;
-	const tilt = (23.439 - 36e-8 * days) * RADIANS;
-	const ascension = Math.atan2(Math.cos(tilt) * Math.sin(along), Math.cos(along));
-	const declination = Math.asin(Math.sin(tilt) * Math.sin(along));
-	const hour = (280.46061837 + 360.98564736629 * days + longitude) * RADIANS - ascension;
-	const wide = latitude * RADIANS;
-	return Math.asin(Math.sin(wide) * Math.sin(declination) + Math.cos(wide) * Math.cos(declination) * Math.cos(hour)) / RADIANS;
-}
-/** When the upper edge of the sun is at the horizon, because the air bends its light and it isn't a point. */
-const HORIZON = -.833;
-const STEP = 5 * MINUTE;
-/** When the sun passes this height next, going up or down. Undefined if it doesn't within a day. */
-function passes(height, after, isRising) {
-	const home = untracked(place);
-	if (!home) return void 0;
-	const isOver = (at) => heightOfSun(at, home.latitude, home.longitude) > height;
-	let was = isOver(after);
-	for (let from = after; from < after + DAY$1 + STEP; from += STEP) {
-		const is = isOver(from + STEP);
-		if (is === was) continue;
-		was = is;
-		if (isRising !== void 0 && isRising !== is) continue;
-		let [before, behind] = [from, from + STEP];
-		while (behind - before > 1e3) {
-			const middle = (before + behind) / 2;
-			if (isOver(middle) === is) behind = middle;
-			else before = middle;
-		}
-		return Math.ceil(behind);
-	}
-}
-const heights = /* @__PURE__ */ new Map();
-function isOver(height) {
-	let found = heights.get(height);
-	if (!found) {
-		const alarm = new Alarm();
-		found = computed(() => {
-			const home = place();
-			if (!home) throw new Error("The hub doesn't know where the home is. Set the address in the settings first.");
-			const at = now$3();
-			alarm.hasCome(passes(height, at) ?? at + DAY$1);
-			return heightOfSun(at, home.latitude, home.longitude) > height;
-		}, { label: height === HORIZON ? "The sun is up" : `The sun is above ${height}°` });
-		heights.set(height, found);
-	}
-	return found();
-}
-/** The sun at home. */
-const sun = {
-	isUp: () => isOver(HORIZON),
-	isDown: () => !isOver(HORIZON),
-	/** Whether it's lower than this many degrees. At -6 it's too dark outside to read, and at 0 it has just set. */
-	isBelow: (degrees) => !isOver(degrees),
-	/** Happens each morning when it comes up. */
-	rises: new Moments("Sunrise", (after) => passes(HORIZON, after, true), true),
-	/** Happens each evening when it goes down. */
-	sets: new Moments("Sunset", (after) => passes(HORIZON, after, false), true)
-};
 // src/units.ts
 /** What all amounts can do. Compare them with <, >, <= and >=. */
 var Amount = class Amount {
@@ -2501,6 +2303,13 @@ function realState(row, name, label, order) {
 	};
 }
 const rows = /* @__PURE__ */ new WeakMap();
+const pasts = /* @__PURE__ */ new WeakMap();
+/** Says how this value comes from a row, so that it can be found in the history. */
+const hasPast = (state, row, from) => void pasts.set(state, {
+	row,
+	from
+});
+const pastOf = (state) => pasts.get(state);
 /** Says which value of which row this is, so that an explanation can lead to the device. */
 function belongsTo(state, row, name) {
 	rows.set(state, {
@@ -2543,6 +2352,290 @@ function claimOf(state, file) {
 	const own = offered.get(node);
 	return own && own.file !== file ? own : void 0;
 }
+// src/ago.ts
+const DAY$2 = 864e5;
+/** More than a day, so that whoever looks a day ahead always finds something, and the hub only looks it up every 6 hours. */
+const AT_ONCE = 108e6;
+var Memory = class {
+	#row;
+	#ms;
+	#stretch = new Source(void 0, void 0);
+	read = accessor(this.#stretch, readable);
+	#isAsked = false;
+	constructor(row, ms) {
+		this.#row = row;
+		this.#ms = ms;
+	}
+	/** When there should be a new stretch. What was less than a day ago isn't all in the history yet. */
+	renewAt({ until }) {
+		return until - Math.min(DAY$2, this.#ms / 2) + this.#ms;
+	}
+	/** Has the hub bring what is needed from now on, unless it's here or on its way. */
+	ask() {
+		const at = Date.now();
+		const stretch = this.#stretch.latest;
+		const from = at - this.#ms;
+		if (this.#isAsked || stretch && from >= stretch.from && at < this.renewAt(stretch)) return;
+		this.#isAsked = true;
+		const until = Math.min(from + AT_ONCE, at);
+		const id = ++count;
+		asked.set(id, (rows) => {
+			this.#isAsked = false;
+			this.#stretch.set({
+				from,
+				until,
+				rows
+			});
+		});
+		host().recall(id, this.#row, from, until);
+	}
+};
+let count = 0;
+const asked = /* @__PURE__ */ new Map();
+/** What the host found in its history. Empty if there is nothing. */
+function recalled(id, rows) {
+	const take = asked.get(id);
+	asked.delete(id);
+	take?.(rows);
+}
+const known$1 = /* @__PURE__ */ new WeakMap();
+/**
+* What a value of a device was this long ago, such as at the same time a week ago:
+*
+*     // While everyone is away, the lamp goes on and off as usual.
+*     keep(sofaLamp.isOn, () => (houseMode() === "Vacation" ? ago(sofaLamp.isOn, "7 days")() : undefined));
+*
+* It's unknown while the hub looks it up, if the device was offline then, and if there is no history from that time, such
+* as in a test. It changes when the value changed then, and `ago(…).ahead("6 h")` knows that before.
+*/
+function ago(value, time) {
+	const node = value[NODE];
+	const of = node && pastOf(value);
+	if (!of) throw new TypeError("“ago” needs a value of a real device, such as sofaLamp.isOn. Only the hub's history knows what was before.");
+	const ms = milliseconds(time);
+	let all = known$1.get(node);
+	if (!all) known$1.set(node, all = /* @__PURE__ */ new Map());
+	let found = all.get(ms);
+	if (!found) {
+		const memory = new Memory(of.row, ms);
+		const alarm = new Alarm();
+		const was = () => {
+			const stretch = memory.read();
+			const at = now$3() - ms;
+			if (!stretch || at < stretch.from || at >= stretch.until) {
+				memory.ask();
+				return unknown;
+			}
+			const next = stretch.rows.find(([since]) => since > at);
+			const renewAt = memory.renewAt(stretch);
+			if (now$3() >= renewAt) memory.ask();
+			const wakeAt = Math.min(next ? next[0] + ms : 1e400, now$3() < renewAt ? renewAt : stretch.until + ms);
+			if (Number.isFinite(wakeAt)) alarm.hasCome(wakeAt);
+			const row = stretch.rows.findLast(([since]) => since <= at)?.[1];
+			return row?.reachable ? of.from(row) ?? unknown : unknown;
+		};
+		all.set(ms, found = computed(was, { label: `${node.label ?? "Value"}, ${time} ago` }));
+	}
+	return found;
+}
+// src/clock.ts
+const MINUTE = 6e4;
+const DAY$1 = 1440 * MINUTE;
+const WEEKDAYS = [
+	"Sunday",
+	"Monday",
+	"Tuesday",
+	"Wednesday",
+	"Thursday",
+	"Friday",
+	"Saturday"
+];
+/** In milliseconds after midnight. */
+function sinceMidnight(time) {
+	const [, hours, minutes] = /^(\d\d?):(\d\d)$/.exec(time) ?? [];
+	if (!minutes || Number(hours) > 23 || Number(minutes) > 59) throw new TypeError(`${JSON.stringify(time)} isn't a time of day. Write it like "07:00" or "22:30".`);
+	return (Number(hours) * 60 + Number(minutes)) * MINUTE;
+}
+/** What the clocks at home show, as if they were in Greenwich. So the functions of `Date` that begin with `getUTC` say it. */
+const shownAt = (at) => at + host().offset(at) * MINUTE;
+/** When clocks at home will show this. An hour that is left out in spring counts as the one after it. */
+function whenShown(shown) {
+	const guess = shown - host().offset(shown) * MINUTE;
+	return shown - host().offset(guess) * MINUTE;
+}
+const midnight = (shown) => Math.floor(shown / DAY$1) * DAY$1;
+/** The next time that the clocks at home show this time of day. */
+function next(time, after) {
+	const today = midnight(shownAt(after));
+	for (let day = 0;; day++) {
+		const found = whenShown(today + day * DAY$1 + time);
+		if (found > after) return found;
+	}
+}
+/** The next time that the clocks at home show this. */
+const nextTime = (time) => next(sinceMidnight(time), Date.now());
+/** Something that happens at moments that can be worked out. */
+var Moments = class extends Happening {
+	kind = "every";
+	from = [];
+	#next;
+	#isAboutPlace;
+	constructor(label, next, isAboutPlace = false) {
+		super(label);
+		this.#next = next;
+		this.#isAboutPlace = isAboutPlace;
+	}
+	nextAt() {
+		return this.#next(Date.now());
+	}
+	listen(listener) {
+		let timer;
+		let isOver = false;
+		const plan = (after) => {
+			timer?.stop();
+			const at = this.#next(after);
+			timer = new Timer((at ?? after + DAY$1) - Date.now(), () => {
+				plan(Math.max(Date.now(), at ?? 0));
+				if (isOver || at === void 0) return;
+				listener.hear([]);
+				settle();
+			});
+		};
+		plan(Date.now());
+		const moved = this.#isAboutPlace ? placeChanged(() => plan(Date.now())) : void 0;
+		return { stop() {
+			isOver = true;
+			timer?.stop();
+			moved?.stop();
+		} };
+	}
+};
+/** Happens every day at this time: `whenever(at("07:00"), …)`. */
+function at(time, { on } = {}) {
+	const ms = sinceMidnight(time);
+	const isWanted = (moment) => !on || on.includes(WEEKDAYS[new Date(shownAt(moment)).getUTCDay()]);
+	if (on && !on.length) throw new TypeError("This needs at least one day.");
+	const find = (after) => {
+		let found = next(ms, after);
+		while (!isWanted(found)) found = next(ms, found);
+		return found;
+	};
+	return new Moments(on ? `${time} on ${on.join(", ")}` : `Every day at ${time}`, find);
+}
+/** One value for each time span that people ask for. */
+const spans = /* @__PURE__ */ new Map();
+const time = {
+	/**
+	* Whether it's between these two times of day at home, also over midnight:
+	*
+	*     const isNight = computed(() => time.isBetween("23:00", "06:00"));
+	*/
+	isBetween(from, to) {
+		const key = `${from} ${to}`;
+		let found = spans.get(key);
+		if (!found) {
+			const [begins, ends] = [sinceMidnight(from), sinceMidnight(to)];
+			const alarm = new Alarm();
+			found = computed(() => {
+				const at = now$3();
+				const [begin, end] = [next(begins, at), next(ends, at)];
+				alarm.hasCome(Math.min(begin, end));
+				return end < begin;
+			}, { label: `Between ${from} and ${to}` });
+			spans.set(key, found);
+		}
+		return found();
+	},
+	/** The day of the week at home. */
+	weekday() {
+		return today();
+	},
+	isWeekend() {
+		return ["Saturday", "Sunday"].includes(today());
+	}
+};
+const dayAlarm = new Alarm();
+const today = computed(() => {
+	const at = now$3();
+	dayAlarm.hasCome(next(0, at));
+	return WEEKDAYS[new Date(shownAt(at)).getUTCDay()];
+}, { label: "Day of the week" });
+/** Where the home is, if that is known. The host sets it. */
+const place = observable(void 0);
+var PlaceWatcher = class extends ValueWatcher {
+	#moved;
+	constructor(moved) {
+		super(valueOf(place));
+		this.#moved = moved;
+	}
+	see() {
+		this.#moved();
+	}
+};
+const placeChanged = (moved) => new PlaceWatcher(moved);
+const RADIANS = Math.PI / 180;
+/** How many degrees the middle of the sun is over the horizon. Right to a tenth of a degree, which is half a minute. */
+function heightOfSun(at, latitude, longitude) {
+	const days = at / DAY$1 + 2440587.5 - 2451545;
+	const anomaly = (357.529 + .98560028 * days) * RADIANS;
+	const along = (280.459 + .98564736 * days + 1.915 * Math.sin(anomaly) + .02 * Math.sin(2 * anomaly)) * RADIANS;
+	const tilt = (23.439 - 36e-8 * days) * RADIANS;
+	const ascension = Math.atan2(Math.cos(tilt) * Math.sin(along), Math.cos(along));
+	const declination = Math.asin(Math.sin(tilt) * Math.sin(along));
+	const hour = (280.46061837 + 360.98564736629 * days + longitude) * RADIANS - ascension;
+	const wide = latitude * RADIANS;
+	return Math.asin(Math.sin(wide) * Math.sin(declination) + Math.cos(wide) * Math.cos(declination) * Math.cos(hour)) / RADIANS;
+}
+/** When the upper edge of the sun is at the horizon, because the air bends its light and it isn't a point. */
+const HORIZON = -.833;
+const STEP = 5 * MINUTE;
+/** When the sun passes this height next, going up or down. Undefined if it doesn't within a day. */
+function passes(height, after, isRising) {
+	const home = untracked(place);
+	if (!home) return void 0;
+	const isOver = (at) => heightOfSun(at, home.latitude, home.longitude) > height;
+	let was = isOver(after);
+	for (let from = after; from < after + DAY$1 + STEP; from += STEP) {
+		const is = isOver(from + STEP);
+		if (is === was) continue;
+		was = is;
+		if (isRising !== void 0 && isRising !== is) continue;
+		let [before, behind] = [from, from + STEP];
+		while (behind - before > 1e3) {
+			const middle = (before + behind) / 2;
+			if (isOver(middle) === is) behind = middle;
+			else before = middle;
+		}
+		return Math.ceil(behind);
+	}
+}
+const heights = /* @__PURE__ */ new Map();
+function isOver(height) {
+	let found = heights.get(height);
+	if (!found) {
+		const alarm = new Alarm();
+		found = computed(() => {
+			const home = place();
+			if (!home) throw new Error("The hub doesn't know where the home is. Set the address in the settings first.");
+			const at = now$3();
+			alarm.hasCome(passes(height, at) ?? at + DAY$1);
+			return heightOfSun(at, home.latitude, home.longitude) > height;
+		}, { label: height === HORIZON ? "The sun is up" : `The sun is above ${height}°` });
+		heights.set(height, found);
+	}
+	return found();
+}
+/** The sun at home. */
+const sun = {
+	isUp: () => isOver(HORIZON),
+	isDown: () => !isOver(HORIZON),
+	/** Whether it's lower than this many degrees. At -6 it's too dark outside to read, and at 0 it has just set. */
+	isBelow: (degrees) => !isOver(degrees),
+	/** Happens each morning when it comes up. */
+	rises: new Moments("Sunrise", (after) => passes(HORIZON, after, true), true),
+	/** Happens each evening when it goes down. */
+	sets: new Moments("Sunset", (after) => passes(HORIZON, after, false), true)
+};
 // src/later.ts
 const RANKS = [
 	"high",
@@ -3629,6 +3722,7 @@ var Real = class {
 			tell = (value, at) => source.set(value, at);
 		}
 		belongsTo(state, key, name);
+		hasPast(state, key, property.from);
 		const shows = property.shows && witness(`${key} ${name}`, () => this.device, property.shows, isVacuuming);
 		const tellers = this.#tell.get(key) ?? [];
 		tellers.push((row, since) => {
@@ -4587,4 +4681,4 @@ function tryTest(name, index) {
 	const failed = (error) => end(String(error?.message ?? error), fileAt(error?.stack) ?? test.at);
 	Promise.resolve().then(() => test.run(home)).then(wentWell, failed);
 }
-export { calledInCode as $, valueOf as $n, millimeters as $t, PowerMeter as A, becameTrue as An, files as At, WaterSensor as B, Source as Bn, Temperature as Bt, Light as C, clock as Cn, offeredAs as Ct, MotionSensor as D, Happening as Dn, RULES as Dt, MediaPlayer as E, readable as En, File as Et, Switch as F, Timer as Fn, LightTemperature as Ft, once as G, depends as Gn, degreesFahrenheit as Gt, YesNoSensor as H, Value as Hn, celsius as Ht, TemperatureSensor as I, milliseconds as In, Percent as It, isValue as J, look as Jn, kilometersPerHour as Jt, whenever as K, enqueue as Kn, fahrenheit as Kt, Thermostat as L, Derived as Ln, Power as Lt, Scene as M, every as Mn, Color as Mt, Sensor as N, listen as Nn, Energy as Nt, MultiMode as O, OwnEvent as On, currentFile as Ot, SmokeAlarm as P, Alarm as Pn, Illuminance as Pt, publishValue as Q, untracked as Qn, metersPerSecond as Qt, Vacuum as R, Failure as Rn, Precipitation as Rt, HumiditySensor as S, accessor as Sn, belongsTo as St, Lock as T, observable as Tn, rowOf as Tt, implement as U, Watcher$1 as Un, color as Ut, WhiteLight as V, UnknownValueError as Vn, TemperatureDifference as Vt, toggleAll as W, batch as Wn, degrees as Wt, orderOf as X, settle as Xn, kilowatts as Xt, now$1 as Y, refuseInComputed as Yn, kilowattHours as Yt, plain as Z, unknown as Zn, lux as Zt, Device as _, Run as _n, keep as _t, testsOf as a, at as an, happened as at, Gate as b, scope as bn, looksAhead as bt, weather as c, sun as cn, namesFor as ct, BatteryPowered as d, host as dn, roomAs as dt, pack as en, freeze as er, describeDevices as et, Blind as f, OwnReaction as fn, presence as ft, Cover as g, DISPOSE as gn, OwnKeep as gt, ContactSensor as h, onError as hn, startsEarly as ht, test as i, watts as in, gone as it, RainSensor as j, event as jn, register as jt, Plug as k, anyOf as kn, fileAt as kt, AdjustableBlind as l, time as ln, arrange as lt, ColorLight as m, onActivity as mn, learned as mt, noteMessage as n, unitOf as nn, isCancelled as nr, deviceWith as nt, tryTest as o, nextTime as on, hear as ot, Button as p, rememberConditions as pn, EarlyStart as pt, act as q, isWatched as qn, kelvin as qt, stepped as r, unpack as rn, report as rr, devices as rt, setWeather as s, place as sn, idOf as st, expect as t, percent as tn, same as tr, deviceAs as tt, Appliance as u, connect as un, floorAs as ut, DimmableLight as v, Wait as vn, goOn as vt, LightSensor as w, computed as wn, realState as wt, Heater as x, within$1 as xn, answered as xt, Fan as y, currentRun as yn, laterOf as yt, Valve as z, NODE as zn, Speed as zt };
+export { calledInCode as $, unknown as $n, fahrenheit as $t, PowerMeter as A, OwnEvent as An, offeredAs as At, WaterSensor as B, Failure as Bn, Energy as Bt, Light as C, within$1 as Cn, place as Ct, MotionSensor as D, observable as Dn, recalled as Dt, MediaPlayer as E, computed as En, ago as Et, Switch as F, listen as Fn, currentFile as Ft, once as G, Watcher$1 as Gn, Precipitation as Gt, YesNoSensor as H, Source as Hn, LightTemperature as Ht, TemperatureSensor as I, Alarm as In, fileAt as It, isValue as J, enqueue as Jn, TemperatureDifference as Jt, whenever as K, batch as Kn, Speed as Kt, Thermostat as L, Timer as Ln, files as Lt, Scene as M, becameTrue as Mn, rowOf as Mt, Sensor as N, event as Nn, File as Nt, MultiMode as O, readable as On, answered as Ot, SmokeAlarm as P, every as Pn, RULES as Pt, publishValue as Q, settle as Qn, degreesFahrenheit as Qt, Vacuum as R, milliseconds as Rn, register as Rt, HumiditySensor as S, scope as Sn, nextTime as St, Lock as T, clock as Tn, time as Tt, implement as U, UnknownValueError as Un, Percent as Ut, WhiteLight as V, NODE as Vn, Illuminance as Vt, toggleAll as W, Value as Wn, Power as Wt, orderOf as X, look as Xn, color as Xt, now$1 as Y, isWatched as Yn, celsius as Yt, plain as Z, refuseInComputed as Zn, degrees as Zt, Device as _, onError as _n, keep as _t, testsOf as a, metersPerSecond as an, report as ar, happened as at, Gate as b, Wait as bn, looksAhead as bt, weather as c, percent as cn, namesFor as ct, BatteryPowered as d, watts as dn, roomAs as dt, kelvin as en, untracked as er, describeDevices as et, Blind as f, connect as fn, presence as ft, Cover as g, onActivity as gn, OwnKeep as gt, ContactSensor as h, rememberConditions as hn, startsEarly as ht, test as i, lux as in, isCancelled as ir, gone as it, RainSensor as j, anyOf as jn, realState as jt, Plug as k, Happening as kn, belongsTo as kt, AdjustableBlind as l, unitOf as ln, arrange as lt, ColorLight as m, OwnReaction as mn, learned as mt, noteMessage as n, kilowattHours as nn, freeze as nr, deviceWith as nt, tryTest as o, millimeters as on, hear as ot, Button as p, host as pn, EarlyStart as pt, act as q, depends as qn, Temperature as qt, stepped as r, kilowatts as rn, same as rr, devices as rt, setWeather as s, pack as sn, idOf as st, expect as t, kilometersPerHour as tn, valueOf as tr, deviceAs as tt, Appliance as u, unpack as un, floorAs as ut, DimmableLight as v, DISPOSE as vn, goOn as vt, LightSensor as w, accessor as wn, sun as wt, Heater as x, currentRun as xn, at as xt, Fan as y, Run as yn, laterOf as yt, Valve as z, Derived as zn, Color as zt };

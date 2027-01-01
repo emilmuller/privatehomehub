@@ -14,7 +14,7 @@ use std::{
 
 use futures::{StreamExt, stream::FuturesUnordered};
 use hub_automations::{
-    Ahead, Around, Automations, Described, Layout, Order, Origin, RuleFile, Shown, Spot, Told, WeatherHour,
+    Ahead, Around, Automations, Described, Layout, Order, Origin, Recall, RuleFile, Shown, Spot, Told, WeatherHour,
 };
 use hub_history::{Kind, Reading, Series};
 use hub_house_line::{InCode, News, Place, Rooms, Row, RuleLine, RulesNow};
@@ -225,6 +225,20 @@ impl Around for Doors {
 
     fn stay_on(&self, file: &str, row: &str, time: Duration) {
         let _ = self.orders.send(Errand::StayOn { file: file.into(), row: row.into(), time });
+    }
+
+    fn recall(&self, recall: Recall) {
+        let Some(home) = self.home() else { return };
+        // The history of a day takes a moment, and no rule has to wait for it.
+        let work = move || {
+            let rows = home.recall(&recall.row, recall.from, recall.until);
+            if let Ok(run) = home.run() {
+                run.recalled(recall, rows);
+            }
+        };
+        if let Err(error) = std::thread::Builder::new().name("history".into()).spawn(work) {
+            tracing::warn!(%error, "An automation can't look at the history");
+        }
     }
 
     fn was_due(&self, row: &str, command: &Command) {

@@ -23,6 +23,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Automations know the weather at home and the forecast, such as in “Water the garden at 6, but not if it's going to rain today”.
 - Automations know your rooms and floors. Ask for “Turn off everything upstairs at night”, and it also works for devices that you add or move there later.
 - Automations can react when someone is in the house: motion, an opened door or a button press shows it, and nobody needs the app for that. For example, ask for “Send me a message if someone is there while we're on vacation”. Motion while your robot vacuum runs doesn't count.
+- Make your home look lived in while you're on vacation: the lamps that you choose go on and off as they did a week before. Just ask the assistant for it.
 - Automations can have a priority. For example, a light that goes on with motion can come before “away”. An automation that has no effect says which other one has priority.
 - A rule such as “off after 5 minutes without motion” is also right after a restart.
 - An automation shows when it runs next, such as “Next run: Today at 23:00”.

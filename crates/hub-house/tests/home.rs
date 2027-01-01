@@ -554,6 +554,28 @@ async fn rules_run_next_to_the_devices() {
     assert!(home.home.follow().0.iter().all(|row| row.name != "We have guests"));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lamp_does_what_another_did_a_while_ago() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = Home::open(folder.path(), &[(7, "First"), (8, "Second")]);
+    home.home.start_rules().unwrap();
+    let first = home.add(7, Model::switched("Lamp", 0x0100));
+    let _second = home.add(8, Model::switched("Lamp", 0x0100));
+    for name in ["First", "Second"] {
+        home.until(name, |row| row.reachable).await;
+    }
+    home.home.in_code().await.unwrap();
+    let code = "import { ago, keep } from \"home\";\nimport { first, second } from \"devices\";\n\
+                keep(second.isOn, ago(first.isOn, \"2 s\"));";
+    home.home.set_rules(vec![rule("again", &["first", "second"], code)]).unwrap();
+    let begun = Instant::now();
+    first.set(1, 6, 0, true.into());
+    home.until("Second", |row| row.is_on == Some(true)).await;
+    assert!(begun.elapsed() >= Duration::from_secs(2), "{:?}", begun.elapsed());
+    first.set(1, 6, 0, false.into());
+    home.until("Second", |row| row.is_on == Some(false)).await;
+}
+
 /// An update takes the smart home a few seconds, and somebody may press a button just then.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_button_pressed_during_a_restart_counts() {

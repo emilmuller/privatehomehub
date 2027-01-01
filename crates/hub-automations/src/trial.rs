@@ -6,6 +6,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -136,6 +137,8 @@ impl TestHome {
             layout: self.layout.clone(),
             offset: self.offset.clone(),
             saved: BTreeMap::new(),
+            // Nothing was before the day of a test.
+            earlier: Arc::new(|_, _, _| Vec::new()),
         }
     }
 }

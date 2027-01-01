@@ -7,7 +7,7 @@ import { host, type Row, type Told } from "./host.ts";
 import { Device, setKinds, Vacuum, type Kind } from "./kinds.ts";
 import { didSomething, witness } from "./presence.ts";
 import { hasKeys, keysOf } from "./rooms.ts";
-import { belongsTo, realState } from "./state.ts";
+import { belongsTo, hasPast, realState } from "./state.ts";
 import { table, traitsOf, withoutParents, type Property, type Spec } from "./table.ts";
 import { camelCase, wordsOf } from "./words.ts";
 
@@ -165,6 +165,7 @@ class Real {
       tell = (value, at) => source.set(value, at);
     }
     belongsTo(state, key, name);
+    hasPast(state, key, property.from);
     const shows = property.shows && witness(`${key} ${name}`, () => this.device, property.shows, isVacuuming);
     const tellers = this.#tell.get(key) ?? [];
     tellers.push((row, since) => {

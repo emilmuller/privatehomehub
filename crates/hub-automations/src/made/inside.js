@@ -1,4 +1,4 @@
-import { $ as calledInCode, $n as valueOf$1, At as files, Bn as Source, Ct as offeredAs, Dn as Happening, Dt as RULES, En as readable, Et as File, Hn as Value, J as isValue, Jn as look, Ln as Derived, Ot as currentFile, Pn as Alarm, Rn as Failure, Sn as accessor, St as belongsTo, Tt as rowOf, U as implement, Un as Watcher, X as orderOf, Y as now, Z as plain, Zn as unknown, _ as Device, a as testsOf, at as happened, ct as namesFor, dn as host, dt as roomAs, en as pack, et as describeDevices, fn as OwnReaction, gt as OwnKeep, hn as onError, it as gone, kt as fileAt, lt as arrange, mn as onActivity, mt as learned, nn as unitOf, nt as deviceWith, o as tryTest, ot as hear, pn as rememberConditions, q as act, r as stepped, rn as unpack, s as setWeather, sn as place, st as idOf, tt as deviceAs, un as connect$1, ut as floorAs, vn as Wait, wt as realState, xt as answered, zn as NODE } from "./shared.js";
+import { $ as calledInCode, $n as unknown, At as offeredAs, Bn as Failure, Ct as place, Dt as recalled, Ft as currentFile, Gn as Watcher, Hn as Source, In as Alarm, It as fileAt, J as isValue, Lt as files, Mt as rowOf, Nt as File, On as readable, Ot as answered, Pt as RULES, U as implement, Vn as NODE, Wn as Value, X as orderOf, Xn as look, Y as now, Z as plain, _ as Device, _n as onError, a as testsOf, at as happened, bn as Wait, ct as namesFor, dt as roomAs, et as describeDevices, fn as connect$1, gn as onActivity, gt as OwnKeep, hn as rememberConditions, it as gone, jt as realState, kn as Happening, kt as belongsTo, ln as unitOf, lt as arrange, mn as OwnReaction, mt as learned, nt as deviceWith, o as tryTest, ot as hear, pn as host, q as act, r as stepped, s as setWeather, sn as pack, st as idOf, tr as valueOf$1, tt as deviceAs, un as unpack, ut as floorAs, wn as accessor, zn as Derived } from "./shared.js";
 // ../observable/src/explain.ts
 /**
 * Says what something comes from, down to the values that your code sets. An app can show it as a picture:
@@ -342,7 +342,8 @@ const TELLS = [
 	"wait",
 	"unwait",
 	"offset",
-	"all"
+	"all",
+	"recall"
 ];
 /** `undefined` and `null` are not the same to a claim, and JSON has only one of them. */
 const UNKNOWN = { unknown: true };
@@ -373,6 +374,7 @@ const does = {
 	lentNow,
 	namesFor,
 	overview,
+	recalled,
 	stepped,
 	stopFiles,
 	testsOf,
@@ -385,4 +387,4 @@ const does = {
 function take(what, given) {
 	return JSON.stringify(does[what](...JSON.parse(given))) ?? "null";
 }
-export { RULES, Wait, act, answered, arrange, borrow, borrowed, calledInCode, connect, connectTo, describeDevices, deviceAs, floorAs, gone, happened, hear, implement, learned, lend, lentNow, namesFor, overview, place, roomAs, setWeather, startFile, stepped, stopFile, take, testsOf, tryTest, wake };
+export { RULES, Wait, act, answered, arrange, borrow, borrowed, calledInCode, connect, connectTo, describeDevices, deviceAs, floorAs, gone, happened, hear, implement, learned, lend, lentNow, namesFor, overview, place, recalled, roomAs, setWeather, startFile, stepped, stopFile, take, testsOf, tryTest, wake };

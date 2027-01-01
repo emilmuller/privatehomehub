@@ -268,6 +268,16 @@ export declare function untilAsync<W extends Trigger>(what: W, options: {
 export declare function untilAsync<W extends Trigger>(what: W, options: UntilOptions): Promise<Got<W> | false>;
 /** Waits this long: `await delayAsync("5 min")`. */
 export declare function delayAsync(time: Time, { signal }?: DelayOptions): Promise<void>;
+/**
+ * What a value of a device was this long ago, such as at the same time a week ago:
+ *
+ *     // While everyone is away, the lamp goes on and off as usual.
+ *     keep(sofaLamp.isOn, () => (houseMode() === "Vacation" ? ago(sofaLamp.isOn, "7 days")() : undefined));
+ *
+ * It's unknown while the hub looks it up, if the device was offline then, and if there is no history from that time, such
+ * as in a test. It changes when the value changed then, and `ago(…).ahead("6 h")` knows that before.
+ */
+export declare function ago<T>(value: Readable<T>, time: Time): Readable<T>;
 /** A time of day, such as `"07:00"` or `"22:30"`. */
 type TimeOfDay = `${number}:${number}`;
 type Weekday = "Monday" | "Tuesday" | "Wednesday" | "Thursday" | "Friday" | "Saturday" | "Sunday";

@@ -5,6 +5,7 @@ export {
   type Reaction, type Readable, type RunContext, type Scope, type Subscription, type Time, type Trigger, type Unknown, type UntilOptions,
   type WheneverOptions,
 } from "../../observable/src/index.ts";
+export { ago } from "./ago.ts";
 export { at, sun, time, type AtOptions, type TimeOfDay, type Weekday } from "./clock.ts";
 export { keep, type Keep, type KeepOptions } from "./keep.ts";
 export {

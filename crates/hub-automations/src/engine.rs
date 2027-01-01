@@ -106,6 +106,16 @@ pub struct WeatherHour {
     pub clouds: f64,
 }
 
+/// Code asks how a part of a device was in the past, from one moment until another in milliseconds since 1970.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recall {
+    pub row: String,
+    pub from: i64,
+    pub until: i64,
+    group: u64,
+    number: u64,
+}
+
 pub(crate) enum Do {
     Files(Vec<RuleFile>),
     Hear(Vec<Told>),
@@ -117,6 +127,7 @@ pub(crate) enum Do {
     Weather(Vec<WeatherHour>),
     Arrange(Layout),
     Learned(BTreeMap<String, Value>),
+    Recalled { recall: Recall, rows: Vec<(i64, Row)> },
     Act { row: String, command: Command, done: Answer<bool> },
     ByHand { row: String, command: Command },
     Automatic { row: String },
@@ -200,6 +211,11 @@ impl Automations {
     /// What the history says about virtual devices, by the keys of their rows. See `Learned` in `packages/home`.
     pub fn learned(&self, all: BTreeMap<String, Value>) {
         self.send(Do::Learned(all));
+    }
+
+    /// How a part of a device was, see [`Around::recall`]: each change with its moment, the first one at the beginning.
+    pub fn recalled(&self, recall: Recall, rows: Vec<(i64, Row)>) {
+        self.send(Do::Recalled { recall, rows });
     }
 
     /// Somebody wants something from a virtual device. Answers whether it knew what to do.
@@ -758,6 +774,9 @@ impl<A: Around> Engine<A> {
                 let is_news = |row: &&&String| before.get(**row) != self.learned.get(**row);
                 let news: Vec<String> = all.iter().filter(is_news).map(|row| (*row).clone()).collect();
                 news.iter().for_each(|row| self.tell_learned(row));
+            }
+            Do::Recalled { recall: Recall { group, number, .. }, rows } => {
+                self.with(group, |group| group.take::<Value>("recalled", &json!([number, rows])).map(drop));
             }
             Do::Act { row, command, done } => {
                 let does = self.act_by_hand(&row, &command);
@@ -1637,6 +1656,12 @@ impl<A: Around> Engine<A> {
                 let (number, step, words) = (next().as_u64().unwrap_or_default(), next(), text(next()));
                 let step = read(step).unwrap_or_default();
                 self.around.of_test(OfTest::Step { number, step, words });
+            }
+            "recall" => {
+                let number = next().as_u64().unwrap_or_default();
+                let (row, from, until) = (text(next()), next(), next());
+                let (Some(from), Some(until)) = (from.as_i64(), until.as_i64()) else { return };
+                self.around.recall(Recall { row, from, until, group, number });
             }
             "tested" => self.around.of_test(OfTest::Over(read(next()))),
             "log" => {

@@ -47,9 +47,12 @@ const host: Host = {
   log: (_file, level, words) => void logged.push(`${level}: ${words}`),
   offset: () => 60,
   all: () => unheard.splice(0),
+  recall: (id, row, from, until) => void recalls.push({ id, row, from, until }),
   wait: () => {},
   unwait: () => {},
 };
+/** What code wants to know of the past. */
+export const recalls: { id: number; row: string; from: number; until: number }[] = [];
 /** Devices that the host only tells about when code looks at all of them. */
 export const unheard: home.Told[] = [];
 home.connect(host);
