@@ -27,7 +27,7 @@ use hub_dates::{
 use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
     ActiveStyle, Button, Card, Choice, DateField, FormGroup, Icon, LongField, Notice, Picked, StyledText, Tone,
-    close_dialog, date_state, dialog_buttons, dialog_content, form_block, form_words, high, region, switch,
+    close_dialog, date_state, dialog_buttons, dialog_content, form_block, form_words, high, region, smooth, switch,
 };
 use hub_views::calendar::ahead::near;
 use jiff::{
@@ -1020,16 +1020,15 @@ impl Render for FormView {
             };
             let mut fields = fields.map(|(_, (field, entry))| (field, share(entry))).collect::<Vec<_>>().into_iter();
             let name = fields.next().map(|(name, _)| name);
-            // Where there is no room for all of it in one line, the name gets one of its own.
-            let count = fields.len() as f32;
+            let has_more = fields.len() > 0;
             // The others share a line as long as they can be read. Then the last one goes below, with the button.
             let part = |share: f32| div().flex_1().flex_grow(share).flex_basis(px(share)).min_w_0();
-            let button = self.button(cx).large().needs(is_empty.then_some("Enter what you want to add"));
+            let button = self.button(cx).large();
             let last = fields.next_back();
             let others = div()
                 .flex()
                 .flex_wrap()
-                .when(count > 0., |this| this.flex_1().flex_basis(px(160. * count + 80.)).min_w_0())
+                .w_full()
                 .items_center()
                 .gap(px(10.))
                 .children(fields.map(|(field, share)| part(share).child(field)))
@@ -1043,24 +1042,31 @@ impl Render for FormView {
                         .child(button),
                     None => div().child(button),
                 });
+            // What is on the list comes first, so there is only a line until somebody writes something into it.
+            let (beside, below) = match has_more {
+                _ if is_empty => (None, None),
+                true => (None, Some(others)),
+                false => (Some(others.w_auto().flex_none()), None),
+            };
+            let more = below.map(|below| {
+                let more = div().flex().flex_col().gap(px(8.)).pt(px(8.)).child(below);
+                more.children(repeats).children(doing).children(shares)
+            });
+            let trouble = trouble.map(|trouble| div().pt(px(8.)).child(trouble));
             return div()
                 .flex()
                 .flex_col()
                 .w_full()
-                .gap(px(8.))
                 .child(
                     div()
                         .flex()
-                        .flex_wrap()
                         .items_center()
                         .gap(px(10.))
-                        .children(name.map(|name| div().flex_1().flex_grow(1000.).min_w(px(260.)).child(name)))
-                        .child(others),
+                        .children(name.map(|name| div().flex_1().min_w_0().child(name)))
+                        .children(beside),
                 )
-                .children(repeats)
-                .children(doing)
-                .children(shares)
-                .children(trouble)
+                .child(smooth("more").children(more))
+                .child(smooth("trouble").children(trouble))
                 .into_any_element();
         }
         if self.has_rows() {

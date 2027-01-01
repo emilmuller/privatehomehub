@@ -36,7 +36,7 @@ use super::{
     belonging::Belonging,
     care::{self, Care, Change, Replaced},
     child::{self, Child},
-    first_name,
+    first_name, firsts,
     new_account::new_account,
     one_line::{OneLine, Saved},
     permissions,
@@ -124,6 +124,11 @@ impl Person {
         cx.observe_global::<Circles>(|_, cx| cx.notify()).detach();
         let additions = additions("people.person", Some(id), None, cx);
         cx.observe(&additions, |_, _, cx| cx.notify()).detach();
+        let (photos, details) = (photos_of(id, cx), cx.new(|cx| Details::new(id, "", cx)));
+        cx.observe(&photos, |_, _, cx| cx.notify()).detach();
+        cx.observe(&details, |_, _, cx| cx.notify()).detach();
+        let attachments = AttachmentList::for_group(Named::thing(id), Audience::Home, cx);
+        cx.observe(&attachments, |_, _, cx| cx.notify()).detach();
         Self {
             id,
             is_inner,
@@ -132,10 +137,10 @@ impl Person {
             contacts: Loaded::Loading,
             wiki: Loaded::Loading,
             next: next_with(id, cx),
-            photos: photos_of(id, cx),
-            attachments: AttachmentList::for_group(Named::thing(id), Audience::Home, cx),
+            photos,
+            attachments,
             where_is: cx.new(|cx| WhereIs::new(id, cx)),
-            details: cx.new(|cx| Details::new(id, "", cx)),
+            details,
             additions,
             share: cx.new(|cx| ShareWith::new(id, cx)),
             belonging: cx.new(|cx| Belonging::new(id, Is::Person, window, cx)),
@@ -273,19 +278,17 @@ impl Person {
         headed(avatar, name, words, buttons.collect(), window, cx)
     }
 
-    /// How to reach them, for whoever lives here. Those who decide for them can change it.
-    fn ways(&self, person: &PersonSummary, cx: &App) -> Option<AnyElement> {
-        let contacts = self.contacts.ready()?;
+    /// How to reach them, for whoever lives here. Those who decide for them can change it. As long as there is nothing, only
+    /// the links are left, see [`firsts`].
+    fn ways(&self, person: &PersonSummary, cx: &App) -> (Option<AnyElement>, Vec<Link>) {
+        let Some(contacts) = self.contacts.ready() else { return (None, Vec::new()) };
         let ways = ways::of_person(contacts, self.id);
         let me = &cx.global::<Account>().me;
         let decides = Rights { me, person }.decides();
         let is_me = me.person.id == self.id;
         let (id, name) = (self.id, SharedString::from(person.person.name.clone()));
         let rows = ways::lines(&name, &ways, cx).into_iter().chain(ways::own_lines(id, &name, contacts, cx));
-        let mut rows: Vec<_> = rows.collect();
-        if rows.is_empty() && !decides && is_me {
-            return None;
-        }
+        let rows: Vec<_> = rows.collect();
         let is_grown_up = person.account.as_ref().is_some_and(|account| account.role != Role::Child);
         let who = match (is_me, is_grown_up) {
             (true, true) => "Only you can edit them.".to_owned(),
@@ -299,14 +302,14 @@ impl Person {
                 ways::edit(Whose::Person { id, name: name.clone(), ways: ways.clone() }, window, cx);
             })
         });
+        let links = relation.into_iter().chain(change);
         if rows.is_empty() {
-            rows.push(ways::none_yet(cx));
+            return (None, links.collect());
         }
         let facts = [AccessFact::new(Icon::Edit, who), AccessFact::in_the_database()];
         let sign = AccessChip::for_all_of("ways-seen", Audience::Home, facts, cx);
         let group = FormGroup::new().title("Contact details").sign(sign).children(rows);
-        let group = relation.into_iter().chain(change).fold(group, FormGroup::aside);
-        Some(group.into_any_element())
+        (Some(links.fold(group, FormGroup::aside).into_any_element()), Vec::new())
     }
 
     /// The button for a birthday. It asks in a small sheet next to it, so that the page stays as it is.
@@ -481,15 +484,21 @@ impl Render for Person {
         let (waiting, permissions) = permissions.map(|parts| (parts.waiting, parts.all)).unzip();
         let child = child.map(|child| part("Child account", child.into_any_element()));
         let there = person.as_ref().and_then(Option::as_ref);
-        let ways = there.and_then(|person| self.ways(person, cx));
-        let belonging = there.zip(self.contacts.ready().cloned());
-        let belonging = belonging.map(|(_, contacts)| Belonging::draw(&self.belonging, &contacts, cx));
+        let (ways, links) = there.map(|person| self.ways(person, cx)).unwrap_or_default();
+        let contacts = self.contacts.ready().filter(|_| there.is_some()).cloned();
+        let belonging = contacts.as_ref().and_then(|contacts| Belonging::draw(&self.belonging, contacts, cx));
         if let Some(PersonSummary { person, carers, .. }) = there {
             // Nobody looks after themselves.
             let carers = if person.id == cx.global::<Account>().me.person.id { &[][..] } else { carers };
             self.details.update(cx, |details, _| details.tell(first_name(&person.name).to_owned(), carers));
         }
         let wiki = there.and_then(|person| wiki::pages(&person.person.name, self.wiki.ready(), cx));
+        let firsts = firsts(links, contacts.as_ref(), &self.belonging, &self.details, &self.attachments, cx);
+        let details = Some(self.details.clone()).filter(|details| !details.read(cx).is_empty());
+        let attachments =
+            (!self.attachments.read(cx).is_empty(cx)).then(|| AttachmentList::group(&self.attachments, cx));
+        let photos = (!self.photos.read(cx).has_nothing())
+            .then(|| part("Photos", smooth("photos").child(self.photos.clone()).into_any_element()));
         let body = match person {
             None => self.people.show(cx, |_| div().into_any_element()),
             Some(None) => Notice::new(Tone::Info, "This person no longer exists").into_any_element(),
@@ -507,14 +516,16 @@ impl Render for Person {
                 .child(smooth("where").in_gap(px(28.)).child(self.where_is.clone()))
                 .child(smooth("ways").in_gap(px(28.)).children(ways))
                 .child(smooth("belonging").in_gap(px(28.)).children(belonging))
-                .child(smooth("details").in_gap(px(28.)).child(self.details.clone()))
+                .child(smooth("details").in_gap(px(28.)).children(details))
                 .child(smooth("wiki").in_gap(px(28.)).children(wiki))
-                .child(AttachmentList::group(&self.attachments, cx))
+                .child(smooth("its-attachments").in_gap(px(28.)).children(attachments))
                 .child(smooth("additions").in_gap(px(28.)).children(additions))
+                .child(smooth("firsts").in_gap(px(28.)).children(firsts))
+                .child(smooth("next").child(self.next.clone()))
+                .child(smooth("its-photos").in_gap(px(28.)).children(photos))
+                // What somebody sets for them comes after what there is to know.
                 .child(smooth("permissions").in_gap(px(28.)).children(permissions))
                 .child(smooth("child").in_gap(px(28.)).children(child))
-                .child(smooth("next").child(self.next.clone()))
-                .child(part("Photos", smooth("photos").child(self.photos.clone()).into_any_element()))
                 .into_any_element(),
         };
         let toolbar = Toolbar::new("");
@@ -525,7 +536,9 @@ impl Render for Person {
         let name = HomePeople::name(self.id, cx).unwrap_or_default().to_owned();
         let body = div().max_w(px(760.)).mx_auto().child(body);
         let body = div().id("person").size_full().scrolls().px(PAGE_EDGE).pt(px(8.)).pb(px(32.)).child(body);
-        screen_about(Some(self.id), &name, toolbar, body, cx)
+        let page = div().id("person-page").relative().size_full().child(body);
+        let page = AttachmentList::takes_drops(&self.attachments, page, cx);
+        screen_about(Some(self.id), &name, toolbar, page, cx)
     }
 }
 

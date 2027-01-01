@@ -438,9 +438,25 @@ impl AttachmentList {
     /// A group on the page about something, with the way to add more at the other end of its title, as the groups around it
     /// have it. The list is one [`for_group`](Self::for_group).
     pub fn group(this: &Entity<Self>, cx: &App) -> FormGroup {
-        let add = this.read(cx).menu(this.downgrade(), Link::opens("add-attachment", ADD), Anchor::TopRight, cx);
         let list = Self::takes_drops(this, div().id("attachments").w_full().child(this.clone()), cx);
-        FormGroup::new().title("Attachments").aside(add).child(list)
+        FormGroup::new().title("Attachments").aside(Self::way_to_add(this, Anchor::TopRight, cx)).child(list)
+    }
+
+    /// Whether there is nothing to show, or nobody knows yet. Then a page can do without the group.
+    pub fn is_empty(&self, cx: &App) -> bool {
+        self.on_hub(cx).next().is_none() && self.chosen.is_empty() && self.uploads.is_empty()
+    }
+
+    /// The way to add the first one, for a page that shows nothing else as long as there is none. Nothing until the hub
+    /// has said so. All of the page can take files that somebody drops, see [`takes_drops`](Self::takes_drops).
+    pub fn first(this: &Entity<Self>, cx: &App) -> Option<Menu> {
+        let list = this.read(cx);
+        let is_known = list.there.as_ref().is_none_or(|there| there.read(cx).is_known());
+        (is_known && list.is_empty(cx)).then(|| Self::way_to_add(this, Anchor::TopLeft, cx))
+    }
+
+    fn way_to_add(this: &Entity<Self>, anchor: Anchor, cx: &App) -> Menu {
+        this.read(cx).menu(this.downgrade(), Link::opens("add-attachment", ADD), anchor, cx)
     }
 
     /// Where something to attach can come from.

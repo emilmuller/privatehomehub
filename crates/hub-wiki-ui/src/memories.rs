@@ -5,9 +5,14 @@
 
 use std::collections::HashSet;
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{
+    Selectable,
+    input::{InputEvent, InputState},
+};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
+use gpui_kit::{
+    AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, point, px,
+};
 use hub_app::{
     AccessChip, Account, AskHub, Loaded, ToShare, audiences, can_restore, every_minute, failure, go_to, on_change,
     seen_by_means, seen_by_option, share, visible_to, words::shortened,
@@ -51,6 +56,8 @@ pub struct Memories {
     has_more: bool,
     is_loading: bool,
     new: Entity<InputState>,
+    /// Somebody writes a new one. The others come first until then.
+    is_adding: bool,
     /// Who sees the new one.
     new_of: Audience,
     /// On their way out.
@@ -82,6 +89,7 @@ impl Memories {
             has_more: false,
             is_loading: false,
             new,
+            is_adding: false,
             new_of: Audience::OF_NEW,
             gone: HashSet::new(),
             chosen: one.map(|(_, id)| id),
@@ -149,12 +157,23 @@ impl Memories {
         }
     }
 
+    /// Shows where somebody writes a new one, or puts it away.
+    fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_adding = !self.is_adding;
+        if self.is_adding {
+            self.scroll.set_offset(point(px(0.), px(0.)));
+            self.new.update(cx, |new, cx| new.focus(window, cx));
+        }
+        cx.notify();
+    }
+
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.new.read(cx).value().trim().to_owned();
         if text.is_empty() {
             return;
         }
         self.new.update(cx, |new, cx| new.set_value("", window, cx));
+        self.is_adding = false;
         let (session, memo) = (Account::session(cx), NewWikiMemo { of: self.new_of, text });
         cx.ask(async move { session.add_wiki_memo(&memo).await }, |this, answer, cx| {
             this.trouble = answer.err().map(|error| failure(&error, cx));
@@ -300,28 +319,30 @@ impl Render for Memories {
             .primary()
             .disabled(!is_writing)
             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
-        let new = Card::new().child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_end()
-                        .gap(px(10.))
-                        .child(div().flex_1().min_w(px(260.)).child(Field::new(&self.new, "New memory")))
-                        .child(for_whom.width(px(210.)))
-                        .child(add),
-                )
-                .child(
-                    div()
-                        .text_caption(&style)
-                        .text_color(style.colors.text_secondary)
-                        .child(seen_by_means(self.new_of, cx)),
-                ),
-        );
+        let new = self.is_adding.then(|| {
+            Card::new().child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_end()
+                            .gap(px(10.))
+                            .child(div().flex_1().min_w(px(260.)).child(Field::new(&self.new, "New memory")))
+                            .child(for_whom.width(px(210.)))
+                            .child(add),
+                    )
+                    .child(
+                        div()
+                            .text_caption(&style)
+                            .text_color(style.colors.text_secondary)
+                            .child(seen_by_means(self.new_of, cx)),
+                    ),
+            )
+        });
         let list = match &self.memos {
             Loaded::Ready(memos) => self.list(memos, cx),
             waiting => waiting.show(cx, |_| div().into_any_element()),
@@ -346,11 +367,13 @@ impl Render for Memories {
                 page_column()
                     .gap(px(16.))
                     .child(about)
-                    .child(new)
+                    .child(smooth("new").in_gap(px(16.)).children(new))
                     .child(smooth("trouble").in_gap(px(16.)).children(trouble))
                     .child(div().flex().child(parts))
                     .child(list),
             );
-        screen(Toolbar::new("Memories").inner(), content, cx)
+        let ask = Button::new("new-memory", "New memory").icon(Icon::Add).selected(self.is_adding);
+        let ask = ask.on_click(cx.listener(|this, _, window, cx| this.ask(window, cx)));
+        screen(Toolbar::new("Memories").inner().right(ask), content, cx)
     }
 }

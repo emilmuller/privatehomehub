@@ -23,25 +23,30 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, ElementId, Entity, MouseButton, MouseDownEvent, SharedString, Window,
-    div, px,
+    Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, MouseDownEvent, SharedString,
+    Window, div, px,
 };
 use hub_app::{
     Account, AskHub, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, Seen, add_group, failure,
     go_to_and, group_deeds, group_face, keep_in, show,
 };
+use hub_attachments_ui::AttachmentList;
 use hub_calendar_ui::{Everybody, next_for_everybody};
 use hub_client::Birthday;
 use hub_client::{
     Error, Session,
-    protocol::{Circle, DeletedCircle, Person, PersonSummary, clean_name, contacts::Is},
+    protocol::{
+        Circle, DeletedCircle, Person, PersonSummary, clean_name,
+        contacts::{Contacts, Is},
+    },
 };
+use hub_fields_ui::Details;
 use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
 use hub_messages_ui::{InShort, NewMeeting, Steady, can_write_to, message_group, where_people_are, write_to};
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Edge, Field, FormGroup, Icon, LEAST_FACE, Link, ListKey, ListKeys, Notice,
-    Picked, RightClickMenu, Scrolls, Side, StyledText, Tone, Tools, Turn, flyout, high, home_sign, open_menu, options,
-    side, side_heading, side_icon, side_title, smooth, switch, with_list,
+    ActiveStyle, AfterClick, Avatar, Button, CARD_EDGE, Edge, Field, FormGroup, Icon, LEAST_FACE, Link, ListKey,
+    ListKeys, Notice, Picked, RightClickMenu, Scrolls, Side, StyledText, Tone, Tools, Turn, flyout, high, home_sign,
+    open_menu, options, side, side_heading, side_icon, side_title, smooth, switch, with_list,
 };
 use hub_views::{
     chat::first_name,
@@ -50,7 +55,28 @@ use hub_views::{
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
+use belonging::Belonging;
 use contacts::{ContactsPage, ToPeople};
+
+/// The ways to add what there is none of yet, in one line. A part of the page without anything in it would stand between
+/// people and what they came for.
+fn firsts(
+    links: Vec<Link>,
+    contacts: Option<&Contacts>,
+    belonging: &Entity<Belonging>,
+    details: &Entity<Details>,
+    attachments: &Entity<AttachmentList>,
+    cx: &App,
+) -> Option<Div> {
+    let belonging = contacts.and_then(|contacts| Belonging::first(belonging, contacts, cx));
+    let all = [
+        Details::first(details, cx).map(IntoElement::into_any_element),
+        belonging.map(IntoElement::into_any_element),
+        AttachmentList::first(attachments, cx).map(IntoElement::into_any_element),
+    ];
+    let all: Vec<_> = links.into_iter().map(IntoElement::into_any_element).chain(all.into_iter().flatten()).collect();
+    (!all.is_empty()).then(|| div().flex().flex_wrap().gap_x(px(20.)).gap_y(px(8.)).px(CARD_EDGE).children(all))
+}
 
 pub const PEOPLE: Section =
     Section::new(hub_app::PEOPLE, "People", Icon::People, |window, cx| People::of(window, cx).into())
