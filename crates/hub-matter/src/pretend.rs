@@ -4,6 +4,7 @@
 //! values with what its commands do to them. So one can be made for every type, also from what a real device has said. It
 //! can be broken as well, see [`Fault`], or be new and wait to be added, see [`Unboxed`].
 
+mod foreign;
 mod unboxed;
 mod updates;
 
@@ -38,6 +39,7 @@ use tokio::{
     sync::{mpsc, watch},
     time::{Instant, sleep},
 };
+pub use foreign::home_assistant;
 pub use unboxed::{CODE, Unboxed};
 pub use updates::{Updates, firmware};
 

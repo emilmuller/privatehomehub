@@ -11,8 +11,8 @@ use std::{
 
 use axum::body::BodyDataStream;
 use futures::StreamExt;
-use hub_house_line::Ask;
-use hub_protocol::house::{ImportState, InBackup, Link};
+use hub_house_line::{Ask, Imported};
+use hub_protocol::house::{FinishImport, ImportState, InBackup, Link, OldAppliance};
 use serde_json::{Map, Value};
 use tokio::{
     fs::{self, File},
@@ -124,6 +124,9 @@ impl Automations {
         }
         let mut found: InBackup =
             self.0.plugins.ask_smart_home(&Ask::LookInto { backup: self.import_file(id) }).await?;
+        // Whoever has removed one here doesn't want it back.
+        let known = self.0.plugins.known_old_appliances().await?;
+        found.appliances.retain(|one| !known.contains(&one.key));
         for other in &mut found.others {
             other.link = self.0.plugins.link(&other.key, &self.saved_for(id, &other.key).await);
         }
@@ -141,8 +144,9 @@ impl Automations {
         self.0.plugins.ask_smart_home(&ask).await.unwrap_or_default()
     }
 
-    /// Takes over everything that can be, in the name of `by`. Says how it went with the other connections.
-    pub(crate) async fn finish_import(&self, id: Uuid, by: Uuid) -> Result<InBackup> {
+    /// Takes over everything that can be, in the name of `by`. Says how it went with the other connections, and which lamps
+    /// and appliances were `chosen`.
+    pub(crate) async fn finish_import(&self, id: Uuid, by: Uuid, chosen: FinishImport) -> Result<InBackup> {
         let mut import = self.0.import.lock().await;
         let found = import.as_ref().filter(|import| import.id == id).and_then(|import| import.found.clone());
         let mut found = found.ok_or(RulesError::NotFound)?;
@@ -151,11 +155,24 @@ impl Automations {
             let saved = self.saved_for(id, &other.key).await;
             connections.push((other, saved));
         }
+        found.appliances.retain(|one| match &chosen.appliances {
+            Some(chosen) => chosen.contains(&one.key),
+            None => one.is_sure,
+        });
         if found.problem.is_none() {
-            let import = Ask::Import { backup: self.import_file(id) };
+            let import = Ask::Import { backup: self.import_file(id), all: true };
             // An older smart home doesn't say it.
-            if let Some(automations) = self.0.plugins.ask_smart_home::<Option<_>>(&import).await? {
+            if let Some(imported) = self.0.plugins.ask_smart_home::<Option<Imported>>(&import).await? {
+                let (automations, mut appliances) = imported.into_parts();
                 found.automations = automations;
+                // One that still waits for its parts since an earlier import learns what they are called now.
+                let known = self.0.plugins.known_old_appliances().await?;
+                let is_wanted =
+                    |key: &String| known.contains(key) || found.appliances.iter().any(|one| one.key == *key);
+                appliances.retain(|one| is_wanted(&one.key));
+                self.0.plugins.add_old_appliances(&appliances).await?;
+                let has_parts = |one: &OldAppliance| one.parts.iter().any(|part| part.part.is_some());
+                found.appliances.retain(|one| appliances.iter().any(|new| new.key == one.key && has_parts(new)));
             }
         }
         self.add_old(&found.automations).await?;

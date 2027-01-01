@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::SetRoomHeating;
+use super::{DeviceKind, SetRoomHeating};
 
 /// The topic that says when an old automation was added, set up or dismissed.
 pub const OLD_AUTOMATIONS: &str = "house_old_automations";
@@ -21,6 +21,9 @@ pub struct InBackup {
     /// What the devices said in the past.
     pub has_history: bool,
     pub automations: Vec<OldAutomation>,
+    /// Without those that are here already.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub appliances: Vec<OldAppliance>,
     pub others: Vec<OtherSystem>,
     /// Why the devices can't be imported here, in words for people. The rest still can.
     pub problem: Option<String>,
@@ -63,6 +66,36 @@ pub struct Meaning {
     /// The part of a device that it is here, by the key that it has in the smart home.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// The same for something that is made of several, such as a lamp with three bulbs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<String>,
+}
+
+/// A lamp or something else that isn't smart itself, which the other system showed instead of its plug or its bulbs. It
+/// becomes an appliance here, see [`NewAppliance`](super::NewAppliance).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OldAppliance {
+    /// What it has in the backup, so that a second import finds it again.
+    pub key: String,
+    pub name: String,
+    pub kind: DeviceKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub what: Option<String>,
+    /// The name of its room, if it isn't simply where its parts are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<String>,
+    /// What controls it. `what` is what people call each.
+    pub parts: Vec<Meaning>,
+    /// Whether it surely is one thing. Otherwise it can also be all the lamps of a room, which only people know.
+    pub is_sure: bool,
+}
+
+impl OldAppliance {
+    /// Whether something controls both of them, so that only one can be taken over.
+    pub fn shares_with(&self, other: &Self) -> bool {
+        self.parts.iter().any(|part| other.parts.iter().any(|one| one.name == part.name))
+    }
 }
 
 /// What the other system was connected with besides Matter.
@@ -98,6 +131,15 @@ pub enum Link {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewImport {
     pub size: u64,
+}
+
+/// What somebody has chosen before the import. Without it, everything comes that the hub is sure about.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FinishImport {
+    /// The keys of the [`OldAppliance`]s that they want here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub appliances: Option<Vec<String>>,
 }
 
 /// How much of the file has arrived.
