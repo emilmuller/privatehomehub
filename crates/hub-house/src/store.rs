@@ -124,6 +124,12 @@ pub struct Last {
     pub versions: Versions,
     /// The newest last.
     pub happened: Vec<Happened>,
+    /// When the hub has lost it.
+    #[serde(default)]
+    pub lost: Vec<Timestamp>,
+    /// The address of its radio, if it uses Thread.
+    #[serde(default)]
+    pub radio: Option<u64>,
 }
 
 pub struct Store(Database);

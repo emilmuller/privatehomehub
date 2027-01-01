@@ -5,13 +5,15 @@
 #![allow(unsafe_code)]
 
 use std::{
+    cell::RefCell,
+    collections::BTreeSet,
     ffi::{CStr, c_char, c_void},
     net::{Ipv6Addr, SocketAddrV6},
-    ptr::null,
+    ptr::{null, null_mut},
 };
 
 use openthread::{OpenThread, OtError, sys::*};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::{Address, Datagram, Host, Service};
 
@@ -99,6 +101,201 @@ pub fn addresses(ot: &OpenThread) -> Vec<Address> {
         }
         addresses
     })
+}
+
+/// The short addresses of all that connect the network with another one.
+pub fn ways_out(ot: &OpenThread) -> BTreeSet<u16> {
+    ot.with_instance(|instance| unsafe {
+        let mut out = BTreeSet::new();
+        let (mut at, mut route) = (0, otExternalRouteConfig::default());
+        while otNetDataGetNextRoute(instance, &mut at, &mut route) == otError_OT_ERROR_NONE {
+            out.insert(route.mRloc16);
+        }
+        let (mut at, mut prefix) = (0, otBorderRouterConfig::default());
+        while otNetDataGetNextOnMeshPrefix(instance, &mut at, &mut prefix) == otError_OT_ERROR_NONE {
+            if prefix.mDefaultRoute() {
+                out.insert(prefix.mRloc16);
+            }
+        }
+        out
+    })
+}
+
+/// What somebody in the network answers.
+#[derive(Debug)]
+pub enum Answer {
+    /// What a member says about itself, all at once.
+    Profile(Profile),
+    /// One after the other, what a router knows about each that depends on it, or about each router that it hears.
+    Hears(Hears),
+    /// That was all.
+    End,
+    /// There is no answer to one of the questions about others.
+    Nothing,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Profile {
+    pub short_address: Option<u16>,
+    pub radio_address: Option<u64>,
+    /// The version of Thread. Those without one are older than 1.4 and only know the questions of that time.
+    pub version: Option<u16>,
+    pub maker: Option<String>,
+    pub product: Option<String>,
+    /// The routers that a router hears: the number of each, and how well in each direction.
+    pub routes: Vec<(u8, [u8; 2])>,
+    /// Those that depend on it.
+    pub children: Vec<Child>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Child {
+    /// Which one of its router it is. That is the lower part of its short address.
+    pub number: u16,
+    pub quality: u8,
+    pub is_awake: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hears {
+    pub short_address: u16,
+    pub radio_address: u64,
+    pub signal: Option<i8>,
+    pub lost_frames: Option<u8>,
+    pub lost_messages: Option<u8>,
+}
+
+thread_local! {
+    /// Where answers go. OpenThread stays on one thread, and there is only one of it.
+    static ANSWERS: RefCell<Option<UnboundedSender<Answer>>> = const { RefCell::new(None) };
+}
+
+/// Everything that is answered from now on.
+pub fn answers() -> UnboundedReceiver<Answer> {
+    let (says, answers) = unbounded_channel();
+    ANSWERS.set(Some(says));
+    answers
+}
+
+fn answered(answer: Answer) {
+    let _ = ANSWERS.try_with(|says| says.borrow().as_ref().map(|says| says.send(answer)));
+}
+
+/// The questions that every member answers, and those that only newer ones know.
+pub const WHO: [u8; 2] = [OT_NETWORK_DIAGNOSTIC_TLV_EXT_ADDRESS as u8, OT_NETWORK_DIAGNOSTIC_TLV_SHORT_ADDRESS as u8];
+pub const WHOM_IT_HEARS: [u8; 2] = [OT_NETWORK_DIAGNOSTIC_TLV_ROUTE as u8, OT_NETWORK_DIAGNOSTIC_TLV_CHILD_TABLE as u8];
+pub const WHAT: [u8; 3] = [
+    OT_NETWORK_DIAGNOSTIC_TLV_VERSION as u8,
+    OT_NETWORK_DIAGNOSTIC_TLV_VENDOR_NAME as u8,
+    OT_NETWORK_DIAGNOSTIC_TLV_VENDOR_MODEL as u8,
+];
+
+/// Asks the one at this address to say these things about itself. The answer is a [`Profile`].
+pub fn ask(ot: &OpenThread, to: &Ipv6Addr, about: &[u8]) -> Result<(), OtError> {
+    let count = u8::try_from(about.len()).unwrap_or(0);
+    ot.with_instance(|instance| unsafe {
+        check(otThreadSendDiagnosticGet(instance, &raw(to), about.as_ptr(), count, Some(profile), null_mut()))
+    })
+}
+
+/// Asks a router about those that depend on it. The answers are [`Hears`].
+pub fn ask_about_children(ot: &OpenThread, router: u16) -> Result<(), OtError> {
+    ot.with_instance(|instance| unsafe {
+        check(otMeshDiagQueryChildTable(instance, router, Some(hears_child), null_mut()))
+    })
+}
+
+/// Asks a router about the other routers that it hears. The answers are [`Hears`].
+pub fn ask_about_routers(ot: &OpenThread, router: u16) -> Result<(), OtError> {
+    ot.with_instance(|instance| unsafe {
+        check(otMeshDiagQueryRouterNeighborTable(instance, router, Some(hears_router), null_mut()))
+    })
+}
+
+/// Nobody waits for the answers to one of these two any more.
+pub fn stop_asking(ot: &OpenThread) {
+    ot.with_instance(|instance| unsafe { otMeshDiagCancel(instance) });
+}
+
+unsafe extern "C" fn profile(error: otError, message: *mut otMessage, _: *const otMessageInfo, _: *mut c_void) {
+    // Nothing says whose answer is missing, and it can be one that nobody waits for any more.
+    if error != otError_OT_ERROR_NONE || message.is_null() {
+        return;
+    }
+    let mut profile = Profile::default();
+    let (mut at, mut one) = (0, otNetworkDiagTlv::default());
+    // SAFETY: OpenThread owns the message for as long as this runs. Each field of the union is the one for its type.
+    while unsafe { otThreadGetNextDiagnosticTlv(message, &mut at, &mut one) } == otError_OT_ERROR_NONE {
+        unsafe { take(&mut profile, &one) };
+    }
+    answered(Answer::Profile(profile));
+}
+
+/// # Safety
+/// OpenThread has to have written it, so that the field that fits its type is there.
+unsafe fn take(profile: &mut Profile, one: &otNetworkDiagTlv) {
+    let (data, said) = (&one.mData, |text: String| Some(text.trim().to_owned()).filter(|text| !text.is_empty()));
+    unsafe {
+        match u32::from(one.mType) {
+            OT_NETWORK_DIAGNOSTIC_TLV_EXT_ADDRESS => {
+                profile.radio_address = Some(u64::from_be_bytes(data.mExtAddress.m8));
+            }
+            OT_NETWORK_DIAGNOSTIC_TLV_SHORT_ADDRESS => profile.short_address = Some(data.mAddr16),
+            OT_NETWORK_DIAGNOSTIC_TLV_VERSION => profile.version = Some(data.mVersion),
+            OT_NETWORK_DIAGNOSTIC_TLV_VENDOR_NAME => profile.maker = said(text(data.mVendorName.as_ptr())),
+            OT_NETWORK_DIAGNOSTIC_TLV_VENDOR_MODEL => profile.product = said(text(data.mVendorModel.as_ptr())),
+            OT_NETWORK_DIAGNOSTIC_TLV_ROUTE => {
+                let routes = data.mRoute.mRouteData.iter().take(data.mRoute.mRouteCount.into());
+                let routes = routes.map(|one| (one.mRouterId, [one.mLinkQualityIn(), one.mLinkQualityOut()]));
+                profile.routes = routes.filter(|(_, quality)| quality.iter().all(|quality| *quality > 0)).collect();
+            }
+            OT_NETWORK_DIAGNOSTIC_TLV_CHILD_TABLE => {
+                let children = data.mChildTable.mTable.iter().take(data.mChildTable.mCount.into());
+                let child = |one: &otNetworkDiagChildEntry| Child {
+                    number: one.mChildId(),
+                    quality: one.mLinkQuality(),
+                    is_awake: one.mMode.mRxOnWhenIdle(),
+                };
+                profile.children = children.map(child).collect();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// From a share of 65535 to one of a hundred.
+fn percent(share: u16) -> u8 {
+    (f32::from(share) / f32::from(u16::MAX) * 100.).round() as u8
+}
+
+/// OpenThread says this when it has never heard anything.
+fn signal(rssi: i8) -> Option<i8> {
+    (rssi < i8::MAX).then_some(rssi)
+}
+
+fn ended(error: otError) {
+    answered(if error == otError_OT_ERROR_NONE { Answer::End } else { Answer::Nothing });
+}
+
+unsafe extern "C" fn hears_child(error: otError, child: *const otMeshDiagChildEntry, _: *mut c_void) {
+    // SAFETY: it is null, or OpenThread owns it for as long as this runs.
+    let Some(one) = (unsafe { child.as_ref() }) else { return ended(error) };
+    let lost = |share| one.mSupportsErrRate().then(|| percent(share));
+    let lost = [lost(one.mFrameErrorRate), lost(one.mMessageErrorRate)];
+    hears(one.mRloc16, one.mExtAddress, one.mAverageRssi, lost);
+}
+
+unsafe extern "C" fn hears_router(error: otError, router: *const otMeshDiagRouterNeighborEntry, _: *mut c_void) {
+    // SAFETY: as above.
+    let Some(one) = (unsafe { router.as_ref() }) else { return ended(error) };
+    let lost = |share| one.mSupportsErrRate().then(|| percent(share));
+    let lost = [lost(one.mFrameErrorRate), lost(one.mMessageErrorRate)];
+    hears(one.mRloc16, one.mExtAddress, one.mAverageRssi, lost);
+}
+
+fn hears(short_address: u16, address: otExtAddress, rssi: i8, [lost_frames, lost_messages]: [Option<u8>; 2]) {
+    let radio_address = u64::from_be_bytes(address.m8);
+    answered(Answer::Hears(Hears { short_address, radio_address, signal: signal(rssi), lost_frames, lost_messages }));
 }
 
 /// A UDP port in the Thread network. Unlike the one of the crate, it keeps everything that comes in at once.

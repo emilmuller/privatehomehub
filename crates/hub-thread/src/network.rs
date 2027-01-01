@@ -1,7 +1,8 @@
 use std::{
     net::{Ipv6Addr, SocketAddrV6},
+    sync::Arc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use tokio::{
@@ -13,7 +14,7 @@ use tokio::{
 };
 
 use crate::{
-    Datagram, Port, State, ThreadError,
+    Datagram, Mesh, Port, State, ThreadError,
     node::run,
     saved::{Keep, Saved},
 };
@@ -31,6 +32,35 @@ pub struct Join {
 pub struct Network {
     asks: UnboundedSender<Ask>,
     state: watch::Receiver<State>,
+    mesh: watch::Receiver<Mesh>,
+    wanted: Arc<watch::Sender<Option<Instant>>>,
+}
+
+/// Looks at the whole network for somebody. Each question goes through the same air as what people want from their lamps,
+/// so nobody is asked anything unless somebody wants to know it right now.
+#[derive(Clone)]
+pub struct Lookout {
+    mesh: watch::Receiver<Mesh>,
+    wanted: Arc<watch::Sender<Option<Instant>>>,
+}
+
+impl Lookout {
+    /// Asks the members one after the other, again and again for this long from now.
+    pub fn look(&self, time: Duration) {
+        let _ = self.wanted.send(Instant::now().checked_add(time));
+    }
+
+    /// What they have said so far.
+    pub fn mesh(&self) -> watch::Receiver<Mesh> {
+        self.mesh.clone()
+    }
+}
+
+/// Where the node says what it knows, and hears until when somebody wants to know more.
+pub(crate) struct Says {
+    pub state: watch::Sender<State>,
+    pub mesh: watch::Sender<Mesh>,
+    pub wanted: watch::Receiver<Option<Instant>>,
 }
 
 pub(crate) enum Ask {
@@ -67,7 +97,9 @@ impl Network {
     /// Joins the network. This returns as soon as the antenna answers. When the node is in the network, `state` says so.
     pub async fn join(port: Port, join: Join) -> Result<Self, ThreadError> {
         let (asks, asked) = unbounded_channel();
-        let (says, state) = watch::channel(State::default());
+        let ((says, state), (says_mesh, mesh)) = (watch::channel(State::default()), watch::channel(Mesh::default()));
+        let (wanted, is_wanted) = watch::channel(None);
+        let says = Says { state: says, mesh: says_mesh, wanted: is_wanted };
         let (starts, started) = oneshot::channel();
         // OpenThread is a single one for the whole process and stays on the thread that began it.
         thread::Builder::new().name("thread network".into()).stack_size(4 * 1024 * 1024).spawn(move || {
@@ -75,7 +107,8 @@ impl Network {
                 if let Err(error) = run(port, join, asked, &says, starts).await {
                     tracing::warn!("The Thread network has ended: {error}");
                 }
-                says.send_replace(State::default());
+                says.state.send_replace(State::default());
+                says.mesh.send_replace(Mesh::default());
             };
             match runtime::Builder::new_current_thread().enable_time().build() {
                 Ok(runtime) => runtime.block_on(run),
@@ -83,12 +116,17 @@ impl Network {
             }
         })?;
         started.await.map_err(|_| ThreadError::Closed)??;
-        Ok(Self { asks, state })
+        Ok(Self { asks, state, mesh, wanted: wanted.into() })
     }
 
     /// What this node knows of the network. It closes when the antenna is gone.
     pub fn state(&self) -> watch::Receiver<State> {
         self.state.clone()
+    }
+
+    /// For whoever wants to see the whole network.
+    pub fn lookout(&self) -> Lookout {
+        Lookout { mesh: self.mesh.clone(), wanted: self.wanted.clone() }
     }
 
     /// Asks others in the network whether they are there.

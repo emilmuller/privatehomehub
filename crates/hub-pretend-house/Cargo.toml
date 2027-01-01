@@ -13,6 +13,7 @@ hub-history.workspace = true
 hub-house.workspace = true
 hub-house-line.workspace = true
 hub-matter = { workspace = true, features = ["pretend"] }
+hub-thread.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
 tar.workspace = true

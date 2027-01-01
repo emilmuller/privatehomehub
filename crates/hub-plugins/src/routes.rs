@@ -12,12 +12,13 @@ use hub_protocol::{
     house::{
         AddDevice, Adding, AirReport, AirTasks, AskAir, AskGraph, ChangeAppliance, ChangeDevice, ChangeFloor,
         ChangeRoom, Device, Floor, Graph, Inside, Invitation, Layout, NewAppliance, NewFloor, NewRoom, Removed, Room,
-        UseDevice,
+        ThreadNetwork, UseDevice,
     },
     plugins::{BuildPlugin, ChangePlugin, NewPlugin, PluginProgram, Plugins as List, Step},
 };
 use hub_web::{Administrator, ApiError, Body, Gate, SignedIn, Wish};
 use hub_words::capital;
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{Plugins, PluginsError, layout};
@@ -40,6 +41,7 @@ pub fn router(gate: Gate, plugins: Plugins) -> Router {
         .route("/house/appliances/{id}", patch(change_appliance).delete(remove_appliance))
         .route("/house/adding", get(adding).post(add_device).delete(stop_adding))
         .route("/house/adding/{id}/air", get(air_tasks).post(air_heard))
+        .route("/house/network", get(thread_network))
         .route("/house/updates", post(check_updates))
         .route("/house/{id}/update", post(update_device).delete(stop_update))
         .route("/house/{id}", patch(change_device).delete(remove_device))
@@ -83,6 +85,20 @@ async fn change_device(
 
 async fn inside(State(plugins): State<Plugins>, _: SignedIn, Path(id): Path<Uuid>) -> Reply<Inside> {
     Ok(Json(plugins.inside(id).await?))
+}
+
+#[derive(Deserialize)]
+struct Look {
+    #[serde(default)]
+    peek: bool,
+}
+
+async fn thread_network(
+    State(plugins): State<Plugins>,
+    _: SignedIn,
+    Query(Look { peek }): Query<Look>,
+) -> Reply<ThreadNetwork> {
+    Ok(Json(plugins.thread_network(peek).await?))
 }
 
 async fn graph(

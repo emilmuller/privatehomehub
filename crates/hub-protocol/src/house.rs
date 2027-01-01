@@ -16,6 +16,7 @@ mod heating;
 mod importing;
 mod inside;
 mod layout;
+mod network;
 
 pub use adding::*;
 pub use appliances::*;
@@ -25,13 +26,17 @@ pub use heating::*;
 pub use importing::*;
 pub use inside::*;
 pub use layout::*;
+pub use network::*;
 
 /// The table with the devices in the home database, and with that the topic that says that one has changed.
 pub const HOUSE: &str = "house_devices";
 
+/// Topics of the smart home that are about no table begin with this.
+pub(crate) const IN_THE_HOUSE: &str = "house/";
+
 /// The topic for what is only in [`Inside`] of a device. Whoever has looked hears of it once, and looks again.
 pub fn inside_topic(device: Uuid) -> String {
-    format!("house/{device}")
+    format!("{IN_THE_HOUSE}{device}")
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

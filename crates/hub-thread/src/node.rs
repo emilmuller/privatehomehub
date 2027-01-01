@@ -10,16 +10,17 @@ use rand_core::{TryCryptoRng, TryRng};
 use tokio::{
     sync::{
         mpsc::{UnboundedReceiver, unbounded_channel},
-        oneshot, watch,
+        oneshot,
     },
     time::timeout,
 };
 
 use crate::{
     Join, Neighbor, Port, Role, Router, SPEED, State, ThreadError, Traffic,
-    network::{Ask, Ping},
+    network::{Ask, Ping, Says},
     raw::{self, Socket as Raw},
     saved::Memory,
+    survey::survey,
 };
 
 /// How long the antenna may take to say what it is.
@@ -65,7 +66,7 @@ pub async fn run(
     port: Port,
     join: Join,
     mut asked: UnboundedReceiver<Ask>,
-    says: &watch::Sender<State>,
+    says: &Says,
     starts: oneshot::Sender<Result<(), ThreadError>>,
 ) -> Result<(), ThreadError> {
     let mut is_over = port.is_over();
@@ -113,10 +114,12 @@ pub async fn run(
     let mut runs = pin!(ot.run(radio));
     let (pings, to_ping) = unbounded_channel();
     let mut pinging = pin!(ping(&ot, to_ping));
+    let mut looking = pin!(survey(&ot, says));
     loop {
         tokio::select! {
             never = &mut runs => never,
             never = &mut pinging => never,
+            never = &mut looking => never,
             _ = is_over.wait_for(|is_over| *is_over) => return Err(ThreadError::Closed),
             ask = asked.recv() => match ask {
                 None => return Ok(()),
@@ -147,8 +150,8 @@ pub async fn run(
                     return Ok(());
                 }
             },
-            () = ot.wait_changed() => { says.send_replace(look(&ot)); }
-            () = tokio::time::sleep(LOOK) => { says.send_replace(look(&ot)); }
+            () = ot.wait_changed() => { says.state.send_replace(look(&ot)); }
+            () = tokio::time::sleep(LOOK) => { says.state.send_replace(look(&ot)); }
         }
     }
 }
@@ -167,7 +170,7 @@ async fn ping(ot: &OpenThread<'_>, mut pings: UnboundedReceiver<Ping>) -> Infall
     pending().await
 }
 
-fn look(ot: &OpenThread) -> State {
+pub fn look(ot: &OpenThread) -> State {
     let mut neighbors = Vec::new();
     ot.neighbor_table(|one| {
         neighbors.push(Neighbor {

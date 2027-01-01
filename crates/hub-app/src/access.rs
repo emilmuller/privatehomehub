@@ -429,7 +429,7 @@ impl Standings {
     fn of(cx: &mut App) -> Entity<Self> {
         keep(cx, |cx| {
             on_news(cx, |this: &mut Self, changed, cx| {
-                if !changed.is_sealed() {
+                if !changed.is_only_itself() {
                     this.all_may_differ(cx);
                 }
             });

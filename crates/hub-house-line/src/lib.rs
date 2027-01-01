@@ -33,6 +33,13 @@ pub enum Ask {
     Look { device: Uuid },
     /// A stretch of the history of one value. The answer is a [`Graph`](hub_protocol::house::Graph).
     Graph { device: Uuid, graph: AskGraph },
+    /// The Thread network with everyone in it. Somebody looks at it now, so its members are asked for a while, and
+    /// [`News::Network`] comes once when something is new. With `peek`, nobody is asked for that, and no news come. The
+    /// answer is a [`ThreadNetwork`](hub_protocol::house::ThreadNetwork).
+    Network {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        peek: bool,
+    },
     /// Gives a part of a device another name, or without one, the name that it came with. The answer is empty.
     Rename { row: String, name: String },
     /// Adds a new device with its code. The answer is an [`Adding`], and how it goes on is in the news.
@@ -168,6 +175,8 @@ pub enum News {
     Gone { keys: Vec<String> },
     /// Something is new about a device that is only in [`Ask::Look`]. Not more often than once a second.
     Said { device: Uuid },
+    /// Something is new in [`Ask::Network`], or it was asked a while ago. Comes once after each time that it was asked.
+    Network,
     /// How far the device is that is being added. None if there is none.
     Adding { adding: Option<Adding> },
     /// Something is new in [`Ask::RulesNow`] about these files. Not more often than once a second.

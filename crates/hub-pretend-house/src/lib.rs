@@ -10,13 +10,14 @@
 //! It is also a register with new software for them. A hub that has `HOMEHUB_DEVICE_REGISTER=http://127.0.0.1:8499` offers it.
 
 mod moving;
+mod thread;
 
-use std::{collections::BTreeMap, f64::consts::TAU, path::Path as Folder, time::Duration};
+use std::{collections::BTreeMap, f64::consts::TAU, path::Path as Folder, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use axum::{Json, Router, extract::Path, routing::get};
 use hub_history::{History, Kind, Reading, Series};
-use hub_house::{Around, Matter, Moves, SmartHome, Waiting, serve, take_restored};
+use hub_house::{Around, Matter, Messages, Moves, SmartHome, Waiting, serve, take_restored};
 use hub_house_line::{Door, Row};
 use hub_matter::{
     Controller, Keys, Value,
@@ -55,6 +56,7 @@ const DAYS: i64 = 40;
 pub struct PretendHouse {
     pub home: SmartHome,
     there: BTreeMap<&'static str, Pretend>,
+    messages: Arc<Messages>,
     end: oneshot::Sender<()>,
     runs: JoinHandle<()>,
 }
@@ -88,7 +90,8 @@ impl PretendHouse {
         }
         let around = one_more(&network, &matter)?;
         let own = matter.clone();
-        let matter = Matter { devices: matter, around };
+        let messages = Arc::<Messages>::default();
+        let matter = Matter { devices: matter, around, thread: thread::begin(keys.home()?, messages.clone()) };
         let (end, ends) = oneshot::channel::<()>();
         let lives = home.clone();
         let runs = tokio::spawn(async move {
@@ -103,7 +106,7 @@ impl PretendHouse {
             lives.stop_rules();
             lives.keep();
         });
-        Ok(Self { home, there, end, runs })
+        Ok(Self { home, there, messages, end, runs })
     }
 
     pub async fn stop(self) {
@@ -123,6 +126,14 @@ impl PretendHouse {
     /// Somebody at home does something with a device itself.
     pub fn device(&self, name: &str) -> &Pretend {
         &self.there[name]
+    }
+
+    /// The same, and it says so in the Thread network.
+    fn says(&self, name: &str) {
+        if let Some((number, _)) = NAMES.iter().find(|(_, known)| *known == name) {
+            self.messages.heard(thread::address(*number));
+            self.messages.sent(thread::address(*number));
+        }
     }
 
     pub fn open(&self, door: &str, is_open: bool) {
@@ -148,6 +159,10 @@ impl PretendHouse {
             let power = 1_180_000 + (25_000. * chance(step)) as i64;
             self.device("Heater in the hallway").set(1, 0x90, 8, Value::Int(power));
             self.outside(-3.1 + 0.2 * chance(step));
+            self.says("Heater in the hallway");
+            self.says("Outside");
+            let (_, other) = NAMES[step.rem_euclid(8) as usize];
+            self.says(other);
             if step % 15 == 0 {
                 self.press("Button at the bed");
             }

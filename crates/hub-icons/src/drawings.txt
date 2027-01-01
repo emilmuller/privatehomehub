@@ -659,6 +659,26 @@ link-place: share-network
   ^sky circle 18,5 3.5
   ^sky circle 18,19 3.5
   on blue
+mesh: topology nodes thread-network
+  ink line 10,10 6.6,6.6
+  ink line 14.4,10.6 17.1,8.9
+  ink line 10.2,14.1 7.6,17
+  ink line 13.9,14.1 16,16.5
+  *accent circle 12,12 2.8
+  *ink circle 5,5 2.2
+  *ink circle 19,7.7 2.2
+  *ink circle 6.1,18.6 2.2
+  *ink circle 17.5,18.2 2.2
+  slate w1.67 line 12,12 5,5
+  slate w1.67 line 12,12 19.3,7.5
+  slate w1.67 line 12,12 5.8,19
+  slate w1.67 line 12,12 18,18.7
+  ^blue circle 12,12 3.7
+  ^sky circle 4.8,4.8 2.7
+  ^sky circle 19.4,7.4 2.7
+  ^sky circle 5.8,19 2.7
+  ^sky circle 18,18.7 2.7
+  on blue
 
 # ---------------------------------------------------------------- weather and nature
 

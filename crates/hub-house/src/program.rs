@@ -199,7 +199,8 @@ async fn with_keys(home: &SmartHome, antenna: Option<&str>, end: impl Future<Out
     };
     let (say, heard) = mpsc::unbounded_channel();
     let house = House::open(&keys, &home.nodes(), home.removed()?, say, home.secrets().sessions()).await?;
-    let matter = Matter { devices: house.devices.clone(), around: house.around.clone() };
+    let matter =
+        Matter { devices: house.devices.clone(), around: house.around.clone(), thread: house.in_network.subscribe() };
     let (ends, ended) = watch::channel(false);
     tokio::join!(
         async {
@@ -373,6 +374,7 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
         Ask::Follow => Ok(Value::Null),
         Ask::Do { row, command } => home.order(&row, &command).await.map(|()| Value::Null),
         Ask::Look { device } => written(serde_json::to_value(home.look(device)?)),
+        Ask::Network { peek } => written(serde_json::to_value(home.network(peek))),
         Ask::Graph { device, graph } => {
             let home = home.clone();
             let graph = tokio::task::spawn_blocking(move || home.graph(device, &graph)).await;

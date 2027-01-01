@@ -60,6 +60,7 @@ mod source;
 mod stranger;
 mod suggest;
 mod tell;
+mod thread;
 mod toolbox;
 mod visit;
 mod web;
@@ -91,6 +92,7 @@ pub use plugin::known as known_plugins;
 pub use stranger::came_in;
 pub use suggest::{ReportInput, SuggestInput};
 pub use tell::has_told;
+pub use thread::LOOK_AT_THREAD;
 pub use toolbox::{
     BROWSER, DATA, DESIGN, FEATURES, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, once_wanted,
     opened_by,
@@ -794,6 +796,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<screen::RemoveScreen>(),
         hidden::<house::UseDevices>(),
         hidden::<device::LookAtDevice>(),
+        hidden::<thread::LookAtThread>(),
         hidden::<automation::OpenAutomations>(),
         hidden::<automation::SaveAutomationJob>(),
         hidden::<automation::RemoveAutomation>(),
@@ -1496,6 +1499,7 @@ mod tests {
         "look_at_device",
         "look_at_mail_settings",
         "look_at_plugins",
+        "look_at_thread_network",
         "notify",
         "open_screen",
         "open_tools",

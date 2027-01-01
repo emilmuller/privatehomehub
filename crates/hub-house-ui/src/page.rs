@@ -34,7 +34,9 @@ use crate::{
     automations::{self, AUTOMATION, AllAutomations, AutomationPage},
     controls,
     details::Details,
-    heating, import, signs,
+    heating, import,
+    network::{HasNetwork, MESH, NetworkPage, THREAD_NETWORK},
+    signs,
     state::{House, act},
     tile::{MenuOn, Tiles, menu},
     update,
@@ -73,6 +75,8 @@ pub struct HousePage {
     /// Instead of the devices, what the house does by itself.
     with_automations: bool,
     automation: Option<Entity<AutomationPage>>,
+    /// How the devices with Thread are connected.
+    network: Option<Entity<NetworkPage>>,
     /// Which model writes them.
     writes: Entity<ModelPicker>,
     place: Place,
@@ -89,6 +93,7 @@ struct Seen {
     details: Option<Entity<Details>>,
     with_automations: bool,
     automation: Option<Entity<AutomationPage>>,
+    network: Option<Entity<NetworkPage>>,
     title: SharedString,
     /// On which floor a room is, and how warm it is there.
     about: String,
@@ -108,6 +113,8 @@ impl HousePage {
             .detach();
             let automations = AllAutomations::of(cx);
             cx.observe(&automations, |_, _, cx| cx.notify()).detach();
+            let has_network = HasNetwork::of(cx);
+            cx.observe(&has_network, |_, _, cx| cx.notify()).detach();
             let waiting = import::Waiting::of(cx);
             cx.observe(&waiting, |_, _, cx| cx.notify()).detach();
             let keys = ListKeys::new("Rooms", cx);
@@ -117,6 +124,7 @@ impl HousePage {
                 details: None,
                 with_automations: false,
                 automation: None,
+                network: None,
                 writes: cx.new(|cx| ModelPicker::new(models::picker::Place::Mine(AiUse::Building), cx)),
                 place: Place::Everywhere,
                 with_hidden: false,
@@ -128,17 +136,32 @@ impl HousePage {
 
     fn go(&mut self, place: Place, cx: &mut Context<Self>) {
         (self.place, self.details) = (place, None);
-        (self.with_automations, self.automation) = (false, None);
+        (self.with_automations, self.automation, self.network) = (false, None, None);
         self.keys.reveal();
         cx.notify();
     }
 
     /// What the house does by itself, or one of these.
     fn show_automations(&mut self, one: Option<Uuid>, cx: &mut Context<Self>) {
-        (self.with_automations, self.details) = (true, None);
+        (self.with_automations, self.details, self.network) = (true, None, None);
         let is_there = |page: &Entity<AutomationPage>, cx: &App| Some(page.read(cx).id()) == one;
         if self.automation.as_ref().is_none_or(|page| !is_there(page, cx)) {
             self.automation = one.map(|id| cx.new(|cx| AutomationPage::new(id, cx)));
+        }
+        cx.notify();
+    }
+
+    /// How the devices with Thread are connected, and where this one is among them.
+    fn show_network(&mut self, device: Option<Uuid>, cx: &mut Context<Self>) {
+        (self.with_automations, self.automation, self.details) = (false, None, None);
+        if self.network.is_none() {
+            let network = cx.new(NetworkPage::new);
+            // The toolbar says something about it as well.
+            cx.observe(&network, |_, _, cx| cx.notify()).detach();
+            self.network = Some(network);
+        }
+        if let (Some(network), Some(device)) = (&self.network, device) {
+            network.update(cx, |network, cx| network.show(device, cx));
         }
         cx.notify();
     }
@@ -160,7 +183,7 @@ impl HousePage {
         cx: &mut Context<Self>,
     ) -> Side {
         const ALL: &str = "All devices";
-        let is_here = |one: Place| place == one && !self.with_automations;
+        let is_here = |one: Place| place == one && !self.with_automations && self.network.is_none();
         let all = self
             .keys
             .item("everything", Icon::Named("smart-home"), ALL, is_here(Place::Everywhere), cx)
@@ -170,6 +193,10 @@ impl HousePage {
             let count = (count > 0).then(|| SharedString::from(count.to_string()));
             side_item("automations", Icon::Named(AUTOMATION), AUTOMATIONS, count, self.with_automations, cx)
                 .on_click(cx.listener(|this, _, _, cx| this.show_automations(None, cx)))
+        });
+        let network = HasNetwork::of(cx).read(cx).is_there().then(|| {
+            side_item("thread-network", Icon::Named(MESH), THREAD_NETWORK, None, self.network.is_some(), cx)
+                .on_click(cx.listener(|this, _, _, cx| this.show_network(None, cx)))
         });
         let mut rows: Vec<(Place, SharedString)> = vec![(Place::Everywhere, ALL.into())];
         let mut items: Vec<AnyElement> = Vec::new();
@@ -265,6 +292,7 @@ impl HousePage {
                 .pb(px(12.))
                 .child(all)
                 .children(automations)
+                .children(network)
                 .children(items)
                 .child(div().flex_1().min_h(px(12.)))
                 .children(show),
@@ -706,9 +734,10 @@ impl Render for HousePage {
             let is_loading = all.read(cx).count().is_none();
             is_loading || all.read(cx).get(page.read(cx).id()).is_some()
         });
-        let turn = Turn::to("here", (place, details, self.with_automations, automation), window, cx);
+        let turn =
+            Turn::to("here", (place, details, self.with_automations, automation, self.network.clone()), window, cx);
         let width = page_width(window, cx).as_f32() - list_room(LIST, WIDE, window, cx);
-        let page = turn.draw(|(place, details, with_automations, automation)| {
+        let page = turn.draw(|(place, details, with_automations, automation, network)| {
             let (title, about) = match *place {
                 Place::Everywhere => (None, String::new()),
                 Place::Floor(id) => (layout.floor(id).map(|floor| floor.name.clone()), String::new()),
@@ -728,6 +757,7 @@ impl Render for HousePage {
                 details: details.clone(),
                 with_automations: *with_automations,
                 automation: automation.clone(),
+                network: network.clone(),
                 title: title.map_or_else(|| "All devices".into(), Into::into),
                 about,
                 width,
@@ -747,6 +777,10 @@ impl HousePage {
         }
         if seen.with_automations {
             return self.automations(seen.automation.as_ref(), cx);
+        }
+        if let Some(network) = &seen.network {
+            let toolbar = Toolbar::new(THREAD_NETWORK).detail(network.read(cx).about()).inner();
+            return screen(toolbar, network.clone(), cx).into_any_element();
         }
         let devices = apart("devices", seen.clone(), window, cx, Self::devices);
         let content = div().id("house").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(32.)).child(devices);
@@ -1032,6 +1066,14 @@ fn show_place(place: Place, cx: &mut App) {
     go_to_and(HOUSE.id, look, cx);
 }
 
+/// The Thread network, and where a device is in it, from anywhere in the app.
+pub fn show_network(device: Option<Uuid>, cx: &mut App) {
+    let look = move |window: &mut Window, cx: &mut App| {
+        HousePage::of(window, cx).update(cx, |page, cx| page.show_network(device, cx));
+    };
+    go_to_and(HOUSE.id, look, cx);
+}
+
 /// The page with all automations, from anywhere in the app.
 pub fn show_automations(cx: &mut App) {
     let look = move |window: &mut Window, cx: &mut App| {
@@ -1059,12 +1101,15 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     }
     found.sort_by_key(|(is_far, device)| (*is_far, device.kind, device.name.to_lowercase()));
     let devices: Vec<Hit> = found.into_iter().take(6).map(|(_, device)| hit(&device, house)).collect();
+    let has_network = HasNetwork::of(cx).read(cx).is_there() && has_all("thread network mesh health");
+    let network =
+        has_network.then(|| Hit::new(Icon::Named(MESH), THREAD_NETWORK, "Smart home", |_, cx| show_network(None, cx)));
     let automations = AllAutomations::of(cx);
     let automations = automations.read(cx).find(words).into_iter().take(4).map(|one| {
         let id = one.id;
         Hit::new(Icon::Named(AUTOMATION), one.name.clone(), "Automation", move |_, cx| show_automation(id, cx))
     });
-    Task::ready(places.into_iter().chain(devices).chain(automations).collect())
+    Task::ready(places.into_iter().chain(network).chain(devices).chain(automations).collect())
 }
 
 /// A device with its room or the lamp that it controls, and how it is now.

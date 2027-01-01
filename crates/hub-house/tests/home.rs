@@ -61,7 +61,7 @@ impl Home {
         }
         let (own, controller) = (home.clone(), matter.clone());
         let (says_around, around) = watch::channel(Around::default());
-        let reach = Matter { devices: controller, around };
+        let reach = Matter { devices: controller, around, thread: watch::channel(None).1 };
         let live = tokio::spawn(async move { own.live(reach, heard, std::future::pending()).await });
         Self { home, network, keys, matter, says_around, live }
     }
