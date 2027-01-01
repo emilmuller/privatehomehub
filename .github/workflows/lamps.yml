@@ -20,6 +20,7 @@ defaults:
   run:
     shell: bash
 
+# Once more with undo.
 jobs:
   build:
     runs-on: windows-2025
