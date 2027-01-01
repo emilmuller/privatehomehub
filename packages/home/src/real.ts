@@ -4,7 +4,8 @@ import { computed, unknown, untracked } from "../../observable/src/index.ts";
 import { accessor, OwnEvent, readable, Source, type Accessor } from "../../observable/src/inside.ts";
 import { origin } from "./file.ts";
 import { host, type Row, type Told } from "./host.ts";
-import { Device, setKinds, type Kind } from "./kinds.ts";
+import { Device, setKinds, Vacuum, type Kind } from "./kinds.ts";
+import { didSomething, witness } from "./presence.ts";
 import { hasKeys, keysOf } from "./rooms.ts";
 import { belongsTo, realState } from "./state.ts";
 import { table, traitsOf, withoutParents, type Property, type Spec } from "./table.ts";
@@ -109,6 +110,7 @@ class Real {
   }
 
   happened(row: string, event: string): void {
+    didSomething(() => this.device);
     this.#events.get(row)?.[event]?.fire();
   }
 
@@ -163,10 +165,12 @@ class Real {
       tell = (value, at) => source.set(value, at);
     }
     belongsTo(state, key, name);
+    const shows = property.shows && witness(`${key} ${name}`, () => this.device, property.shows, isVacuuming);
     const tellers = this.#tell.get(key) ?? [];
     tellers.push((row, since) => {
       const value = row.reachable ? (property.from(row) ?? unknown) : unknown;
       tell(value, typeof value === "boolean" ? since : undefined);
+      shows?.(typeof value === "boolean" ? value : undefined, since ?? Date.now());
     });
     this.#tell.set(key, tellers);
     return state;
@@ -263,7 +267,7 @@ export function addVirtual(device: Device): () => void {
 
 let hearsOfAll = false;
 /** From the first time that code looks at all devices, the host tells about each of them. */
-function hearOfAll(): void {
+export function hearOfAll(): void {
   if (hearsOfAll) return;
   hearsOfAll = true;
   untracked(() => hear(host().all()));
@@ -285,6 +289,9 @@ function* everything(kind: Kind = Device as unknown as Kind): Iterable<Device> {
   }
   for (const device of virtual) if (device instanceof (kind as unknown as Function)) yield device;
 }
+
+/** A robot moves as well, and isn't someone. */
+const isVacuuming = (): boolean => untracked(() => [...everything(Vacuum as unknown as Kind)].some((one) => (one as Vacuum).isRunning.ifUnknown(false)));
 
 /** Those devices for which something is true right now. */
 export const among = (fits: (device: Device) => boolean): Devices => {

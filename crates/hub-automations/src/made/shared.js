@@ -1351,7 +1351,7 @@ var Run = class {
 	}
 	/** Whoever hears of it can find out which run it was. */
 	#report(error) {
-		within(this, report, error);
+		within$1(this, report, error);
 	}
 	#tellHolder() {
 		if (!this.#hasEnded) return;
@@ -1398,7 +1398,7 @@ function findCarrier() {
 	return hooks ? new hooks.AsyncLocalStorage() : new Simple();
 }
 /** Runs a function so that everything it starts, also later, belongs to this run. */
-function within(run, work, ...given) {
+function within$1(run, work, ...given) {
 	return (carrier ??= findCarrier()).run(run, work, ...given);
 }
 const currentRun = () => carrier?.getStore();
@@ -1410,7 +1410,7 @@ var OwnScope = class {
 		if (this.#outer?.isCancelled) this.#isCancelled = true;
 		let result;
 		try {
-			result = within(this.#run, work);
+			result = within$1(this.#run, work);
 		} catch (error) {
 			this.cancel();
 			throw error;
@@ -1430,7 +1430,7 @@ var OwnScope = class {
 		return !this.#isCancelled;
 	}
 	run(work) {
-		return within(this.#run, work);
+		return within$1(this.#run, work);
 	}
 	cancel() {
 		this.#isCancelled = true;
@@ -1516,7 +1516,7 @@ const onActivity = (listener) => subscribe(onActivities, listener);
 * long as somebody does this, they don't go to the console.
 */
 const onError = (listener) => subscribe(onErrors, listener);
-function note(what, reaction, run, error) {
+function note$1(what, reaction, run, error) {
 	if (!onActivities.size) return;
 	const activity = {
 		what,
@@ -1607,7 +1607,7 @@ var OwnReaction = class {
 			signal.addEventListener("abort", this.#onAbort);
 		}
 		this.#outer?.add(this);
-		note("created", this);
+		note$1("created", this);
 		this.#letGo();
 		settle();
 	}
@@ -1689,7 +1689,7 @@ var OwnReaction = class {
 		const isTooSoon = this.#rest !== 0 && this.#isResting();
 		const running = this.#runs?.size ?? 0;
 		if (!isTooSoon && !running) return true;
-		if (isTooSoon || this.#ifRunning === "skip" || this.#isTooMuch(running + (this.#queue?.length ?? 0))) note("skipped", this);
+		if (isTooSoon || this.#ifRunning === "skip" || this.#isTooMuch(running + (this.#queue?.length ?? 0))) note$1("skipped", this);
 		else if (this.#ifRunning === "parallel") return true;
 		else if (this.#ifRunning === "queue") (this.#queue ??= []).push(occasion);
 		else {
@@ -1713,10 +1713,10 @@ var OwnReaction = class {
 		run.before = before;
 		if (this.#left?.size && this.#ifRunning !== "parallel") for (const old of [...this.#left]) old.cancel();
 		if (this.#rest) this.#startedAt = Date.now();
-		note("started", this, run);
+		note$1("started", this, run);
 		let result;
 		try {
-			result = within(run, this.#action, ...payload, run);
+			result = within$1(run, this.#action, ...payload, run);
 		} catch (error) {
 			return this.#end(run, error);
 		}
@@ -1728,7 +1728,7 @@ var OwnReaction = class {
 	}
 	#end(run, error, wasQuick = false) {
 		run.end(this.#name, error, wasQuick || !(this.#isOnce || this.#ifRunning === "parallel"));
-		note(run.isCancelled ? "cancelled" : error === void 0 ? "finished" : "failed", this, run, error);
+		note$1(run.isCancelled ? "cancelled" : error === void 0 ? "finished" : "failed", this, run, error);
 	}
 	#next(run, error) {
 		this.#runs.delete(run);
@@ -2891,6 +2891,85 @@ function hasRow(device, row) {
 }
 /** The hub has learned something about a room. */
 const learned = (row, what) => byRow.get(row)?.learn(what ?? void 0);
+// src/presence.ts
+const last = new Source(void 0, void 0);
+const readLast = accessor(last, readable);
+/** The sensors that see motion right now, by their keys. */
+const moving = new Source(/* @__PURE__ */ new Map(), void 0);
+const readMoving = accessor(moving, readable);
+const note = (sign) => {
+	if (sign.at >= Math.min(last.latest?.at ?? 0, Date.now())) last.set(sign);
+};
+/** What the value of a device shows, as it is told one after the other. Nobody was seen while it was away. */
+function witness(key, device, by, isNotSomeone) {
+	let before;
+	return (value, at) => {
+		const was = before;
+		before = value ?? before;
+		if (by === "change") {
+			if (value !== void 0 && was !== void 0 && value !== was) note({
+				device,
+				at
+			});
+			return;
+		}
+		const all = moving.latest;
+		if (value ? all.has(key) || was === true || isNotSomeone() : !all.has(key)) return;
+		const next = new Map(all);
+		if (value) next.set(key, {
+			device,
+			at
+		});
+		else next.delete(key);
+		if (value === false) note({
+			device,
+			at
+		});
+		moving.set(next);
+	};
+}
+/** Someone has done something at a device, such as pressed a button. */
+const didSomething = (device) => note({
+	device,
+	at: Date.now()
+});
+const within = /* @__PURE__ */ new Map();
+/**
+* Signs of someone in the house: motion, a door or window that was opened or closed, or a button that was pressed. Motion
+* while a robot vacuum runs doesn't count.
+*/
+const presence = {
+	/**
+	* Whether someone was noticed in this time. If not, they may still be there, such as asleep:
+	*
+	*     const isAway = () => houseMode() === "Vacation" && presence.someoneNoticedWithin("1 h")();
+	*     whenever(isAway, () => tell("everyone", "Someone is in the house"), { label: "Someone is there during the vacation" });
+	*/
+	someoneNoticedWithin(time) {
+		const ms = milliseconds(time);
+		let found = within.get(ms);
+		if (!found) {
+			const alarm = new Alarm();
+			const isNoticed = () => {
+				hearOfAll();
+				if (readMoving().size) return true;
+				const sign = readLast();
+				return sign !== void 0 && !alarm.hasCome(sign.at + ms);
+			};
+			within.set(ms, found = computed(isNoticed, { label: `Someone noticed within ${time}` }));
+		}
+		return found;
+	},
+	/** The last sign, or one that goes on. Unknown until there is one, also after a restart of the hub. */
+	lastSign: computed((() => {
+		hearOfAll();
+		const sign = [...readMoving().values()].at(-1) ?? readLast();
+		return sign ? {
+			device: sign.device(),
+			at: new Date(sign.at)
+		} : unknown;
+	}), { label: "Last sign of someone" })
+};
 // src/words.ts
 /** What people read instead of a name in code, such as `Target temperature` for `targetTemperature`. */
 function wordsOf(name) {
@@ -3144,13 +3223,19 @@ function make() {
 			"motion",
 			"occupancy",
 			"presence"
-		], { hasMotion: yesOrNo("detected", "clear") }),
+		], { hasMotion: {
+			...yesOrNo("detected", "clear"),
+			shows: "motion"
+		} }),
 		sensor(ContactSensor, [
 			"door",
 			"window",
 			"opening",
 			"garage_door"
-		], { isOpen: yesOrNo("open", "closed") }),
+		], { isOpen: {
+			...yesOrNo("open", "closed"),
+			shows: "change"
+		} }),
 		sensor(WaterSensor, ["moisture"], { isWet: yesOrNo("wet", "dry") }),
 		sensor(SmokeAlarm, ["smoke"], { hasSmoke: yesOrNo("detected", "clear") }),
 		sensor(RainSensor, ["precipitation"], { isRaining: yesOrNo("raining", "dry") }),
@@ -3486,6 +3571,7 @@ var Real = class {
 		for (const row of told.rows) for (const tell of this.#tell.get(row.key) ?? []) tell(row, told.since?.[row.key]);
 	}
 	happened(row, event) {
+		didSomething(() => this.device);
 		this.#events.get(row)?.[event]?.fire();
 	}
 	#build(told, [whole, ...parts]) {
@@ -3543,10 +3629,12 @@ var Real = class {
 			tell = (value, at) => source.set(value, at);
 		}
 		belongsTo(state, key, name);
+		const shows = property.shows && witness(`${key} ${name}`, () => this.device, property.shows, isVacuuming);
 		const tellers = this.#tell.get(key) ?? [];
 		tellers.push((row, since) => {
 			const value = row.reachable ? property.from(row) ?? unknown : unknown;
 			tell(value, typeof value === "boolean" ? since : void 0);
+			shows?.(typeof value === "boolean" ? value : void 0, since ?? Date.now());
 		});
 		this.#tell.set(key, tellers);
 		return state;
@@ -3649,6 +3737,8 @@ function* everything(kind = Device) {
 	}
 	for (const device of virtual) if (device instanceof kind) yield device;
 }
+/** A robot moves as well, and isn't someone. */
+const isVacuuming = () => untracked(() => [...everything(Vacuum)].some((one) => one.isRunning.ifUnknown(false)));
 /** Those devices for which something is true right now. */
 const among = (fits) => {
 	const all = (kind) => [...everything(kind)].filter(fits);
@@ -4150,7 +4240,7 @@ var Virtual = class {
 		register(device, this);
 		this.file?.add(this);
 		const run = currentRun();
-		const part = { cancel: () => within(run, () => this.end()) };
+		const part = { cancel: () => within$1(run, () => this.end()) };
 		run?.add(part);
 		this.#leaveRun = () => run?.remove(part);
 	}
@@ -4497,4 +4587,4 @@ function tryTest(name, index) {
 	const failed = (error) => end(String(error?.message ?? error), fileAt(error?.stack) ?? test.at);
 	Promise.resolve().then(() => test.run(home)).then(wentWell, failed);
 }
-export { calledInCode as $, freeze as $n, pack as $t, PowerMeter as A, event as An, register as At, WaterSensor as B, UnknownValueError as Bn, TemperatureDifference as Bt, Light as C, computed as Cn, realState as Ct, MotionSensor as D, OwnEvent as Dn, currentFile as Dt, MediaPlayer as E, Happening as En, RULES as Et, Switch as F, milliseconds as Fn, Percent as Ft, once as G, enqueue as Gn, fahrenheit as Gt, YesNoSensor as H, Watcher$1 as Hn, color as Ht, TemperatureSensor as I, Derived as In, Power as It, isValue as J, refuseInComputed as Jn, kilowattHours as Jt, whenever as K, isWatched as Kn, kelvin as Kt, Thermostat as L, Failure as Ln, Precipitation as Lt, Scene as M, listen as Mn, Energy as Mt, Sensor as N, Alarm as Nn, Illuminance as Nt, MultiMode as O, anyOf as On, fileAt as Ot, SmokeAlarm as P, Timer as Pn, LightTemperature as Pt, publishValue as Q, valueOf as Qn, millimeters as Qt, Vacuum as R, NODE as Rn, Speed as Rt, HumiditySensor as S, clock as Sn, offeredAs as St, Lock as T, readable as Tn, File as Tt, implement as U, batch as Un, degrees as Ut, WhiteLight as V, Value as Vn, celsius as Vt, toggleAll as W, depends as Wn, degreesFahrenheit as Wt, orderOf as X, unknown as Xn, lux as Xt, now$1 as Y, settle as Yn, kilowatts as Yt, plain as Z, untracked as Zn, metersPerSecond as Zt, Device as _, Wait as _n, goOn as _t, testsOf as a, nextTime as an, happened as at, Gate as b, within as bn, answered as bt, weather as c, time as cn, namesFor as ct, BatteryPowered as d, OwnReaction as dn, roomAs as dt, percent as en, same as er, describeDevices as et, Blind as f, rememberConditions as fn, EarlyStart as ft, Cover as g, Run as gn, keep as gt, ContactSensor as h, DISPOSE as hn, OwnKeep as ht, test as i, at as in, gone as it, RainSensor as j, every as jn, Color as jt, Plug as k, becameTrue as kn, files as kt, AdjustableBlind as l, connect as ln, arrange as lt, ColorLight as m, onError as mn, startsEarly as mt, noteMessage as n, unpack as nn, report as nr, deviceWith as nt, tryTest as o, place as on, hear as ot, Button as p, onActivity as pn, learned as pt, act as q, look as qn, kilometersPerHour as qt, stepped as r, watts as rn, devices as rt, setWeather as s, sun as sn, idOf as st, expect as t, unitOf as tn, isCancelled as tr, deviceAs as tt, Appliance as u, host as un, floorAs as ut, DimmableLight as v, currentRun as vn, laterOf as vt, LightSensor as w, observable as wn, rowOf as wt, Heater as x, accessor as xn, belongsTo as xt, Fan as y, scope as yn, looksAhead as yt, Valve as z, Source as zn, Temperature as zt };
+export { calledInCode as $, valueOf as $n, millimeters as $t, PowerMeter as A, becameTrue as An, files as At, WaterSensor as B, Source as Bn, Temperature as Bt, Light as C, clock as Cn, offeredAs as Ct, MotionSensor as D, Happening as Dn, RULES as Dt, MediaPlayer as E, readable as En, File as Et, Switch as F, Timer as Fn, LightTemperature as Ft, once as G, depends as Gn, degreesFahrenheit as Gt, YesNoSensor as H, Value as Hn, celsius as Ht, TemperatureSensor as I, milliseconds as In, Percent as It, isValue as J, look as Jn, kilometersPerHour as Jt, whenever as K, enqueue as Kn, fahrenheit as Kt, Thermostat as L, Derived as Ln, Power as Lt, Scene as M, every as Mn, Color as Mt, Sensor as N, listen as Nn, Energy as Nt, MultiMode as O, OwnEvent as On, currentFile as Ot, SmokeAlarm as P, Alarm as Pn, Illuminance as Pt, publishValue as Q, untracked as Qn, metersPerSecond as Qt, Vacuum as R, Failure as Rn, Precipitation as Rt, HumiditySensor as S, accessor as Sn, belongsTo as St, Lock as T, observable as Tn, rowOf as Tt, implement as U, Watcher$1 as Un, color as Ut, WhiteLight as V, UnknownValueError as Vn, TemperatureDifference as Vt, toggleAll as W, batch as Wn, degrees as Wt, orderOf as X, settle as Xn, kilowatts as Xt, now$1 as Y, refuseInComputed as Yn, kilowattHours as Yt, plain as Z, unknown as Zn, lux as Zt, Device as _, Run as _n, keep as _t, testsOf as a, at as an, happened as at, Gate as b, scope as bn, looksAhead as bt, weather as c, sun as cn, namesFor as ct, BatteryPowered as d, host as dn, roomAs as dt, pack as en, freeze as er, describeDevices as et, Blind as f, OwnReaction as fn, presence as ft, Cover as g, DISPOSE as gn, OwnKeep as gt, ContactSensor as h, onError as hn, startsEarly as ht, test as i, watts as in, gone as it, RainSensor as j, event as jn, register as jt, Plug as k, anyOf as kn, fileAt as kt, AdjustableBlind as l, time as ln, arrange as lt, ColorLight as m, onActivity as mn, learned as mt, noteMessage as n, unitOf as nn, isCancelled as nr, deviceWith as nt, tryTest as o, nextTime as on, hear as ot, Button as p, rememberConditions as pn, EarlyStart as pt, act as q, isWatched as qn, kelvin as qt, stepped as r, unpack as rn, report as rr, devices as rt, setWeather as s, place as sn, idOf as st, expect as t, percent as tn, same as tr, deviceAs as tt, Appliance as u, connect as un, floorAs as ut, DimmableLight as v, Wait as vn, goOn as vt, LightSensor as w, computed as wn, realState as wt, Heater as x, within$1 as xn, answered as xt, Fan as y, currentRun as yn, laterOf as yt, Valve as z, NODE as zn, Speed as zt };

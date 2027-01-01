@@ -43,6 +43,10 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
 - **The weather at home** is in `weather` from `"home"`: `temperature`, `isWet`, `precipitation`, `wind`, `gusts` and `clouds`,
   each with what the forecast says: `weather.temperature.ahead("24 h")`. It's unknown if the home has no address yet or the
   hub has been offline for days, so say with `ifUnknown` what should happen then.
+- **Whether someone is there** is in `presence` from `"home"`. `presence.someoneNoticedWithin("1 h")()` is true if a motion
+  sensor, a door, a window or a button has noticed someone in this time, and `presence.lastSign()` is what it was and when. If
+  it's false, someone may still be home, such as asleep. So use it for a message or to switch something on, and never to turn
+  off what someone may need. Whether everybody is away is a mode of the house, which people set.
 - **All devices of a kind** are in `devices` from `"home"`, not from `"devices"`, and it also has those that come later:
   `for (const light of devices.of(Light)) light.turnOff();`
 - **A lamp, fan or heater on a plug** is a device of its own, as `Light`, `Fan` or `Heater`. Use it and not its plug: it stays

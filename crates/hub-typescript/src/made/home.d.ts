@@ -731,6 +731,28 @@ interface People {}
 type Person = keyof People extends never ? string : keyof People;
 /** Sends a message to somebody at home, or to everyone: `tell("everyone", "The washing is done")`. */
 export declare function tell(whom: Person | "everyone", words: string): void;
+/** Something that shows that someone is there. */
+interface Sign {
+  /** The motion sensor, the sensor at the door or the button. */
+  readonly device: Device;
+  /** When it was, or when it began if it goes on. */
+  readonly at: Date;
+}
+/**
+ * Signs of someone in the house: motion, a door or window that was opened or closed, or a button that was pressed. Motion
+ * while a robot vacuum runs doesn't count.
+ */
+export declare const presence: {
+  /**
+   * Whether someone was noticed in this time. If not, they may still be there, such as asleep:
+   *
+   *     const isAway = () => houseMode() === "Vacation" && presence.someoneNoticedWithin("1 h")();
+   *     whenever(isAway, () => tell("everyone", "Someone is in the house"), { label: "Someone is there during the vacation" });
+   */
+  someoneNoticedWithin(time: Time): Computed<boolean>;
+  /** The last sign, or one that goes on. Unknown until there is one, also after a restart of the hub. */
+  lastSign: Readable<Sign>;
+};
 type Work = "heat" | "cool";
 interface RoomClimate {
   /** What measures the temperature of the room. With several, it's the average. A thermostat also knows it itself. */
@@ -862,4 +884,4 @@ export declare const weather: {
   /** How much of the sky is covered. */
   clouds: Readable<Percent>;
 };
-export type { AtOptions, Borrowed, Changed, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Message, Observable, ObservableMap, ObservableSet, OnceOptions, OnlyItsDevicesAndValuesCanBeUsedHere, People, Reaction, Readable, Room, RoomClimate, RunContext, Scope, State, Subscription, TestHome, TestOptions, TestWeather, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };
+export type { AtOptions, Borrowed, Changed, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Message, Observable, ObservableMap, ObservableSet, OnceOptions, OnlyItsDevicesAndValuesCanBeUsedHere, People, Reaction, Readable, Room, RoomClimate, RunContext, Scope, Sign, State, Subscription, TestHome, TestOptions, TestWeather, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };

@@ -19,6 +19,8 @@ export interface Property<T = never> {
   /** The commands with which people set it. */
   can?: readonly string[];
   take?(command: Command): T | undefined;
+  /** What of it shows that someone is there: that it's true, or that it changes. */
+  shows?: "motion" | "change";
 }
 
 /**
@@ -199,8 +201,8 @@ function make(): readonly Spec[] {
   const sensors = [
     sensor(kinds.TemperatureSensor, ["temperature"], { temperature }),
     sensor(kinds.HumiditySensor, ["humidity"], { humidity: amount(percent, "%") }),
-    sensor(kinds.MotionSensor, ["motion", "occupancy", "presence"], { hasMotion: yesOrNo("detected", "clear") }),
-    sensor(kinds.ContactSensor, ["door", "window", "opening", "garage_door"], { isOpen: yesOrNo("open", "closed") }),
+    sensor(kinds.MotionSensor, ["motion", "occupancy", "presence"], { hasMotion: { ...yesOrNo("detected", "clear"), shows: "motion" } }),
+    sensor(kinds.ContactSensor, ["door", "window", "opening", "garage_door"], { isOpen: { ...yesOrNo("open", "closed"), shows: "change" } }),
     sensor(kinds.WaterSensor, ["moisture"], { isWet: yesOrNo("wet", "dry") }),
     sensor(kinds.SmokeAlarm, ["smoke"], { hasSmoke: yesOrNo("detected", "clear") }),
     sensor(kinds.RainSensor, ["precipitation"], { isRaining: yesOrNo("raining", "dry") }),

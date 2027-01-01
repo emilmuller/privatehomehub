@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 import {
   celsius, computed, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
   Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Switch, toggleAll, watts, Temperature, type TemperatureSensor,
-  type BatteryPowered, type Borrowed, type ContactSensor, Device, expect, tell, test as aTest, time, weather,
+  type BatteryPowered, type Borrowed, type ContactSensor, Device, expect, presence, tell, test as aTest, time, weather,
 } from "../src/index.ts";
 import {
   act, answer, arrange, borrow, borrowed, claims, coming, describeDevices, deviceAs, due, floorAs, gone, happened, hear, learned, lend, lent, lentNow, logged, namesFor, ordered, overview, published, roomAs, row, run, saved, stopFile,
@@ -247,6 +247,55 @@ test("settings go up and down in steps that make sense", () => {
   };
   assert.deepEqual(steps("bright"), [5, 0, 100]);
   assert.deepEqual(["warm", "most", "minutes", "times", "share"].map((key) => steps(key)[0]), [0.5, 100, 1, 1, 0.01]);
+});
+
+test("motion, doors and buttons show that someone is there", (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() + 24 * 60 * 60_000 });
+  const sensor = (id: string, what: string, is_on: boolean, more = {}) => ({
+    id, name: id, as: id, rows: [row(`${id}/1`, id, "sensor", { what, is_on, ...more })],
+  });
+  const vacuum = (is_on: boolean) => ({
+    id: "robot", name: "Robot", as: "robot", rows: [row("robot/1", "Robot", "vacuum", { is_on, can: ["start", "dock"] })],
+  });
+  const go = (minutes: number) => context.mock.timers.tick(minutes * 60_000);
+  hear([sensor("landing", "motion", false), sensor("backDoor", "door", false), vacuum(false)]);
+  const { isNoticed, messages } = run("away", () => {
+    whenever(presence.someoneNoticedWithin("1 h"), () => tell("everyone", "Someone is there"), { label: "Someone is there" });
+    return { isNoticed: presence.someoneNoticedWithin("1 h"), messages: told.length };
+  });
+  const comes = () => told.length - messages;
+  assert.equal(isNoticed(), false, "what a sensor says first is no sign");
+
+  hear([sensor("landing", "motion", true)]);
+  assert.deepEqual([isNoticed(), presence.lastSign().device.name, comes()], [true, "landing", 1]);
+  go(180);
+  assert.equal(isNoticed(), true, "it goes on");
+  hear([sensor("landing", "motion", false)]);
+  go(59);
+  assert.equal(isNoticed(), true);
+  go(2);
+  assert.equal(isNoticed(), false);
+
+  // One that was away and is back says nothing about anybody, but a door that is open now was opened by someone.
+  hear([sensor("backDoor", "door", false, { reachable: false })]);
+  hear([sensor("backDoor", "door", false), sensor("landing", "motion", false, { reachable: false })]);
+  hear([sensor("landing", "motion", false)]);
+  assert.deepEqual([isNoticed(), comes()], [false, 1]);
+  hear([sensor("backDoor", "door", true)]);
+  assert.deepEqual([isNoticed(), presence.lastSign().device.name, comes()], [true, "backDoor", 2]);
+  go(61);
+
+  hear([vacuum(true)]);
+  hear([sensor("landing", "motion", true)]);
+  hear([vacuum(false)]);
+  hear([sensor("landing", "motion", false)]);
+  assert.deepEqual([isNoticed(), comes()], [false, 2], "that was the robot");
+  hear([{ id: "remote", name: "Remote", as: "remote", rows: [row("remote/1", "Remote", "other", { what: "button" })] }]);
+  happened("remote", "remote/1", "pressed");
+  assert.deepEqual([isNoticed(), presence.lastSign().device.name, comes()], [true, "Remote", 3]);
+  assert.equal(presence.lastSign().at.getTime(), Date.now());
+  told.splice(messages);
+  gone(["landing", "backDoor", "robot", "remote"]);
 });
 
 test("a virtual thermostat is a thermostat like any other", () => {
