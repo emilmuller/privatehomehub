@@ -6,8 +6,17 @@
 //!    somebody says so, with [`use_it`].
 //! 3. Every start begins with [`take_over`]. It moves the new app in the place of this one, starts it, and watches. If
 //!    the new one does not get to show anything, this one comes back and goes on as if nothing had happened.
+//!
+//! Where another program picks the version, see `hub-current`, the app asks that one instead: [`follow_choice`] notices
+//! when it would open another version now, and [`use_it`] has it do so.
 
-use std::{io, path::PathBuf, process::Command, sync::OnceLock, time::Duration};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::OnceLock,
+    time::Duration,
+};
 
 use gpui_kit::{App, AsyncApp, Context, Global, SharedString, Task};
 use hub_app::{Account, HubIs, QUIET, online};
@@ -39,6 +48,10 @@ const NOBODY_THERE: Duration = Duration::from_secs(3 * 60);
 const LATER: Duration = Duration::from_secs(60 * 60);
 /// Until then somebody could still want the version before.
 const KEEPS_OLD: Duration = Duration::from_secs(3 * 24 * 60 * 60);
+/// How often to look whether the program that opened this one picks another version now.
+const LOOKS: Duration = Duration::from_secs(10);
+/// Putting another version in place takes no longer, so then that program doesn't wait for it either.
+const CHANGES_WITHIN: Duration = Duration::from_secs(15 * 60);
 
 /// What there is to know about a new version of this app.
 #[derive(Clone, Default)]
@@ -47,8 +60,8 @@ pub enum NewVersion {
     None,
     /// `done` goes from 0 to 1.
     Coming { version: Version, done: f32 },
-    /// It is here, and only has to be used.
-    Here { version: Version, news: Vec<SharedString> },
+    /// It is here, and only has to be used. Nobody knows its number if another program picked it.
+    Here { version: Option<Version>, news: Vec<SharedString> },
     /// It did not work here, so this one came back.
     Refused { version: Version },
 }
@@ -104,6 +117,53 @@ pub fn take_over(asked: &[String]) -> bool {
     state.to == VERSION && start(asked).is_ok()
 }
 
+/// Whether the program that opened this one, `opener`, would open another one than `this` now. It reads what to open from
+/// a file next to it. Nobody can use the new one while that is still being put in place.
+fn picks_another(opener: &Path, this: &Path) -> bool {
+    let picked = || {
+        let current: serde_json::Value =
+            serde_json::from_slice(&fs::read(opener.with_file_name("current.json")).ok()?).ok()?;
+        fs::canonicalize(current["app"]["program"].as_str()?).ok()
+    };
+    let changes = fs::metadata(opener.with_file_name("changes")).and_then(|file| file.modified());
+    let is_changing = changes.is_ok_and(|since| since.elapsed().is_ok_and(|since| since < CHANGES_WITHIN));
+    !is_changing && picked().is_some_and(|picked| fs::canonicalize(this).is_ok_and(|this| this != picked))
+}
+
+/// Notices when the program that opened this one picks another version.
+fn follow_choice(cx: &mut App) {
+    if !hub_ui::is_opened_by_another() {
+        return;
+    }
+    let (Ok(opener), Ok(this)) = (hub_ui::program(), std::env::current_exe()) else { return };
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(LOOKS).await;
+            let (opener, this) = (opener.clone(), this.clone());
+            if cx.background_executor().spawn(async move { picks_another(&opener, &this) }).await {
+                break;
+            }
+        }
+        cx.update(|cx| {
+            tracing::info!("Another version of the app is here");
+            cx.set_global(NewVersion::Here { version: None, news: Vec::new() });
+            use_it_quietly(cx);
+        });
+    })
+    .detach();
+}
+
+/// Has the program that opened this one open the version that it picks now.
+fn open_choice(asked: &[String]) -> io::Result<std::process::Child> {
+    hub_ui::let_others_come_to_front();
+    let mut opens = Command::new(hub_ui::program()?);
+    // It says itself how the app starts, and this is from the last time.
+    for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("HOMEHUB_")) {
+        opens.env_remove(name);
+    }
+    opens.args(asked).spawn()
+}
+
 fn start(asked: &[String]) -> io::Result<std::process::Child> {
     let programs = programs().ok_or_else(|| io::Error::other("this app is not installed"))?;
     // The one that starts is the one in front from now on.
@@ -137,6 +197,7 @@ pub fn init(on_trial: bool, cx: &mut App) {
     })
     .detach();
     cx.on_window_closed(|cx, _| use_it_quietly(cx)).detach();
+    follow_choice(cx);
 }
 
 /// Says that this version works, as soon as it has shown something and is still there a moment later.
@@ -189,7 +250,7 @@ pub fn look(hub: Hub, cx: &mut App) {
 }
 
 fn is_here(new: &NewApp, cx: &App) -> bool {
-    matches!(cx.global::<NewVersion>(), NewVersion::Here { version, .. } if *version >= new.release.version)
+    matches!(cx.global::<NewVersion>(), NewVersion::Here { version, .. } if version.as_ref().is_none_or(|here| *here >= new.release.version))
 }
 
 /// False if that should be tried again later.
@@ -227,7 +288,7 @@ async fn get(new: NewApp, cx: &mut AsyncApp) -> bool {
         Ok(()) => {
             tracing::info!("Version {version} is here");
             let news = release.news.into_iter().map(Into::into).collect();
-            show(NewVersion::Here { version, news }, cx);
+            show(NewVersion::Here { version: Some(version), news }, cx);
             use_it_quietly(cx);
             true
         }
@@ -273,8 +334,10 @@ pub fn use_it(cx: &mut App) {
     if other_windows(cx) == 0 {
         asked.push(QUIET.into());
     }
+    let is_picked = matches!(cx.global::<NewVersion>(), NewVersion::Here { version: None, .. });
     // It asks this one to go, which puts everything away first.
-    if let Err(error) = start(&asked) {
+    let started = if is_picked { open_choice(&asked) } else { start(&asked) };
+    if let Err(error) = started {
         tracing::error!(%error, "the new version could not be started");
     }
 }
@@ -282,4 +345,32 @@ pub fn use_it(cx: &mut App) {
 /// Draws a view again whenever there is something new to say about it.
 pub fn on_news<T: 'static>(cx: &mut Context<T>) {
     cx.observe_global::<NewVersion>(|_, cx| cx.notify()).detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_notices_which_version_another_program_picks() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        let (old, new, opener) = (at("old.exe"), at("new.exe"), at("opener.exe"));
+        fs::write(&old, "").unwrap();
+        assert!(!picks_another(&opener, &old), "nothing says what to open");
+        let pick = |program: &Path| {
+            let current = serde_json::json!({ "app": { "program": program, "environment": {} }, "home": null });
+            fs::write(at("current.json"), current.to_string()).unwrap();
+        };
+        pick(&old);
+        assert!(!picks_another(&opener, &old));
+        pick(&new);
+        assert!(!picks_another(&opener, &old), "the new one isn't there yet");
+        fs::write(&new, "").unwrap();
+        fs::write(at("changes"), "").unwrap();
+        assert!(!picks_another(&opener, &old), "the home may still change");
+        fs::remove_file(at("changes")).unwrap();
+        assert!(picks_another(&opener, &old));
+        assert!(!picks_another(&opener, &new));
+    }
 }

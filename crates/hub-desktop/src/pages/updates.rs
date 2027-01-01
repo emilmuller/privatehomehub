@@ -180,7 +180,10 @@ impl Updates {
             ),
             NewVersion::Here { version, .. } => (
                 row_icon(Icon::Refresh, cx).text_color(style.colors.accent_text).into_any_element(),
-                format!("App update available: version {version}"),
+                match version {
+                    Some(version) => format!("App update available: version {version}"),
+                    None => "App update available".into(),
+                },
                 "The app restarts and reopens your windows. Otherwise it updates the next time you open it.".into(),
                 Some(
                     Button::new("use-it", "Restart now")

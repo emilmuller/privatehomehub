@@ -364,7 +364,7 @@ flowchart LR
 | `hub-extras` | What the app downloads only when somebody needs it, such as the model that takes noise out of a call. The files are in there as well. |
 | `hub-licenses` | The licenses of our programs and of everything in them that others made |
 | `hub-installer` | `PrivateHomeHubSetup.exe`, the packed app and what unpacks it |
-| `hub-current` | `homehub-current.exe`, which stays in one place and opens the version of the app that is current, and its home if that does not run, on a computer where somebody uses each new version before it is published. `current.json` next to it says which that is. It also keeps the smart home running, and lets it make room while a file named `changes` is there. Shortcuts, pins, notifications and Windows itself start this one (`hub_ui::program`) |
+| `hub-current` | `homehub-current.exe`, which stays in one place and opens the version of the app that is current, and its home if that does not run, on a computer where somebody uses each new version before it is published. `current.json` next to it says which that is. It also keeps the smart home running, and lets it make room while a file named `changes` is there. Shortcuts, pins, notifications and Windows itself start this one (`hub_ui::program`). An app that runs notices another version in `current.json` and offers a restart (`follow_choice` in `updates.rs`) |
 | `hub-publish` | `homehub-release`, which packs and signs a version |
 | `hub-source-code` | Packs the source code into the hub while that is built, and finds in it how something works |
 | `hub-stamp` | Puts the icon and the version into the programs for Windows |

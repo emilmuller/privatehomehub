@@ -57,6 +57,9 @@ uuid.workspace = true
 [target.'cfg(target_os = "windows")'.dependencies]
 tray-icon.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [build-dependencies]
 hub-stamp.workspace = true
 
