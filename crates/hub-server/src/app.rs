@@ -27,6 +27,7 @@ use hub_homes::Homes;
 use hub_index::Index;
 use hub_jobs::Crashes;
 use hub_live::Live;
+use hub_machine::Machine;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
@@ -122,6 +123,7 @@ pub struct App {
     pub wikis: Wikis,
     pub weather: WeatherService,
     pub updates: Updates,
+    pub machine: Machine,
     /// Only for a hub that can.
     pub start_by_itself: Option<Arc<StartByItself>>,
     pub passwords: Arc<PasswordServer>,
@@ -245,6 +247,7 @@ pub fn router(app: &App) -> Router {
         ))
         .merge(hub_atlas::router(gate.clone(), app.atlas.clone()))
         .merge(hub_updates::router(gate.clone(), app.updates.clone()))
+        .merge(hub_machine::router(gate.clone(), app.machine.clone()))
         .merge(hub_updates::open_router(app.updates.clone()))
         .merge(hub_papers::router(gate.clone(), app.papers.clone()))
         .merge(hub_to_dos::router(gate.clone(), app.to_dos.clone()))

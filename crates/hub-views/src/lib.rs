@@ -62,6 +62,7 @@ pub mod hours;
 pub mod house;
 pub mod kinds;
 pub mod locations;
+pub mod machine;
 pub mod mail;
 pub mod map;
 pub mod models;

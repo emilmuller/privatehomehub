@@ -358,6 +358,7 @@ flowchart LR
 | `hub-release` | What a version is, who signed it, and getting it from GitHub, a website or a folder |
 | `hub-keeper` | Keeps the hub running, puts new versions in place and goes back when one does not work. Knows nothing about homes. |
 | `hub-service` | The hub as a service of the computer, with an account of its own that nobody else gets into |
+| `hub-machine` | How busy, full and warm the computer is that the hub runs on, now and during the last day |
 | `hub-updates` | When the hub looks for a new version and installs it, and handing the app its own |
 | `hub-setup` | Puts the app onto this computer, and the hub onto this one or one that is reached with SSH |
 | `hub-extras` | What the app downloads only when somebody needs it, such as the model that takes noise out of a call. The files are in there as well. |

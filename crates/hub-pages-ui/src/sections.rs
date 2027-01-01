@@ -59,7 +59,7 @@ static SETTINGS_FOR: &[(&str, &[Section])] = &[
     ("Apps", &[hub_mail_ui::MAIL_SETTINGS, hub_calendar_ui::CALENDAR_SETTINGS, hub_atlas_ui::MAP_SETTINGS]),
     ("This computer", &[]),
     ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS, hub_chat_ui::COMPUTERS]),
-    ("Your hub", &[ours::YOUR_HOME, hub_activity_ui::ACTIVITY, hub_files_ui::BACKUPS]),
+    ("Your hub", &[ours::YOUR_HOME, hub_activity_ui::ACTIVITY, hub_files_ui::BACKUPS, ours::HUB_COMPUTER]),
 ];
 
 /// The settings of this device below their headings: those that every device has, and its own after them. One of its own

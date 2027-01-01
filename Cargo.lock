@@ -9483,6 +9483,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-machine"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hub-protocol",
+ "hub-web",
+ "jiff 1.1.1",
+ "parking_lot 0.13.0",
+ "sysinfo 0.40.5",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "hub-mail"
 version = "0.1.0"
 dependencies = [
@@ -10685,6 +10699,7 @@ dependencies = [
  "hub-live",
  "hub-local",
  "hub-logos",
+ "hub-machine",
  "hub-mail",
  "hub-media",
  "hub-messages",

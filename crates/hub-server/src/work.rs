@@ -14,6 +14,7 @@ use hub_front::Fronts;
 use hub_home::{Entry, Journal, PrivateHome, PrivateHomes};
 use hub_homes::Homes;
 use hub_jobs::Jobs;
+use hub_machine::Machine;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_papers::Reader;
@@ -85,6 +86,7 @@ pub async fn begin(
     jobs.keep("Posts", app.posts.clone(), Posts::work);
     jobs.keep("Photos", app.sources.clone(), Sources::work);
     jobs.keep("Updates", app.updates.clone(), Updates::work);
+    jobs.keep("Hub computer", app.machine.clone(), Machine::work);
     jobs.keep("Customize", app.features.clone(), Features::work);
     jobs.keep("Other homes", app.homes.clone(), Homes::work);
     jobs.keep("Search", (app.index.clone(), audiences, app.live.clone()), |(index, audiences, live)| {

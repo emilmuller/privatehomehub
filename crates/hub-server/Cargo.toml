@@ -53,6 +53,7 @@ hub-release.workspace = true
 hub-source-code.workspace = true
 hub-to-dos.workspace = true
 hub-updates.workspace = true
+hub-machine.workspace = true
 hub-index.workspace = true
 hub-search-models.workspace = true
 hub-internet.workspace = true

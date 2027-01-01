@@ -2002,6 +2002,15 @@ pub static DEEDS: &[Deed] = &[
         .tells(Tells::Home)
         .open(),
     deed("hub.updates", "GET", "/hub/updates", Looks, "", "Which version the hub has, and whether there is a newer one.").open(),
+    deed(
+        "hub.computer",
+        "GET",
+        "/hub/computer",
+        Looks,
+        "",
+        "The computer that the hub runs on: what it is, how long it has been on, and how busy, full and warm it is, now \
+         and during the last 24 hours. Look here when the hub is slow. Only for administrators.",
+    ),
     deed("hub.look_for_updates", "POST", "/hub/updates/look", Mine, "", "Looks now whether there is a newer version. Only for administrators.")
         .harmless(),
     deed(

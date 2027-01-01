@@ -34,6 +34,7 @@ use hub_keeper::Update;
 use hub_libraries::Libraries;
 use hub_live::{Live, To};
 use hub_logos::Logos;
+use hub_machine::Machine;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
@@ -512,6 +513,7 @@ impl App {
             wikis,
             weather,
             updates,
+            machine: Machine::new(data),
             about,
         };
         this.introduce();

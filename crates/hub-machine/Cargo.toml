@@ -1,0 +1,20 @@
+[package]
+name = "hub-machine"
+description = "How the computer is doing that the hub runs on"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+hub-protocol.workspace = true
+hub-web.workspace = true
+jiff.workspace = true
+parking_lot.workspace = true
+sysinfo = { workspace = true, features = ["disk", "system"] }
+tokio.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
