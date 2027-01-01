@@ -245,6 +245,7 @@ flowchart LR
 | `hub-call-in` | Takes a device into the calls of its hub, at home and elsewhere, and joins chats, hub and the engine for calls |
 | `hub-reach` | Network endpoints that can be found from anywhere, for `hub-bridge` and `hub-away` |
 | `hub-tasks` | Time and tasks, from tokio or from the browser |
+| `hub-events` | Reads the events that a server sends one after another |
 | `hub-http` | Requests over any stream of bytes, with the names of reqwest, for where that cannot go |
 | `hub-in-browser` | The app as a page, for a computer without the app |
 | `hub-web-way` | The way from a page in a browser to its hub: one WebSocket, with the same TLS inside as everywhere else |
@@ -2235,12 +2236,12 @@ Every page of the app also runs here, so whatever it uses needs a version for br
 
 The page can be found by anybody, and the computer may be somebody else's. So a few things are different:
 
-- **The page knows nothing.** It is the same for all homes and names none. Somebody who has not signed in sees no usernames, no pictures and no name of the home. A browser at this stage has a door of its own, behind which there is nothing but the sign-in (`auth::for_strangers`, `approvals::for_strangers`), and few can stand there at once (`Visitors` in `hub-web`).
+- **The page knows nothing.** It is the same for all homes and names none. Somebody who has not signed in sees no usernames, no pictures and no name of the home. A browser at this stage has a door of its own, behind which there is nothing but the sign-in (`auth::for_strangers`, `approvals::for_strangers`), and few can stand there at once (`Visitors` in `hub-web`). What they leave waiting, such as a code, counts for the place that it comes from too, so nobody takes the room of the others.
 - **The answer is always the same** for a username that nobody has, a wrong password and a password that is not good enough for the web.
 - **Easy passwords only work at home.** An address on the internet is found and tried by programs. The app says how hard a password is to guess when somebody chooses it (zxcvbn, `password_meter.rs` in `hub-app`), because the hub never sees one. People with an easy one read about it under **Sign-in and security**, where they can change it.
 - **Guessing gets slower** for each place that it comes from, for each name, and for all browsers together, and each of these apart from the app (`auth.rs`). So a stranger who tries the name of somebody cannot keep them out of the app at home.
 - **Nothing stays.** Keys and token are in the memory of the page and nowhere else. The hub signs a browser out ten minutes after it last heard of it, and twelve hours after the sign-in in any case. The page signs out after 15 minutes without a touch or a key.
-- **A browser can't give anybody lasting access**: no new password, passkeys, PINs, invitations, connected apps, connectors, plugins or connections to other homes (`is_lasting` in `hub-web/src/gate.rs`). The assistant is no way around that: it asks each time before it does such a thing, and takes no yes from a browser (`Job::is_lasting`). It can't hide or turn off notifications about sign-ins either. So a computer that spies on somebody has them for as long as they are there and not for longer.
+- **A browser can't give anybody lasting access**: no new password, passkeys, PINs, invitations, roles, connected apps, connectors, plugins, AI models or connections to other homes (`is_lasting` in `hub-web/src/gate.rs`). It can't stop the backups or delete an account for good either. Whoever adds something that changes the hub decides whether a browser may do it: a test compares all routes with `is_lasting` and `in_browsers.txt` in `hub-agent/src/deeds`. The assistant is no way around that: it asks each time before it does such a thing, and takes no yes from a browser (`Job::is_lasting`). It can't hide or turn off notifications about sign-ins either. So a computer that spies on somebody has them for as long as they are there and not for longer.
 - **The own devices know.** Each browser is in the list of devices, and somebody can sign it out from there.
 
 Whoever would rather not type a password there selects *Approve on another device*. The page shows a code, and somebody types it into the app under **Sign-in and security**. Both work out the same two things from it: what the hub finds the page by, and a key that only the two of them have. With that the app seals the account key, so the hub passes it on and cannot open it (`hub-crypto/src/approval.rs`). The app names the browser and asks before it does that.
@@ -2489,7 +2490,7 @@ Apps that somebody else made come in through a door of their own: a second addre
 
 **Two ways in.** Programs that ask for a username and a password get a password made for them, with 100 bits of randomness, which also works as a bearer token. Others use OAuth 2.1 as MCP 2026-07-28 describes it: they are known by the address of their description (Client ID Metadata Document), prove with PKCE that they are the one who asked, and get tokens for an hour with refresh tokens that work once. If an old refresh token turns up again after more than a minute, it was copied, and the app is disconnected. There is no dynamic registration, because MCP has deprecated it and it lets anybody fill our database.
 
-**Letting an app in** happens in our own app. The page that opens in the browser only shows a code. Whoever types it into Private Home Hub sees which website vouches for the app and chooses what it may do. Nobody ever types the password of the hub into a web page. Somebody could still talk a person into typing a stranger's code, so the screen names the website and says so.
+**Letting an app in** happens in our own app. The page that opens in the browser only shows a code. Whoever types it into Private Home Hub sees which website vouches for the app and chooses what it may do. Nobody ever types the password of the hub into a web page. Somebody could still talk a person into typing a stranger's code, so the screen names the website and says so. The page doesn't say whose hub it is, because anybody on the internet can open it.
 
 ## Security
 

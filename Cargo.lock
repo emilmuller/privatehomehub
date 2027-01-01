@@ -7464,8 +7464,8 @@ name = "hub-ai"
 version = "0.1.0"
 dependencies = [
  "anthropic",
- "eventsource-stream",
  "futures",
+ "hub-events",
  "hub-internet",
  "reqwest",
  "serde",
@@ -8113,13 +8113,13 @@ dependencies = [
  "bytes",
  "data-encoding",
  "dirs 7.0.0",
- "eventsource-stream",
  "futures",
  "gethostname",
  "http",
  "hub-away",
  "hub-crypto",
  "hub-disk",
+ "hub-events",
  "hub-http",
  "hub-map",
  "hub-media",
@@ -8199,11 +8199,11 @@ dependencies = [
  "async-trait",
  "axum",
  "data-encoding",
- "eventsource-stream",
  "futures",
  "http",
  "hub-agent-files",
  "hub-blobs",
+ "hub-events",
  "hub-internet",
  "hub-live",
  "hub-pretend-mcp",
@@ -8592,6 +8592,15 @@ dependencies = [
  "tokio",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "hub-events"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "eventsource-stream",
+ "futures",
 ]
 
 [[package]]

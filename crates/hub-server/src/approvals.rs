@@ -3,16 +3,25 @@
 
 use std::{
     collections::HashMap,
+    net::{IpAddr, SocketAddr},
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
+use axum::{
+    Json, Router,
+    extract::{ConnectInfo, State},
+    http::StatusCode,
+    routing::post,
+};
 use hub_protocol::{
     Bytes, ProblemCode, SignedIn as SignedInReply,
     in_browser::{APPROVAL_LASTS, AnswerBrowser, Approval, AskForApproval, FindBrowser, FoundBrowser},
 };
-use hub_web::{ApiError, SignedIn};
+use hub_web::{
+    ApiError, SignedIn,
+    visitors::{Visit, Visitors},
+};
 use parking_lot::Mutex;
 use tokio::{sync::watch, time::timeout};
 use uuid::Uuid;
@@ -27,7 +36,9 @@ use crate::{
 const NEWS: Duration = Duration::from_secs(20);
 /// A page that does not ask any more is closed.
 const GONE: Duration = Duration::from_secs(60);
+/// As many as there can be pages on which nobody has signed in yet, and a few that are on their way out.
 const MOST: usize = 100;
+const MOST_FROM_ONE_PLACE: usize = 16;
 
 pub fn router() -> Router<App> {
     Router::new().route("/auth/browsers/find", post(find)).route("/auth/browsers/answer", post(answer))
@@ -42,13 +53,15 @@ type Id = [u8; 32];
 
 pub struct Approvals {
     pages: Mutex<HashMap<Id, Page>>,
+    strangers: Visitors,
     /// Somebody at home who tries codes.
     typing: Throttle<Uuid>,
 }
 
 impl Default for Approvals {
     fn default() -> Self {
-        Self { pages: Mutex::default(), typing: Throttle::new(10, Duration::from_secs(60)) }
+        let strangers = Visitors::new(MOST, MOST_FROM_ONE_PLACE);
+        Self { pages: Mutex::default(), strangers, typing: Throttle::new(10, Duration::from_secs(60)) }
     }
 }
 
@@ -57,6 +70,7 @@ struct Page {
     since: Instant,
     asked: Instant,
     answer: watch::Sender<Option<Answer>>,
+    _visit: Visit,
 }
 
 #[derive(Clone)]
@@ -73,7 +87,7 @@ impl Page {
 
 impl Approvals {
     /// The answer for this page, once there is one. A page asks again and again.
-    fn asks(&self, id: Id, device: CheckedDevice) -> Result<watch::Receiver<Option<Answer>>, ApiError> {
+    fn asks(&self, id: Id, device: CheckedDevice, place: IpAddr) -> Result<watch::Receiver<Option<Answer>>, ApiError> {
         let mut pages = self.pages.lock();
         pages.retain(|_, page| page.is_there());
         if let Some(page) = pages.get_mut(&id) {
@@ -83,12 +97,10 @@ impl Approvals {
             page.asked = Instant::now();
             return Ok(page.answer.subscribe());
         }
-        if pages.len() >= MOST {
-            return Err(slow_down());
-        }
+        let visit = self.strangers.enter(place).ok_or_else(slow_down)?;
         let (now, answer) = (Instant::now(), watch::Sender::new(None));
         let hears = answer.subscribe();
-        pages.insert(id, Page { device: device.into(), since: now, asked: now, answer });
+        pages.insert(id, Page { device: device.into(), since: now, asked: now, answer, _visit: visit });
         Ok(hears)
     }
 
@@ -119,10 +131,11 @@ fn id(bytes: &Bytes) -> Result<Id, ApiError> {
 async fn wait(
     State(app): State<App>,
     With(kind): With,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
     Json(body): Json<AskForApproval>,
 ) -> Result<Json<Approval>, ApiError> {
     let id = id(&body.id)?;
-    let mut hears = app.approvals.asks(id, CheckedDevice::new(body.device, kind)?)?;
+    let mut hears = app.approvals.asks(id, CheckedDevice::new(body.device, kind)?, from.ip())?;
     let answer = match timeout(NEWS, hears.wait_for(Option::is_some)).await {
         Ok(Ok(answer)) => answer.clone(),
         Ok(Err(_)) | Err(_) => None,

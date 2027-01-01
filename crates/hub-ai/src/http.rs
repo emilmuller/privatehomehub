@@ -5,7 +5,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use eventsource_stream::Eventsource;
 use futures::{AsyncBufReadExt, StreamExt, TryStreamExt, stream::BoxStream};
 use reqwest::{RequestBuilder, Response};
 use serde::Serialize;
@@ -143,7 +142,7 @@ impl Http {
             Some((Program::LmStudio, own)) => lm_studio::make_room(self, &own, model).await,
             _ => {}
         }
-        let events = self.post(&model.endpoint, path, body).await?.bytes_stream().eventsource();
+        let events = hub_events::events(self.post(&model.endpoint, path, body).await?.bytes_stream());
         Ok(events
             .take_while(|event| {
                 let finished = event.as_ref().is_ok_and(|event| event.data == "[DONE]");

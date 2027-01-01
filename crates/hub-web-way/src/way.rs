@@ -1,10 +1,17 @@
 //! The end of the page.
 
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    time::Duration,
+};
 
 use futures::future::BoxFuture;
 use hub_crypto::away::AwayKey;
-use hub_tasks::timeout;
+use hub_tasks::{sleep, timeout};
 use hub_tls::{Trust, client_config};
 use rustls_pki_types::ServerName;
 use tokio::sync::Mutex;
@@ -18,6 +25,13 @@ use crate::{
 
 /// Long enough for the other side of the world.
 const PATIENCE: Duration = Duration::from_secs(20);
+
+/// The first time, somebody waits in front of the page, and one connection that fails says little: the address may be a
+/// few minutes old, or the hub has just started again. So there are as many more tries as pauses. Later on, whoever needs
+/// something from the hub tries again anyway.
+const PAUSES: [Duration; 3] = [Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2)];
+/// A connection that takes longer may never open, and a new one often does.
+const ONE_TRY: Duration = Duration::from_secs(6);
 
 /// What the hub allows, see `Limits`.
 const MOST: usize = 128;
@@ -35,6 +49,7 @@ pub struct Way {
     tls: TlsConnector,
     device: Option<AwayKey>,
     many: Mutex<Option<Many>>,
+    has_opened: AtomicBool,
 }
 
 impl Way {
@@ -43,7 +58,13 @@ impl Way {
     pub fn new(opens: impl Open, trust: Trust, device: Option<AwayKey>) -> io::Result<Self> {
         let mut tls = client_config(trust).map_err(io::Error::other)?;
         tls.alpn_protocols.clear();
-        Ok(Self { opens: Box::new(opens), tls: Arc::new(tls).into(), device, many: Mutex::default() })
+        Ok(Self {
+            opens: Box::new(opens),
+            tls: Arc::new(tls).into(),
+            device,
+            many: Mutex::default(),
+            has_opened: AtomicBool::new(false),
+        })
     }
 
     /// Bytes to the hub and back.
@@ -71,8 +92,26 @@ impl Way {
         *self.many.lock().await = None;
     }
 
+    async fn open(&self) -> io::Result<Socket> {
+        let mut pauses = PAUSES.into_iter();
+        loop {
+            let opened = timeout(ONE_TRY, self.opens.open()).await;
+            let error = match opened.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into())) {
+                Ok(socket) => {
+                    self.has_opened.store(true, Relaxed);
+                    return Ok(socket);
+                }
+                Err(error) => error,
+            };
+            match pauses.next().filter(|_| !self.has_opened.load(Relaxed)) {
+                Some(pause) => sleep(pause).await,
+                None => return Err(error),
+            }
+        }
+    }
+
     async fn connect(&self) -> Result<Many> {
-        let socket = self.opens.open().await?;
+        let socket = self.open().await?;
         // The key says who this is, and nobody reads the name.
         let name = ServerName::try_from("hub").map_err(io::Error::other)?;
         let mut stream = self.tls.connect(name, socket).await?;

@@ -1,8 +1,12 @@
 //! A page and a hub on one computer, with a WebSocket between them.
 
 use std::{
+    io,
     net::{Ipv4Addr, SocketAddr},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
     time::Duration,
 };
 
@@ -11,9 +15,10 @@ use axum::{
     extract::ws::{WebSocket, WebSocketUpgrade},
     routing::get,
 };
+use futures::{FutureExt, future::BoxFuture};
 use hub_crypto::{away::AwayKey, device::DeviceKey};
 use hub_tls::{HubIdentity, LearnedKey, Trust};
-use hub_web_way::{Elsewhere, Limits, PATH, Way, WayError, Who, receive};
+use hub_web_way::{Elsewhere, Limits, Open, PATH, Socket, Way, WayError, Who, receive};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -108,4 +113,39 @@ async fn only_devices_that_the_hub_knows_get_in() {
     let other = HubIdentity::from_secret(&HubIdentity::generate_secret().unwrap()).unwrap();
     let wrong = Way::new(Elsewhere(address.to_string()), Trust::Only(other.key()), None).unwrap();
     assert!(matches!(wrong.check().await, Err(WayError::Unreachable(_))), "somebody else answers");
+}
+
+/// The network is bad: so many connections fail before one opens.
+struct Bad {
+    fail: Arc<AtomicUsize>,
+    then: Elsewhere,
+}
+
+impl Open for Bad {
+    fn open(&self) -> BoxFuture<'_, io::Result<Socket>> {
+        match self.fail.fetch_update(Relaxed, Relaxed, |left| left.checked_sub(1)) {
+            Ok(_) => async { Err(io::ErrorKind::ConnectionRefused.into()) }.boxed(),
+            Err(_) => self.then.open(),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_connection_that_fails_is_no_reason_to_give_up() {
+    let identity = HubIdentity::from_secret(&HubIdentity::generate_secret().unwrap()).unwrap();
+    let (_hub, address) = Hub::start(&identity).await;
+    let fail = Arc::new(AtomicUsize::new(2));
+    let bad = Bad { fail: fail.clone(), then: Elsewhere(address.to_string()) };
+    let way = Way::new(bad, Trust::Only(identity.key()), None).unwrap();
+    echo(&way, b"hello").await;
+    // Once it has worked, whoever asks hears at once that the hub is gone, and tries again themselves.
+    way.hang_up().await;
+    fail.store(1, Relaxed);
+    assert!(matches!(way.check().await, Err(WayError::Unreachable(_))));
+    echo(&way, b"hello again").await;
+    // Nobody waits forever for a hub that isn't there.
+    let gone = Bad { fail: Arc::new(AtomicUsize::new(usize::MAX)), then: Elsewhere(address.to_string()) };
+    let way = Way::new(gone, Trust::Only(identity.key()), None).unwrap();
+    let gave_up = tokio::time::timeout(Duration::from_secs(10), way.check()).await.unwrap();
+    assert!(matches!(gave_up, Err(WayError::Unreachable(_))));
 }
