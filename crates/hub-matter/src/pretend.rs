@@ -223,6 +223,26 @@ impl Model {
         model
     }
 
+    /// It can turn itself off after some time, and only remembers after how long.
+    pub fn counts_down(mut self) -> Self {
+        self.values.set(1, 6, 0xFFFC, Value::Uint(1));
+        self.values.set(1, 6, 0x4001, Value::Uint(0));
+        self.commands.push((1, 6, 0x42));
+        let mut before = self.does.take();
+        self.does = Some(Box::new(move |order, values| {
+            if (order.cluster, order.command) != (6, 0x42) {
+                return before.as_mut()?(order, values);
+            }
+            let only_when_on = order.fields.field(0) == Some(&Value::Uint(1));
+            if values.get(1, 6, 0) == &Value::Bool(true) || !only_when_on {
+                values.set(1, 6, 0, true.into());
+                values.set(1, 6, 0x4001, order.fields.field(1).cloned()?);
+            }
+            Some(None)
+        }));
+        self
+    }
+
     /// A lamp that can be dimmed and be warmer or cooler, as endpoint 1. It is on.
     pub fn lamp(name: &str) -> Self {
         let mut model = Self::switched(name, 0x010C);

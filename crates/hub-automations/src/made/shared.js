@@ -2314,7 +2314,7 @@ var OwnKeep = class {
 	#letGo;
 	#outer = currentRun();
 	#file = currentFile();
-	constructor(state, wanted, { label, byHand }) {
+	constructor(state, wanted, { label, byHand, failSafe }) {
 		refuseInComputed("keep");
 		this.label = label;
 		this.state = state;
@@ -2322,6 +2322,7 @@ var OwnKeep = class {
 		const claim = claimOf(state);
 		const at = fileAt((/* @__PURE__ */ new Error()).stack);
 		let tell;
+		if (failSafe && claim?.state !== "isOn") throw new Error("failSafe is only for the isOn of a device that is not virtual");
 		if (claim) {
 			const id = ++claims;
 			const of = {
@@ -2329,7 +2330,8 @@ var OwnKeep = class {
 				...at && { at },
 				row: claim.row,
 				state: claim.state,
-				...byHand && { byHand: howLong(byHand) }
+				...byHand && { byHand: howLong(byHand) },
+				...failSafe && { failSafe }
 			};
 			tell = (value, isKnown) => host().claim(id, of, !isKnown ? void 0 : value === void 0 ? null : claim.order(value));
 			this.#letGo = () => host().letGo(id);

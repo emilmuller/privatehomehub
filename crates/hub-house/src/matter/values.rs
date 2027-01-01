@@ -27,6 +27,9 @@ fn closed(at: Attribute) -> Option<&'static str> {
     known.map(|(_, name)| *name)
 }
 
+/// How long it's still on or off. Some devices say that ten times a second, and nobody looks at it later.
+const COUNTS_DOWN: [(u32, u32); 2] = [(cluster::ON_OFF, 0x4001), (cluster::ON_OFF, 0x4002)];
+
 /// The frequency of the mains.
 const FREQUENCY: (u32, u32) = (cluster::POWER, 0xE);
 
@@ -226,7 +229,7 @@ fn series(device: &str, key: String, unit: Option<Unit>, lasts: Lasts) -> Series
 /// What goes into the history when a device says something.
 pub fn readings(device: &str, said: &Said) -> Vec<(Series, Reading)> {
     let at = said.attribute;
-    if !is_shown(at) {
+    if !is_shown(at) || COUNTS_DOWN.contains(&(at.cluster, at.attribute)) {
         return Vec::new();
     }
     // The version of a device is the same when it comes back, and its temperature isn't.

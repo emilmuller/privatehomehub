@@ -5,7 +5,7 @@ import type { Host } from "../src/inside.ts";
 import type { Command, Row, Shown } from "../src/host.ts";
 
 export const ordered: { row: string; command: Command; origin?: { file: string; at?: string } | undefined }[] = [];
-export const claims = new Map<number, { file: string; row: string; state: string; wanted: Command | null | undefined }>();
+export const claims = new Map<number, { file: string; row: string; state: string; byHand?: number | string; failSafe?: "off"; wanted: Command | null | undefined }>();
 export const published = new Map<string, Row>();
 export const values = new Map<string, Shown[]>();
 export const saved = new Map<string, Record<string, unknown>>();

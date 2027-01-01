@@ -10,7 +10,7 @@ use std::{
 use hub_automations::Origin;
 use hub_history::{History, HistoryError, Kind, Moment, Reading, Series};
 use hub_house_line::{News, OPEN_FILES, Row};
-use hub_matter::{Clock, Contact, Controller, Happened as Event, Heard, Said, State, Value};
+use hub_matter::{Clock, Contact, Controller, Happened as Event, Heard, MatterError, Said, State, Value};
 use hub_protocol::house::{
     AUTOMATIC, AskGraph, ByHand, Command, Contact as ContactNow, ContactState, Fact, Graph, GraphColumn, GraphKind,
     GraphMoment, Happened, Inside, MOST_COLUMNS,
@@ -748,19 +748,41 @@ impl SmartHome {
         }
         let Some(matter) = self.0.matter.read().clone() else { return refused("The smart home is still starting") };
         for order in orders {
-            let done = match order {
-                Order::Command { endpoint, cluster, command, fields, is_timed } => matter
-                    .devices
-                    .command((node, endpoint, cluster, command), fields, is_timed)
-                    .await
-                    .map(drop::<Value>),
-                Order::Write(attribute, value) => matter.devices.write(node, vec![(attribute, value)]).await,
-            };
-            if let Err(error) = done {
+            if let Err(error) = carry_out(&matter, node, order).await {
                 return refused(format!("{name}: {error}"));
             }
         }
         Ok(())
+    }
+
+    /// A device that is on turns itself off after this time, unless it hears this again until then. Fails if it can't do
+    /// that. One that doesn't answer hears it the next time.
+    pub(crate) async fn turns_off_alone(&self, row: &str, time: Duration) -> Result<(), SmartHomeError> {
+        let Some((id, endpoint)) = part_of(row) else { return Ok(()) };
+        let cannot = |name: &str| refused(format!("{name} can't turn itself off, so it stays on if the hub stops"));
+        let (node, order) = {
+            let devices = self.0.devices.lock();
+            let Some(device) = devices.get(&id) else {
+                let guest = self.0.guests.all.lock().get(&id).map(|guest| guest.known.guest.row.name.clone());
+                return guest.map_or(Ok(()), |name| cannot(&name));
+            };
+            let Some(order) = matter::stays_on(&device.values, endpoint, time) else { return cannot(&device.known.name) };
+            (device.known.node, order)
+        };
+        let Some(matter) = self.0.matter.read().clone() else { return Ok(()) };
+        if let Err(error) = carry_out(&matter, node, order).await {
+            tracing::debug!(%error, row, "A device hasn't heard that it may stay on");
+        }
+        Ok(())
+    }
+}
+
+async fn carry_out(matter: &Matter, node: u64, order: Order) -> Result<(), MatterError> {
+    match order {
+        Order::Command { endpoint, cluster, command, fields, is_timed } => {
+            matter.devices.command((node, endpoint, cluster, command), fields, is_timed).await.map(drop::<Value>)
+        }
+        Order::Write(attribute, value) => matter.devices.write(node, vec![(attribute, value)]).await,
     }
 }
 

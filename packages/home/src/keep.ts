@@ -25,6 +25,14 @@ export interface KeepOptions {
    * for a lamp that was turned on, and until the next change for one that was turned off and for blinds.
    */
   byHand?: Time | TimeOfDay | "next change";
+  /**
+   * For a heater, and whatever else must not stay on when nobody controls it. Only for `isOn`. The device goes off when
+   * the rule can't tell for 15 minutes what it should do, for example because a sensor doesn't answer. And it turns itself
+   * off within half an hour after the hub has stopped, lost the connection to it, or the automation doesn't work any more.
+   * As soon as everything works again, the rule decides again. Most plugs and lamps can turn themselves off. If one can't,
+   * the hub says so.
+   */
+  failSafe?: "off";
 }
 
 function howLong(byHand: NonNullable<KeepOptions["byHand"]>): number | string {
@@ -52,7 +60,7 @@ export class OwnKeep implements Keep, Cancellable {
   readonly #outer = currentRun();
   readonly #file = currentFile();
 
-  constructor(state: Keepable<never>, wanted: () => unknown, { label, byHand }: KeepOptions) {
+  constructor(state: Keepable<never>, wanted: () => unknown, { label, byHand, failSafe }: KeepOptions) {
     refuseInComputed("keep");
     this.label = label;
     this.state = state;
@@ -60,9 +68,10 @@ export class OwnKeep implements Keep, Cancellable {
     const claim = claimOf(state);
     const at = fileAt(new Error().stack);
     let tell: (value: unknown, isKnown: boolean) => void;
+    if (failSafe && claim?.state !== "isOn") throw new Error("failSafe is only for the isOn of a device that is not virtual");
     if (claim) {
       const id = ++claims;
-      const of = { file: this.#file?.name ?? "", ...(at && { at }), row: claim.row, state: claim.state, ...(byHand && { byHand: howLong(byHand) }) };
+      const of = { file: this.#file?.name ?? "", ...(at && { at }), row: claim.row, state: claim.state, ...(byHand && { byHand: howLong(byHand) }), ...(failSafe && { failSafe }) };
       tell = (value, isKnown) => host().claim(id, of, !isKnown ? undefined : value === undefined ? null : claim.order(value));
       this.#letGo = () => host().letGo(id);
     } else {

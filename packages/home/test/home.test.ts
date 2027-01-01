@@ -114,6 +114,14 @@ test("a keep claims a state, and lets go of it with its file", () => {
   assert.deepEqual(because, []);
 });
 
+test("a keep can say how long a hand counts, and what is safe", () => {
+  hear([lamp(false)]);
+  const it = deviceAs("sofaLamp") as DimmableLight;
+  run("warm", () => ({ rule: keep(it.isOn, () => true, { byHand: "30 min", failSafe: "off" }) }));
+  assert.deepEqual([...claims.values()].map(({ byHand, failSafe }) => [byHand, failSafe]), [[1_800_000, "off"]]);
+  assert.throws(() => keep(it.level, () => percent(40), { failSafe: "off" }), /only for the isOn/);
+});
+
 test("a file goes on after a restart where it was", () => {
   let runs = 0;
   const file = () => {

@@ -124,6 +124,7 @@ impl Around for Stage {
             None => drop(all.remove(name)),
         }
     }
+    fn stay_on(&self, _: &str, _: &str, _: Duration) {}
     fn by_hand(&self, _: &str, _: Option<ByHand>) {}
     fn tell(&self, file: &str, whom: &str, words: &str) {
         self.wanted.lock().messages.push((file.into(), whom.into(), words.into()));

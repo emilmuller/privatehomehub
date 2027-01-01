@@ -300,6 +300,14 @@ interface KeepOptions {
    * for a lamp that was turned on, and until the next change for one that was turned off and for blinds.
    */
   byHand?: Time | TimeOfDay | "next change";
+  /**
+   * For a heater, and whatever else must not stay on when nobody controls it. Only for `isOn`. The device goes off when
+   * the rule can't tell for 15 minutes what it should do, for example because a sensor doesn't answer. And it turns itself
+   * off within half an hour after the hub has stopped, lost the connection to it, or the automation doesn't work any more.
+   * As soon as everything works again, the rule decides again. Most plugs and lamps can turn themselves off. If one can't,
+   * the hub says so.
+   */
+  failSafe?: "off";
 }
 /** Something whose state can be kept: a state of a device, or a value of the home's own. */
 interface Keepable<T> {

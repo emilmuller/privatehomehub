@@ -1756,6 +1756,16 @@ pub static DEEDS: &[Deed] = &[
     )
     .open(),
     deed(
+        "house.dismiss_old",
+        "DELETE",
+        "/house/automations/old/{id}",
+        Shared,
+        "{ id: id from open_automations }",
+        "Takes an automation from Home Assistant that waits off the list, when people don't want it here. One that you have \
+         written anew goes by itself, see `replaces` of save_automation. Undo it with changes.undo.",
+    )
+    .open(),
+    deed(
         "house.set_own",
         "POST",
         "/house/automations/{id}/devices/{device}/do",

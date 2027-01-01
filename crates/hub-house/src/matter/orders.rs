@@ -1,5 +1,7 @@
 //! What to tell a Matter device so that it does what a person wants.
 
+use std::time::Duration;
+
 use hub_matter::{Attribute, Value};
 use hub_protocol::house::Command;
 
@@ -37,6 +39,21 @@ pub fn orders(values: &Values, endpoint: u16, command: &Command, stays_off: bool
         Order::Command { cluster, .. } | Order::Write(Attribute { cluster, .. }, _) => values.has(endpoint, *cluster),
     });
     orders
+}
+
+/// Has a part that is on turn itself off after this time, unless it hears this again until then. None if it can't.
+pub fn stays_on(values: &Values, endpoint: u16, time: Duration) -> Option<Order> {
+    /// It can count down.
+    const LIGHTING: u32 = 0;
+    const ON_WITH_TIMED_OFF: u32 = 0x42;
+    let part = Part { values, endpoint, stays_off: false };
+    values.can(endpoint, cluster::ON_OFF, LIGHTING).then(|| {
+        // In tenths of a second.
+        let time = (time.as_secs() * 10).min(0xFFFE);
+        // The first one says that one that is off stays off.
+        let fields = [(0, 1), (1, time), (2, 0)].map(|(field, value)| (field, Value::Uint(value)));
+        part.tell(cluster::ON_OFF, ON_WITH_TIMED_OFF, Value::Struct(fields.to_vec()))
+    })
 }
 
 /// The same, for a device that has whatever it needs for that.

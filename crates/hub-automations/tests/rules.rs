@@ -32,6 +32,9 @@ impl Around for Home {
         let words = format!("{}{to}{}", command.name, if stays_off { ", stays off" } else { "" });
         self.0.lock().unwrap().ordered.push((id, row, words, origin));
     }
+    fn stay_on(&self, _: &str, row: &str, time: Duration) {
+        self.0.lock().unwrap().notes.push(format!("{row} for {} min", time.as_secs() / 60));
+    }
     fn publish(&self, _: &str, rows: Vec<Row>, _: Vec<Shown>) {
         self.0.lock().unwrap().published.extend(rows.into_iter().map(|row| (row.key.clone(), row)));
     }

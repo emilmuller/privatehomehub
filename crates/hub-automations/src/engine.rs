@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Around, Order,
-    claims::{Aspect, ByHand, ClaimId, Claims, Hand, HowLong, Of, Place, ToTell, Until, Wish, are_same},
+    claims::{Aspect, ByHand, ClaimId, Claims, FailSafe, Hand, HowLong, Of, Place, ToTell, Until, Wish, are_same},
     group::{Before, Broken, Did, Group},
     time::Time,
 };
@@ -30,6 +30,12 @@ const HANDS: &str = "hands";
 const EFFECT: Duration = Duration::from_secs(15);
 /// The same for blinds and gates, which take their time.
 const EFFECT_OF_COVERS: Duration = Duration::from_secs(120);
+/// How long a device stays on without the hub, or without its rule, if that is fail-safe. It hears in time that it may go on,
+/// also if one or two of these messages are lost.
+const STAYS_ON: Duration = Duration::from_secs(30 * 60);
+const AGAIN: Duration = Duration::from_secs(10 * 60);
+/// How long it's off before it's told to go on again. One that turns itself off because it's too hot must not blink.
+const OFF_FOR: Duration = Duration::from_secs(5 * 60);
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
 
@@ -215,6 +221,18 @@ struct Resting {
     until: Instant,
 }
 
+/// A part of a device that doesn't stay on without the hub.
+struct Watched {
+    /// Of the rule that says so.
+    place: Place,
+    file: String,
+    is_on: bool,
+    /// When to look at it again.
+    next: Instant,
+    /// Since when the file doesn't work.
+    broken_since: Option<Instant>,
+}
+
 pub(crate) struct Engine<A> {
     around: Rc<A>,
     time: Time,
@@ -244,6 +262,8 @@ pub(crate) struct Engine<A> {
     last_order: u64,
     /// What the devices are told at the end of this round.
     to_tell: Vec<ToSend>,
+    /// The parts of devices that don't stay on without the hub.
+    watched: BTreeMap<String, Watched>,
     last_group: u64,
     /// For questions about the library.
     librarian: Option<Group>,
@@ -282,6 +302,7 @@ impl<A: Around> Engine<A> {
             by_hand: BTreeMap::new(),
             last_order: 0,
             to_tell: Vec::new(),
+            watched: BTreeMap::new(),
             last_group: 0,
             librarian: None,
         }
@@ -306,6 +327,7 @@ impl<A: Around> Engine<A> {
     pub fn next(&self) -> Option<Instant> {
         let look = self.is_told.then(|| self.claims.next_look(self.time.now(), self.time.clock())).flatten();
         let next = self.groups.iter().filter_map(Group::next_timer).chain(look);
+        let next = next.chain(self.watched.values().map(|watched| watched.next));
         next.chain(self.resting.iter().map(|resting| resting.until)).min()
     }
 
@@ -315,14 +337,87 @@ impl<A: Around> Engine<A> {
         self.each(|group| group.wake(now));
         // Until the files are there, nobody would hear that something set by hand is over.
         if self.is_told {
-            self.claims.look(now, self.time.clock());
+            for (row, file) in self.claims.look(now, self.time.clock()) {
+                let words = "is off to be safe, because a sensor doesn't answer";
+                self.around.log(Some(&file), true, &format!("{} {words}", self.name_of(&row)));
+            }
         }
         let (over, rest) = std::mem::take(&mut self.resting).into_iter().partition(|resting| resting.until <= now);
         self.resting = rest;
         for Resting { files, .. } in over {
             self.start(files);
         }
+        self.watch(now);
         self.settle();
+    }
+
+    /// A heater must not stay on when nobody controls it any more. So a device with such a rule only stays on for a while,
+    /// and hears in time that it may go on. One that went off because the hub was gone for longer goes on again.
+    fn watch(&mut self, now: Instant) {
+        let mut before = std::mem::take(&mut self.watched);
+        for FailSafe { place, file, may_be_on } in self.claims.fail_safe() {
+            let Some(is_on) = self.is_on(&place.row) else { continue };
+            let known = before.remove(&place.row).filter(|known| known.is_on == is_on).map(|known| known.next);
+            let next = match known {
+                Some(next) if next > now => next,
+                // It may have only just been told to go on.
+                None if !is_on => now + OFF_FOR,
+                _ if is_on => {
+                    if may_be_on {
+                        self.around.stay_on(&file, &place.row, STAYS_ON);
+                    }
+                    now + AGAIN
+                }
+                _ => {
+                    self.claims.is_off(&place);
+                    now + OFF_FOR
+                }
+            };
+            self.watched.insert(place.row.clone(), Watched { place, file, is_on, next, broken_since: None });
+        }
+        // No rule says so any more, and the device is still on.
+        for (row, mut watched) in before.into_iter().filter(|(_, watched)| watched.is_on) {
+            if self.is_on(&row) != Some(true) {
+                continue;
+            }
+            if self.is_broken(&watched.file) {
+                let since = *watched.broken_since.get_or_insert(now);
+                watched.next = since + STAYS_ON;
+                if watched.next <= now {
+                    watched.next = now + AGAIN;
+                    let words = "is off to be safe, because this automation doesn't work";
+                    self.around.log(Some(&watched.file), true, &format!("{} {words}", self.name_of(&row)));
+                    let (command, origin) = (Command::new("off"), Origin { file: watched.file.clone(), at: None });
+                    let waits = Waits::Keep(watched.place.clone());
+                    self.to_tell.push(ToSend { row: row.clone(), command, stays_off: false, waits, origin: Some(origin) });
+                }
+            } else if watched.next <= now {
+                // Somebody has changed or deleted the automation. What it turned on stays as it is, like with any other.
+                self.around.stay_on(&watched.file, &row, STAYS_ON);
+                watched.next = now + AGAIN;
+            }
+            self.watched.insert(row, watched);
+        }
+    }
+
+    fn row(&self, key: &str) -> Option<&Row> {
+        self.devices.values().flat_map(|told| &told.rows).find(|row| row.key == key)
+    }
+
+    /// Whether a part of a device is on, if it answers.
+    fn is_on(&self, row: &str) -> Option<bool> {
+        self.row(row).filter(|row| row.reachable)?.is_on
+    }
+
+    fn name_of(&self, row: &str) -> &str {
+        self.row(row).map_or("A device", |row| &row.name)
+    }
+
+    /// A file that should run, but doesn't.
+    fn is_broken(&self, file: &str) -> bool {
+        self.circles.contains_key(file)
+            || self.resting.iter().flat_map(|resting| &resting.files).any(|resting| resting.name == file)
+            || self.groups.iter().any(|group| group.problems.iter().any(|(broken, _)| broken == file))
     }
 
     pub fn take(&mut self, what: Do) {
@@ -812,6 +907,8 @@ impl<A: Around> Engine<A> {
                     state: String,
                     #[serde(default, rename = "byHand")]
                     by_hand: Option<HowLong>,
+                    #[serde(default, rename = "failSafe")]
+                    fail_safe: Option<String>,
                 }
                 let (number, of, wanted) = (next().as_u64().unwrap_or_default(), next(), next());
                 let Some(of) = read::<Asked>(of) else { return };
@@ -822,7 +919,8 @@ impl<A: Around> Engine<A> {
                 };
                 let order = (self.files.iter().position(|file| file.name == of.file).unwrap_or(usize::MAX), number);
                 let place = Place { row: of.row, state: of.state };
-                let of = Of { file: of.file, at: of.at, by_hand: of.by_hand };
+                let is_fail_safe = of.fail_safe.is_some();
+                let of = Of { file: of.file, at: of.at, by_hand: of.by_hand, is_fail_safe };
                 self.claims.set(ClaimId { group, number }, order, of, place, wish, self.time.now());
             }
             "letGo" => self.claims.let_go(ClaimId { group, number: next().as_u64().unwrap_or_default() }),
@@ -1022,7 +1120,172 @@ fn groups(files: &[RuleFile]) -> (Vec<Vec<RuleFile>>, BTreeMap<String, String>) 
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::Map;
+
     use super::*;
+
+    /// Writes down what devices are told.
+    #[derive(Clone, Default)]
+    struct Heard(Arc<Mutex<Vec<String>>>);
+
+    impl Around for Heard {
+        fn order(&self, order: Order) {
+            self.0.lock().unwrap().push(order.command.name);
+        }
+        fn stay_on(&self, file: &str, row: &str, time: Duration) {
+            self.0.lock().unwrap().push(format!("{file}: {row} for {} min", time.as_secs() / 60));
+        }
+        fn publish(&self, _: &str, _: Vec<Row>, _: Vec<Shown>) {}
+        fn withdraw(&self, _: &str, _: &[String]) {}
+        fn saved(&self, _: &str) -> Map<String, Value> {
+            Map::new()
+        }
+        fn save(&self, _: &str, _: &str, _: Option<Value>) {}
+        fn by_hand(&self, _: &str, _: Option<ByHand>) {}
+        fn tell(&self, _: &str, _: &str, _: &str) {}
+        fn log(&self, file: Option<&str>, _: bool, words: &str) {
+            self.0.lock().unwrap().push(format!("{}! {words}", file.unwrap_or_default()));
+        }
+        fn offset(&self, _: i64) -> i32 {
+            0
+        }
+    }
+
+    /// Runs one file while time is only played.
+    struct Evening {
+        heard: Heard,
+        time: Time,
+        engine: Engine<Heard>,
+    }
+
+    impl Evening {
+        fn new(file: RuleFile, devices: Vec<Told>) -> Self {
+            let (heard, time) = (Heard::default(), Time::played(0));
+            let mut engine = Engine::new(heard.clone(), time.clone());
+            engine.take(Do::Hear(devices));
+            engine.take(Do::Files(vec![file]));
+            engine.go_on();
+            Self { heard, time, engine }
+        }
+
+        /// A device says something else.
+        fn hear(&mut self, device: Told) -> Vec<String> {
+            self.engine.take(Do::Hear(vec![device]));
+            self.engine.go_on();
+            self.told()
+        }
+
+        /// What devices were told until this minute.
+        fn until(&mut self, minute: i64) -> Vec<String> {
+            let end = minute * 60_000;
+            while let Some(next) = self.engine.next().map(|at| self.time.clock_at(at)).filter(|next| *next <= end) {
+                self.time.jump(next);
+                self.engine.go_on();
+            }
+            self.time.jump(end);
+            self.told()
+        }
+
+        fn told(&mut self) -> Vec<String> {
+            for order in self.engine.orders.keys().copied().collect::<Vec<_>>() {
+                self.engine.take(Do::Answered { order, problem: None });
+            }
+            std::mem::take(&mut *self.heard.0.lock().unwrap())
+        }
+    }
+
+    fn switch(name: &str, is_on: bool, reachable: bool) -> Told {
+        let row = Row {
+            key: format!("{name}/1"),
+            name: name.into(),
+            kind: DeviceKind::Switch,
+            is_on: Some(is_on),
+            can: vec!["on".into(), "off".into()],
+            reachable,
+            ..Row::default()
+        };
+        Told { id: name.into(), name: name.into(), known_as: name.into(), rows: vec![row] }
+    }
+
+    const STAYS: &str = "warm: heater/1 for 30 min";
+
+    /// A heater that is on while the window is closed.
+    fn heater(rest_of_file: &str) -> Evening {
+        let code = format!(
+            "import {{ keep }} from \"home\";\nimport {{ heater, window }} from \"devices\";\n\
+            keep(heater.isOn, () => !window.isOn(), {{ failSafe: \"off\" }});\n{rest_of_file}"
+        );
+        let file = RuleFile {
+            name: "warm".into(),
+            version: "1".into(),
+            code,
+            devices: vec!["heater".into(), "window".into()],
+            ..RuleFile::default()
+        };
+        let mut evening = Evening::new(file, vec![switch("heater", false, true), switch("window", false, true)]);
+        assert_eq!(evening.told(), ["on"]);
+        // It hears that it may stay on, and then again and again.
+        assert_eq!(evening.hear(switch("heater", true, true)), [STAYS]);
+        assert!(evening.until(9).is_empty());
+        assert_eq!(evening.until(20), [STAYS, STAYS]);
+        evening
+    }
+
+    #[test]
+    fn a_heater_does_not_stay_on_without_the_hub() {
+        let mut evening = heater("");
+        assert!(evening.hear(switch("heater", true, false)).is_empty());
+        assert!(evening.until(80).is_empty());
+        // It turned itself off, and goes on again, but not at once.
+        assert!(evening.hear(switch("heater", false, true)).is_empty());
+        assert!(evening.until(84).is_empty());
+        assert_eq!(evening.until(85), ["on"]);
+        assert_eq!(evening.hear(switch("heater", true, true)), [STAYS]);
+        evening.until(86);
+        // Somebody turns it off, and that is how it stays.
+        assert!(evening.hear(switch("heater", false, true)).is_empty());
+        assert!(evening.until(200).is_empty());
+    }
+
+    #[test]
+    fn a_heater_goes_off_when_a_sensor_is_silent() {
+        let mut evening = heater("");
+        assert!(evening.hear(switch("window", false, false)).is_empty());
+        assert_eq!(evening.until(34), [STAYS]);
+        assert_eq!(evening.until(35), ["warm! heater is off to be safe, because a sensor doesn't answer", "off"]);
+        // It didn't hear that, and then it isn't told that it may stay on either.
+        assert!(evening.until(60).is_empty());
+        assert!(evening.hear(switch("heater", false, true)).is_empty());
+        assert!(evening.until(90).is_empty());
+        assert_eq!(evening.hear(switch("window", false, true)), ["on"]);
+    }
+
+    #[test]
+    fn a_heater_goes_off_when_its_automation_breaks() {
+        let mut evening = heater("");
+        // It has broken several times before, so it rests for an hour.
+        evening.engine.rests.insert("warm".into(), LONGEST_REST);
+        let group = evening.engine.groups.remove(0);
+        evening.engine.rest(group, Broken("No memory left".into()));
+        evening.engine.go_on();
+        assert_eq!(evening.until(49), ["warm! No memory left"]);
+        let words = "warm! heater is off to be safe, because this automation doesn't work";
+        assert_eq!(evening.until(50), [words, "off"]);
+        assert!(evening.hear(switch("heater", false, true)).is_empty());
+        assert!(evening.until(79).is_empty());
+        assert_eq!(evening.until(80), ["on"]);
+    }
+
+    #[test]
+    fn a_heater_stays_on_when_somebody_deletes_its_automation() {
+        let mut evening = heater("");
+        evening.engine.take(Do::Files(Vec::new()));
+        assert_eq!(evening.until(30), [STAYS]);
+        assert!(evening.hear(switch("heater", false, true)).is_empty());
+        assert!(evening.until(90).is_empty());
+    }
 
     #[test]
     fn how_long_something_holds_that_was_set_by_hand() {

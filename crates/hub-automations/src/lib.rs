@@ -20,6 +20,8 @@ pub use engine::{Automations, Origin, Shown, Told};
 pub use hub_house_line::{FileNow, RuleFile};
 pub use past::{Offset, Past, Played, PlayedMessage, PlayedRow, Then, play};
 
+use std::time::Duration;
+
 use hub_house_line::Row;
 use hub_protocol::house::Command;
 use serde_json::{Map, Value};
@@ -40,6 +42,9 @@ pub struct Order {
 pub trait Around: Send + 'static {
     /// Has a device do something. How it went goes to [`Automations::answered`].
     fn order(&self, order: Order);
+    /// Has a device that is on turn itself off after this time, unless it hears this again until then. The file is that of
+    /// the rule that wants it.
+    fn stay_on(&self, file: &str, row: &str, time: Duration);
     /// A virtual device or a value of the home is there, or has changed. The rows are the parts of one device.
     fn publish(&self, file: &str, rows: Vec<Row>, values: Vec<Shown>);
     fn withdraw(&self, file: &str, keys: &[String]);

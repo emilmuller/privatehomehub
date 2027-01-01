@@ -1,6 +1,10 @@
 //! The smart home with devices that only exist in memory. They speak real Matter.
 
-use std::{collections::BTreeMap, path::Path, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use data_encoding::BASE64;
 use hub_house::{Around, Matter, Moves, Node, SmartHome};
@@ -37,7 +41,15 @@ impl Home {
     fn open(folder: &Path, names: &[(u64, &str)]) -> Self {
         let filter = tracing_subscriber::EnvFilter::from_default_env();
         let _ = tracing_subscriber::fmt().with_env_filter(filter).with_test_writer().try_init();
-        let home = SmartHome::open(folder).unwrap();
+        // What one before it has begun ends a moment after it.
+        let begun = Instant::now();
+        let home = loop {
+            match SmartHome::open(folder) {
+                Ok(home) => break home,
+                Err(error) => assert!(begun.elapsed() < Duration::from_secs(10), "{error}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
         let moves = names.iter().map(|(node, name)| (*node, Moves { name: (*name).into(), room: None }));
         home.take_over(&moves.collect()).unwrap();
         let (network, wire) = Network::new();
@@ -536,6 +548,40 @@ keep(sofaLamp.isOn, evening);"#;
 }
 
 /// A lamp or a sensor that a plugin brings, as the hub says it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_heater_turns_itself_off_without_the_hub() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = Home::open(folder.path(), &[(7, "Heater"), (8, "Old heater")]);
+    home.home.start_rules().unwrap();
+    let _plugs = [
+        home.add(7, Model::switched("Plug", PLUG).counts_down()),
+        home.add(8, Model::switched("Old plug", PLUG)),
+    ];
+    let heater = home.until("Heater", |row| row.reachable).await;
+    home.until("Old heater", |row| row.reachable).await;
+    const WARM: &str = r#"import { keep } from "home";
+import { heater, oldHeater } from "devices";
+keep(heater.isOn, () => true, { failSafe: "off" });
+keep(oldHeater.isOn, () => true, { failSafe: "off" });"#;
+    home.home.set_rules(vec![rule("warm", &["heater", "oldHeater"], WARM)]).unwrap();
+    home.until("Heater", |row| row.is_on == Some(true)).await;
+    home.until("Old heater", |row| row.is_on == Some(true)).await;
+    let heard = timeout(Duration::from_secs(20), async {
+        loop {
+            let inside = home.home.look(id(&heater)).unwrap();
+            let time = inside.values.iter().find(|value| value.key == "1/6/16385").map(|value| value.value.clone());
+            let lines = home.home.rules_now().await.unwrap().lines;
+            let problem = lines.iter().find(|line| line.is_problem).map(|line| line.words.clone());
+            if let (Some(time), Some(problem)) = (time.filter(|time| time.as_f64() > Some(0.)), problem) {
+                return (time, problem);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    let wanted = (json!(1_800.), "Old heater can't turn itself off, so it stays on if the hub stops".to_owned());
+    assert_eq!(heard.await.unwrap(), wanted);
+}
+
 fn guest(id: u128, name: &str, row: serde_json::Value) -> Guest {
     let row = Row { name: name.into(), ..serde_json::from_value(row).unwrap() };
     Guest { id: Uuid::from_u128(id), row, through: "MELCloud".into() }

@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 /// Sensors drop out for a moment now and then, and after a start none of them has said anything yet. A lamp must not turn
 /// off and on again because of that, so a wish stays for this long after nobody knows any more.
 const PATIENCE: Duration = Duration::from_secs(180);
+/// A heater that is off for no reason is a nuisance too, and after a start some sensors need minutes.
+const PATIENCE_IF_FAIL_SAFE: Duration = Duration::from_secs(900);
 const LONGEST_SLEEP: Duration = Duration::from_secs(600);
 
 /// A state of a part of a device, such as whether a lamp is on.
@@ -165,6 +167,23 @@ pub(crate) struct Of {
     pub file: String,
     pub at: Option<String>,
     pub by_hand: Option<HowLong>,
+    /// The device goes off when nobody knows what it should do, and doesn't stay on without the hub.
+    pub is_fail_safe: bool,
+}
+
+impl Of {
+    fn patience(&self) -> Duration {
+        if self.is_fail_safe { PATIENCE_IF_FAIL_SAFE } else { PATIENCE }
+    }
+}
+
+/// A device that doesn't stay on without the hub.
+pub(crate) struct FailSafe {
+    pub place: Place,
+    /// The file that says so.
+    pub file: String,
+    /// The rules don't want it to be off, or somebody has turned it on by hand.
+    pub may_be_on: bool,
 }
 
 #[derive(Debug)]
@@ -365,6 +384,24 @@ impl Claims {
         missing.map(|(place, (claim, command))| ToTell::new(place.clone(), claim, command)).collect()
     }
 
+    pub fn fail_safe(&self) -> Vec<FailSafe> {
+        let of = |(place, claims): (&Place, &Vec<Claim>)| {
+            let file = claims.iter().find(|claim| claim.of.is_fail_safe)?.of.file.clone();
+            let should_be_off = decides(claims).is_some_and(|(_, command)| command.name == "off");
+            Some(FailSafe { place: place.clone(), file, may_be_on: !should_be_off || self.hands.contains_key(place) })
+        };
+        self.by_place.iter().filter_map(of).collect()
+    }
+
+    /// A device is off although it should be on, and nobody has set it by hand. It hears that again.
+    pub fn is_off(&mut self, place: &Place) {
+        let claims = self.by_place.get(place).map(Vec::as_slice).unwrap_or_default();
+        if !self.hands.contains_key(place) && decides(claims).is_some_and(|(_, command)| command.name == "on") {
+            self.owed.insert(place.clone());
+            self.touched.insert(place.clone());
+        }
+    }
+
     /// A device is there again.
     pub fn is_back(&mut self, row: &str) {
         self.touched.extend(self.owed.iter().filter(|place| place.row == row).cloned());
@@ -377,26 +414,36 @@ impl Claims {
 
     /// When somebody has to look again, although nothing has happened. The clock is in milliseconds since 1970.
     pub fn next_look(&self, now: Instant, clock: i64) -> Option<Instant> {
-        let since = self.by_place.values().flatten().filter_map(|claim| claim.unknown_since);
+        let claims = self.by_place.values().flatten();
+        let patience = claims.filter_map(|claim| Some(claim.unknown_since? + claim.of.patience()));
         let hands = self.hands.values().filter_map(|hand| match hand.until {
             // Somebody may set the clock, so nobody sleeps for longer.
             Until::Time(at) => Some(now + Duration::from_millis((at - clock).max(0) as u64).min(LONGEST_SLEEP)),
             Until::Change => None,
         });
-        since.map(|since| since + PATIENCE).chain(hands).min()
+        patience.chain(hands).min()
     }
 
-    /// Patience has an end, and so has what was set by hand.
-    pub fn look(&mut self, now: Instant, clock: i64) {
+    /// Patience has an end, and so has what was set by hand. Says what goes off because nobody knows what it should do: the
+    /// part of the device and the file.
+    pub fn look(&mut self, now: Instant, clock: i64) -> Vec<(String, String)> {
         self.end_hands(|hand| matches!(hand.until, Until::Time(at) if at <= clock));
+        let (mut go_off, off) = (Vec::new(), Wish::Wants(Command::new("off")));
         for (place, claims) in &mut self.by_place {
             for claim in claims {
-                if claim.unknown_since.is_some_and(|since| since + PATIENCE <= now) {
-                    (claim.wish, claim.unknown_since) = (Wish::Unknown, None);
-                    self.touched.insert(place.clone());
+                if claim.unknown_since.is_none_or(|since| since + claim.of.patience() > now) {
+                    continue;
                 }
+                claim.unknown_since = None;
+                let is_off = claim.wish == off;
+                claim.wish = if claim.of.is_fail_safe { off.clone() } else { Wish::Unknown };
+                if claim.of.is_fail_safe && !is_off {
+                    go_off.push((place.row.clone(), claim.of.file.clone()));
+                }
+                self.touched.insert(place.clone());
             }
         }
+        go_off
     }
 
     /// What to tell which device, and what to save, after one or more changes.

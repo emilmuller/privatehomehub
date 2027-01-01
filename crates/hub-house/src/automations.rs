@@ -60,6 +60,8 @@ pub(crate) struct Rules {
     untold: Mutex<BTreeSet<String>>,
     /// Messages that no hub has heard yet.
     messages: Mutex<VecDeque<News>>,
+    /// The parts of devices that can't turn themselves off although the rules of a file want that.
+    cannot: Mutex<BTreeSet<(String, String)>>,
     /// Names in code are being found.
     is_naming: AtomicBool,
 }
@@ -171,7 +173,7 @@ pub(crate) fn in_words(Command { name, to }: &Command) -> String {
 /// What the rules reach. They must not keep the home from ending.
 struct Doors {
     home: Weak<Inner>,
-    orders: mpsc::UnboundedSender<Order>,
+    orders: mpsc::UnboundedSender<Errand>,
 }
 
 impl Doors {
@@ -180,9 +182,29 @@ impl Doors {
     }
 }
 
+/// What the rules want of a device.
+enum Errand {
+    Order(Order),
+    /// It turns itself off after this time, unless it hears this again.
+    StayOn { file: String, row: String, time: Duration },
+}
+
+impl Errand {
+    fn row(&self) -> &str {
+        match self {
+            Self::Order(order) => &order.row,
+            Self::StayOn { row, .. } => row,
+        }
+    }
+}
+
 impl Around for Doors {
     fn order(&self, order: Order) {
-        let _ = self.orders.send(order);
+        let _ = self.orders.send(Errand::Order(order));
+    }
+
+    fn stay_on(&self, file: &str, row: &str, time: Duration) {
+        let _ = self.orders.send(Errand::StayOn { file: file.into(), row: row.into(), time });
     }
 
     fn publish(&self, file: &str, rows: Vec<Row>, values: Vec<Shown>) {
@@ -692,12 +714,15 @@ fn zone(place: &Place) -> Option<TimeZone> {
 
 /// Has the devices do what the rules want, until the rules end. Each device does one after the other, so that a lamp knows
 /// how bright it should be before it goes on. One that takes long holds up none of the others.
-async fn follow_orders(home: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<Order>) {
+async fn follow_orders(home: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<Errand>) {
     let mut at_work = FuturesUnordered::new();
-    let mut waiting: HashMap<Option<Uuid>, VecDeque<Order>> = HashMap::new();
-    let begin = |home: SmartHome, order: Order| async move {
-        let device = part_of(&order.row).map(|(device, _)| device);
-        home.fulfil(order).await;
+    let mut waiting: HashMap<Option<Uuid>, VecDeque<Errand>> = HashMap::new();
+    let begin = |home: SmartHome, errand: Errand| async move {
+        let device = part_of(errand.row()).map(|(device, _)| device);
+        match errand {
+            Errand::Order(order) => home.fulfil(order).await,
+            Errand::StayOn { file, row, time } => home.stay_on(&file, &row, time).await,
+        }
         device
     };
     let mut look = interval(LOOK_EVERY);
@@ -706,7 +731,7 @@ async fn follow_orders(home: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<Or
         tokio::select! {
             order = orders.recv() => {
                 let (Some(order), Some(home)) = (order, home.upgrade().map(SmartHome)) else { return };
-                match waiting.entry(part_of(&order.row).map(|(device, _)| device)) {
+                match waiting.entry(part_of(order.row()).map(|(device, _)| device)) {
                     Entry::Occupied(mut others) => others.get_mut().push_back(order),
                     Entry::Vacant(place) => {
                         place.insert(VecDeque::new());
@@ -732,6 +757,17 @@ async fn follow_orders(home: Weak<Inner>, mut orders: mpsc::UnboundedReceiver<Or
 }
 
 impl SmartHome {
+    /// It isn't in the history of the device, because nothing about it changes.
+    async fn stay_on(self, file: &str, row: &str, time: Duration) {
+        let Err(error) = self.turns_off_alone(row, time).await else { return };
+        // It's the same every time.
+        if self.0.rules.cannot.lock().insert((file.to_owned(), row.to_owned())) {
+            let (at, words) = (Timestamp::now(), error.to_string());
+            let file = Some(file.to_owned());
+            self.0.rules.note(RuleLine { at, file, is_problem: true, words, row: Some(row.into()), ..RuleLine::default() });
+        }
+    }
+
     async fn fulfil(self, Order { id, row, command, stays_off, origin }: Order) {
         let done = self.order_by(&row, &command, stays_off, origin.as_ref()).await;
         let problem = done.err().map(|error| error.to_string());

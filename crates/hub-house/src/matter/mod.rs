@@ -13,7 +13,7 @@ mod values;
 pub use button::press;
 pub use face::rows;
 pub use known::Values;
-pub use orders::{Order, orders};
+pub use orders::{Order, orders, stays_on};
 pub use values::{Foreign, about, happened, happened_then, is_told, readings, recorded, unread, values};
 
 /// The numbers of the clusters that the hub does something with. All others are only shown.
