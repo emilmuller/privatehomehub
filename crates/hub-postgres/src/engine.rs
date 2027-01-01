@@ -129,7 +129,11 @@ impl Engine {
     /// Stops PostgreSQL if this process started it, or took charge of it.
     pub async fn stop(self) -> anyhow::Result<()> {
         if self.stops {
-            self.pg_ctl(&["stop", "--mode=fast", "--wait", "--timeout=60"]).await?;
+            let stopped = self.pg_ctl(&["stop", "--mode=fast", "--wait", "--timeout=60"]).await;
+            // A system that stops everything at once asks PostgreSQL itself as well, and then it can be gone first.
+            if stopped.is_err() && self.pg_ctl(&["status"]).await.is_ok() {
+                return stopped;
+            }
         }
         Ok(())
     }

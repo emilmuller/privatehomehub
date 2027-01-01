@@ -12,8 +12,11 @@ use hub_release::{Part, VERSION, version};
 use jiff::Timestamp;
 
 use crate::{
-    Config, SETUP_LINK_FILE, SETUP_SECRET_FILE, StartByItself, control::is_ready, programs::LEFT_OUT,
-    run::TROUBLE_FILE, stop, write_private,
+    Config, SETUP_LINK_FILE, SETUP_SECRET_FILE, StartByItself,
+    control::{is_ready, make_room},
+    programs::LEFT_OUT,
+    run::TROUBLE_FILE,
+    stop, write_private,
 };
 
 /// The first start gets and makes the database, which takes a while on a small computer with a slow connection.
@@ -74,7 +77,12 @@ async fn install_service(config: &Config, wishes: Wishes, say: impl Fn(&str)) ->
     let is_here = hub_service::state().is_some();
     let arguments = (!is_here || config.has_wishes()?).then_some(arguments);
     let automatic = (!is_here || !wishes.automatic).then_some(wishes.automatic);
-    if is_here {
+    // The hub goes on until everything is there, and then makes room itself, so that the smart home doesn't have to end.
+    let goes_on = arguments.is_none()
+        && config.data.is_none()
+        && hub_service::state() == Some(State::Runs)
+        && is_update(&programs, &hub_service::data_folder()?, &wishes);
+    if is_here && !goes_on {
         say(STOPPING);
         blocking(hub_service::stop).await?;
     }
@@ -86,12 +94,20 @@ async fn install_service(config: &Config, wishes: Wishes, say: impl Fn(&str)) ->
     let update = put_in_place(new.path(), &programs, &data, &wishes)?;
     drop(new);
     keep_secret(&data, &wishes)?;
-    let folder = data.clone();
-    blocking(move || hub_service::give_programs(&programs).and_then(|()| hub_service::give_data(&folder))).await?;
+    let (folder, place) = (data.clone(), programs.clone());
+    blocking(move || hub_service::give_programs(&place).and_then(|()| hub_service::give_data(&folder))).await?;
 
     say(if update.is_some() { TRYING } else { STARTING });
     let _ = std::fs::remove_file(data.join(TROUBLE_FILE));
-    blocking(hub_service::start).await?;
+    if !goes_on || !make_room(&data).await? {
+        if goes_on {
+            blocking(hub_service::stop).await?;
+        }
+        if let Some(update) = &update {
+            put_keeper_in_place(update)?;
+        }
+        blocking(hub_service::start).await?;
+    }
     wait(&data, update.as_ref()).await
 }
 
@@ -123,6 +139,9 @@ async fn install_for_this_user(config: &Config, wishes: Wishes, say: impl Fn(&st
         true => {}
         false => hub.set(false)?,
     }
+    if let Some(update) = &update {
+        put_keeper_in_place(update)?;
+    }
     hub.start_now()?;
     wait(&data, update.as_ref()).await
 }
@@ -148,13 +167,25 @@ fn is_free(programs: &Path, wishes: &Wishes) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whether there is a home already, and programs that can take care of an update.
+fn is_update(programs: &Path, data: &Path, wishes: &Wishes) -> bool {
+    let is_there = |program| programs.join(file_name(program)).exists();
+    !wishes.force && is_there(SERVER) && is_there(KEEPER) && data.join("postgres").exists()
+}
+
+/// Before a stopped hub starts again, its keeper is new at once, because the one that is there may be what is broken.
+fn put_keeper_in_place(update: &Update) -> anyhow::Result<()> {
+    let keeper = file_name(KEEPER);
+    hub_keeper::rename(&update.new_programs().join(&keeper), &update.programs().join(&keeper))
+        .with_context(|| format!("Couldn't copy {keeper} to {}", update.programs().display()))
+}
+
 /// Puts the new programs in the place of those that are there. If there is a home already, they wait next to them instead
 /// and the keeper tries them, as in an update that the hub has found itself. So everything can go back, also when the
 /// new version is older or somebody else has made it.
 fn put_in_place(new: &Path, programs: &Path, data: &Path, wishes: &Wishes) -> anyhow::Result<Option<Update>> {
     let update = Update::of(programs, "hub");
-    let is_there = |program| programs.join(file_name(program)).exists();
-    let is_update = !wishes.force && is_there(SERVER) && is_there(KEEPER) && data.join("postgres").exists();
+    let is_update = is_update(programs, data, wishes);
     if is_update {
         hub_keeper::remove(&update.new_programs())?;
         std::fs::create_dir_all(update.new_programs())?;
@@ -162,9 +193,7 @@ fn put_in_place(new: &Path, programs: &Path, data: &Path, wishes: &Wishes) -> an
         update.forget()?;
     }
     for program in files_of_hub(new)? {
-        // The keeper is new at once, because the one that is there may be what is broken.
-        let waits = is_update && program != file_name(KEEPER);
-        let place = if waits { update.new_programs() } else { programs.to_owned() };
+        let place = if is_update { update.new_programs() } else { programs.to_owned() };
         hub_keeper::rename(&new.join(&program), &place.join(&program))
             .with_context(|| format!("Couldn't copy {program} to {}", place.display()))?;
     }

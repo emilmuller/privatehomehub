@@ -3,7 +3,11 @@ use std::{io, path::Path, pin::pin};
 use hub_keeper::{Beside, Environment, HAS_SMART_HOME, SMART_HOME, Update};
 use tokio::sync::oneshot;
 
-use crate::{Config, Hub, control::Control, programs, trial, write_private};
+use crate::{
+    Config, Hub,
+    control::{Control, Wish},
+    programs, trial, write_private,
+};
 
 /// Says why the hub is not there, for an app on the same computer. Nobody reads the log of a program without a window.
 pub const TROUBLE_FILE: &str = "trouble.txt";
@@ -38,9 +42,12 @@ pub async fn run(config: &Config, started: impl Fn(&Hub)) -> anyhow::Result<End>
         started(&hub);
         smart_home = smart_home.or_else(|| keep_smart_home(&data));
         let updates = hub.app.updates.clone();
-        let (end, _waiting) = tokio::select! {
+        let (end, waiting) = tokio::select! {
             signal = stop_signal() => { signal?; (Some(End::Stopped), None) }
-            asked = control.wants_to_stop() => (Some(End::Stopped), Some(asked)),
+            (wish, waiting) = control.wants_to_end() => match wish {
+                Wish::Stop => (Some(End::Stopped), Some(waiting)),
+                Wish::MakeRoom => (Some(End::Update), Some(waiting)),
+            },
             () = &mut keeper_is_gone, if config.kept => (Some(End::Stopped), None),
             () = updates.wants_to_leave() => (Some(End::Update), None),
             () = hub.is_replaced() => (None, None),
@@ -56,7 +63,8 @@ pub async fn run(config: &Config, started: impl Fn(&Hub)) -> anyhow::Result<End>
             tracing::info!("Starting again");
             continue;
         };
-        if end == End::Update {
+        // Whoever asked for it has the new version in place already.
+        if end == End::Update && waiting.is_none() {
             // If this fails, the keeper finds nothing new and starts this version again.
             if let Err(error) = updates.hand_over() {
                 tracing::error!("The update did not begin: {error:#}");

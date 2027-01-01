@@ -25,6 +25,10 @@ pub const HAS_SMART_HOME: &str = "HOMEHUB_HAS_SMART_HOME";
 /// What the hub ends with when a new version is ready.
 pub const UPDATE: i32 = 86;
 
+/// Says which keeper this is. It's the last word of what it answers to `--version`, and stays the same in all versions of
+/// the hub that changed nothing about it.
+pub const KEEPER_CODE: &str = env!("KEEPER_CODE");
+
 /// A hub with many photos on a slow device takes a while to change its databases.
 const PATIENCE: Duration = Duration::from_secs(45 * 60);
 
@@ -191,16 +195,19 @@ fn keep_with(programs: &Path, arguments: &[String], quit: &Quit, mut breaks: Bre
     }
 }
 
-/// Puts the keeper of the new version in the place of this one, if it runs at all.
+/// Puts the keeper of the new version in the place of this one, if it runs at all. True if that is another one, which has
+/// to take over then. The smart home ends together with its keeper, so nobody wants that without a reason.
 fn follows(update: &Update, keeper: &str) -> bool {
     let new = update.new_programs().join(keeper);
     if !new.exists() {
         return false;
     }
-    let runs = Command::new(&new).arg("--version").stdin(Stdio::null()).stdout(Stdio::null()).status();
-    let replaced = match runs {
-        Ok(status) if status.success() => update.replace_keeper(keeper),
-        Ok(status) => Err(io::Error::other(status.to_string())),
+    let replaced = match Command::new(&new).arg("--version").stdin(Stdio::null()).output() {
+        Ok(said) if said.status.success() => {
+            let is_same = String::from_utf8_lossy(&said.stdout).trim_end().ends_with(KEEPER_CODE);
+            update.replace_keeper(keeper).map(|is_replaced| is_replaced && !is_same)
+        }
+        Ok(said) => Err(io::Error::other(said.status.to_string())),
         Err(error) => Err(error),
     };
     replaced.unwrap_or_else(|error| {
@@ -395,6 +402,17 @@ mod tests {
         assert_eq!(programs.log(), "new\n");
         assert!(programs.keeper().contains("new keeper"));
         assert_eq!(update.state().unwrap().step, Step::Proven);
+    }
+
+    #[test]
+    fn the_smart_home_goes_on_if_the_new_version_has_the_same_keeper() {
+        let programs = Programs::new("echo old >> log; exit 0");
+        let again = format!("echo new >> log; {PROVE}; sleep 0.3; [ $(wc -l < log) -ge 2 ] && exit 0; exit {UPDATE}");
+        programs.new_version(&again);
+        programs.write(&format!("update-hub/new/{KEEPER}"), &format!("echo new keeper {KEEPER_CODE}"));
+        assert_eq!(programs.keep(), Asked::Stop);
+        assert_eq!(programs.log(), "new\nnew\n");
+        assert!(programs.keeper().contains("new keeper"));
     }
 
     #[test]

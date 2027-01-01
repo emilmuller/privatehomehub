@@ -8,14 +8,15 @@ mod service;
 
 use std::{io, path::Path};
 
-use hub_keeper::{Asked, Quit, SERVICE, Update, keep};
+use hub_keeper::{Asked, KEEPER_CODE, Quit, SERVICE, Update, keep};
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 
 fn main() -> io::Result<()> {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
     // A new version is asked this before it may take the place of the old one.
     if arguments.iter().any(|argument| argument == "--version") {
-        println!("homehub-background {}", option_env!("HOMEHUB_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")));
+        let version = option_env!("HOMEHUB_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+        println!("homehub-background {version} {KEEPER_CODE}");
         return Ok(());
     }
     if arguments.first().is_some_and(|argument| argument == SERVICE) {
