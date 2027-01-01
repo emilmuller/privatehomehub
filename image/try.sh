@@ -53,7 +53,7 @@ mcopy -o -i "$start" "$work/entry" "$entry"
 : > "$logs/console.log"
 qemu-system-aarch64 -M virt -cpu cortex-a55 -smp 4 -m 2G -display none -bios "$work/u-boot/u-boot.bin" \
     -drive "file=$work/card,format=raw,if=none,id=card" -device sdhci-pci -device sd-card,drive=card \
-    -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 \
+    -netdev user,id=home,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=home,romfile= \
     -serial "file:$logs/console.log" &
 computer=$!
 

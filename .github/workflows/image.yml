@@ -60,17 +60,21 @@ jobs:
           docker run --rm --privileged -v "$PWD:/repo" -w /repo debian:trixie image/build.sh green programs out/green.img
 
       - name: Try it
+        id: try
         run: docker run --rm --privileged -v "$PWD:/repo" -w /repo debian:trixie image/try.sh out/green.img logs
 
+      # Whoever looks for the reason of a failure wants to start it too.
       - name: Pack it
+        if: success() || steps.try.conclusion == 'failure'
         run: |
           df -h .
           sudo zstd -T0 -10 --rm out/green.img
           ls -l out
 
       - uses: actions/upload-artifact@v7
+        if: success() || steps.try.conclusion == 'failure'
         with:
-          name: card-for-green
+          name: ${{ steps.try.conclusion == 'failure' && 'card-that-failed' || 'card-for-green' }}
           path: out/*
           retention-days: 14
           compression-level: 0
