@@ -187,29 +187,37 @@ fn is_for_helpers(path: &str) -> bool {
     path.starts_with("/v1/ai/computer/") || matches!(path, "/v1/hub/way" | "/v1/auth/sign-out")
 }
 
-/// What would let somebody in for longer than a browser stays signed in, or a program or another home. It may be on a
-/// computer that others use too, so nothing that is done there may outlive it. The same goes for what somebody lets the
-/// assistant do from there, see [`SignedIn::may_allow`].
+/// What would let somebody in for longer than a browser stays signed in, or a program, an AI model or another home. A
+/// browser may be on a computer that others use too, so nothing that is done there may outlive it. Nobody could make up
+/// for the end of the backups or of an account either. The same goes for what somebody lets the assistant do from there,
+/// see [`SignedIn::may_allow`]. A test in `hub-agent` asks about everything new whether it belongs here.
 pub fn is_lasting(method: &str, path: &str) -> bool {
     let parts: Vec<_> = path.split('/').skip(2).collect();
-    // Whoever has read a link once can always open it, just as with the key of the backups.
-    if parts[..] == ["backups", "recovery-key"] || matches!(parts[..], ["shares", _, _, "link"]) && method != "DELETE" {
-        return true;
+    match parts[..] {
+        // Whoever has read a link once can always open it, just as with the key of the backups.
+        ["backups", "recovery-key"] => true,
+        ["shares", _, _, "link"] => method != "DELETE",
+        ["apps" | "connectors" | "packages" | "passkeys" | "plugins", ..]
+        | ["accounts", "services", _]
+        | ["ai", "settings"]
+        | ["ai", "own", "settings"]
+        | ["ai", "computers", _, "open-to"]
+        | ["auth", "browsers" | "code" | "password", ..]
+        | ["backups"]
+        | ["backups", "home"]
+        | ["computers", "arriving", _, "allow"]
+        | ["emergency-access", "contacts", _]
+        | ["homes", ..]
+        | ["house", _, "invite"]
+        | ["hub", "away" | "relay" | "web-address"]
+        | ["notices", "kinds"]
+        | ["people", _, "carers" | "invite" | "password-link" | "role"]
+        | ["people", _, "permissions" | "requests", _]
+        | ["recovery", ..]
+        | ["search", "models"] => ["POST", "PUT", "PATCH"].contains(&method),
+        ["backups", _] | ["people", _, "account", "permanently"] => method == "DELETE",
+        _ => false,
     }
-    ["POST", "PUT", "PATCH"].contains(&method)
-        && matches!(
-            parts[..],
-            ["apps" | "connectors" | "packages" | "passkeys" | "plugins", ..]
-                | ["auth", "browsers" | "code" | "password", ..]
-                | ["computers", "arriving", _, "allow"]
-                | ["emergency-access", "contacts", _]
-                | ["homes", ..]
-                | ["hub", "away" | "relay" | "web-address"]
-                | ["notices", "kinds"]
-                | ["people", _, "invite" | "password-link"]
-                | ["people", _, "permissions" | "requests", _]
-                | ["recovery", ..]
-        )
 }
 
 /// What a child needs permission for, as far as the request alone says what it is about. It takes several requests to

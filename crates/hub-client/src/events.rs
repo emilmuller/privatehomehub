@@ -1,6 +1,5 @@
 use std::{sync::Arc, time::Duration};
 
-use eventsource_stream::Eventsource;
 use futures::{FutureExt, Stream, StreamExt, future::BoxFuture, stream::BoxStream};
 use hub_protocol::{AWAY, Changed};
 use reqwest::Method;
@@ -87,7 +86,7 @@ impl Line {
                         };
                         Some((next.ok()?, (bytes, turned)))
                     });
-                    let events = bytes.map(Ok::<_, Error>).eventsource().filter_map(|event| {
+                    let events = hub_events::events(bytes.map(Ok::<_, Error>)).filter_map(|event| {
                         std::future::ready(event.ok().and_then(|event| serde_json::from_str(&event.data).ok()).map(Ok))
                     });
                     Some((events.boxed(), (line, 1)))

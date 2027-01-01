@@ -1,0 +1,87 @@
+name: Remote access
+
+# Reaches a hub over the real internet, as an app does that isn't at home: the hub runs on one computer and the device is
+# another, and they only find each other through the public relays. `elsewhere.sh` in crates/hub-client/examples tries more
+# kinds of networks without the internet.
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --locked -p hub-server -p hub-client --bin homehub-server --example elsewhere
+      - run: |
+          mkdir programs
+          mv target/debug/homehub-server target/debug/examples/elsewhere programs/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs
+          path: programs
+          retention-days: 1
+
+  home:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/get-postgres.sh
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs
+          path: programs
+      - name: Start a hub and sign somebody in
+        run: |
+          chmod +x programs/*
+          mkdir shared data
+          HOMEHUB_DATA="$PWD/data" nohup programs/homehub-server --unlisted --no-photo-search --no-photo-reading \
+            --no-transcription --no-search-model > hub.log 2>&1 &
+          timeout 120 bash -c 'until [ -s data/setup-link.txt ]; do sleep 1; done'
+          HOMEHUB_DATA="$PWD/data" timeout 120 programs/elsewhere home shared
+      # What the device remembers. Everybody can read it here, and the hub is gone in a few minutes.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shared
+          path: shared
+          retention-days: 1
+      - name: Wait for the device
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs"
+          timeout 600 bash -c 'until [ "$(gh api "$0" --jq ".jobs[]|select(.name == \"away\").status")" = completed ]; do sleep 5; done' "$jobs"
+          grep "Remote access works" hub.log
+      - if: always()
+        run: cat hub.log
+
+  away:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs
+          path: programs
+      - name: Wait until somebody is signed in at home
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          timeout 600 bash -c 'until gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name shared --dir shared; do sleep 5; done'
+      - name: Use the hub
+        run: |
+          chmod +x programs/*
+          timeout 300 programs/elsewhere away shared | tee said.txt
+          grep "away: true" said.txt

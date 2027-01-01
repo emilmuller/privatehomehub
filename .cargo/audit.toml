@@ -1,0 +1,10 @@
+# Read by `cargo audit`, which looks up every package in the list of known vulnerabilities, see
+# .github/workflows/advisories.yml. What is here has no fixed version, and the reason says why that is no danger.
+[advisories]
+ignore = [
+    # eventsource-stream panics if the events of a server begin with a byte order mark. `hub-events` takes it away before.
+    "RUSTSEC-2026-0733",
+    # crypto-bigint takes longer for some numbers. opaque-ke brings it along for the NIST curves, and the hub signs people
+    # in with Ristretto255, which is in curve25519-dalek.
+    "RUSTSEC-2026-0387",
+]

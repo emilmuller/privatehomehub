@@ -4,7 +4,6 @@
 
 use std::{collections::HashMap, time::Duration};
 
-use eventsource_stream::Eventsource;
 use futures::{Stream, StreamExt, stream::BoxStream};
 use http::{HeaderName, HeaderValue, header::ACCEPT};
 use hub_internet::reqwest::{self, RequestBuilder};
@@ -63,7 +62,8 @@ pub async fn connect(reach: &Reach, address: &Url, along: Along) -> Option<Old> 
     if !answer.status().is_success() || !kind.starts_with("text/event-stream") {
         return None;
     }
-    let mut events = answer.bytes_stream().eventsource().filter_map(|event| std::future::ready(event.ok())).boxed();
+    let events = hub_events::events(answer.bytes_stream());
+    let mut events = events.filter_map(|event| std::future::ready(event.ok())).boxed();
     let first = tokio::time::timeout(PATIENCE, events.next()).await.ok()??;
     let to = address.join(first.data.trim()).ok().filter(|to| first.event == "endpoint" && is_same(to, address))?;
     let events = messages(events).boxed();
@@ -75,7 +75,7 @@ fn is_same(one: &Url, other: &Url) -> bool {
     one.origin() == other.origin()
 }
 
-fn messages(events: impl Stream<Item = eventsource_stream::Event> + Send + 'static) -> impl Stream<Item = String> {
+fn messages(events: impl Stream<Item = hub_events::Event> + Send + 'static) -> impl Stream<Item = String> {
     events.filter(|event| std::future::ready(event.event == "message")).map(|event| event.data)
 }
 

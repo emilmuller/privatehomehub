@@ -83,6 +83,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Web address: your home can now have one without an account with another service. Your hub answers visitors directly, sets up port forwarding on your router and gets a certificate automatically, with your own domain or without one. Every tunnel and reverse proxy works too. The setup says what each way is for and what to enter where.
 - Browser access: on your home network and over a VPN, you can sign in with a browser without a web address. Settings > Your home shows the address.
 - Browser access: “Sign in on a browser” is now also there when your home has no web address.
+- Browser access: if the first connection to your hub fails, such as because its web address is only a few minutes old, the sign-in page tries again automatically.
+- Browser access: what you do in a browser can't let anyone in permanently. Roles, AI models, where backups are stored and sharing a device with another app can now only be changed in the app.
 - In a browser, the background and photos are as sharp as your screen allows.
 - After your hub restarts, the assistant and some parts of Home are ready sooner.
 

@@ -1,0 +1,15 @@
+[package]
+name = "hub-events"
+description = "Reads the events that a server sends one after another"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+eventsource-stream.workspace = true
+futures.workspace = true
+
+[lints]
+workspace = true

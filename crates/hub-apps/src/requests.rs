@@ -1,9 +1,10 @@
 //! Apps that wait to be let in, and those that were a moment ago. Only in memory: it is over within minutes.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, net::IpAddr};
 
 use hub_crypto::secret::{new_code, new_secret, tidy_password};
 use hub_protocol::apps::Allowed;
+use hub_web::visitors::{Visit, Visitors};
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -14,6 +15,8 @@ const PATIENCE: SignedDuration = SignedDuration::from_mins(10);
 const EXCHANGE: SignedDuration = SignedDuration::from_mins(1);
 /// Anybody who reaches the hub can ask, so there is an end to it.
 const MOST: usize = 1_000;
+/// Somebody may try again a few times, and others at home are in the same place.
+const MOST_FROM_ONE_PLACE: usize = 20;
 
 /// What an app asked for, checked.
 #[derive(Clone)]
@@ -37,6 +40,7 @@ pub struct Waiting {
     code: String,
     /// Where the page goes next, once somebody has answered.
     goes_on: Option<String>,
+    _visit: Visit,
 }
 
 /// Somebody said yes. The app gets its tokens for this.
@@ -50,25 +54,31 @@ pub struct Granted {
     expires_at: Timestamp,
 }
 
-#[derive(Default)]
 pub struct Requests {
+    visitors: Visitors,
     /// By a secret that only the page knows.
     waiting: Mutex<HashMap<String, Waiting>>,
     /// By authorization code.
     granted: Mutex<HashMap<String, Granted>>,
 }
 
+impl Default for Requests {
+    fn default() -> Self {
+        let visitors = Visitors::new(MOST, MOST_FROM_ONE_PLACE);
+        Self { visitors, waiting: Mutex::default(), granted: Mutex::default() }
+    }
+}
+
 impl Requests {
     /// Returns the secret of the page and the code to show. Empty if too many are waiting already.
-    pub fn add(&self, wish: Wish) -> Option<(String, String)> {
+    pub fn add(&self, wish: Wish, place: IpAddr) -> Option<(String, String)> {
         let now = Timestamp::now();
         let mut waiting = self.waiting.lock();
         waiting.retain(|_, one| one.expires_at > now);
-        if waiting.len() >= MOST {
-            return None;
-        }
+        let visit = self.visitors.enter(place)?;
         let (page, code) = (new_secret(), new_code());
-        let one = Waiting { wish, expires_at: now + PATIENCE, code: tidy_password(&code), goes_on: None };
+        let one =
+            Waiting { wish, expires_at: now + PATIENCE, code: tidy_password(&code), goes_on: None, _visit: visit };
         waiting.insert(page.clone(), one);
         Some((page, code))
     }
@@ -121,5 +131,33 @@ impl Requests {
     /// Takes the permission behind an authorization code. It works once, even if the rest of the request is wrong.
     pub fn redeem(&self, authorization_code: &str) -> Option<Granted> {
         self.granted.lock().remove(authorization_code).filter(|granted| granted.expires_at > Timestamp::now())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_keeps_the_apps_of_others_out() {
+        let requests = Requests::default();
+        let wish = || Wish {
+            client_id: "https://app.example/client.json".into(),
+            name: "App".into(),
+            website: "app.example".into(),
+            redirect_uri: "https://app.example/back".into(),
+            state: None,
+            challenge: String::new(),
+            wants: Allowed::default(),
+            issuer: "https://hub.example.com".into(),
+        };
+        let asks = |last: u8| requests.add(wish(), [203, 0, 113, last].into());
+        assert_eq!((0..50).filter_map(|_| asks(1)).count(), MOST_FROM_ONE_PLACE);
+        let (_, code) = asks(2).unwrap();
+        assert!(requests.look(&code, |_| ()).is_some());
+        // There is room again when they are over.
+        requests.waiting.lock().values_mut().for_each(|one| one.expires_at = Timestamp::now());
+        assert!(asks(1).is_some());
+        assert_eq!(requests.waiting.lock().len(), 1);
     }
 }

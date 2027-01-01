@@ -8,8 +8,8 @@ publish.workspace = true
 
 [dependencies]
 anthropic.workspace = true
-eventsource-stream.workspace = true
 futures.workspace = true
+hub-events.workspace = true
 hub-internet.workspace = true
 reqwest = { workspace = true, features = ["rustls"] }
 serde.workspace = true

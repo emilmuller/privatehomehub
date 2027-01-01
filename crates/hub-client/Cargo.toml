@@ -13,8 +13,8 @@ pretend-passkeys = ["hub-passkey/pretend"]
 [dependencies]
 blake3.workspace = true
 bytes.workspace = true
-eventsource-stream.workspace = true
 futures.workspace = true
+hub-events.workspace = true
 jiff.workspace = true
 hub-crypto.workspace = true
 hub-map = { workspace = true, features = ["read"] }

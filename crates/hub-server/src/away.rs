@@ -165,6 +165,11 @@ impl Away {
                 live.tell(To::Everyone, AWAY);
             }
         });
+        let online = door.online();
+        state.work.spawn(async move {
+            online.await;
+            tracing::info!("Remote access works: the hub is connected to a relay");
+        });
         state.door = Some(door);
         Ok(())
     }
@@ -209,6 +214,7 @@ async fn serve(visit: Visit, tls: TlsAcceptor, router: Router) {
     // Where a device really is says nothing, because everybody behind a relay comes from the same address.
     let from: SocketAddr = hub_away::stand_in(&visit.device);
     let Ok(Ok(stream)) = tokio::time::timeout(HANDSHAKE, tls.accept(visit.stream)).await else { return };
+    tracing::info!("A signed-in device connected with Remote access");
     let service = service_fn(move |request: Request<Incoming>| {
         let mut request = request.map(Body::new);
         request.extensions_mut().insert(ConnectInfo(from));
