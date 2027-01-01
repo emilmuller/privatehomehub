@@ -56,8 +56,8 @@ impl Home {
         let keys = Keys::new().unwrap();
         let (say, heard) = unbounded_channel();
         let matter = Controller::start(&keys, wire, say).unwrap();
-        for Node { number: node, last_event: last, .. } in home.nodes() {
-            matter.follow(node, last);
+        for Node { number: node, last_event, versions, .. } in home.nodes() {
+            matter.follow_on(node, last_event, versions);
         }
         let (own, controller) = (home.clone(), matter.clone());
         let (says_around, around) = watch::channel(Around::default());
@@ -68,7 +68,7 @@ impl Home {
 
     fn add(&self, node: u64, model: Model) -> Pretend {
         let device = Pretend::start(&self.network, &self.keys, node, model).unwrap();
-        self.matter.follow(node, None);
+        self.matter.follow(node);
         self.matter.place(node, Some(device.place));
         device
     }
@@ -154,7 +154,9 @@ async fn a_plug_is_switched_recorded_and_remembered() {
     assert_eq!((row.is_on, row.reachable, row.can.join(" ")), (Some(false), false, "on off".into()));
     assert_eq!(home.home.look(id(&row)).unwrap().happened, look.happened);
     assert_eq!(home.home.nodes().len(), 1);
-    assert!(home.home.nodes()[0].last_event.is_some(), "it knows what has happened already");
+    let node = &home.home.nodes()[0];
+    assert!(node.last_event.is_some(), "it knows what has happened already");
+    assert!(node.versions.has(0, 0x28), "the plug doesn't have to say again who made it");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -188,6 +190,17 @@ async fn a_device_that_is_gone_leaves_a_gap() {
     assert!(graph.moments.last().unwrap().is_gone, "{graph:?}");
     let look = home.home.look(id(&row)).unwrap();
     assert_ne!(look.contact.state, ContactState::Connected);
+
+    // It doesn't repeat what is still the same, and that is known again all the same.
+    plug.fault(Fault::None);
+    home.matter.place(7, Some(plug.place));
+    home.until("Plug", |row| row.reachable).await;
+    let graph = home.home.graph(id(&row), &AskGraph { to: Timestamp::now(), ..ask }).unwrap();
+    let last = graph.moments.last().unwrap();
+    assert_eq!((last.is_gone, &last.value), (false, &json!(false)), "{graph:?}");
+    let again = home.home.look(id(&row)).unwrap();
+    assert_eq!(again.values.len(), look.values.len());
+    assert!(again.values.iter().zip(&look.values).all(|(again, before)| again.at > before.at));
 }
 
 /// What the app does for a new device that is next to it, with this device as the only one in reach.

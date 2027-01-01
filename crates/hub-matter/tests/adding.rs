@@ -79,7 +79,7 @@ async fn a_new_lamp_comes_and_goes() {
     let who = Introduction { maker: Some("Pretend".into()), name: Some("Lamp".into()) };
     assert_eq!(steps, [Step::Greets, Step::Joins(who), Step::Connects(Some("Home".into())), Step::Appears]);
 
-    home.controller.follow(8, None);
+    home.controller.follow(8);
     home.switch(8).await.unwrap();
     let connected = async {
         while let Some(heard) = home.heard.recv().await {

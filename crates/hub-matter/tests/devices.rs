@@ -6,7 +6,7 @@ use std::{
 };
 
 use hub_matter::{
-    Attribute, Controller, Heard, Keys, MatterError, Memory, Pace, State, Value, Where,
+    Attribute, Controller, Heard, Keys, MatterError, Memory, Pace, Said, State, Value, Versions, Where,
     pretend::{Fault, Model, Network, Pretend},
 };
 use tokio::{
@@ -45,7 +45,7 @@ fn is_connected(heard: &Heard) -> Option<u64> {
 impl House {
     fn add(&self, node: u64, model: Model) -> Pretend {
         let device = Pretend::start(&self.network, &self.keys, node, model).unwrap();
-        self.controller.follow(node, None);
+        self.controller.follow(node);
         self.controller.place(node, Some(device.place));
         device
     }
@@ -92,7 +92,7 @@ async fn hears_and_switches_a_plug() {
     let plug = house.add(7, Model::switched("Plug", PLUG));
 
     let everything = house.until(|heard| match heard {
-        Heard::Said { node: 7, said, is_all: true } => Some(said.clone()),
+        Heard::Said { node: 7, said, is_all: true, .. } => Some(said.clone()),
         _ => None,
     });
     let everything = everything.await;
@@ -203,7 +203,7 @@ async fn one_that_says_that_it_is_there_is_connected_at_once() {
         model.pace = Pace { idle: Some(20_000), ..Pace::default() };
         let device = Pretend::start(&house.network, &house.keys, node, model).unwrap();
         device.fault(fault);
-        house.controller.follow(node, None);
+        house.controller.follow(node);
         house.controller.place(node, Some(device.place));
         sleepers.push(device);
     }
@@ -237,6 +237,70 @@ async fn one_that_was_without_power_for_a_moment_is_connected_again() {
     house.until_on(8, true).await;
 }
 
+/// What a device says when it's asked for everything, and what to keep with it.
+fn is_everything(heard: &Heard) -> Option<(Vec<Said>, Versions)> {
+    match heard {
+        Heard::Said { said, is_all: true, versions, .. } => Some((said.clone(), (**versions).clone())),
+        _ => None,
+    }
+}
+
+/// It takes long to receive everything over a radio network, and most of it is always the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_break_only_what_has_changed_comes_again() {
+    let mut house = house();
+    let mut model = Model::lamp("Lamp");
+    // The voltage of a battery changes without a word.
+    model.values.set(0, 0x2F, 11, Value::Uint(3000));
+    let lamp = house.add(7, model);
+    let (everything, _) = house.until(is_everything).await;
+    house.until_connected(7).await;
+    lamp.set(1, 8, 0, Value::Uint(20));
+    house.until(|heard| matches!(heard, Heard::Said { is_all: false, .. }).then_some(())).await;
+
+    lamp.fault(Fault::Silent);
+    house.controller.command((7, 1, ON_OFF, 1), Value::NOTHING, false).await.unwrap_err();
+    lamp.set(1, ON_OFF, 0, false.into());
+    lamp.fault(Fault::None);
+    house.controller.place(7, Some(lamp.place));
+    let (again, versions) = house.until(is_everything).await;
+    let clusters = |said: &[Said]| -> BTreeSet<_> { said.iter().map(|said| said.attribute.cluster).collect() };
+    assert!(again.iter().any(|said| said.attribute == IS_ON && said.value == Value::Bool(false)));
+    // It can't be known whether the lamp has said everything that is new about its brightness.
+    assert_eq!(clusters(&again), [0x2F, ON_OFF, 8].into(), "of {:?}", clusters(&everything));
+
+    // The same after a restart of the home, with what it has kept.
+    let begin = async |known: Versions| {
+        let (say, heard) = unbounded_channel();
+        let controller = Controller::start(&house.keys, house.network.connect(), say).unwrap();
+        controller.follow_on(7, None, known);
+        controller.place(7, Some(lamp.place));
+        let mut house = House { network: house.network.clone(), keys: house.keys.clone(), controller, heard };
+        house.until(is_everything).await
+    };
+    let (after_a_restart, same) = begin(versions.clone()).await;
+    assert_eq!((clusters(&after_a_restart), &same), ([0x2F].into(), &versions));
+    assert_eq!(clusters(&begin(Versions::default()).await.0), clusters(&everything));
+}
+
+/// The question gets long when much is known. If that is too much for a device, it still has to be connected.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_cannot_take_a_long_question_says_everything() {
+    let mut house = house();
+    let strip = house.add(7, power_strip());
+    let (everything, versions) = house.until(is_everything).await;
+    for (fault, is_told_again) in [(Fault::None, false), (Fault::LosesLong(800), true)] {
+        strip.fault(fault);
+        let (say, heard) = unbounded_channel();
+        let controller = Controller::start(&house.keys, house.network.connect(), say).unwrap();
+        controller.follow_on(7, None, versions.clone());
+        controller.place(7, Some(strip.place));
+        let mut house = House { network: house.network.clone(), keys: house.keys.clone(), controller, heard };
+        let (said, _) = house.until(is_everything).await;
+        assert_eq!(said.len() == everything.len(), is_told_again, "{} of {}", said.len(), everything.len());
+    }
+}
+
 /// It has so many values that they don't fit into a few messages.
 fn power_strip() -> Model {
     let plugs: Vec<_> = (1..60).map(|plug| (plug, PLUG)).collect();
@@ -258,7 +322,7 @@ async fn one_that_stops_in_the_middle_is_connected_soon() {
         let device = Pretend::start(&house.network, &house.keys, node, model).unwrap();
         // First while both prove who they are, later while the device says everything.
         device.fault(Fault::Pauses(u32::try_from(node - 4).unwrap() * 2, Duration::from_secs(20)));
-        house.controller.follow(node, None);
+        house.controller.follow(node);
         house.controller.place(node, Some(device.place));
         device
     });
@@ -284,7 +348,7 @@ async fn an_answer_that_got_lost_is_asked_for_again() {
     // Its certificate has to arrive, and then the answer with all its retries is lost.
     sensor.fault(Fault::Swallows { after: 1, lost: 6 });
     let began = Instant::now();
-    house.controller.follow(5, None);
+    house.controller.follow(5);
     house.controller.place(5, Some(sensor.place));
     house.until_connected(5).await;
     assert!((15..45).contains(&began.elapsed().as_secs()), "{:?}", began.elapsed());
@@ -326,7 +390,7 @@ async fn another_way_is_tried_when_one_does_not_work() {
     let mut nowhere = lamp.place;
     nowhere.address.set_port(9);
     house.controller.place(5, [nowhere, lamp.place]);
-    house.controller.follow(5, None);
+    house.controller.follow(5);
     house.until_connected(5).await;
     house.controller.command((5, 1, ON_OFF, 1), Value::NOTHING, false).await.unwrap();
 }
@@ -368,7 +432,7 @@ async fn devices_are_remembered_over_a_restart() {
         let memory = Memory { known: known.to_vec().into(), keep: Box::new(move |new| drop(keep.send(new))) };
         let controller = Controller::start_with(&keys, network.connect(), say, memory).unwrap();
         let mut house = House { network: network.clone(), keys: keys.clone(), controller, heard };
-        house.controller.follow(8, None);
+        house.controller.follow(8);
         house.controller.place(8, Some(lamp.place));
         house.until_connected(8).await;
         kept.recv().await.unwrap()

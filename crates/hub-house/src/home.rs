@@ -10,7 +10,7 @@ use std::{
 use hub_automations::Origin;
 use hub_history::{History, HistoryError, Kind, Moment, Reading, Series};
 use hub_house_line::{News, OPEN_FILES, Row};
-use hub_matter::{Clock, Contact, Controller, Happened as Event, Heard, MatterError, Said, State, Value};
+use hub_matter::{Clock, Contact, Controller, Happened as Event, Heard, MatterError, Said, State, Value, Versions};
 use hub_protocol::house::{
     AUTOMATIC, AskGraph, ByHand, Command, Contact as ContactNow, ContactState, Fact, Graph, GraphColumn, GraphKind,
     GraphMoment, Happened, Inside, MOST_COLUMNS, RESTART_IT,
@@ -109,6 +109,8 @@ pub(crate) struct Device {
     contact: Contact,
     heard: Option<Timestamp>,
     pub values: Values,
+    /// Which of them it doesn't have to say again after a break, if they are still the same.
+    versions: Arc<Versions>,
     happened: VecDeque<Happened>,
     /// As the hub last heard of them.
     pub rows: Vec<Row>,
@@ -135,6 +137,7 @@ impl Device {
             contact: Contact::default(),
             heard: last.heard,
             values,
+            versions: last.versions.into(),
             happened: last.happened.into(),
             rows: Vec::new(),
             update: ForOne::default(),
@@ -186,7 +189,12 @@ impl Device {
 
     fn last(&self) -> Last {
         let values = self.values.0.iter().map(|(at, (value, since))| (*at, value.clone(), *since));
-        Last { heard: self.heard, values: values.collect(), happened: self.happened.iter().cloned().collect() }
+        Last {
+            heard: self.heard,
+            values: values.collect(),
+            versions: (*self.versions).clone(),
+            happened: self.happened.iter().cloned().collect(),
+        }
     }
 
     fn remember(&mut self, happened: Happened) {
@@ -384,8 +392,13 @@ impl SmartHome {
     /// All devices in the Matter network, with what is known of each from before.
     pub fn nodes(&self) -> Vec<Node> {
         let devices = self.0.devices.lock();
-        let known = devices.values().map(|device| &device.known);
-        known.map(|known| Node { number: known.node, last_event: known.last_event, place: known.place }).collect()
+        let node = |device: &Device| Node {
+            number: device.known.node,
+            last_event: device.known.last_event,
+            place: device.known.place,
+            versions: (*device.versions).clone(),
+        };
+        devices.values().map(node).collect()
     }
 
     /// Talks with the devices through this controller, and takes in what they say. Returns when it is gone, or when `until`
@@ -442,7 +455,13 @@ impl SmartHome {
         device.is_new = true;
         device.is_untold = true;
         match heard {
-            Heard::Said { said, is_all, .. } => self.said(device, said, is_all, at),
+            Heard::Said { mut said, is_all, versions, .. } => {
+                if is_all {
+                    said.extend(device.values.still(&versions, &said));
+                }
+                device.versions = versions;
+                self.said(device, said, is_all, at);
+            }
             Heard::Happened { happened, .. } => self.happened(device, happened, at),
             Heard::Contact { contact, .. } => self.contact(device, contact, at),
         }

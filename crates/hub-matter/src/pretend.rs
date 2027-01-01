@@ -19,6 +19,7 @@ use std::{
     time::Duration,
 };
 
+pub use foreign::home_assistant;
 use futures::FutureExt;
 use rand_core::Rng;
 use rs_matter::{
@@ -40,7 +41,6 @@ use tokio::{
     sync::{mpsc, watch},
     time::{Instant, sleep},
 };
-pub use foreign::home_assistant;
 pub use unboxed::{CODE, Unboxed};
 pub use updates::{Updates, firmware};
 
@@ -76,6 +76,8 @@ pub enum Fault {
     Loses(u8),
     /// Each long message arrives only when it is sent again.
     LosesEachOnce,
+    /// A message with more bytes than this never gets to it.
+    LosesLong(usize),
     /// After so many more of its long messages, as many as `lost` don't arrive. Then everything works.
     Swallows { after: u32, lost: u32 },
     /// After so many more messages in both directions, nothing arrives for this time. Then everything works.
@@ -103,6 +105,7 @@ impl Way {
         match self.fault {
             Fault::Silent | Fault::Stuck => None,
             Fault::Mute if !is_to_device => None,
+            Fault::LosesLong(most) if is_to_device && message.len() > most => None,
             Fault::Loses(share) if Random.next_u32() % 100 < share.into() => None,
             Fault::LosesEachOnce if message.len() > 100 && self.sent.insert((is_to_device, message[..8].into())) => {
                 None
@@ -120,9 +123,12 @@ impl Way {
                 self.fault = Fault::Pauses(after - 1, pause);
                 Some(Duration::ZERO)
             }
-            Fault::None | Fault::Mute | Fault::Loses(_) | Fault::LosesEachOnce | Fault::Swallows { .. } => {
-                Some(Duration::ZERO)
-            }
+            Fault::None
+            | Fault::Mute
+            | Fault::Loses(_)
+            | Fault::LosesEachOnce
+            | Fault::LosesLong(_)
+            | Fault::Swallows { .. } => Some(Duration::ZERO),
         }
     }
 }
@@ -516,8 +522,8 @@ struct Device<'a, 'm> {
     matter: &'a Matter<'m>,
     endpoints: &'a [Endpoint<'a>],
     model: RefCell<Model>,
-    /// Changes whenever a value does.
-    version: std::cell::Cell<u32>,
+    /// One for each cluster, which changes whenever a value in it does.
+    versions: RefCell<HashMap<(u16, u32), u32>>,
     changes: tokio::sync::Mutex<mpsc::UnboundedReceiver<Change>>,
     told: watch::Sender<Option<Told>>,
 }
@@ -529,9 +535,8 @@ impl<'a, 'm> Device<'a, 'm> {
         model: Model,
         changes: mpsc::UnboundedReceiver<Change>,
     ) -> Self {
-        let version = std::cell::Cell::new(Random.next_u32());
         let (changes, told) = (tokio::sync::Mutex::new(changes), watch::Sender::new(None));
-        Self { matter, endpoints, model: RefCell::new(model), version, changes, told }
+        Self { matter, endpoints, model: RefCell::new(model), versions: RefCell::default(), changes, told }
     }
 
     /// Takes new software whenever somebody has some.
@@ -561,11 +566,20 @@ impl<'a, 'm> Device<'a, 'm> {
         }
     }
 
+    fn version(&self, endpoint: u16, cluster: u32) -> u32 {
+        *self.versions.borrow_mut().entry((endpoint, cluster)).or_insert_with(|| Random.next_u32())
+    }
+
+    fn is_changed(&self, endpoint: u16, cluster: u32) {
+        let next = self.version(endpoint, cluster).wrapping_add(1);
+        self.versions.borrow_mut().insert((endpoint, cluster), next);
+    }
+
     /// Tells everybody who has subscribed what has changed.
     fn tell(&self, to: &impl AttrChangeNotifier) {
         let changed = std::mem::take(&mut self.model.borrow_mut().values.changed);
-        if !changed.is_empty() {
-            self.version.set(self.version.get().wrapping_add(1));
+        for Attribute { endpoint, cluster, .. } in &changed {
+            self.is_changed(*endpoint, *cluster);
         }
         for Attribute { endpoint, cluster, attribute } in changed {
             to.notify_attr_changed(endpoint, cluster, attribute);
@@ -589,7 +603,8 @@ impl AsyncHandler for Device<'_, '_> {
             let thinks = self.model.borrow().thinks;
             sleep(thinks).await;
         }
-        let Some(mut reply) = reply.with_dataver(self.version.get())? else { return Ok(()) };
+        let version = self.version(attribute.endpoint_id, attribute.cluster_id);
+        let Some(mut reply) = reply.with_dataver(version)? else { return Ok(()) };
         let model = self.model.borrow();
         let whole = model.values.get(attribute.endpoint_id, attribute.cluster_id, attribute.attr_id);
         let empty = Value::List(Vec::new());
@@ -645,8 +660,10 @@ impl AsyncHandler for Device<'_, '_> {
         Ok(())
     }
 
-    fn bump_dataver(&self, _: impl MatchContext) {
-        self.version.set(self.version.get().wrapping_add(1));
+    fn bump_dataver(&self, ctx: impl MatchContext) {
+        if let (Some(endpoint), Some(cluster)) = (ctx.endpt(), ctx.cluster()) {
+            self.is_changed(endpoint, cluster);
+        }
     }
 
     async fn run(&self, ctx: impl HandlerContext) -> Result<(), Error> {

@@ -208,7 +208,7 @@ impl SmartHome {
         let device = self
             .welcome(node, introduction.name.as_deref())
             .map_err(|error| Problem::from(error.to_string().as_str()))?;
-        matter.devices.follow(node, None);
+        matter.devices.follow(node);
         let speaks = async {
             while !self.has_spoken(device) {
                 let _ = news.recv().await;

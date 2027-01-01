@@ -9,7 +9,7 @@ use rs_matter::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{Value, value};
+use crate::{Value, value, versions::Told};
 
 /// One value of a device. An endpoint is a part of it, such as one of two sockets, and a cluster is what that part can
 /// do, such as being switched.
@@ -85,6 +85,7 @@ pub(crate) struct Report {
     pub happened: Vec<Happened>,
     /// Values that the device doesn't give, with why.
     pub refused: Vec<(Where, u8)>,
+    pub versions: Told,
 }
 
 impl Report {
@@ -98,6 +99,8 @@ impl Report {
                         continue;
                     };
                     let attribute = Attribute { endpoint, cluster, attribute };
+                    let version = self.versions.entry((endpoint, cluster)).or_insert(data.data_ver);
+                    *version = version.filter(|version| data.data_ver == Some(*version));
                     // What can't be read says nothing about the others.
                     let Ok(value) = value::read(&data.data) else { continue };
                     let is_next_item = data.path.list_index.is_some();

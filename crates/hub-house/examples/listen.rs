@@ -152,7 +152,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 device.tries = device.tries.max(contact.failed);
                 device.contact = contact;
             }
-            Heard::Said { node, said, is_all } => {
+            Heard::Said { node, said, is_all, .. } => {
                 let device = devices.entry(node).or_default();
                 device.messages += 1;
                 for one in said {

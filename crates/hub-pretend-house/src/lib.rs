@@ -78,7 +78,7 @@ impl PretendHouse {
         let matter = Controller::start(&keys, wire, say)?;
         let devices = models().map(|(node, model)| (node, Pretend::start(&network, &keys, node, model)));
         for (node, _) in NAMES {
-            matter.follow(node, None);
+            matter.follow(node);
         }
         let mut there = BTreeMap::new();
         for (node, device) in devices {

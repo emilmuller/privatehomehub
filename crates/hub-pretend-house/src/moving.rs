@@ -127,7 +127,7 @@ pub(crate) async fn moves_in(home: &SmartHome, network: &Network, keys: &Keys, m
         home.begins_anew().await;
         home.change_keys().await;
         for (node, name, _, is_bulb) in DEVICES {
-            matter.follow(node, None);
+            matter.follow(node);
             if there.contains_key(&node) || node == IN_THE_BOX {
                 continue;
             }

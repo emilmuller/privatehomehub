@@ -9,6 +9,7 @@ use std::{
     num::NonZeroU8,
     pin::pin,
     rc::Rc,
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
@@ -46,6 +47,7 @@ use crate::{
     radio::Radio,
     report::Report,
     talk::{self, Command},
+    versions::Versions,
     wire::{In, Out},
 };
 
@@ -66,6 +68,9 @@ const BEGIN_TOGETHER: usize = 3;
 
 /// The next one doesn't wait longer than this for a device that takes its time.
 const BEGIN_ANYWAY: Duration = Duration::from_secs(8);
+
+/// So much later a device that sleeps gets in line for that. Then all others are before it.
+const SLEEPERS_LATER: Duration = Duration::from_millis(500);
 
 /// A device that has said something in this time has its power.
 const JUST_NOW: Duration = Duration::from_secs(2);
@@ -163,8 +168,10 @@ impl From<TlvError> for MatterError {
 /// What comes from the devices.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Heard {
-    /// Values that a device has confirmed: all of them at first and after it was gone, and then those that change.
-    Said { node: u64, said: Vec<Said>, is_all: bool },
+    /// Values that a device has confirmed: all of them when it connects, and then those that change. When it connects again,
+    /// it leaves out clusters that it still [has](Versions::has) as they were. Whoever keeps the values keeps `versions` with
+    /// them, for [`Controller::follow_on`].
+    Said { node: u64, said: Vec<Said>, is_all: bool, versions: Arc<Versions> },
     /// Something happened, in the order in which it did.
     Happened { node: u64, happened: Vec<Happened> },
     /// The connection to a device has changed.
@@ -214,7 +221,7 @@ type Answer<T> = oneshot::Sender<Result<T, MatterError>>;
 type Updated = oneshot::Sender<Result<(), UpdateError>>;
 
 enum Job {
-    Follow { node: u64, after: Option<u64> },
+    Follow { node: u64, after: Option<u64>, known: Versions },
     Place { node: u64, ways: Vec<Place> },
     Forget { node: u64 },
     Read { node: u64, what: Vec<Where>, answer: Answer<Vec<Said>> },
@@ -283,9 +290,14 @@ impl Controller {
         Ok(Self { jobs })
     }
 
-    /// Keeps in touch with a device from now on. Events up to `after` are known already.
-    pub fn follow(&self, node: u64, after: Option<u64>) {
-        let _ = self.jobs.send(Job::Follow { node, after });
+    /// Keeps in touch with a device from now on.
+    pub fn follow(&self, node: u64) {
+        self.follow_on(node, None, Versions::default());
+    }
+
+    /// The same with one that was followed before. The events up to `after` and the values in `known` don't come again.
+    pub fn follow_on(&self, node: u64, after: Option<u64>, known: Versions) {
+        let _ = self.jobs.send(Job::Follow { node, after, known });
     }
 
     /// Where a device can be reached, the best way first, or nothing if it isn't in any network. If one doesn't work, the
@@ -418,8 +430,11 @@ pub(crate) struct Device {
     is_subscribing: Cell<bool>,
     last_heard: Cell<Instant>,
     last_event: Cell<Option<u64>>,
+    versions: RefCell<Arc<Versions>>,
     /// It has confirmed the last request of [`Home::subscribe`], but its answer didn't arrive.
     has_confirmed: Cell<bool>,
+    /// It hasn't answered the last one at all.
+    has_ignored: Cell<bool>,
     /// It said that it is there, or isn't followed any longer. Only [`Home::follow`] waits for this, and it is
     /// kept until then, so that nothing gets lost while a connection is tried.
     news: Notify,
@@ -440,7 +455,9 @@ impl Device {
             is_subscribing: Cell::new(false),
             last_heard: Cell::new(Instant::now()),
             last_event: Cell::new(None),
+            versions: RefCell::default(),
             has_confirmed: Cell::new(false),
+            has_ignored: Cell::new(false),
             news: Notify::new(),
         }
     }
@@ -492,10 +509,11 @@ impl<C: Crypto> Home<'_, C> {
 
     fn begin<'h>(&'h self, job: Job, work: &mut dyn FnMut(LocalBoxFuture<'h, ()>)) {
         match job {
-            Job::Follow { node, after } => {
+            Job::Follow { node, after, known } => {
                 let device = self.device(node);
                 device.last_event.set(device.last_event.get().max(after));
                 if !device.is_followed.replace(true) {
+                    device.versions.replace(known.into());
                     work(self.follow(device).boxed_local());
                 }
             }
@@ -790,7 +808,7 @@ impl<C: Crypto> Home<'_, C> {
                 }
             });
             device.is_subscribing.set(true);
-            let subscribed = self.begin_in_turn(self.subscribe(&device)).await;
+            let subscribed = self.begin_in_turn(place.pace.sleeps(), self.subscribe(&device)).await;
             device.is_subscribing.set(false);
             match subscribed {
                 Ok(every) => {
@@ -843,8 +861,12 @@ impl<C: Crypto> Home<'_, C> {
         self.contact(device, |contact| contact.is_there = is_there);
     }
 
-    /// Begins a connection when there are few others.
-    async fn begin_in_turn<T>(&self, connect: impl Future<Output = T>) -> T {
+    /// Begins a connection when there are few others. What doesn't sleep comes first: that's quick, and somebody may stand
+    /// at a switch and wait for the lamp.
+    async fn begin_in_turn<T>(&self, sleeps: bool, connect: impl Future<Output = T>) -> T {
+        if sleeps {
+            sleep(SLEEPERS_LATER).await;
+        }
         let turn = self.begins.acquire().await;
         let mut connect = pin!(connect);
         tokio::select! {
@@ -888,6 +910,7 @@ impl<C: Crypto> Home<'_, C> {
         let everything = [AttrPath::default()];
         let all_events = [EventPath { is_urgent: Some(true), ..EventPath::default() }];
         let after = device.last_event.get().map(|number| EventFilter { node: None, event_min: Some(number + 1) });
+        let known = device.versions.borrow().known();
         let exchange = self.talk(device).await?;
         let began = Instant::now();
         let subscribe = async {
@@ -897,7 +920,8 @@ impl<C: Crypto> Home<'_, C> {
                 // few of them.
                 let request = request.keep_subs(false)?.min_int_floor(0)?.max_int_ceil(every)?;
                 let request = request.attr_requests_from(&everything)?.event_requests_from(&all_events)?;
-                request.event_filters_from(after.as_slice())?.fabric_filtered(false)?.end()
+                let request = request.event_filters_from(after.as_slice())?.fabric_filtered(false)?;
+                if known.is_empty() { request.end() } else { request.dataver_filters_from(&known)?.end() }
             });
             let first = timeout(answer(pace), request).await.map_err(|_| MatterError::Silent)?;
             let mut piece = first.inspect_err(|error| {
@@ -917,13 +941,25 @@ impl<C: Crypto> Home<'_, C> {
         };
         let done: Result<_, MatterError> = subscribe.await;
         let (report, done) = done.inspect_err(|problem| {
+            let has_answered = device.last_heard.get() >= began;
+            if !has_answered && (*problem != MatterError::Silent || device.has_ignored.replace(true)) {
+                // Maybe it's the question that it can't handle, so the next one is for everything.
+                device.versions.take();
+            }
             // One that has just said something knows who we are. Proving it again would take long.
-            let knows_us = device.last_heard.get() >= began || device.has_confirmed.get();
+            let knows_us = has_answered || device.has_confirmed.get();
             if *problem == MatterError::Silent && !knows_us {
                 self.forget_session(device);
             }
         })?;
         device.has_confirmed.set(false);
+        device.has_ignored.set(false);
+        tracing::debug!(
+            node = device.node,
+            known = known.len(),
+            said = report.versions.len(),
+            "A device said how it is"
+        );
         device.subscription.set(Some(done.subscription_id));
         self.is_there(device);
         self.pass_on(device, report, true);
@@ -932,8 +968,18 @@ impl<C: Crypto> Home<'_, C> {
 
     fn pass_on(&self, device: &Device, report: Report, is_all: bool) {
         let node = device.node;
-        if !report.said.is_empty() {
-            self.say(Heard::Said { node, said: report.said, is_all });
+        if is_all || !report.said.is_empty() {
+            let versions = {
+                let mut all = device.versions.borrow_mut();
+                let versions = Arc::make_mut(&mut all);
+                if is_all {
+                    versions.all_told(&report.versions)
+                } else {
+                    versions.some_told(&report.versions)
+                }
+                all.clone()
+            };
+            self.say(Heard::Said { node, said: report.said, is_all, versions });
         }
         // Some devices repeat what they have said when somebody subscribes again.
         let known = device.last_event.get();

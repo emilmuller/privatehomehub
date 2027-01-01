@@ -138,6 +138,9 @@ pub struct Field {
     pub can_be_changed: bool,
     #[serde(default)]
     pub is_fixed: bool,
+    /// Only for attributes: it changes without the device saying so, as a counter does.
+    #[serde(default)]
+    pub is_silent: bool,
     /// What values are allowed, in the words of the standard, such as `0 to 254`. The numbers are those that are sent.
     pub limits: Option<String>,
 }

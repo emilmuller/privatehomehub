@@ -9,7 +9,7 @@ use std::{
 };
 
 use hub_house_line::{Floor, RuleLine};
-use hub_matter::{Attribute, Place, Value};
+use hub_matter::{Attribute, Place, Value, Versions};
 use hub_protocol::house::Happened;
 use jiff::Timestamp;
 use redb::{
@@ -119,6 +119,9 @@ pub struct Moves {
 pub struct Last {
     pub heard: Option<Timestamp>,
     pub values: Vec<(Attribute, Value, Timestamp)>,
+    /// Which of the values the device doesn't have to say again if they are still the same.
+    #[serde(default)]
+    pub versions: Versions,
     /// The newest last.
     pub happened: Vec<Happened>,
 }

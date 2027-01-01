@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use hub_matter::{Attribute, Said, Value};
+use hub_matter::{Attribute, Said, Value, Versions};
 use hub_matter_standard::Standard;
 use jiff::Timestamp;
 
@@ -13,6 +13,15 @@ pub struct Values(pub BTreeMap<Attribute, (Value, Timestamp)>);
 impl Values {
     pub fn take(&mut self, said: Said, at: Timestamp) {
         self.0.insert(said.attribute, (said.value, at));
+    }
+
+    /// What a device has just confirmed by leaving it out of everything that it has `said`.
+    pub fn still(&self, versions: &Versions, said: &[Said]) -> Vec<Said> {
+        let said: BTreeSet<_> = said.iter().map(|one| (one.attribute.endpoint, one.attribute.cluster)).collect();
+        let is_same =
+            |at: &Attribute| versions.has(at.endpoint, at.cluster) && !said.contains(&(at.endpoint, at.cluster));
+        let same = self.0.iter().filter(|(at, _)| is_same(at));
+        same.map(|(at, (value, _))| Said { attribute: *at, value: value.clone() }).collect()
     }
 
     /// Null is nothing: the device has it and doesn't know it.

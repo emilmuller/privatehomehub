@@ -38,7 +38,7 @@ impl Home {
         }
         let lamp = Pretend::start(&self.network, &self.keys, node, model).unwrap();
         self.controller.place(node, Some(lamp.place));
-        self.controller.follow(node, None);
+        self.controller.follow(node);
         lamp
     }
 

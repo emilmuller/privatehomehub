@@ -25,6 +25,7 @@ mod radio;
 mod report;
 mod talk;
 mod value;
+mod versions;
 mod wire;
 
 use std::convert::Infallible;
@@ -48,6 +49,7 @@ pub use invite::Invitation;
 pub use keys::{Keys, KeysError};
 pub use memory::Memory;
 pub use report::{Attribute, Clock, Happened, Priority, Said, Where};
+pub use versions::Versions;
 pub use wire::{Datagram, Pace, Place, Reaches, Wire, name_of, node_of};
 
 pub(crate) struct Random;

@@ -12,7 +12,7 @@ use std::{
 };
 
 use futures::FutureExt;
-use hub_matter::{Controller, Datagram, Heard, Keys, KeysError, Memory, Place, Reaches, Wire};
+use hub_matter::{Controller, Datagram, Heard, Keys, KeysError, Memory, Place, Reaches, Versions, Wire};
 use hub_thread::{Host, Join, Network, Pinger, Port, Socket, State as ThreadState, ThreadError};
 use tokio::sync::{mpsc, watch};
 
@@ -88,6 +88,8 @@ pub struct Node {
     pub last_event: Option<u64>,
     /// Where it was then.
     pub place: Option<Place>,
+    /// The values that are still there from then.
+    pub versions: Versions,
 }
 
 /// All devices of the home that can be reached.
@@ -122,7 +124,7 @@ impl House {
         let wire = Wire { to_devices, from_devices, reaches: Some(reaches(pinger)) };
         let devices = Controller::start_with(keys, wire, heard, memory)?;
         for node in known {
-            devices.follow(node.number, node.last_event);
+            devices.follow_on(node.number, node.last_event, node.versions.clone());
         }
         let home = keys.home()?;
         let before = known.iter().filter(|node| node.place.is_some()).map(|node| Registered {
@@ -300,7 +302,7 @@ async fn find(
         for (node, place) in news(&known, &now) {
             // Somebody else has added it to this home.
             if node < OWN_NUMBERS && !known.contains_key(&node) && !gone.contains(&node) {
-                devices.follow(node, None);
+                devices.follow(node);
             }
             tracing::debug!(node, ways = place.len(), "A device has said where it is");
             devices.place(node, place);

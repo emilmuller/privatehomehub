@@ -188,6 +188,7 @@ function cluster(model) {
         const { is_optional, ...made } = field(one, model);
         if (one.effectiveAccess.writable) made.can_be_changed = true;
         if (one.effectiveQuality.fixed) made.is_fixed = true;
+        if (one.effectiveQuality.changesOmitted) made.is_silent = true;
         return made;
     });
     made.commands = commands.filter(one => one.direction !== "response").sort(byId).map(one => {
