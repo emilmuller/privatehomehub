@@ -39,8 +39,8 @@ use tokio::{
 use zeroize::Zeroizing;
 
 use crate::{
-    AddError, Attribute, Firmware, Happened, Invitation, Keys, KeysError, Memory, New, Pace, Place, Random, Said, Step,
-    UpdateError, UpdateStep, Value, Where, Wire,
+    AddError, Attribute, Firmware, Happened, Invitation, Keys, KeysError, Memory, New, Pace, Place, Random, Reaches,
+    Said, Step, UpdateError, UpdateStep, Value, Where, Wire,
     firmware::Offers,
     memory,
     radio::Radio,
@@ -197,12 +197,16 @@ pub struct Contact {
     /// How many tries have failed since it was last connected, with why the last one did.
     pub failed: u32,
     pub problem: Option<MatterError>,
+    /// Whether anything answers where it is, although the device doesn't. Only known while it is silent, and only where
+    /// somebody can look.
+    #[serde(default)]
+    pub is_there: Option<bool>,
 }
 
 impl Default for Contact {
     fn default() -> Self {
         let (since, state) = (SystemTime::now(), State::default());
-        Self { state, since, heard: None, place: None, every: None, failed: 0, problem: None }
+        Self { state, since, heard: None, place: None, every: None, failed: 0, problem: None, is_there: None }
     }
 }
 
@@ -264,7 +268,9 @@ impl Controller {
             let from = In::new(wire.from_devices, radio.pieces.clone());
             let (crypto, offers) = (crate::crypto(), Offers::default());
             let keep = memory.keep;
-            let home = Home { matter: &matter, crypto, keys, index, heard, devices, begins, radio, offers, keep };
+            let reaches = wire.reaches;
+            let home =
+                Home { matter: &matter, crypto, keys, index, heard, devices, begins, radio, offers, keep, reaches };
             runtime.block_on(home.run(out, from, asked));
         };
         // Matter keeps all its connections in one piece, which is big while it is made.
@@ -375,6 +381,17 @@ fn patience(pace: Pace) -> Duration {
     Duration::from_secs(10) + Duration::from_millis(pace.idle.unwrap_or(500).into()) * 12
 }
 
+/// How long a device may take to answer once it has confirmed that it has heard. Then it's awake, also one with a battery,
+/// and it gives up on its answer after a few seconds if nobody confirms that.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(20);
+
+/// How long to wait for what a device says to a request. One that sleeps may miss the first one, and hears the next when it
+/// wakes up again.
+fn answer(pace: Pace) -> Duration {
+    let sleeps = if pace.sleeps() { pace.idle.unwrap_or_default() } else { 0 };
+    ANSWERS_WITHIN + Duration::from_millis(sleeps.into()) * 2
+}
+
 /// When another try to connect begins while the last one still waits for an answer. One that doesn't sleep hears the
 /// messages of the first try soon enough.
 fn another_try(pace: Pace) -> Duration {
@@ -401,6 +418,8 @@ pub(crate) struct Device {
     is_subscribing: Cell<bool>,
     last_heard: Cell<Instant>,
     last_event: Cell<Option<u64>>,
+    /// It has confirmed the last request of [`Home::subscribe`], but its answer didn't arrive.
+    has_confirmed: Cell<bool>,
     /// It said that it is there, or isn't followed any longer. Only [`Home::follow`] waits for this, and it is
     /// kept until then, so that nothing gets lost while a connection is tried.
     news: Notify,
@@ -421,6 +440,7 @@ impl Device {
             is_subscribing: Cell::new(false),
             last_heard: Cell::new(Instant::now()),
             last_event: Cell::new(None),
+            has_confirmed: Cell::new(false),
             news: Notify::new(),
         }
     }
@@ -441,6 +461,7 @@ pub(crate) struct Home<'a, C> {
     pub radio: Radio,
     pub offers: Offers,
     keep: Box<dyn Fn(Zeroizing<Vec<u8>>) + Send>,
+    reaches: Option<Reaches>,
 }
 
 impl<C: Crypto> Home<'_, C> {
@@ -594,11 +615,11 @@ impl<C: Crypto> Home<'_, C> {
         if let Some(session) = self.session(device)
             && let Ok(exchange) = Exchange::initiate_for_session(self.matter.transport(), &self.crypto, session)
         {
-            return Ok(exchange);
+            return Ok(answers(exchange));
         }
         self.prove(device).await?;
         let session = self.session(device).ok_or(MatterError::Silent)?;
-        Ok(Exchange::initiate_for_session(self.matter.transport(), &self.crypto, session)?)
+        Ok(answers(Exchange::initiate_for_session(self.matter.transport(), &self.crypto, session)?))
     }
 
     /// Has both sides prove who they are, within the time that this device needs.
@@ -708,7 +729,7 @@ impl<C: Crypto> Home<'_, C> {
     ) -> Result<T, MatterError> {
         let exchange = self.talk(device).await?;
         let pace = device.place.borrow().map(|place| place.pace).unwrap_or_default();
-        let result = timeout(patience(pace), work(exchange)).await.unwrap_or(Err(MatterError::Silent));
+        let result = timeout(answer(pace), work(exchange)).await.unwrap_or(Err(MatterError::Silent));
         match &result {
             // It may have been without power, and then it has forgotten what they agreed on. What it has promised to say
             // is gone as well, so whoever follows it doesn't wait for that and begins anew.
@@ -776,7 +797,7 @@ impl<C: Crypto> Home<'_, C> {
                     failed = 0;
                     self.contact(&device, |contact| {
                         (contact.state, contact.every) = (State::Connected, Some(every));
-                        (contact.failed, contact.problem) = (0, None);
+                        (contact.failed, contact.problem, contact.is_there) = (0, None, None);
                     });
                     self.until_silent(&device, every).await;
                     device.subscription.set(None);
@@ -786,6 +807,7 @@ impl<C: Crypto> Home<'_, C> {
                 Err(_) if device.place.borrow().is_none_or(|now| now.address != place.address) => failed = 0,
                 Err(problem) => {
                     failed += 1;
+                    let is_silent = problem == MatterError::Silent;
                     self.contact(&device, |contact| {
                         (contact.state, contact.every) = (State::Silent, None);
                         (contact.failed, contact.problem) = (failed, Some(problem));
@@ -796,14 +818,29 @@ impl<C: Crypto> Home<'_, C> {
                     let wait = (FIRST_WAIT * 2_u32.saturating_pow(failed - 1)).min(LONGEST_WAIT);
                     // After a power cut, all of them come back at once.
                     let wait = wait.mul_f64(0.8 + 0.4 * f64::from(Random.next_u32()) / f64::from(u32::MAX));
+                    let looks = async {
+                        // A single failure says little, and the next try is the quickest way to find out.
+                        if failed > 1 && is_silent {
+                            self.look_for(&device, place).await;
+                        }
+                    };
                     // One that has just registered again is there now.
                     tokio::select! {
-                        () = sleep(wait) => {}
+                        _ = async { tokio::join!(sleep(wait), looks) } => {}
                         () = async { sleep(FIRST_WAIT).await; device.news.notified().await } => {}
                     }
                 }
             }
         }
+    }
+
+    /// Finds out whether a silent device is there at all.
+    async fn look_for(&self, device: &Device, place: Place) {
+        let Some(reaches) = &self.reaches else { return };
+        let sleeps = if place.pace.sleeps() { place.pace.idle.unwrap_or_default() } else { 0 };
+        let is_there = reaches(place.address, Duration::from_millis(sleeps.into())).await;
+        tracing::debug!(node = device.node, is_there, "A silent device was pinged");
+        self.contact(device, |contact| contact.is_there = is_there);
     }
 
     /// Begins a connection when there are few others.
@@ -862,7 +899,13 @@ impl<C: Crypto> Home<'_, C> {
                 let request = request.attr_requests_from(&everything)?.event_requests_from(&all_events)?;
                 request.event_filters_from(after.as_slice())?.fabric_filtered(false)?.end()
             });
-            let mut piece = timeout(patience(pace), request).await.map_err(|_| MatterError::Silent)??;
+            let first = timeout(answer(pace), request).await.map_err(|_| MatterError::Silent)?;
+            let mut piece = first.inspect_err(|error| {
+                let has_confirmed = error.code() == ErrorCode::RxTimeout;
+                tracing::debug!(node = device.node, has_confirmed, "A device hasn't said how it is");
+                // When that happens twice, something is wrong with what both sides have agreed on.
+                device.has_confirmed.set(has_confirmed && !device.has_confirmed.get());
+            })?;
             loop {
                 report.add(&piece.response()?)?;
                 self.is_there(device);
@@ -875,10 +918,12 @@ impl<C: Crypto> Home<'_, C> {
         let done: Result<_, MatterError> = subscribe.await;
         let (report, done) = done.inspect_err(|problem| {
             // One that has just said something knows who we are. Proving it again would take long.
-            if *problem == MatterError::Silent && device.last_heard.get() < began {
+            let knows_us = device.last_heard.get() >= began || device.has_confirmed.get();
+            if *problem == MatterError::Silent && !knows_us {
                 self.forget_session(device);
             }
         })?;
+        device.has_confirmed.set(false);
         device.subscription.set(Some(done.subscription_id));
         self.is_there(device);
         self.pass_on(device, report, true);
@@ -975,6 +1020,11 @@ impl<C: Crypto> Home<'_, C> {
         }
         exchange.acknowledge().await
     }
+}
+
+/// A conversation in which answers come soon or not at all.
+fn answers(exchange: Exchange<'_>) -> Exchange<'_> {
+    exchange.answers_within(rs_matter::utils::timers::Duration::from_secs(ANSWERS_WITHIN.as_secs()))
 }
 
 async fn status(exchange: &mut Exchange<'_>, code: IMStatusCode) -> Result<(), Error> {

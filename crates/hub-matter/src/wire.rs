@@ -1,7 +1,8 @@
 //! How messages get to devices and back.
 
-use std::{net::SocketAddr, rc::Rc};
+use std::{fmt, net::SocketAddr, rc::Rc, sync::Arc, time::Duration};
 
+use futures::future::BoxFuture;
 use rs_matter::{
     error::{Error, ErrorCode},
     transport::{
@@ -20,10 +21,20 @@ pub struct Datagram {
 }
 
 /// What carries messages. Losing some is no problem, because Matter sends them again.
-#[derive(Debug)]
 pub struct Wire {
     pub to_devices: UnboundedSender<Datagram>,
     pub from_devices: UnboundedReceiver<Datagram>,
+    pub reaches: Option<Reaches>,
+}
+
+/// Says whether anything answers at an address, such as to a ping, when the device there wakes up at least this often.
+/// `None` if nobody can say. That tells a device that has stopped working from one without power.
+pub type Reaches = Arc<dyn Fn(SocketAddr, Duration) -> BoxFuture<'static, Option<bool>> + Send + Sync>;
+
+impl fmt::Debug for Wire {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Wire").finish_non_exhaustive()
+    }
 }
 
 /// Where a device is.

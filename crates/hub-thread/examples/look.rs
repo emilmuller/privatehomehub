@@ -1,11 +1,12 @@
 //! Joins a Thread network through an antenna and says what it sees, without sending anything to a device.
 //!
-//!     cargo run -p hub-thread --example look -- <port> <file with the dataset in hexadecimal> [seconds]
+//!     cargo run -p hub-thread --example look -- <port> <file with the dataset in hexadecimal> [seconds] [addresses to ping]
 //!
 //! What the node has to remember is kept next to the dataset.
 
 use std::{
     env, fs,
+    net::Ipv6Addr,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -38,6 +39,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let network = Network::join(Port::open(port, SPEED)?, Join { dataset, saved, keep }).await?;
     println!("{:>6.1} s  The antenna answers", start.elapsed().as_secs_f32());
     let mut state = network.state();
+    let to_ping = rest.iter().skip(1).map(|text| text.parse()).collect::<Result<Vec<Ipv6Addr>, _>>()?;
     let mut before = State::default();
     let end = tokio::time::sleep(Duration::from_secs(seconds));
     tokio::pin!(end);
@@ -63,6 +65,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         before = now;
+    }
+    for to in to_ping {
+        println!("\n{to} answers a ping: {:?}", network.pinger().ping(to, Duration::from_secs(5)).await);
     }
     if before.role != Role::Off {
         println!("\nNeighbors");

@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 pub use antenna::Antenna;
 pub use dataset::new_network;
-pub use network::{Join, Network, Socket};
+pub use network::{Join, Network, Pinger, Socket};
 pub use port::{Port, SPEED};
 pub use saved::{Keep, Saved};
 

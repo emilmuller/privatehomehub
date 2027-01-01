@@ -353,7 +353,7 @@ impl Render for Controls {
             let why = match (&device.details.made_by, appliance) {
                 (_, Some(why)) => why,
                 (Some(_), _) => "The automation that makes this device isn't running.".into(),
-                (None, None) => format!("{silent} Check that it has power, or a battery that isn't empty."),
+                (None, None) => format!("{silent} {}", device.help_if_offline()),
             };
             let help = match maker {
                 Some(automation) => Some(

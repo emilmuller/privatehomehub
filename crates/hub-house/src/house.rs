@@ -7,10 +7,13 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     future::pending,
     net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6},
+    sync::Arc,
+    time::Duration,
 };
 
-use hub_matter::{Controller, Datagram, Heard, Keys, KeysError, Memory, Place, Wire};
-use hub_thread::{Host, Join, Network, Port, Socket, State as ThreadState, ThreadError};
+use futures::FutureExt;
+use hub_matter::{Controller, Datagram, Heard, Keys, KeysError, Memory, Place, Reaches, Wire};
+use hub_thread::{Host, Join, Network, Pinger, Port, Socket, State as ThreadState, ThreadError};
 use tokio::sync::{mpsc, watch};
 
 use crate::lan::{Lan, look_around, place_of};
@@ -22,6 +25,9 @@ pub(crate) const WAITS: &str = "_matterc._udp";
 /// Numbers of devices from here on are given by the hub, which knows its own devices. Home Assistant counts from 1 in the
 /// same home, and whatever it adds later belongs here as well.
 pub(crate) const OWN_NUMBERS: u64 = 1 << 32;
+
+/// How long a ping may take in the Thread network, in which each message goes from router to router.
+const PING: Duration = Duration::from_secs(5);
 
 #[derive(Debug, thiserror::Error)]
 pub enum HouseError {
@@ -90,6 +96,8 @@ pub struct House {
     pub around: watch::Receiver<Around>,
     says_around: watch::Sender<Around>,
     threads: mpsc::UnboundedSender<Thread>,
+    /// For whoever wants to know whether a device is in the Thread network at all.
+    pings: watch::Sender<Option<(Pinger, watch::Receiver<ThreadState>)>>,
     in_thread: watch::Sender<Vec<Registered>>,
     /// Where devices were before, as if they had registered there.
     before: Vec<Registered>,
@@ -110,7 +118,9 @@ impl House {
         gone.insert(keys.node());
         let (to_devices, goes) = mpsc::unbounded_channel();
         let (came, from_devices) = mpsc::unbounded_channel();
-        let devices = Controller::start_with(keys, Wire { to_devices, from_devices }, heard, memory)?;
+        let (pings, pinger) = watch::channel(None);
+        let wire = Wire { to_devices, from_devices, reaches: Some(reaches(pinger)) };
+        let devices = Controller::start_with(keys, wire, heard, memory)?;
         for node in known {
             devices.follow(node.number, node.last_event);
         }
@@ -133,13 +143,14 @@ impl House {
             (watch::channel(vec![]), watch::channel(Around::default()));
         let at_home = at_home.unwrap_or_else(|_| watch::channel(vec![]).1);
         tokio::spawn(find([threads_say, at_home], devices.clone(), home, gone, says_around.clone()));
-        Ok(Self { devices, around, says_around, threads, in_thread, before })
+        Ok(Self { devices, around, says_around, threads, pings, in_thread, before })
     }
 
     /// Joins the Thread network as well. The devices in there are found until it ends.
     pub async fn join(&self, antenna: Port, join: Join) -> Result<Network, HouseError> {
         let network = Network::join(antenna, join).await?;
         let _ = self.threads.send(Thread { socket: network.open(0).await?, state: network.state() });
+        self.pings.send_replace(Some((network.pinger(), network.state())));
         let (mut state, found, around) = (network.state(), self.in_thread.clone(), self.says_around.clone());
         let is_in = move |is_in: bool| {
             around.send_if_modified(|around| std::mem::replace(&mut around.has_thread, is_in) != is_in);
@@ -174,9 +185,33 @@ impl Thread {
     /// Whether an address is in the network. All others are somewhere at home.
     fn has(&self, ip: Ipv6Addr) -> bool {
         let state = self.state.borrow();
-        // A device can have an address from a border router of somebody else, which this node has none of.
-        is_near(ip, &state) || state.hosts.iter().any(|host| host.addresses.contains(&ip))
+        is_inside(ip, &state)
     }
+}
+
+fn is_inside(ip: Ipv6Addr, state: &ThreadState) -> bool {
+    // A device can have an address from a border router of somebody else, which this node has none of.
+    is_near(ip, state) || state.hosts.iter().any(|host| host.addresses.contains(&ip))
+}
+
+/// Pings devices in the Thread network. About those with Wi-Fi, nobody here can say anything.
+fn reaches(pinger: watch::Receiver<Option<(Pinger, watch::Receiver<ThreadState>)>>) -> Reaches {
+    Arc::new(move |address, sleeps| {
+        let pinger = pinger.borrow().clone();
+        async move {
+            let ((pinger, state), SocketAddr::V6(to)) = (pinger?, address) else { return None };
+            if !is_inside(*to.ip(), &state.borrow()) {
+                return None;
+            }
+            let is_there = pinger.ping(*to.ip(), PING + sleeps).await;
+            if is_there == Some(false) {
+                let state = state.borrow();
+                tracing::debug!(%to, neighbors = ?state.neighbors, routers = ?state.routers, "A device isn't in the network");
+            }
+            is_there
+        }
+        .boxed()
+    })
 }
 
 /// Whether an address belongs to the same network as one of this node's own.

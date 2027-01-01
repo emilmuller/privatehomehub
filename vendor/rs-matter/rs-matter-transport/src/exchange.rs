@@ -1086,6 +1086,8 @@ pub struct Exchange<'a> {
     id: ExchangeId,
     transport: &'a Transport,
     rx: Option<RxMessage<'a>>,
+    /// How long to wait for each message of the other side.
+    answers_within: Option<Duration>,
 }
 
 impl<'a> Exchange<'a> {
@@ -1094,7 +1096,19 @@ impl<'a> Exchange<'a> {
             id,
             transport,
             rx: None,
+            answers_within: None,
         }
+    }
+
+    /// Limit how long to wait for each message of the other side. Whatever waits for one then fails with
+    /// `ErrorCode::RxTimeout`.
+    ///
+    /// Sending is over only when the other side has confirmed the message, so the time begins there. From then on,
+    /// the other side is awake and needs only the time to work out its answer and to send it a few times. When it has
+    /// given up, nothing comes any more, however long its usual sleep is.
+    pub fn answers_within(mut self, limit: Duration) -> Self {
+        self.answers_within = Some(limit);
+        self
     }
 
     /// Get the Id of the exchange
@@ -1342,7 +1356,15 @@ impl<'a> Exchange<'a> {
     #[inline(always)]
     pub async fn recv_fetch(&mut self) -> Result<&RxMessage<'a>, Error> {
         if self.rx.is_none() {
-            let rx = self.id.recv(self.transport).await?;
+            let mut recv = pin!(self.id.recv(self.transport));
+
+            let rx = match self.answers_within {
+                Some(limit) => match select(&mut recv, Timer::after(limit)).await {
+                    Either::First(rx) => rx?,
+                    Either::Second(_) => return Err(ErrorCode::RxTimeout.into()),
+                },
+                None => recv.await?,
+            };
 
             self.rx = Some(rx);
         }

@@ -1,20 +1,23 @@
 //! The node itself: OpenThread, with the antenna as its radio.
 
-use std::{convert::Infallible, pin::pin, time::Duration};
+use std::{convert::Infallible, future::pending, pin::pin, time::Duration};
 
 use openthread::{
-    DeviceRole, OpenThread, OtResources, Radio,
+    DeviceRole, OpenThread, OtResources, PingConfig, Radio,
     spinel::{SpinelRadio, SpinelRadioResources, UartSpinelTransport, UartTransportResources},
 };
 use rand_core::{TryCryptoRng, TryRng};
 use tokio::{
-    sync::{mpsc::UnboundedReceiver, oneshot, watch},
+    sync::{
+        mpsc::{UnboundedReceiver, unbounded_channel},
+        oneshot, watch,
+    },
     time::timeout,
 };
 
 use crate::{
     Join, Neighbor, Port, Role, Router, SPEED, State, ThreadError, Traffic,
-    network::Ask,
+    network::{Ask, Ping},
     raw::{self, Socket as Raw},
     saved::Memory,
 };
@@ -25,6 +28,9 @@ const ANSWER: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_secs(2);
 /// How long the antenna needs to finish what it is sending and to turn its radio off.
 const QUIET: Duration = Duration::from_millis(300);
+
+/// How many pings are sent, because a single one gets lost easily.
+const PINGS: u16 = 3;
 
 struct Random;
 
@@ -98,9 +104,12 @@ pub async fn run(
 
     let mut sockets: Vec<Raw> = Vec::new();
     let mut runs = pin!(ot.run(radio));
+    let (pings, to_ping) = unbounded_channel();
+    let mut pinging = pin!(ping(&ot, to_ping));
     loop {
         tokio::select! {
             never = &mut runs => never,
+            never = &mut pinging => never,
             _ = is_over.wait_for(|is_over| *is_over) => return Err(ThreadError::Closed),
             ask = asked.recv() => match ask {
                 None => return Ok(()),
@@ -119,6 +128,7 @@ pub async fn run(
                     }
                 }
                 Some(Ask::Close { port }) => sockets.retain(|socket| socket.port() != port),
+                Some(Ask::Ping(ping)) => drop(pings.send(ping)),
                 Some(Ask::Stop { done }) => {
                     let _ = ot.enable_thread(false).and_then(|()| ot.enable_ipv6(false));
                     tokio::select! {
@@ -134,6 +144,20 @@ pub async fn run(
             () = tokio::time::sleep(LOOK) => { says.send_replace(look(&ot)); }
         }
     }
+}
+
+/// Answers one after the other, because OpenThread has only one that pings.
+async fn ping(ot: &OpenThread<'_>, mut pings: UnboundedReceiver<Ping>) -> Infallible {
+    while let Some(Ping { to, wait, answer }) = pings.recv().await {
+        let timeout_millis = u16::try_from(wait.as_millis()).unwrap_or(u16::MAX);
+        let config = PingConfig { count: PINGS, interval_millis: 1000, timeout_millis, ..PingConfig::new(to) };
+        let done = ot.ping(&config, |_| {}).await;
+        if let Err(error) = &done {
+            tracing::debug!("No ping was sent: {error}");
+        }
+        let _ = answer.send(done.ok().map(|counted| counted.received_count > 0));
+    }
+    pending().await
 }
 
 fn look(ot: &OpenThread) -> State {

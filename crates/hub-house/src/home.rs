@@ -13,7 +13,7 @@ use hub_house_line::{News, OPEN_FILES, Row};
 use hub_matter::{Clock, Contact, Controller, Happened as Event, Heard, MatterError, Said, State, Value};
 use hub_protocol::house::{
     AUTOMATIC, AskGraph, ByHand, Command, Contact as ContactNow, ContactState, Fact, Graph, GraphColumn, GraphKind,
-    GraphMoment, Happened, Inside, MOST_COLUMNS,
+    GraphMoment, Happened, Inside, MOST_COLUMNS, RESTART_IT,
 };
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::{Mutex, RwLock};
@@ -160,6 +160,7 @@ impl Device {
             row.details.update.clone_from(&self.update.version);
             row.details.update_problem.clone_from(&self.update.problem);
             row.details.is_updating = self.update.is_going;
+            row.details.is_stuck = self.contact.state == State::Silent && self.contact.is_there == Some(true);
             row.details.by_hand = self.by_hand.get(&row.key).cloned();
             if row.details.by_hand.is_some() {
                 row.can.push(AUTOMATIC.into());
@@ -890,7 +891,15 @@ fn contact_now(contact: &Contact, heard: Option<Timestamp>) -> ContactNow {
         since: time(contact.since),
         heard,
         failed: contact.failed,
-        problem: contact.problem.as_ref().map(ToString::to_string),
+        problem: match contact.is_there.filter(|_| contact.state == State::Silent) {
+            Some(true) => {
+                Some(format!("It's still in the network but isn't responding. {}", RESTART_IT.trim_end_matches('.')))
+            }
+            Some(false) => {
+                Some("It isn't in the network. Check that it has power, or a battery that isn't empty".into())
+            }
+            None => contact.problem.as_ref().map(ToString::to_string),
+        },
         way,
     }
 }

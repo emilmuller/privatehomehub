@@ -1,6 +1,9 @@
 //! A controller with devices that only exist in memory. They speak real Matter.
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use hub_matter::{
     Attribute, Controller, Heard, Keys, MatterError, Memory, Pace, State, Value, Where,
@@ -267,6 +270,52 @@ async fn one_that_stops_in_the_middle_is_connected_soon() {
         missing.remove(&node);
     }
     assert!(began.elapsed() < Duration::from_secs(40), "{:?}", began.elapsed());
+}
+
+/// It confirms the request, and then its answer doesn't arrive however often it sends it. One that sleeps for long may take
+/// minutes to hear a request, but nobody has to wait that long for its answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_got_lost_is_asked_for_again() {
+    let mut house = house();
+    let mut model = Model::switched("Sensor", PLUG);
+    model.pace = Pace { idle: Some(15_000), active: Some(300), awake: Some(4000) };
+    model.thinks = Duration::from_millis(500);
+    let sensor = Pretend::start(&house.network, &house.keys, 5, model).unwrap();
+    // Its certificate has to arrive, and then the answer with all its retries is lost.
+    sensor.fault(Fault::Swallows { after: 1, lost: 6 });
+    let began = Instant::now();
+    house.controller.follow(5, None);
+    house.controller.place(5, Some(sensor.place));
+    house.until_connected(5).await;
+    assert!((15..45).contains(&began.elapsed().as_secs()), "{:?}", began.elapsed());
+}
+
+/// Whether a silent device has no power or has stopped working makes a difference for whoever has to go there.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_without_power_is_told_from_one_that_is_stuck() {
+    let mut house = house();
+    let (gone, stuck) = (house.add(5, Model::switched("Gone", PLUG)), house.add(6, Model::switched("Stuck", PLUG)));
+    gone.fault(Fault::Silent);
+    stuck.fault(Fault::Stuck);
+    let mut found = BTreeMap::new();
+    while found.len() < 2 {
+        let (node, is_there) = house
+            .until(|heard| match heard {
+                Heard::Contact { node, contact } => Some((*node, contact.is_there?)),
+                _ => None,
+            })
+            .await;
+        found.insert(node, is_there);
+    }
+    assert_eq!(found, BTreeMap::from([(5, false), (6, true)]));
+    stuck.fault(Fault::None);
+    let contact = house
+        .until(|heard| match heard {
+            Heard::Contact { node: 6, contact } if contact.state == State::Connected => Some(contact.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(contact.is_there, None);
 }
 
 /// Such as one that a border router used to reach, which is gone.

@@ -101,6 +101,9 @@ pub struct Device {
 /// What stands in the place of a plugin at the devices of the hub's own smart home.
 pub const OWN: Uuid = Uuid::from_u128(0x01900000_0000_7000_8000_736d61727421);
 
+/// For a device that is still in the network and has stopped working.
+pub const RESTART_IT: &str = "Restart it: disconnect it from power, or take out its battery, for 10 seconds.";
+
 impl Device {
     /// Whether the hub talks with it itself, and neither a plugin nor an automation is in between. Only these can be
     /// shared, updated and removed here.
@@ -123,6 +126,11 @@ impl Device {
         }
         let is_triggered = self.kind == DeviceKind::Alarm && self.state.as_deref() == Some("triggered");
         if is_triggered { Some(Danger::Alarm) } else { self.watches_for() }
+    }
+
+    /// What somebody can do when it's offline.
+    pub fn help_if_offline(&self) -> &'static str {
+        if self.details.is_stuck { RESTART_IT } else { "Check that it has power, or a battery that isn't empty." }
     }
 
     /// What nobody hears of any more when this sensor is offline.
@@ -250,6 +258,9 @@ pub struct DeviceDetails {
     /// Why it didn't get it the last time that somebody tried, in words for people.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_problem: Option<String>,
+    /// It is offline, but still in the network: it has stopped working and needs a restart.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_stuck: bool,
     /// The names of those that heat a room right now, for a thermostat that uses others for that.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub through: Vec<String>,

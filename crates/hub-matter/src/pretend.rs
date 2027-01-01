@@ -19,6 +19,7 @@ use std::{
     time::Duration,
 };
 
+use futures::FutureExt;
 use rand_core::Rng;
 use rs_matter::{
     Matter,
@@ -44,7 +45,7 @@ pub use unboxed::{CODE, Unboxed};
 pub use updates::{Updates, firmware};
 
 use crate::{
-    Attribute, Datagram, Keys, KeysError, Pace, Place, Random, Value, Wire, value,
+    Attribute, Datagram, Keys, KeysError, Pace, Place, Random, Reaches, Value, Wire, value,
     wire::{In, Out},
 };
 use updates::{TAKES, Told};
@@ -65,6 +66,8 @@ pub enum Fault {
     None,
     /// It has no power, or is out of reach.
     Silent,
+    /// It is in the network and answers a ping, but nothing else.
+    Stuck,
     /// It hears everything, but nobody hears it.
     Mute,
     /// Each of its messages takes this long, in each direction.
@@ -73,6 +76,8 @@ pub enum Fault {
     Loses(u8),
     /// Each long message arrives only when it is sent again.
     LosesEachOnce,
+    /// After so many more of its long messages, as many as `lost` don't arrive. Then everything works.
+    Swallows { after: u32, lost: u32 },
     /// After so many more messages in both directions, nothing arrives for this time. Then everything works.
     Pauses(u32, Duration),
 }
@@ -96,11 +101,15 @@ impl Way {
     /// How long a message takes, if it arrives.
     fn takes(&mut self, message: &[u8], is_to_device: bool) -> Option<Duration> {
         match self.fault {
-            Fault::Silent => None,
+            Fault::Silent | Fault::Stuck => None,
             Fault::Mute if !is_to_device => None,
             Fault::Loses(share) if Random.next_u32() % 100 < share.into() => None,
             Fault::LosesEachOnce if message.len() > 100 && self.sent.insert((is_to_device, message[..8].into())) => {
                 None
+            }
+            Fault::Swallows { after, lost } if !is_to_device && message.len() > 100 && after + lost > 0 => {
+                self.fault = Fault::Swallows { after: after.saturating_sub(1), lost: lost - u32::from(after == 0) };
+                (after > 0).then_some(Duration::ZERO)
             }
             Fault::Slow(time) => Some(time),
             Fault::Pauses(0, pause) => {
@@ -111,7 +120,9 @@ impl Way {
                 self.fault = Fault::Pauses(after - 1, pause);
                 Some(Duration::ZERO)
             }
-            Fault::None | Fault::Mute | Fault::Loses(_) | Fault::LosesEachOnce => Some(Duration::ZERO),
+            Fault::None | Fault::Mute | Fault::Loses(_) | Fault::LosesEachOnce | Fault::Swallows { .. } => {
+                Some(Duration::ZERO)
+            }
         }
     }
 }
@@ -161,7 +172,12 @@ impl Network {
                 }
             }
         });
-        Wire { to_devices, from_devices }
+        let lines = self.lines.clone();
+        let reaches: Reaches = Arc::new(move |address, _| {
+            let is_there = locked(&lines).get(&address).is_some_and(|line| locked(&line.way).fault != Fault::Silent);
+            async move { Some(is_there) }.boxed()
+        });
+        Wire { to_devices, from_devices, reaches: Some(reaches) }
     }
 }
 
@@ -206,6 +222,8 @@ pub struct Model {
     pub commands: Vec<(u16, u32, u32)>,
     pub does: Option<Does>,
     pub pace: Pace,
+    /// How long it thinks before it says who made it. A real device takes some time for everything.
+    pub thinks: Duration,
     updates: Option<Updates>,
 }
 
@@ -567,6 +585,10 @@ impl Metadata for Device<'_, '_> {
 impl AsyncHandler for Device<'_, '_> {
     async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), Error> {
         let attribute = ctx.attr();
+        if (attribute.cluster_id, attribute.attr_id) == (0x28, 1) {
+            let thinks = self.model.borrow().thinks;
+            sleep(thinks).await;
+        }
         let Some(mut reply) = reply.with_dataver(self.version.get())? else { return Ok(()) };
         let model = self.model.borrow();
         let whole = model.values.get(attribute.endpoint_id, attribute.cluster_id, attribute.attr_id);

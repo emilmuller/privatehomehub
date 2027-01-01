@@ -1,4 +1,8 @@
-use std::{net::SocketAddrV6, thread};
+use std::{
+    net::{Ipv6Addr, SocketAddrV6},
+    thread,
+    time::Duration,
+};
 
 use tokio::{
     runtime,
@@ -33,7 +37,30 @@ pub(crate) enum Ask {
     Open { port: u16, hears: UnboundedSender<Datagram>, answer: oneshot::Sender<Result<u16, ThreadError>> },
     Send { port: u16, datagram: Datagram },
     Close { port: u16 },
+    Ping(Ping),
     Stop { done: oneshot::Sender<()> },
+}
+
+pub(crate) struct Ping {
+    pub to: Ipv6Addr,
+    /// How long an answer may take.
+    pub wait: Duration,
+    pub answer: oneshot::Sender<Option<bool>>,
+}
+
+/// Asks whether somebody is there at all.
+#[derive(Clone)]
+pub struct Pinger {
+    asks: UnboundedSender<Ask>,
+}
+
+impl Pinger {
+    /// Whether one of a few pings is answered in this time. `None` if none can be sent.
+    pub async fn ping(&self, to: Ipv6Addr, wait: Duration) -> Option<bool> {
+        let (answer, answered) = oneshot::channel();
+        self.asks.send(Ask::Ping(Ping { to, wait, answer })).ok()?;
+        answered.await.ok()?
+    }
 }
 
 impl Network {
@@ -62,6 +89,11 @@ impl Network {
     /// What this node knows of the network. It closes when the antenna is gone.
     pub fn state(&self) -> watch::Receiver<State> {
         self.state.clone()
+    }
+
+    /// Asks others in the network whether they are there.
+    pub fn pinger(&self) -> Pinger {
+        Pinger { asks: self.asks.clone() }
     }
 
     /// Opens a UDP port in the network. With 0, any free one.

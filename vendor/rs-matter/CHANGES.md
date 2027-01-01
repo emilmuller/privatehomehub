@@ -47,3 +47,9 @@ Changed: `rs-matter-sc/src/case/initiator.rs`.
 With `case-resumption`, 16 sessions at most were remembered, which is right for a device but not for a controller. With `max-sessions-64` there is now one for each session.
 
 Changed: `rs-matter-sc/src/case/resumption.rs`.
+
+## A conversation can limit how long it waits for an answer
+
+Sending is over when the other side has confirmed the message, and then the code waited for the answer for as long as the caller let it. A device that sleeps may need minutes to confirm, but its answer comes within seconds or not at all: it gives up when nobody confirms it. With `Exchange::answers_within`, the time for the answer begins when the message is confirmed, and ends with `RxTimeout`.
+
+Changed: `rs-matter-transport/src/exchange.rs`.

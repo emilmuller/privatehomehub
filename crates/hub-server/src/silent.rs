@@ -18,7 +18,6 @@ use uuid::Uuid;
 const PATIENCE: SignedDuration = SignedDuration::from_hours(24);
 /// The same for a sensor that would warn of smoke or water. Nobody would hear of that meanwhile.
 const PATIENCE_WITH_GUARDS: SignedDuration = SignedDuration::from_hours(2);
-const CHECK: &str = "Check that it has power, or a battery that isn't empty.";
 
 pub struct SilentDevices {
     vault: Vault,
@@ -64,7 +63,8 @@ fn without_guard(parts: &[(&Device, Timestamp)], asked: &Asked) -> Notice {
     let (names, dangers): (Vec<_>, Vec<_>) = watching.map(|(name, words)| (name, words.to_lowercase())).unzip();
     let (device, since) = parts[0];
     let at = asked.at(since).replacen("Today", "today", 1);
-    let text = format!("It hasn't answered since {at}, so the hub can't warn you of {}. {CHECK}", listed(&dangers));
+    let help = device.help_if_offline();
+    let text = format!("It hasn't answered since {at}, so the hub can't warn you of {}. {help}", listed(&dangers));
     offline(device, since, format!("“{}” is offline", names[0]), text, Weight::Urgent)
 }
 
@@ -74,7 +74,7 @@ fn together(silent: &[(&Device, Timestamp)], asked: &Asked) -> Option<Notice> {
         [_] => {
             let day = asked.on(asked.day_of(since));
             let since = day.strip_prefix("on ").unwrap_or(&day);
-            (format!("“{}” is offline", last.name), format!("Since {since}. {CHECK}"))
+            (format!("“{}” is offline", last.name), format!("Since {since}. {}", last.help_if_offline()))
         }
         several => {
             let names: Vec<_> = several.iter().map(|(device, _)| device.name.as_str()).collect();

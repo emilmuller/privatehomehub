@@ -48,7 +48,7 @@ pub use invite::Invitation;
 pub use keys::{Keys, KeysError};
 pub use memory::Memory;
 pub use report::{Attribute, Clock, Happened, Priority, Said, Where};
-pub use wire::{Datagram, Pace, Place, Wire, name_of, node_of};
+pub use wire::{Datagram, Pace, Place, Reaches, Wire, name_of, node_of};
 
 pub(crate) struct Random;
 
