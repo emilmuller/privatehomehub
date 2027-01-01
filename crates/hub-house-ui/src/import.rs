@@ -499,10 +499,12 @@ impl Waiting {
     pub fn list(cx: &mut App) -> Option<Div> {
         let this = Self::of(cx);
         let all = this.read(cx).all.ready().filter(|all| !all.is_empty())?.clone();
-        let set_up_all = (all.len() > 1).then(|| {
-            let known: Vec<Uuid> = all.iter().filter(|one| one.does.is_some()).map(|one| one.id).collect();
-            let rest = known.len() < all.len();
-            let rest = rest.then(|| "Set up all the automations from Home Assistant.".to_owned());
+        // The heating of a room has a window of its own, where somebody checks it.
+        let (known, rest): (Vec<_>, Vec<_>) =
+            all.iter().filter(|one| one.kind != OldKind::Thermostat).partition(|one| one.does.is_some());
+        let set_up_all = (known.len() + rest.len() > 1).then(|| {
+            let known: Vec<Uuid> = known.iter().map(|one| one.id).collect();
+            let rest = (!rest.is_empty()).then(|| "Set up all the automations from Home Assistant.".to_owned());
             let icon = if rest.is_some() { Icon::Assistant } else { Icon::Named(AUTOMATION) };
             let this = this.clone();
             Button::new("set-up-all", "Set up all").icon(icon).on_click(move |_, _, cx| {
