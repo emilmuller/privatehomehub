@@ -266,6 +266,33 @@ struct Virtual {
     /// The group that it is in, while that runs.
     group: Option<u64>,
     told: Told,
+    seen_by: SeenBy,
+}
+
+/// Who may know of something that a file has made.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum SeenBy {
+    Everyone,
+    /// The files that belong to the same person or group, see [`RuleFile::audience`].
+    Those(String),
+    /// Nobody has said yet whose file it is.
+    Unknown,
+}
+
+impl SeenBy {
+    fn of(file: &RuleFile) -> Self {
+        file.audience().map_or(Self::Everyone, |whose| Self::Those(whose.to_owned()))
+    }
+
+    /// Whether files that run together may hear of it. A rule can look at all devices, so what somebody has for themselves
+    /// isn't even mentioned to the files of others.
+    fn has(&self, files: &[RuleFile]) -> bool {
+        match self {
+            Self::Everyone => true,
+            Self::Those(whose) => files.iter().any(|file| file.audience() == Some(whose)),
+            Self::Unknown => false,
+        }
+    }
 }
 
 /// How a part of a device is, as far as that is true or false, and since when, in milliseconds since 1970.
@@ -363,7 +390,8 @@ impl<A: Around> Engine<A> {
             around.publish(file_of(&told.id), told.rows.clone(), Vec::new());
         }
         let hands: Vec<Hand> = saved.remove(HANDS).and_then(read).unwrap_or_default();
-        let virtuals = saved_virtuals.iter().map(|told| (told.id.clone(), Virtual { group: None, told: told.clone() }));
+        let before = |told: &Told| Virtual { group: None, told: told.clone(), seen_by: SeenBy::Unknown };
+        let virtuals = saved_virtuals.iter().map(|told| (told.id.clone(), before(told)));
         let mut since = HashMap::new();
         let last = saved.into_iter().filter_map(|(key, value)| {
             let (row, state) = key.rsplit_once(' ')?;
@@ -787,49 +815,69 @@ impl<A: Around> Engine<A> {
         self.claims.let_go_of(group.id);
         self.shared.retain(|id, _| id.group != group.id);
         self.several.retain(|(id, _), _| *id != group.id);
-        let mut offline = Vec::new();
+        let mut offline: BTreeMap<SeenBy, Vec<Told>> = BTreeMap::new();
         for one in self.virtuals.values_mut().filter(|one| one.group == Some(group.id)) {
             one.group = None;
             one.told = without_values(&one.told);
-            offline.push(one.told.clone());
+            offline.entry(one.seen_by.clone()).or_default().push(one.told.clone());
         }
-        for told in &offline {
+        for told in offline.values().flatten() {
             self.around.publish(file_of(&told.id), told.rows.clone(), Vec::new());
         }
         self.orders.retain(|_, waits| !matches!(waits, Waits::Code { group: id, .. } if *id == group.id));
-        if !offline.is_empty() {
-            self.tell_groups(Some(group.id), &offline);
+        for (seen_by, told) in offline {
+            self.tell_groups(Some(group.id), &seen_by, &told);
         }
         group.files
     }
 
     /// Forgets the devices whose files have ended for good, or don't make them any more. And saves which ones there are.
-    fn sweep(&mut self) {
+    /// Returns whether there were any.
+    fn sweep(&mut self) -> bool {
         if !self.is_told {
-            return;
+            return false;
         }
         let rests =
             |file: &str| self.resting.iter().flat_map(|resting| &resting.files).any(|resting| resting.name == file);
         let is_over = |(id, one): &(&String, &Virtual)| one.group.is_none() && !rests(file_of(id));
         let over: Vec<String> = self.virtuals.iter().filter(is_over).map(|(id, _)| id.clone()).collect();
         for id in &over {
-            let Some(Virtual { told, .. }) = self.virtuals.remove(id) else { continue };
+            let Some(Virtual { told, seen_by, .. }) = self.virtuals.remove(id) else { continue };
             self.forget_since(&told);
             self.around.withdraw(file_of(id), &told.rows.into_iter().map(|row| row.key).collect::<Vec<_>>());
-        }
-        if !over.is_empty() {
-            self.each(|group| group.gone(&over));
+            self.is_gone(id, |files| seen_by.has(files));
         }
         let now: Vec<Told> = self.virtuals.values().map(|one| without_values(&one.told)).collect();
         if now != self.saved_virtuals {
             self.around.save(OF_ALL, VIRTUALS, Some(json!(now)));
             self.saved_virtuals = now;
         }
+        !over.is_empty()
+    }
+
+    /// Tells those who knew of a virtual device that it doesn't exist any more.
+    fn is_gone(&mut self, id: &str, whom: impl Fn(&[RuleFile]) -> bool) {
+        self.each(|group| if whom(&group.files) { group.gone(&[id.to_owned()]) } else { Ok(()) });
+    }
+
+    /// Who may hear of the virtual devices of these files from now on. For everybody else, those that they knew are gone.
+    fn change_who_sees(&mut self, files: &[RuleFile]) {
+        let now: HashMap<&str, SeenBy> = files.iter().map(|file| (file.name.as_str(), SeenBy::of(file))).collect();
+        let mut others = Vec::new();
+        for (id, one) in &mut self.virtuals {
+            if let Some(now) = now.get(file_of(id)).filter(|now| **now != one.seen_by) {
+                others.push((id.clone(), std::mem::replace(&mut one.seen_by, now.clone()), now));
+            }
+        }
+        for (id, before, now) in others {
+            self.is_gone(&id, |files| before.has(files) && !now.has(files));
+        }
     }
 
     /// Runs these files from now on, and leaves those alone that are the same as before.
     fn change(&mut self, files: Vec<RuleFile>) {
         let (wanted, circles) = groups(&files);
+        self.change_who_sees(&files);
         self.is_told = true;
         self.circles = circles;
         self.files = files;
@@ -861,7 +909,8 @@ impl<A: Around> Engine<A> {
         let id = self.last_group;
         // The files make theirs again.
         let is_other = |told: &&Told| !files.iter().any(|file| file.name == file_of(&told.id));
-        let virtuals = self.virtuals.values().map(|one| &one.told).filter(is_other);
+        let virtuals =
+            self.virtuals.values().filter(|one| one.seen_by.has(&files)).map(|one| &one.told).filter(is_other);
         let devices: Vec<Rc<News>> = self.devices.values().chain(virtuals).map(|told| self.news(told)).collect();
         let (clock, store) = (self.around.clone(), self.around.clone());
         let saved = move |file: &str| store.saved(file);
@@ -903,7 +952,7 @@ impl<A: Around> Engine<A> {
         let lamps = devices.iter().flat_map(|device| &device.rows).filter(|row| self.has_gone_on(row));
         let looks: Vec<_> = lamps.flat_map(|lamp| self.claims.looks(lamp)).map(by_keep).collect();
         self.to_tell.extend(looks);
-        self.tell_groups(None, &devices);
+        self.tell_groups(None, &SeenBy::Everyone, &devices);
         let rows: Vec<String> = devices.iter().flat_map(|device| &device.rows).map(|row| row.key.clone()).collect();
         self.devices.extend(devices.into_iter().map(|device| (device.id.clone(), device)));
         self.look_at_appliances(&rows);
@@ -1058,12 +1107,12 @@ impl<A: Around> Engine<A> {
 
     /// Tells the groups about devices, except the one that has made them. A file that uses one that is something else now
     /// starts again with it.
-    fn tell_groups(&mut self, except: Option<u64>, devices: &[Told]) {
+    fn tell_groups(&mut self, except: Option<u64>, seen_by: &SeenBy, devices: &[Told]) {
         let mut again = Vec::new();
         devices.iter().for_each(|told| self.note_since(told));
         let news: Vec<Rc<News>> = devices.iter().map(|told| self.news(told)).collect();
         self.each(|group| {
-            if Some(group.id) == except {
+            if Some(group.id) == except || !seen_by.has(&group.files) {
                 return Ok(());
             }
             if group.hear(&news)? {
@@ -1178,7 +1227,10 @@ impl<A: Around> Engine<A> {
             self.tell_devices();
             if !has_news {
                 self.look_at_hands();
-                return self.sweep();
+                // What is gone is news as well.
+                if !self.sweep() {
+                    return;
+                }
             }
         }
         tracing::warn!("The rules keep answering each other");
@@ -1306,14 +1358,18 @@ impl<A: Around> Engine<A> {
                     rows: rows.clone(),
                 };
                 let before = self.virtuals.get(&told.id);
-                let is_news = before.is_none_or(|known| known.told != told);
+                // Somebody else may see it now than the last time.
+                let is_news = before.is_none_or(|known| known.told != told || known.group != Some(group));
                 // It begins with the values that its file gives it.
                 if before.is_none_or(|known| known.group != Some(group)) {
                     told.rows.iter().for_each(|row| self.claims.begins_anew(&row.key));
                 }
-                self.virtuals.insert(told.id.clone(), Virtual { group: Some(group), told: told.clone() });
+                let made_by = self.files.iter().find(|known| known.name == file);
+                let seen_by = made_by.map_or(SeenBy::Unknown, SeenBy::of);
+                let now = Virtual { group: Some(group), told: told.clone(), seen_by: seen_by.clone() };
+                self.virtuals.insert(told.id.clone(), now);
                 if is_news {
-                    later.push_back(Later::Tell { group, told });
+                    later.push_back(Later::Tell { group, seen_by, told });
                 }
                 self.around.publish(&file, rows, values);
             }
@@ -1321,9 +1377,9 @@ impl<A: Around> Engine<A> {
                 let file = text(next());
                 let keys: Vec<String> = serde_json::from_value(next()).unwrap_or_default();
                 if let Some(first) = keys.first()
-                    && self.virtuals.remove(first).is_some()
+                    && let Some(Virtual { seen_by, .. }) = self.virtuals.remove(first)
                 {
-                    later.push_back(Later::Forget { id: first.clone() });
+                    later.push_back(Later::Forget { id: first.clone(), seen_by });
                 }
                 self.around.withdraw(&file, &keys);
             }
@@ -1345,8 +1401,8 @@ impl<A: Around> Engine<A> {
 
     fn do_later(&mut self, later: Later) {
         match later {
-            Later::Tell { group, told } => self.tell_groups(Some(group), &[told]),
-            Later::Forget { id } => self.each(|group| group.take::<Value>("gone", &json!([[id]])).map(drop)),
+            Later::Tell { group, seen_by, told } => self.tell_groups(Some(group), &seen_by, &[told]),
+            Later::Forget { id, seen_by } => self.is_gone(&id, |files| seen_by.has(files)),
             Later::Order { group, number, row, command, origin } => {
                 let answer = |this: &mut Self, problem: Option<&str>| {
                     this.with(group, |group| group.take::<Value>("answered", &json!([number, problem])).map(drop));
@@ -1471,8 +1527,8 @@ fn read<T: serde::de::DeserializeOwned>(value: Value) -> Option<T> {
 
 /// What reaches other groups, and so can't happen in the middle of one.
 enum Later {
-    Tell { group: u64, told: Told },
-    Forget { id: String },
+    Tell { group: u64, seen_by: SeenBy, told: Told },
+    Forget { id: String, seen_by: SeenBy },
     Order { group: u64, number: u64, row: String, command: Command, origin: Option<Origin> },
 }
 
@@ -1973,6 +2029,50 @@ whenever(() => window.isOn(), async () => {
         evening.until(41);
         assert!(evening.hear(motion(false)).is_empty());
         assert!(evening.until(60).is_empty());
+    }
+
+    #[test]
+    fn nobody_sees_what_an_automation_of_somebody_else_makes() {
+        let looks = |name: &str, whose: Option<&str>| {
+            let code = "import { computed, devices, whenever } from \"home\";\n\
+                const all = computed(() => [...devices].map((device) => device.name).sort().join(\", \"));\n\
+                console.log(all());\nwhenever(all.changed, () => console.log(all()));";
+            let (is_private, seen_by) = (whose.is_some(), whose.map(str::to_owned));
+            let (name, version) = (name.into(), "1".into());
+            RuleFile { name, version, code: code.into(), is_private, seen_by, ..RuleFile::default() }
+        };
+        let secret = |version: &str, whose: Option<&str>| RuleFile {
+            version: version.into(),
+            code: "import { observable } from \"home\";\n\
+                export const secret = observable(false, { label: \"Dentist\" });"
+                .into(),
+            ..looks("secret", whose)
+        };
+        let others = || vec![looks("alice", Some("Alice")), looks("bob", Some("Bob")), looks("home", None)];
+        let with = |secret: RuleFile| [others(), vec![secret]].concat();
+        let saved = Heard(Arc::default(), Some(Arc::default()));
+        let lamp = || vec![switch("lamp", false, true)];
+
+        let mut evening = Evening::again(saved.clone(), others(), lamp());
+        assert_eq!(evening.told(), ["alice! lamp", "bob! lamp", "home! lamp"]);
+        let mut change = |files: Vec<RuleFile>| {
+            evening.engine.take(Do::Files(files));
+            evening.engine.go_on();
+            evening.told()
+        };
+        assert_eq!(change(with(secret("1", Some("Alice")))), ["alice! Dentist, lamp"]);
+        assert_eq!(change(with(secret("1", None))), ["bob! Dentist, lamp", "home! Dentist, lamp"], "it's for everyone");
+        assert_eq!(change(with(secret("2", Some("Bob")))), ["alice! lamp", "home! lamp"], "it's Bob's now");
+        assert_eq!(change(others()), ["bob! lamp"]);
+        change(with(secret("1", Some("Alice"))));
+
+        // Before the files are there again, nobody knows whose it is. And an older hub doesn't say so.
+        drop(evening);
+        let mut again = Evening::again(saved, with(secret("1", Some("Alice"))), lamp());
+        assert_eq!(again.told(), ["alice! Dentist, lamp", "bob! lamp", "home! lamp"]);
+        again.engine.take(Do::Files(with(RuleFile { seen_by: None, ..secret("2", Some("")) })));
+        again.engine.go_on();
+        assert_eq!(again.told(), ["alice! lamp"]);
     }
 
     #[test]

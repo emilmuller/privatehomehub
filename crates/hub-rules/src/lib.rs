@@ -820,6 +820,7 @@ fn files(running: &[Running]) -> Vec<RuleFile> {
             rooms: rooms.clone(),
             floors: floors.clone(),
             is_private: owner.is_some(),
+            seen_by: owner.map(|owner| owner.to_string()),
         })
     };
     running.iter().filter_map(file).collect()

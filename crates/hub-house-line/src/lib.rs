@@ -317,6 +317,17 @@ pub struct RuleFile {
     /// It belongs to somebody at home, and others don't learn of what it makes.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_private: bool,
+    /// Who that is. Files with the same belong to each other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen_by: Option<String>,
+}
+
+impl RuleFile {
+    /// Who may hear of what it makes. None is everyone at home.
+    pub fn audience(&self) -> Option<&str> {
+        // An older hub doesn't say whose it is, and then it's for nobody else.
+        self.is_private.then(|| self.seen_by.as_deref().unwrap_or(&self.name))
+    }
 }
 
 /// What the rules would have done with the last days, the way they are and with other files.
