@@ -1,0 +1,31 @@
+SUCCESS: The process "homehub.exe" with PID 12172 has been terminated.
+SUCCESS: The process "homehub-test-home.exe" with PID 4124 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 5892 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 4752 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 6672 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 8372 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 5640 has been terminated.
+ERROR: The process "postgres.exe" with PID 9160 could not be terminated.
+Reason: The operation attempted is not supported.
+ERROR: The process "postgres.exe" with PID 9020 could not be terminated.
+Reason: The operation attempted is not supported.
+ERROR: The process "postgres.exe" with PID 4400 could not be terminated.
+Reason: The operation attempted is not supported.
+D:\home1\secrets\ai.json 47640
+--- started
+5352 1920x48 at 0,1032 [Shell_TrayWnd] 
+13436 776x640 at 572,181 [GpuiFast::Window] Test copy: Private Home Hub   <- in front
+5728 420x192 at 589,449 [#32770] System Properties
+5352 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+2244 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+2244 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+13436 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+13436 362x172 at 1548,200 [GpuiFast::Window] Weather
+13436 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+13436 362x172 at 1548,564 [GpuiFast::Window] For you
+5352 1920x1080 at 0,0 [Progman] Program Manager
+[2m2027-01-01T04:24:49.280375Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2027-01-01T04:24:51.336645Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2027-01-01T04:24:51.340545Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2027-01-01T04:24:53.020854Z[0m [33m WARN[0m [2mhub_messenger::messenger[0m[2m:[0m A signal does not open: refused something from another time
+[2m2027-01-01T04:24:53.043230Z[0m [33m WARN[0m [2mhub_messenger::messenger[0m[2m:[0m A signal does not open: refused something from another time
