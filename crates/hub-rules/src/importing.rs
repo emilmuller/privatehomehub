@@ -129,6 +129,7 @@ impl Automations {
         found.appliances.retain(|one| !known.contains(&one.key));
         for other in &mut found.others {
             other.link = self.0.plugins.link(&other.key, &self.saved_for(id, &other.key).await);
+            tracing::info!(link = ?other.link, "{} is in a backup of Home Assistant", other.name);
         }
         (import.found, import.used_at) = (Some(found.clone()), Instant::now());
         Ok(found)
@@ -184,6 +185,10 @@ impl Automations {
                 tracing::warn!("{} can't be connected after the import: {error}", other.name);
                 Link::Plugin
             });
+            match &other.link {
+                Link::Failed { why } => tracing::warn!("{} doesn't accept the imported sign-in: {why}", other.name),
+                link => tracing::info!(?link, "{} is imported", other.name),
+            }
         }
         Ok(found)
     }

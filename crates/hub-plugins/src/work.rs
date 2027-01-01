@@ -69,6 +69,13 @@ pub(crate) async fn rest(added: Arc<Added>) {
 fn is_now(plugins: &Plugins, added: &Added, state: PluginState) {
     let mut known = added.state.write();
     if *known != state {
+        let name = added.manifest.as_ref().map_or("A plugin", |manifest| &manifest.about.name);
+        match &state {
+            PluginState::Working => tracing::info!("{name} is connected"),
+            PluginState::Trouble { why, broken: false } => tracing::warn!("{name} isn't connected: {why}"),
+            PluginState::Trouble { why, broken: true } => tracing::warn!("{name} has an error: {why}"),
+            PluginState::Unfinished | PluginState::Starting => {}
+        }
         *known = state;
         drop(known);
         plugins.tell();
