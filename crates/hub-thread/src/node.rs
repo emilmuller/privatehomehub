@@ -23,8 +23,8 @@ use crate::{
 const ANSWER: Duration = Duration::from_secs(10);
 /// How often the state is read again when nothing important has changed.
 const LOOK: Duration = Duration::from_secs(2);
-/// How long the goodbye to the others may take.
-const GOODBYE: Duration = Duration::from_secs(3);
+/// How long the antenna needs to finish what it is sending and to turn its radio off.
+const QUIET: Duration = Duration::from_millis(300);
 
 struct Random;
 
@@ -119,10 +119,11 @@ pub async fn run(
                     }
                 }
                 Some(Ask::Close { port }) => sockets.retain(|socket| socket.port() != port),
-                Some(Ask::Leave { done }) => {
+                Some(Ask::Stop { done }) => {
+                    let _ = ot.enable_thread(false).and_then(|()| ot.enable_ipv6(false));
                     tokio::select! {
                         never = &mut runs => never,
-                        _ = timeout(GOODBYE, ot.detach_gracefully()) => {}
+                        () = tokio::time::sleep(QUIET) => {}
                     }
                     drop(sockets);
                     let _ = done.send(());

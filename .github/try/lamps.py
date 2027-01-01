@@ -197,6 +197,8 @@ def a_plug_that_is_new():
     click("Create")
     time.sleep(2)
     picture("11-made")
+    # It is in the room that was open.
+    where("Smart plug", IN)
 
 
 print("APP LOG", log_of("homehub")[-3000:])

@@ -65,6 +65,9 @@ const BEGIN_TOGETHER: usize = 3;
 /// The next one doesn't wait longer than this for a device that takes its time.
 const BEGIN_ANYWAY: Duration = Duration::from_secs(8);
 
+/// A device that has said something in this time has its power.
+const JUST_NOW: Duration = Duration::from_secs(2);
+
 /// Why something didn't work.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -346,6 +349,15 @@ fn patience(pace: Pace) -> Duration {
     Duration::from_secs(10) + Duration::from_millis(pace.idle.unwrap_or(500).into()) * 12
 }
 
+/// When another try to connect begins while the last one still waits for an answer. One that doesn't sleep hears the
+/// messages of the first try soon enough.
+fn another_try(pace: Pace) -> Duration {
+    match pace.idle {
+        Some(idle) if pace.sleeps() => Duration::from_secs(5) + Duration::from_millis(idle.into()) * 2,
+        _ => patience(pace),
+    }
+}
+
 pub(crate) struct Device {
     node: u64,
     /// All ways to it, the best one first.
@@ -515,9 +527,12 @@ impl<C: Crypto> Home<'_, C> {
 
     fn contact(&self, device: &Device, change: impl FnOnce(&mut Contact)) {
         let mut contact = device.contact.borrow_mut();
-        let before = contact.state;
+        let before = contact.clone();
         change(&mut contact);
-        if contact.state != before {
+        if *contact == before {
+            return;
+        }
+        if contact.state != before.state {
             contact.since = SystemTime::now();
         }
         self.say(Heard::Contact { node: device.node, contact: contact.clone() });
@@ -541,26 +556,62 @@ impl<C: Crypto> Home<'_, C> {
         {
             return Ok(exchange);
         }
-        let mut place = device.place.subscribe();
-        let place_now = (*place.borrow_and_update()).ok_or(MatterError::NotFound)?;
-        let connect = async {
-            let to = Address::Udp(place_now.address);
-            let exchange = Exchange::initiate_plaintext(self.matter.transport(), &self.crypto, to).await?;
-            let pace = PeerMrpParams::from(place_now.pace);
-            CaseInitiator::perform(self.matter, exchange, &self.crypto, self.index, device.node, Some(&pace)).await
-        };
-        let moved = async {
-            // Waiting for an answer from where it no longer is would take long.
-            let _ = place.wait_for(|place| place.is_none_or(|place| place.address != place_now.address)).await;
-        };
-        tokio::select! {
-            connected = timeout(patience(place_now.pace), connect) => {
-                connected.map_err(|_| MatterError::Silent)??;
-            }
-            () = moved => return Err(MatterError::Silent),
-        }
+        self.prove(device).await?;
         let session = self.session(device).ok_or(MatterError::Silent)?;
         Ok(Exchange::initiate_for_session(self.matter.transport(), &self.crypto, session)?)
+    }
+
+    /// Has both sides prove who they are, within the time that this device needs.
+    ///
+    /// A message without an answer is sent again after longer and longer breaks. So a device that sleeps, or that is only
+    /// just back, would often be there for a minute until it hears the next one. That's why another try begins meanwhile,
+    /// and right away when the device says that it is there. The first one that gets through counts.
+    async fn prove(&self, device: &Device) -> Result<(), MatterError> {
+        let mut place = device.place.subscribe();
+        let now = (*place.borrow_and_update()).ok_or(MatterError::NotFound)?;
+        let (first, again) = (Instant::now(), another_try(now.pace));
+        let late = first + patience(now.pace);
+        let (mut tries, mut count, mut next, mut last) = (FuturesUnordered::new(), 0_u32, first, MatterError::Silent);
+        loop {
+            tokio::select! {
+                () = sleep_until(next) => {
+                    count += 1;
+                    tracing::debug!(node = device.node, count, "Connecting to a device");
+                    // The next one is on its way long before this one ends.
+                    tries.push(timeout(again * 2, self.prove_once(device, now)).map(|done| match done {
+                        Ok(done) => done,
+                        Err(_) => Err(MatterError::Silent),
+                    }));
+                    next = Instant::now() + again;
+                }
+                Some(done) = tries.next() => match done {
+                    Ok(()) => {
+                        let took = first.elapsed().as_secs_f32();
+                        tracing::debug!(node = device.node, count, took, "A device has proved who it is");
+                        return Ok(());
+                    }
+                    Err(problem) if tries.is_empty() => return Err(problem),
+                    // The others may still get through. It can also say that it's busy with one of them.
+                    Err(problem) => last = problem,
+                },
+                changed = place.changed() => {
+                    // Waiting for an answer from where it no longer is would take long.
+                    if changed.is_err() || place.borrow_and_update().is_none_or(|place| place.address != now.address) {
+                        return Err(MatterError::Silent);
+                    }
+                    next = next.min(Instant::now());
+                }
+                () = sleep_until(late) => return Err(last),
+            }
+        }
+    }
+
+    async fn prove_once(&self, device: &Device, place: Place) -> Result<(), MatterError> {
+        let to = Address::Udp(place.address);
+        let exchange = Exchange::initiate_plaintext(self.matter.transport(), &self.crypto, to).await?;
+        let pace = PeerMrpParams::from(place.pace);
+        CaseInitiator::perform(self.matter, exchange, &self.crypto, self.index, device.node, Some(&pace)).await?;
+        Ok(())
     }
 
     /// Does something with a device that takes one conversation, within its time.
@@ -693,8 +744,17 @@ impl<C: Crypto> Home<'_, C> {
             }
             tokio::select! {
                 () = sleep_until(until) => {}
-                () = device.news.notified() => {}
+                () = device.news.notified() => self.ask_again(device).await,
             }
+        }
+    }
+
+    /// A device says that it is there now and then, but also after it was without power, as a lamp with a switch on the
+    /// wall. Then it has forgotten everything and doesn't answer, and it would take long until somebody notices.
+    async fn ask_again(&self, device: &Device) {
+        const REVISION: Attribute = Attribute { endpoint: 0, cluster: 0x28, attribute: 0 };
+        if device.is_followed.get() && device.last_heard.get().elapsed() > JUST_NOW {
+            let _ = self.read(device, &[REVISION.into()]).await;
         }
     }
 

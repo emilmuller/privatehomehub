@@ -263,6 +263,7 @@ async fn find(
             if node < OWN_NUMBERS && !known.contains_key(&node) && !gone.contains(&node) {
                 devices.follow(node, None);
             }
+            tracing::debug!(node, ways = place.len(), "A device has said where it is");
             devices.place(node, place);
         }
         // Whoever was there once is still known, so that it is only followed once.

@@ -631,7 +631,7 @@ fn nothing(cx: &App) -> AnyElement {
                 .gap(px(8.))
                 .when(may_add, |this| {
                     let add = Button::new("add", "Add device").primary().large();
-                    this.child(add.on_click(|_, window, cx| add::open(window, cx)))
+                    this.child(add.on_click(|_, window, cx| add::open(None, window, cx)))
                 })
                 .when(import::may_import(cx), |this| {
                     let import = Button::new("import", "Import from Home Assistant").large();
@@ -932,7 +932,7 @@ fn ask_what_to_add(room: Option<Uuid>, place: Point<Pixels>, window: &mut Window
     type Does = fn(Option<Uuid>, &mut Window, &mut App);
     let mut options: Vec<(Picked, Does)> = Vec::new();
     if add::may_add(cx) {
-        options.push((Picked::from("Add device").icon(Icon::Named("plug")), |_, window, cx| add::open(window, cx)));
+        options.push((Picked::from("Add device").icon(Icon::Named("plug")), |room, window, cx| add::open(room, window, cx)));
     }
     if arrange::may_arrange(cx) {
         options.push((Picked::from("New lamp or appliance").icon(Icon::Named("idea")), |room, window, cx| {

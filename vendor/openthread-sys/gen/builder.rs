@@ -7,6 +7,11 @@ use anyhow::{anyhow, Result};
 use bindgen::Builder;
 use cmake::Config;
 
+/// How long a node waits until it asks the network again where a device is, at
+/// first and at most, in seconds.
+const ADDRESS_QUERY_FIRST: &str = "-DOPENTHREAD_CONFIG_TMF_ADDRESS_QUERY_INITIAL_RETRY_DELAY=5";
+const ADDRESS_QUERY_LONGEST: &str = "-DOPENTHREAD_CONFIG_TMF_ADDRESS_QUERY_MAX_RETRY_DELAY=20";
+
 #[path = "features.rs"]
 pub mod features;
 
@@ -292,6 +297,12 @@ impl OpenThreadBuilder {
             .cflag("-DOPENTHREAD_CONFIG_MAC_CSL_TRANSMITTER_ENABLE=OPENTHREAD_FTD")
             .cxxflag("-DOPENTHREAD_CONFIG_MAC_CSL_TRANSMITTER_ENABLE=OPENTHREAD_FTD")
             .define("OT_LOG_LEVEL", "INFO")
+            // How long to wait until looking for a missing device again, in
+            // seconds: see `CHANGES.md`.
+            .cflag(ADDRESS_QUERY_FIRST)
+            .cxxflag(ADDRESS_QUERY_FIRST)
+            .cflag(ADDRESS_QUERY_LONGEST)
+            .cxxflag(ADDRESS_QUERY_LONGEST)
             // Build BOTH device types so the prebuilt cache covers MTD and FTD.
             // The actual archives shipped/linked are chosen by the umbrella
             // target in our wrapper `CMakeLists.txt` and the `ftd`/`rcp`/`tcp`
