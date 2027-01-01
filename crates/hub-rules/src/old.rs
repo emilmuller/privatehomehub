@@ -56,8 +56,8 @@ fn called(one: &Meaning) -> &str {
 
 /// What is missing if the hub doesn't have it: the device “Hall sensor” rather than its “Occupancy”.
 fn missing(one: &Meaning) -> &str {
-    let device = |(_, rest): (&_, &'_ str)| Some(rest.split_once('”')?.0);
-    one.what.split_once("the device “").and_then(device).unwrap_or_else(|| called(one))
+    let device = one.what.split_once("the device “").and_then(|(_, rest)| rest.split_once('”'));
+    device.map_or_else(|| called(one), |(name, _)| name)
 }
 
 impl Row {
