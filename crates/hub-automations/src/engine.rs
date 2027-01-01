@@ -16,7 +16,8 @@ use crate::{
     Around, Layout, Order,
     appliance::{for_part, is_appliance, made_of, roles_of, split, split_now},
     claims::{
-        Aspect, ByHand, ClaimId, Claims, FailSafe, Hand, HowLong, Of, Place, Priority, ToTell, Until, Wish, are_same,
+        Aspect, ByHand, ClaimId, Claims, FailSafe, Hand, HowLong, Of, Place, Priority, ToTell, Unchanged, Until, Wish,
+        are_same,
     },
     group::{Before, Broken, Did, Group},
     time::Time,
@@ -336,6 +337,8 @@ pub(crate) struct Engine<A> {
     several: HashMap<(u64, u64), Several>,
     /// When a part of a device was told something the last time.
     told_at: HashMap<String, Instant>,
+    /// The parts of devices that have answered since this runs, and whether they were gone in between.
+    answered: HashMap<String, bool>,
     /// By the keys of the rows. A rule about the last five minutes has to be right from the start of this program.
     since: HashMap<String, Since>,
     /// As they are saved.
@@ -390,6 +393,7 @@ impl<A: Around> Engine<A> {
             orders: HashMap::new(),
             several: HashMap::new(),
             told_at: HashMap::new(),
+            answered: HashMap::new(),
             since,
             hands,
             by_hand: BTreeMap::new(),
@@ -886,7 +890,10 @@ impl<A: Around> Engine<A> {
                 row.reachable && before.is_none_or(|before| !before.reachable)
             };
             let back: Vec<_> = device.rows.iter().filter(is_new).map(|row| row.key.clone()).collect();
-            back.iter().for_each(|row| self.claims.is_back(row));
+            for row in back {
+                self.claims.is_back(&row);
+                self.answered.entry(row).and_modify(|was_gone| *was_gone = true).or_insert(false);
+            }
         }
         for (row, command) in self.at_the_device(&devices) {
             self.by_hand(&row, &command);
@@ -980,6 +987,38 @@ impl<A: Around> Engine<A> {
         let is_look = is_lamp && Aspect::of(command).is_some_and(Aspect::is_look);
         let is_dark = command.name == "level" && command.to.as_f64().is_some_and(|level| level <= 0.);
         is_look.then(|| Command::new(if is_dark { "off" } else { "on" }))
+    }
+
+    /// A device has come back, and the rules want the same of it as before. If it's on although they want it off, or the
+    /// other way around, this isn't left unexplained.
+    fn compare(&mut self, Unchanged { place, command, is_fail_safe }: Unchanged) -> bool {
+        let now = self.time.now();
+        let was_told = self.told_at.get(&place.row).is_some_and(|at| now - *at < EFFECT);
+        let Some(row) = self.row(&place.row).filter(|row| row.reachable && !was_told) else { return false };
+        // Devices round the rest, each in its own way.
+        let Some(is) = Aspect::Power.now(row).filter(|_| Aspect::of(&command) == Some(Aspect::Power)) else {
+            return false;
+        };
+        if are_same(&is, &command) {
+            return false;
+        }
+        // Without electricity, nobody has used the button of a plug.
+        let was_gone = self.answered.get(&place.row) == Some(&true);
+        let is_plug = |row: &Row| matches!(row.kind, DeviceKind::Switch | DeviceKind::Fan);
+        let is_plug = match &row.details.made_of {
+            Some(parts) if !parts.is_empty() => parts.iter().all(|part| self.row(part).is_some_and(is_plug)),
+            _ => is_plug(row),
+        };
+        if is_fail_safe && command.name == "on" {
+            // See `watch`.
+            return false;
+        }
+        if is_fail_safe || was_gone && is_plug {
+            self.claims.tell_again(place);
+            return true;
+        }
+        self.by_hand(&place.row, &is);
+        false
     }
 
     fn by_hand(&mut self, row: &str, command: &Command) {
@@ -1122,6 +1161,9 @@ impl<A: Around> Engine<A> {
                 .map(|row| row.key.as_str())
                 .collect();
             let (tell, save) = self.claims.settle(|row| there.contains(row));
+            for unchanged in self.claims.unchanged() {
+                has_news |= self.compare(unchanged);
+            }
             for (Place { row, state }, command) in save {
                 self.around.save(OF_ALL, &format!("{row} {state}"), command.map(|command| json!(command)));
             }
@@ -1490,9 +1532,9 @@ mod tests {
     use super::*;
     use crate::Spot;
 
-    /// Writes down what devices are told.
+    /// Writes down what devices are told, and keeps what is saved if there is a place for it.
     #[derive(Clone, Default)]
-    struct Heard(Arc<Mutex<Vec<String>>>);
+    struct Heard(Arc<Mutex<Vec<String>>>, Option<Arc<Mutex<HashMap<String, Map<String, Value>>>>>);
 
     impl Around for Heard {
         fn order(&self, order: Order) {
@@ -1503,10 +1545,17 @@ mod tests {
         }
         fn publish(&self, _: &str, _: Vec<Row>, _: Vec<Shown>) {}
         fn withdraw(&self, _: &str, _: &[String]) {}
-        fn saved(&self, _: &str) -> Map<String, Value> {
-            Map::new()
+        fn saved(&self, file: &str) -> Map<String, Value> {
+            self.1.as_ref().and_then(|saved| saved.lock().unwrap().get(file).cloned()).unwrap_or_default()
         }
-        fn save(&self, _: &str, _: &str, _: Option<Value>) {}
+        fn save(&self, file: &str, name: &str, value: Option<Value>) {
+            let Some(mut saved) = self.1.as_ref().map(|saved| saved.lock().unwrap()) else { return };
+            let of_file = saved.entry(file.into()).or_default();
+            match value {
+                Some(value) => of_file.insert(name.into(), value),
+                None => of_file.remove(name),
+            };
+        }
         fn by_hand(&self, _: &str, _: Option<ByHand>) {}
         fn tell(&self, _: &str, _: &str, _: &str) {}
         fn log(&self, file: Option<&str>, _: bool, words: &str) {
@@ -1530,7 +1579,12 @@ mod tests {
         }
 
         fn with(files: Vec<RuleFile>, devices: Vec<Told>) -> Self {
-            let (heard, time) = (Heard::default(), Time::played(0));
+            Self::again(Heard::default(), files, devices)
+        }
+
+        /// Begins with what was saved before.
+        fn again(heard: Heard, files: Vec<RuleFile>, devices: Vec<Told>) -> Self {
+            let time = Time::played(0);
             let mut engine = Engine::new(heard.clone(), time.clone());
             engine.take(Do::Hear(devices));
             engine.take(Do::Files(files));
@@ -1615,6 +1669,53 @@ mod tests {
         // Somebody turns it off, and that is how it stays.
         assert!(evening.hear(switch("heater", false, true)).is_empty());
         assert!(evening.until(200).is_empty());
+    }
+
+    #[test]
+    fn what_comes_back_different_is_explained_or_set_right() {
+        let file = |name: &str| RuleFile {
+            name: name.into(),
+            code: format!(
+                "import {{ keep }} from \"home\";\nimport {{ {name} }} from \"devices\";\nkeep({name}.isOn, () => true);"
+            ),
+            devices: vec![name.into()],
+            ..RuleFile::default()
+        };
+        let lamp = |is_on, reachable| {
+            let mut lamp = switch("lamp", is_on, reachable);
+            lamp.rows[0].kind = DeviceKind::Light;
+            lamp
+        };
+        let saves = || Heard(Arc::default(), Some(Arc::default()));
+        let devices = vec![switch("plug", false, true), lamp(false, true)];
+        let mut evening = Evening::again(saves(), vec![file("plug"), file("lamp")], devices);
+        assert_eq!(evening.told(), ["on", "on"]);
+        for (row, device) in [("plug", switch("plug", true, true)), ("lamp", lamp(true, true))] {
+            assert!(evening.hear(device).is_empty(), "{row}");
+        }
+        evening.until(1);
+        // The electricity was gone for a moment.
+        assert!(evening.hear(switch("plug", true, false)).is_empty() && evening.hear(lamp(true, false)).is_empty());
+        assert_eq!(evening.hear(switch("plug", false, true)), ["on"]);
+        // Somebody may have used the switch on the wall.
+        assert!(evening.hear(lamp(false, true)).is_empty());
+        assert!(evening.engine.by_hand.contains_key("lamp/1") && !evening.engine.by_hand.contains_key("plug/1"));
+        assert!(evening.hear(switch("plug", true, true)).is_empty());
+
+        // Both are off when the program starts again.
+        let heard = evening.heard.clone();
+        let mut again = Evening::again(heard, vec![file("plug")], vec![switch("plug", false, true)]);
+        assert!(again.told().is_empty() && again.engine.by_hand.contains_key("plug/1"));
+        // A heater that nobody controls must not stay on.
+        let code = "import { keep } from \"home\";\nimport { heater, window } from \"devices\";\n\
+            keep(heater.isOn, () => !window.isOn(), { failSafe: \"off\" });";
+        let devices = vec!["heater".into(), "window".into()];
+        let warm = RuleFile { name: "warm".into(), code: code.into(), devices, ..RuleFile::default() };
+        let heater = |is_on| vec![switch("heater", is_on, true), switch("window", true, true)];
+        let mut before = Evening::again(saves(), vec![warm.clone()], heater(true));
+        assert_eq!(before.told(), ["off"]);
+        let mut again = Evening::again(before.heard.clone(), vec![warm], heater(true));
+        assert_eq!(again.told(), ["off"]);
     }
 
     #[test]

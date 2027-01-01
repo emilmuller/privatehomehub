@@ -17,8 +17,9 @@ keep(hallLamp.isOn, () => sun.isDown() && hallSensor.hasMotion());
 keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
 ```
 
-- **`keep` says how something should be.** Prefer it. It tells the device again when it was offline. Several `keep` for
-  one device: the first one that isn't `undefined` decides.
+- **`keep` says how something should be.** Prefer it. It tells the device again when it was offline, and sets a plug right
+  after a power cut. A lamp that comes back different counts as set by hand, because people use the switch on the wall.
+  Several `keep` for one device: the first one that isn't `undefined` decides.
 - **What somebody sets by hand comes first,** in the app or at the switch on the wall. It stays until the result is the same
   again, and for heating 3 hours at most, for a lamp that was turned on until 04:00. The app shows it. If something else is
   better for this device, say so: `keep(plug.isOn, …, { byHand: "30 min" })`, `"22:00"` or `"next change"`.

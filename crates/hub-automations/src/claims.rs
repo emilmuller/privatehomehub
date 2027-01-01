@@ -254,7 +254,18 @@ pub(crate) struct Claims {
     owed: BTreeSet<Place>,
     /// The rows that don't know any more what they were told, until the next time that everything is settled.
     anew: BTreeSet<String>,
+    /// The rows that have come back, with the states that the rules have decided about since.
+    back: BTreeMap<String, BTreeSet<String>>,
+    unchanged: Vec<Unchanged>,
     hands: BTreeMap<Place, Hand>,
+}
+
+/// What the rules want of a device that has just come back is the same as before. It may be different by now.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Unchanged {
+    pub place: Place,
+    pub command: Command,
+    pub is_fail_safe: bool,
 }
 
 /// What has changed in what has to be saved.
@@ -408,6 +419,7 @@ impl Claims {
     /// These devices aren't there any more.
     pub fn gone(&mut self, is_gone: impl Fn(&str) -> bool) {
         self.hands.retain(|place, _| !is_gone(&place.row));
+        self.back.retain(|row, _| !is_gone(row));
     }
 
     /// What to keep of it. Where no rule is any more, there is nothing to hold against.
@@ -480,6 +492,19 @@ impl Claims {
     /// A device is there again.
     pub fn is_back(&mut self, row: &str) {
         self.touched.extend(self.owed.iter().filter(|place| place.row == row).cloned());
+        self.touched.extend(self.by_place.keys().filter(|place| place.row == row).cloned());
+        self.back.insert(row.into(), BTreeSet::new());
+    }
+
+    /// What the last [`Self::settle`] left alone at devices that have come back.
+    pub fn unchanged(&mut self) -> Vec<Unchanged> {
+        std::mem::take(&mut self.unchanged)
+    }
+
+    /// The device hears again what the rules want.
+    pub fn tell_again(&mut self, place: Place) {
+        self.owed.insert(place.clone());
+        self.touched.insert(place);
     }
 
     /// The device didn't do it, so it is told again when it's back.
@@ -550,7 +575,12 @@ impl Claims {
                 }
                 self.hands.remove(&place);
             }
+            let is_first = self.back.get_mut(&place.row).is_some_and(|known| known.insert(place.state.clone()));
             if !is_new && !self.owed.contains(&place) {
+                if is_first {
+                    let (command, is_fail_safe) = (command.clone(), claim.of.is_fail_safe);
+                    self.unchanged.push(Unchanged { place, command, is_fail_safe });
+                }
                 continue;
             }
             if is_there(&place.row) {
@@ -705,6 +735,9 @@ mod tests {
         assert_eq!(home.settle(), ["off"]);
         home.claims.is_back("lamp/1");
         assert!(home.settle().is_empty(), "somebody may have used the switch on the wall");
+        let unchanged = Unchanged { place: lamp(), command: Command::new("off"), is_fail_safe: false };
+        assert_eq!(home.claims.unchanged(), [unchanged]);
+        assert!(home.wish(1, wants("off")).is_empty() && home.claims.unchanged().is_empty());
         home.claims.failed(lamp());
         home.claims.is_back("lamp/1");
         assert_eq!(home.settle(), ["off"]);

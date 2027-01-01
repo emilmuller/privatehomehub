@@ -378,8 +378,8 @@ impl AutomationPage {
         let is_on = all.read(cx).is_on(one);
         let trouble = all.read(cx).trouble.as_ref().filter(|(id, _)| *id == self.id).map(|(_, words)| words.clone());
         let changed = by(one.changed_by, one.by_assistant, cx);
-        let line = format!("Changed {} by {changed}", words::ago(one.changed_at));
         let clock = ClockAt::zone(inside.time_zone.as_deref());
+        let line = format!("Changed {} by {changed}", clock.ago(one.changed_at));
         let elsewhere = clock
             .is_other()
             .then(|| format!("Times are in the home's time zone. It's {} there now.", clock.time(Timestamp::now())));
