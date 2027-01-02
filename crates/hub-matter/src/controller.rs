@@ -700,6 +700,8 @@ impl<C: Crypto> Home<'_, C> {
             return Ok(answers(exchange));
         }
         self.prove(device).await?;
+        // Whoever is still waiting for an answer to something older then knows that this one isn't to be forgotten.
+        self.is_there(device);
         let session = self.session(device).ok_or(MatterError::Silent)?;
         Ok(answers(Exchange::initiate_for_session(self.matter.transport(), &self.crypto, session)?))
     }
@@ -892,8 +894,6 @@ impl<C: Crypto> Home<'_, C> {
                         (contact.failed, contact.problem, contact.is_there) = (0, None, None);
                     });
                     self.until_silent(&device, every).await;
-                    device.subscription.set(None);
-                    self.forget_session(&device);
                 }
                 // It has heard the question, so it's there, and only its answer got lost.
                 Err(MatterError::Silent) if goes_on && device.has_confirmed.get() => {
@@ -958,18 +958,23 @@ impl<C: Crypto> Home<'_, C> {
         }
     }
 
-    /// Ends when a device hasn't said anything for longer than it has promised.
+    /// Ends when a device hasn't said anything for longer than it has promised, or when somebody has found out that it has
+    /// forgotten the promise. Others may already be connected to it again then, so this forgets nothing of theirs.
     async fn until_silent(&self, device: &Device, every: u16) {
         let pace = device.place.borrow().map(|place| place.pace).unwrap_or_default();
         let longest = Duration::from_secs(every.into()) + patience(pace);
         while device.is_followed.get() && device.subscription.get().is_some() {
             let until = device.last_heard.get() + longest;
             if until <= Instant::now() {
+                device.subscription.set(None);
+                self.forget_session(device);
                 return;
             }
             tokio::select! {
                 () = sleep_until(until) => {}
-                () = device.news.notified() => self.ask_again(device).await,
+                () = device.news.notified() => if device.subscription.get().is_some() {
+                    self.ask_again(device).await;
+                },
             }
         }
     }

@@ -237,6 +237,27 @@ async fn one_that_was_without_power_for_a_moment_is_connected_again() {
     house.until_on(8, true).await;
 }
 
+/// Several people and automations may be talking to a device when it turns out that it has forgotten them. Whoever notices
+/// that late doesn't end what the others have begun anew.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_connection_is_not_ended_by_whoever_used_the_old_one() {
+    let mut house = house();
+    let _before = house.add(8, Model::switched("Lamp", PLUG));
+    house.until_connected(8).await;
+    sleep(Duration::from_secs(3)).await;
+
+    // It was without power for a moment, and nobody knows that yet.
+    let lamp = Pretend::start(&house.network, &house.keys, 8, Model::switched("Lamp", PLUG)).unwrap();
+    lamp.fault(Fault::Slow(Duration::from_millis(50)));
+    let is_on = || house.controller.read(8, vec![IS_ON.into()]);
+    timeout(Duration::from_secs(20), async { while is_on().await.is_err() {} }).await.expect("it's never there again");
+    let began = Instant::now();
+    while began.elapsed() < Duration::from_secs(2) {
+        let (one, other) = tokio::join!(is_on(), is_on());
+        assert!(one.is_ok() && other.is_ok(), "{one:?}, {other:?} after {:?}", began.elapsed());
+    }
+}
+
 /// What a device says when it's asked for everything, and what to keep with it.
 fn is_everything(heard: &Heard) -> Option<(Vec<Said>, Versions)> {
     match heard {
