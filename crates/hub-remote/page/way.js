@@ -78,6 +78,16 @@ export class Way {
     }
   }
 
+  /// Nobody needs it any more.
+  leave() {
+    this.isOver = true;
+    clearTimeout(this.again);
+    const before = this.socket;
+    this.socket = undefined;
+    before?.close();
+    this.ends();
+  }
+
   begin() {
     if (this.isOver) return;
     clearTimeout(this.again);

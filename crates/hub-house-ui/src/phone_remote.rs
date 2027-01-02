@@ -157,7 +157,7 @@ impl Render for PhoneRemoteOf {
                 (self.code(&remote, cx), Some(off))
             }
             Ok(None) => {
-                let words = "Phones can't open the remote control with the earlier code any more.";
+                let words = "The earlier code no longer works.";
                 (div().child(Notice::new(Tone::Info, "The phone remote is off").text(words)), Some(again("Turn on", cx)))
             }
             Err(None) => {

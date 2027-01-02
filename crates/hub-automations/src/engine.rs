@@ -1277,10 +1277,10 @@ impl<A: Around> Engine<A> {
     fn by_hand(&mut self, row: &str, command: &Command, by: Option<&str>) {
         let kind = self.row(row).map(|row| row.kind).unwrap_or_default();
         let (around, clock) = (self.around.clone(), self.time.clock());
-        self.claims.by_hand(row, command, by, self.time.now(), |of| {
+        self.claims.by_hand(row, command, by, self.time.now(), |rule, is_fail_safe| {
             // Nobody has decided that the room gets cold, or that its heater is on all night.
             let usual = HowLong::For(3 * HOUR);
-            let rule = of.by_hand.as_ref().or_else(|| (by.is_some() && of.is_fail_safe).then_some(&usual));
+            let rule = rule.or_else(|| (by.is_some() && is_fail_safe).then_some(&usual));
             until(rule, kind, command, clock, |at| around.offset(at))
         });
     }
@@ -2158,7 +2158,8 @@ mod tests {
             devices: vec!["lamp".into(), "heater".into()],
             ..RuleFile::default()
         };
-        let keeps = "keep(heater.isOn, () => true, { failSafe: \"off\" });\nkeep(lamp.isOn, () => true);";
+        let keeps = "keep(heater.isOn, () => true);\nkeep(heater.isOn, () => true, { failSafe: \"off\" });\n\
+            keep(lamp.isOn, () => true);";
         let once = "whenever(at(\"01:00\"), () => { heater.turnOff(); lamp.turnOff(); });";
         let both = |is_on| vec![switch("lamp", is_on, true), switch("heater", is_on, true)];
         let mut home = Evening::with(vec![file("warm", keeps), file("out", once)], both(true));

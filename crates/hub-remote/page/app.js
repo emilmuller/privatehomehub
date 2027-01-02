@@ -1,6 +1,8 @@
 // The remote control of one TV or speaker, for a phone at home. The hub says what the device is like and what it can do, and
-// this page draws it. What somebody presses goes back to the hub, and nothing is kept here.
+// this page draws it. What somebody presses goes back to the hub. All that is kept here are the codes that somebody has
+// scanned, see `known.js`.
 
+import { forget, known, label, remember } from "./known.js";
 import { Way, keyIn } from "./way.js";
 
 /// The same as in the app.
@@ -53,6 +55,8 @@ function icon(name) {
 
 let now;
 let way;
+/// The device that this is about, and the `#` of its address.
+let mine;
 let shape;
 let tab = "remote";
 let complains;
@@ -262,8 +266,18 @@ function power() {
   return make("button", { id: "power", on: { click: turn } }, icon("power"));
 }
 
+/// Its name. Whoever has scanned the codes of several devices chooses another one here, in the way their phone has for it.
+function title() {
+  const all = known();
+  if (!all.some(({ id }) => id !== mine.id)) return make("h1", {}, now.name);
+  const option = (one) => make("option", { value: one.id, selected: one.id === mine.id }, label(one, all));
+  const change = ({ currentTarget }) => open(known().find(({ id }) => id === currentTarget.value));
+  const choice = make("select", { "aria-label": "Device", on: { change } }, ...all.map(option));
+  return make("h1", { class: "choice" }, make("span", { id: "name" }, now.name), icon("chevron-down"), choice);
+}
+
 function head() {
-  const about = make("div", {}, make("h1", {}, now.name), make("p", { id: "how" }));
+  const about = make("div", {}, title(), make("p", { id: "how" }));
   return make("header", {}, make("span", { class: "sign" }, icon(now.is_tv ? "tv" : "speaker")), about, power());
 }
 
@@ -385,6 +399,11 @@ function hears(said) {
   if (said.picture) picture = said;
   else now = said;
   if (!now) return;
+  const { device, name, room } = now;
+  if (mine.name !== name || mine.room !== room) {
+    Object.assign(mine, { device, name, room });
+    remember(mine);
+  }
   draw();
   cover();
 }
@@ -403,10 +422,16 @@ document.addEventListener("keydown", (event) => {
 // Holding a button down opens no menu.
 document.addEventListener("contextmenu", (event) => event.target.closest?.("input") || event.preventDefault());
 
-const gone = () =>
-  main.replaceChildren(
-    notice("This code no longer works", "In the app of your hub, open the TV or speaker. Select “Use phone as remote” and scan the new code."),
-  );
+function gone() {
+  if (mine) forget(mine.id);
+  document.body.className = "";
+  document.body.style.setProperty("--cover", "none");
+  const all = known();
+  const one = (other) => make("button", { class: "app", on: { click: () => open(other) } }, label(other, all));
+  const others = all.length ? make("div", { class: "others" }, ...all.map(one)) : undefined;
+  const words = "In the app of your hub, open the TV or speaker. Select “Use phone as remote” and scan the new code.";
+  main.replaceChildren(notice("This code no longer works", words, others));
+}
 
 function stands(how) {
   document.body.classList.toggle("waits", how === "closed");
@@ -416,12 +441,33 @@ function stands(how) {
   }
 }
 
-const secret = keyIn(location.hash);
-if (secret) {
-  const address = new URL(`${location.pathname.replace(/\/$/, "")}/way`, location.href);
+/// Shows the device that an address leads to.
+function start(path, hash) {
+  const secret = keyIn(hash);
+  const id = path.split("/").find(Boolean);
+  way?.leave();
+  [now, way, mine, picture, shape, tab] = [undefined, undefined, undefined, undefined, undefined, "remote"];
+  if (!secret || !id) return gone();
+  mine = { id, hash };
+  const address = new URL(`/${id}/way`, location.href);
   address.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   address.hash = "";
   way = new Way(address, secret, { hears, stands });
-} else {
-  gone();
 }
+
+/// Another one. The address changes as well, so that this is the one that is there the next time.
+function open(one) {
+  if (!one) return;
+  history.replaceState(null, "", `/${one.id}${one.hash}`);
+  document.body.classList.add("waits");
+  set("name", (name) => (name.textContent = one.name));
+  start(location.pathname, location.hash);
+}
+
+// Somebody has scanned another code in this browser, or opens one where this page already is.
+window.addEventListener("storage", () => {
+  shape = undefined;
+  if (now) draw();
+});
+window.addEventListener("hashchange", () => start(location.pathname, location.hash));
+start(location.pathname, location.hash);

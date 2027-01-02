@@ -343,14 +343,14 @@ impl Claims {
     }
 
     /// Somebody set something by hand, or the rules of a file did that once. That is newer than what was set before. The
-    /// rule that wants something else may say how long it holds.
+    /// rule that wants something else may say how long it holds. `until` also hears whether any rule there is fail-safe.
     pub fn by_hand(
         &mut self,
         row: &str,
         command: &Command,
         by: Option<&str>,
         now: Instant,
-        until: impl Fn(&Of) -> Until,
+        until: impl Fn(Option<&HowLong>, bool) -> Until,
     ) {
         let Some(aspect) = Aspect::of(command) else { return };
         if by.is_some() {
@@ -365,7 +365,8 @@ impl Claims {
             if are_same(wanted, command) {
                 self.hands.remove(place);
             } else {
-                let (until, by) = (until(&claim.of), by.map(str::to_owned));
+                let is_fail_safe = claims.iter().any(|claim| claim.of.is_fail_safe);
+                let (until, by) = (until(claim.of.by_hand.as_ref(), is_fail_safe), by.map(str::to_owned));
                 let hand = Hand { place: place.clone(), command: command.clone(), until, by, since: Some(now) };
                 self.hands.insert(place.clone(), hand);
             }
@@ -667,7 +668,7 @@ mod tests {
         }
 
         fn by_hand(&mut self, name: &str, until: Until) -> Vec<String> {
-            self.claims.by_hand("lamp/1", &Command::new(name), None, self.now, |_| until);
+            self.claims.by_hand("lamp/1", &Command::new(name), None, self.now, |_, _| until);
             self.settle()
         }
 
@@ -818,7 +819,7 @@ mod tests {
         let mut home = Home::new(None);
         home.wish(1, wants("off"));
         let once = |home: &mut Home, name: &str, until: Until| {
-            home.claims.by_hand("lamp/1", &Command::new(name), Some("button"), home.now, |_| until);
+            home.claims.by_hand("lamp/1", &Command::new(name), Some("button"), home.now, |_, _| until);
             home.settle()
         };
         home.by_hand("on", Until::Change);
@@ -845,9 +846,9 @@ mod tests {
             claims.settle(|_| true).0.into_iter().map(|tell| tell.command.to.as_f64().unwrap()).collect::<Vec<_>>()
         };
         assert_eq!(wish(&mut claims, 19.), [19.]);
-        claims.by_hand("heater/1", &Command::new("on"), None, Instant::now(), |_| Until::Time(9));
+        claims.by_hand("heater/1", &Command::new("on"), None, Instant::now(), |_, _| Until::Time(9));
         assert!(claims.shown().is_empty(), "that is something else");
-        claims.by_hand("heater/1", &degrees(22.), None, Instant::now(), |_| Until::Time(9));
+        claims.by_hand("heater/1", &degrees(22.), None, Instant::now(), |_, _| Until::Time(9));
         assert!(wish(&mut claims, 17.).is_empty());
         // The program starts again.
         let saved = serde_json::to_value(claims.hands(true)).unwrap();
@@ -855,7 +856,7 @@ mod tests {
         assert!(wish(&mut claims, 17.).is_empty() && claims.shown()["heater/1"].until == Some(9));
         claims.look(Instant::now(), 9);
         assert_eq!(wish(&mut claims, 17.), [17.]);
-        claims.by_hand("heater/1", &degrees(22.), None, Instant::now(), |_| Until::Change);
+        claims.by_hand("heater/1", &degrees(22.), None, Instant::now(), |_, _| Until::Change);
         assert!(wish(&mut claims, 17.).is_empty());
         assert_eq!(wish(&mut claims, 21.), [21.]);
         assert!(claims.shown().is_empty());

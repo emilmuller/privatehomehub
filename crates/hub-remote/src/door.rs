@@ -69,7 +69,7 @@ macro_rules! files {
 
 static PAGE: LazyLock<Pages> = LazyLock::new(|| {
     let files =
-        files!["app.js", "cipher.js", "favicon.svg", "icons.svg", "index.html", "style.css", "touch.png", "way.js",];
+        files!["app.js", "cipher.js", "favicon.svg", "icons.svg", "index.html", "known.js", "style.css", "touch.png", "way.js"];
     Pages::of(files.map(|(name, content)| (name.to_owned(), Bytes::from_static(content))), PAGE_MAY)
 });
 
@@ -114,7 +114,11 @@ enum End {
 /// How a device is, as the page shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct Now {
+    device: Uuid,
     name: String,
+    /// For whoever has two with the same name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    room: Option<String>,
     /// In one word, such as `Playing`.
     how: String,
     is_tv: bool,
@@ -184,7 +188,9 @@ impl Now {
             by: device.details.by,
             cover: device.details.cover,
             needs_permission: device.details.needs_permission,
+            device: device.id,
             name: device.name,
+            room: device.room,
         }
     }
 }
