@@ -925,6 +925,10 @@ impl Plugins {
     /// The TVs and speakers in the network that aren't in the smart home yet. The topic
     /// [`NEARBY`](hub_protocol::house::NEARBY) says when there are others. If somebody `looks`, they are asked right now.
     pub async fn nearby(&self, looks: bool) -> Result<Vec<Nearby>> {
+        // Only whoever looks for one wants to hear why there is none.
+        if !looks && !self.0.own.is_connected() {
+            return Ok(Vec::new());
+        }
         self.0.own.ask(&Ask::Nearby { looks }).await
     }
 

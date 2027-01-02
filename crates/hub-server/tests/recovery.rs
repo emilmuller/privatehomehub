@@ -90,7 +90,9 @@ async fn a_recovery_code_opens_everything_again() {
     assert!(kept.opens_at.is_none() && anna.recovery().await.unwrap().code.is_some());
     let gone = back_in(&found, &earlier.code, "a new password").await;
     assert_eq!(refusal(gone.err().unwrap()), ProblemCode::LinkNotValid);
-    let mistyped = back_in(&found, &kept.code.replace(kept.code.chars().next().unwrap(), "2"), "a new password").await;
+    let first = kept.code.chars().next().unwrap();
+    let mistyped = kept.code.replacen(first, if first == '2' { "3" } else { "2" }, 1);
+    let mistyped = back_in(&found, &mistyped, "a new password").await;
     assert!(matches!(mistyped, Err(Error::NotARecoveryCode)));
 
     // It says whose account it is, also as a link.
