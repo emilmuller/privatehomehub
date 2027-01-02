@@ -6,6 +6,7 @@
 //! - [`Room`] finds a place for the names in such a picture.
 //! - [`aurora`] knows how far south the northern lights come, and how far north the southern ones.
 
+mod almanac;
 mod aurora;
 mod bodies;
 mod eclipses;

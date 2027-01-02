@@ -4,11 +4,12 @@ use std::f64::consts::TAU;
 
 use astro::{
     ecliptic::mn_oblq_laskar,
-    nutation::nutation,
-    planet::{self, Planet},
+    planet::Planet,
     time::{delta_t, mn_sidr},
 };
 use jiff::Timestamp;
+
+use crate::almanac;
 
 const UNIX_EPOCH_JULIAN: f64 = 2_440_587.5;
 const SECONDS_PER_DAY: f64 = 86_400.0;
@@ -114,7 +115,7 @@ impl Moment {
         let universal = at.as_millisecond() as f64 / 1000. / SECONDS_PER_DAY + UNIX_EPOCH_JULIAN;
         let date = jiff::tz::TimeZone::UTC.to_datetime(at).date();
         let julian = universal + delta_t(date.year().into(), date.month() as u8) / SECONDS_PER_DAY;
-        let (nutation, in_tilt) = nutation(julian);
+        let (nutation, in_tilt) = almanac::nods(julian);
         let tilt = mn_oblq_laskar(julian) + in_tilt;
         Self { julian, tilt, nutation, turned: mn_sidr(universal) + nutation * tilt.cos() }
     }
@@ -133,20 +134,22 @@ impl Moment {
 
     /// Longitude and latitude on the path of the sun, in radians, and the distance in kilometers.
     pub fn on_ecliptic(&self, body: Body) -> (f64, f64, f64) {
-        let (at, distance) = match planet(body) {
+        let (longitude, latitude, distance) = match planet(body) {
             Some(planet) => {
-                let (at, distance) = planet::geocent_apprnt_ecl_coords(&planet, self.julian);
-                (at, distance * KM_PER_AU)
+                let (longitude, latitude, distance) = almanac::from_the_earth(&planet, self.julian);
+                (longitude, latitude, distance * KM_PER_AU)
             }
-            None if body == Body::Moon => astro::lunar::geocent_ecl_pos(self.julian),
+            None if body == Body::Moon => {
+                let (at, distance) = astro::lunar::geocent_ecl_pos(self.julian);
+                (at.long, at.lat, distance)
+            }
             None => {
-                let (mut at, distance) = astro::sun::geocent_ecl_pos(self.julian);
+                let (longitude, latitude, distance) = almanac::sun(self.julian);
                 // Light needs eight minutes to get here, in which the earth moves on.
-                at.long -= (20.4898 / 3600.0 / distance).to_radians();
-                (at, distance * KM_PER_AU)
+                (longitude - (20.4898 / 3600.0 / distance).to_radians(), latitude, distance * KM_PER_AU)
             }
         };
-        ((at.long + self.nutation).rem_euclid(TAU), at.lat, distance)
+        ((longitude + self.nutation).rem_euclid(TAU), latitude, distance)
     }
 
     /// How far the sun has come on its way through the year, as lists of meteor showers count it, in degrees.
