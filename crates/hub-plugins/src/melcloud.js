@@ -56,7 +56,7 @@ function sign_in() {
     return settings.email;
 }
 
-function ask(path, json, query) {
+function send(path, json, query) {
     const answer = request(`${SERVICE}${path}`, {
         method: json ? 'POST' : 'GET',
         json,
@@ -65,6 +65,11 @@ function ask(path, json, query) {
     });
     if (answer.status === 401) try_later(WHEN_LOCKED_OUT, 'Your MELCloud sign-in has expired. Sign in again');
     if (answer.status === 429) try_later(WHEN_LOCKED_OUT, 'MELCloud received too many requests. It works again in a few hours');
+    return answer;
+}
+
+function ask(path, json, query) {
+    const answer = send(path, json, query);
     if (!answer.ok) try_later(LOOK_EVERY, `MELCloud returned an error (${answer.status})`);
     return answer.json();
 }
@@ -81,13 +86,19 @@ function keep_up() {
     show(known);
     // One unit each time, so that several don't ask for a lot at once.
     const due = all.find(({ DeviceID }) => !(Date.now() - Date.parse(known.get(`${DeviceID}`)?.asked) < LOOK_AT_PROTECTIONS));
-    if (due) show(known.set(`${due.DeviceID}`, look_at_protections(due.DeviceID)));
+    if (due) show(known.set(`${due.DeviceID}`, look_at_protections(due.DeviceID, known.get(`${due.DeviceID}`))));
     return LOOK_EVERY;
 }
 
-function look_at_protections(id) {
+/// Everything else works without them, so it doesn't matter if the service has none or can't say it right now.
+function look_at_protections(id, before = {}) {
     const query = { id, tableName: 'DeviceLocation' };
-    const [frost, holiday] = ['FrostProtection', 'HolidayMode'].map(what => ask(`/${what}/GetSettings`, null, query));
+    const look = what => {
+        const answer = send(`/${what}/GetSettings`, null, query);
+        return answer.ok ? answer.json() : null;
+    };
+    const frost = look('FrostProtection') ?? before.frost ?? null;
+    const holiday = look('HolidayMode') ?? before.holiday ?? null;
     const now = { key: `${id}`, asked: new Date().toISOString(), frost, holiday };
     save('melcloud_protections', now);
     return now;

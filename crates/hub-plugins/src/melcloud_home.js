@@ -120,7 +120,7 @@ function keep_up() {
             for (const unit of airToWaterUnits) units.set(unit.id, about(unit, WATER));
         }
         for (const unit of units.values()) unit.outside = warmth_outside(unit);
-        replace('devices', [...units.values()].flatMap(devices));
+        replace('devices', [...units.values()].flatMap(unit => [...devices(unit), ...protection(unit)]));
     };
     look();
 
@@ -145,6 +145,7 @@ function keep_up() {
                 const unit = messageType === 'unitStateChanged' && units.get(Data?.id);
                 if (!unit) continue;
                 for (const { name, value } of Data.settings ?? []) if (value != null) unit.has[name] = value;
+                // It says nothing about the protections, and somebody may have changed them since the last look.
                 save('devices', devices(unit));
             }
         }
@@ -213,10 +214,10 @@ const SIDES = [
     ['right_center', 'RightCentre'], ['right', 'Right'], ['swing', 'Swing'],
 ];
 
-const devices = unit => [
-    ...(unit.kind === AIR ? air : water)(unit).map(it => ({ reachable: unit.is_connected, ...it })),
-    ...protection(unit),
-].map(it => ({ ...it, details: { ...it.details, thing: unit.id } }));
+const of_unit = ({ id }, rows) => rows.map(it => ({ ...it, details: { ...it.details, thing: id } }));
+
+const devices = unit =>
+    of_unit(unit, (unit.kind === AIR ? air : water)(unit).map(it => ({ reachable: unit.is_connected, ...it })));
 
 const switched = is_on => ({ is_on, state: is_on ? 'on' : 'off' });
 
@@ -227,7 +228,8 @@ const PROTECTIONS = {
     heat: { of: 'overheat', words: 'overheat protection', starts: 'starts above', from: [33, 40], to: [31, 38], now: [31, 35] },
 };
 
-function protection({ id, name, kind, frost, heat, holiday }) {
+function protection(unit) {
+    const { id, name, kind, frost, heat, holiday } = unit;
     const pair = (part, has) => {
         const { words, starts, from, to, now: [least, most] } = PROTECTIONS[part];
         const { enabled, min = least, max = most } = has ?? {};
@@ -245,14 +247,14 @@ function protection({ id, name, kind, frost, heat, holiday }) {
             limit('to', 'stops at', last, to),
         ];
     };
-    return [
+    return of_unit(unit, [
         ...pair('frost', frost),
         ...kind === AIR ? pair('heat', heat) : [],
         {
             key: `${id} holiday`, name: `${name} holiday mode`, kind: 'switch', what: 'holiday_mode', minor: true,
             ...holiday_now(holiday ?? {}), can: ['off', 'period'],
         },
-    ];
+    ]);
 }
 
 function holiday_now({ enabled, startDate, endDate }) {

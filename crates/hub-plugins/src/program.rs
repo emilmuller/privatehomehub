@@ -12,7 +12,11 @@ use std::{
 };
 
 use hub_words::cut;
-use jiff::{Timestamp, Unit, ZonedDateTime, civil::DateTime, tz::TimeZone};
+use jiff::{
+    RoundMode, Timestamp, Unit, ZonedDateTime,
+    civil::{DateTime, DateTimeRound},
+    tz::TimeZone,
+};
 use parking_lot::{Mutex, RwLock};
 use rquickjs::{CatchResultExt, Context, Ctx, Function, Runtime, context::EvalOptions};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -398,10 +402,12 @@ impl Host {
             "today" => Ok(ZonedDateTime::now().with_time_zone(self.world.zone.clone()).date().to_string().into()),
             "local_time" => {
                 let at: Timestamp = read_input(input)?;
+                // Never later than it is, or what begins now would be something that is planned.
+                let seconds = DateTimeRound::new().smallest(Unit::Second).mode(RoundMode::Trunc);
                 Ok(at
                     .to_zoned_datetime(self.world.zone.clone())
                     .datetime()
-                    .round(Unit::Second)
+                    .round(seconds)
                     .unwrap_or_default()
                     .to_string()
                     .into())

@@ -960,11 +960,18 @@ async fn it_works_with_melcloud_home() {
     assert_eq!(sent["protection/frost"], json!({ "enabled": true, "min": 4, "max": 10, "units": units }));
     assert_eq!(sent["protection/overheat"], json!({ "enabled": false, "min": 31, "max": 34, "units": units }));
     assert!(sent["holidaymode"]["enabled"] == true && sent["holidaymode"]["units"] == units);
-    let holiday = named(&emil, "Loft holiday mode").await.unwrap();
-    assert_eq!(
-        (holiday.is_on, holiday.details.period.unwrap().until),
-        (Some(true), "2098-07-15T18:30:00Z".parse().ok())
-    );
+    let is_away = async || {
+        let holiday = named(&emil, "Loft holiday mode").await.unwrap();
+        (holiday.is_on, holiday.details.period.and_then(|period| period.until))
+    };
+    let away = (Some(true), "2098-07-15T18:30:00Z".parse().ok());
+    assert_eq!(is_away().await, away);
+    // News about something else leaves it as it is.
+    anna.use_device(pump.id, &Command::to("target", 23), false).await.unwrap();
+    eventually("23°", async || named(&emil, "Loft").await.filter(|it| it.target == Some(23.))).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(is_away().await, away);
+    assert_eq!(named(&emil, "Loft frost protection").await.unwrap().is_on, Some(true));
 }
 
 /// Set `HUB_TEST_HOME_ASSISTANT` to the address of one that has the integration `demo`, and a user bob with the
