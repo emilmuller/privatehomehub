@@ -42,6 +42,14 @@ export const traitsOf = ({ kind, what, unit, can, careful, is_on, details }: Row
   kind, what, unit, can, careful, isOnOrOff: is_on !== undefined, hasPower: details.power !== undefined, hasBattery: details.battery !== undefined,
 });
 
+/** A command that takes what the method takes. */
+export interface Act {
+  readonly do: string;
+  readonly takes: true;
+}
+
+export const nameOf = (act: string | Act): string => (typeof act === "string" ? act : act.do);
+
 export interface Spec {
   readonly kind: Kind;
   /** Whether a row with these traits is a device of this kind. */
@@ -50,7 +58,7 @@ export interface Spec {
   readonly as?: { kind: string; what?: string };
   readonly properties: Readonly<Record<string, Property<any>>>;
   /** What it does, by the name of the method and with the name of the command. */
-  readonly acts?: Readonly<Record<string, string>>;
+  readonly acts?: Readonly<Record<string, string | Act>>;
   readonly events?: readonly string[];
 }
 
@@ -173,6 +181,35 @@ const mode = property<string>({
   take: ({ do: name, to: value }) => (name === "mode" ? String(value) : undefined),
 });
 
+/** A TV that is on says more than that about itself, such as that it plays. */
+const isTurnedOn: Property<boolean> = {
+  ...isOn,
+  into(row, value) {
+    row.is_on = value;
+    if (!value) row.state = "off";
+  },
+};
+
+const isMuted = property<boolean>({
+  from: ({ details }) => details.is_muted,
+  into(row, value) {
+    row.details.is_muted = value;
+  },
+  order: (value) => ({ do: "mute", to: value }),
+  can: ["mute"],
+  take: ({ do: name, to: value }) => (name === "mute" ? value === true : undefined),
+});
+
+const app = property<string>({
+  from: ({ details }) => details.app,
+  into(row, value) {
+    row.details.app = value;
+  },
+  order: (value) => ({ do: "app", to: value }),
+  can: ["app"],
+  take: ({ do: name, to: value }) => (name === "app" ? String(value) : undefined),
+});
+
 const amount = <T extends Percent | Illuminance>(of: (number: number) => T, unit: string): Property<T> => ({
   from: ({ value }) => (value === undefined ? undefined : of(value)),
   into(row, value) {
@@ -250,6 +287,13 @@ function make(): readonly Spec[] {
     },
     { kind: kinds.Lock, fits: is("lock", "lock"), as: { kind: "lock" }, properties: { isLocked: yesOrNo("locked", "unlocked", true) }, acts: { lock: "lock" } },
     { kind: kinds.Valve, fits: is("valve", "open"), as: { kind: "valve" }, properties: { isOpen: yesOrNo("open", "closed") }, acts: { open: "open", close: "close" } },
+    {
+      kind: kinds.Television,
+      fits: is("media", "on", "off", "play", "pause", "level", "press"),
+      as: { kind: "media", what: "tv" },
+      properties: { isPlaying: does(["playing"], "on"), isOn: isTurnedOn, volume: level, isMuted, app },
+      acts: { play: "play", pause: "pause", press: { do: "press", takes: true } },
+    },
     {
       kind: kinds.Speaker,
       fits: is("media", "play", "pause", "level"),

@@ -657,6 +657,19 @@ export declare abstract class MediaPlayer extends Device {
 export declare abstract class Speaker extends MediaPlayer {
   abstract readonly volume: State<Percent>;
 }
+/** A button of a remote control. */
+type RemoteButton = "up" | "down" | "left" | "right" | "ok" | "back" | "home" | "exit" | "settings" | "info" | "guide" | "source" | "volume_up" | "volume_down" | "mute" | "channel_up" | "channel_down" | "channels" | "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "red" | "green" | "yellow" | "blue" | "play" | "pause" | "stop" | "rewind" | "forward" | "record" | "subtitles";
+/** A TV that can be turned on and off. Which of its inputs it shows is its `mode`, such as "HDMI". */
+export declare abstract class Television extends Speaker {
+  abstract readonly isOn: State<boolean>;
+  abstract readonly isMuted: State<boolean>;
+  /** The app on the screen, such as "Netflix". Setting it opens the app, and turns the TV on for that. */
+  abstract readonly app: State<string>;
+  /** Presses a button of its remote control. */
+  abstract press(button: RemoteButton): void;
+  turnOn(): void;
+  turnOff(): void;
+}
 export declare abstract class Vacuum extends Device {
   abstract readonly isRunning: Readable<boolean>;
   abstract start(): void;
@@ -765,7 +778,7 @@ export interface Mode<T extends string> extends Observable<T> {
  *     export const houseMode = new Mode("House", ["Normal", "Vacation", "Guests"]);
  */
 export declare const Mode: new <const T extends string>(name: string, modes: readonly [T, ...T[]]) => Mode<T>;
-type All = [AdjustableBlind, Appliance, BatteryPowered, Blind, Button, ColorLight, ContactSensor, Cover, DimmableLight, Fan, Gate, Heater, HumiditySensor, Light, LightSensor, Lock, MediaPlayer, MotionSensor, MultiMode, Plug, PowerMeter, RainSensor, Scene, Sensor, SmokeAlarm, Speaker, Switch, TemperatureSensor, Thermostat, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor];
+type All = [AdjustableBlind, Appliance, BatteryPowered, Blind, Button, ColorLight, ContactSensor, Cover, DimmableLight, Fan, Gate, Heater, HumiditySensor, Light, LightSensor, Lock, MediaPlayer, MotionSensor, MultiMode, Plug, PowerMeter, RainSensor, Scene, Sensor, SmokeAlarm, Speaker, Switch, Television, TemperatureSensor, Thermostat, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor];
 type KindsOf<T, Of = All> = Of extends [infer Kind, ...infer Others] ? (T extends Kind ? Kind : unknown) & KindsOf<T, Others> : unknown;
 /** A function or a class of a file for everyone. Its name is there to be read in a mistake. */
 interface OnlyItsDevicesAndValuesCanBeUsedHere {
@@ -971,4 +984,4 @@ export declare const weather: {
   /** How much of the sky is covered. */
   clouds: Readable<Percent>;
 };
-export type { AtOptions, Borrowed, Changed, CheapestOptions, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Message, Observable, ObservableMap, ObservableSet, OnceOptions, OnlyItsDevicesAndValuesCanBeUsedHere, People, Reaction, Readable, Room, RoomClimate, RunContext, Scope, Sign, State, Subscription, TestHome, TestOptions, TestPrice, TestWeather, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };
+export type { AtOptions, Borrowed, Changed, CheapestOptions, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Message, Observable, ObservableMap, ObservableSet, OnceOptions, OnlyItsDevicesAndValuesCanBeUsedHere, People, Reaction, Readable, RemoteButton, Room, RoomClimate, RunContext, Scope, Sign, State, Subscription, TestHome, TestOptions, TestPrice, TestWeather, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };

@@ -3,7 +3,7 @@ import { afterEach, test } from "node:test";
 
 import {
   ago, at, celsius, computed, degrees, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
-  Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Scene, Switch, VirtualScene, toggleAll, watts, Temperature, type TemperatureSensor,
+  Button, ColorLight, DimmableLight, Heater, MediaPlayer, MultiMode, RoomThermostat, Scene, Speaker, Switch, Television, VirtualScene, toggleAll, watts, Temperature, type TemperatureSensor,
   type BatteryPowered, type Borrowed, type ContactSensor, Device, electricity, expect, presence, tell, test as aTest, time, weather,
 } from "../src/index.ts";
 import {
@@ -893,6 +893,53 @@ test("automations run in the hours when electricity is cheap", (context) => {
   assert.deepEqual(levels, [[2, 3, 11, 13, 22, 23], [7, 8, 9, 10, 15, 16, 17, 18, 19]]);
   assert.deepEqual(seen, [[0, 2, 3, 22], [3, 13], [12, 13]]);
   setElectricity({ prices: [] });
+});
+
+test("a TV is turned on and off, opens apps and hears its remote control", () => {
+  const CAN = ["on", "off", "play", "pause", "mode", "press", "hold", "level", "mute", "app"];
+  const tv = (state: string, more = {}, details = {}) => ({
+    id: "tv", name: "Living room TV", as: "tv",
+    rows: [row("tv", "Living room TV", "media", { what: "tv", state, is_on: state !== "off", level: 20, can: CAN, details: { is_muted: false, ...details }, ...more })],
+  });
+  hear([tv("playing", {}, { app: "Netflix" })]);
+  const device = deviceAs("tv") as Television;
+  assert.ok(device instanceof Television && device instanceof Speaker && device instanceof MediaPlayer && device instanceof MultiMode);
+  assert.ok(!(device instanceof Switch), "what turns off all switches leaves it alone");
+  assert.deepEqual([device.isOn(), device.isPlaying(), device.app(), device.volume().value, device.isMuted()], [true, true, "Netflix", 20, false]);
+  assert.match(describeDevices([tv("on")]), /const tv: MultiMode & Television;/);
+  device.press("channel_up");
+  device.app.set("YouTube");
+  device.isMuted.set(true);
+  device.pause();
+  device.turnOff();
+  assert.deepEqual(ordered.map(({ command }) => command), [
+    { do: "press", to: "channel_up" }, { do: "app", to: "YouTube" }, { do: "mute", to: true }, { do: "pause" }, { do: "off" },
+  ]);
+  hear([tv("off")]);
+  assert.deepEqual([device.isOn(), device.isPlaying(), deviceAs("tv") === device], [false, false, true]);
+});
+
+test("a virtual TV is used like a real one", () => {
+  const pressed: string[] = [];
+  class Projector extends Television {
+    readonly isOn = observable(false);
+    readonly isPlaying = observable(false);
+    readonly isMuted = observable(false);
+    readonly volume = observable(percent(10));
+    readonly app = observable("Films");
+    play() {}
+    pause() {}
+    press(button: string) {
+      pressed.push(button);
+    }
+  }
+  const { projector } = run("cinema", () => ({ projector: new Projector("Projector") }));
+  const shown = () => published.get("cinema/projector")!;
+  assert.deepEqual([shown().kind, shown().what, shown().state, shown().is_on], ["media", "tv", "off", false]);
+  act("cinema/projector", { do: "press", to: "up" });
+  act("cinema/projector", { do: "on" });
+  act("cinema/projector", { do: "app", to: "Photos" });
+  assert.deepEqual([pressed, shown().state, shown().details.app, projector.app()], [["up"], "on", "Photos", "Photos"]);
 });
 
 test("new prices change what is still to come, and not how long something runs", (context) => {

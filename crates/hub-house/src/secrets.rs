@@ -13,6 +13,7 @@ use hub_matter::{Keys, Memory};
 use hub_protocol::house::Wifi;
 use hub_safe::Safe;
 use hub_thread::Saved;
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 const MATTER: &str = "matter/keys";
@@ -69,6 +70,24 @@ impl Secrets {
 
     pub fn keep_wifi(&self, wifi: &Wifi) -> anyhow::Result<()> {
         Ok(self.0.put(WIFI, &Zeroizing::new(serde_json::to_string(wifi)?))?)
+    }
+
+    fn place_of_player(id: Uuid) -> String {
+        format!("players/{id}")
+    }
+
+    /// What a TV gave this home when somebody allowed it there.
+    pub fn player(&self, id: Uuid) -> anyhow::Result<Option<hub_tv::Secret>> {
+        Ok(self.0.get(&Self::place_of_player(id))?.map(|text| hub_tv::Secret::new(text.as_str())))
+    }
+
+    pub fn keep_player(&self, id: Uuid, secret: Option<&hub_tv::Secret>) -> anyhow::Result<()> {
+        let place = Self::place_of_player(id);
+        match secret {
+            Some(secret) => self.0.put(&place, secret.reveal())?,
+            None => self.0.remove(&place)?,
+        }
+        Ok(())
     }
 
     /// What this node was in the Thread network, and how far it has counted.

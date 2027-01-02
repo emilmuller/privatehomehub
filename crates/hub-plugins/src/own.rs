@@ -16,7 +16,7 @@ use std::{
 use hub_home::Home;
 use hub_house_line::{Ask, Line, LineError, News, Row, call};
 use hub_live::{Live, To};
-use hub_protocol::house::{ADDING, Adding, Command, DeviceKind, NETWORK, OWN, inside_topic};
+use hub_protocol::house::{ADDING, Adding, Command, DeviceKind, NEARBY, NETWORK, OWN, inside_topic};
 use parking_lot::{Mutex, RwLock};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -211,6 +211,10 @@ impl Own {
                     if std::mem::replace(&mut *self.adding.lock(), adding.clone()) != adding {
                         self.live.tell(To::Everyone, ADDING);
                     }
+                    Ok(())
+                }
+                News::Nearby => {
+                    self.live.tell(To::Everyone, NEARBY);
                     Ok(())
                 }
                 News::Rules { files } => {

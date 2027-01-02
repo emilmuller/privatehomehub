@@ -147,6 +147,8 @@ fn nobody_knows_what_was_while_it_was_gone() {
     // It is gone for a while, and comes back as it was.
     history.silent("device", at(20_000));
     history.silent("device", at(25_000));
+    let last = history.last_known(&state).unwrap().unwrap();
+    assert_eq!((last.at, last.reading), (at(9000), Reading::YesOrNo(true)));
     history.record(&state, at(40_000), Reading::YesOrNo(true));
     assert_eq!((count(&state), count(&press)), (12, 10));
     let graph = history.graph(&state, at(0), at(60_000), 3).unwrap();

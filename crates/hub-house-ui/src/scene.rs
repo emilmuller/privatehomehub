@@ -17,7 +17,7 @@ use hub_client::{
     protocol::house::{Command, Device, DeviceKind, HomeScene, InScene, SetScene},
 };
 use hub_ui::{
-    ActiveStyle, Button, Cheer, Field, FormGroup, FormOption, Icon, Kind, Notice, Picture, Reachable, Segmented,
+    ActiveStyle, Button, Cheer, Choice, Field, FormGroup, FormOption, Icon, Kind, Notice, Picked, Picture, Reachable, Segmented,
     StyledText, Sure, Tone, cheer, close_dialog, close_dialog_then, dialog_buttons, dialog_content, fitting_icon,
     form_block, form_name, form_words, on_off, open_dialog, region,
 };
@@ -408,9 +408,34 @@ pub fn to_set(
         if shown.kind == DeviceKind::Light {
             below.extend(controls::light(shown, &acts));
         }
+        below.extend(opens(shown, &acts));
     }
     let below = (!below.is_empty()).then(|| form_block().flex().flex_col().gap(px(14.)).children(below));
     div().child(option).children(below.map(|below| div().id(named("sets", id)).child(below)))
+}
+
+/// What a TV shows once it's on: one of its apps or inputs.
+fn opens(device: &Device, acts: &Acts) -> Option<AnyElement> {
+    let all = |command: &'static str, names: &[String]| {
+        let names = if device.can(command) { names } else { &[] };
+        names.iter().map(|name| Command::to(command, name.clone())).collect::<Vec<_>>()
+    };
+    if device.kind != DeviceKind::Media || !device.can("on") {
+        return None;
+    }
+    let all = [all("app", &device.details.apps), all("mode", &device.details.modes)].concat();
+    let now = device.in_scene()?.into_iter().next()?;
+    let now = all.iter().position(|one| *one == now).map_or(0, |index| index + 1);
+    let names = all.iter().filter_map(|one| Some(SharedString::from(one.to.as_str()?.to_owned())));
+    let options = [SharedString::from("Nothing")].into_iter().chain(names).map(Picked::from).collect();
+    let (of, acts) = (device.clone(), acts.clone());
+    let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+        let command = index.checked_sub(1).map_or_else(|| Command::new("on"), |index| all[index].clone());
+        acts(&of, command, window, cx);
+    };
+    let choice = Choice::new(named("opens", device.id), options, Some(now)).label("Opens").on_pick(pick);
+    // As wide as the slider above it.
+    Some(div().mx(px(-11.)).child(choice).into_any_element())
 }
 
 /// What stands at the end of the row: on and off, open and closed, the mode or the temperature.
@@ -439,7 +464,7 @@ fn beside(device: &Device, acts: &Acts, cx: &App) -> Option<AnyElement> {
         }
         DeviceKind::Setting if device.can("mode") => controls::mode(device, acts).map(IntoElement::into_any_element),
         DeviceKind::Cover if may("open") && may("close") => Some(one_of(["Closed", "Open"], ["close", "open"], is_on)),
-        DeviceKind::Media if may("play") && may("pause") => {
+        DeviceKind::Media if may("play") && may("pause") && !may("on") => {
             Some(one_of(["Paused", "Playing"], ["pause", "play"], device.state.as_deref() == Some("playing")))
         }
         DeviceKind::Vacuum if may("start") && may("dock") => {

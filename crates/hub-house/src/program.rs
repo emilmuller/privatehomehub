@@ -12,6 +12,7 @@ use clap::{Parser, Subcommand};
 use futures::{StreamExt, stream::FuturesUnordered};
 use hub_house_line::{Ask, Caller, Door, FOLDER, News, RESTORED, Reply};
 use hub_matter::Keys;
+use hub_tv::look_around;
 use hub_thread::{Antenna, Join, Network, Port, SPEED};
 use serde_json::Value;
 use tokio::{
@@ -157,6 +158,8 @@ async fn live(folder: &Path, antenna: Option<&str>, door: Door, end: impl Future
     home.start_rules()?;
     tokio::spawn(home.clone().learn());
     tokio::spawn(home.clone().keep_plans());
+    let players = home.clone();
+    tokio::spawn(async move { players.live_with_players(look_around(players.looks_for_players())).await });
     let done = tokio::select! {
         () = serve(home.clone(), door) => Ok(()),
         done = keep_in_touch(&home, antenna, end) => done,
@@ -411,6 +414,9 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
             home.air_heard(adding, report);
             Ok(Value::Null)
         }
+        Ask::Nearby { looks } => written(serde_json::to_value(home.nearby(looks))),
+        Ask::Play { device, medium } => home.play(device, medium).await.map(|()| Value::Null),
+        Ask::AddNearby { which } => written(serde_json::to_value(home.add_nearby(&which)?)),
         Ask::Remove { device } => written(serde_json::to_value(home.remove(device).await?)),
         Ask::Software => written(serde_json::to_value(home.software())),
         Ask::Offer { offers, checked } => {

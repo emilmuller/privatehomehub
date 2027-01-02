@@ -6,7 +6,7 @@ use std::{cmp::Reverse, collections::BTreeSet};
 use hub_notice::{Answer, Asked, Lookout};
 use hub_plugins::Plugins;
 use hub_protocol::{
-    house::{Device, is_offline_with_appliance},
+    house::{Device, DeviceKind, is_offline_with_appliance},
     notices::{Notice, Thing, ThingKind, Weight},
 };
 use hub_vault::Vault;
@@ -35,6 +35,8 @@ fn notices(devices: &[Device], asked: &Asked) -> Vec<Notice> {
     let is_watched = |device: &&Device| {
         !device.reachable
             && !device.hidden
+            // TVs and speakers are without power on purpose, for example while everyone is asleep.
+            && device.kind != DeviceKind::Media
             && device.details.made_by.is_none()
             && !is_offline_with_appliance(device, devices)
     };
@@ -127,7 +129,6 @@ impl Lookout for SilentDevices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hub_protocol::house::DeviceKind;
     use jiff::tz::TimeZone;
     use serde_json::json;
 
@@ -203,5 +204,12 @@ mod tests {
         let mut made = device(1, "Thermostat upstairs", Some("2026-12-22T11:00:00Z"));
         made.details.made_by = Some("thermostats".into());
         assert_eq!(seen(&[made]), None);
+    }
+
+    #[test]
+    fn a_tv_may_be_without_power() {
+        let mut tv = device(1, "TV", Some("2026-12-22T11:00:00Z"));
+        tv.kind = DeviceKind::Media;
+        assert_eq!(seen(&[tv]), None);
     }
 }

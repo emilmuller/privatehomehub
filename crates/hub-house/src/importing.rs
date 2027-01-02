@@ -176,8 +176,10 @@ impl SmartHome {
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
+    use hub_history::{Kind, Reading, Series};
     use hub_house_line::News;
     use hub_matter::Keys;
+    use jiff::Timestamp;
     use zeroize::Zeroizing;
 
     use super::*;
@@ -235,6 +237,19 @@ mod tests {
         assert_eq!(home.with_number(15), Some(lamp));
         let names: BTreeSet<_> = home.follow().0.into_iter().map(|row| row.name).collect();
         assert_eq!(names, ["Plug", "Reading lamp"].map(str::to_owned).into());
+
+        // What the history knows about the battery of one that doesn't answer is often why.
+        let series = Series {
+            device: lamp.to_string(),
+            name: "0/47/12".into(),
+            unit: Some("percent".into()),
+            kind: Kind::Holds,
+        };
+        home.0.history.record(&series, Timestamp::UNIX_EPOCH, Reading::Number(10.));
+        home.0.history.silent(&lamp.to_string(), Timestamp::now());
+        home.remember_batteries();
+        let row = home.follow().0.into_iter().find(|row| row.name == "Reading lamp").unwrap();
+        assert_eq!(row.details.battery, Some(10.));
 
         // Nobody else can take the place of these.
         let other = home.hand_over(self::backup("Other")).await.unwrap_err();

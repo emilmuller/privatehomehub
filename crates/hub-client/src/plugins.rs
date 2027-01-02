@@ -1,9 +1,9 @@
 use hub_protocol::{
     changes::DeletedBy,
     house::{
-        AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice, ChangeFloor, ChangeRoom,
-        Command, Device, Floor, Graph, Inside, Invitation, Layout, NewAppliance, NewFloor, NewRoom, Removed, Room,
-        ThreadNetwork, UseDevice,
+        AddDevice, AddNearby, AddedNearby, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice,
+        ChangeFloor, ChangePlaying, ChangeRoom, Command, Device, Floor, Graph, Inside, Invitation, Layout, Nearby,
+        NewAppliance, NewFloor, NewRoom, Play, Playing, Removed, Room, ThreadNetwork, UseDevice,
     },
     plugins::{BuildPlugin, ChangePlugin, NewPlugin, PluginProgram, Plugins, Step},
 };
@@ -93,6 +93,37 @@ impl Session {
     /// The same as far as the hub knows it already. This asks nobody, and the topic doesn't come.
     pub async fn peek_at_thread_network(&self) -> Result<ThreadNetwork, Error> {
         self.get("/house/network?peek=true").await
+    }
+
+    /// The TVs and speakers in the network that aren't in the smart home yet. Follow the topic
+    /// [`NEARBY`](hub_protocol::house::NEARBY). Whoever `looks` has all of them asked right now whether they are there.
+    pub async fn nearby(&self, looks: bool) -> Result<Vec<Nearby>, Error> {
+        self.get(if looks { "/house/nearby?looks=true" } else { "/house/nearby" }).await
+    }
+
+    /// Adds one of them. A TV may ask on its screen whether that's allowed.
+    pub async fn add_nearby(&self, new: &AddNearby) -> Result<AddedNearby, Error> {
+        self.post("/house/nearby", new).await
+    }
+
+    /// What devices play that comes from the hub. Follow the topic [`PLAYING`](hub_protocol::house::PLAYING).
+    pub async fn playing(&self) -> Result<Vec<Playing>, Error> {
+        self.get("/house/playing").await
+    }
+
+    /// Has a TV or speaker play photos, videos or music of the hub.
+    pub async fn play_on(&self, device: Uuid, play: &Play) -> Result<Playing, Error> {
+        self.post(&format!("/house/{device}/playing"), play).await
+    }
+
+    /// Goes to another one, or stays at this photo.
+    pub async fn change_playing(&self, device: Uuid, change: ChangePlaying) -> Result<(), Error> {
+        let path = format!("/house/{device}/playing");
+        self.send(Method::PATCH, &path, |request| request.json(&change)).await.map(drop)
+    }
+
+    pub async fn stop_playing(&self, device: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/house/{device}/playing"), |request| request).await.map(drop)
     }
 
     /// The device that somebody adds right now, or that was the last one. Follow the topic

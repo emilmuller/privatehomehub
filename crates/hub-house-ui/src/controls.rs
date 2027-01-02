@@ -6,11 +6,11 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Hsla, MouseDownEvent, SharedString, Window, div, hsla, px, rgb};
 use hub_app::{
-    Account, Loaded, weather_icon,
+    Account, Loaded, NowPlaying, weather_icon,
     words::{ago, since, time},
 };
 use hub_client::protocol::{
-    house::{AUTOMATIC, Command, Device, DeviceKind},
+    house::{AUTOMATIC, Command, Device, DeviceKind, PRESS},
     weather::Forecast,
 };
 use hub_colors::Hue;
@@ -19,7 +19,7 @@ use hub_ui::{
     Swatches, Tone, close_dialog, form_block, open_beside, region, smooth, switch,
 };
 use hub_views::{
-    house::{self, parts as parts_of, step},
+    house::{self, parts as parts_of, remote::has_remote, step},
     weather::{Clock, Now},
 };
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
@@ -31,9 +31,11 @@ use crate::{
     automations::AllAutomations,
     details::find_cause,
     dial::Dial,
-    heating,
+    from_hub, heating,
     history::{History, Place},
-    page, parts, signs,
+    page, parts,
+    remote::{self, Remote},
+    signs,
     state::{House, act},
     tile::{MenuOn, maker, menu},
     upcoming::upcoming,
@@ -62,6 +64,8 @@ struct Controls {
     house: Entity<House>,
     /// What was measured, for a device that has more to say.
     history: Option<Entity<History>>,
+    /// For a TV that has one.
+    remote: Option<Entity<Remote>>,
     /// The weather, beside what heats or cools.
     forecast: Loaded<Option<Forecast>>,
 }
@@ -79,14 +83,18 @@ impl Controls {
             cx.notify();
         })
         .detach();
+        let playing = NowPlaying::of(cx);
+        cx.observe(&playing, |_, _, cx| cx.notify()).detach();
         let device = house.read(cx).device(id);
         if device.as_ref().is_some_and(|device| device.kind == DeviceKind::Climate) {
             let forecast = Account::session(cx);
             Loaded::fetch(cx, |this| &mut this.forecast, async move { forecast.forecast(None).await });
         }
+        let has_remote = device.as_ref().is_some_and(|device| device.can(PRESS));
+        let remote = has_remote.then(|| cx.new(|cx| Remote::new(id, window, cx)));
         let graph = device.and_then(|device| device.details.graph);
         let history = graph.map(|key| cx.new(|cx| History::new(id, key, Place::Beside, cx)));
-        Self { id, house, history, forecast: Loaded::Loading }
+        Self { id, house, history, remote, forecast: Loaded::Loading }
     }
 }
 
@@ -341,6 +349,9 @@ pub(crate) fn automations(device: &Device, is_dialog: bool, cx: &mut App) -> Opt
 
 /// Buttons for everything that is neither on nor off. Short ones have only an icon.
 pub fn deeds(device: &Device, is_short: bool) -> Vec<Button> {
+    if house::has_nothing_to_play(device) {
+        return Vec::new();
+    }
     let is_playing = device.state.as_deref() == Some("playing");
     let is_media = device.kind == DeviceKind::Media;
     let opens = if device.kind == DeviceKind::Lock { "door" } else { "up" };
@@ -416,10 +427,17 @@ impl Render for Controls {
         let fault = parts::fault(&parts);
         let presets = device.reachable.then(|| parts::presets(&device, &parts, cx)).flatten();
         let (switches, facts) = (parts::switches(&device, &parts, cx), parts::facts(&device, &parts, cx));
-        let modes = air::modes(&device, &at_once(), window, cx).or_else(|| modes(&device));
-        let level = level(&device, &at_once(), &style);
+        // A TV that is off has no volume and no source, and nothing plays there.
+        let is_off = has_remote(&device) && !is_on;
+        let modes = air::modes(&device, &at_once(), window, cx).or_else(|| modes(&device)).filter(|_| !is_off);
+        let level = level(&device, &at_once(), &style).filter(|_| !is_off);
         let lamp = if device.kind == DeviceKind::Light { light(&device, &at_once()) } else { Vec::new() };
-        let deeds = deeds(&device, false);
+        let level = level.map(|level| {
+            div().flex().items_center().gap(px(10.)).children(remote::mute(&device)).child(div().flex_1().child(level))
+        });
+        let remote = self.remote.clone().filter(|_| has_remote(&device) && is_on);
+        // The remote control has the same.
+        let deeds = if has_remote(&device) { Vec::new() } else { deeds(&device, false) };
         let deeds = (!deeds.is_empty()).then(|| div().flex().flex_wrap().justify_center().gap(px(8.)).children(deeds));
         let trouble = self.house.read(cx).trouble(self.id);
         let of = device.clone();
@@ -495,10 +513,18 @@ impl Render for Controls {
             )
             .children(offline)
             .children(fault)
+            .children(remote::permission(&device, &style))
+            .children(from_hub::now(&device, cx))
+            .children(remote)
+            .children(is_off.then(|| {
+                let words = "Turn on the TV to use the remote control. Opening an app also turns it on.";
+                div().text_body(&style).text_color(c.text_secondary).child(words)
+            }))
             .children(by_hand(&device, cx))
             .children(level)
             .children(lamp)
             .children(target(&device, cx))
+            .children(remote::apps(&device, &style).filter(|_| device.reachable))
             .children(modes)
             .children(settings)
             .children(presets)

@@ -18,6 +18,12 @@ pub fn set(device: &mut Device, command: &Command) {
         (DeviceKind::Lock, "lock") => ("locked", false, None),
         (DeviceKind::Vacuum, "start") => ("cleaning", true, None),
         (DeviceKind::Vacuum, "dock") => ("docked", false, None),
+        (DeviceKind::Media, "on" | "mode") => {
+            // Nobody has chosen what it opens, or one of its inputs instead.
+            device.details.app = None;
+            device.mode = device.mode.take().filter(|_| command.name == "mode");
+            ("on", true, device.level)
+        }
         (DeviceKind::Media, "play") => ("playing", true, device.level),
         (DeviceKind::Media, "pause") => ("paused", false, device.level),
         // In a scene, a lamp always comes on with the same brightness.
@@ -69,10 +75,15 @@ pub fn how_in_scene(device: &Device, region: &Region) -> String {
             Some("off") => "Off".into(),
             mode => mode.map(plain).into_iter().chain(target()).collect::<Vec<_>>().join(", "),
         },
-        DeviceKind::Media => match device.level.filter(|_| device.can("level") && device.is_on == Some(true)) {
-            Some(level) => format!("{}, volume {}", state(), measure(level, Some("%"), region)),
-            None => state(),
-        },
+        DeviceKind::Media => {
+            let is_on = device.is_on == Some(true);
+            let screen = device.details.app.clone().filter(|_| device.can("app")).or(device.mode.clone());
+            let state = screen.filter(|_| is_on && device.can("off")).unwrap_or_else(state);
+            match device.level.filter(|_| device.can("level") && is_on) {
+                Some(level) => format!("{state}, volume {}", measure(level, Some("%"), region)),
+                None => state,
+            }
+        }
         _ => how(device, region),
     }
 }
@@ -180,6 +191,20 @@ mod tests {
             (speaker.in_scene(), how_in_scene(&speaker, &region())),
             (Some(vec![Command::new("pause")]), "Paused".into())
         );
+        let tv = json!({ "kind": "media", "state": "off", "is_on": false, "level": 12, "can": ["on", "off", "app", "mode", "level"],
+            "details": { "apps": ["Netflix"], "modes": ["TV", "HDMI"] } });
+        let mut tv = at_first(&device(tv)).unwrap();
+        assert_eq!((tv.in_scene(), how_in_scene(&tv, &region())), (Some(vec![Command::new("off")]), "Off".into()));
+        let volume = Command::to("level", 12.);
+        for (command, words) in [
+            (Command::new("on"), "On, volume 12%"),
+            (Command::to("app", "Netflix"), "Netflix, volume 12%"),
+            (Command::to("mode", "HDMI"), "HDMI, volume 12%"),
+            (Command::new("on"), "On, volume 12%"),
+        ] {
+            set(&mut tv, &command);
+            assert_eq!((tv.in_scene(), how_in_scene(&tv, &region())), (Some(vec![command, volume.clone()]), words.into()));
+        }
     }
 
     #[test]

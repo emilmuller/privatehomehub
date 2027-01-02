@@ -893,6 +893,8 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/house/appliances", &[], r#"{"name":"mine","kind":"light","parts":["$id"],"room":"$id"}"#),
     ("PATCH", "/house/appliances/{id}", &[], r#"{"kind":"fan","parts":["$id"]}"#),
     ("POST", "/house/{id}/do", &[], r#"{"do":"turn_on","to":null,"confirmed":true}"#),
+    ("POST", "/house/{id}/playing", &[], r#"{"files":["$id"],"seconds":8,"at":0}"#),
+    ("PATCH", "/house/{id}/playing", &[], r#"{"at":1,"seconds":8,"is_paused":true}"#),
     ("PUT", "/electricity/meter", &[], r#"{"device":"$id"}"#),
     ("POST", "/house/adding/{id}/air", &[], r#"{"first":0,"heard":[]}"#),
     ("POST", "/house/automations", &["house/automations"], r#"{"id":"$id","name":"mine","why":"mine"}"#),
@@ -1546,6 +1548,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/recovery/code",
     // A new device has no owner, and neither has its software.
     "/house/adding",
+    "/house/nearby",
     "/house/updates",
     // Everyone at home sees all floors, and what the home pays for electricity.
     "/house/floors",

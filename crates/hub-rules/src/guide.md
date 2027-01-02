@@ -72,6 +72,8 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
   `rooms.add_scene`, so that people can change it there. A button or a time starts it, too, and what depends on something stays
   in the rule: `whenever(bedroomButton.heldDown, () => goodNight.start())` with `import { goodNight } from "./good-night"`. Only
   for a scene that does more than set devices, write a `new VirtualScene("Good night", () => { … })` yourself.
+- **A TV** is a `Television`: `tv.isOn()`, `tv.turnOff()`, `tv.app.set("Netflix")`, `tv.volume`, `tv.press("ok")`. The lamp
+  can follow it: `keep(sofaLamp.level, () => (tv.isOn() ? percent(20) : undefined))`.
 - **Read a value with `()`,** and inside the function: `() => door.isOpen()`. Outside of it you get the value once and the
   rule never hears of a change.
 - **A value is unknown while a device is offline.** A `computed` or `keep` that reads it then does nothing. Use

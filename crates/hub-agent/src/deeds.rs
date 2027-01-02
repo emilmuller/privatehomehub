@@ -2026,6 +2026,55 @@ pub static DEEDS: &[Deed] = &[
         "How far the device is that is being added now, or why the last one couldn't be added.",
     )
     .open(),
+    deed(
+        "house.nearby",
+        "GET",
+        "/house/nearby",
+        Looks,
+        "{ looks?: boolean /* asks all of them now, so look again a few seconds later */ }",
+        "The TVs and speakers in the network at home that aren't in the smart home yet.",
+    )
+    .open(),
+    deed(
+        "house.add_nearby",
+        "POST",
+        "/house/nearby",
+        Shared,
+        "{ id: id from house.nearby }",
+        "Adds one of them. If it `asks`, someone has to allow it on its screen right after that, so check first that they \
+         are there.",
+    )
+    .open(),
+    deed(
+        "house.play",
+        "POST",
+        "/house/{id}/playing",
+        Shared,
+        "{ id: id of the device, files: string[] /* ids of photos, videos or music, in their order */, seconds?: number \
+         /* for each photo */ }",
+        "Shows photos and videos of the hub on a TV, one after the other, or plays music on a speaker. It turns a TV on. \
+         What a device can play is in its `plays`. Everyone in the room sees it, so only use what the person asked for.",
+    )
+    .open(),
+    deed("house.playing", "GET", "/house/playing", Looks, "", "What devices play from the hub right now.").open(),
+    deed(
+        "house.change_playing",
+        "PATCH",
+        "/house/{id}/playing",
+        Mine,
+        "{ id: id of the device, at?: number /* from 0 */, seconds?: number, is_paused?: boolean }",
+        "Goes to another photo or video, or stays at this one.",
+    )
+    .open(),
+    deed(
+        "house.stop_playing",
+        "DELETE",
+        "/house/{id}/playing",
+        Mine,
+        "{ id: id of the device }",
+        "Ends what a device plays from the hub. The TV stays on.",
+    )
+    .open(),
     deed("house.stop_adding", "DELETE", "/house/adding", Mine, "", "Stops adding a device.").open(),
     deed(
         "house.remove",

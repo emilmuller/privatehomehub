@@ -31,6 +31,9 @@ pub enum Deed {
     Share,
     /// Asks which chat or email it goes to.
     Send,
+    /// On a TV at home.
+    OnTv,
+    OnSpeaker,
     Print,
     /// Has the assistant find a place for it.
     Organize,
@@ -72,6 +75,8 @@ impl Deed {
             Self::Rename => "Rename",
             Self::Share => "Share",
             Self::Send => "Send",
+            Self::OnTv => "Show on TV",
+            Self::OnSpeaker => "Play on speaker",
             Self::Print => "Print",
             Self::Organize => "Organize automatically",
             Self::Dismiss => "Hide",
@@ -120,6 +125,8 @@ pub struct Setting<'a> {
     pub can_organize: bool,
     /// The app can put files into a chat or an email.
     pub can_send: bool,
+    /// There is a TV or a speaker at home that can play all of these.
+    pub player: Option<Deed>,
     /// The app can put all of these on paper.
     pub can_print: bool,
     /// Something was cut or copied. It is only asked when it matters, because that can take a while.
@@ -148,6 +155,7 @@ impl Setting<'_> {
             let mut deeds = vec![Deed::Save, Deed::Cut, Deed::Copy, Deed::Share];
             let has_folder = files.iter().any(|file| file.kind == FileKind::Folder);
             deeds.extend((self.can_send && !has_folder).then_some(Deed::Send));
+            deeds.extend(self.player);
             deeds.extend(self.can_print.then_some(Deed::Print));
             deeds.extend(self.can_organize.then_some(Deed::Organize));
             deeds.push(Deed::Trash);
@@ -174,6 +182,7 @@ impl Setting<'_> {
         }
         deeds.extend([Deed::Rename, Deed::Share]);
         deeds.extend((self.can_send && !is_folder).then_some(Deed::Send));
+        deeds.extend(self.player);
         deeds.extend(self.can_print.then_some(Deed::Print));
         deeds.extend(self.can_organize.then_some(Deed::Organize));
         match file.kind {
@@ -212,6 +221,7 @@ impl Setting<'_> {
             deeds.push(Deed::Cut);
         }
         deeds.push(Deed::Copy);
+        deeds.extend(self.player);
         if let [file] = files {
             if file.kind == FileKind::Folder && can_edit(file) && (self.can_paste)() {
                 deeds.push(Deed::Paste);
@@ -233,6 +243,15 @@ impl Setting<'_> {
 
     fn pin(&self, folder: &File) -> Deed {
         if self.pinned.contains(&folder.id) { Deed::Unpin } else { Deed::Pin }
+    }
+}
+
+/// What kind of thing it is for a TV or a speaker, see `DeviceDetails::plays`. None if they can't play it.
+pub fn plays_as(file: &File) -> Option<&'static str> {
+    match file.kind {
+        FileKind::Photo => Some("image"),
+        FileKind::Video => Some("video"),
+        _ => file.mime.starts_with("audio/").then_some("audio"),
     }
 }
 
@@ -279,6 +298,7 @@ mod tests {
             has_desktop: true,
             can_organize: true,
             can_send: true,
+            player: None,
             can_print: false,
             can_paste: &|| true,
         }

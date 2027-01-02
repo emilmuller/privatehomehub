@@ -55,6 +55,22 @@ pub enum Ask {
     Air { adding: Uuid, from: u64 },
     /// What an app has heard over Bluetooth. The answer is empty.
     Heard { adding: Uuid, report: AirReport },
+    /// The TVs and speakers in the network that aren't in the smart home yet. The answer is a list of
+    /// [`Nearby`](hub_protocol::house::Nearby). If somebody `looks`, all of them are asked right now whether they are there,
+    /// and who says so comes as [`News::Nearby`].
+    Nearby {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        looks: bool,
+    },
+    /// Adds one of them. The answer is an [`AddedNearby`](hub_protocol::house::AddedNearby).
+    AddNearby { which: String },
+    /// Has a TV or speaker play something of the hub, and turns it on for that. Without a `medium`, it stops. The answer is
+    /// empty, and comes when it plays.
+    Play {
+        device: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        medium: Option<Medium>,
+    },
     /// Has a device forget this home. The answer is a [`Removed`](hub_protocol::house::Removed).
     Remove { device: Uuid },
     /// Which software the devices have. The answer is a list of [`Software`].
@@ -143,6 +159,20 @@ pub const FROM_BACKUP: &str = "smart-home.from-backup";
 /// The same after the hub has seen to that. The smart home puts it in its place, because it knows when nothing is open.
 pub const RESTORED: &str = "smart-home.restored";
 
+/// Something of the hub that a device gets from the hub's own computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Medium {
+    /// The smart home knows at which address the device reaches this computer.
+    pub port: u16,
+    /// Begins with a slash.
+    pub path: String,
+    /// Such as `image/jpeg`.
+    pub kind: String,
+    /// Empty if it has none that people want to read.
+    #[serde(default)]
+    pub title: String,
+}
+
 /// Where a home is.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -197,6 +227,8 @@ pub enum News {
     Network,
     /// How far the device is that is being added. None if there is none.
     Adding { adding: Option<Adding> },
+    /// Something is new in [`Ask::Nearby`].
+    Nearby,
     /// Something is new in [`Ask::RulesNow`] about these files. Not more often than once a second.
     Rules { files: Vec<String> },
     /// Something is different about guests that only the smart home knows.

@@ -23,6 +23,7 @@ use hub_matter::{
     Controller, Keys, Value,
     pretend::{Model, Network, Pretend, Unboxed, Updates, firmware},
 };
+use hub_tv::pretend::{self, Pretended};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
 use tokio::{
@@ -58,6 +59,9 @@ const METER: i64 = 412_300_000;
 pub struct PretendHouse {
     pub home: SmartHome,
     there: BTreeMap<&'static str, Pretend>,
+    /// Nobody has added them yet.
+    pub tv: Pretended,
+    pub speaker: Pretended,
     messages: Arc<Messages>,
     end: oneshot::Sender<()>,
     runs: JoinHandle<()>,
@@ -94,21 +98,27 @@ impl PretendHouse {
         let own = matter.clone();
         let messages = Arc::<Messages>::default();
         let matter = Matter { devices: matter, around, thread: thread::begin(keys.home()?, messages.clone()) };
+        let (tv, speaker) = (pretend::samsung("Living room TV").await?, pretend::sonos("Kitchen speaker").await?);
+        let stick = pretend::cast("Bedroom TV").await?;
+        stick.change(|now| now.app = Some("YouTube".into()));
+        let nearby = [&tv, &speaker, &stick].map(|one| (one.found.id.clone(), one.found.clone()));
         let (end, ends) = oneshot::channel::<()>();
         let lives = home.clone();
         let runs = tokio::spawn(async move {
+            let (_stays, nearby) = (stick, watch::channel(nearby.into()).1);
             let ends = async {
                 let _ = ends.await;
             };
             tokio::select! {
                 () = serve(lives.clone(), door) => {}
                 () = lives.live(matter, heard, ends) => {}
+                () = lives.live_with_players(nearby) => {}
                 () = moving::moves_in(&lives, &network, &keys, &own) => {}
             }
             lives.stop_rules();
             lives.keep();
         });
-        Ok(Self { home, there, messages, end, runs })
+        Ok(Self { home, there, tv, speaker, messages, end, runs })
     }
 
     pub async fn stop(self) {

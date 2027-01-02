@@ -66,6 +66,7 @@ impl Device {
                 (!all.is_empty()).then_some(all)
             }
             DeviceKind::Lock => (state == Some("locked")).then(|| only("lock")).flatten(),
+            DeviceKind::Media if self.may("on") && self.may("off") => self.shows(),
             DeviceKind::Media => {
                 if state != Some("playing") {
                     return only("pause");
@@ -86,6 +87,22 @@ impl Device {
             },
             _ => None,
         }
+    }
+
+    /// A TV, with what is on the screen. Opening an app also turns it on.
+    fn shows(&self) -> Option<Vec<Command>> {
+        if !self.is_on? {
+            return Some(vec![Command::new("off")]);
+        }
+        let app = self.details.app.as_deref().filter(|app| self.may("app") && self.details.apps.iter().any(|has| has == app));
+        let source = self.mode.as_deref().filter(|_| app.is_none() && self.may("mode"));
+        let first = match (app, source) {
+            (Some(app), _) => Command::to("app", app),
+            (None, Some(source)) => Command::to("mode", source),
+            _ => Command::new("on"),
+        };
+        let volume = self.level.filter(|_| self.may("level")).map(|level| Command::to("level", level));
+        Some([first].into_iter().chain(volume).collect())
     }
 
     /// A lamp or a fan that is on. The color comes first, so that a lamp doesn't flash in the one it had.
@@ -112,6 +129,11 @@ impl Device {
     pub fn is_like(&self, scene: &[Command]) -> bool {
         let Some(now) = self.in_scene() else { return false };
         scene.iter().all(|wanted| {
+            // Whatever is on the screen then, a TV is on. And not every TV says which of its inputs it shows.
+            let is_shown = wanted.name == "on" || (wanted.name == "mode" && self.mode.is_none());
+            if self.kind == DeviceKind::Media && self.is_on == Some(true) && is_shown && self.can(&wanted.name) {
+                return true;
+            }
             // All the way open is also 100 %.
             let is_open = |command: &Command| command.name == "open" || command.to.as_f64().is_some_and(|to| to > 98.);
             now.iter().any(|is| match (is.to.as_f64(), wanted.to.as_f64()) {
@@ -187,5 +209,22 @@ mod tests {
         assert!(!off.is_like(&scene) && off.is_like(&[Command::new("off")]));
         let open = device(json!({ "kind": "cover", "is_on": true, "level": 99, "can": ["open", "close", "level"] }));
         assert!(open.is_like(&[Command::new("open")]));
+    }
+
+    #[test]
+    fn a_scene_knows_what_a_tv_shows() {
+        let tv = |more: serde_json::Value, is_on: bool| {
+            let can = ["on", "off", "app", "mode", "level", "play", "pause"];
+            device(json!({ "kind": "media", "is_on": is_on, "level": 12, "can": can, "details": more }))
+        };
+        let apps = json!({ "apps": ["Netflix", "YouTube"], "app": "Netflix" });
+        let scene = tv(apps.clone(), true).in_scene().unwrap();
+        assert_eq!(scene, [Command::to("app", "Netflix"), Command::to("level", 12.)]);
+        let other = tv(json!({ "apps": ["Netflix", "YouTube"], "app": "YouTube" }), true);
+        assert!(tv(apps.clone(), true).is_like(&scene) && !other.is_like(&scene));
+        assert!(other.is_like(&[Command::new("on")]) && other.is_like(&[Command::to("mode", "HDMI")]));
+        let off = tv(apps, false);
+        assert!(!off.is_like(&[Command::new("on")]) && off.in_scene() == Some(vec![Command::new("off")]));
+        assert_eq!(tv(json!({}), true).in_scene(), Some(vec![Command::new("on"), Command::to("level", 12.)]));
     }
 }

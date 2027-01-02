@@ -54,6 +54,7 @@ fn parents(kind: &str) -> &'static [&'static str] {
         "DimmableLight" => &["Light", "Switch"],
         "Light" | "Plug" | "Heater" | "Fan" => &["Switch"],
         "AdjustableBlind" => &["Blind", "Cover"],
+        "Television" => &["Speaker", "MediaPlayer"],
         "Speaker" => &["MediaPlayer"],
         "Blind" | "Gate" => &["Cover"],
         _ => &[],

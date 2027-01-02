@@ -12,6 +12,7 @@
 //!   want.
 //! - `automations` runs the rules that people and the assistant have written (`hub-automations`), also while the hub is gone.
 //! - `appliances` has lamps and other things that aren't smart themselves, and the plugs and bulbs that control them.
+//! - `players` has the TVs and speakers in the network at home (`hub-tv`).
 //! - [`Backup`] is what the hub takes over from Home Assistant, so that nobody has to add their devices again, and
 //!   `recorded` adds what it knows about the past.
 //! - `examples/pretend.rs` is a smart home with devices that only exist in memory, to try things with.
@@ -37,6 +38,7 @@ mod matter;
 mod network;
 mod past;
 mod plans;
+mod players;
 mod program;
 mod recorded;
 mod secrets;

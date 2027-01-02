@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 use crate::{
     Matter, SmartHome, SmartHomeError,
     air::Air,
-    home::{NO_LONGER, refused},
+    home::refused,
     house::{Around, OWN_NUMBERS},
 };
 
@@ -253,6 +253,9 @@ impl SmartHome {
     pub async fn remove(&self, id: Uuid) -> Result<Removed, SmartHomeError> {
         let node = self.0.devices.lock().get(&id).map(|device| device.known.node);
         let Some(node) = node else {
+            if self.remove_player(id)? {
+                return Ok(Removed { needs_reset: false });
+            }
             return self.not_ours(|made, _| made == id, "To remove it, change or delete the automation.");
         };
         let matter = self.0.matter.read().clone();
@@ -275,7 +278,7 @@ impl SmartHome {
             let devices = self.0.devices.lock();
             devices.get(&id).map(|device| (device.known.node, device.made()))
         };
-        let Some((node, made)) = device else { return refused(NO_LONGER) };
+        let Some((node, made)) = device else { return self.not_ours(|known, _| known == id, "Only a Matter device can be shared with other apps") };
         let Some(matter) = self.0.matter.read().clone() else { return refused("The smart home is still starting") };
         match matter.devices.invite(node, made).await {
             Ok(invitation) => {

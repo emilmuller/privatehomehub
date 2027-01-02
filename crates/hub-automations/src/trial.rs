@@ -166,6 +166,7 @@ fn rest(row: &mut Row) {
         (DeviceKind::Sensor, "moisture" | "precipitation") => (false, "dry"),
         (DeviceKind::Sensor, _) => (false, "clear"),
         (DeviceKind::Lock, _) => (false, "locked"),
+        (DeviceKind::Media, _) if row.can.iter().any(|can| can == "off") => (false, "off"),
         (DeviceKind::Media, _) => (false, "paused"),
         (DeviceKind::Vacuum, _) => (false, "docked"),
         // It's ready to heat, and has nothing to do.
@@ -190,6 +191,8 @@ fn rest(row: &mut Row) {
         *mode = first.unwrap_or_else(|| mode.clone());
     }
     let details = &mut row.details;
+    (details.app, details.title, details.by, details.album) = (None, None, None, None);
+    details.is_muted = details.is_muted.map(|_| false);
     details.power = details.power.map(|_| 0.);
     details.battery = details.battery.map(|_| 100.);
     details.warmth = details.warmth.map(|_| 2700.);

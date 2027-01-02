@@ -33,9 +33,11 @@ mod dial;
 mod electricity;
 mod element;
 mod form;
+mod from_hub;
 mod heating;
 mod history;
 mod import;
+mod nearby;
 mod network;
 mod page;
 mod parts;
@@ -43,6 +45,7 @@ mod plugins;
 mod preview;
 mod price_tile;
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
+mod remote;
 mod scan;
 mod scene;
 mod signs;
@@ -55,6 +58,7 @@ mod widget;
 
 pub use alone::DeviceWidget;
 pub use element::element;
+pub use from_hub::follow_players;
 use hub_app::{Section, Seen};
 use hub_client::protocol::Audience;
 use hub_ui::Icon;

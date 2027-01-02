@@ -449,6 +449,11 @@ pub(crate) fn obey(row: &mut Row, command: &Command, stays_off: bool) {
         }
         "lock" => row.state = Some("locked".into()),
         "unlock" => row.state = Some("unlocked".into()),
+        "mute" => row.details.is_muted = command.to.as_bool(),
+        "app" => {
+            power(row, true);
+            row.details.app = command.to.as_str().map(str::to_owned);
+        }
         "play" => row.state = Some("playing".into()),
         "pause" => row.state = Some("paused".into()),
         _ => {}

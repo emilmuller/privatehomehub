@@ -195,7 +195,9 @@ hub-setup = { path = "crates/hub-setup" }
 hub-stamp = { path = "crates/hub-stamp" }
 hub-migrations = { path = "crates/hub-migrations" }
 hub-keeper = { path = "crates/hub-keeper" }
+hub-tv = { path = "crates/hub-tv" }
 hub-plugins = { path = "crates/hub-plugins" }
+hub-playing = { path = "crates/hub-playing" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
 hub-files-ui = { path = "crates/hub-files-ui" }

@@ -748,6 +748,9 @@ impl SmartHome {
         let made = self.0.rules.made.lock();
         match made.values().find(|made| made.rows.iter().any(|row| is_it(made.id, row))) {
             Some(made) => refused(format!("{} is made by the automation {}. {what}", made.name(), made.file)),
+            None if self.0.guests.all.lock().iter().any(|(id, one)| is_it(*id, &one.known.guest.row)) => {
+                refused("Only a Matter device can do this")
+            }
             None => refused(NO_LONGER),
         }
     }

@@ -91,6 +91,7 @@ impl Line {
         let (answers, answer) = oneshot::channel();
         self.waiting.lock().as_mut().ok_or(LineError::Gone)?.insert(id, answers);
         let asked = Asked { id, ask: serde_json::to_value(ask)? };
+        debug_assert!(asked.ask.get("id").is_none(), "the id of the message is in the same place");
         self.says.send(asked).map_err(|_| LineError::Gone)?;
         let patience = if matches!(ask, Ask::Copy { .. }) { PATIENCE_WITH_COPIES } else { PATIENCE };
         match timeout(patience, answer).await {

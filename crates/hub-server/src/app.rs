@@ -33,6 +33,7 @@ use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::Papers;
+use hub_playing::PlayingService;
 use hub_plugins::Plugins;
 use hub_posts::Posts;
 use hub_protocol::{
@@ -105,6 +106,7 @@ pub struct App {
     pub days: Days,
     pub sources: Sources,
     pub plugins: Plugins,
+    pub playing: PlayingService,
     pub automations: Automations,
     pub connectors: Connectors,
     pub skills: Skills,
@@ -272,6 +274,7 @@ pub fn router(app: &App) -> Router {
         .merge(hub_agent::router(gate.clone(), app.agents.clone()))
         .merge(hub_screens::router(gate.clone(), app.screens.clone()))
         .merge(hub_plugins::router(gate.clone(), app.plugins.clone()))
+        .merge(hub_playing::router(gate.clone(), app.playing.clone()))
         .merge(hub_rules::router(gate.clone(), app.automations.clone()))
         .merge(hub_connectors::router(gate.clone(), app.connectors.clone()))
         .merge(hub_skills::router(gate.clone(), app.skills.clone(), app.wikis.clone(), app.home.clone()))

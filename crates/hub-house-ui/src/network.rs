@@ -89,7 +89,7 @@ impl HasNetwork {
 
     /// Whether a device is in it, or would be if it weren't offline.
     pub fn has(&self, device: &Device) -> bool {
-        let network = self.network.ready().filter(|_| device.is_direct());
+        let network = self.network.ready().filter(|_| device.is_matter());
         network.is_some_and(|network| network.devices.iter().any(|one| device.details.inside == Some(one.device)))
     }
 }

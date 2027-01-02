@@ -10,7 +10,7 @@ import type { Observable } from "./own.ts";
 import { addVirtual } from "./real.ts";
 import { hasKeys, saidRoom } from "./rooms.ts";
 import { offer } from "./state.ts";
-import { table, withoutParents, type Spec } from "./table.ts";
+import { nameOf, table, withoutParents, type Spec } from "./table.ts";
 import { Amount, Color, percent, Percent, Temperature, type TemperatureDifference, celsius, unitOf } from "./units.ts";
 import { wordsOf } from "./words.ts";
 
@@ -127,7 +127,7 @@ export function publish(file: string, key: string, device: Device): () => void {
       if ("set" in value) row.can.push(...(property.can ?? []));
       if ("modes" in value) row.details.modes = [...(value as unknown as { modes: readonly string[] }).modes];
     }
-    for (const [method, command] of Object.entries(acts ?? {})) if (typeof all[method] === "function") row.can.push(command);
+    for (const [method, command] of Object.entries(acts ?? {})) if (typeof all[method] === "function") row.can.push(nameOf(command));
   };
   // Other files can keep these states, also several at once.
   const offerAll = (row: string, { properties }: Spec) => {
@@ -152,8 +152,8 @@ export function publish(file: string, key: string, device: Device): () => void {
           const to = property.take?.(command);
           if (to !== undefined) return { state, to };
         }
-        const method = Object.entries(spec.acts ?? {}).find(([, name]) => name === command.do)?.[0];
-        return method === undefined ? undefined : () => startedByHand(device, () => (all[method] as () => void).call(device));
+        const method = Object.entries(spec.acts ?? {}).find(([, act]) => nameOf(act) === command.do)?.[0];
+        return method === undefined ? undefined : () => startedByHand(device, () => (all[method] as (to: unknown) => void).call(device, command.to));
       },
     });
   });

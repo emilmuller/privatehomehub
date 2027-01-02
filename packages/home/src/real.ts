@@ -141,7 +141,7 @@ class Real {
         device[property] ??= this.#state(key, `${name}: ${wordsOf(property)}`, property, how);
       }
       for (const [method, command] of Object.entries(spec.acts ?? {})) {
-        device[method] = () => host().order(0, key, { do: command }, origin());
+        device[method] = (to: unknown) => host().order(0, key, typeof command === "string" ? { do: command } : { do: command.do, to }, origin());
       }
       if (spec.events) {
         const events = Object.fromEntries(spec.events.map((event) => [event, new OwnEvent(`${name}: ${wordsOf(event)}`)]));

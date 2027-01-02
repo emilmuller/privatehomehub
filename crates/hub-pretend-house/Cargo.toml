@@ -14,6 +14,7 @@ hub-house.workspace = true
 hub-house-line.workspace = true
 hub-matter = { workspace = true, features = ["pretend"] }
 hub-thread.workspace = true
+hub-tv = { workspace = true, features = ["pretend"] }
 jiff.workspace = true
 serde_json.workspace = true
 tar.workspace = true

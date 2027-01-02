@@ -302,6 +302,31 @@ export abstract class Speaker extends MediaPlayer {
   abstract readonly volume: State<Percent>;
 }
 
+/** A button of a remote control. */
+export type RemoteButton =
+  | "up" | "down" | "left" | "right" | "ok" | "back" | "home" | "exit" | "settings" | "info" | "guide" | "source"
+  | "volume_up" | "volume_down" | "mute" | "channel_up" | "channel_down" | "channels"
+  | "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "red" | "green" | "yellow" | "blue"
+  | "play" | "pause" | "stop" | "rewind" | "forward" | "record" | "subtitles";
+
+/** A TV that can be turned on and off. Which of its inputs it shows is its `mode`, such as "HDMI". */
+export abstract class Television extends Speaker {
+  abstract readonly isOn: State<boolean>;
+  abstract readonly isMuted: State<boolean>;
+  /** The app on the screen, such as "Netflix". Setting it opens the app, and turns the TV on for that. */
+  abstract readonly app: State<string>;
+  /** Presses a button of its remote control. */
+  abstract press(button: RemoteButton): void;
+
+  turnOn(): void {
+    this.isOn.set(true);
+  }
+
+  turnOff(): void {
+    this.isOn.set(false);
+  }
+}
+
 export abstract class Vacuum extends Device {
   abstract readonly isRunning: Readable<boolean>;
   abstract start(): void;

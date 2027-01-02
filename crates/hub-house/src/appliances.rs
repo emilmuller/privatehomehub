@@ -59,7 +59,7 @@ fn row_of(key: &str, devices: &Devices, guests: &Guests) -> Option<Row> {
 impl Visitor {
     fn begin(one: Appliance, at: Timestamp) -> Self {
         let guest = Guest { id: one.id, row: blank(&one), through: String::new() };
-        Self::new(Known { guest, added_at: at, in_code: None, appliance: Some(one) }, at)
+        Self::new(Known { guest, added_at: at, in_code: None, appliance: Some(one), player: None }, at)
     }
 
     fn made_of(&self) -> Vec<&Row> {

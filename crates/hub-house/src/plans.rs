@@ -67,7 +67,7 @@ impl SmartHome {
     /// Plans what the command `later` says, or cancels it.
     pub(crate) fn plan(&self, row: &str, command: &Command) -> Result<(), SmartHomeError> {
         let is_there =
-            part_of(row).is_some_and(|(id, _)| self.0.guests.has(id) || self.0.devices.lock().contains_key(&id));
+            part_of(row).is_some_and(|(id, _)| self.0.guests.is_player(id).is_some() || self.0.devices.lock().contains_key(&id));
         if !is_there {
             return refused(NO_LONGER);
         }

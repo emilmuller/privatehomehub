@@ -14,7 +14,7 @@ use hub_matter::{
 };
 use hub_protocol::house::{
     AUTOMATIC, AskGraph, ByHand, Command, Contact as ContactNow, ContactState, Fact, Graph, GraphColumn, GraphKind,
-    GraphMoment, Happened, Inside, LATER, Later, MOST_COLUMNS, RESTART_IT, ValueNow,
+    GraphMoment, Happened, IN_PASSING, Inside, LATER, Later, MOST_COLUMNS, RESTART_IT, ValueNow, check_its_power,
 };
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::{Mutex, RwLock};
@@ -37,6 +37,7 @@ use crate::{
     matter::{self, Order, Values},
     network::{Drops, InThread, Looks},
     plans::Plans,
+    players::Players,
     recorded::take_over,
     store::{Known, Last, Moves, Store, StoreError},
     unsaid::Unsaid,
@@ -48,6 +49,8 @@ pub(crate) const KEEP_EVERY: Duration = Duration::from_secs(60);
 const TELL_EVERY: Duration = Duration::from_secs(1);
 /// What a device is called that has not said anything yet.
 pub(crate) const NEW: &str = "New device";
+/// How the series of a battery level ends in the history: the cluster and the attribute.
+const BATTERY: &str = "/47/12";
 /// The value in the history that says whether a device was there.
 pub(crate) const CONNECTED: &str = "connected";
 /// Words can't be in a graph. So many of them can be shown one by one.
@@ -99,6 +102,7 @@ pub(crate) struct Inner {
     pub rules: Rules,
     pub plans: Plans,
     pub guests: Guests,
+    pub players: Players,
     /// Somebody adds a device that may need the Thread network.
     pub wants_thread: Notify,
     /// Somebody looks at a device.
@@ -130,6 +134,8 @@ pub(crate) struct Device {
     /// The address of its radio in the Thread network, which stays the same.
     pub radio: Option<u64>,
     pub unsaid: Unsaid,
+    /// How full its battery was, if only the history knows: from before it came here.
+    last_battery: Option<f64>,
     /// As the hub last heard of them.
     pub rows: Vec<Row>,
     /// The newer software that there is for it, and whether it gets it right now.
@@ -173,6 +179,7 @@ impl Device {
             lost: Drops(last.lost.into()),
             radio: last.radio,
             unsaid: Unsaid::default(),
+            last_battery: None,
             rows: Vec::new(),
             update: ForOne::default(),
             by_hand: BTreeMap::new(),
@@ -202,6 +209,9 @@ impl Device {
             row.details.is_updating = self.update.is_going;
             row.details.is_stuck = self.contact.state == State::Silent && self.contact.is_there == Some(true);
             row.details.connecting_until = self.contact.heard.is_none().then(|| self.begun + TO_CONNECT);
+            if self.contact.state != State::Connected {
+                row.details.battery = row.details.battery.or(self.last_battery);
+            }
             row.details.by_hand = self.by_hand.get(&row.key).cloned();
             if row.details.by_hand.is_some() {
                 row.can.push(AUTOMATIC.into());
@@ -213,6 +223,19 @@ impl Device {
             }
         }
         rows
+    }
+
+    /// A device that came from somewhere else may never have answered here. Its battery is often the reason.
+    fn remember_battery(&mut self, history: &History) {
+        let of = self.known.id.to_string();
+        let mut series = history.series(&of).into_iter();
+        let Some(series) = series.find(|series| series.name.ends_with(BATTERY)) else { return };
+        match history.last_known(&series) {
+            Ok(last) => {
+                self.last_battery = last.and_then(|last| last.reading.as_number());
+            }
+            Err(error) => tracing::debug!("The last battery level of a device can't be read: {error}"),
+        }
     }
 
     /// What it calls itself.
@@ -291,7 +314,12 @@ impl SmartHome {
         std::fs::create_dir_all(folder)?;
         let (store, history) = (Store::open(&folder.join(OPEN_FILES[0]))?, History::open(&folder.join(OPEN_FILES[1]))?);
         let secrets = Secrets::open(folder).map_err(|error| SmartHomeError::Safe(error.to_string()))?;
-        let devices = store.all()?.into_iter().map(|(known, last)| (known.id, Device::new(known, last)));
+        let devices = store.all()?.into_iter().map(|(known, last)| {
+            let mut device = Device::new(known, last);
+            device.remember_battery(&history);
+            device.rows = device.see();
+            (device.known.id, device)
+        });
         let devices = Mutex::new(devices.collect());
         let guests = Guests::open(store.guests()?, Timestamp::now());
         let (news, _) = broadcast::channel(1024);
@@ -307,6 +335,7 @@ impl SmartHome {
             rules: Rules::default(),
             plans: Plans::default(),
             guests,
+            players: Players::default(),
             wants_thread: Notify::new(),
             looks: Notify::new(),
             network: Mutex::default(),
@@ -369,7 +398,16 @@ impl SmartHome {
         let known = |device: &Device| (device.known.node, device.known.id.to_string());
         // This takes long, and nobody waits for it.
         let devices = self.0.devices.lock().values().map(known).collect();
-        take_over(file, entities, &devices, &self.0.history)
+        let count = take_over(file, entities, &devices, &self.0.history)?;
+        self.remember_batteries();
+        Ok(count)
+    }
+
+    pub(crate) fn remember_batteries(&self) {
+        for device in self.0.devices.lock().values_mut() {
+            device.remember_battery(&self.0.history);
+            self.show(device);
+        }
     }
 
     fn meet(node: u64, name: &str, is_named: bool) -> Known {
@@ -716,7 +754,7 @@ impl SmartHome {
         let mut rows: Vec<Row> = devices.values().flat_map(|device| device.rows.iter().cloned()).collect();
         let guests = self.0.guests.all.lock();
         // The hub knows the others better.
-        rows.extend(guests.values().filter(|one| one.known.appliance.is_some()).map(Visitor::row));
+        rows.extend(guests.values().filter(|one| !one.known.is_of_hub()).map(Visitor::row));
         let news = self.0.news.subscribe();
         drop(guests);
         // What the rules make may come once more in the news, and that's no harm.
@@ -746,7 +784,11 @@ impl SmartHome {
             name: device.known.name.clone(),
             about,
             firmware: self.0.shelf.about(device),
-            contact: contact_now(&device.contact, device.heard),
+            contact: contact_now(
+                &device.contact,
+                device.heard,
+                device.rows.iter().find_map(|row| row.details.battery),
+            ),
             values: matter::values(&device.values),
             happened: device.happened.iter().rev().cloned().collect(),
         })
@@ -806,6 +848,9 @@ impl SmartHome {
     /// Gives a part of a device another name, or without one, the name that it came with.
     pub fn rename(&self, row: &str, name: &str) -> Result<(), SmartHomeError> {
         let name = name.trim();
+        if self.rename_player(row, name)? {
+            return Ok(());
+        }
         let mut devices = self.0.devices.lock();
         let device = part_of(row).and_then(|(id, _)| devices.get_mut(&id));
         let Some(device) = device else { return self.not_ours(|_, one| one.key == row, "Change its name there.") };
@@ -898,8 +943,11 @@ impl SmartHome {
         if done.is_err() {
             self.settle(Some(row));
         }
-        let problem = done.as_ref().err().map(ToString::to_string);
-        self.remember(row, command, by, problem.as_deref());
+        // Nobody looks for each press of a button later.
+        if !IN_PASSING.contains(&&*command.name) {
+            let problem = done.as_ref().err().map(ToString::to_string);
+            self.remember(row, command, by, problem.as_deref());
+        }
         done
     }
 
@@ -924,8 +972,10 @@ impl SmartHome {
         let Some((id, endpoint)) = part_of(row) else { return refused(NO_LONGER) };
         self.wait_for_power(row).await;
         self.expect(row, command);
-        if self.0.guests.has(id) {
-            return self.ask_hub(id, command).await;
+        match self.0.guests.is_player(id) {
+            Some(true) => return self.order_player(id, command).await,
+            Some(false) => return self.ask_hub(id, command).await,
+            None => {}
         }
         let (node, name, orders) = {
             let devices = self.0.devices.lock();
@@ -1042,7 +1092,8 @@ pub(crate) fn symbol(unit: &str) -> Option<String> {
     Some(known.map_or(unit, |unit| unit.symbol()).to_owned()).filter(|symbol| !symbol.is_empty())
 }
 
-fn contact_now(contact: &Contact, heard: Option<Timestamp>) -> ContactNow {
+fn contact_now(contact: &Contact, heard: Option<Timestamp>, battery: Option<f64>) -> ContactNow {
+    let is_missing = || format!("It isn't in the network. {}", check_its_power(battery).trim_end_matches('.'));
     let time = |time: SystemTime| Timestamp::try_from(time).unwrap_or_default();
     let mut way = vec![Fact::new("Protocol", "Matter")];
     if let Some(place) = &contact.place {
@@ -1068,9 +1119,8 @@ fn contact_now(contact: &Contact, heard: Option<Timestamp>) -> ContactNow {
             Some(true) => {
                 Some(format!("It's still in the network but isn't responding. {}", RESTART_IT.trim_end_matches('.')))
             }
-            Some(false) => {
-                Some("It isn't in the network. Check that it has power, or a battery that isn't empty".into())
-            }
+            Some(false) => Some(is_missing()),
+            None if contact.state == State::NotFound && contact.problem.is_none() => Some(is_missing()),
             None => contact.problem.as_ref().map(ToString::to_string),
         },
         way,

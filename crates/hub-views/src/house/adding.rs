@@ -1,6 +1,7 @@
 //! Adding a device: which code somebody has, how far it is, and what helps when it takes long.
 
-use hub_protocol::house::{Adding, Stage};
+use hub_protocol::house::{Adding, Room, Stage};
+use uuid::Uuid;
 
 /// One thing after the other that has to happen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,9 +90,54 @@ pub fn grouped(digits: &str) -> String {
     }
 }
 
+/// Who made something and what it's called there, without the maker twice: `Samsung QE65Q77AATXXC`.
+pub fn maker_and_model(maker: &str, model: &str) -> String {
+    match (maker.trim(), model.trim()) {
+        (maker, model) if model.to_lowercase().starts_with(&maker.to_lowercase()) => model.to_owned(),
+        (maker, "") => maker.to_owned(),
+        (maker, model) => format!("{maker} {model}"),
+    }
+}
+
+/// The room that a new device's name speaks of: "Living room TV" stands in the living room, and "Kitchen table lamp"
+/// at the kitchen table if that is a room too.
+pub fn room_in_name(name: &str, rooms: &[Room]) -> Option<Uuid> {
+    let words = |text: &str| -> Vec<String> {
+        text.split(|sign: char| !sign.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let name = words(name);
+    let (_, room) = rooms
+        .iter()
+        .map(|room| (words(&room.name), room.id))
+        .filter(|(room, _)| !room.is_empty() && name.windows(room.len()).any(|part| part == room))
+        .max_by_key(|(room, _)| room.len())?;
+    Some(room)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_says_the_room() {
+        let rooms = ["Living room", "Kitchen", "Kitchen table", "Stue", "!"].map(|name| Room {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            floor: None,
+        });
+        let room = |name: &str| {
+            let id = room_in_name(name, &rooms)?;
+            rooms.iter().find(|room| room.id == id).map(|room| room.name.as_str())
+        };
+        assert_eq!(room("living-room TV"), Some("Living room"));
+        assert_eq!(room("Kitchen table lamp"), Some("Kitchen table"));
+        assert_eq!(room("Stue"), Some("Stue"));
+        assert_eq!(room("Stuen"), None);
+        assert_eq!(room(""), None);
+    }
 
     #[test]
     fn one_step_after_the_other() {

@@ -45,7 +45,8 @@ struct Order {
     #[serde(rename = "do")]
     does: String,
     /// For level a number from 0 to 100, for target a number in its unit, for warmth kelvin, for color such as
-    /// #ffb46b, for mode one of its modes, for period the start and the end, such as 2026-12-24T08:00/2027-01-02T18:00.
+    /// #ffb46b, for mode one of its modes, for app one of its apps, for press one of its buttons, for type the text,
+    /// for period the start and the end, such as 2026-12-24T08:00/2027-01-02T18:00.
     #[serde(default)]
     to: Option<To>,
     /// Only for what should happen later, once: when, such as 2026-12-24T08:00. The hub then does it automatically, also if
@@ -405,6 +406,7 @@ pub(super) fn describe(device: &Device) -> String {
         device.mode.as_ref().map(|mode| format!("mode {mode}")),
         device.details.color.clone(),
         device.details.warmth.map(|warmth| format!("{warmth} K")),
+        device.details.app.as_ref().map(|app| format!("app {app}")),
         device.details.title.as_ref().map(|title| format!("plays “{title}”")),
     ];
     let known = known.into_iter().flatten().collect::<Vec<_>>().join(", ");

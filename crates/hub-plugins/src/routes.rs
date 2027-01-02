@@ -10,8 +10,8 @@ use hub_protocol::{
     changes::DeletedBy,
     children::{ChildArea, Lasts},
     house::{
-        AddDevice, Adding, AirReport, AirTasks, AskAir, AskGraph, ChangeAppliance, ChangeDevice, ChangeFloor,
-        ChangeRoom, Device, Floor, Graph, Inside, Invitation, Layout, NewAppliance, NewFloor, NewRoom, Removed, Room,
+        AddDevice, AddNearby, AddedNearby, Adding, AirReport, AirTasks, AskAir, AskGraph, ChangeAppliance, ChangeDevice, ChangeFloor,
+        ChangeRoom, Device, Floor, Graph, Inside, Invitation, Layout, Nearby, NewAppliance, NewFloor, NewRoom, Removed, Room,
         ThreadNetwork, UseDevice,
     },
     plugins::{BuildPlugin, ChangePlugin, NewPlugin, PluginProgram, Plugins as List, Step},
@@ -39,6 +39,7 @@ pub fn router(gate: Gate, plugins: Plugins) -> Router {
         .route("/house/floors/{id}", patch(change_floor).delete(remove_floor))
         .route("/house/appliances", post(add_appliance))
         .route("/house/appliances/{id}", patch(change_appliance).delete(remove_appliance))
+        .route("/house/nearby", get(nearby).post(add_nearby))
         .route("/house/adding", get(adding).post(add_device).delete(stop_adding))
         .route("/house/adding/{id}/air", get(air_tasks).post(air_heard))
         .route("/house/network", get(thread_network))
@@ -183,6 +184,26 @@ async fn remove_appliance(State(plugins): State<Plugins>, me: SignedIn, Path(id)
     is_adult(&me)?;
     plugins.remove_appliance(id).await?;
     Ok(Json(DeletedBy { change: Doer::change() }))
+}
+
+#[derive(Deserialize)]
+struct AskNearby {
+    #[serde(default)]
+    looks: bool,
+}
+
+async fn nearby(
+    State(plugins): State<Plugins>,
+    me: SignedIn,
+    Query(AskNearby { looks }): Query<AskNearby>,
+) -> Reply<Vec<Nearby>> {
+    is_adult(&me)?;
+    Ok(Json(plugins.nearby(looks).await?))
+}
+
+async fn add_nearby(State(plugins): State<Plugins>, me: SignedIn, Body(new): Body<AddNearby>) -> Reply<AddedNearby> {
+    is_adult(&me)?;
+    Ok(Json(plugins.add_nearby(new).await?))
 }
 
 async fn adding(State(plugins): State<Plugins>, _: SignedIn) -> Json<Option<Adding>> {

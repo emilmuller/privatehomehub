@@ -253,7 +253,7 @@ impl Render for All {
         // A device can have several parts, and they all get it together.
         let mut known = HashSet::new();
         let mut devices = self.house.read(cx).devices().unwrap_or_default();
-        devices.retain(|device| device.is_direct() && known.insert(device.details.inside));
+        devices.retain(|device| device.is_matter() && known.insert(device.details.inside));
         for device in &devices {
             let has_one = device.details.update.is_some() || device.details.is_updating;
             if has_one && !self.seen.contains(&device.id) {

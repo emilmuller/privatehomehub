@@ -6,16 +6,17 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, Window};
 use hub_app::{
-    Account, AskHub, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, ask_where_to, can_send_files,
-    can_undo, did_not_work, failure, gone, hide_shared, online, say_here, send_files, share,
+    Account, AskHub, DraggedFiles, HomeBackground, Player, ToShare, add_to_do, ask_folder, ask_where_to,
+    can_send_files, can_undo, choose_player, did_not_work, failure, gone, hide_shared, online, play_on, players_for,
+    say_here, send_files, share,
 };
 use hub_client::{
     Error, FilesDone, Session,
-    protocol::{Destination, File, FileKind, free_name, homes::FILES, renamed, split_name},
+    protocol::{Destination, File, FileKind, free_name, homes::FILES, house::Play, renamed, split_name},
 };
 use hub_ui::{Icon, Picked, Sure, on_desktop::has_place};
 use hub_views::files::{
-    deeds::{Deed, Setting, next_after, to_put},
+    deeds::{Deed, Setting, next_after, plays_as, to_put},
     named,
     places::Where,
     things,
@@ -45,6 +46,8 @@ pub fn icon(deed: Deed) -> Icon {
         Deed::Rename => Icon::Named("rename"),
         Deed::Share => Icon::Named("share"),
         Deed::Send => Icon::Send,
+        Deed::OnTv => Icon::Named("tv"),
+        Deed::OnSpeaker => Icon::Named("speaker"),
         Deed::Organize => Icon::Assistant,
         Deed::Dismiss | Deed::OutOfPhotos => Icon::Named("eye-off"),
         Deed::Print => Icon::Named("printer"),
@@ -97,6 +100,13 @@ pub fn is_cut(id: Uuid, cx: &App) -> bool {
     cx.try_global::<Held>().is_some_and(|held| held.cut && held.files.iter().any(|file| file.id == id))
 }
 
+/// The TVs and speakers at home that can play all of these.
+fn players(files: &[File], cx: &App) -> Vec<Player> {
+    let Some(mut kinds) = files.iter().map(plays_as).collect::<Option<Vec<_>>>() else { return Vec::new() };
+    kinds.dedup();
+    players_for(&kinds, cx)
+}
+
 impl Explorer {
     pub fn deeds(&self, files: &[File], cx: &App) -> Vec<Deed> {
         let (pinned, can_paste) = (self.habits.read(cx).pinned(), || self.can_paste(cx));
@@ -107,6 +117,11 @@ impl Explorer {
             has_desktop: has_place(cx),
             can_organize,
             can_send: can_send_files(cx),
+            player: match players(files, cx) {
+                all if all.is_empty() => None,
+                all if all.iter().any(|one| one.is_tv) => Some(Deed::OnTv),
+                _ => Some(Deed::OnSpeaker),
+            },
             can_print: can_print(files),
             can_paste: &can_paste,
         };
@@ -180,6 +195,12 @@ impl Explorer {
             (Deed::Send, _) => {
                 let ids: Vec<Uuid> = files.iter().map(|file| file.id).collect();
                 send_files(DraggedFiles::new(ids, Icon::File, named(files)), cx);
+            }
+            (Deed::OnTv | Deed::OnSpeaker, _) => {
+                let ids: Vec<Uuid> = files.iter().map(|file| file.id).collect();
+                choose_player(players(files, cx), window, cx, move |player, _, cx| {
+                    play_on(player.id, Play { files: ids.clone(), ..Play::default() }, cx);
+                });
             }
             (Deed::Print, _) => print_files(files, cx),
             (Deed::Organize, _) => {

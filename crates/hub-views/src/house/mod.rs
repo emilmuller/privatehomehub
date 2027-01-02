@@ -14,6 +14,7 @@ pub mod network;
 mod notes;
 mod plugins;
 pub mod preview;
+pub mod remote;
 mod rooms;
 pub mod scenes;
 pub mod schedules;
@@ -26,19 +27,24 @@ use std::collections::HashSet;
 use hub_protocol::house::{AUTOMATIC, Command, Device, DeviceKind, LATER, Later, Layout, is_same};
 use uuid::Uuid;
 
-pub use adding::{AddStep, CodeKind, StepState, add_steps, added, grouped, kind_of_code, new_device};
+pub use adding::{AddStep, CodeKind, StepState, add_steps, added, grouped, kind_of_code, maker_and_model, new_device,
+    room_in_name,
+};
 pub use air::{Air, Steps, mode_icon, step_now};
 pub use appliances::{TYPES, Type, appliances_before, effect, made_of, noun};
 pub use firmware::{about_update, how_far, share_done};
 pub use graph::{Mark, Range, Span, as_it_is, exactly, in_their_unit, marks, of_key, scale, yes_or_no};
-pub use notes::{AtHome, Note, Opens, Weight, at_home, is_low, notes, warmth, warmth_inside};
+pub use hub_protocol::house::is_low;
+pub use notes::{AtHome, Note, Opens, Weight, at_home, notes, warmth, warmth_inside};
 pub use plugins::{how_it_is, notes_of_plugins};
 pub use rooms::{
     Over, Room, arranged, back, dragged, groups, ideas, name_beside, name_of_thing, place_in, rooms, things, with_ids,
 };
 pub use whole::{Parts, explained, main_of, name_within, parts, period};
 pub use wishes::{SETTLES, ToSend, Wishes};
-pub use words::{by_click, how, how_beside, icon, is_busy, level, measure, plain, question, says_nothing};
+pub use words::{
+    by_click, has_nothing_to_play, how, how_beside, icon, is_busy, level, measure, plain, question, says_nothing,
+};
 
 /// Which devices somebody wants to see. All of it has to be true for each of them.
 #[derive(Debug, Clone, Default)]
@@ -134,6 +140,12 @@ pub fn expect(device: &mut Device, command: &Command) {
         // Whether a door is locked is nothing to guess about.
         "lock" => state(device, "locking"),
         "unlock" => state(device, "unlocking"),
+        "mute" => device.details.is_muted = command.to.as_bool(),
+        "app" => {
+            (device.details.app, device.details.title, device.details.by) = (words, None, None);
+            device.is_on = Some(true);
+            state(device, "on");
+        }
         "play" => state(device, "playing"),
         "pause" => state(device, "paused"),
         LATER => Later::change(&mut device.details.later, command),
@@ -212,6 +224,10 @@ mod tests {
         let mut heater = device(json!({ "kind": "climate", "is_on": true, "mode": "heat", "target": 20 }));
         expect(&mut heater, &Command::to("mode", "off"));
         assert_eq!((heater.is_on, heater.mode.as_deref()), (Some(false), Some("off")));
+
+        let mut tv = device(json!({ "kind": "media", "is_on": false, "state": "off", "details": { "title": "News" } }));
+        expect(&mut tv, &Command::to("app", "Netflix"));
+        assert_eq!((tv.is_on, tv.details.app.as_deref(), tv.details.title), (Some(true), Some("Netflix"), None));
 
         // A door is only unlocked when the lock says so.
         let mut door = device(json!({ "kind": "lock", "is_on": false, "state": "locked" }));

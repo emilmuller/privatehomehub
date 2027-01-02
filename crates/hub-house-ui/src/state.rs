@@ -8,7 +8,9 @@ use std::{
 
 use futures::future::join_all;
 use gpui_kit::{App, Context, Entity, SharedString, Window};
-use hub_app::{Account, AskHub, Loaded, can_undo, failure, keep, moments::until, on_change, online};
+use hub_app::{
+    Account, AskHub, Loaded, Player, Players, can_undo, failure, keep, moments::until, on_change, online,
+};
 use hub_client::{
     Session,
     protocol::house::{
@@ -75,6 +77,7 @@ impl House {
                     schedules_again(cx);
                 }
             });
+            cx.observe_self(Self::tell_players).detach();
             Self {
                 all: Loaded::Loading,
                 layout: Loaded::Loading,
@@ -87,6 +90,23 @@ impl House {
                 removed: HashSet::new(),
             }
         })
+    }
+
+    /// Everywhere in the app, people can show a photo on a TV.
+    fn tell_players(&mut self, cx: &mut Context<Self>) {
+        let Some(all) = self.all.ready() else { return };
+        let player = |device: &Device| Player {
+            id: device.id,
+            name: device.name.clone().into(),
+            plays: device.details.plays.clone(),
+            is_tv: device.what.as_deref() == Some("tv"),
+        };
+        let can = |device: &&Device| device.reachable && !device.hidden && !device.details.plays.is_empty();
+        let players: Vec<Player> = all.iter().filter(can).map(player).collect();
+        if cx.try_global::<Players>().is_none_or(|before| before.0 != players) {
+            cx.set_global(Players(players));
+            cx.refresh_windows();
+        }
     }
 
     /// To say what is going on as long as there are none.

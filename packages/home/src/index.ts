@@ -12,7 +12,7 @@ export { keep, type Keep, type KeepOptions } from "./keep.ts";
 export {
   AdjustableBlind, Appliance, BatteryPowered, Blind, Button, ColorLight, ContactSensor, Cover, Device, DimmableLight, Fan, Gate, Heater, HumiditySensor,
   Light, LightSensor, Lock, MediaPlayer, MotionSensor, MultiMode, Plug, PowerMeter, RainSensor, Scene, Sensor, SmokeAlarm, Speaker, Switch,
-  TemperatureSensor, Thermostat, toggleAll, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor, type Kind,
+  Television, TemperatureSensor, Thermostat, toggleAll, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor, type Kind, type RemoteButton,
 } from "./kinds.ts";
 export type { Borrowed, OnlyItsDevicesAndValuesCanBeUsedHere } from "./others.ts";
 export { Mode, observable, type Observable, type ValueOptions } from "./own.ts";

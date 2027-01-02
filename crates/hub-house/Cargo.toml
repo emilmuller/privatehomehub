@@ -24,6 +24,7 @@ hub-history.workspace = true
 hub-house-line.workspace = true
 hub-matter.workspace = true
 hub-matter-standard.workspace = true
+hub-tv.workspace = true
 hub-primitives.workspace = true
 hub-protocol.workspace = true
 hub-service.workspace = true
@@ -52,6 +53,7 @@ hub-stamp.workspace = true
 [dev-dependencies]
 axum.workspace = true
 hub-matter = { workspace = true, features = ["pretend"] }
+hub-tv = { workspace = true, features = ["pretend"] }
 
 [lints]
 workspace = true

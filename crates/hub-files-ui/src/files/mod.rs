@@ -30,7 +30,8 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, AttachmentsOf, Create, DraggedFiles, InTab, Loaded, Part, Print, Section, Seen, Taker, TasksOf, Thing,
-    Turns, failure, go_to_part, keep_in, kept_in, on_change, online, open, open_tab, open_window, show, show_and, soon,
+    Turns, failure, follow_players, go_to_part, keep_in, kept_in, on_change, online, open, open_tab, open_window, show,
+    show_and, soon,
 };
 use hub_client::{
     Error, Session,
@@ -256,6 +257,7 @@ impl Explorer {
     }
 
     fn at(here: Where, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        follow_players(cx);
         keys::init(cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {

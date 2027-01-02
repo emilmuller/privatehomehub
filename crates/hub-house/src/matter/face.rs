@@ -897,6 +897,9 @@ mod tests {
                         Takes::Color => json!("#ffb46b"),
                         Takes::Mode => json!(device.details.modes.first()),
                         Takes::Plan | Takes::Period => unreachable!("a real device keeps no plans"),
+                        Takes::YesOrNo | Takes::App | Takes::Button | Takes::Text => {
+                            unreachable!("Matter devices have no remote control")
+                        }
                     };
                     let command = Command { name: name.clone(), to }.check(&device).unwrap();
                     assert!(!tell(&values, command).is_empty(), "{} can't {name}", kind.name);

@@ -16,6 +16,7 @@ mod heating;
 mod importing;
 mod inside;
 mod layout;
+mod media;
 mod network;
 mod scenes;
 mod schedules;
@@ -28,6 +29,7 @@ pub use heating::*;
 pub use importing::*;
 pub use inside::*;
 pub use layout::*;
+pub use media::*;
 pub use network::*;
 pub use scenes::*;
 pub use schedules::*;
@@ -113,11 +115,32 @@ pub const OWN: Uuid = Uuid::from_u128(0x01900000_0000_7000_8000_736d61727421);
 /// For a device that is still in the network and has stopped working.
 pub const RESTART_IT: &str = "Restart it: disconnect it from power, or take out its battery, for 10 seconds.";
 
+/// Whether a battery with this many percent is about to be empty.
+pub fn is_low(left: f64) -> bool {
+    left < 15.
+}
+
+/// What to look at when a device isn't there any more, by how full its battery was when it last said so.
+pub fn check_its_power(battery: Option<f64>) -> String {
+    match battery.map(|left| (left.round(), is_low(left))) {
+        Some((left, true)) => {
+            format!("Its battery was last at {left}%, so it probably needs to be charged or replaced.")
+        }
+        Some((left, false)) => format!("Its battery was last at {left}%. Check whether it's empty now."),
+        None => "Check that it has power, or a battery that isn't empty.".into(),
+    }
+}
+
 impl Device {
     /// Whether the hub talks with it itself, and neither a plugin nor an automation is in between. Only these can be
-    /// shared, updated and removed here.
+    /// removed here.
     pub fn is_direct(&self) -> bool {
         self.plugin == OWN && self.details.made_by.is_none() && !self.is_appliance()
+    }
+
+    /// Whether it is in this home's Matter network, where it can be shared with others and gets new software.
+    pub fn is_matter(&self) -> bool {
+        self.is_direct() && !self.details.is_media
     }
 
     /// The real device that this is a part of: the same for all its parts, and different for all others.
@@ -161,8 +184,12 @@ impl Device {
     }
 
     /// What somebody can do when it's offline.
-    pub fn help_if_offline(&self) -> &'static str {
-        if self.details.is_stuck { RESTART_IT } else { "Check that it has power, or a battery that isn't empty." }
+    pub fn help_if_offline(&self) -> String {
+        match self.kind {
+            _ if self.details.is_stuck => RESTART_IT.into(),
+            DeviceKind::Media => "Check that it has power and is connected to your network.".into(),
+            _ => check_its_power(self.details.battery),
+        }
     }
 
     /// What nobody hears of any more when this sensor is offline.
@@ -263,7 +290,31 @@ pub struct DeviceDetails {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
-    /// How full its battery is, in percent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_muted: Option<bool>,
+    /// The app that is on the screen, and those that the command `app` can start.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<String>,
+    /// The buttons of its remote control, for the commands [`PRESS`] and [`HOLD`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<String>,
+    /// The speakers that play the same, if they are in a group.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<String>,
+    /// It is a TV or a speaker that the smart home controls over the network at home, and not with Matter.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_media: bool,
+    /// What of the hub it can play, each such as `image`, `video` or `audio`, see [`Play`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plays: Vec<String>,
+    /// Somebody has to allow this home on its screen first, see [`PAIR`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub needs_permission: bool,
+    /// How full its battery is, in percent. When it's offline, how full it was when it last said so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery: Option<f64>,
     /// How much power goes through it right now, in watts.
@@ -471,6 +522,12 @@ pub enum Takes {
     Plan,
     /// From when and until when, see [`Period`].
     Period,
+    YesOrNo,
+    /// One of the apps of the device.
+    App,
+    /// One of the buttons of its remote control.
+    Button,
+    Text,
 }
 
 /// All there are. A plugin says which of them a device understands.
@@ -495,6 +552,12 @@ pub const COMMANDS: &[(&str, Takes)] = &[
     ("run", Takes::Nothing),
     ("start", Takes::Nothing),
     ("dock", Takes::Nothing),
+    ("mute", Takes::YesOrNo),
+    ("app", Takes::App),
+    (PRESS, Takes::Button),
+    (HOLD, Takes::Button),
+    (TYPE, Takes::Text),
+    (PAIR, Takes::Nothing),
     // On from then until then. The device or its service takes care of it, also when the hub is off.
     ("period", Takes::Period),
     // The automations decide again about what somebody set by hand.
@@ -508,6 +571,8 @@ pub const AUTOMATIC: &str = "automatic";
 pub const LATER: &str = "later";
 /// A plan for later than this is a mistake.
 const LATEST: SignedDuration = SignedDuration::from_hours(24 * 366);
+/// More than anybody types on a TV.
+const LONGEST_TEXT: usize = 1000;
 
 impl Command {
     pub fn new(name: &str) -> Self {
@@ -558,6 +623,12 @@ impl Command {
                 false => Err(format!("{} takes {what} from {least} to {most}", device.name)),
             }
         };
+        let one_of = |all: &[String]| {
+            let wanted = self.to.as_str().unwrap_or_default();
+            let known = all.iter().find(|known| known.to_lowercase() == wanted.trim().to_lowercase());
+            let others = || format!("{} has {}, not “{wanted}”", device.name, all.join(", "));
+            known.cloned().map(Value::from).ok_or_else(others)
+        };
         self.to = match takes {
             Takes::Nothing => Value::Null,
             Takes::Share => between(Some(0.), Some(100.), "a level")?,
@@ -595,12 +666,21 @@ impl Command {
                 }
                 json!(period)
             }
-            Takes::Mode => {
-                let mode = self.to.as_str().unwrap_or_default();
-                let known = details.modes.iter().find(|known| known.eq_ignore_ascii_case(mode.trim()));
-                let modes = || format!("{} has {}, not “{mode}”", device.name, details.modes.join(", "));
-                known.cloned().ok_or_else(modes)?.into()
+            Takes::Mode => one_of(&details.modes)?,
+            Takes::App => one_of(&details.apps)?,
+            Takes::Button => one_of(&details.buttons)?,
+            Takes::YesOrNo => {
+                let said = match &self.to {
+                    Value::Bool(said) => Some(*said),
+                    Value::String(text) => text.trim().parse().ok(),
+                    _ => None,
+                };
+                said.ok_or_else(|| format!("{} needs true or false for “{}”", device.name, self.name))?.into()
             }
+            Takes::Text => match self.to.as_str() {
+                Some(text) if text.chars().count() <= LONGEST_TEXT => text.into(),
+                _ => return Err(format!("{} takes a text of up to {LONGEST_TEXT} characters", device.name)),
+            },
         };
         Ok(self)
     }
@@ -650,6 +730,34 @@ mod tests {
         // Nothing gets through with a command that takes nothing.
         assert_eq!(check("off", json!("a secret")), Ok(Value::Null));
         assert!(check("unlock", Value::Null).unwrap_err().contains("It can: target, mode"));
+    }
+
+    #[test]
+    fn whoever_looks_after_an_offline_device_knows_where_to_begin() {
+        let mut blinds = heater();
+        assert_eq!(blinds.help_if_offline(), "Check that it has power, or a battery that isn't empty.");
+        blinds.details.battery = Some(10.);
+        assert!(blinds.help_if_offline().starts_with("Its battery was last at 10%, so it probably needs"));
+        blinds.details.battery = Some(34.5);
+        assert_eq!(blinds.help_if_offline(), "Its battery was last at 35%. Check whether it's empty now.");
+        blinds.details.is_stuck = true;
+        assert_eq!(blinds.help_if_offline(), RESTART_IT);
+    }
+
+    #[test]
+    fn a_remote_control_has_its_own_buttons() {
+        let mut tv = heater();
+        tv.can = ["press", "app", "mute", "type"].map(str::to_owned).into();
+        tv.details.buttons = ["up", "home"].map(str::to_owned).into();
+        tv.details.apps = vec!["YouTube".into()];
+        let to = |name: &str, to: Value| Command::to(name, to).check(&tv).map(|command| command.to);
+        assert_eq!(to("press", json!("Home")), Ok(json!("home")));
+        assert!(to("press", json!("power")).unwrap_err().ends_with("has up, home, not “power”"));
+        assert_eq!(to("app", json!("youtube")), Ok(json!("YouTube")));
+        assert_eq!(to("mute", json!("true")), Ok(json!(true)));
+        assert!(to("mute", json!(3)).is_err());
+        assert_eq!(to("type", json!(" Ålesund")), Ok(json!(" Ålesund")));
+        assert!(to("type", json!("a".repeat(1001))).is_err());
     }
 
     #[test]

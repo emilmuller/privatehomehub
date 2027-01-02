@@ -40,6 +40,7 @@ use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::Papers;
+use hub_playing::PlayingService;
 use hub_plugins::{Plugins, Services, SmartHome};
 use hub_posts::Posts;
 use hub_protocol::{Era, POSTS};
@@ -193,6 +194,7 @@ impl App {
             reqwest::Client::new(),
             data.join("libraries"),
         );
+        let playing = PlayingService::new(files.clone(), plugins.clone(), live.clone());
         let connectors = ground.connectors(&safe)?;
         let libraries = Libraries::open(databases.libraries.clone(), data.join("libraries")).await?;
         let screens = Screens::new(
@@ -512,6 +514,7 @@ impl App {
             sources,
             connectors,
             plugins,
+            playing,
             automations,
             homes,
             away,

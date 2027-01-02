@@ -17,7 +17,7 @@ use hub_views::{
 };
 use uuid::Uuid;
 
-use crate::{Account, Circles, HomeBackground, Loaded};
+use crate::{Account, Circles, HomeBackground, Loaded, Players};
 
 /// Where the family lives.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -361,5 +361,6 @@ impl TheFacts {
         cx.set_global(HomePeople::default());
         cx.set_global(OtherHomes::default());
         cx.set_global(Circles::default());
+        cx.set_global(Players::default());
     }
 }

@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use hub_protocol::house::{Command, Danger, Device, DeviceKind, OWN, is_offline_with_appliance};
+use hub_protocol::house::{Command, Danger, Device, DeviceKind, OWN, is_low, is_offline_with_appliance};
 use hub_words::{Region, many};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -56,11 +56,6 @@ fn in_its_room(device: &Device) -> String {
     let small = name.to_lowercase();
     let is_plain = small.split(' ').next().is_some_and(|first| PLAIN.split(' ').any(|word| word == first));
     if is_plain { format!("{room} {small}") } else { format!("{room} · {name}") }
-}
-
-/// Whether a battery with this many percent is about to be empty.
-pub fn is_low(left: f64) -> bool {
-    left < 15.
 }
 
 /// A device that has been offline for longer than this isn't news. It may be in the cellar until summer.

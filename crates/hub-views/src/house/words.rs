@@ -1,6 +1,6 @@
 //! How a device is, for people.
 
-use hub_protocol::house::{Command, Device, DeviceKind};
+use hub_protocol::house::{Command, Device, DeviceKind, PRESS};
 use hub_words::{Region, capital, count};
 
 use super::Type;
@@ -124,12 +124,13 @@ pub fn how(device: &Device, region: &Region) -> String {
             (Some("open") | None, Some(share)) if share < 99.5 && share > 0. => format!("{}% open", share.round()),
             _ => state(),
         },
+        DeviceKind::Media if device.details.needs_permission => "Waiting for permission".into(),
         DeviceKind::Media => match (&device.details.title, &device.details.by, device.state.as_deref()) {
             (_, _, Some("off" | "standby" | "idle") | None) => state(),
             (Some(title), Some(by), _) => format!("{title}, {by}"),
             (Some(title), None, _) => title.clone(),
             (None, Some(by), _) => by.clone(),
-            _ => state(),
+            (None, None, _) => device.details.app.clone().or(device.mode.clone()).unwrap_or_else(state),
         },
         DeviceKind::Setting => device.mode.as_deref().map(plain).or(target).unwrap_or_else(state),
         DeviceKind::Scene => String::new(),
@@ -182,6 +183,12 @@ pub fn question(device: &Device, command: &Command) -> (String, &'static str) {
     }
 }
 
+/// Whether it couldn't go on with anything. A Chromecast only plays what an app sends to it. Plugins use the same word for
+/// players that may well go on.
+pub fn has_nothing_to_play(device: &Device) -> bool {
+    device.kind == DeviceKind::Media && device.details.inside.is_some() && device.state.as_deref() == Some("idle")
+}
+
 /// What a click on it does. None for what has to be looked at first, or cannot do anything.
 pub fn by_click(device: &Device) -> Option<Command> {
     let is_on = device.is_on == Some(true);
@@ -189,6 +196,8 @@ pub fn by_click(device: &Device) -> Option<Command> {
     let first = |names: &[&str]| names.iter().find(|name| device.can(name)).map(|name| Command::new(name));
     match device.kind {
         DeviceKind::Climate | DeviceKind::Alarm | DeviceKind::Setting => None,
+        // Whoever clicks on a TV is looking for its remote control.
+        DeviceKind::Media if device.can(PRESS) || has_nothing_to_play(device) => None,
         DeviceKind::Lock => first(if is_on { &["lock"] } else { &["unlock"] }),
         DeviceKind::Cover | DeviceKind::Valve => match state {
             "opening" | "closing" if device.can("stop") => first(&["stop"]),
@@ -251,6 +260,10 @@ mod tests {
         assert_eq!(of(json!({ "kind": "setting", "mode": "LAVA Lamp" })), "LAVA Lamp");
         assert_eq!(of(json!({ "kind": "sensor", "state": "clear" })), "Clear");
         assert_eq!(of(json!({ "reachable": false, "state": "on" })), "Offline");
+        let tv = |more: serde_json::Value| of(json!({ "kind": "media", "what": "tv", "state": "on", "details": more }));
+        assert_eq!(tv(json!({ "app": "Netflix" })), "Netflix");
+        assert_eq!(tv(json!({ "app": "Netflix", "title": "Example", "by": "Someone" })), "Example, Someone");
+        assert_eq!((tv(json!({})), tv(json!({ "needs_permission": true }))), ("On".into(), "Waiting for permission".into()));
     }
 
     #[test]
@@ -262,5 +275,7 @@ mod tests {
         assert_eq!(of(moving).as_deref(), Some("stop"));
         assert_eq!(of(json!({ "kind": "climate", "can": ["target", "off"], "is_on": true })), None);
         assert_eq!(of(json!({ "kind": "sensor" })), None);
+        let speaker = |state: &str| json!({ "kind": "media", "state": state, "can": ["play"], "details": { "inside": uuid::Uuid::nil() } });
+        assert_eq!((of(speaker("paused")).as_deref(), of(speaker("idle"))), (Some("play"), None));
     }
 }

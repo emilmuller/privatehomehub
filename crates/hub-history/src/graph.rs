@@ -1,9 +1,9 @@
 //! What the history says about a stretch of time.
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
-    History, HistoryError, Kind, Moment, Series,
+    History, HistoryError, Kind, Moment, Reading, Series,
     pack::{At, Sums},
     store::{Piece, moment},
 };
@@ -152,6 +152,16 @@ impl History {
             count,
         });
         Ok(columns.collect())
+    }
+
+    /// What was last known, also if the device has been gone since then.
+    pub fn last_known(&self, series: &Series) -> Result<Option<Moment>, HistoryError> {
+        let mut last = self.latest(series);
+        while let Some(moment) = last.take_if(|last| last.reading == Reading::Silence) {
+            let before = moment.at.checked_sub(SignedDuration::from_millis(1));
+            last = before.ok().map(|before| self.at(series, before)).transpose()?.flatten();
+        }
+        Ok(last)
     }
 
     /// What was so at this time.

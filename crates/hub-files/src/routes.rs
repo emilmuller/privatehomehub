@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use axum::{
     Json, Router,
-    body::Body,
+    body::{Body, to_bytes},
     extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, State, rejection::JsonRejection},
     http::{
         HeaderMap, HeaderValue, StatusCode,
@@ -481,6 +481,29 @@ async fn for_program(As(files, me): As, Path(id): Path<Uuid>) -> Result<Response
         return Err(ApiError::bad_request("It is too large for a program"));
     }
     Ok(files.fetch(id, Want::Content, &HeaderMap::new()).await?)
+}
+
+impl Files {
+    /// What a TV or a speaker at home gets of it: a photo as every screen understands it, and a video or music as it is, or
+    /// the part of it that `headers` ask for.
+    pub async fn for_tv(&self, me: &Viewer, id: Uuid, headers: &HeaderMap) -> Result<Response, ApiError> {
+        const LARGEST: usize = 64 * 1024 * 1024;
+        let file = self.file(me, id).await?;
+        if file.is_picture() {
+            let photo = match file.home {
+                Some(_) => self.preview_elsewhere(id, PreviewSize::Screen).await?.into_body(),
+                None => Body::from_stream(self.preview(me, id, PreviewSize::Screen).await?),
+            };
+            // Many TVs show nothing before they know how large it is.
+            return Ok(jpeg(to_bytes(photo, LARGEST).await.map_err(ApiError::internal)?));
+        }
+        if file.home.is_some() {
+            return Ok(self.fetch(id, Want::Content, headers).await?);
+        }
+        // What an iPhone films is the same with another name, and TVs only know this one.
+        let kind = if file.mime == "video/quicktime" { "video/mp4" } else { &file.mime };
+        send(kind, 0..file.size, headers, |range| self.content(me, id, range, None)).await
+    }
 }
 
 /// How large each page of a PDF is.

@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
@@ -18,17 +18,17 @@ use hub_client::{
         Audience, ProblemCode,
         homes::AUTOMATIONS,
         house::{
-            AUTOMATIC, AskGraph, AskPreview, AutomationState, ByHand, ChangeAppliance, ChangeDevice, Command, Contact,
+            AUTOMATIC, AddNearby, AddedNearby, AskGraph, AskPreview, AutomationState, ByHand, ChangeAppliance, ChangeDevice, ChangePlaying, Command, Contact,
             ContactState, Day, Device, DeviceDetails, DeviceKind, FinishImport, Graph, GraphColumn, HOUSE, InBackup,
-            InScene, Inside, LATER, Later, Link, Meaning, NewAppliance, OldAppliance, OldAutomation, OldKind,
-            OtherSystem, PreviewStep, SaveAutomation, SetRoomHeating, SetScene, SetSchedule, UseDevice, WeeklyChange,
+            InScene, Inside, LATER, Later, Link, Meaning, NEARBY, Nearby, NewAppliance, OldAppliance, OldAutomation, OldKind,
+            OtherSystem, PLAYING, PRESS, Play, PreviewStep, SaveAutomation, SetRoomHeating, SetScene, SetSchedule, UseDevice, WeeklyChange,
             inside_topic,
         },
         plugins::{BuildPlugin, Step},
     },
 };
 use hub_house_line::{
-    Appliance, Ask, Door, FileNow, Floor, Guest, GuestNow, Imported, InCode, News, PreviewRow, Rooms, Row, RuleFile,
+    Appliance, Ask, Door, FileNow, Floor, Guest, GuestNow, Imported, InCode, Medium, News, PreviewRow, Rooms, Row, RuleFile,
     RuleLine, RulesNow, RulesPreview, RulesTried,
 };
 use jiff::{SignedDuration, Timestamp};
@@ -50,6 +50,35 @@ fn heater(device: Uuid, is_on: bool) -> Row {
         reachable: true,
         ..Row::default()
     }
+}
+
+const TV: Uuid = Uuid::from_u128(7);
+
+fn tv(inside: Uuid) -> Row {
+    Row {
+        key: Guest::key(inside),
+        name: "Living room TV".into(),
+        kind: DeviceKind::Media,
+        what: Some("tv".into()),
+        is_on: Some(true),
+        state: Some("on".into()),
+        details: DeviceDetails {
+            inside: Some(inside),
+            is_media: true,
+            buttons: vec!["up".into(), "ok".into()],
+            apps: vec!["Netflix".into()],
+            plays: vec!["image".into(), "video".into()],
+            ..DeviceDetails::default()
+        },
+        can: ["on", "off", "app", PRESS].map(Into::into).to_vec(),
+        reachable: true,
+        ..Row::default()
+    }
+}
+
+fn nearby() -> Nearby {
+    let (id, name) = ("samsung/0b2a".into(), "Living room TV".into());
+    Nearby { id, name, maker: "Samsung".into(), model: "QX65".into(), is_tv: true, asks: true }
 }
 
 fn guest_now(id: Uuid, by_hand: Option<ByHand>) -> GuestNow {
@@ -87,7 +116,17 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                     news(News::Changed { rows: vec![heater(device, false)] });
                     Value::Null
                 }
-                Ask::Do { command, .. } if command.name == AUTOMATIC => Value::Null,
+                Ask::Do { command, .. } if [AUTOMATIC, PRESS].contains(&&*command.name) => Value::Null,
+                Ask::Nearby { .. } => json!([nearby()]),
+                Ask::AddNearby { .. } => {
+                    news(News::Changed { rows: vec![tv(TV)] });
+                    json!(AddedNearby { inside: TV })
+                }
+                Ask::Play { medium, .. } => {
+                    let state = if medium.is_some() { "playing" } else { "on" };
+                    news(News::Changed { rows: vec![Row { state: Some(state.into()), ..tv(TV) }] });
+                    Value::Null
+                }
                 Ask::Do { row, command } if command.name == LATER => {
                     let mut later = Vec::new();
                     Later::change(&mut later, &command);
@@ -424,6 +463,122 @@ fn sensor(device: Uuid) -> Row {
         reachable: true,
         ..Row::default()
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tv_in_the_network_is_added_and_used() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (say, says) = mpsc::unbounded_channel();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
+    when(&anna, "The smart home being there", |device| device.name == "Heater").await;
+
+    let mut news = Box::pin(emil.changes());
+    news.next().await;
+    assert_eq!(anna.nearby(true).await.unwrap(), [nearby()]);
+    assert!(asked.lock().contains(&Ask::Nearby { looks: true }));
+    say.send(News::Nearby).unwrap();
+    assert!(hears(&mut news, NEARBY).await);
+
+    let added = anna.add_nearby(&AddNearby { id: nearby().id }).await.unwrap();
+    let tv = when(&emil, "The TV being there", |one| one.details.inside == Some(added.inside)).await;
+    assert!(tv.is_direct() && !tv.is_matter());
+    emil.use_device(tv.id, &Command::to(PRESS, "Up"), false).await.unwrap();
+    let pressed = Ask::Do { row: Guest::key(TV), command: Command::to(PRESS, "up") };
+    assert!(asked.lock().contains(&pressed));
+    let refused = emil.use_device(tv.id, &Command::to(PRESS, "jump"), false).await.unwrap_err();
+    assert_eq!(words(refused), "Living room TV has up, ok, not “jump”");
+}
+
+async fn photo(session: &Session, folder: &Path, seed: u8) -> Uuid {
+    let picture = image::RgbImage::from_fn(160, 120, |x, y| image::Rgb([x as u8, y as u8, seed]));
+    let path = folder.join(format!("{seed}.jpg"));
+    picture.save(&path).unwrap();
+    let file = session.upload(&path, Audience::Private, None, |_| ()).await.unwrap();
+    for _ in 0..200 {
+        if session.file(file.id).await.unwrap().has_preview {
+            return file.id;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("There is no preview");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tv_shows_photos_of_the_hub() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (say, says) = mpsc::unbounded_channel();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
+    when(&anna, "The smart home being there", |device| device.name == "Heater").await;
+    anna.add_nearby(&AddNearby { id: nearby().id }).await.unwrap();
+    let tv_here = when(&emil, "The TV being there", |one| one.details.inside == Some(TV)).await.id;
+
+    let mine = tempfile::tempdir().unwrap();
+    let photos = [photo(&anna, mine.path(), 1).await, photo(&anna, mine.path(), 2).await];
+    let notes = mine.path().join("notes.txt");
+    std::fs::write(&notes, "Hello").unwrap();
+    let notes = anna.upload(&notes, Audience::Private, None, |_| ()).await.unwrap().id;
+    let play = |files: &[Uuid]| Play { files: files.to_vec(), seconds: Some(600), ..Play::default() };
+    let refused = anna.play_on(tv_here, &play(&[photos[0], notes])).await.unwrap_err();
+    assert_eq!(words(refused), "Living room TV can't play “notes”");
+    // The photos are Anna's alone.
+    assert!(emil.play_on(tv_here, &play(&photos)).await.is_err());
+    assert!(anna.play_on(device, &play(&photos)).await.is_err());
+
+    let shown = || -> Vec<Option<Medium>> {
+        let asked = asked.lock();
+        asked.iter().filter_map(|ask| if let Ask::Play { medium, .. } = ask { Some(medium.clone()) } else { None }).collect()
+    };
+    let get = async |medium: &Medium, path: &str| reqwest::get(format!("http://127.0.0.1:{}{path}", medium.port)).await;
+    assert!(shown().is_empty());
+    let mut news = Box::pin(emil.changes());
+    news.next().await;
+    let playing = anna.play_on(tv_here, &play(&photos)).await.unwrap();
+    assert_eq!((playing.at, playing.count, playing.seconds, playing.file), (0, 2, Some(600), Some(photos[0])));
+    assert!(hears(&mut news, PLAYING).await);
+    let first = shown()[0].clone().unwrap();
+    let answer = get(&first, &first.path).await.unwrap();
+    assert_eq!(answer.headers()["content-type"], "image/jpeg");
+    let length = answer.content_length();
+    let content = answer.bytes().await.unwrap();
+    assert!(content.starts_with(&[0xff, 0xd8]) && length == Some(content.len() as u64));
+    let guessed = format!("/{}/photo.jpg", Uuid::new_v4().simple());
+    assert_eq!(get(&first, &guessed).await.unwrap().status(), StatusCode::NOT_FOUND);
+
+    // Everybody at home sees it on the TV and can go on, but only Anna hears which one it is.
+    let all = emil.playing().await.unwrap();
+    assert_eq!((all[0].device, all[0].by, all[0].file), (tv_here, anna.me().await.unwrap().person_id, None));
+    emil.change_playing(tv_here, ChangePlaying { at: Some(1), ..ChangePlaying::default() }).await.unwrap();
+    when(&anna, "The next photo", |_| shown().len() == 2).await;
+    assert_eq!(anna.playing().await.unwrap()[0].file, Some(photos[1]));
+    let second = shown()[1].clone().unwrap();
+    assert!(second.path != first.path && get(&second, &second.path).await.unwrap().status().is_success());
+
+    emil.stop_playing(tv_here).await.unwrap();
+    assert!(emil.playing().await.unwrap().is_empty() && shown()[2].is_none());
+    when(&anna, "The door being closed", |_| std::net::TcpStream::connect(("127.0.0.1", first.port)).is_err()).await;
+    assert_eq!(words(emil.stop_playing(tv_here).await.unwrap_err()), "Nothing from the hub is playing there");
+
+    // It doesn't come back if somebody does something else with the TV.
+    anna.play_on(tv_here, &play(&photos)).await.unwrap();
+    when(&anna, "The TV playing it", |one| one.id == tv_here && one.state.as_deref() == Some("playing")).await;
+    say.send(News::Changed { rows: vec![tv(TV)] }).unwrap();
+    for _ in 0..100 {
+        if emil.playing().await.unwrap().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("It still wants to go on");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -41,12 +41,12 @@ use std::{
 
 use hub_firmware::Register;
 use hub_home::{Home, HomeError, Journal};
-use hub_house_line::{Ask, Guest, OldDevice, Rooms};
+use hub_house_line::{Ask, Guest, Medium, OldDevice, Rooms};
 use hub_live::{Live, To};
 use hub_protocol::{
     house::{
-        AUTOMATIC, AddDevice, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice, Command, Device,
-        Graph, Inside, Invitation, LATER, Layout, Link, NewAppliance, OWN, OldAppliance, Removed, ThreadNetwork,
+        AUTOMATIC, AddDevice, AddNearby, AddedNearby, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice, Command, Device,
+        Graph, Inside, Invitation, LATER, Layout, Link, Nearby, NewAppliance, OWN, OldAppliance, Removed, ThreadNetwork,
     },
     plugins::{
         About, ActionAbout, BuildPlugin, ChangePlugin, Given, NewPlugin, Offer, PLUGINS, Plugin, PluginProgram,
@@ -920,6 +920,22 @@ impl Plugins {
     /// What it has heard there.
     pub async fn air_heard(&self, adding: Uuid, report: AirReport) -> Result<()> {
         self.0.own.ask::<Value>(&Ask::Heard { adding, report }).await.map(drop)
+    }
+
+    /// The TVs and speakers in the network that aren't in the smart home yet. The topic
+    /// [`NEARBY`](hub_protocol::house::NEARBY) says when there are others. If somebody `looks`, they are asked right now.
+    pub async fn nearby(&self, looks: bool) -> Result<Vec<Nearby>> {
+        self.0.own.ask(&Ask::Nearby { looks }).await
+    }
+
+    pub async fn add_nearby(&self, new: AddNearby) -> Result<AddedNearby> {
+        self.0.own.ask(&Ask::AddNearby { which: new.id }).await
+    }
+
+    /// Has a TV or speaker play something of the hub, or stop that. Returns when it plays.
+    pub async fn play(&self, id: Uuid, medium: Option<Medium>) -> Result<()> {
+        let device = self.own_device(id).await?;
+        self.0.own.ask(&Ask::Play { device, medium }).await
     }
 
     /// Has a device forget this home. One of a plugin goes when its own system says so.

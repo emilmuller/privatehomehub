@@ -36,6 +36,8 @@ export interface Details {
   warmth?: number;
   battery?: number;
   power?: number;
+  app?: string;
+  is_muted?: boolean;
   /** The names of the devices that do the work of a virtual one right now. */
   through?: string[];
   /** The value that says most about it over time. */

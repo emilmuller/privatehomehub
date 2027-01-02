@@ -15,6 +15,7 @@ use hub_house_line::{Appliance, Guest, GuestNow, News, Row};
 use hub_protocol::house::{
     ByHand, Command, Contact, ContactState, DeviceKind, Fact, Happened, Inside, LATER, Later, ValueNow,
 };
+use hub_tv::Found;
 use jiff::Timestamp;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,7 @@ use crate::{
     automations::{APP, reading},
     happened,
     home::{CONNECTED, KEEP_EVERY, capitalized, refused},
+    players,
     store::Store,
 };
 
@@ -50,6 +52,16 @@ pub struct Known {
     /// It is a lamp or something else that isn't smart itself, see `appliances`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appliance: Option<Appliance>,
+    /// It is a TV or a speaker that the smart home talks with itself, see `players`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<Found>,
+}
+
+impl Known {
+    /// The hub reaches it in its own way, and says how it is.
+    pub fn is_of_hub(&self) -> bool {
+        self.appliance.is_none() && self.player.is_none()
+    }
 }
 
 pub(crate) struct Visitor {
@@ -97,6 +109,11 @@ pub(crate) struct Says {
     sides: Option<[&'static str; 2]>,
 }
 
+/// Most speakers are never off. They only play or not.
+fn may_turn_on(row: &Row) -> bool {
+    row.can.iter().any(|can| can == "on")
+}
+
 /// What people call the two sides of something that is either on or off, off first.
 fn sides(row: &Row) -> Option<[&'static str; 2]> {
     Some(match (row.kind, row.what.as_deref().unwrap_or_default()) {
@@ -108,6 +125,7 @@ fn sides(row: &Row) -> Option<[&'static str; 2]> {
         (DeviceKind::Sensor, "presence") => ["Away", "Home"],
         (DeviceKind::Sensor, "battery") => ["Normal", "Low"],
         (DeviceKind::Sensor, "connectivity") => ["Disconnected", "Connected"],
+        (DeviceKind::Media, _) if !may_turn_on(row) => ["Not playing", "Playing"],
         (DeviceKind::Sensor, "motion" | "smoke" | "gas" | "carbon_monoxide" | "vibration" | "sound") => {
             ["Clear", "Detected"]
         }
@@ -134,17 +152,19 @@ pub(crate) fn says(row: &Row) -> Vec<Says> {
         DeviceKind::Lock => "Lock".into(),
         DeviceKind::Cover => "Cover".into(),
         DeviceKind::Valve => "Valve".into(),
+        DeviceKind::Media if !may_turn_on(row) => "Playback".into(),
         _ => "On".into(),
     };
+    let mode = if row.kind == DeviceKind::Media { "Source" } else { "Mode" };
     // `on` says no more than the value for that.
     let state = row.state.as_deref().filter(|state| row.is_on.is_none() || !["on", "off"].contains(state));
     let (details, percent) = (&row.details, || Some("%".to_owned()));
-    let all: [(&'static str, String, Option<Json>, Option<String>); 12] = [
+    let all: [(&'static str, String, Option<Json>, Option<String>); 13] = [
         ("value", measured(), row.value.map(Json::from), row.unit.clone()),
         ("level", level.into(), row.level.map(Json::from), percent()),
         ("is_on", is_on, row.is_on.map(Json::from), None),
         ("target", "Target".into(), row.target.map(Json::from), row.unit.clone()),
-        ("mode", "Mode".into(), row.mode.as_deref().map(Json::from), None),
+        ("mode", mode.into(), row.mode.as_deref().map(Json::from), None),
         ("state", "State".into(), state.map(Json::from), None),
         ("power", "Power".into(), details.power.map(Json::from), Some("W".into())),
         ("battery", "Battery level".into(), details.battery.map(Json::from), percent()),
@@ -152,12 +172,18 @@ pub(crate) fn says(row: &Row) -> Vec<Says> {
         ("warmth", "Color temperature".into(), details.warmth.map(Json::from), Some("K".into())),
         ("title", "Playing".into(), details.title.as_deref().map(Json::from), None),
         ("by", "Artist".into(), details.by.as_deref().map(Json::from), None),
+        ("app", "App".into(), details.app.as_deref().map(Json::from), None),
     ];
     let said = all.into_iter().filter_map(|(key, name, value, unit)| {
         let sides = if key == "is_on" { sides(row) } else { None };
         Some(Says { key, name, value: value?, unit, sides })
     });
-    said.collect()
+    let mut said: Vec<Says> = said.collect();
+    if row.kind == DeviceKind::Media {
+        // Whether a TV is on says more about it than how loud it is.
+        said.sort_by_key(|one| one.key != "is_on");
+    }
+    said
 }
 
 /// The way back: puts what the history has into a row. `None` is what it didn't say then.
@@ -183,6 +209,7 @@ pub(crate) fn put(row: &mut Row, key: &str, value: Option<&Json>) {
         "warmth" => row.details.warmth = number,
         "title" => row.details.title = text,
         "by" => row.details.by = text,
+        "app" => row.details.app = text,
         _ => {}
     }
 }
@@ -249,7 +276,7 @@ impl Visitor {
     }
 
     fn look(&self) -> Inside {
-        let Known { guest, added_at, appliance, .. } = &self.known;
+        let Known { guest, added_at, appliance, player, .. } = &self.known;
         let is_there = guest.row.reachable;
         // Where the value before has said it with the same word, the state would only repeat it.
         let word = sides(&guest.row).zip(guest.row.is_on).map(|(sides, is_on)| sides[usize::from(is_on)]);
@@ -276,13 +303,21 @@ impl Visitor {
                 since: self.since,
                 heard,
                 failed: 0,
-                problem: (!is_there).then(|| format!("{} can't reach it", guest.through)),
-                way: vec![Fact::new("Connected through", guest.through.clone())],
+                problem: (!is_there).then(|| match player {
+                    Some(_) => "It doesn't respond. Check that it has power and is in the same network.".into(),
+                    None => format!("{} can't reach it", guest.through),
+                }),
+                way: match player {
+                    Some(found) => players::way(found),
+                    None => vec![Fact::new("Connected through", guest.through.clone())],
+                },
             },
         };
+        let mut about = player.as_ref().map(players::about).unwrap_or_default();
+        about.push(Fact::new("Added", added_at.strftime("%-d %B %Y").to_string()));
         Inside {
             name: guest.row.name.clone(),
-            about: vec![Fact::new("Added", added_at.strftime("%-d %B %Y").to_string())],
+            about,
             contact,
             firmware: None,
             values: says(&guest.row).into_iter().filter(|one| !repeats(one)).map(value).collect(),
@@ -306,8 +341,9 @@ impl Guests {
         Self { all: Mutex::new(visitors.collect()), ..Self::default() }
     }
 
-    pub fn has(&self, id: Uuid) -> bool {
-        self.all.lock().contains_key(&id)
+    /// Whether this one is a player, if it is one of these at all.
+    pub fn is_player(&self, id: Uuid) -> Option<bool> {
+        self.all.lock().get(&id).map(|one| one.known.player.is_some())
     }
 
     pub fn told(&self) -> Vec<Told> {
@@ -351,7 +387,7 @@ impl SmartHome {
             let visitor = known.entry(guest.id).or_insert_with(|| {
                 let mut guest = guest.clone();
                 guest.row.reachable = false;
-                let mut visitor = Visitor::new(Known { guest, added_at: at, in_code: None, appliance: None }, at);
+                let mut visitor = Visitor::new(Known { guest, added_at: at, in_code: None, appliance: None, player: None }, at);
                 visitor.is_new = true;
                 visitor.later = self.0.plans.of(&Guest::key(visitor.known.guest.id));
                 visitor
@@ -367,7 +403,7 @@ impl SmartHome {
         self.tell(News::Guests { guests: now });
         let mut lost: Vec<String> = Vec::new();
         if all {
-            let is_gone = |(id, one): &(&Uuid, &Visitor)| one.known.appliance.is_none() && !named.contains(*id);
+            let is_gone = |(id, one): &(&Uuid, &Visitor)| one.known.is_of_hub() && !named.contains(*id);
             let gone: Vec<Uuid> = known.iter().filter(is_gone).map(|(id, _)| *id).collect();
             self.0.store.forget_guests(&gone)?;
             for id in gone {
@@ -464,7 +500,10 @@ impl SmartHome {
             self.see_appliance(visitor, Timestamp::now());
             return;
         }
-        self.tell(News::Guests { guests: vec![visitor.now()] });
+        self.tell(match visitor.known.player {
+            Some(_) => News::Changed { rows: vec![visitor.row()] },
+            None => News::Guests { guests: vec![visitor.now()] },
+        });
         let row = visitor.row();
         let heard = self.parts_are_now(&mut all, &[row], &[], Timestamp::now());
         self.0.rules.hear(heard);
@@ -496,7 +535,7 @@ impl SmartHome {
         }
         let (at, mut news) = (Timestamp::now(), Vec::new());
         let (mut all, mut rows) = (guests.all.lock(), Vec::new());
-        let is_there = |one: &&mut Visitor| one.known.appliance.is_none() && one.known.guest.row.reachable;
+        let is_there = |one: &&mut Visitor| one.known.is_of_hub() && one.known.guest.row.reachable;
         for visitor in all.values_mut().filter(is_there) {
             let mut guest = visitor.known.guest.clone();
             guest.row.reachable = false;

@@ -20,8 +20,9 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, AskHub, Asks, AttachmentsOf, DraggedFiles, FindWho, HomeBackground, InTab, Loaded,
-    TasksOf, Thing, ToShare, WhoPicked, add_to_do, add_to_do_button, ask_where_to, can_send_files, did_not_work,
-    failure, on_change, online, online_aside, open_window, send_files, share, show, show_on_desktop_words, words,
+    NowPlaying, Player, TasksOf, Thing, ToShare, WhoPicked, add_to_do, add_to_do_button, ask_where_to, can_send_files,
+    choose_player, did_not_work, failure, follow_players, on_change, online, online_aside, open_window, play_words,
+    players_for, send_files, share, show, show_on_desktop_words, words,
 };
 use hub_client::{
     Error, Session, Topic,
@@ -153,6 +154,10 @@ impl Viewer {
     fn new(roll: Entity<Roll>, index: usize, tab: InTab, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let photos = roll.read(cx).photos().clone();
         cx.observe(&roll, |this, _, cx| this.follow_roll(cx)).detach();
+        follow_players(cx);
+        let playing = NowPlaying::of(cx);
+        cx.observe(&playing, |_, _, cx| cx.notify()).detach();
+        playing.update(cx, |playing, cx| playing.look_at(photos[index].id, cx));
         let conversation = cx.new(|cx| Conversation::new(window, cx).beside());
         cx.observe(&conversation, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
@@ -518,9 +523,39 @@ impl Viewer {
         self.load(cx);
         self.find_faces(cx);
         self.greet(cx);
+        let now = self.current();
+        NowPlaying::of(cx).update(cx, |playing, cx| playing.look_at(now, cx));
         if self.outside.is_none() {
             cx.emit(ViewerEvent::Turned);
         }
+    }
+
+    /// The TVs that can show what is in view. A picture in a document is no file of its own.
+    fn tvs(&self, cx: &App) -> Vec<Player> {
+        let photo = &self.photos[self.index];
+        if photo.within.is_some() { Vec::new() } else { players_for(&[if photo.video { "video" } else { "image" }], cx) }
+    }
+
+    /// Shows what is in view on a TV as well, and everything that comes after it, or stops that.
+    fn toggle_tv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let playing = NowPlaying::of(cx);
+        let now = playing.read(cx).mirror().map(|tv| tv.id);
+        if let Some(tv) = now {
+            return playing.update(cx, |playing, cx| playing.stop(tv, cx));
+        }
+        let photo = self.current();
+        choose_player(self.tvs(cx), window, cx, move |tv, _, cx| {
+            playing.update(cx, |playing, cx| playing.show_all_on(tv, photo, cx));
+        });
+    }
+
+    /// The button for it, if there is a TV.
+    fn tv_words(&self, cx: &mut App) -> Option<(SharedString, bool)> {
+        if let Some(tv) = NowPlaying::of(cx).read(cx).mirror() {
+            return Some((format!("Stop showing on {}", tv.name).into(), true));
+        }
+        let tvs = self.tvs(cx);
+        (!tvs.is_empty()).then(|| (play_words(&tvs), false))
     }
 
     /// Has the photos go by on their own, on the whole screen. `back` goes from the last one to the first.
@@ -1040,6 +1075,10 @@ impl Viewer {
             let play = Picked::from("Slideshow").icon(Icon::Named("play")).keys("F5");
             all.push((play, |this, window, cx| this.show_slides(false, window, cx)));
         }
+        if let Some((words, _)) = self.tv_words(cx) {
+            let tv: Does = |this, window, cx| this.toggle_tv(window, cx);
+            all.push((Picked::from(words).icon(Icon::Named("tv")), tv));
+        }
         if !fixed {
             let shares = Picked::from("Share").icon(Icon::Named("share"));
             all.push((shares, |this, window, cx| share(to_share(&this.photos[this.index]), window, cx)));
@@ -1254,6 +1293,15 @@ impl Viewer {
             looks.push(tool("slides", Icon::Named(icon), name, cx, |this: &mut Self, window, cx| {
                 this.toggle_slides(window, cx)
             }));
+        }
+        let is_narrow = window.viewport_size().width < NARROW;
+        if let Some((words, is_on)) = self.tv_words(cx).filter(|(_, is_on)| *is_on || !is_narrow) {
+            if is_narrow {
+                // There is no room for both, and the TV doesn't follow while the phone is off.
+                looks.pop();
+            }
+            let tv = tool("tv", Icon::Named("tv"), words, cx, |this: &mut Self, window, cx| this.toggle_tv(window, cx));
+            looks.push(tv.selected(is_on));
         }
         let mut does = vec![heart];
         if !photo.video && !self.is_fixed() {

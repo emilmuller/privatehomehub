@@ -23,13 +23,17 @@ use hub_ui::{
     cheer, close_dialog, close_dialog_then, dialog_buttons, dialog_content, open_dialog, open_one_beside,
     progress_ring, smooth,
 };
-use hub_views::house::{self, AddStep, CodeKind, StepState, add_steps, added, grouped, kind_of_code, new_device};
+use hub_views::house::{
+    self, AddStep, CodeKind, StepState, add_steps, added, grouped, kind_of_code, new_device, room_in_name,
+};
 use uuid::Uuid;
 
 use crate::{
     appliance,
     arrange::{choice_of_room, may_arrange},
     automations::AllAutomations,
+    nearby::{self, Added as AddedNearby, Nearby},
+    remote,
     scan::{Scanned, Scanner, has_camera},
     signs,
     state::House,
@@ -195,6 +199,9 @@ struct Form {
     wifi: [Entity<InputState>; 2],
     /// The new devices and what they are called. There can be more than one in one case.
     names: Vec<(Uuid, String, Entity<InputState>)>,
+    nearby: Entity<Nearby>,
+    /// A TV or speaker that was added here, by its id in the smart home.
+    player: Option<Uuid>,
     /// Where the new devices go, unless the hub still knows the room of one that was here before.
     room: Option<Uuid>,
     is_room_chosen: bool,
@@ -207,6 +214,7 @@ enum Page {
     Wifi(Adding),
     Failed(Adding),
     Added(Adding),
+    Player(Uuid),
 }
 
 impl Form {
@@ -230,6 +238,14 @@ impl Form {
             })
         })
         .detach();
+        let nearby = cx.new(Nearby::new);
+        cx.observe(&nearby, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&nearby, |this, _, AddedNearby(inside), cx| {
+            this.scanner = None;
+            this.player = Some(*inside);
+            cx.notify();
+        })
+        .detach();
         let mut field = |hint: &'static str, is_secret: bool, send: fn(&mut Self, &mut Context<Self>)| {
             let field = cx.new(|cx| InputState::new(window, cx).placeholder(hint).masked(is_secret));
             cx.subscribe_in(&field, window, move |this, _, event, _, cx| {
@@ -251,12 +267,17 @@ impl Form {
             code,
             wifi,
             names: Vec::new(),
+            nearby,
+            player: None,
             room,
             is_room_chosen: false,
         }
     }
 
     fn page(&self, cx: &App) -> Page {
+        if let Some(inside) = self.player {
+            return Page::Player(inside);
+        }
         match self.adds.read(cx).now().cloned() {
             None => Page::Code,
             Some(adding) if adding.stage == Stage::Added => Page::Added(adding),
@@ -304,7 +325,9 @@ impl Form {
 
     fn leave(&mut self, cx: &mut Context<Self>) {
         self.names.clear();
-        self.is_other_code = None;
+        // The next one is probably in the same room, unless its name says otherwise.
+        self.is_room_chosen = false;
+        (self.is_other_code, self.player) = (None, None);
         self.adds.update(cx, |adds, cx| adds.leave(cx));
     }
 
@@ -365,6 +388,7 @@ impl Form {
             .flex()
             .flex_col()
             .gap(px(16.))
+            .children(nearby::list(&self.nearby, cx))
             .child(secondary(first.into()))
             .children(self.camera(cx))
             .child(FormGroup::new().child(field))
@@ -375,7 +399,7 @@ impl Form {
                     .items_baseline()
                     .gap_x(px(6.))
                     .text_caption(&style)
-                    .child("No Matter logo on it?")
+                    .child("TVs and speakers appear here while they're on. No Matter logo on it?")
                     .children(plugins)
                     .when(!is_in_charge, |this| this.child("An administrator can connect it with a plugin.")),
             );
@@ -488,14 +512,41 @@ impl Form {
         ))
     }
 
-    fn added(&mut self, adding: &Adding, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let style = cx.style();
-        let made: Vec<Device> = {
-            let all = House::of(cx).read(cx).devices().unwrap_or_default();
-            all.into_iter()
-                .filter(|device| device.details.inside.is_some() && device.details.inside == adding.device)
-                .collect()
+    /// The parts of the device that is new now.
+    fn made(inside: Option<Uuid>, cx: &mut App) -> Vec<Device> {
+        let mut all = House::of(cx).read(cx).devices().unwrap_or_default();
+        all.retain(|device| device.details.inside.is_some() && device.details.inside == inside);
+        all
+    }
+
+    /// A TV may still ask whether this home can control it.
+    fn player(&mut self, inside: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let made = Self::made(Some(inside), cx);
+        let needs_permission = made.iter().any(|one| one.details.needs_permission);
+        let notice = made.first().and_then(|one| remote::permission(one, &cx.style()));
+        let words = match needs_permission {
+            true => "It has to allow the connection",
+            false => "Connected with your network",
         };
+        self.named(made, ("Device added".into(), words.into()), notice, window, cx)
+    }
+
+    fn added(&mut self, adding: &Adding, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let (title, words) = added(adding);
+        let made = Self::made(adding.device, cx);
+        self.named(made, (title.into(), words), None, window, cx)
+    }
+
+    /// Asks what the new device is called, and where it is.
+    fn named(
+        &mut self,
+        made: Vec<Device>,
+        (title, words): (String, String),
+        notice: Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let style = cx.style();
         let switch = made.iter().find(|one| one.kind == DeviceKind::Switch && appliance::can_show_as(one, cx)).cloned();
         for device in made {
             if self.names.iter().all(|(id, ..)| *id != device.id) {
@@ -538,7 +589,6 @@ impl Form {
             .bg(style.colors.added.opacity(0.16))
             .child(Icon::Check.size(px(22.)).text_color(style.colors.added))
             .children(cheer(Cheer::Sparks(style.colors.added), 1, px(44.)));
-        let (title, words) = added(adding);
         let heading = div().flex().items_center().gap(px(14.)).child(sign).child(
             div()
                 .min_w_0()
@@ -550,6 +600,7 @@ impl Form {
             .flex_col()
             .gap(px(16.))
             .child(heading)
+            .children(notice)
             .when(!self.names.is_empty(), |this| this.child(FormGroup::new().children(fields).children(room)))
             .children(switch.map(|switch| FormGroup::new().child(self.show_as(switch, cx))));
         page(content, window, cx).child(dialog_buttons(
@@ -589,7 +640,8 @@ impl Form {
     fn room(&self, cx: &mut App) -> Option<Uuid> {
         let house = House::of(cx).read(cx);
         let now = || self.names.iter().find_map(|(id, ..)| house.device(*id)?.room_id);
-        let room = if self.is_room_chosen { self.room } else { now().or(self.room) };
+        let named = || self.names.iter().find_map(|(_, name, _)| room_in_name(name, &house.layout().rooms));
+        let room = if self.is_room_chosen { self.room } else { now().or_else(named).or(self.room) };
         // Somebody can remove it in the meantime.
         room.filter(|id| house.layout().room(*id).is_some())
     }
@@ -654,6 +706,7 @@ impl Render for Form {
             Page::Wifi(adding) => self.ask_wifi(&adding, window, cx),
             Page::Failed(adding) => self.failed(&adding, window, cx),
             Page::Added(adding) => self.added(&adding, window, cx),
+            Page::Player(inside) => self.player(inside, window, cx),
         }
     }
 }
@@ -662,6 +715,7 @@ impl Render for Form {
 pub fn remove(device: &Device, window: &mut Window, cx: &mut App) {
     let (id, name) = (device.id, device.name.clone());
     let words = match device.reachable {
+        _ if !device.is_matter() => "The hub can't control it any more until you add it again. Its history is kept.",
         true => "The device leaves your network and can be added again later. Its history is kept.",
         false => "It's offline, so you have to reset it before you can add it again. Its history is kept.",
     };

@@ -3424,6 +3424,7 @@ const traitsOf = ({ kind, what, unit, can, careful, is_on, details }) => ({
 	hasPower: details.power !== void 0,
 	hasBattery: details.battery !== void 0
 });
+const nameOf = (act) => typeof act === "string" ? act : act.do;
 const property = (property) => property;
 /** Yes or no, with a word for each. */
 const yesOrNo = (yes, no, isTurned = false) => ({
@@ -3540,6 +3541,38 @@ const mode = property({
 	}),
 	can: ["mode"],
 	take: ({ do: name, to: value }) => name === "mode" ? String(value) : void 0
+});
+/** A TV that is on says more than that about itself, such as that it plays. */
+const isTurnedOn = {
+	...isOn,
+	into(row, value) {
+		row.is_on = value;
+		if (!value) row.state = "off";
+	}
+};
+const isMuted = property({
+	from: ({ details }) => details.is_muted,
+	into(row, value) {
+		row.details.is_muted = value;
+	},
+	order: (value) => ({
+		do: "mute",
+		to: value
+	}),
+	can: ["mute"],
+	take: ({ do: name, to: value }) => name === "mute" ? value === true : void 0
+});
+const app = property({
+	from: ({ details }) => details.app,
+	into(row, value) {
+		row.details.app = value;
+	},
+	order: (value) => ({
+		do: "app",
+		to: value
+	}),
+	can: ["app"],
+	take: ({ do: name, to: value }) => name === "app" ? String(value) : void 0
 });
 const amount = (of, unit) => ({
 	from: ({ value }) => value === void 0 ? void 0 : of(value),
@@ -3748,6 +3781,29 @@ function make() {
 			acts: {
 				open: "open",
 				close: "close"
+			}
+		},
+		{
+			kind: Television,
+			fits: is("media", "on", "off", "play", "pause", "level", "press"),
+			as: {
+				kind: "media",
+				what: "tv"
+			},
+			properties: {
+				isPlaying: does(["playing"], "on"),
+				isOn: isTurnedOn,
+				volume: level,
+				isMuted,
+				app
+			},
+			acts: {
+				play: "play",
+				pause: "pause",
+				press: {
+					do: "press",
+					takes: true
+				}
 			}
 		},
 		{
@@ -3967,7 +4023,10 @@ var Real = class {
 		for (const spec of specs) {
 			const key = from.get(spec);
 			for (const [property, how] of Object.entries(spec.properties)) device[property] ??= this.#state(key, `${name}: ${wordsOf(property)}`, property, how);
-			for (const [method, command] of Object.entries(spec.acts ?? {})) device[method] = () => host().order(0, key, { do: command }, origin());
+			for (const [method, command] of Object.entries(spec.acts ?? {})) device[method] = (to) => host().order(0, key, typeof command === "string" ? { do: command } : {
+				do: command.do,
+				to
+			}, origin());
 			if (spec.events) {
 				const events = Object.fromEntries(spec.events.map((event) => [event, new OwnEvent(`${name}: ${wordsOf(event)}`)]));
 				for (const [event, own] of Object.entries(events)) happenings.set(own, {
@@ -4327,7 +4386,7 @@ function publish(file, key, device) {
 			if ("set" in value) row.can.push(...property.can ?? []);
 			if ("modes" in value) row.details.modes = [...value.modes];
 		}
-		for (const [method, command] of Object.entries(acts ?? {})) if (typeof all[method] === "function") row.can.push(command);
+		for (const [method, command] of Object.entries(acts ?? {})) if (typeof all[method] === "function") row.can.push(nameOf(command));
 	};
 	const offerAll = (row, { properties }) => {
 		for (const [name, { order }] of Object.entries(properties)) {
@@ -4360,8 +4419,8 @@ function publish(file, key, device) {
 						to
 					};
 				}
-				const method = Object.entries(spec.acts ?? {}).find(([, name]) => name === command.do)?.[0];
-				return method === void 0 ? void 0 : () => startedByHand(device, () => all[method].call(device));
+				const method = Object.entries(spec.acts ?? {}).find(([, act]) => nameOf(act) === command.do)?.[0];
+				return method === void 0 ? void 0 : () => startedByHand(device, () => all[method].call(device, command.to));
 			}
 		});
 	});
@@ -4729,6 +4788,15 @@ var Valve = class extends Device {};
 var MediaPlayer = class extends Device {};
 /** A loudspeaker, a TV or anything else that plays with a volume. */
 var Speaker = class extends MediaPlayer {};
+/** A TV that can be turned on and off. Which of its inputs it shows is its `mode`, such as "HDMI". */
+var Television = class extends Speaker {
+	turnOn() {
+		this.isOn.set(true);
+	}
+	turnOff() {
+		this.isOn.set(false);
+	}
+};
 var Vacuum = class extends Device {};
 /** A washing machine, dishwasher, oven or anything else that has something to do for a while. */
 var Appliance = class extends Device {};
@@ -4989,4 +5057,4 @@ function tryTest(name, index) {
 	const failed = (error) => end(String(error?.message ?? error), fileAt(error?.stack) ?? test.at);
 	Promise.resolve().then(() => test.run(home)).then(wentWell, failed);
 }
-export { publishValue as $, depends as $n, TemperatureDifference as $t, PowerMeter as A, accessor as An, ago as At, Valve as B, every as Bn, fileAt as Bt, Light as C, onError as Cn, electricity as Ct, MotionSensor as D, currentRun as Dn, place as Dt, MediaPlayer as E, Wait as En, nextTime as Et, Speaker as F, Happening as Fn, realState as Ft, toggleAll as G, Derived as Gn, Illuminance as Gt, WhiteLight as H, Alarm as Hn, register as Ht, Switch as I, OwnEvent as In, rowOf as It, act as J, Source as Jn, Power as Jt, once as K, Failure as Kn, LightTemperature as Kt, TemperatureSensor as L, anyOf as Ln, File as Lt, Scene as M, computed as Mn, answered as Mt, Sensor as N, observable as Nn, belongsTo as Nt, MultiMode as O, scope as On, sun as Ot, SmokeAlarm as P, readable as Pn, offeredAs as Pt, plain as Q, batch as Qn, Temperature as Qt, Thermostat as R, becameTrue as Rn, RULES as Rt, HumiditySensor as S, onActivity as Sn, looksAhead as St, Lock as T, Run as Tn, at as Tt, YesNoSensor as U, Timer as Un, Color as Ut, WaterSensor as V, listen as Vn, files as Vt, implement as W, milliseconds as Wn, Energy as Wt, now$1 as X, Value as Xn, Price as Xt, isValue as Y, UnknownValueError as Yn, Precipitation as Yt, orderOf as Z, Watcher$1 as Zn, Speed as Zt, Device as _, watts as _n, startsEarly as _t, testsOf as a, kelvin as an, unknown as ar, gone as at, Gate as b, OwnReaction as bn, goOn as bt, weather as c, kilowatts as cn, freeze as cr, idOf as ct, BatteryPowered as d, millimeters as dn, report as dr, floorAs as dt, celsius as en, enqueue as er, calledInCode as et, Blind as f, pack as fn, roomAs as ft, Cover as g, unpack as gn, setByHand as gt, ContactSensor as h, unitOf as hn, learned as ht, test as i, fahrenheit as in, settle as ir, devices as it, RainSensor as j, clock as jn, recalled as jt, Plug as k, within$1 as kn, time as kt, AdjustableBlind as l, lux as ln, same as lr, namesFor as lt, ColorLight as m, percent as mn, EarlyStart as mt, noteMessage as n, degrees as nn, look as nr, deviceAs as nt, tryTest as o, kilometersPerHour as on, untracked as or, happened as ot, Button as p, perKilowattHour as pn, presence as pt, whenever as q, NODE as qn, Percent as qt, stepped as r, degreesFahrenheit as rn, refuseInComputed as rr, deviceWith as rt, setWeather as s, kilowattHours as sn, valueOf as sr, hear as st, expect as t, color as tn, isWatched as tr, describeDevices as tt, Appliance as u, metersPerSecond as un, isCancelled as ur, arrange as ut, DimmableLight as v, connect as vn, OwnKeep as vt, LightSensor as w, DISPOSE as wn, setElectricity as wt, Heater as x, remember as xn, laterOf as xt, Fan as y, host as yn, keep as yt, Vacuum as z, event as zn, currentFile as zt };
+export { plain as $, batch as $n, Temperature as $t, PowerMeter as A, within$1 as An, time as At, Vacuum as B, event as Bn, currentFile as Bt, Light as C, onActivity as Cn, looksAhead as Ct, MotionSensor as D, Wait as Dn, nextTime as Dt, MediaPlayer as E, Run as En, at as Et, Speaker as F, readable as Fn, offeredAs as Ft, implement as G, milliseconds as Gn, Energy as Gt, WaterSensor as H, listen as Hn, files as Ht, Switch as I, Happening as In, realState as It, whenever as J, NODE as Jn, Percent as Jt, toggleAll as K, Derived as Kn, Illuminance as Kt, Television as L, OwnEvent as Ln, rowOf as Lt, Scene as M, clock as Mn, recalled as Mt, Sensor as N, computed as Nn, answered as Nt, MultiMode as O, currentRun as On, place as Ot, SmokeAlarm as P, observable as Pn, belongsTo as Pt, orderOf as Q, Watcher$1 as Qn, Speed as Qt, TemperatureSensor as R, anyOf as Rn, File as Rt, HumiditySensor as S, remember as Sn, laterOf as St, Lock as T, DISPOSE as Tn, setElectricity as Tt, WhiteLight as U, Alarm as Un, register as Ut, Valve as V, every as Vn, fileAt as Vt, YesNoSensor as W, Timer as Wn, Color as Wt, isValue as X, UnknownValueError as Xn, Precipitation as Xt, act as Y, Source as Yn, Power as Yt, now$1 as Z, Value as Zn, Price as Zt, Device as _, unpack as _n, setByHand as _t, testsOf as a, fahrenheit as an, settle as ar, devices as at, Gate as b, host as bn, keep as bt, weather as c, kilowattHours as cn, valueOf as cr, hear as ct, BatteryPowered as d, metersPerSecond as dn, isCancelled as dr, arrange as dt, TemperatureDifference as en, depends as er, publishValue as et, Blind as f, millimeters as fn, report as fr, floorAs as ft, Cover as g, unitOf as gn, learned as gt, ContactSensor as h, percent as hn, EarlyStart as ht, test as i, degreesFahrenheit as in, refuseInComputed as ir, deviceWith as it, RainSensor as j, accessor as jn, ago as jt, Plug as k, scope as kn, sun as kt, AdjustableBlind as l, kilowatts as ln, freeze as lr, idOf as lt, ColorLight as m, perKilowattHour as mn, presence as mt, noteMessage as n, color as nn, isWatched as nr, describeDevices as nt, tryTest as o, kelvin as on, unknown as or, gone as ot, Button as p, pack as pn, roomAs as pt, once as q, Failure as qn, LightTemperature as qt, stepped as r, degrees as rn, look as rr, deviceAs as rt, setWeather as s, kilometersPerHour as sn, untracked as sr, happened as st, expect as t, celsius as tn, enqueue as tr, calledInCode as tt, Appliance as u, lux as un, same as ur, namesFor as ut, DimmableLight as v, watts as vn, startsEarly as vt, LightSensor as w, onError as wn, electricity as wt, Heater as x, OwnReaction as xn, goOn as xt, Fan as y, connect as yn, OwnKeep as yt, Thermostat as z, becameTrue as zn, RULES as zt };

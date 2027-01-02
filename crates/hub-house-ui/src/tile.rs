@@ -372,10 +372,13 @@ pub fn menu(device: &Device, on: MenuOn, place: Point<Pixels>, window: &mut Wind
         let remove = Picked::from(format!("Remove {noun}")).icon(Icon::Delete);
         options.push((remove, |device, _, _, cx| appliance::remove(device, cx)));
     }
-    if device.is_direct() && add::may_add(cx) {
+    if device.is_matter() && add::may_add(cx) {
         let share = Picked::from("Share with another app").icon(Icon::Named("share")).divided();
         options.push((share, |device, _, window, cx| add::share(device, window, cx)));
+    }
+    if device.is_direct() && add::may_add(cx) {
         let remove = Picked::from("Remove device").icon(Icon::Delete);
+        let remove = if device.is_matter() { remove } else { remove.divided() };
         options.push((remove, |device, _, window, cx| add::remove(device, window, cx)));
     }
     if House::of(cx).read(cx).is_own(device.id) {

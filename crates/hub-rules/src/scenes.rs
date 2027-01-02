@@ -36,7 +36,7 @@ const PLAIN: [(&str, &str); 9] = [
 ];
 
 /// The same for those that take a number, or a word in quotation marks.
-const WITH_MORE: [(&str, &str, &str); 9] = [
+const WITH_MORE: [(&str, &str, &str); 10] = [
     ("level", ".dimTo(percent(", "))"),
     ("level", ".position.set(percent(", "))"),
     ("level", ".speed.set(percent(", "))"),
@@ -44,6 +44,7 @@ const WITH_MORE: [(&str, &str, &str); 9] = [
     ("color", ".color.set(color(", "))"),
     ("warmth", ".whiteness.set(kelvin(", "))"),
     ("target", ".targetTemperature.set(celsius(", "))"),
+    ("app", ".app.set(", ")"),
     ("mode", ".mode.set(", ")"),
     ("mode", ".set(", ")"),
 ];
@@ -65,6 +66,7 @@ fn calls(device: &Device, commands: &[Command]) -> Option<Vec<String>> {
             ("level", DeviceKind::Cover) => ".position.set(percent(",
             ("level", DeviceKind::Fan) => ".speed.set(percent(",
             ("level", DeviceKind::Media) => ".volume.set(percent(",
+            ("app", _) => ".app.set(",
             ("mode", _) if is_value => ".set(",
             ("mode", _) => ".mode.set(",
             ("color", _) => ".color.set(color(",
@@ -305,6 +307,7 @@ mod tests {
             ("devices", "fan", device("fan", None), vec![Command::to("level", 50.0)]),
             ("devices", "frontDoor", device("lock", None), vec![Command::new("lock")]),
             ("devices", "speaker", device("media", None), vec![Command::to("level", 30.0), Command::new("play")]),
+            ("devices", "tv", device("media", None), vec![Command::to("app", "Netflix"), Command::to("level", 12.0)]),
             (
                 "devices",
                 "pump",

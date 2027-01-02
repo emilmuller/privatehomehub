@@ -17,11 +17,11 @@ use gpui_kit::{
     Subscription, Task, Window, div, point, px, size,
 };
 use hub_app::{
-    AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section,
-    Seen, Thing, ToShare, Turns, Whose, add_to_do, ask_hub, can_restore, can_send_files, can_undo, could_not_load,
-    did_not_work, each, each_of, failure, go_to, go_to_and, gone, gone_and, hide_shared, keep, keep_in, offer_access,
-    on_change, online, open_window, seen_by, seen_sign, send_files, share, show, show_on_desktop_words, soon,
-    who_can_see, words,
+    AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Player,
+    Section, Seen, Thing, ToShare, Turns, Whose, add_to_do, ask_hub, can_restore, can_send_files, can_undo,
+    choose_player, could_not_load, did_not_work, each, each_of, failure, follow_players, go_to, go_to_and, gone,
+    gone_and, hide_shared, keep, keep_in, offer_access, on_change, online, open_window, play_on, play_words,
+    players_for, seen_by, seen_sign, send_files, share, show, show_on_desktop_words, soon, who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
@@ -29,6 +29,7 @@ use hub_client::{
         Album, Audience, ContactInPhotos, Destination, FaceIn, File, Guess, HomeOf, InPhotos, NewTag, Person,
         PersonSummary, PhotoSort, PhotosApart, PreviewSize, Tagged, WallPhoto,
         ai::AiSees,
+        house::Play,
         changes::DeletedBy,
         contacts::CONTACTS,
         homes::{ALBUMS, FILES},
@@ -256,6 +257,7 @@ pub struct Photos {
 
 impl Photos {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        follow_players(cx);
         let pictures = with_missing(cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Try “dog in the snow”"));
         cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
@@ -782,6 +784,14 @@ impl Photos {
         }
     }
 
+    /// Has a TV show these photos and videos one after the other.
+    fn show_on_tv(all: &[&WallPhoto], window: &mut Window, cx: &mut App) {
+        let files: Vec<Uuid> = all.iter().map(|photo| photo.id).collect();
+        choose_player(tvs_for(all.iter().copied(), cx), window, cx, move |tv, _, cx| {
+            play_on(tv.id, Play { files: files.clone(), ..Play::default() }, cx);
+        });
+    }
+
     fn back(&self) -> Showing {
         match self.showing {
             Showing::Album(_) => Showing::Albums,
@@ -919,6 +929,13 @@ impl Photos {
         all.push((Picked::from("Share").icon(Icon::Named("share")), with_all(Self::share_chosen)));
         if can_send_files(cx) {
             all.push((Picked::from("Send").icon(Icon::Send), with_all(|this, _, cx| this.send_chosen(cx))));
+        }
+        let here = self.shown.iter().flat_map(|shown| shown.iter());
+        let meant = here.filter(|it| if self.chosen.is_empty() { it.id == photo } else { self.chosen.contains(&it.id) });
+        let tvs = tvs_for(meant, cx);
+        if !tvs.is_empty() {
+            let tv = Picked::from(play_words(&tvs)).icon(Icon::Named("tv"));
+            all.push((tv, with_all(|this, window, cx| Self::show_on_tv(&this.all_chosen(), window, cx))));
         }
         let shown = self.shown.iter().flat_map(|shown| shown.iter()).find(|it| it.id == photo);
         if let Some(source) = shown.filter(|_| self.chosen.len() <= 1).map(source_of_photo) {
@@ -1214,6 +1231,19 @@ impl Photos {
                 .disabled(self.shown.as_ref().is_some_and(|shown| !can_show(shown)))
                 .on_click(cx.listener(|this, _, _, cx| this.show_slides(cx)));
             toolbar = toolbar.right(slides);
+            let tvs = tvs_for(self.shown.iter().flat_map(|shown| shown.iter()), cx);
+            if !tvs.is_empty() {
+                let tv = Button::icon_only("on-tv", Icon::Named("tv"), play_words(&tvs));
+                toolbar = toolbar.right(tv.on_click(cx.listener(|this, _, window, cx| {
+                    let Some(shown) = this.shown.clone() else { return };
+                    // An album tells a story, which begins with the oldest one.
+                    let mut all: Vec<&WallPhoto> = shown.iter().collect();
+                    if matches!(this.showing, Showing::Album(_)) {
+                        all.reverse();
+                    }
+                    Self::show_on_tv(&all, window, cx);
+                })));
+            }
             if searches {
                 toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Zoom out", -1)).right(zoom(
                     "larger",
@@ -2199,6 +2229,14 @@ fn menu_of_theirs(album: Uuid, name: String) -> impl Fn(&MouseDownEvent, &mut Wi
         let hide = move |_: usize, _: &mut Window, cx: &mut App| hide_shared(vec![album], format!("“{name}”"), cx);
         open_menu(event.position, vec![Picked::from("Hide album").icon(Icon::Named("eye-off"))], hide, window, cx);
     }
+}
+
+/// The TVs that can show all of these.
+fn tvs_for<'a>(all: impl Iterator<Item = &'a WallPhoto>, cx: &App) -> Vec<Player> {
+    let (mut photos, mut videos) = (false, false);
+    all.for_each(|photo| if photo.video { videos = true } else { photos = true });
+    let kinds = [(photos, "image"), (videos, "video")];
+    players_for(&kinds.iter().filter(|(is, _)| *is).map(|(_, kind)| *kind).collect::<Vec<_>>(), cx)
 }
 
 /// What can be done with an album.

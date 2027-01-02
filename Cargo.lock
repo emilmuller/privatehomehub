@@ -9109,6 +9109,7 @@ dependencies = [
  "hub-service",
  "hub-stamp",
  "hub-thread",
+ "hub-tv",
  "jiff 1.1.1",
  "mdns-sd",
  "parking_lot 0.13.0",
@@ -10084,6 +10085,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-playing"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hub-entrance",
+ "hub-files",
+ "hub-house-line",
+ "hub-live",
+ "hub-plugins",
+ "hub-protocol",
+ "hub-web",
+ "parking_lot 0.13.0",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "hub-plugins"
 version = "0.1.0"
 dependencies = [
@@ -10227,6 +10248,7 @@ dependencies = [
  "hub-house-line",
  "hub-matter",
  "hub-thread",
+ "hub-tv",
  "jiff 1.1.1",
  "serde_json",
  "tar",
@@ -10766,6 +10788,7 @@ dependencies = [
  "hub-notice",
  "hub-papers",
  "hub-passkey",
+ "hub-playing",
  "hub-plugins",
  "hub-postgres",
  "hub-posts",
@@ -11241,6 +11264,34 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "hub-tv"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "futures",
+ "http-body-util",
+ "hub-tv",
+ "hyper",
+ "hyper-util",
+ "mdns-sd",
+ "parking_lot 0.13.0",
+ "rcgen",
+ "roxmltree",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite 0.30.0",
+ "tracing",
+ "url",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]
