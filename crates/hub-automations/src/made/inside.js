@@ -1,4 +1,4 @@
-import { $ as calledInCode, $n as unknown, At as offeredAs, Bn as Failure, Ct as place, Dt as recalled, Ft as currentFile, Gn as Watcher, Hn as Source, In as Alarm, It as fileAt, J as isValue, Lt as files, Mt as rowOf, Nt as File, On as readable, Ot as answered, Pt as RULES, U as implement, Vn as NODE, Wn as Value, X as orderOf, Xn as look, Y as now, Z as plain, _ as Device, _n as onError, a as testsOf, at as happened, bn as Wait, ct as namesFor, dt as roomAs, et as describeDevices, fn as connect$1, gn as onActivity, gt as OwnKeep, hn as rememberConditions, it as gone, jt as realState, kn as Happening, kt as belongsTo, ln as unitOf, lt as arrange, mn as OwnReaction, mt as learned, nt as deviceWith, o as tryTest, ot as hear, pn as host, q as act, r as stepped, s as setWeather, sn as pack, st as idOf, tr as valueOf$1, tt as deviceAs, un as unpack, ut as floorAs, wn as accessor, zn as Derived } from "./shared.js";
+import { $ as calledInCode, At as answered, Bn as Alarm, Ft as File, Gn as NODE, It as RULES, J as isValue, Jn as Value, Kn as Source, Lt as currentFile, Mn as readable, Mt as offeredAs, Nn as Happening, Nt as realState, On as accessor, Pt as rowOf, Rt as fileAt, St as setElectricity, Tt as place, U as implement, Un as Derived, Wn as Failure, X as orderOf, Y as now, Yn as Watcher, Z as plain, _ as Device, _n as host, a as testsOf, ar as valueOf$1, at as happened, bn as onActivity, ct as namesFor, dt as roomAs, er as look, et as describeDevices, gn as connect$1, gt as OwnKeep, it as gone, jt as belongsTo, kt as recalled, lt as arrange, mn as unpack, mt as learned, nt as deviceWith, o as tryTest, ot as hear, pn as unitOf, q as act, r as stepped, rr as unknown, s as setWeather, st as idOf, tt as deviceAs, un as pack, ut as floorAs, vn as OwnReaction, wn as Wait, xn as onError, yn as rememberConditions, zt as files } from "./shared.js";
 // ../observable/src/explain.ts
 /**
 * Says what something comes from, down to the values that your code sets. An app can show it as a picture:
@@ -380,6 +380,7 @@ const does = {
 	testsOf,
 	tryTest,
 	wake,
+	electricity: setElectricity,
 	weather: setWeather,
 	place: (to) => place.set(to ?? void 0)
 };
@@ -387,4 +388,4 @@ const does = {
 function take(what, given) {
 	return JSON.stringify(does[what](...JSON.parse(given))) ?? "null";
 }
-export { RULES, Wait, act, answered, arrange, borrow, borrowed, calledInCode, connect, connectTo, describeDevices, deviceAs, floorAs, gone, happened, hear, implement, learned, lend, lentNow, namesFor, overview, place, recalled, roomAs, setWeather, startFile, stepped, stopFile, take, testsOf, tryTest, wake };
+export { RULES, Wait, act, answered, arrange, borrow, borrowed, calledInCode, connect, connectTo, describeDevices, deviceAs, floorAs, gone, happened, hear, implement, learned, lend, lentNow, namesFor, overview, place, recalled, roomAs, setElectricity, setWeather, startFile, stepped, stopFile, take, testsOf, tryTest, wake };

@@ -106,6 +106,23 @@ pub struct WeatherHour {
     pub clouds: f64,
 }
 
+/// What electricity costs at home, in the order of the time. See `electricity.ts` in `packages/home`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Prices {
+    /// What the home pays in, such as `NOK`.
+    pub currency: String,
+    pub prices: Vec<PriceSpan>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct PriceSpan {
+    /// In milliseconds since 1970.
+    pub from: i64,
+    pub until: i64,
+    /// For a kilowatt-hour, with everything that the home pays for it.
+    pub price: f64,
+}
+
 /// Code asks how a part of a device was in the past, from one moment until another in milliseconds since 1970.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recall {
@@ -125,6 +142,7 @@ pub(crate) enum Do {
     Answered { order: u64, problem: Option<String> },
     Place(Option<(f64, f64)>),
     Weather(Vec<WeatherHour>),
+    Electricity(Prices),
     Arrange(Layout),
     Learned(BTreeMap<String, Value>),
     Recalled { recall: Recall, rows: Vec<(i64, Row)> },
@@ -206,6 +224,11 @@ impl Automations {
     /// The weather at home, in the order of the time: how it is, and the forecast. Empty if nobody knows.
     pub fn weather(&self, hours: Vec<WeatherHour>) {
         self.send(Do::Weather(hours));
+    }
+
+    /// What electricity costs at home now, and as far ahead as somebody knows it. Empty if nobody does.
+    pub fn electricity(&self, prices: Prices) {
+        self.send(Do::Electricity(prices));
     }
 
     /// What the history says about virtual devices, by the keys of their rows. See `Learned` in `packages/home`.
@@ -403,6 +426,7 @@ pub(crate) struct Engine<A> {
     is_told: bool,
     place: Value,
     weather: Value,
+    electricity: Value,
     layout: Layout,
     claims: Claims,
     /// What is wanted from appliances.
@@ -472,6 +496,7 @@ impl<A: Around> Engine<A> {
             is_told: false,
             place: Value::Null,
             weather: json!([]),
+            electricity: json!(Prices::default()),
             layout: Layout::default(),
             shared: HashMap::new(),
             changes: HashMap::new(),
@@ -759,6 +784,14 @@ impl<A: Around> Engine<A> {
                     self.weather = weather;
                     let weather = json!([self.weather]);
                     self.each(|group| group.take::<Value>("weather", &weather).map(drop));
+                }
+            }
+            Do::Electricity(prices) => {
+                let prices = json!(prices);
+                if self.electricity != prices {
+                    self.electricity = prices;
+                    let prices = json!([self.electricity]);
+                    self.each(|group| group.take::<Value>("electricity", &prices).map(drop));
                 }
             }
             Do::Arrange(layout) => {
@@ -1072,6 +1105,7 @@ impl<A: Around> Engine<A> {
         let before = Before {
             place: &self.place,
             weather: &self.weather,
+            electricity: &self.electricity,
             layout: &self.layout,
             devices: &devices,
             lent: &lent,

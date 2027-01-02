@@ -263,7 +263,7 @@ let isUnrolling = false;
 /** The computeds that are being worked out, each of them needed for the one before. */
 const running$1 = [];
 /** What each of them, and before that whoever is outside, has asked for last. */
-const asked$1 = [];
+const asked$2 = [];
 /** What the values that are read now belong to: a computed that is worked out, or something that watches. */
 let tracking;
 /** When the latest of the values that `tracking` has read changed. */
@@ -376,7 +376,7 @@ var Derived = class extends Value {
 			return error instanceof UnknownValueError ? unknown : new Failure(error);
 		} finally {
 			running$1.length = depth;
-			asked$1.length = depth + 1;
+			asked$2.length = depth + 1;
 		}
 	}
 	/** Brings this up to date where the flags of the algorithm alone don't say how. */
@@ -392,7 +392,7 @@ var Derived = class extends Value {
 		running$1.at(-1).flags |= LOOP;
 		const circle = [
 			...running$1.slice(running$1.indexOf(this)),
-			...wayTo(this, asked$1[running$1.length]),
+			...wayTo(this, asked$2[running$1.length]),
 			this
 		];
 		throw new Error(`This depends on itself: ${circle.map(describe).join(" → ")}.`);
@@ -433,7 +433,7 @@ var Derived = class extends Value {
 			newest = outerNewest;
 			tracking = outer;
 			running$1.length = depth;
-			asked$1.length = depth + 1;
+			asked$2.length = depth + 1;
 			this.flags = MUTABLE | heat | this.flags & 1536;
 			if (content === NOTHING_YET || tooDeep) this.#putOff();
 		}
@@ -689,10 +689,10 @@ function refresh(value) {
 function bring(value) {
 	const { flags } = value;
 	if (flags !== MUTABLE && flags !== 129) {
-		asked$1[running$1.length] = value;
+		asked$2[running$1.length] = value;
 		if (flags & 772) value.prepare();
 		else if (flags & 48) refresh(value);
-		asked$1[running$1.length] = void 0;
+		asked$2[running$1.length] = void 0;
 	}
 	if (!tracking) return;
 	if (value.changedAt > newest) newest = value.changedAt;
@@ -1859,6 +1859,18 @@ var Energy = class extends Quantity {
 		return `${round(this.valueOf(), 2)} kWh`;
 	}
 };
+/** What the home pays in, such as `NOK`. */
+let currency = "";
+const setCurrency = (to) => void (currency = to ?? "");
+/** What electricity costs, in the money of the home: `perKilowattHour(1.5)`. */
+var Price = class extends Quantity {
+	get perKilowattHour() {
+		return this.valueOf();
+	}
+	toString() {
+		return currency ? `${round(this.valueOf(), 2)} ${currency}/kWh` : `${round(this.valueOf(), 2)} per kWh`;
+	}
+};
 /** How much light falls on a sensor: `lux(100)`. */
 var Illuminance = class extends Quantity {
 	get lux() {
@@ -1922,6 +1934,7 @@ const percent = (number) => new Percent(number);
 const watts = (number) => new Power(number);
 const kilowatts = (number) => new Power(number * 1e3);
 const kilowattHours = (number) => new Energy(number);
+const perKilowattHour = (number) => new Price(number);
 const lux = (number) => new Illuminance(number);
 const metersPerSecond = (number) => new Speed(number);
 const kilometersPerHour = (number) => new Speed(number / 3.6);
@@ -1954,6 +1967,11 @@ const WRITTEN = [
 		"energy",
 		Energy,
 		"kWh"
+	],
+	[
+		"price",
+		Price,
+		"/kWh"
 	],
 	[
 		"illuminance",
@@ -2003,7 +2021,7 @@ function inEach(value, change) {
 	return Object.fromEntries(Object.entries(value).map(([name, one]) => [name, change(one)]));
 }
 /** The unit of an amount, for whoever shows it. */
-const unitOf = (value) => WRITTEN.find(([, kind]) => value instanceof kind)?.[2];
+const unitOf = (value) => value instanceof Price ? `${currency}/kWh` : WRITTEN.find(([, kind]) => value instanceof kind)?.[2];
 // src/file.ts
 var Saver = class extends ValueWatcher {
 	#save;
@@ -2379,7 +2397,7 @@ var Memory = class {
 		this.#isAsked = true;
 		const until = Math.min(from + AT_ONCE, at);
 		const id = ++count;
-		asked.set(id, (rows) => {
+		asked$1.set(id, (rows) => {
 			this.#isAsked = false;
 			this.#stretch.set({
 				from,
@@ -2391,11 +2409,11 @@ var Memory = class {
 	}
 };
 let count = 0;
-const asked = /* @__PURE__ */ new Map();
+const asked$1 = /* @__PURE__ */ new Map();
 /** What the host found in its history. Empty if there is nothing. */
 function recalled(id, rows) {
-	const take = asked.get(id);
-	asked.delete(id);
+	const take = asked$1.get(id);
+	asked$1.delete(id);
 	take?.(rows);
 }
 const known$1 = /* @__PURE__ */ new WeakMap();
@@ -2439,8 +2457,8 @@ function ago(value, time) {
 	return found;
 }
 // src/clock.ts
-const MINUTE = 6e4;
-const DAY$1 = 1440 * MINUTE;
+const MINUTE$1 = 6e4;
+const DAY$1 = 1440 * MINUTE$1;
 const WEEKDAYS = [
 	"Sunday",
 	"Monday",
@@ -2454,14 +2472,14 @@ const WEEKDAYS = [
 function sinceMidnight(time) {
 	const [, hours, minutes] = /^(\d\d?):(\d\d)$/.exec(time) ?? [];
 	if (!minutes || Number(hours) > 23 || Number(minutes) > 59) throw new TypeError(`${JSON.stringify(time)} isn't a time of day. Write it like "07:00" or "22:30".`);
-	return (Number(hours) * 60 + Number(minutes)) * MINUTE;
+	return (Number(hours) * 60 + Number(minutes)) * MINUTE$1;
 }
 /** What the clocks at home show, as if they were in Greenwich. So the functions of `Date` that begin with `getUTC` say it. */
-const shownAt = (at) => at + host().offset(at) * MINUTE;
+const shownAt = (at) => at + host().offset(at) * MINUTE$1;
 /** When clocks at home will show this. An hour that is left out in spring counts as the one after it. */
 function whenShown(shown) {
-	const guess = shown - host().offset(shown) * MINUTE;
-	return shown - host().offset(guess) * MINUTE;
+	const guess = shown - host().offset(shown) * MINUTE$1;
+	return shown - host().offset(guess) * MINUTE$1;
 }
 const midnight = (shown) => Math.floor(shown / DAY$1) * DAY$1;
 /** The next time that the clocks at home show this time of day. */
@@ -2470,6 +2488,14 @@ function next(time, after) {
 	for (let day = 0;; day++) {
 		const found = whenShown(today + day * DAY$1 + time);
 		if (found > after) return found;
+	}
+}
+/** The last time that the clocks at home showed this time of day, in milliseconds after midnight. Now counts. */
+function last$1(time, until) {
+	const today = midnight(shownAt(until));
+	for (let day = 0;; day--) {
+		const found = whenShown(today + day * DAY$1 + time);
+		if (found <= until) return found;
 	}
 }
 /** The next time that the clocks at home show this. */
@@ -2588,19 +2614,19 @@ function heightOfSun(at, latitude, longitude) {
 }
 /** When the upper edge of the sun is at the horizon, because the air bends its light and it isn't a point. */
 const HORIZON = -.833;
-const STEP = 5 * MINUTE;
+const STEP$1 = 5 * MINUTE$1;
 /** When the sun passes this height next, going up or down. Undefined if it doesn't within a day. */
 function passes(height, after, isRising) {
 	const home = untracked(place);
 	if (!home) return void 0;
 	const isOver = (at) => heightOfSun(at, home.latitude, home.longitude) > height;
 	let was = isOver(after);
-	for (let from = after; from < after + DAY$1 + STEP; from += STEP) {
-		const is = isOver(from + STEP);
+	for (let from = after; from < after + DAY$1 + STEP$1; from += STEP$1) {
+		const is = isOver(from + STEP$1);
 		if (is === was) continue;
 		was = is;
 		if (isRising !== void 0 && isRising !== is) continue;
-		let [before, behind] = [from, from + STEP];
+		let [before, behind] = [from, from + STEP$1];
 		while (behind - before > 1e3) {
 			const middle = (before + behind) / 2;
 			if (isOver(middle) === is) behind = middle;
@@ -2635,6 +2661,197 @@ const sun = {
 	rises: new Moments("Sunrise", (after) => passes(HORIZON, after, true), true),
 	/** Happens each evening when it goes down. */
 	sets: new Moments("Sunset", (after) => passes(HORIZON, after, false), true)
+};
+// src/electricity.ts
+/** What the hub knows, in the order of the time. */
+const prices = observable([]);
+function setElectricity(to) {
+	setCurrency(to.currency);
+	prices.set(to.prices);
+}
+/** What it cost until then, for a test that changes the rest. */
+const pricesUntil = (at) => untracked(prices).filter(({ from }) => from < at).map((span) => ({
+	...span,
+	until: Math.min(span.until, at)
+}));
+const MINUTE = 6e4;
+/** Prices can change every 15 minutes. That's too often for what is switched on and off by them. */
+const HOUR$1 = 60 * MINUTE;
+/** A machine that runs in one go may begin at each of these. */
+const STEP = 15 * MINUTE;
+/** What it costs on average in this time. Undefined if nobody knows it for all of it. */
+function average(all, { from, until }) {
+	let [sum, known] = [0, 0];
+	for (const one of all) {
+		const time = Math.min(one.until, until) - Math.max(one.from, from);
+		if (time <= 0) continue;
+		sum += one.price * time;
+		known += time;
+	}
+	return known > 0 && known >= until - from ? sum / known : void 0;
+}
+/** The hours in this time. The first and the last one can be shorter, because the clock also shows when a price begins. */
+function hoursOf({ from, until }) {
+	const all = [];
+	for (let begin = from; begin < until;) {
+		const end = Math.min((Math.floor(begin / HOUR$1) + 1) * HOUR$1, until);
+		all.push({
+			from: begin,
+			until: end
+		});
+		begin = end;
+	}
+	return all;
+}
+const lengthOf = (spans) => spans.reduce((sum, { from, until }) => sum + until - from, 0);
+/** The cheapest hours that are this long together, and the earliest ones of those that cost the same. */
+function cheapestHours(all, within, time) {
+	const hours = hoursOf(within).map((hour) => ({
+		...hour,
+		price: average(all, hour) ?? 1e400
+	}));
+	hours.sort((one, other) => one.price - other.price || one.from - other.from);
+	const chosen = [];
+	let left = time;
+	for (const { from, until } of hours) {
+		if (left <= 0) break;
+		const end = Math.min(until, from + left);
+		chosen.push({
+			from,
+			until: end
+		});
+		left -= end - from;
+	}
+	return chosen;
+}
+/** The cheapest time that is this long in one go. */
+function cheapestInOneGo(all, { from, until }, time) {
+	let best;
+	for (let begin = from; begin + time <= until; begin = (Math.floor(begin / STEP) + 1) * STEP) {
+		const span = {
+			from: begin,
+			until: begin + time
+		};
+		const price = average(all, span) ?? 1e400;
+		if (!best || price < best.price) best = {
+			...span,
+			price
+		};
+	}
+	return [best ?? {
+		from,
+		until
+	}];
+}
+/** One alarm for both, because they change at the same time. */
+const priceAlarm = new Alarm();
+const price = computed((() => {
+	const at = now$3();
+	const span = prices().find(({ until }) => at < until);
+	if (!span) return unknown;
+	const isNow = span.from <= at;
+	priceAlarm.hasCome(isNow ? span.until : span.from);
+	return isNow ? perKilowattHour(span.price) : unknown;
+}), { label: "Price of electricity" });
+/** So many hours of a day can be cheap, and as many can be expensive. More of them only if they cost the same. */
+const MOST_HOURS = 6;
+/** And each of them has to differ by this much from the day's average. */
+const MUCH = .1;
+const levelAlarm = new Alarm();
+/** How this hour compares with the rest of the day: -1 is cheap, and 1 is expensive. */
+const level$1 = computed((() => {
+	const at = now$3();
+	const all = prices();
+	const hours = hoursOf({
+		from: last$1(0, at),
+		until: next(0, at)
+	});
+	const here = hours.find(({ until }) => at < until);
+	levelAlarm.hasCome(here.until);
+	const price = average(all, here);
+	if (price === void 0) return unknown;
+	const known = hours.map((hour) => average(all, hour)).filter((one) => one !== void 0);
+	const usual = known.reduce((sum, one) => sum + one, 0) / known.length;
+	if (Math.abs(price - usual) < Math.abs(usual) * MUCH || price === usual) return 0;
+	const side = price < usual ? -1 : 1;
+	return known.filter((one) => (one - price) * side > 0).length < MOST_HOURS ? side : 0;
+}), { label: "Level of the price" });
+/** One value for each of the times that people ask for. */
+const asked = /* @__PURE__ */ new Map();
+function amongCheapest(time, from, until, inOneGo, label) {
+	const alarm = new Alarm();
+	/** What was chosen for the time that begins then. New prices only change what is still to come. */
+	const plans = /* @__PURE__ */ new Map();
+	const choose = (all, span, at) => {
+		const before = plans.get(span.from);
+		if (before?.of === all) return before.chosen;
+		const over = (before?.chosen ?? []).filter((one) => one.from < at);
+		const find = inOneGo ? cheapestInOneGo : cheapestHours;
+		let chosen;
+		if (!before) chosen = find(all, span, time);
+		else if (inOneGo && over.length) chosen = over;
+		else {
+			const done = over.map((one) => ({
+				...one,
+				until: Math.min(one.until, at)
+			}));
+			const left = time - lengthOf(done);
+			chosen = left > 0 ? [...done, ...find(all, {
+				from: at,
+				until: span.until
+			}, left)] : done;
+		}
+		for (const [begin, { end }] of plans) if (end <= Date.now()) plans.delete(begin);
+		plans.set(span.from, {
+			end: span.until,
+			of: all,
+			chosen
+		});
+		return chosen;
+	};
+	return computed(() => {
+		const at = now$3();
+		const begin = last$1(from, at);
+		const end = next(until, begin);
+		const again = next(from, at);
+		const chosen = at < end ? choose(prices(), {
+			from: begin,
+			until: end
+		}, at) : [];
+		const changes = chosen.flatMap((one) => [one.from, one.until]).filter((change) => change > at);
+		alarm.hasCome(Math.min(again, ...changes));
+		return chosen.some((one) => one.from <= at && at < one.until);
+	}, { label });
+}
+/**
+* What electricity costs at home, with the grid fee and all taxes. Somebody has to say in Smart home > Electricity what the
+* home pays. The prices of a day are known from the afternoon before:
+*
+*     keep(hotWater.isOn, () => electricity.isAmongCheapest("4 h", { from: "22:00", until: "06:00" }));
+*/
+const electricity = {
+	/** What a kilowatt-hour costs now. Unknown while the hub doesn't know it. */
+	price,
+	/** Whether this hour is at least 10% cheaper than the day's average, and fewer than six hours of the day are cheaper. */
+	isCheap: computed(() => level$1() < 0, { label: "Electricity is cheap" }),
+	/** Whether this hour is at least 10% above the day's average, and fewer than six hours of the day are more expensive. */
+	isExpensive: computed(() => level$1() > 0, { label: "Electricity is expensive" }),
+	/**
+	* Whether it's now one of the cheapest hours, which are this long together. Each day has as many of them, also while nobody
+	* knows the prices. Then they are the first ones, so that the water still gets warm.
+	*/
+	isAmongCheapest(time, { from = "00:00", until = from, inOneGo = false } = {}) {
+		const key = `${time} ${from} ${until} ${inOneGo}`;
+		let found = asked.get(key);
+		if (!found) {
+			const label = `The cheapest ${time} from ${from} until ${until}`;
+			const length = milliseconds(time);
+			if (length <= 0) throw new RangeError("This needs a time that is longer than nothing.");
+			found = amongCheapest(length, sinceMidnight(from), sinceMidnight(until), inOneGo, label);
+			asked.set(key, found);
+		}
+		return found();
+	}
 };
 // src/later.ts
 const RANKS = [
@@ -4602,26 +4819,40 @@ const home = {
 	reconnectAsync: (device) => connectedAsync(device, true),
 	setWeatherAsync(...weather) {
 		now();
-		let from = Date.now();
-		const hours = weather.map((one, index) => {
-			if (one.for === void 0 && index < weather.length - 1) throw new TypeError("Only the last weather can stay until the end. Say how long with `for`.");
-			const until = one.for === void 0 ? from + FOREVER : from + milliseconds(one.for);
-			const hour = {
-				...MILD,
-				...inNumbers(one),
-				from,
-				until
-			};
-			from = until;
-			return hour;
-		});
-		setWeather(hours);
+		setWeather(oneAfterTheOther(weather).map(({ one, ...span }) => ({
+			...MILD,
+			...inNumbers(one),
+			...span
+		})));
 		return stepAsync({}, weather.map(inShort).join(", then "));
+	},
+	setPricesAsync(...prices) {
+		now();
+		const coming = oneAfterTheOther(prices).map(({ one, ...span }) => ({
+			...span,
+			price: one.price.perKilowattHour
+		}));
+		setElectricity({ prices: [...pricesUntil(Date.now()), ...coming] });
+		return stepAsync({}, `Electricity: ${prices.map(({ for: time, price }) => `${price}${time === void 0 ? "" : ` for ${time}`}`).join(", then ")}`);
 	},
 	get messages() {
 		return now().messages;
 	}
 };
+/** From when until when each of them holds. */
+function oneAfterTheOther(all) {
+	let from = Date.now();
+	return all.map((one, index) => {
+		if (one.for === void 0 && index < all.length - 1) throw new TypeError("Only the last one can stay until the end. Say how long with `for`.");
+		const span = {
+			one,
+			from,
+			until: from + (one.for === void 0 ? FOREVER : milliseconds(one.for))
+		};
+		from = span.until;
+		return span;
+	});
+}
 /** Longer than any test. */
 const FOREVER = milliseconds("30 days");
 /** How the weather is in every test until it says something else. The host begins with the same. */
@@ -4681,4 +4912,4 @@ function tryTest(name, index) {
 	const failed = (error) => end(String(error?.message ?? error), fileAt(error?.stack) ?? test.at);
 	Promise.resolve().then(() => test.run(home)).then(wentWell, failed);
 }
-export { calledInCode as $, unknown as $n, fahrenheit as $t, PowerMeter as A, OwnEvent as An, offeredAs as At, WaterSensor as B, Failure as Bn, Energy as Bt, Light as C, within$1 as Cn, place as Ct, MotionSensor as D, observable as Dn, recalled as Dt, MediaPlayer as E, computed as En, ago as Et, Switch as F, listen as Fn, currentFile as Ft, once as G, Watcher$1 as Gn, Precipitation as Gt, YesNoSensor as H, Source as Hn, LightTemperature as Ht, TemperatureSensor as I, Alarm as In, fileAt as It, isValue as J, enqueue as Jn, TemperatureDifference as Jt, whenever as K, batch as Kn, Speed as Kt, Thermostat as L, Timer as Ln, files as Lt, Scene as M, becameTrue as Mn, rowOf as Mt, Sensor as N, event as Nn, File as Nt, MultiMode as O, readable as On, answered as Ot, SmokeAlarm as P, every as Pn, RULES as Pt, publishValue as Q, settle as Qn, degreesFahrenheit as Qt, Vacuum as R, milliseconds as Rn, register as Rt, HumiditySensor as S, scope as Sn, nextTime as St, Lock as T, clock as Tn, time as Tt, implement as U, UnknownValueError as Un, Percent as Ut, WhiteLight as V, NODE as Vn, Illuminance as Vt, toggleAll as W, Value as Wn, Power as Wt, orderOf as X, look as Xn, color as Xt, now$1 as Y, isWatched as Yn, celsius as Yt, plain as Z, refuseInComputed as Zn, degrees as Zt, Device as _, onError as _n, keep as _t, testsOf as a, metersPerSecond as an, report as ar, happened as at, Gate as b, Wait as bn, looksAhead as bt, weather as c, percent as cn, namesFor as ct, BatteryPowered as d, watts as dn, roomAs as dt, kelvin as en, untracked as er, describeDevices as et, Blind as f, connect as fn, presence as ft, Cover as g, onActivity as gn, OwnKeep as gt, ContactSensor as h, rememberConditions as hn, startsEarly as ht, test as i, lux as in, isCancelled as ir, gone as it, RainSensor as j, anyOf as jn, realState as jt, Plug as k, Happening as kn, belongsTo as kt, AdjustableBlind as l, unitOf as ln, arrange as lt, ColorLight as m, OwnReaction as mn, learned as mt, noteMessage as n, kilowattHours as nn, freeze as nr, deviceWith as nt, tryTest as o, millimeters as on, hear as ot, Button as p, host as pn, EarlyStart as pt, act as q, depends as qn, Temperature as qt, stepped as r, kilowatts as rn, same as rr, devices as rt, setWeather as s, pack as sn, idOf as st, expect as t, kilometersPerHour as tn, valueOf as tr, deviceAs as tt, Appliance as u, unpack as un, floorAs as ut, DimmableLight as v, DISPOSE as vn, goOn as vt, LightSensor as w, accessor as wn, sun as wt, Heater as x, currentRun as xn, at as xt, Fan as y, Run as yn, laterOf as yt, Valve as z, Derived as zn, Color as zt };
+export { calledInCode as $, isWatched as $n, color as $t, PowerMeter as A, computed as An, answered as At, WaterSensor as B, Alarm as Bn, register as Bt, Light as C, Run as Cn, at as Ct, MotionSensor as D, within$1 as Dn, time as Dt, MediaPlayer as E, scope as En, sun as Et, Switch as F, anyOf as Fn, File as Ft, once as G, NODE as Gn, Percent as Gt, YesNoSensor as H, milliseconds as Hn, Energy as Ht, TemperatureSensor as I, becameTrue as In, RULES as It, isValue as J, Value as Jn, Price as Jt, whenever as K, Source as Kn, Power as Kt, Thermostat as L, event as Ln, currentFile as Lt, Scene as M, readable as Mn, offeredAs as Mt, Sensor as N, Happening as Nn, realState as Nt, MultiMode as O, accessor as On, ago as Ot, SmokeAlarm as P, OwnEvent as Pn, rowOf as Pt, publishValue as Q, enqueue as Qn, celsius as Qt, Vacuum as R, every as Rn, fileAt as Rt, HumiditySensor as S, DISPOSE as Sn, setElectricity as St, Lock as T, currentRun as Tn, place as Tt, implement as U, Derived as Un, Illuminance as Ut, WhiteLight as V, Timer as Vn, Color as Vt, toggleAll as W, Failure as Wn, LightTemperature as Wt, orderOf as X, batch as Xn, Temperature as Xt, now$1 as Y, Watcher$1 as Yn, Speed as Yt, plain as Z, depends as Zn, TemperatureDifference as Zt, Device as _, host as _n, keep as _t, testsOf as a, kilowattHours as an, valueOf as ar, happened as at, Gate as b, onActivity as bn, looksAhead as bt, weather as c, metersPerSecond as cn, isCancelled as cr, namesFor as ct, BatteryPowered as d, perKilowattHour as dn, roomAs as dt, degrees as en, look as er, describeDevices as et, Blind as f, percent as fn, presence as ft, Cover as g, connect as gn, OwnKeep as gt, ContactSensor as h, watts as hn, startsEarly as ht, test as i, kilometersPerHour as in, untracked as ir, gone as it, RainSensor as j, observable as jn, belongsTo as jt, Plug as k, clock as kn, recalled as kt, AdjustableBlind as l, millimeters as ln, report as lr, arrange as lt, ColorLight as m, unpack as mn, learned as mt, noteMessage as n, fahrenheit as nn, settle as nr, deviceWith as nt, tryTest as o, kilowatts as on, freeze as or, hear as ot, Button as p, unitOf as pn, EarlyStart as pt, act as q, UnknownValueError as qn, Precipitation as qt, stepped as r, kelvin as rn, unknown as rr, devices as rt, setWeather as s, lux as sn, same as sr, idOf as st, expect as t, degreesFahrenheit as tn, refuseInComputed as tr, deviceAs as tt, Appliance as u, pack as un, floorAs as ut, DimmableLight as v, OwnReaction as vn, goOn as vt, LightSensor as w, Wait as wn, nextTime as wt, Heater as x, onError as xn, electricity as xt, Fan as y, rememberConditions as yn, laterOf as yt, Valve as z, listen as zn, files as zt };

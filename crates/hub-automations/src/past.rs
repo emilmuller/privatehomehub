@@ -20,7 +20,7 @@ use crate::{
     Around, Layout, Order,
     appliance::{is_appliance, made_of, see},
     claims::{Aspect, ByHand, are_same},
-    engine::{Do, Engine, OF_ALL, Recall, Shown, Told, WeatherHour, effect_of},
+    engine::{Do, Engine, OF_ALL, Prices, Recall, Shown, Told, WeatherHour, effect_of},
     time::Time,
     trial::OfTest,
 };
@@ -46,6 +46,8 @@ pub struct Past {
     pub place: Option<(f64, f64)>,
     /// How the weather was, in the order of the time.
     pub weather: Vec<WeatherHour>,
+    /// What electricity cost.
+    pub electricity: Prices,
     /// The rooms as they are today.
     pub layout: Layout,
     pub offset: Offset,
@@ -208,6 +210,7 @@ impl Play {
         see_appliances(&mut here);
         engine.take(Do::Place(past.place));
         engine.take(Do::Weather(past.weather.clone()));
+        engine.take(Do::Electricity(past.electricity.clone()));
         engine.take(Do::Arrange(past.layout.clone()));
         engine.take(Do::Hear(here.values().cloned().collect()));
         let mut since = past.since.clone();

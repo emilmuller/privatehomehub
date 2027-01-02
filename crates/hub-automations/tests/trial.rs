@@ -98,8 +98,8 @@ fn file(name: &str, code: &str) -> RuleFile {
         name: name.into(),
         version: "1".into(),
         code: format!(
-            "import {{ at, celsius, computed, expect, keep, millimeters, observable, Mode, percent, sun, tell, test, \
-             weather, whenever }} from \"home\";\n\
+            "import {{ at, celsius, computed, electricity, expect, keep, millimeters, observable, Mode, percent, \
+             perKilowattHour, sun, tell, test, weather, whenever }} from \"home\";\n\
              import {{ {uses} }} from \"devices\";\n{code}"
         ),
         devices,
@@ -251,6 +251,27 @@ test("The lamp is on while it's mild and dry, and off before it rains or when it
   expect(hallLamp.isOn());
   await home.setWeatherAsync({ temperature: celsius(-3) });
   expect(!hallLamp.isOn());
+});
+"#;
+    let tried = run(&[file("hall", code)]);
+    assert_eq!((tried.broken, tried.tests[0].problem.clone()), (Vec::new(), None));
+}
+
+#[test]
+fn a_test_can_choose_what_electricity_costs() {
+    let code = r#"
+keep(heaterPlug.isOn, () => electricity.isAmongCheapest("2 h"));
+keep(hallLamp.isOn, () => electricity.isExpensive());
+test("The water gets warm when electricity is cheap", async (home) => {
+  await home.waitAsync("1 min");
+  expect(heaterPlug.isOn());
+  const [dear, cheap] = [perKilowattHour(3), perKilowattHour(0.5)];
+  await home.setPricesAsync({ for: "5 h", price: dear }, { for: "3 h", price: cheap }, { price: perKilowattHour(1.5) });
+  expect(!heaterPlug.isOn() && hallLamp.isOn() && electricity.price() > cheap);
+  await home.waitAsync("6 h");
+  expect(heaterPlug.isOn() && !hallLamp.isOn());
+  await home.waitAsync("3 h");
+  expect(!heaterPlug.isOn());
 });
 "#;
     let tried = run(&[file("hall", code)]);

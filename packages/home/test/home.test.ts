@@ -4,13 +4,14 @@ import { afterEach, test } from "node:test";
 import {
   ago, celsius, computed, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
   Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Switch, toggleAll, watts, Temperature, type TemperatureSensor,
-  type BatteryPowered, type Borrowed, type ContactSensor, Device, expect, presence, tell, test as aTest, time, weather,
+  type BatteryPowered, type Borrowed, type ContactSensor, Device, electricity, expect, presence, tell, test as aTest, time, weather,
 } from "../src/index.ts";
 import {
   act, answer, arrange, borrow, borrowed, claims, coming, describeDevices, deviceAs, due, floorAs, gone, happened, hear, learned, lend, lent, lentNow, logged, namesFor, ordered, overview, published, recalled, recalls, roomAs, row, run, saved, stopFile,
   stepped, steps, tested, testsOf, told, tryTest, unheard, values,
 } from "./pretend.ts";
 import type { Row } from "../src/host.ts";
+import { setElectricity } from "../src/electricity.ts";
 import { setWeather } from "../src/weather.ts";
 
 afterEach(() => {
@@ -781,4 +782,64 @@ test("automations know the weather, and what the forecast says", (context) => {
   context.mock.timers.tick(HOUR);
   assert.equal(weather.isWet.ifUnknown("unknown"), "unknown");
   setWeather([]);
+});
+
+test("automations run in the hours when electricity is cheap", (context) => {
+  const HOUR = 3_600_000;
+  // Clocks at home are an hour ahead, so it's midnight there.
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 23 * HOUR });
+  const values = run("water", () => ({
+    atNight: computed(() => electricity.isAmongCheapest("3 h", { from: "22:00", until: "06:00" })),
+    allDay: computed(() => electricity.isAmongCheapest("2 h")),
+    washing: computed(() => electricity.isAmongCheapest("2 h", { from: "08:00", until: "16:00", inOneGo: true })),
+    atNightAhead: computed(() => electricity.isAmongCheapest("3 h", { from: "22:00", until: "06:00" })).ahead("24 h"),
+  }));
+  const hoursWith = (value: () => boolean, hours = 24) => {
+    const found: number[] = [];
+    for (let hour = 0; hour < hours; hour++) {
+      if (value()) found.push(hour);
+      context.mock.timers.tick(HOUR);
+    }
+    return found;
+  };
+  const prices = (from: number, all: readonly number[]) =>
+    all.map((price, index) => ({ from: (from + index) * HOUR, until: (from + index + 1) * HOUR, price }));
+
+  // Nobody knows what it costs, and the water gets warm anyway.
+  assert.throws(() => electricity.price(), /Price of electricity” is still unknown/);
+  assert.deepEqual([electricity.isCheap.ifUnknown(false), electricity.isExpensive.ifUnknown(false)], [false, false]);
+  assert.deepEqual(hoursWith(values.allDay), [0, 1]);
+
+  const day = [2, 2, 1, 0.5, 2, 2, 2, 3, 4, 4, 3, 1, 1.5, 0.9, 2, 3, 4, 5, 4, 3, 2, 2, 1, 1];
+  setElectricity({ currency: "NOK", prices: [...prices(47, day), ...prices(71, [1.5, 0.2, 0.3, 1.5, 1.5, 1.5, 1, 1])] });
+  assert.equal(`${electricity.price()}`, "2 NOK/kWh");
+  const levels: [number[], number[]] = [[], []];
+  const seen: [number[], number[], number[]] = [[], [], []];
+  for (let hour = 0; hour < 24; hour++) {
+    [electricity.isCheap, electricity.isExpensive].forEach((value, index) => void (value() && levels[index]!.push(hour)));
+    [values.atNight, values.allDay, values.washing].forEach((value, index) => void (value() && seen[index]!.push(hour)));
+    if (hour === 12) assert.deepEqual(values.atNightAhead().map(({ at }) => at / HOUR - 47), [22, 23, 25, 27]);
+    context.mock.timers.tick(HOUR);
+  }
+  assert.deepEqual(levels, [[2, 3, 11, 13, 22, 23], [7, 8, 9, 10, 15, 16, 17, 18, 19]]);
+  assert.deepEqual(seen, [[0, 2, 3, 22], [3, 13], [12, 13]]);
+  setElectricity({ prices: [] });
+});
+
+test("new prices change what is still to come, and not how long something runs", (context) => {
+  const HOUR = 3_600_000;
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 23 * HOUR });
+  const { boiler } = run("boiler", () => ({ boiler: computed(() => electricity.isAmongCheapest("4 h")) }));
+  const prices = (all: readonly number[]) =>
+    all.map((price, index) => ({ from: (23 + index) * HOUR, until: (24 + index) * HOUR, price }));
+  setElectricity({ prices: prices([1, 3, 3, 1, ...Array(20).fill(2)]) });
+  const on: number[] = [];
+  for (let hour = 0; hour < 24; hour++) {
+    // All hours that are over would have been the cheapest ones.
+    if (hour === 6) setElectricity({ prices: prices([1, 1, 1, 1, 1, 1, ...Array(16).fill(3), 2, 2]) });
+    if (boiler()) on.push(hour);
+    context.mock.timers.tick(HOUR);
+  }
+  assert.deepEqual(on, [0, 3, 4, 5]);
+  setElectricity({ prices: [] });
 });

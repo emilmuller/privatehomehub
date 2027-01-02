@@ -12,7 +12,8 @@ import { isVirtualDevice, rowNow, whereItHappens } from "./real.ts";
 import { keysOf } from "./rooms.ts";
 import { claimOf, offeredAs, rowOf } from "./state.ts";
 import { table, traitsOf, type Property } from "./table.ts";
-import { unitOf, type Percent, type Precipitation, type Speed, type Temperature } from "./units.ts";
+import { unitOf, type Percent, type Precipitation, type Price, type Speed, type Temperature } from "./units.ts";
+import { pricesUntil, setElectricity } from "./electricity.ts";
 import { setWeather } from "./weather.ts";
 
 /** A message that an automation has sent during a test. */
@@ -44,8 +45,20 @@ export interface TestHome {
    * `await home.setWeatherAsync({ for: "3 h" }, { precipitation: millimeters(2) })`.
    */
   setWeatherAsync(...weather: readonly TestWeather[]): Promise<void>;
+  /**
+   * What electricity costs from now on, one price after the other, and all of them are known already. This is expensive for two
+   * hours: `await home.setPricesAsync({ for: "2 h", price: perKilowattHour(3) }, { price: perKilowattHour(1) })`.
+   */
+  setPricesAsync(...prices: readonly TestPrice[]): Promise<void>;
   /** All messages so far, the newest last. None of them reaches anybody. */
   readonly messages: readonly Message[];
+}
+
+/** What a kilowatt-hour costs in a test. At the start, it's always the same. */
+export interface TestPrice {
+  /** How long it stays like that. The last one stays until the end. */
+  readonly for?: Time;
+  readonly price: Price;
 }
 
 /** Some weather in a test. What is left out is as it was at the start: 10 °C outside, dry, a light wind and some clouds. */
@@ -180,22 +193,33 @@ const home: TestHome = {
 
   setWeatherAsync(...weather) {
     now();
-    let from = Date.now();
-    const hours = weather.map((one, index) => {
-      if (one.for === undefined && index < weather.length - 1) throw new TypeError("Only the last weather can stay until the end. Say how long with `for`.");
-      const until = one.for === undefined ? from + FOREVER : from + milliseconds(one.for);
-      const hour = { ...MILD, ...inNumbers(one), from, until };
-      from = until;
-      return hour;
-    });
-    setWeather(hours);
+    setWeather(oneAfterTheOther(weather).map(({ one, ...span }) => ({ ...MILD, ...inNumbers(one), ...span })));
     return stepAsync({}, weather.map(inShort).join(", then "));
+  },
+
+  setPricesAsync(...prices) {
+    now();
+    const coming = oneAfterTheOther(prices).map(({ one, ...span }) => ({ ...span, price: one.price.perKilowattHour }));
+    setElectricity({ prices: [...pricesUntil(Date.now()), ...coming] });
+    const words = prices.map(({ for: time, price }) => `${price}${time === undefined ? "" : ` for ${time}`}`);
+    return stepAsync({}, `Electricity: ${words.join(", then ")}`);
   },
 
   get messages() {
     return now().messages;
   },
 };
+
+/** From when until when each of them holds. */
+function oneAfterTheOther<T extends { readonly for?: Time }>(all: readonly T[]): { one: T; from: number; until: number }[] {
+  let from = Date.now();
+  return all.map((one, index) => {
+    if (one.for === undefined && index < all.length - 1) throw new TypeError("Only the last one can stay until the end. Say how long with `for`.");
+    const span = { one, from, until: from + (one.for === undefined ? FOREVER : milliseconds(one.for)) };
+    from = span.until;
+    return span;
+  });
+}
 
 /** Longer than any test. */
 const FOREVER = milliseconds("30 days");

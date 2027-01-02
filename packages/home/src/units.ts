@@ -123,6 +123,23 @@ export class Energy extends Quantity {
   }
 }
 
+/** What the home pays in, such as `NOK`. */
+let currency = "";
+export const setCurrency = (to: string | undefined): void => void (currency = to ?? "");
+
+/** What electricity costs, in the money of the home: `perKilowattHour(1.5)`. */
+export class Price extends Quantity {
+  declare private readonly isPrice: true;
+
+  get perKilowattHour(): number {
+    return this.valueOf();
+  }
+
+  override toString(): string {
+    return currency ? `${round(this.valueOf(), 2)} ${currency}/kWh` : `${round(this.valueOf(), 2)} per kWh`;
+  }
+}
+
 /** How much light falls on a sensor: `lux(100)`. */
 export class Illuminance extends Quantity {
   declare private readonly isIlluminance: true;
@@ -207,6 +224,7 @@ export const percent = (number: number): Percent => new Percent(number);
 export const watts = (number: number): Power => new Power(number);
 export const kilowatts = (number: number): Power => new Power(number * 1000);
 export const kilowattHours = (number: number): Energy => new Energy(number);
+export const perKilowattHour = (number: number): Price => new Price(number);
 export const lux = (number: number): Illuminance => new Illuminance(number);
 export const metersPerSecond = (number: number): Speed => new Speed(number);
 export const kilometersPerHour = (number: number): Speed => new Speed(number / 3.6);
@@ -221,6 +239,7 @@ const WRITTEN: readonly (readonly [name: string, kind: new (number: never) => ob
   ["percent", Percent, "%"],
   ["power", Power, "W"],
   ["energy", Energy, "kWh"],
+  ["price", Price, "/kWh"],
   ["illuminance", Illuminance, "lx"],
   ["speed", Speed, "m/s"],
   ["precipitation", Precipitation, "mm"],
@@ -250,4 +269,5 @@ function inEach(value: unknown, change: (value: unknown) => unknown): unknown {
 }
 
 /** The unit of an amount, for whoever shows it. */
-export const unitOf = (value: unknown): string | undefined => WRITTEN.find(([, kind]) => value instanceof kind)?.[2];
+export const unitOf = (value: unknown): string | undefined =>
+  value instanceof Price ? `${currency}/kWh` : WRITTEN.find(([, kind]) => value instanceof kind)?.[2];

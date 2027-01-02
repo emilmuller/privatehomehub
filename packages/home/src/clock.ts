@@ -31,11 +31,20 @@ function whenShown(shown: number): number {
 const midnight = (shown: number): number => Math.floor(shown / DAY) * DAY;
 
 /** The next time that the clocks at home show this time of day. */
-function next(time: number, after: number): number {
+export function next(time: number, after: number): number {
   const today = midnight(shownAt(after));
   for (let day = 0; ; day++) {
     const found = whenShown(today + day * DAY + time);
     if (found > after) return found;
+  }
+}
+
+/** The last time that the clocks at home showed this time of day, in milliseconds after midnight. Now counts. */
+export function last(time: number, until: number): number {
+  const today = midnight(shownAt(until));
+  for (let day = 0; ; day--) {
+    const found = whenShown(today + day * DAY + time);
+    if (found <= until) return found;
   }
 }
 

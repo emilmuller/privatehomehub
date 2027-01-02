@@ -20,7 +20,11 @@ use rquickjs::{
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
-use crate::{Layout, engine::Told, time::Time};
+use crate::{
+    Layout,
+    engine::{Prices, Told},
+    time::Time,
+};
 
 /// Code that computes for longer without a break has lost its way.
 const LONGEST_THOUGHT: Duration = Duration::from_secs(5);
@@ -227,6 +231,8 @@ pub(crate) struct Before<'a> {
     pub place: &'a Value,
     /// A list, see `weather.ts`.
     pub weather: &'a Value,
+    /// See `electricity.ts`.
+    pub electricity: &'a Value,
     pub layout: &'a Layout,
     /// All devices that aren't made in this group.
     pub devices: &'a [Rc<News>],
@@ -320,6 +326,7 @@ impl Group {
         };
         group.take::<Value>("place", &json!([before.place]))?;
         group.take::<Value>("weather", &json!([before.weather]))?;
+        group.take::<Value>("electricity", &json!([before.electricity]))?;
         group.take::<Value>("arrange", &json!([before.layout]))?;
         for (file, lent) in before.lent {
             group.borrow(file, lent)?;
@@ -339,6 +346,7 @@ impl Group {
         let before = Before {
             place: &Value::Null,
             weather: &json!([]),
+            electricity: &json!(Prices::default()),
             layout: &Layout::default(),
             devices: &[],
             lent: &BTreeMap::new(),

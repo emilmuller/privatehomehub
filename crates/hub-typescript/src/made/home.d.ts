@@ -309,6 +309,138 @@ export declare const sun: {
   /** Happens each evening when it goes down. */
   sets: Event;
 };
+/** What all amounts can do. Compare them with <, >, <= and >=. */
+declare abstract class Amount {
+  #private;
+  constructor(number: number);
+  /** Whether this is the same amount. `===` compares two objects and is always false. */
+  equals(other: this): boolean;
+  /** So that < and > work. */
+  valueOf(): number;
+  abstract toString(): string;
+}
+/** An amount of something that can be added up. */
+declare abstract class Quantity extends Amount {
+  #private;
+  plus(other: this): this;
+  minus(other: this): this;
+  times(factor: number): this;
+}
+/** How warm something is: `celsius(20)` or `fahrenheit(68)`. */
+export declare class Temperature extends Amount {
+  private readonly isTemperature;
+  get celsius(): number;
+  get fahrenheit(): number;
+  plus(difference: TemperatureDifference): Temperature;
+  minus(difference: TemperatureDifference): Temperature;
+  /** How much warmer this is: `inside.differenceTo(outside)`. */
+  differenceTo(other: Temperature): TemperatureDifference;
+  toString(): string;
+}
+/** How much warmer or colder something is: `degrees(0.5)`. */
+export declare class TemperatureDifference extends Quantity {
+  private readonly isTemperatureDifference;
+  toString(): string;
+}
+/** How bright, how far open, how loud or how humid: `percent(60)`. */
+export declare class Percent extends Quantity {
+  private readonly isPercent;
+  get value(): number;
+  toString(): string;
+}
+/** How much electricity something takes right now: `watts(60)`. */
+export declare class Power extends Quantity {
+  private readonly isPower;
+  get watts(): number;
+  toString(): string;
+}
+/** How much electricity something has used: `kilowattHours(1.5)`. */
+export declare class Energy extends Quantity {
+  private readonly isEnergy;
+  get kilowattHours(): number;
+  toString(): string;
+}
+/** What electricity costs, in the money of the home: `perKilowattHour(1.5)`. */
+export declare class Price extends Quantity {
+  private readonly isPrice;
+  get perKilowattHour(): number;
+  toString(): string;
+}
+/** How much light falls on a sensor: `lux(100)`. */
+export declare class Illuminance extends Quantity {
+  private readonly isIlluminance;
+  get lux(): number;
+  toString(): string;
+}
+/** How fast something is, such as the wind: `metersPerSecond(10)` or `kilometersPerHour(36)`. */
+export declare class Speed extends Quantity {
+  private readonly isSpeed;
+  get metersPerSecond(): number;
+  get kilometersPerHour(): number;
+  toString(): string;
+}
+/** How much rain or snow falls, as the height of the water: `millimeters(2)`. */
+export declare class Precipitation extends Quantity {
+  private readonly isPrecipitation;
+  get millimeters(): number;
+  toString(): string;
+}
+/** How warm or cool white light is: `kelvin(2700)` is warm, `kelvin(5000)` is cool. */
+export declare class LightTemperature extends Amount {
+  private readonly isLightTemperature;
+  get kelvin(): number;
+  toString(): string;
+}
+/** A color of light: `color("#ff8800")`. */
+export declare class Color {
+  readonly hex: string;
+  constructor(hex: string);
+  equals(other: Color): boolean;
+  toString(): string;
+}
+export declare const celsius: (degrees: number) => Temperature;
+export declare const fahrenheit: (degrees: number) => Temperature;
+/** A difference in degrees Celsius. */
+export declare const degrees: (celsius: number) => TemperatureDifference;
+/** A difference in degrees Fahrenheit. */
+export declare const degreesFahrenheit: (fahrenheit: number) => TemperatureDifference;
+export declare const percent: (number: number) => Percent;
+export declare const watts: (number: number) => Power;
+export declare const kilowatts: (number: number) => Power;
+export declare const kilowattHours: (number: number) => Energy;
+export declare const perKilowattHour: (number: number) => Price;
+export declare const lux: (number: number) => Illuminance;
+export declare const metersPerSecond: (number: number) => Speed;
+export declare const kilometersPerHour: (number: number) => Speed;
+export declare const millimeters: (number: number) => Precipitation;
+export declare const kelvin: (number: number) => LightTemperature;
+export declare const color: (hex: string) => Color;
+interface CheapestOptions {
+  /** From this time of day on. Without it, it's the whole day from midnight to midnight. */
+  readonly from?: TimeOfDay;
+  readonly until?: TimeOfDay;
+  /** For what can't pause in between, such as a washing machine. */
+  readonly inOneGo?: boolean;
+}
+/**
+ * What electricity costs at home, with the grid fee and all taxes. Somebody has to say in Smart home > Electricity what the
+ * home pays. The prices of a day are known from the afternoon before:
+ *
+ *     keep(hotWater.isOn, () => electricity.isAmongCheapest("4 h", { from: "22:00", until: "06:00" }));
+ */
+export declare const electricity: {
+  /** What a kilowatt-hour costs now. Unknown while the hub doesn't know it. */
+  price: Readable<Price>;
+  /** Whether this hour is at least 10% cheaper than the day's average, and fewer than six hours of the day are cheaper. */
+  isCheap: Readable<boolean>;
+  /** Whether this hour is at least 10% above the day's average, and fewer than six hours of the day are more expensive. */
+  isExpensive: Readable<boolean>;
+  /**
+   * Whether it's now one of the cheapest hours, which are this long together. Each day has as many of them, also while nobody
+   * knows the prices. Then they are the first ones, so that the water still gets warm.
+   */
+  isAmongCheapest(time: Time, { from, until, inOneGo }?: CheapestOptions): boolean;
+};
 interface Keep extends Subscription {
   readonly label: string | undefined;
 }
@@ -405,105 +537,6 @@ type Named<W, O> = W extends Event<any> ? [options?: O] : [options: O & {
 export declare function whenever<W extends Trigger>(what: W, action: Action<W>, ...[options]: Named<W, WheneverOptions>): Reaction;
 /** Like `whenever`, but only a single time. */
 export declare function once<W extends Trigger>(what: W, action: Action<W>, ...[options]: Named<W, OnceOptions>): Reaction;
-/** What all amounts can do. Compare them with <, >, <= and >=. */
-declare abstract class Amount {
-  #private;
-  constructor(number: number);
-  /** Whether this is the same amount. `===` compares two objects and is always false. */
-  equals(other: this): boolean;
-  /** So that < and > work. */
-  valueOf(): number;
-  abstract toString(): string;
-}
-/** An amount of something that can be added up. */
-declare abstract class Quantity extends Amount {
-  #private;
-  plus(other: this): this;
-  minus(other: this): this;
-  times(factor: number): this;
-}
-/** How warm something is: `celsius(20)` or `fahrenheit(68)`. */
-export declare class Temperature extends Amount {
-  private readonly isTemperature;
-  get celsius(): number;
-  get fahrenheit(): number;
-  plus(difference: TemperatureDifference): Temperature;
-  minus(difference: TemperatureDifference): Temperature;
-  /** How much warmer this is: `inside.differenceTo(outside)`. */
-  differenceTo(other: Temperature): TemperatureDifference;
-  toString(): string;
-}
-/** How much warmer or colder something is: `degrees(0.5)`. */
-export declare class TemperatureDifference extends Quantity {
-  private readonly isTemperatureDifference;
-  toString(): string;
-}
-/** How bright, how far open, how loud or how humid: `percent(60)`. */
-export declare class Percent extends Quantity {
-  private readonly isPercent;
-  get value(): number;
-  toString(): string;
-}
-/** How much electricity something takes right now: `watts(60)`. */
-export declare class Power extends Quantity {
-  private readonly isPower;
-  get watts(): number;
-  toString(): string;
-}
-/** How much electricity something has used: `kilowattHours(1.5)`. */
-export declare class Energy extends Quantity {
-  private readonly isEnergy;
-  get kilowattHours(): number;
-  toString(): string;
-}
-/** How much light falls on a sensor: `lux(100)`. */
-export declare class Illuminance extends Quantity {
-  private readonly isIlluminance;
-  get lux(): number;
-  toString(): string;
-}
-/** How fast something is, such as the wind: `metersPerSecond(10)` or `kilometersPerHour(36)`. */
-export declare class Speed extends Quantity {
-  private readonly isSpeed;
-  get metersPerSecond(): number;
-  get kilometersPerHour(): number;
-  toString(): string;
-}
-/** How much rain or snow falls, as the height of the water: `millimeters(2)`. */
-export declare class Precipitation extends Quantity {
-  private readonly isPrecipitation;
-  get millimeters(): number;
-  toString(): string;
-}
-/** How warm or cool white light is: `kelvin(2700)` is warm, `kelvin(5000)` is cool. */
-export declare class LightTemperature extends Amount {
-  private readonly isLightTemperature;
-  get kelvin(): number;
-  toString(): string;
-}
-/** A color of light: `color("#ff8800")`. */
-export declare class Color {
-  readonly hex: string;
-  constructor(hex: string);
-  equals(other: Color): boolean;
-  toString(): string;
-}
-export declare const celsius: (degrees: number) => Temperature;
-export declare const fahrenheit: (degrees: number) => Temperature;
-/** A difference in degrees Celsius. */
-export declare const degrees: (celsius: number) => TemperatureDifference;
-/** A difference in degrees Fahrenheit. */
-export declare const degreesFahrenheit: (fahrenheit: number) => TemperatureDifference;
-export declare const percent: (number: number) => Percent;
-export declare const watts: (number: number) => Power;
-export declare const kilowatts: (number: number) => Power;
-export declare const kilowattHours: (number: number) => Energy;
-export declare const lux: (number: number) => Illuminance;
-export declare const metersPerSecond: (number: number) => Speed;
-export declare const kilometersPerHour: (number: number) => Speed;
-export declare const millimeters: (number: number) => Precipitation;
-export declare const kelvin: (number: number) => LightTemperature;
-export declare const color: (hex: string) => Color;
 /** A class that says what a device is. */
 type Kind<T extends Device = Device> = abstract new (...given: never[]) => T;
 /** A device at home. All kinds of devices have what is in here. */
@@ -845,8 +878,19 @@ interface TestHome {
    * `await home.setWeatherAsync({ for: "3 h" }, { precipitation: millimeters(2) })`.
    */
   setWeatherAsync(...weather: readonly TestWeather[]): Promise<void>;
+  /**
+   * What electricity costs from now on, one price after the other, and all of them are known already. This is expensive for two
+   * hours: `await home.setPricesAsync({ for: "2 h", price: perKilowattHour(3) }, { price: perKilowattHour(1) })`.
+   */
+  setPricesAsync(...prices: readonly TestPrice[]): Promise<void>;
   /** All messages so far, the newest last. None of them reaches anybody. */
   readonly messages: readonly Message[];
+}
+/** What a kilowatt-hour costs in a test. At the start, it's always the same. */
+interface TestPrice {
+  /** How long it stays like that. The last one stays until the end. */
+  readonly for?: Time;
+  readonly price: Price;
 }
 /** Some weather in a test. What is left out is as it was at the start: 10 °C outside, dry, a light wind and some clouds. */
 interface TestWeather {
@@ -894,4 +938,4 @@ export declare const weather: {
   /** How much of the sky is covered. */
   clouds: Readable<Percent>;
 };
-export type { AtOptions, Borrowed, Changed, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Message, Observable, ObservableMap, ObservableSet, OnceOptions, OnlyItsDevicesAndValuesCanBeUsedHere, People, Reaction, Readable, Room, RoomClimate, RunContext, Scope, Sign, State, Subscription, TestHome, TestOptions, TestWeather, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };
+export type { AtOptions, Borrowed, Changed, CheapestOptions, Computed, Devices, Event, FireableEvent, Floor, Keep, KeepOptions, Kind, Loaded, Message, Observable, ObservableMap, ObservableSet, OnceOptions, OnlyItsDevicesAndValuesCanBeUsedHere, People, Reaction, Readable, Room, RoomClimate, RunContext, Scope, Sign, State, Subscription, TestHome, TestOptions, TestPrice, TestWeather, Time, TimeOfDay, Trigger, Unknown, UntilOptions, ValueOptions, Weekday, WheneverOptions };

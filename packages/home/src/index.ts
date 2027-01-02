@@ -7,6 +7,7 @@ export {
 } from "../../observable/src/index.ts";
 export { ago } from "./ago.ts";
 export { at, sun, time, type AtOptions, type TimeOfDay, type Weekday } from "./clock.ts";
+export { electricity, type CheapestOptions } from "./electricity.ts";
 export { keep, type Keep, type KeepOptions } from "./keep.ts";
 export {
   AdjustableBlind, Appliance, BatteryPowered, Blind, Button, ColorLight, ContactSensor, Cover, Device, DimmableLight, Fan, Gate, Heater, HumiditySensor,
@@ -22,9 +23,9 @@ export { RoomThermostat, type RoomClimate } from "./room.ts";
 export type { Floor, Room } from "./rooms.ts";
 export { once, whenever } from "./when.ts";
 export type { State } from "./state.ts";
-export { expect, test, type Message, type TestHome, type TestOptions, type TestWeather } from "./tests.ts";
+export { expect, test, type Message, type TestHome, type TestOptions, type TestPrice, type TestWeather } from "./tests.ts";
 export {
   celsius, Color, color, degrees, degreesFahrenheit, Energy, fahrenheit, Illuminance, kelvin, kilometersPerHour, kilowattHours, kilowatts,
-  LightTemperature, lux, metersPerSecond, millimeters, Percent, percent, Power, Precipitation, Speed, Temperature, TemperatureDifference, watts,
+  LightTemperature, lux, metersPerSecond, millimeters, Percent, percent, perKilowattHour, Power, Precipitation, Price, Speed, Temperature, TemperatureDifference, watts,
 } from "./units.ts";
 export { weather } from "./weather.ts";

@@ -4,6 +4,7 @@ import { wake } from "./prelude.ts";
 import { recalled } from "./ago.ts";
 import { place } from "./clock.ts";
 import { learned } from "./early.ts";
+import { setElectricity } from "./electricity.ts";
 import { connect, overview, startFile, stopFile, stopFiles } from "./engine.ts";
 import type { Command, Host } from "./host.ts";
 import { borrow, borrowed, lend, lentNow } from "./others.ts";
@@ -17,7 +18,7 @@ import { setWeather } from "./weather.ts";
 export { Wait } from "../../observable/src/inside.ts";
 export { implement } from "./kinds.ts";
 export {
-  act, answered, arrange, borrow, borrowed, calledInCode, connect, describeDevices, deviceAs, floorAs, gone, happened, hear, learned, lend, lentNow, namesFor, overview, place, recalled, roomAs, setWeather, startFile, stepped, stopFile, testsOf, tryTest, wake, type Host, type Told,
+  act, answered, arrange, borrow, borrowed, calledInCode, connect, describeDevices, deviceAs, floorAs, gone, happened, hear, learned, lend, lentNow, namesFor, overview, place, recalled, roomAs, setElectricity, setWeather, startFile, stepped, stopFile, testsOf, tryTest, wake, type Host, type Told,
 };
 export type { Reason, RuleNow } from "./engine.ts";
 export { RULES } from "./file.ts";
@@ -44,6 +45,7 @@ const does = {
   act: (row: string, command: Command) => act(row, command),
   answered: (order: number, problem: string | null) => answered(order, problem ?? undefined),
   arrange, borrow, calledInCode, describeDevices, gone, happened, hear, learned, lend, lentNow, namesFor, overview, recalled, stepped, stopFiles, testsOf, tryTest, wake,
+  electricity: setElectricity,
   weather: setWeather,
   place: (to: { latitude: number; longitude: number } | null) => place.set(to ?? undefined),
 };

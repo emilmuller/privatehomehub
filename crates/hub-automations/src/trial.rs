@@ -16,7 +16,7 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
 
 use crate::{
-    Layout, Offset, Past, Then, Told, WeatherHour,
+    Layout, Offset, Past, PriceSpan, Prices, Then, Told, WeatherHour,
     appliance::{is_appliance, made_of, split_now},
     past::{Play, PlayedRow, obey},
 };
@@ -134,6 +134,7 @@ impl TestHome {
             then: Vec::new(),
             place: self.place,
             weather: vec![mild(day)],
+            electricity: Prices { currency: String::new(), prices: vec![always_the_same(day)] },
             layout: self.layout.clone(),
             offset: self.offset.clone(),
             saved: BTreeMap::new(),
@@ -147,6 +148,11 @@ impl TestHome {
 fn mild(from: i64) -> WeatherHour {
     let until = from + 30 * 24 * 60 * 60 * 1000;
     WeatherHour { from, until, temperature: 10., precipitation: 0., wind: 2., gusts: None, clouds: 50. }
+}
+
+/// What electricity costs until a test says something else.
+fn always_the_same(from: i64) -> PriceSpan {
+    PriceSpan { from, until: mild(from).until, price: 1. }
 }
 
 /// How a part of a device is when nobody does anything with it.
