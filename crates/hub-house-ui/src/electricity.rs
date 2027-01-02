@@ -157,7 +157,8 @@ impl ElectricityPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let prices = Prices::of(cx);
         cx.observe(&prices, |_, _, cx| cx.notify()).detach();
-        cx.observe(&House::of(cx), |_, _, cx| cx.notify()).detach();
+        let house = House::of(cx);
+        cx.observe(&house, |_, _, cx| cx.notify()).detach();
         Loaded::follow(
             cx,
             &[TOPIC],
