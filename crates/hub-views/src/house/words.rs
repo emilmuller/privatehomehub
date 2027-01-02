@@ -124,7 +124,10 @@ pub fn how(device: &Device, region: &Region) -> String {
             (Some("open") | None, Some(share)) if share < 99.5 && share > 0. => format!("{}% open", share.round()),
             _ => state(),
         },
-        DeviceKind::Media if device.details.needs_permission => "Waiting for permission".into(),
+        // What can be done without permission is more important.
+        DeviceKind::Media if device.details.needs_permission && device.details.plays.is_empty() => {
+            "Waiting for permission".into()
+        }
         DeviceKind::Media => match (&device.details.title, &device.details.by, device.state.as_deref()) {
             (_, _, Some("off" | "standby" | "idle") | None) => state(),
             (Some(title), Some(by), _) => format!("{title}, {by}"),
@@ -264,6 +267,7 @@ mod tests {
         assert_eq!(tv(json!({ "app": "Netflix" })), "Netflix");
         assert_eq!(tv(json!({ "app": "Netflix", "title": "Example", "by": "Someone" })), "Example, Someone");
         assert_eq!((tv(json!({})), tv(json!({ "needs_permission": true }))), ("On".into(), "Waiting for permission".into()));
+        assert_eq!(tv(json!({ "needs_permission": true, "plays": ["video"], "app": "Netflix" })), "Netflix");
     }
 
     #[test]

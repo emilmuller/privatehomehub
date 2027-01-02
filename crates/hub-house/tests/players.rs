@@ -3,8 +3,8 @@
 use std::{path::Path, time::Duration};
 
 use hub_house::SmartHome;
-use hub_house_line::{Medium, Row};
-use hub_protocol::house::{AskGraph, Command, ContactState, DeviceKind, Later, PAIR, PRESS, TYPE};
+use hub_house_line::{Cover, Medium, Row};
+use hub_protocol::house::{AskGraph, Command, ContactState, DeviceKind, Later, CODE, PAIR, PRESS, TYPE};
 use hub_tv::{
     Around,
     pretend::{self, Pretended},
@@ -30,6 +30,10 @@ impl Home {
         let own = home.clone();
         let live = tokio::spawn(async move { own.live_with_players(seen).await });
         Self { home, around, live }
+    }
+
+    fn dismissed(&self) -> Vec<bool> {
+        self.home.nearby(false).into_iter().map(|one| one.dismissed).collect()
     }
 
     fn nearby(&self) -> Vec<String> {
@@ -86,6 +90,10 @@ async fn a_tv_is_added_used_and_removed() {
     assert_eq!(home.nearby(), ["Living room TV", "Kitchen"]);
     let asks: Vec<bool> = home.home.nearby(false).into_iter().map(|one| one.asks).collect();
     assert_eq!(asks, [true, false], "only the TV has to be allowed on its screen");
+
+    // Nobody has to be told about the TV over and over again.
+    home.home.dismiss_nearby(&tv.found.id, true).unwrap();
+    assert_eq!(home.dismissed(), [true, false], "it can still be added");
 
     // Somebody in front of it allows it.
     let added = home.home.add_nearby(&tv.found.id).unwrap();
@@ -150,6 +158,7 @@ async fn a_tv_is_added_used_and_removed() {
     assert!(home.home.follow().0.iter().all(|row| row.name != "Big TV"));
     home.around.send_replace(around(&[&tv, &speaker]));
     soon(|| home.nearby().len() == 2).await;
+    assert_eq!(home.dismissed(), [true, false], "nobody removes one to be asked about it again");
     // Without what it gave before, it asks again. This time, nobody is there to allow it.
     home.home.add_nearby(&tv.found.id).unwrap();
     let row = home.until("Living room TV", |row| row.details.needs_permission).await;
@@ -182,6 +191,54 @@ async fn a_tv_shows_a_photo_of_the_hub() {
     home.until("Living room TV", |row| row.state.as_deref() == Some("playing")).await;
     home.home.play(inside(&row), None).await.unwrap();
     home.until("Living room TV", |row| row.state.as_deref() == Some("on")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_speaker_has_the_cover_of_what_it_plays() {
+    let folder = tempfile::tempdir().unwrap();
+    let speaker = pretend::sonos("Kitchen").await.unwrap();
+    let home = Home::open(folder.path(), around(&[&speaker]));
+    soon(|| home.nearby().len() == 1).await;
+    home.home.add_nearby(&speaker.found.id).unwrap();
+    home.until("Kitchen", |row| row.reachable).await;
+    let play = |title: &str| speaker.change(|now| (now.title, now.plays) = (title.into(), "PLAYING".into()));
+    play("Clair de lune");
+    let first = home.until("Kitchen", |row| row.details.cover.is_some()).await;
+    let cover = first.details.cover.unwrap();
+    let Cover::File(file) = home.home.cover(inside(&first), cover).await.unwrap() else { panic!("It's on the speaker") };
+    // The beginning of every JPEG file.
+    assert!(file.starts_with("/9j/"));
+
+    play("La mer");
+    home.until("Kitchen", |row| row.details.cover.is_some_and(|other| other != cover)).await;
+    assert!(home.home.cover(inside(&first), cover).await.is_err(), "it plays something else");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chromecast_with_google_tv_gets_a_remote_control() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut tv, cast) = (pretend::android("Cinema").await.unwrap(), pretend::cast("Cinema").await.unwrap());
+    (tv.found.also, tv.found.cast) = (vec![cast.found.id.clone()], Some(cast.found.address));
+    let home = Home::open(folder.path(), around(&[&cast]));
+    soon(|| home.nearby().len() == 1).await;
+    let added = home.home.add_nearby(&cast.found.id).unwrap();
+    let row = home.until("Cinema", |row| !row.details.plays.is_empty()).await;
+    assert!(!row.details.needs_permission && !row.can.iter().any(|can| can == PRESS));
+
+    // It says only now that it has a remote control as well. It stays the same device, and goes on working meanwhile.
+    home.around.send_replace(around(&[&tv]));
+    let row = home.until("Cinema", |row| row.details.needs_code).await;
+    assert_eq!((inside(&row), home.nearby().len()), (added.inside, 0));
+    let row = home.until("Cinema", |row| row.details.needs_code && !row.details.plays.is_empty()).await;
+    assert!(row.reachable && !row.details.shows_code && !row.can.iter().any(|can| can == CODE));
+    home.tell(&row, Command::new(PAIR)).await.unwrap();
+    let row = home.until("Cinema", |row| row.details.shows_code).await;
+    let code = tv.now.borrow().code.clone().unwrap();
+    home.tell(&row, Command::to(CODE, code)).await.unwrap();
+    let row = home.until("Cinema", |row| !row.details.buttons.is_empty()).await;
+    assert!(!row.details.needs_permission && !row.details.needs_code && !row.details.shows_code);
+    home.tell(&row, Command::to(PRESS, "up")).await.unwrap();
+    soon(|| tv.now.borrow().pressed == ["19"]).await;
 }
 
 #[test]

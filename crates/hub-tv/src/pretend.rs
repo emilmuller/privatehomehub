@@ -1,5 +1,8 @@
-//! A TV, a Chromecast and a speaker that exist only in this program. They speak the same languages as the real ones, for
+//! Two TVs, a Chromecast and a speaker that exist only in this program. They speak the same languages as the real ones, for
 //! tests and to try the remote control without a TV.
+
+mod android;
+mod lg;
 
 use std::{
     collections::BTreeMap,
@@ -35,6 +38,9 @@ use crate::{
     upnp::escaped,
 };
 
+pub use android::android;
+pub use lg::lg;
+
 const LOCAL: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const TOKEN: &str = "40213377";
 
@@ -58,6 +64,8 @@ pub struct Now {
     pub wants_text: bool,
     /// What somebody in front of the TV answers when it asks.
     pub allows: bool,
+    /// What it shows on its screen for whoever wants to connect.
+    pub code: Option<String>,
     /// A TV that was turned on a moment ago can't set its volume yet.
     pub is_ready: bool,
 }
@@ -77,6 +85,7 @@ impl Default for Now {
             typed: None,
             wants_text: false,
             allows: true,
+            code: None,
             is_ready: true,
         }
     }
@@ -149,8 +158,14 @@ async fn serve(listener: TcpListener, answer: impl Fn(Asked) -> (StatusCode, Str
                     headers: parts.headers.iter().map(|(name, value)| (name.to_string(), text(value))).collect(),
                     body: String::from_utf8_lossy(&body).into_owned(),
                 };
-                let (status, says) = answer(asked);
-                let mut answer = Response::new(Full::new(Bytes::from(says)));
+                let (status, says) = match asked.path.as_str() {
+                    PICTURE => (StatusCode::OK, Bytes::from_static(include_bytes!("cover.jpg"))),
+                    _ => {
+                        let (status, says) = answer(asked);
+                        (status, Bytes::from(says))
+                    }
+                };
+                let mut answer = Response::new(Full::new(says));
                 *answer.status_mut() = status;
                 answer.headers_mut().insert("sid", "uuid:pretended".parse().expect("it's a word"));
                 Ok::<_, Infallible>(answer)
@@ -172,6 +187,8 @@ async fn tell(callbacks: Arc<Mutex<Vec<String>>>, mut now: watch::Receiver<Now>)
     }
 }
 
+/// Where the cover of everything that they play is.
+const PICTURE: &str = "/cover.jpg";
 const VOLUME: &str = "RenderingControl";
 const TRANSPORT: &str = "AVTransport";
 
@@ -220,9 +237,10 @@ fn upnp(asked: &Asked, now: &watch::Sender<Now>, callbacks: &Mutex<Vec<String>>)
         "GetPositionInfo" => {
             let item = format!(
                 "<DIDL-Lite xmlns:dc=\"d\" xmlns:upnp=\"u\" xmlns=\"l\"><item><dc:title>{}</dc:title><dc:creator>{}\
-                 </dc:creator><upnp:albumArtURI>/picture.jpg</upnp:albumArtURI></item></DIDL-Lite>",
+                 </dc:creator><upnp:albumArtURI>{PICTURE}?of={}</upnp:albumArtURI></item></DIDL-Lite>",
                 escaped(&is.title),
-                escaped(&is.by)
+                escaped(&is.by),
+                escaped(&is.title)
             );
             says.extend([("TrackDuration", "0:03:20".into()), ("TrackMetaData", item), ("TrackURI", is.address)]);
         }
@@ -281,6 +299,8 @@ pub async fn sonos(name: &str) -> io::Result<Pretended> {
             address,
             description: Some(format!("http://{address}/xml/device_description.xml")),
             adapters: Vec::new(),
+            also: Vec::new(),
+            cast: None,
         },
         _serves: vec![lasting(serve(listener, answer)), lasting(tell(callbacks, now.subscribe()))],
         now,
@@ -334,6 +354,8 @@ pub async fn samsung(name: &str) -> io::Result<Pretended> {
             address,
             description: Some(format!("http://{address}/dmr")),
             adapters: vec!["64:1c:ae:00:00:01".into()],
+            also: Vec::new(),
+            cast: None,
         },
         _serves: vec![
             lasting(serve(listener, answer)),
@@ -446,6 +468,8 @@ pub async fn cast(name: &str) -> io::Result<Pretended> {
             address,
             description: None,
             adapters: Vec::new(),
+            also: Vec::new(),
+            cast: None,
         },
         _serves: vec![lasting(serves)],
         now,

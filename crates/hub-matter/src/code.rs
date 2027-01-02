@@ -39,6 +39,11 @@ impl std::fmt::Debug for Code {
 }
 
 impl Code {
+    /// Whether both have the same secret, because both are of the same device.
+    pub fn is_of_same_device(&self, other: &Self) -> bool {
+        self.passcode == other.passcode
+    }
+
     /// Reads what a QR code says (`MT:…`), or the 11 or 21 digits, with or without spaces and dashes.
     pub fn read(text: &str) -> Result<Self, CodeError> {
         let text = text.trim();

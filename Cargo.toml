@@ -23,6 +23,7 @@ hub-calls = { path = "crates/hub-calls" }
 hub-sockets = { path = "crates/hub-sockets" }
 hub-call-in = { path = "crates/hub-call-in" }
 hub-relay = { path = "crates/hub-relay" }
+hub-remote = { path = "crates/hub-remote" }
 hub-licenses = { path = "crates/hub-licenses" }
 hub-libraries = { path = "crates/hub-libraries" }
 hub-line = { path = "crates/hub-line" }
@@ -236,7 +237,7 @@ embedded-io-async = { version = "0.7.0", features = ["std"] }
 # The hub is a whole node of a Thread network: a router that devices register with. Built from C++ by its build script.
 openthread = { version = "0.5.0", default-features = false, features = ["rcp", "ftd", "srp-server", "border-router", "service", "slaac", "ecdsa", "netdata-publisher", "netdiag-client", "mesh-diag", "child-supervision", "ping-sender", "heap-int-65528", "log"] }
 # Speaks Matter with devices. A copy, see its CHANGES.md. It has no memory of its own, so its limits are chosen here.
-rs-matter = { path = "vendor/rs-matter/rs-matter", default-features = false, features = ["std", "log", "rustcrypto", "max-sessions-64", "max-exchanges-per-session-16", "case-resumption"] }
+rs-matter = { path = "vendor/rs-matter/rs-matter", default-features = false, features = ["std", "log", "rustcrypto", "max-fabrics-16", "max-sessions-64", "max-exchanges-per-session-16", "case-resumption", "persistent-subscriptions"] }
 peniko = "0.6.1"
 kurbo = "0.13.2"
 bytemuck = "1.25.2"

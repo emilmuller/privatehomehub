@@ -14,8 +14,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 use hub_protocol::{
     electricity::PriceSpan,
     house::{
-        AddDevice, Adding, AirReport, AskGraph, ByHand, Command, DeviceDetails, DeviceKind, Later, Layout, NewFirmware,
-        OldAppliance, OldAutomation, PreviewMessage, PreviewStep,
+        AddDevice, Adding, AirReport, AskGraph, ByHand, ChangeOtherApps, Command, DeviceDetails, DeviceKind, Later, Layout,
+        NewFirmware, OldAppliance, OldAutomation, OtherApps, PreviewMessage, PreviewStep,
     },
     weather::WeatherHour,
 };
@@ -64,6 +64,12 @@ pub enum Ask {
     },
     /// Adds one of them. The answer is an [`AddedNearby`](hub_protocol::house::AddedNearby).
     AddNearby { which: String },
+    /// Whether one of them is still suggested. The answer is empty.
+    DismissNearby {
+        which: String,
+        #[serde(default)]
+        dismissed: bool,
+    },
     /// Has a TV or speaker play something of the hub, and turns it on for that. Without a `medium`, it stops. The answer is
     /// empty, and comes when it plays.
     Play {
@@ -71,6 +77,9 @@ pub enum Ask {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         medium: Option<Medium>,
     },
+    /// The picture of what a TV or speaker plays, by the name that it has in the details of the device. The answer is a
+    /// [`Cover`].
+    Cover { device: Uuid, cover: Uuid },
     /// Has a device forget this home. The answer is a [`Removed`](hub_protocol::house::Removed).
     Remove { device: Uuid },
     /// Which software the devices have. The answer is a list of [`Software`].
@@ -92,6 +101,14 @@ pub enum Ask {
     /// A code with which another app can add a device as well. The answer is an
     /// [`Invitation`](hub_protocol::house::Invitation).
     Invite { device: Uuid },
+    /// How it stands with the other apps that use what is in the hub, and what to do differently about them. The answer is
+    /// an [`OtherAppsNow`].
+    OtherApps {
+        #[serde(default)]
+        change: ChangeOtherApps,
+    },
+    /// What those apps see from now on, also while the hub is gone. The answer is empty.
+    InOtherApps { rows: Vec<InOtherApps> },
     /// All files with rules that should run from now on, also while the hub is gone. The first one has the last word where
     /// several want something from one device. The answer is empty.
     Rules { files: Vec<RuleFile> },
@@ -183,6 +200,35 @@ pub struct Place {
     pub time_zone: Option<String>,
 }
 
+/// The picture of what is playing. The smart home gets it if it's on the device itself, and the hub if it's on the
+/// internet, because the smart home has nothing to do with that.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cover {
+    /// The whole file, in Base64.
+    File(String),
+    /// Where it is. The device has said that, so it can be any address.
+    Address(String),
+}
+
+/// A device that other apps see.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InOtherApps {
+    /// The key of its [`Row`].
+    pub row: String,
+    /// What people call it in the hub.
+    pub name: String,
+}
+
+/// The same as [`OtherApps`], and the devices by the keys of their rows.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OtherAppsNow {
+    #[serde(flatten)]
+    pub now: OtherApps,
+    #[serde(default)]
+    pub rows: Vec<String>,
+}
+
 /// The floors and rooms of the home, as people have named them in the hub.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -229,6 +275,8 @@ pub enum News {
     Adding { adding: Option<Adding> },
     /// Something is new in [`Ask::Nearby`].
     Nearby,
+    /// Something is new in [`Ask::OtherApps`].
+    OtherApps,
     /// Something is new in [`Ask::RulesNow`] about these files. Not more often than once a second.
     Rules { files: Vec<String> },
     /// Something is different about guests that only the smart home knows.

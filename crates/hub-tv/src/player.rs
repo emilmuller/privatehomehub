@@ -7,7 +7,10 @@ use tokio::{
     time::{Instant, timeout_at},
 };
 
-use crate::{Ear, Found, Order, Problem, Result, Says, Secret, State, Way, cast, http::Lasts, refused, renderer, samsung, sonos};
+use crate::{
+    Ear, Found, Order, Problem, Result, Says, Secret, State, Way, android, cast, http::Lasts, lg::Lg, refused, renderer,
+    samsung::Samsung, sonos, tv,
+};
 
 /// Presses of a button that wait for each other. Whoever holds one down gets ahead of the device otherwise.
 const MOST_WAITING: usize = 16;
@@ -111,7 +114,9 @@ async fn live(mut at: watch::Receiver<Found>, mut link: Link) {
         let found = at.borrow_and_update().clone();
         let begun = Instant::now();
         let ended = match found.way {
-            Way::Samsung => samsung::live(&mut at, &mut link).await,
+            Way::Samsung => tv::live::<Samsung>(&mut at, &mut link).await,
+            Way::Lg => tv::live::<Lg>(&mut at, &mut link).await,
+            Way::Android => android::live(&mut at, &mut link).await,
             Way::Cast => cast::live(&found, &mut link).await,
             Way::Sonos => sonos::live(&found, &mut link).await,
             Way::Renderer => renderer::live(&found, &mut link).await,

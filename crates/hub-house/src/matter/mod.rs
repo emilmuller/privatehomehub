@@ -3,6 +3,7 @@
 //! Everything here is worked out from what the device says it has, and not from a list of products. So a device that is
 //! made next year works as well, and one of a type that nobody has thought of still shows all that it says.
 
+mod bridged;
 mod button;
 mod color;
 mod face;
@@ -10,6 +11,7 @@ mod known;
 mod orders;
 mod values;
 
+pub use bridged::{bridged, wanted};
 pub use button::press;
 pub use face::{row_of_meter, rows};
 pub use known::{Identity, RUNS_FOR, Values};

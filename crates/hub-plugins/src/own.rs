@@ -16,7 +16,7 @@ use std::{
 use hub_home::Home;
 use hub_house_line::{Ask, Line, LineError, News, Row, call};
 use hub_live::{Live, To};
-use hub_protocol::house::{ADDING, Adding, Command, DeviceKind, NEARBY, NETWORK, OWN, inside_topic};
+use hub_protocol::house::{ADDING, Adding, Command, DeviceKind, NEARBY, NETWORK, OTHER_APPS, OWN, inside_topic};
 use parking_lot::{Mutex, RwLock};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -114,6 +114,11 @@ impl Own {
 
     pub fn adding(&self) -> Option<Adding> {
         self.adding.lock().clone()
+    }
+
+    /// Something is different about the other apps that use what is in the hub, or about what they see.
+    pub fn say_other_apps(&self) {
+        self.live.tell(To::Everyone, OTHER_APPS);
     }
 
     pub fn has_devices(&self) -> bool {
@@ -215,6 +220,10 @@ impl Own {
                 }
                 News::Nearby => {
                     self.live.tell(To::Everyone, NEARBY);
+                    Ok(())
+                }
+                News::OtherApps => {
+                    self.say_other_apps();
                     Ok(())
                 }
                 News::Rules { files } => {

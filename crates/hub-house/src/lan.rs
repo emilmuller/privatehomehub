@@ -3,14 +3,14 @@
 //! Thread network.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     future::pending,
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6},
 };
 
-use hub_matter::{Datagram, Pace, Place};
-use mdns_sd::{ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent};
+use hub_matter::{Datagram, Pace, Place, bridge::Service};
+use mdns_sd::{ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo};
 use tokio::{net::UdpSocket, sync::watch};
 
 use crate::house::{MATTER, Registered, WAITS};
@@ -29,9 +29,10 @@ pub(crate) struct Lan {
 }
 
 impl Lan {
-    /// A computer may have only one of the two kinds of addresses.
-    pub async fn open() -> io::Result<Self> {
-        let open = async |address: IpAddr| match UdpSocket::bind((address, OWN_PORT)).await {
+    /// At this port, or at any other one if another program has it. A computer may have only one of the two kinds of
+    /// addresses.
+    pub async fn open(port: u16) -> io::Result<Self> {
+        let open = async |address: IpAddr| match UdpSocket::bind((address, port)).await {
             Ok(socket) => Ok(socket),
             Err(_) => UdpSocket::bind((address, 0)).await,
         };
@@ -41,6 +42,11 @@ impl Lan {
             (Err(error), Err(_)) => Err(error),
             (six, four) => Ok(Self { six: six.ok(), four: four.ok() }),
         }
+    }
+
+    /// Where it hears.
+    pub fn port(&self) -> Option<u16> {
+        Some(self.six.as_ref().or(self.four.as_ref())?.local_addr().ok()?.port())
     }
 
     pub async fn send(&self, datagram: &Datagram) -> io::Result<()> {
@@ -131,6 +137,72 @@ fn worth(address: &SocketAddr) -> u8 {
         IpAddr::V6(ip) if ip.is_unique_local() => 1,
         IpAddr::V6(_) => 2,
         IpAddr::V4(_) => 3,
+    }
+}
+
+/// Says in the network that the hub is there as a device, for as long as this exists.
+pub(crate) struct Announcer {
+    daemon: ServiceDaemon,
+    port: u16,
+    /// By their full names.
+    said: BTreeMap<String, Service>,
+}
+
+impl Announcer {
+    pub fn new(port: u16) -> Result<Self, mdns_sd::Error> {
+        Ok(Self { daemon: ServiceDaemon::new()?, port, said: BTreeMap::new() })
+    }
+
+    /// From now on, this is everything.
+    pub fn say(&mut self, services: &[Service]) {
+        let mut before = std::mem::take(&mut self.said);
+        for service in services {
+            for (name, info) in self.infos(service) {
+                if before.remove(&name).as_ref() != Some(service)
+                    && let Err(error) = self.daemon.register(info)
+                {
+                    tracing::warn!(%error, "Other apps may not find the hub");
+                }
+                self.said.insert(name, service.clone());
+            }
+        }
+        for name in before.keys() {
+            let _ = self.daemon.unregister(name);
+        }
+    }
+
+    /// Who looks for a device looks for what its code says of it, and each such way is a registration of its own here. They
+    /// need names of their own for that, and a name only has to be one that nobody else has.
+    fn infos(&self, service: &Service) -> Vec<(String, ServiceInfo)> {
+        let host = format!("{}.local.", service.name.get(..16).unwrap_or(&service.name));
+        let details: Vec<_> = service.details.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+        let info = |number: usize, subtype: &str| {
+            let kind = match subtype {
+                "" => format!("{}.local.", service.kind),
+                subtype => format!("{subtype}._sub.{}.local.", service.kind),
+            };
+            let name = match (number, service.name.split_at_checked(service.name.len().saturating_sub(1))) {
+                (1.., Some((start, _))) if service.kind == WAITS => format!("{start}{number:X}"),
+                _ => service.name.clone(),
+            };
+            let info = ServiceInfo::new(&kind, &name, &host, "", self.port, details.as_slice()).ok()?;
+            Some((info.get_fullname().to_owned(), info.enable_addr_auto()))
+        };
+        // One with a home has only one of them, and there its name says everything.
+        let subtypes = service.subtypes.iter().map(String::as_str);
+        let all = subtypes.enumerate().filter_map(|(number, subtype)| info(number, subtype));
+        let all: Vec<_> = all.take(15).collect();
+        if all.is_empty() { info(0, "").into_iter().collect() } else { all }
+    }
+}
+
+impl Drop for Announcer {
+    fn drop(&mut self) {
+        // Each goodbye goes out before it ends.
+        for name in self.said.keys() {
+            let _ = self.daemon.unregister(name);
+        }
+        let _ = self.daemon.shutdown();
     }
 }
 

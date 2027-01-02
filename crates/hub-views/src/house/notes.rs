@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use hub_protocol::house::{Command, Danger, Device, DeviceKind, OWN, is_low, is_offline_with_appliance};
+use hub_protocol::house::{Command, Danger, Device, DeviceKind, Nearby, OWN, is_low, is_offline_with_appliance};
 use hub_words::{Region, many};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -42,6 +42,8 @@ pub enum Opens {
     Updates,
     /// The page with everything that the hub is connected with.
     Connections,
+    /// Where somebody adds a device.
+    Adding,
 }
 
 /// Such as `Kitchen window`. Many homes have more than one thing called “Window”.
@@ -191,6 +193,18 @@ pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
     notes
 }
 
+/// A TV or speaker that somebody could add, unless they have said no to it.
+pub fn note_of_nearby(nearby: &[Nearby]) -> Option<Note> {
+    let new: Vec<&Nearby> = nearby.iter().filter(|found| !found.dismissed).collect();
+    let words = match new.as_slice() {
+        [] => return None,
+        [one] => format!("New in your network: {}", one.name),
+        all => format!("{} in your network", many(all.len(), "new device", "new devices")),
+    };
+    let icon = if new.iter().any(|found| found.is_tv) { "tv" } else { "speaker" };
+    Some(Note { weight: Weight::Fine, icon, words, devices: Vec::new(), act: None, opens: Opens::Adding })
+}
+
 /// How warm it is in a room, or in all of them together. A freezer has a thermometer too, so whatever nobody would live
 /// in does not count.
 pub fn warmth(devices: &[&Device]) -> Option<(f64, String)> {
@@ -259,6 +273,23 @@ mod tests {
 
     use super::super::tests::device;
     use super::*;
+
+    #[test]
+    fn what_is_new_in_the_network_is_suggested_until_somebody_says_no() {
+        let found = |name: &str, is_tv: bool, dismissed: bool| -> Nearby {
+            serde_json::from_value(json!({
+                "id": name, "name": name, "maker": "", "model": "", "is_tv": is_tv, "dismissed": dismissed,
+            }))
+            .unwrap()
+        };
+        let said = |all: &[Nearby]| note_of_nearby(all).map(|note| (note.icon, note.words));
+        let (tv, speaker) = (found("Living room TV", true, false), found("Kitchen", false, false));
+        assert_eq!(said(&[]), None);
+        assert_eq!(said(&[speaker.clone()]), Some(("speaker", "New in your network: Kitchen".into())));
+        assert_eq!(said(&[tv, speaker.clone()]), Some(("tv", "2 new devices in your network".into())));
+        assert_eq!(said(&[found("Bedroom", true, true), speaker.clone()]), said(&[speaker]));
+        assert_eq!(said(&[found("Bedroom", true, true)]), None);
+    }
 
     #[test]
     fn what_matters_comes_first() {

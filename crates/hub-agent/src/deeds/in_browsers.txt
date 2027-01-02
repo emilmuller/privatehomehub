@@ -191,7 +191,7 @@ PUT /devices/{id}/name
 PUT,DELETE /electricity
 PUT /electricity/meter
 POST,DELETE /house/adding
-POST /house/nearby
+POST,PATCH /house/nearby
 POST /house/adding/{id}/air
 POST /house/appliances
 PATCH,DELETE /house/appliances/{id}
@@ -218,6 +218,7 @@ POST /house/schedules
 PUT /house/schedules/{id}
 POST /house/updates
 PATCH,DELETE /house/{id}
+DELETE /house/{id}/phone-remote
 POST /house/{id}/do
 POST,PATCH,DELETE /house/{id}/playing
 POST,DELETE /house/{id}/update

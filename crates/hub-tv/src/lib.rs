@@ -1,7 +1,7 @@
 //! TVs and speakers in the network at home, of any brand.
 //!
-//! Every brand has its own [`Way`] to talk with its devices, and each is a file here: [`samsung`], [`cast`] for everything
-//! with Google Cast, [`sonos`], and [`renderer`] for all others that understand UPnP, which most TVs do. They all say the
+//! Every brand has its own [`Way`] to talk with its devices, and each is a file here: [`samsung`], [`lg`], [`android`] for the
+//! many makers that build in Google TV, [`cast`] for everything else with Google Cast, [`sonos`], and [`renderer`] for all others that understand UPnP, which most TVs do. They all say the
 //! same things about themselves ([`State`]) and take the same [`Order`]s, so nobody else has to know which one it is. A new
 //! brand is one more file.
 //!
@@ -11,9 +11,12 @@
 //!
 //! Nothing here goes further than the network at home.
 
+mod android;
 mod cast;
 mod http;
+mod lg;
 mod look;
+mod packets;
 mod player;
 #[cfg(feature = "pretend")]
 pub mod pretend;
@@ -21,12 +24,13 @@ mod renderer;
 mod samsung;
 mod sonos;
 mod tls;
+mod tv;
 mod upnp;
 mod wake;
 
 use std::net::SocketAddr;
 
-pub use http::{Ear, own_address};
+pub use http::{Ear, own_address, picture};
 pub use look::{Around, look_around};
 pub use player::Player;
 use serde::{Deserialize, Serialize};
@@ -38,6 +42,10 @@ use zeroize::Zeroizing;
 pub enum Way {
     /// TVs of Samsung from 2016 on.
     Samsung,
+    /// TVs of LG with webOS, from 2014 on.
+    Lg,
+    /// TVs and boxes with Google TV or Android TV, such as those of Sony, Philips and TCL.
+    Android,
     /// Google Cast: Chromecasts, and the many TVs and speakers that have it built in.
     Cast,
     Sonos,
@@ -49,10 +57,22 @@ pub enum Way {
 }
 
 impl Way {
+    /// It can be controlled like with its remote control, and asks on its screen once whether this home may do that.
+    pub fn has_remote(self) -> bool {
+        matches!(self, Self::Samsung | Self::Lg | Self::Android)
+    }
+
+    /// It shows a code for that, and somebody has to enter it here.
+    pub fn has_code(self) -> bool {
+        self == Self::Android
+    }
+
     /// What people call it.
     pub fn name(self) -> &'static str {
         match self {
             Self::Samsung => "Samsung Smart TV",
+            Self::Lg => "LG webOS TV",
+            Self::Android => "Google TV",
             Self::Cast => "Google Cast",
             Self::Sonos => "Sonos",
             Self::Renderer => "UPnP",
@@ -79,6 +99,19 @@ pub struct Found {
     /// The addresses of its network adapters, which wake it when it's off. It may use Wi-Fi or a cable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adapters: Vec<String>,
+    /// The ids that it has in other ways, which can do less. Somebody may have added it as one of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
+    /// Where it listens for Google Cast, if that is one of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast: Option<SocketAddr>,
+}
+
+impl Found {
+    /// Whether it's the device with this id, whatever the way to it is now.
+    pub fn is(&self, id: &str) -> bool {
+        self.id == id || self.also.iter().any(|other| other == id)
+    }
 }
 
 /// How one is right now.
@@ -106,6 +139,8 @@ pub struct State {
     pub can: Vec<Can>,
     /// Somebody has to allow this home on its screen first.
     pub needs_permission: bool,
+    /// It shows a code for that, and waits until somebody enters it here.
+    pub shows_code: bool,
     /// The others that play the same, if it's in a group.
     pub with: Vec<String>,
 }
@@ -119,7 +154,7 @@ pub enum Plays {
     Nothing,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Can {
     On,
     Off,
@@ -160,6 +195,8 @@ pub enum Order {
     Show(Medium),
     /// Asks on its screen whether this home may control it.
     Ask,
+    /// What it shows there then, if it shows a code.
+    Code(String),
 }
 
 /// Something to look at or to listen to, at an address that the device can reach.
@@ -215,6 +252,13 @@ pub enum Problem {
     /// It says something that nobody here understands.
     #[error("It responds in an unexpected way: {0}")]
     Strange(String),
+}
+
+impl Problem {
+    /// Nothing, if the device is still there and has only said no.
+    pub(crate) fn unless_gone<T: Default>(self) -> Result<T> {
+        if matches!(self, Self::Silent | Self::Lost) { Err(self) } else { Ok(T::default()) }
+    }
 }
 
 pub(crate) type Result<T, E = Problem> = std::result::Result<T, E>;

@@ -8,14 +8,15 @@ use gpui_kit::{
     Role, SharedString, Task, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, CONNECTIONS, Go, Hit, Loaded, ModelPicker, OnDesktop, Reference, could_not_load, go_to,
-    go_to_and, is_on_desktop, keep_in, kept, show_on_desktop, show_on_desktop_words, words::since,
+    AccessChip, Account, AskHub, CONNECTIONS, Go, Hit, Loaded, ModelPicker, OnDesktop, Reference,
+    could_not_load, did_not_work, go_to, go_to_and, gone, is_on_desktop, keep_in, kept, show_on_desktop,
+    show_on_desktop_words, words::since,
 };
 use hub_client::{
     Session,
     protocol::{
         ai::AiUse,
-        house::{self as house_model, APPLIANCE, Device, DeviceKind, Floor, Layout},
+        house::{self as house_model, APPLIANCE, ChangeNearby, Device, DeviceKind, Floor, Layout, NEARBY, Nearby},
         plugins::{PLUGINS, Plugins},
         search::Named,
     },
@@ -28,7 +29,7 @@ use hub_ui::{
     with_list, with_title_sign,
 };
 use hub_views::{
-    house::{self, Note, Opens, Room, Weight, notes, notes_of_plugins, rooms},
+    house::{self, Note, Opens, Room, Weight, note_of_nearby, notes, notes_of_plugins, rooms},
     models,
 };
 use uuid::Uuid;
@@ -42,6 +43,7 @@ use crate::{
     electricity::{ELECTRICITY, ENERGY, ElectricityPage, Prices},
     heating, import,
     network::{HasNetwork, MESH, NetworkPage, THREAD_NETWORK},
+    other_apps::{self, OTHER_APPS},
     price_tile::has_price,
     scene::{self, scenes},
     signs,
@@ -80,6 +82,8 @@ pub struct HousePage {
     house: Entity<House>,
     /// Only administrators see them, and only they can do something about one that isn't connected.
     plugins: Loaded<Plugins>,
+    /// The TVs and speakers that somebody could add. Only for those who may.
+    nearby: Loaded<Vec<Nearby>>,
     /// In place of the others, everything about one of them.
     details: Option<Entity<Details>>,
     /// Instead of the devices, what the house does by itself.
@@ -138,11 +142,16 @@ impl HousePage {
                 let plugins = |session: Session| async move { session.plugins().await };
                 Loaded::follow(cx, &[PLUGINS], |this: &mut Self| &mut this.plugins, plugins);
             }
+            if add::may_add(cx) {
+                let nearby = |session: Session| async move { session.nearby(false).await };
+                Loaded::follow(cx, &[NEARBY], |this: &mut Self| &mut this.nearby, nearby);
+            }
             let keys = ListKeys::new("Rooms", cx);
             keys.focus(window, cx);
             Self {
                 house,
                 plugins: Loaded::Loading,
+                nearby: Loaded::Loading,
                 details: None,
                 with_automations: false,
                 automation: None,
@@ -187,6 +196,30 @@ impl HousePage {
         if let (Some(network), Some(device)) = (&self.network, device) {
             network.update(cx, |network, cx| network.show(device, cx));
         }
+        cx.notify();
+    }
+
+    /// Nobody wants to add what is in the network now.
+    fn dismiss_nearby(&mut self, cx: &mut Context<Self>) {
+        let Loaded::Ready(nearby) = &mut self.nearby else { return };
+        let new = nearby.iter_mut().filter(|found| !found.dismissed);
+        let ids: Vec<String> = new.map(|found| {
+            found.dismissed = true;
+            found.id.clone()
+        }).collect();
+        let change = |ids: Vec<String>, dismissed: bool| async move |session: Session| {
+            for id in ids {
+                session.change_nearby(&ChangeNearby { id, dismissed }).await?;
+            }
+            Ok(())
+        };
+        let session = Account::session(cx);
+        let (dismissed, back) = (change(ids.clone(), true)(session), change(ids, false));
+        cx.ask(dismissed, move |_, answer: Result<(), _>, cx| match answer {
+            Ok(()) => gone("You can still add it under “Add device”", back, cx),
+            Err(error) => did_not_work("Couldn't dismiss it.", &error, cx),
+        })
+        .detach();
         cx.notify();
     }
 
@@ -236,6 +269,10 @@ impl HousePage {
             let price = prices.read(cx).now().map(|now| SharedString::from(now.price));
             side_item("electricity", Icon::Named(ENERGY), ELECTRICITY, price, self.electricity.is_some(), cx)
                 .on_click(cx.listener(|this, _, _, cx| this.show_electricity(cx)))
+        });
+        let other_apps = other_apps::may_see(cx).then(|| {
+            side_item("other-apps", Icon::Named("apps"), OTHER_APPS, None, false, cx)
+                .on_click(|_, window, cx| other_apps::open(window, cx))
         });
         let mut rows: Vec<(Place, SharedString)> = vec![(Place::Everywhere, ALL.into())];
         let mut items: Vec<AnyElement> = Vec::new();
@@ -333,6 +370,7 @@ impl HousePage {
                 .children(automations)
                 .children(electricity)
                 .children(network)
+                .children(other_apps)
                 .children(items)
                 .child(div().flex_1().min_h(px(12.)))
                 .children(show),
@@ -479,7 +517,7 @@ impl HousePage {
             .children(heading)
             .children(readings(&key, &room.readings, cx))
             // Those that belong to no room are at the top of the page.
-            .children(id.and_then(|_| scenes(&room.scenes)))
+            .children(id.and_then(|_| scenes(&room.scenes, width)))
             .when(!room.tiles.is_empty(), |this| this.child(Tiles::new(key.clone(), of(&room.tiles)).as_wide_as(width)))
             .child(smooth(SharedString::from(format!("{key} unfolds"))).in_gap(px(10.)).children(rest))
             .children(more.map(|more| div().flex().child(more)))
@@ -544,12 +582,18 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
 }
 
 /// What is worth knowing, with what can be done about it right there.
-fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
+fn known(
+    notes: Vec<Note>,
+    all: &Rc<Vec<Device>>,
+    dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Option<Div> {
     let style = cx.style();
     let c = style.colors.clone();
     if notes.is_empty() {
         return None;
     }
+    let mut dismiss = Some(dismiss);
     let chips = notes.into_iter().enumerate().map(|(index, note)| {
         let devices: Vec<Device> = all.iter().filter(|device| note.devices.contains(&device.id)).cloned().collect();
         let listed = if note.opens == Opens::Devices { devices.clone() } else { Vec::new() };
@@ -563,11 +607,19 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
         });
         let opens = note.opens;
         let act_on = act_on.or((opens != Opens::Devices).then(|| {
-            Button::new(("do", index), "Show").kind(Kind::Subtle).on_click(move |_, window, cx| {
+            let label = if opens == Opens::Adding { "Add" } else { "Show" };
+            Button::new(("do", index), label).kind(Kind::Subtle).on_click(move |_, window, cx| {
                 cx.stop_propagation();
-                if opens == Opens::Connections { go_to(CONNECTIONS, cx) } else { update::open(window, cx) }
+                match opens {
+                    Opens::Connections => go_to(CONNECTIONS, cx),
+                    Opens::Adding => add::open(None, window, cx),
+                    _ => update::open(window, cx),
+                }
             })
         }));
+        let cross = (opens == Opens::Adding).then(|| dismiss.take()).flatten().map(|dismiss| {
+            Button::icon_only("dismiss-nearby", Icon::Close, "Dismiss").small().on_click(dismiss)
+        });
         let has_button = act_on.is_some();
         div()
             .id(("note", index))
@@ -596,7 +648,7 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
             })
             .child(signs::named(note.icon).size(px(20.)).flex_none())
             .child(div().min_w_0().truncate().text_strong(&style).child(note.words))
-            .children(act_on)
+            .child(div().flex().flex_none().items_center().gap(px(2.)).children(act_on).children(cross))
     });
     Some(div().flex().flex_wrap().gap(px(10.)).children(chips))
 }
@@ -910,7 +962,7 @@ impl HousePage {
         let (is_everywhere, has_floors) = (seen.place == Place::Everywhere, !layout.floors.is_empty());
         // These are at the top, so there may be nothing else that is in no room.
         let elsewhere = shown.iter().find(|room| room.id.is_none());
-        let scenes = elsewhere.and_then(|room| scenes(&room.scenes));
+        let scenes = elsewhere.and_then(|room| scenes(&room.scenes, seen.width));
         let has_more = |room: &Room<'_>| room.tiles.len() + room.readings.len() + room.more.len() > 0;
         let shown: Vec<_> = shown.into_iter().filter(|room| room.id.is_some() || has_more(room)).collect();
         // Rooms with little in them share a line, or most of the page would be empty.
@@ -949,7 +1001,12 @@ impl HousePage {
             let after = notes.iter().take_while(|note| note.weight != Weight::Fine).count();
             notes.splice(after..after, notes_of_plugins(&plugins.added));
         }
-        let known = known(notes, &all, cx);
+        if let (Place::Everywhere, Some(nearby)) = (seen.place, self.nearby.ready()) {
+            let after = notes.iter().take_while(|note| note.weight != Weight::Fine).count();
+            notes.splice(after..after, note_of_nearby(nearby));
+        }
+        let dismiss = cx.listener(|this, _: &ClickEvent, _, cx| this.dismiss_nearby(cx));
+        let known = known(notes, &all, dismiss, cx);
         div()
             .flex()
             .flex_col()
@@ -1146,6 +1203,8 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let has_network = HasNetwork::of(cx).read(cx).is_there() && has_all("thread network mesh health");
     let network =
         has_network.then(|| Hit::new(Icon::Named(MESH), THREAD_NETWORK, "Smart home", |_, cx| show_network(None, cx)));
+    let other_apps = (other_apps::may_see(cx) && has_all("other apps apple home google home amazon alexa smartthings matter bridge"))
+        .then(|| Hit::new(Icon::Named("apps"), OTHER_APPS, "Smart home", |window, cx| other_apps::open(window, cx)));
     let prices = Prices::of(cx).read(cx);
     let is_about_prices = has_all("electricity price power energy use cost");
     let electricity = (is_about_prices && prices.is_there(cx)).then(|| {
@@ -1157,7 +1216,7 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         let id = one.id;
         Hit::new(Icon::Named(AUTOMATION), one.name.clone(), "Automation", move |_, cx| show_automation(id, cx))
     });
-    Task::ready(places.into_iter().chain(electricity).chain(network).chain(devices).chain(automations).collect())
+    Task::ready(places.into_iter().chain(electricity).chain(network).chain(other_apps).chain(devices).chain(automations).collect())
 }
 
 /// A device with its room or the lamp that it controls, and how it is now.

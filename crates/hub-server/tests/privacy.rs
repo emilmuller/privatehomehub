@@ -1549,6 +1549,7 @@ const WITHOUT_IDS: &[&str] = &[
     // A new device has no owner, and neither has its software.
     "/house/adding",
     "/house/nearby",
+    "/house/other-apps",
     "/house/updates",
     // Everyone at home sees all floors, and what the home pays for electricity.
     "/house/floors",

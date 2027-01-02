@@ -114,14 +114,24 @@ pub fn remove(automation: Uuid, name: &str, window: &mut Window, cx: &mut App) {
     Sure::ask(format!("Remove “{name}”?"), words, "Remove", "Cancel", act, window, cx);
 }
 
-/// All scenes of one place beside each other.
-pub fn scenes(devices: &[&Device]) -> Option<Div> {
-    (!devices.is_empty()).then(|| named_scenes(devices.iter().map(|device| ((*device).clone(), device.name.clone()))))
+/// All scenes of one place beside each other, where there is so much `width`.
+pub fn scenes(devices: &[&Device], width: f32) -> Option<Div> {
+    /// On a phone, most of them would have a line for themselves.
+    const PHONE: f32 = 480.;
+    if devices.is_empty() {
+        return None;
+    }
+    let scenes = devices.iter().map(|device| ((*device).clone(), device.name.clone()));
+    if width >= PHONE {
+        return Some(named_scenes(scenes));
+    }
+    let scenes = scenes.map(|(device, name)| Scene { device, name, is_in_grid: true });
+    Some(div().grid().grid_cols(2).gap(px(10.)).children(scenes))
 }
 
 /// The same with other names, such as without that of the device on whose page they are.
 pub fn named_scenes(scenes: impl IntoIterator<Item = (Device, String)>) -> Div {
-    let scenes = scenes.into_iter().map(|(device, name)| Scene { device, name });
+    let scenes = scenes.into_iter().map(|(device, name)| Scene { device, name, is_in_grid: false });
     div().flex().flex_wrap().gap(px(10.)).children(scenes)
 }
 
@@ -130,12 +140,14 @@ pub fn named_scenes(scenes: impl IntoIterator<Item = (Device, String)>) -> Div {
 struct Scene {
     device: Device,
     name: String,
+    /// Then it's as wide as the others, and a long name gets a second line.
+    is_in_grid: bool,
 }
 
 impl RenderOnce for Scene {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         const ICON: Pixels = px(34.);
-        let (device, name) = (Rc::new(self.device), self.name);
+        let (device, name, is_in_grid) = (Rc::new(self.device), self.name, self.is_in_grid);
         let (style, id) = (cx.style(), named("scene", device.id));
         let c = &style.colors;
         let done = window.use_keyed_state((ElementId::from(id.clone()), "done"), cx, |_, _| 0_usize);
@@ -172,6 +184,7 @@ impl RenderOnce for Scene {
             .flex()
             .items_center()
             .gap(px(10.))
+            .min_w_0()
             .min_h(px(50.))
             .pl(px(8.))
             .pr(px(6.))
@@ -181,8 +194,8 @@ impl RenderOnce for Scene {
             .when(is_on, |this| this.bg(c.accent.opacity(0.1)))
             .when_some(says, |this, says| this.tooltip(move |window, cx| Tooltip::new(says.clone()).build(window, cx)))
             .child(icon)
-            .child(div().text_strong(&style).child(name))
-            .child(div().opacity(0.35).group_hover(id, |this| this.opacity(1.)).child(more))
+            .child(div().text_strong(&style).when(is_in_grid, |this| this.flex_1().min_w_0().line_clamp(2)).child(name))
+            .child(div().flex_none().opacity(0.35).group_hover(id, |this| this.opacity(1.)).child(more))
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
                 menu(&menued, MenuOn::Tile, event.position, window, cx);

@@ -192,6 +192,7 @@ fn rest(row: &mut Row) {
     }
     let details = &mut row.details;
     (details.app, details.title, details.by, details.album) = (None, None, None, None);
+    details.cover = None;
     details.is_muted = details.is_muted.map(|_| false);
     details.power = details.power.map(|_| 0.);
     details.battery = details.battery.map(|_| 100.);

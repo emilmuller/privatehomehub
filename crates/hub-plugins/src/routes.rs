@@ -1,7 +1,11 @@
 use axum::{
     Json, Router,
     extract::{FromRef, Path, Query, State},
-    http::StatusCode,
+    http::{
+        StatusCode,
+        header::{CACHE_CONTROL, CONTENT_TYPE},
+    },
+    response::IntoResponse,
     routing::{get, patch, post},
 };
 use hub_home::Doer;
@@ -10,9 +14,9 @@ use hub_protocol::{
     changes::DeletedBy,
     children::{ChildArea, Lasts},
     house::{
-        AddDevice, AddNearby, AddedNearby, Adding, AirReport, AirTasks, AskAir, AskGraph, ChangeAppliance, ChangeDevice, ChangeFloor,
-        ChangeRoom, Device, Floor, Graph, Inside, Invitation, Layout, Nearby, NewAppliance, NewFloor, NewRoom, Removed, Room,
-        ThreadNetwork, UseDevice,
+        AddDevice, AddNearby, AddedNearby, Adding, AirReport, AirTasks, AskAir, AskGraph, ChangeAppliance, ChangeDevice,
+        ChangeFloor, ChangeNearby, ChangeOtherApps, ChangeRoom, Device, Floor, Graph, Inside, Invitation, Layout, Nearby, NewAppliance,
+        NewFloor, NewRoom, OtherApps, Removed, Room, ThreadNetwork, UseDevice,
     },
     plugins::{BuildPlugin, ChangePlugin, NewPlugin, PluginProgram, Plugins as List, Step},
 };
@@ -39,7 +43,8 @@ pub fn router(gate: Gate, plugins: Plugins) -> Router {
         .route("/house/floors/{id}", patch(change_floor).delete(remove_floor))
         .route("/house/appliances", post(add_appliance))
         .route("/house/appliances/{id}", patch(change_appliance).delete(remove_appliance))
-        .route("/house/nearby", get(nearby).post(add_nearby))
+        .route("/house/nearby", get(nearby).post(add_nearby).patch(change_nearby))
+        .route("/house/other-apps", get(other_apps).patch(change_other_apps))
         .route("/house/adding", get(adding).post(add_device).delete(stop_adding))
         .route("/house/adding/{id}/air", get(air_tasks).post(air_heard))
         .route("/house/network", get(thread_network))
@@ -50,6 +55,7 @@ pub fn router(gate: Gate, plugins: Plugins) -> Router {
         .route("/house/{id}/do", post(use_device))
         .route("/house/{id}/inside", get(inside))
         .route("/house/{id}/graph", get(graph))
+        .route("/house/{id}/cover/{cover}", get(cover))
         .route("/plugins", get(list).post(add))
         .route("/plugins/build", post(build))
         .route("/plugins/{id}", post(change).delete(remove))
@@ -86,6 +92,16 @@ async fn change_device(
 
 async fn inside(State(plugins): State<Plugins>, _: SignedIn, Path(id): Path<Uuid>) -> Reply<Inside> {
     Ok(Json(plugins.inside(id).await?))
+}
+
+/// The same name always means the same picture, so an app needs it only once.
+async fn cover(
+    State(plugins): State<Plugins>,
+    _: SignedIn,
+    Path((id, cover)): Path<(Uuid, Uuid)>,
+) -> Result<impl IntoResponse, ApiError> {
+    let picture = plugins.cover(id, cover).await?;
+    Ok(([(CONTENT_TYPE, "image/jpeg"), (CACHE_CONTROL, "private, max-age=86400")], picture))
 }
 
 #[derive(Deserialize)]
@@ -201,9 +217,35 @@ async fn nearby(
     Ok(Json(plugins.nearby(looks).await?))
 }
 
+async fn change_nearby(
+    State(plugins): State<Plugins>,
+    me: SignedIn,
+    Body(change): Body<ChangeNearby>,
+) -> Result<StatusCode, ApiError> {
+    is_adult(&me)?;
+    plugins.change_nearby(change).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn add_nearby(State(plugins): State<Plugins>, me: SignedIn, Body(new): Body<AddNearby>) -> Reply<AddedNearby> {
     is_adult(&me)?;
     Ok(Json(plugins.add_nearby(new).await?))
+}
+
+/// Without the code for adding another one, which only whoever asks for one gets.
+async fn other_apps(State(plugins): State<Plugins>, me: SignedIn) -> Reply<OtherApps> {
+    is_adult(&me)?;
+    let now = plugins.other_apps(ChangeOtherApps::default()).await?;
+    Ok(Json(OtherApps { invitation: None, ..now }))
+}
+
+async fn change_other_apps(
+    State(plugins): State<Plugins>,
+    me: SignedIn,
+    Body(change): Body<ChangeOtherApps>,
+) -> Reply<OtherApps> {
+    is_adult(&me)?;
+    Ok(Json(plugins.other_apps(change).await?))
 }
 
 async fn adding(State(plugins): State<Plugins>, _: SignedIn) -> Json<Option<Adding>> {

@@ -18,6 +18,7 @@ hub-house-line.workspace = true
 hub-icons.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
+hub-media.workspace = true
 hub-migrations.workspace = true
 hub-notice.workspace = true
 hub-postgres.workspace = true

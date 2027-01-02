@@ -21,6 +21,7 @@ use hub_messages::Messages;
 use hub_papers::Reader;
 use hub_postgres::Engine;
 use hub_posts::Posts;
+use hub_remote::Remotes;
 use hub_screens::Screens;
 use hub_search_models::Models;
 use hub_sources::Sources;
@@ -88,6 +89,7 @@ pub async fn begin(
     });
     jobs.keep("Smart home", app.electricity.clone(), ElectricityService::keep_up);
     jobs.keep("Smart home", app.electricity.clone(), ElectricityService::tell_smart_home);
+    jobs.keep("Smart home", app.remotes.clone(), Remotes::keep_up);
     jobs.keep("Mail", app.mail.clone(), Mail::work);
     jobs.keep("Posts", app.posts.clone(), Posts::work);
     jobs.keep("Photos", app.sources.clone(), Sources::work);

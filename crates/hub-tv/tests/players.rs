@@ -178,3 +178,110 @@ async fn one_that_is_gone_comes_back() {
     let wait = until(&mut says, |state| state.volume == Some(70.));
     timeout(Duration::from_secs(20), wait).await.expect("it isn't found again");
 }
+
+#[tokio::test]
+async fn a_tv_of_lg_is_allowed_used_and_turned_off_and_on() {
+    let tv = pretend::lg("Bedroom").await.unwrap();
+    let (player, mut says) = connect(&tv, None).await;
+    let first = until(&mut says, |_| true).await;
+    assert!(first.needs_permission && first.is_on == Some(true) && first.buttons.is_empty());
+    tv.change(|now| now.allows = false);
+    assert!(player.order(Order::Ask).await.unwrap_err().to_string().contains("denied"));
+    tv.change(|now| now.allows = true);
+    player.order(Order::Ask).await.unwrap();
+    let secret = async {
+        loop {
+            if let Some(Says::Secret(Some(secret))) = says.recv().await {
+                return secret;
+            }
+        }
+    };
+    timeout(Duration::from_secs(5), secret).await.expect("it gives no secret");
+    let on = until(&mut says, |state| state.can.contains(&Can::App)).await;
+    assert_eq!((on.apps.join(", "), on.sources.join(", ")), ("Netflix, YouTube".to_owned(), "TV, HDMI 1".to_owned()));
+    assert_eq!((on.volume, on.is_muted), (Some(20.), Some(false)));
+    assert!(!on.needs_permission && on.can.contains(&Can::Show));
+
+    for button in [Button::Up, Button::VolumeUp] {
+        player.order(Order::Press(button)).await.unwrap();
+    }
+    until(&mut says, |state| state.volume == Some(21.)).await;
+    player.order(Order::Volume(12.4)).await.unwrap();
+    until(&mut says, |state| state.volume == Some(12.)).await;
+    player.order(Order::Source("HDMI 1".into())).await.unwrap();
+    until(&mut says, |state| state.source.as_deref() == Some("HDMI 1") && state.app.is_none()).await;
+    player.order(Order::App("Netflix".into())).await.unwrap();
+    until(&mut says, |state| state.app.as_deref() == Some("Netflix") && state.source.is_none()).await;
+    player.order(Order::Press(Button::Ok)).await.unwrap();
+    until(&mut says, |state| state.can.contains(&Can::Type)).await;
+    player.order(Order::Type("Ålesund".into())).await.unwrap();
+    assert_eq!(tv.now.borrow().typed.as_deref(), Some("Ålesund"));
+    assert_eq!(tv.now.borrow().pressed, ["UP", "VOLUMEUP", "ENTER"]);
+
+    player.order(Order::Off).await.unwrap();
+    let off = until(&mut says, |state| state.is_on == Some(false)).await;
+    assert_eq!((off.can, off.buttons), (vec![Can::On], vec![]));
+    player.order(Order::App("YouTube".into())).await.unwrap();
+    let on = until(&mut says, |state| state.app.as_deref() == Some("YouTube")).await;
+    assert_eq!(on.is_on, Some(true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tv_with_google_tv_is_connected_with_its_code() {
+    let (mut tv, cast) = (pretend::android("Cinema").await.unwrap(), pretend::cast("Cinema").await.unwrap());
+    tv.found.cast = Some(cast.found.address);
+    let (player, mut says) = connect(&tv, None).await;
+    // What goes through Google Cast works for everybody at home.
+    let first = until(&mut says, |state| state.can.contains(&Can::Show)).await;
+    assert!(first.needs_permission && !first.shows_code && first.buttons.is_empty());
+    player.order(Order::Volume(40.)).await.unwrap();
+    until(&mut says, |state| state.volume == Some(40.)).await;
+    assert!(player.order(Order::Press(Button::Up)).await.unwrap_err().to_string().contains("allow"));
+    assert!(player.order(Order::Code("12AB34".into())).await.unwrap_err().to_string().contains("doesn't show a code"));
+
+    player.order(Order::Ask).await.unwrap();
+    until(&mut says, |state| state.shows_code).await;
+    let code = tv.now.borrow().code.clone().unwrap();
+    // Somebody can correct a wrong one.
+    assert!(player.order(Order::Code("00".into())).await.unwrap_err().to_string().contains("six characters"));
+    let first = u8::from_str_radix(&code[..2], 16).unwrap();
+    let wrong = format!("{:02X}{}", first ^ 1, &code[2..]);
+    assert!(player.order(Order::Code(wrong)).await.unwrap_err().to_string().contains("isn't the code"));
+    assert_eq!(tv.now.borrow().code.as_ref(), Some(&code));
+    player.order(Order::Code(code.to_lowercase())).await.unwrap();
+    let secret = async {
+        loop {
+            if let Some(Says::Secret(Some(secret))) = says.recv().await {
+                return secret;
+            }
+        }
+    };
+    let secret = timeout(Duration::from_secs(5), secret).await.expect("it gives no secret");
+    let on = until(&mut says, |state| !state.buttons.is_empty()).await;
+    assert_eq!((on.is_on, on.apps.join(", ").as_str()), (Some(true), "Netflix, YouTube"));
+    assert!(!on.needs_permission && !on.shows_code && on.can.contains(&Can::Show) && !on.can.contains(&Can::Type));
+
+    player.order(Order::Press(Button::Up)).await.unwrap();
+    player.order(Order::Hold(Button::Home)).await.unwrap();
+    player.order(Order::App("Netflix".into())).await.unwrap();
+    until(&mut says, |state| state.app.as_deref() == Some("Netflix")).await;
+    player.order(Order::Press(Button::Ok)).await.unwrap();
+    until(&mut says, |state| state.can.contains(&Can::Type)).await;
+    player.order(Order::Type("Ålesund 🎿".into())).await.unwrap();
+    timeout(Duration::from_secs(5), tv.now.subscribe().wait_for(|now| now.typed.is_some())).await.unwrap().unwrap();
+    assert_eq!(tv.now.borrow().typed.as_deref(), Some("Ålesund 🎿"));
+    assert_eq!(tv.now.borrow().pressed, ["19", "3 begins", "3 ends", "23"]);
+
+    player.order(Order::Off).await.unwrap();
+    until(&mut says, |state| state.is_on == Some(false)).await;
+    player.order(Order::On).await.unwrap();
+    until(&mut says, |state| state.is_on == Some(true)).await;
+
+    // It knows this home from now on, and another one with the same name has to be allowed first.
+    drop(player);
+    let (_player, mut says) = connect(&tv, Some(secret.reveal())).await;
+    until(&mut says, |state| !state.buttons.is_empty()).await;
+    let other = pretend::android("Cinema").await.unwrap();
+    let (_player, mut says) = connect(&other, Some("{}")).await;
+    until(&mut says, |state| state.needs_permission).await;
+}

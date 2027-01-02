@@ -1,5 +1,6 @@
 //! TVs and speakers that the hub reaches over the network at home.
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -17,10 +18,14 @@ pub const HOLD: &str = "hold";
 pub const TYPE: &str = "type";
 /// Has a TV ask on its screen whether this home may control it.
 pub const PAIR: &str = "pair";
+/// Gives a TV the code that it shows on its screen for that, see [`DeviceDetails::shows_code`].
+///
+/// [`DeviceDetails::shows_code`]: super::DeviceDetails::shows_code
+pub const CODE: &str = "code";
 
 /// What somebody does all the time with a remote control, and what nobody has to find in a history. Typed text could be a
 /// password.
-pub const IN_PASSING: [&str; 4] = [PRESS, HOLD, TYPE, PAIR];
+pub const IN_PASSING: [&str; 5] = [PRESS, HOLD, TYPE, PAIR, CODE];
 
 /// A TV or a speaker in the network that isn't in the smart home yet.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,6 +41,16 @@ pub struct Nearby {
     /// It asks on its screen whether this home may control it, so somebody has to be there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asks: bool,
+    /// Somebody has said that the home doesn't need it. It can still be added.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dismissed: bool,
+}
+
+/// Whether one of them is still suggested.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeNearby {
+    pub id: String,
+    pub dismissed: bool,
 }
 
 /// One that is in the smart home now.
@@ -94,4 +109,18 @@ pub struct Playing {
     /// Which file is there now, for whoever has started it. Others may not be allowed to see it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<Uuid>,
+}
+
+/// The topic that says that there is another [`PhoneRemote`], or one less.
+pub const PHONE_REMOTES: &str = "house/phone-remotes";
+
+/// What a phone at home opens the remote control of a TV or a speaker with, in its browser and without an account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneRemote {
+    /// Whoever has this can use the device at home, like with the remote control that came with it.
+    pub address: String,
+    pub since: Timestamp,
+    /// When a phone opened it last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_at: Option<Timestamp>,
 }

@@ -73,6 +73,9 @@ impl SmartHome {
             Ok(code) => code,
             Err(error) => return refused(error.to_string()),
         };
+        if self.0.bridged.is_own(&code) {
+            return refused("This is the code of your hub. Enter it in the other app, such as Apple Home");
+        }
         let Some(matter) = self.0.matter.read().clone() else { return refused("The smart home is still starting") };
         let adding = Adding { id: Uuid::now_v7(), ..Adding::default() };
         let mut desk = self.0.desk.0.lock();

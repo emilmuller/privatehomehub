@@ -523,7 +523,12 @@ impl Form {
     fn player(&mut self, inside: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let made = Self::made(Some(inside), cx);
         let needs_permission = made.iter().any(|one| one.details.needs_permission);
-        let notice = made.first().and_then(|one| remote::permission(one, &cx.style()));
+        let trouble = made.first().and_then(|one| House::of(cx).read(cx).trouble(one.id));
+        let notice = made.first().and_then(|one| remote::permission(one, window, cx));
+        let notice = notice.map(|notice| {
+            let trouble = trouble.map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words));
+            div().flex().flex_col().gap(px(12.)).child(notice).children(trouble).into_any_element()
+        });
         let words = match needs_permission {
             true => "It has to allow the connection",
             false => "Connected with your network",
@@ -546,7 +551,6 @@ impl Form {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let style = cx.style();
         let switch = made.iter().find(|one| one.kind == DeviceKind::Switch && appliance::can_show_as(one, cx)).cloned();
         for device in made {
             if self.names.iter().all(|(id, ..)| *id != device.id) {
@@ -578,23 +582,7 @@ impl Form {
         };
         let layout = may_arrange(cx).then(|| House::of(cx).read(cx).layout());
         let room = layout.and_then(|layout| choice_of_room(&layout, self.room(cx), pick));
-        let sign = div()
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(44.))
-            .rounded_full()
-            .bg(style.colors.added.opacity(0.16))
-            .child(Icon::Check.size(px(22.)).text_color(style.colors.added))
-            .children(cheer(Cheer::Sparks(style.colors.added), 1, px(44.)));
-        let heading = div().flex().items_center().gap(px(14.)).child(sign).child(
-            div()
-                .min_w_0()
-                .child(div().text_subtitle(&style).child(title))
-                .child(div().text_caption(&style).child(words)),
-        );
+        let heading = it_worked(title, words, cx);
         let content = div()
             .flex()
             .flex_col()
@@ -774,10 +762,10 @@ impl Share {
 }
 
 /// How large the QR code is, with the white around it that cameras need.
-const CODE: f32 = 220.;
+pub const CODE: f32 = 220.;
 
 /// Black on white in every look of the app, because many cameras can't read it the other way around.
-fn drawn(code: &str) -> Option<impl IntoElement + use<>> {
+pub fn drawn(code: &str) -> Option<impl IntoElement + use<>> {
     let code = qrcode::QrCode::new(code).ok()?;
     let (dots, inside) = (code.width(), code.to_colors());
     let paint = move |bounds: gpui_kit::Bounds<gpui_kit::Pixels>, (): (), window: &mut Window, _: &mut App| {
@@ -797,6 +785,48 @@ fn drawn(code: &str) -> Option<impl IntoElement + use<>> {
     Some(place.bg(gpui_kit::white()).child(code))
 }
 
+/// What was added just now.
+pub fn it_worked(title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
+    let style = cx.style();
+    let sign = div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(44.))
+        .rounded_full()
+        .bg(style.colors.added.opacity(0.16))
+        .child(Icon::Check.size(px(22.)).text_color(style.colors.added))
+        .children(cheer(Cheer::Sparks(style.colors.added), 1, px(44.)));
+    div().flex().items_center().gap(px(14.)).child(sign).child(
+        div()
+            .min_w_0()
+            .child(div().text_subtitle(&style).child(title.into()))
+            .child(div().text_caption(&style).child(words.into())),
+    )
+}
+
+/// The code of a device for another app, to scan or to enter there.
+pub fn code_for_another_app(invitation: &Invitation, cx: &App) -> Div {
+    let style = cx.style();
+    let digits = grouped(&invitation.digits);
+    let row = div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(div().text_title(&style).child(digits.clone()))
+        .child(CopyButton::new("digits", "Copy setup code", digits));
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(14.))
+        .children(drawn(&invitation.qr))
+        .child(row)
+        .child(div().text_caption(&style).child(format!("Valid until {}", words::time(invitation.until))))
+}
+
 impl Render for Share {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -806,19 +836,7 @@ impl Render for Share {
             Loaded::Failed(words) => {
                 div().child(Notice::new(Tone::Critical, "Couldn't create a code").text(words.clone()))
             }
-            Loaded::Ready(invitation) => {
-                let digits = grouped(&invitation.digits);
-                let row = div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(div().text_title(&style).child(digits.clone()))
-                    .child(CopyButton::new("digits", "Copy setup code", digits));
-                middle()
-                    .children(drawn(&invitation.qr))
-                    .child(row)
-                    .child(div().text_caption(&style).child(format!("Valid until {}", words::time(invitation.until))))
-            }
+            Loaded::Ready(invitation) => code_for_another_app(invitation, cx),
         };
         let about = "Scan this QR code or enter the setup code in the other app, such as Google Home, Apple Home or \
                      Home Assistant. Both apps can control the device then.";

@@ -3,10 +3,11 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
-use hub_house_line::{Appliance, Ask, Guest};
+use hub_house_line::{Appliance, Ask, Guest, InOtherApps};
 use hub_protocol::house::{Command, OWN};
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -36,6 +37,8 @@ type Told = HashMap<Uuid, Guest>;
 pub struct Changes {
     /// `None` if it could be any.
     keys: Mutex<Option<Keys>>,
+    /// More than how they are, such as what they are made of or who sees them.
+    more: AtomicBool,
     news: Notify,
 }
 
@@ -52,21 +55,23 @@ impl Changes {
 
     pub fn is_unclear(&self) {
         *self.keys.lock() = None;
-        self.news.notify_one();
+        self.look();
     }
 
     /// Something else may be different, such as the appliances.
     pub fn look(&self) {
+        self.more.store(true, Ordering::Relaxed);
         self.news.notify_one();
     }
 
-    /// Ends when something is different. `None` if it could be anything.
-    async fn next(&self) -> Option<Keys> {
+    /// Ends when something is different. `None` if it could be anything. Then, or if it says so, it isn't only how they are.
+    async fn next(&self) -> (Option<Keys>, bool) {
         if timeout(LOOK_AGAIN, self.news.notified()).await.is_err() {
-            return None;
+            return (None, true);
         }
         sleep(TOGETHER).await;
-        self.take()
+        let more = self.more.swap(false, Ordering::Relaxed);
+        (self.take(), more)
     }
 
     fn take(&self) -> Option<Keys> {
@@ -104,16 +109,21 @@ impl Plugins {
         // Before looking, so that nothing is missed in between.
         changes.take();
         let mut told = self.lend_all().await?;
-        let mut appliances = None;
+        let (mut appliances, mut elsewhere, mut more) = (None, None, true);
         loop {
-            // After the devices that they are made of.
-            appliances = self.tell_appliances(appliances).await?;
-            let which = changes.next().await;
+            if more {
+                // After the devices that they are made of.
+                appliances = self.tell_appliances(appliances).await?;
+                elsewhere = self.tell_what_other_apps_see(elsewhere).await?;
+            }
+            let which;
+            (which, more) = changes.next().await;
             let now = house::guests(&self.0.home, which.as_ref(), |id| self.name_of(id)).await?;
             let is_there = |id: &Uuid| now.iter().any(|guest| guest.id == *id);
             if which.is_none() && !told.keys().all(is_there) {
                 // One is gone for good.
                 told = self.lend_all().await?;
+                more = true;
                 continue;
             }
             let new: Vec<Guest> = now.into_iter().filter(|guest| told.get(&guest.id) != Some(guest)).collect();
@@ -135,6 +145,18 @@ impl Plugins {
             }
         }
         Ok(Some(appliances))
+    }
+
+    /// Returns what the smart home knows now, as above.
+    async fn tell_what_other_apps_see(&self, known: Option<Vec<InOtherApps>>) -> Result<Option<Vec<InOtherApps>>> {
+        let rows: Vec<_> = house::in_other_apps(&self.0.home).await?.into_iter().map(|(_, one)| one).collect();
+        if known.as_ref() != Some(&rows)
+            && let Err(error) = self.ask_smart_home::<Value>(&Ask::InOtherApps { rows: rows.clone() }).await
+        {
+            tracing::debug!(%error, "The smart home doesn't take what other apps see");
+            return Ok(None);
+        }
+        Ok(Some(rows))
     }
 
     async fn lend_all(&self) -> Result<Told> {

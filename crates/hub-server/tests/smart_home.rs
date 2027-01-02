@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{collections::HashMap, io::Cursor, path::Path, sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
@@ -10,7 +10,8 @@ use axum::{
     routing::get,
 };
 use common::{TestHub, family, hears, refusal};
-use futures::StreamExt;
+use data_encoding::{BASE64, BASE64URL_NOPAD};
+use futures::{SinkExt, StreamExt};
 use hub_automations::{Layout, TestHome};
 use hub_client::{
     Error, Session,
@@ -18,23 +19,27 @@ use hub_client::{
         Audience, ProblemCode,
         homes::AUTOMATIONS,
         house::{
-            AUTOMATIC, AddNearby, AddedNearby, AskGraph, AskPreview, AutomationState, ByHand, ChangeAppliance, ChangeDevice, ChangePlaying, Command, Contact,
+            AUTOMATIC, AddNearby, AddedNearby, AskGraph, AskPreview, AutomationState, ByHand, ChangeAppliance, ChangeDevice,
+            ChangeNearby, ChangeOtherApps,
+            ChangePlaying, Command, Contact,
             ContactState, Day, Device, DeviceDetails, DeviceKind, FinishImport, Graph, GraphColumn, HOUSE, InBackup,
             InScene, Inside, LATER, Later, Link, Meaning, NEARBY, Nearby, NewAppliance, OldAppliance, OldAutomation, OldKind,
-            OtherSystem, PLAYING, PRESS, Play, PreviewStep, SaveAutomation, SetRoomHeating, SetScene, SetSchedule, UseDevice, WeeklyChange,
+            OTHER_APPS, OtherApp, OtherSystem, PHONE_REMOTES, PLAYING, PRESS, Play, PreviewStep, SaveAutomation, SetRoomHeating, SetScene, SetSchedule, UseDevice, WeeklyChange,
             inside_topic,
         },
         plugins::{BuildPlugin, Step},
     },
 };
 use hub_house_line::{
-    Appliance, Ask, Door, FileNow, Floor, Guest, GuestNow, Imported, InCode, Medium, News, PreviewRow, Rooms, Row, RuleFile,
+    Appliance, Ask, Cover, Door, FileNow, Floor, Guest, GuestNow, Imported, InCode, InOtherApps, Medium, News, PreviewRow, Rooms, Row, RuleFile,
     RuleLine, RulesNow, RulesPreview, RulesTried,
 };
+use hub_remote::seal::{Seal, Side, hello};
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 use uuid::Uuid;
 
 fn heater(device: Uuid, is_on: bool) -> Row {
@@ -78,7 +83,7 @@ fn tv(inside: Uuid) -> Row {
 
 fn nearby() -> Nearby {
     let (id, name) = ("samsung/0b2a".into(), "Living room TV".into());
-    Nearby { id, name, maker: "Samsung".into(), model: "QX65".into(), is_tv: true, asks: true }
+    Nearby { id, name, maker: "Samsung".into(), model: "QX65".into(), is_tv: true, asks: true, dismissed: false }
 }
 
 fn guest_now(id: Uuid, by_hand: Option<ByHand>) -> GuestNow {
@@ -118,9 +123,22 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                 }
                 Ask::Do { command, .. } if [AUTOMATIC, PRESS].contains(&&*command.name) => Value::Null,
                 Ask::Nearby { .. } => json!([nearby()]),
+                // As one that has the home of somebody in Apple Home.
+                Ask::OtherApps { .. } => {
+                    let code = json!({ "qr": "MT:Y.K90", "digits": "34970112332", "until": Timestamp::now() });
+                    let app = OtherApp { number: 1, vendor: 0x1349, home: None };
+                    json!({ "is_on": true, "apps": [app], "invitation": code, "rows": [] })
+                }
+                Ask::DismissNearby { .. } => Value::Null,
                 Ask::AddNearby { .. } => {
                     news(News::Changed { rows: vec![tv(TV)] });
                     json!(AddedNearby { inside: TV })
+                }
+                Ask::Cover { .. } => {
+                    let mut file = Vec::new();
+                    let picture = image::RgbImage::from_pixel(900, 600, image::Rgb([200, 80, 40]));
+                    picture.write_to(&mut Cursor::new(&mut file), image::ImageFormat::Png).unwrap();
+                    json!(Cover::File(BASE64.encode(&file)))
                 }
                 Ask::Play { medium, .. } => {
                     let state = if medium.is_some() { "playing" } else { "on" };
@@ -484,6 +502,10 @@ async fn a_tv_in_the_network_is_added_and_used() {
     say.send(News::Nearby).unwrap();
     assert!(hears(&mut news, NEARBY).await);
 
+    let change = ChangeNearby { id: nearby().id, dismissed: true };
+    anna.change_nearby(&change).await.unwrap();
+    assert!(asked.lock().contains(&Ask::DismissNearby { which: nearby().id, dismissed: true }));
+
     let added = anna.add_nearby(&AddNearby { id: nearby().id }).await.unwrap();
     let tv = when(&emil, "The TV being there", |one| one.details.inside == Some(added.inside)).await;
     assert!(tv.is_direct() && !tv.is_matter());
@@ -492,6 +514,193 @@ async fn a_tv_in_the_network_is_added_and_used() {
     assert!(asked.lock().contains(&pressed));
     let refused = emil.use_device(tv.id, &Command::to(PRESS, "jump"), false).await.unwrap_err();
     assert_eq!(words(refused), "Living room TV has up, ok, not “jump”");
+
+    // Every app gets a small picture, and the hub gets it from the smart home once.
+    let cover = Uuid::now_v7();
+    let mut row = self::tv(TV);
+    row.details.cover = Some(cover);
+    say.send(News::Changed { rows: vec![row] }).unwrap();
+    when(&emil, "A cover", |one| one.details.cover == Some(cover)).await;
+    for session in [&emil, &anna] {
+        let picture = image::load_from_memory(&session.device_cover(tv.id, cover).await.unwrap()).unwrap();
+        assert_eq!((picture.width(), picture.height()), (560, 373));
+    }
+    assert_eq!(asked.lock().iter().filter(|ask| matches!(ask, Ask::Cover { .. })).count(), 1);
+    assert!(emil.device_cover(tv.id, Uuid::now_v7()).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_apps_see_what_adults_choose() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (_say, says) = mpsc::unbounded_channel();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
+    let heater = when(&anna, "The smart home being there", |device| device.name == "Heater").await.id;
+    let told = || asked.lock().iter().rev().find_map(|ask| match ask {
+        Ask::InOtherApps { rows } => Some(rows.clone()),
+        _ => None,
+    });
+    let becomes = async |rows: Vec<InOtherApps>| {
+        for _ in 0..200 {
+            if told().as_ref() == Some(&rows) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("The smart home knows {:?} instead of {rows:?}", told());
+    };
+    let shown = InOtherApps { row: format!("{device}/1"), name: "Heater".into() };
+    becomes(vec![shown.clone()]).await;
+
+    let now = anna.other_apps().await.unwrap();
+    assert_eq!((now.devices, now.apps[0].name()), (vec![heater], Some("Apple Home")));
+    assert_eq!(now.invitation, None, "only whoever asks for the code gets it");
+    let mut news = Box::pin(emil.changes());
+    news.next().await;
+    let hide = ChangeOtherApps { hide: vec![heater], ..ChangeOtherApps::default() };
+    assert!(anna.change_other_apps(&hide).await.unwrap().devices.is_empty());
+    assert!(hears(&mut news, OTHER_APPS).await);
+    becomes(vec![]).await;
+    let show = ChangeOtherApps { show: vec![heater], ..ChangeOtherApps::default() };
+    assert_eq!(emil.change_other_apps(&show).await.unwrap().devices, [heater]);
+    becomes(vec![shown]).await;
+    let invite = ChangeOtherApps { invite: Some(true), ..ChangeOtherApps::default() };
+    assert!(emil.change_other_apps(&invite).await.unwrap().invitation.is_some());
+    assert!(asked.lock().contains(&Ask::OtherApps { change: invite }));
+}
+
+/// A phone that has scanned the code, without the page.
+struct Phone {
+    socket: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+    seal: Seal,
+}
+
+impl Phone {
+    async fn with(way: &str, key: &[u8; 32]) -> Self {
+        let (mut socket, _) = connect_async(way).await.unwrap();
+        let hub = socket.next().await.unwrap().unwrap().into_data();
+        let phone = hello();
+        let mut seal = Seal::new(key, hub[..].try_into().unwrap(), &phone, Side::Phone);
+        let first = [&phone[..], &seal.seal(b"{}")].concat();
+        socket.send(Message::binary(first)).await.unwrap();
+        Self { socket, seal }
+    }
+
+    async fn hears(&mut self) -> Result<Value, u16> {
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(10), self.socket.next()).await.expect("The hub is quiet");
+            match next.unwrap().unwrap() {
+                Message::Binary(sealed) => {
+                    return Ok(serde_json::from_slice(&self.seal.open(&sealed).unwrap()).unwrap());
+                }
+                Message::Close(end) => return Err(end.unwrap().code.into()),
+                _ => {}
+            }
+        }
+    }
+
+    /// What went wrong, if something did.
+    async fn asks(&mut self, number: u64, command: Value) -> Option<String> {
+        let mut asked = command;
+        asked["number"] = number.into();
+        self.socket.send(Message::binary(self.seal.seal(asked.to_string().as_bytes()))).await.unwrap();
+        loop {
+            let said = self.hears().await.unwrap();
+            if said["done"] == number {
+                return said["problem"].as_str().map(Into::into);
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_becomes_the_remote_control_of_a_tv() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (device, asked) = (Uuid::now_v7(), Arc::new(Mutex::new(Vec::new())));
+    let folder = hub.folder.path().join("smart-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (say, says) = mpsc::unbounded_channel();
+    let door = Door::open(&folder).await.unwrap().unwrap();
+    let _runs = tokio::spawn(smart_home(door, device, asked.clone(), says));
+    let heater = when(&anna, "The smart home being there", |device| device.name == "Heater").await.id;
+    anna.add_nearby(&AddNearby { id: nearby().id }).await.unwrap();
+    let tv_here = when(&emil, "The TV being there", |one| one.details.inside == Some(TV)).await.id;
+
+    let refused = words(anna.turn_on_phone_remote(heater).await.unwrap_err());
+    assert_eq!(refused, "Only a TV or a speaker has a remote control for phones");
+    assert_eq!(anna.phone_remote(tv_here).await.unwrap(), None);
+    let mut news = Box::pin(emil.changes());
+    news.next().await;
+    let code = anna.turn_on_phone_remote(tv_here).await.unwrap();
+    assert!(hears(&mut news, PHONE_REMOTES).await);
+    // Everybody has the same one.
+    assert_eq!(emil.turn_on_phone_remote(tv_here).await.unwrap(), code);
+    assert_eq!((emil.phone_remote(tv_here).await.unwrap(), code.used_at), (Some(code.clone()), None));
+
+    let (page, secret) = code.address.split_once('#').unwrap();
+    let secret = BASE64URL_NOPAD.decode(secret.as_bytes()).unwrap();
+    let (version, key) = secret.split_first().unwrap();
+    let key: [u8; 32] = key.try_into().unwrap();
+    assert_eq!(*version, 1);
+    let answer = reqwest::get(page).await.unwrap();
+    assert!(answer.headers()["content-security-policy"].to_str().unwrap().contains("default-src 'none'"));
+    assert!(answer.text().await.unwrap().contains("<title>Remote control</title>"));
+    let (place, _) = page.rsplit_once('/').unwrap();
+    for (file, is_there) in [("app.js", true), ("touch.png", true), ("seal.rs", false)] {
+        assert_eq!(reqwest::get(format!("{place}/{file}")).await.unwrap().status().is_success(), is_there, "{file}");
+    }
+
+    let way = format!("{}/way", page.replace("http://", "ws://"));
+    let unknown = way.replace(page.rsplit_once('/').unwrap().1, &Uuid::new_v4().simple().to_string());
+    for (way, key) in [(&way, [7; 32]), (&unknown, key)] {
+        assert_eq!(Phone::with(way, &key).await.hears().await, Err(4001));
+    }
+    assert_eq!(emil.phone_remote(tv_here).await.unwrap().unwrap().used_at, None);
+
+    let mut phone = Phone::with(&way, &key).await;
+    let now = phone.hears().await.unwrap()["now"].clone();
+    assert_eq!((&now["name"], &now["is_on"], &now["apps"]), (&json!("Living room TV"), &json!(true), &json!(["Netflix"])));
+    assert_eq!(now["buttons"][0], json!({ "name": "up", "label": "Up", "icon": "chevron-up", "held": "repeats" }));
+    assert!(emil.phone_remote(tv_here).await.unwrap().unwrap().used_at.is_some());
+
+    assert_eq!(phone.asks(0, json!({ "do": "press", "to": "up" })).await, None);
+    let pressed = Ask::Do { row: Guest::key(TV), command: Command::to(PRESS, "up") };
+    assert!(asked.lock().contains(&pressed));
+    let refused = phone.asks(1, json!({ "do": "press", "to": "jump" })).await;
+    assert_eq!(refused.as_deref(), Some("Living room TV has up, ok, not “jump”"));
+    for command in ["pair", "automatic", "later"] {
+        let refused = phone.asks(2, json!({ "do": command })).await;
+        assert_eq!(refused.as_deref(), Some("This needs the app of your hub"), "{command}");
+    }
+
+    // The phone hears at once what changes, and sees what is playing.
+    let cover = Uuid::now_v7();
+    let mut row = self::tv(TV);
+    (row.details.cover, row.details.title) = (Some(cover), Some("Aurora".into()));
+    say.send(News::Changed { rows: vec![row] }).unwrap();
+    let now = phone.hears().await.unwrap()["now"].clone();
+    assert_eq!((&now["title"], &now["cover"]), (&json!("Aurora"), &json!(cover)));
+    let picture = phone.hears().await.unwrap()["now"].clone();
+    assert!(picture["of"] == json!(cover) && picture["picture"].as_str().unwrap().starts_with("/9j/"));
+
+    // Nobody can use it any more once it's off, and then nothing listens there. The next code is another one.
+    anna.turn_off_phone_remote(tv_here).await.unwrap();
+    assert_eq!(phone.hears().await, Err(4001));
+    assert_eq!(emil.phone_remote(tv_here).await.unwrap(), None);
+    let is_closed = async || reqwest::get(page).await.is_err();
+    for _ in 0..100 {
+        if is_closed().await {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(is_closed().await);
+    assert_ne!(anna.turn_on_phone_remote(tv_here).await.unwrap().address, code.address);
 }
 
 async fn photo(session: &Session, folder: &Path, seed: u8) -> Uuid {

@@ -219,6 +219,7 @@ GET /house
 POST /house/{id}/do
 GET /house/{id}/inside
 GET /house/{id}/graph
+GET /house/{id}/cover/{cover}
 
 # With the tool look_at_thread_network
 GET /house/network
@@ -476,6 +477,7 @@ GET /helper/package/{target}
 POST /home/page/opened
 GET /homes/people/{id}/picture
 GET,POST /house/adding/{id}/air
+GET,POST,DELETE /house/{id}/phone-remote
 GET /hub
 GET /hub/start-by-itself
 PUT /hub/way
@@ -544,3 +546,7 @@ POST /talk/{area}/{id}
 
 # Only TVs and speakers ask for this, each of them for what it plays right now
 GET /{key}/{name}
+
+# Only phones ask for this that somebody has made a remote control of
+GET /{name}
+GET /{id}/way

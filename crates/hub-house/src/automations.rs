@@ -476,7 +476,8 @@ pub(crate) fn told(device: &Device) -> Option<Told> {
     })
 }
 
-fn id_of(key: &str) -> Uuid {
+/// Always the same for a row.
+pub(crate) fn id_of(key: &str) -> Uuid {
     let mut bytes = [0; 16];
     bytes.copy_from_slice(&blake3::hash(key.as_bytes()).as_bytes()[..16]);
     Uuid::new_v8(bytes)

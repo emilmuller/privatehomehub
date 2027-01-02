@@ -9124,6 +9124,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "url",
  "uuid",
  "zeroize",
 ]
@@ -9673,6 +9674,7 @@ dependencies = [
  "hub-matter",
  "hub-matter-standard",
  "hub-primitives",
+ "parking_lot 0.13.0",
  "rand_core 0.10.1",
  "rs-matter",
  "serde",
@@ -10119,6 +10121,7 @@ dependencies = [
  "hub-icons",
  "hub-internet",
  "hub-live",
+ "hub-media",
  "hub-migrations",
  "hub-notice",
  "hub-postgres",
@@ -10470,6 +10473,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-remote"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "bytes",
+ "data-encoding",
+ "hub-entrance",
+ "hub-home",
+ "hub-icons",
+ "hub-live",
+ "hub-plugins",
+ "hub-primitives",
+ "hub-protocol",
+ "hub-views",
+ "hub-web",
+ "hub-web-pages",
+ "hub-words",
+ "jiff 1.1.1",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "hub-repeat-ui"
 version = "0.1.0"
 dependencies = [
@@ -10799,6 +10832,7 @@ dependencies = [
  "hub-projects",
  "hub-protocol",
  "hub-release",
+ "hub-remote",
  "hub-rules",
  "hub-safe",
  "hub-screens",
@@ -10841,6 +10875,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite 0.30.0",
  "tokio-util",
  "tower",
  "tower-http 0.7.1",
@@ -11270,6 +11305,7 @@ dependencies = [
 name = "hub-tv"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "bytes",
  "data-encoding",
  "futures",

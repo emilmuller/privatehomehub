@@ -44,6 +44,7 @@ use hub_playing::PlayingService;
 use hub_plugins::{Plugins, Services, SmartHome};
 use hub_posts::Posts;
 use hub_protocol::{Era, POSTS};
+use hub_remote::Remotes;
 use hub_rules::Automations;
 use hub_safe::Safe;
 use hub_screens::{Screens, Things};
@@ -195,6 +196,8 @@ impl App {
             data.join("libraries"),
         );
         let playing = PlayingService::new(files.clone(), plugins.clone(), live.clone());
+        let remotes =
+            Remotes::open(data.join("remotes"), secrets.phones()?, plugins.clone(), live.clone(), journal.clone())?;
         let connectors = ground.connectors(&safe)?;
         let libraries = Libraries::open(databases.libraries.clone(), data.join("libraries")).await?;
         let screens = Screens::new(
@@ -515,6 +518,7 @@ impl App {
             connectors,
             plugins,
             playing,
+            remotes,
             automations,
             homes,
             away,

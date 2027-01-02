@@ -18,18 +18,25 @@ use tokio::{
 use url::Url;
 
 use crate::{
-    Found, Way, samsung, sonos,
+    Found, Way, lg, samsung, sonos,
     upnp::Description,
     wake::adapter_at,
 };
 
 const CAST: &str = "_googlecast._tcp.local.";
+/// The remote control of those with Google TV or Android TV.
+const ANDROID: &str = "_androidtvremote2._tcp.local.";
 /// TVs of Samsung, and speakers of Sonos.
 const OTHERS: [&str; 2] = ["_samsungmsf._tcp.local.", "_sonos._tcp.local."];
 
 /// Everybody who listens there is asked.
 const ALL_DEVICES: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(239, 255, 255, 250)), 1900);
-const WANTED: [&str; 2] = ["urn:schemas-upnp-org:device:MediaRenderer:1", "urn:schemas-upnp-org:device:ZonePlayer:1"];
+const WANTED: [&str; 3] = [
+    "urn:schemas-upnp-org:device:MediaRenderer:1",
+    "urn:schemas-upnp-org:device:ZonePlayer:1",
+    // A TV of LG that nobody can send photos to.
+    "urn:lge-com:service:webos-second-screen:1",
+];
 const ASK_EVERY: Duration = Duration::from_secs(5 * 60);
 /// They take their time, so that they don't all answer at once.
 const ANSWER_WITHIN: Duration = Duration::from_secs(4);
@@ -61,7 +68,7 @@ async fn look(says: &watch::Sender<Around>, now: &Notify) {
     let daemon = ServiceDaemon::new().inspect_err(|error| tracing::warn!(%error, "Can't hear who is there")).ok();
     let (heard, mut hears) = tokio::sync::mpsc::unbounded_channel();
     if let Some(daemon) = &daemon {
-        for kind in OTHERS.into_iter().chain([CAST]) {
+        for kind in OTHERS.into_iter().chain([CAST, ANDROID]) {
             let Ok(events) = daemon.browse(kind) else { continue };
             let heard = heard.clone();
             tokio::spawn(async move {
@@ -79,9 +86,10 @@ async fn look(says: &watch::Sender<Around>, now: &Notify) {
         let mut leads: Vec<Lead> = Vec::new();
         tokio::select! {
             Some(event) = hears.recv() => if let ServiceEvent::ServiceResolved(service) = event {
-                match service.ty_domain == CAST {
-                    true => cast(&service).into_iter().for_each(|found| add(says, found)),
-                    false => leads.extend(lead(&service)),
+                match &*service.ty_domain {
+                    CAST => cast(&service).into_iter().for_each(|found| add(says, found)),
+                    ANDROID => android(&service).into_iter().for_each(|found| add(says, found)),
+                    _ => leads.extend(lead(&service)),
                 }
             },
             () = now.notified() => ask = Instant::now(),
@@ -110,12 +118,25 @@ async fn look(says: &watch::Sender<Around>, now: &Notify) {
 
 fn add(says: &watch::Sender<Around>, found: Found) {
     says.send_if_modified(|around| {
-        // Two ways to the same device, and only the better one counts. What has several parts has the same way to each.
+        // Several ways to the same device, and only the best one counts. What has several parts has the same way to each.
         let is_same = |one: &Found| one.address.ip() == found.address.ip() && one.way != found.way;
-        if around.values().any(|one| is_same(one) && worth(one.way) > worth(found.way)) {
-            return false;
+        if let Some(better) = around.values_mut().find(|one| is_same(one) && worth(one.way) > worth(found.way)) {
+            let before = better.clone();
+            better.is_also(&found);
+            return *better != before;
         }
-        around.retain(|_, one| !is_same(one) || worth(one.way) > worth(found.way));
+        let others: Vec<Found> = around.extract_if(.., |_, one| is_same(one)).map(|(_, one)| one).collect();
+        let mut found = found;
+        others.iter().for_each(|other| found.is_also(other));
+        if let Some(before) = around.get(&found.id).filter(|before| before.address.ip() == found.address.ip()) {
+            let parts = (before.also.clone(), before.cast, before.name.clone(), before.maker.clone(), before.model.clone());
+            if found.also.is_empty() && !parts.0.is_empty() {
+                (found.also, found.cast) = (parts.0, parts.1);
+                if found.model.is_empty() {
+                    (found.name, found.maker, found.model) = (parts.2, parts.3, parts.4);
+                }
+            }
+        }
         tracing::debug!(name = found.name, way = ?found.way, model = found.model, address = %found.address, "Found a player");
         around.insert(found.id.clone(), found);
         // Also if it's the same as before, because it has just said that it's there.
@@ -123,10 +144,26 @@ fn add(says: &watch::Sender<Around>, found: Found) {
     });
 }
 
+impl Found {
+    /// This is the same device in another way, which can do less.
+    fn is_also(&mut self, other: &Self) {
+        if !self.also.contains(&other.id) {
+            self.also.push(other.id.clone());
+        }
+        if other.way == Way::Cast {
+            self.cast = Some(other.address);
+            // Only there it says what it is, and the name that its owner has given it.
+            if self.model.is_empty() {
+                (self.name, self.maker, self.model) = (other.name.clone(), other.maker.clone(), other.model.clone());
+            }
+        }
+    }
+}
+
 /// How much can be done with a device in this way.
 fn worth(way: Way) -> u8 {
     match way {
-        Way::Samsung | Way::Sonos => 2,
+        Way::Samsung | Way::Lg | Way::Android | Way::Sonos => 2,
         Way::Cast => 1,
         Way::Renderer | Way::Other => 0,
     }
@@ -154,6 +191,28 @@ fn cast(service: &ResolvedService) -> Option<Found> {
         address: SocketAddr::new(address_of(service)?, service.port),
         description: None,
         adapters: Vec::new(),
+        also: Vec::new(),
+        cast: None,
+    })
+}
+
+fn android(service: &ResolvedService) -> Option<Found> {
+    let name = service.fullname.strip_suffix(ANDROID).unwrap_or(&service.fullname).trim_end_matches('.').to_owned();
+    // The address of its Bluetooth stays the same, also when it gets another name.
+    let id = service.get_property_val_str("bt").filter(|id| !id.trim().is_empty()).unwrap_or(&name).to_lowercase();
+    let address = address_of(service)?;
+    Some(Found {
+        id: format!("android/{id}"),
+        way: Way::Android,
+        name,
+        maker: String::new(),
+        model: String::new(),
+        is_tv: true,
+        address: SocketAddr::new(address, service.port),
+        description: None,
+        adapters: adapter_at(address).into_iter().collect(),
+        also: Vec::new(),
+        cast: None,
     })
 }
 
@@ -214,6 +273,12 @@ async fn described(place: &str) -> Option<Found> {
             return Some(tv);
         }
     }
+    if description.maker.to_lowercase().starts_with("lg") && is_called_tv(&[&description.name, &description.model]) {
+        let place_of_tv = SocketAddr::new(address.ip(), lg::PORT);
+        if let Some(tv) = tv_of_lg(place_of_tv, place, &description).await {
+            return Some(tv);
+        }
+    }
     let is_sonos = description.kind.contains(":ZonePlayer:") || description.id.starts_with("RINCON_");
     if is_sonos && !sonos::is_seen(&description).await {
         return None;
@@ -228,7 +293,19 @@ async fn described(place: &str) -> Option<Found> {
     let id = format!("{}/{}", if is_sonos { "sonos" } else { "renderer" }, description.id);
     let is_tv = !is_sonos && is_called_tv(&[&description.name, &description.model]);
     let model = if is_sonos { description.model.trim_start_matches("Sonos ").to_owned() } else { of_maker(&description.model) };
-    Some(Found { id, way, name, maker, model, is_tv, address, description: Some(place.to_owned()), adapters: Vec::new() })
+    Some(Found {
+        id,
+        way,
+        name,
+        maker,
+        model,
+        is_tv,
+        address,
+        description: Some(place.to_owned()),
+        adapters: Vec::new(),
+        also: Vec::new(),
+        cast: None,
+    })
 }
 
 /// UPnP has the same type for TVs and speakers, so only the name says it.
@@ -256,6 +333,27 @@ async fn tv_of_samsung(address: SocketAddr, description: Option<String>) -> Opti
         address,
         description,
         adapters,
+        also: Vec::new(),
+        cast: None,
+    })
+}
+
+/// Each part of it describes itself, but only one of them plays something.
+async fn tv_of_lg(address: SocketAddr, place: &str, description: &Description) -> Option<Found> {
+    let about = lg::about(address).await.ok()?;
+    let name = description.name.trim_start_matches("[LG]").trim().to_owned();
+    Some(Found {
+        id: format!("lg/{}", about.id),
+        way: Way::Lg,
+        name: if name.is_empty() { "TV".into() } else { name },
+        maker: "LG".into(),
+        model: about.model.unwrap_or_else(|| "webOS TV".into()),
+        is_tv: true,
+        address,
+        description: description.service("AVTransport").map(|_| place.to_owned()),
+        adapters: adapter_at(address.ip()).into_iter().collect(),
+        also: Vec::new(),
+        cast: None,
     })
 }
 
@@ -290,10 +388,40 @@ mod tests {
             address: "192.168.1.20:80".parse().unwrap(),
             description: None,
             adapters: Vec::new(),
+            also: Vec::new(),
+            cast: None,
         };
         add(&says, one("renderer/1", Way::Renderer));
         add(&says, one("samsung/1", Way::Samsung));
         add(&says, one("renderer/1", Way::Renderer));
         assert_eq!(there.borrow().keys().collect::<Vec<_>>(), ["samsung/1"]);
+        assert!(there.borrow()["samsung/1"].is("renderer/1") && !there.borrow()["samsung/1"].is("renderer/2"));
+    }
+
+    #[test]
+    fn a_tv_with_google_tv_is_known_in_both_ways() {
+        let one = |id: &str, way, name: &str, port| Found {
+            id: id.into(),
+            way,
+            name: name.into(),
+            maker: String::new(),
+            model: if way == Way::Cast { "BRAVIA 4K".into() } else { String::new() },
+            is_tv: true,
+            address: SocketAddr::new([192, 168, 1, 20].into(), port),
+            description: None,
+            adapters: Vec::new(),
+            also: Vec::new(),
+            cast: None,
+        };
+        let (remote, cast) = (one("android/1", Way::Android, "sony", 6466), one("cast/1", Way::Cast, "Living room", 8009));
+        // They say so in any order, and many times.
+        for order in [[&remote, &cast, &remote], [&cast, &remote, &remote], [&cast, &remote, &cast]] {
+            let (says, there) = watch::channel(Around::new());
+            order.into_iter().for_each(|found| add(&says, found.clone()));
+            let all = there.borrow();
+            let [tv] = all.values().collect::<Vec<_>>()[..] else { panic!("{all:?}") };
+            assert_eq!((&*tv.id, &*tv.name, &*tv.model), ("android/1", "Living room", "BRAVIA 4K"));
+            assert_eq!((tv.cast, tv.also.as_slice()), (Some(cast.address), &["cast/1".to_owned()][..]));
+        }
     }
 }

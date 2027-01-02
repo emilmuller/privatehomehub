@@ -29,11 +29,12 @@ use crate::{
     add, air, appliance,
     arrange::named,
     automations::AllAutomations,
+    cover,
     details::find_cause,
     dial::Dial,
     from_hub, heating,
     history::{History, Place},
-    page, parts,
+    page, parts, phone_remote,
     remote::{self, Remote},
     signs,
     state::{House, act},
@@ -388,6 +389,8 @@ impl Render for Controls {
                 if self.house.read(cx).loaded().ready().is_some() { "This device no longer exists" } else { "" };
             return div().text_body(&style).text_color(c.text_secondary).child(words);
         };
+        let permission = remote::permission(&device, window, cx);
+        let playing = cover::playing(&device, cx);
         let is_on = device.is_on == Some(true);
         let sign = signs::badge(&device, px(44.), &style);
         let switches = device.can("on") && device.can("off");
@@ -399,7 +402,8 @@ impl Render for Controls {
         });
         // The dial says how warm it is.
         let has_dial = device.kind == DeviceKind::Climate && device.can("target") && device.reachable;
-        let how = match device.state.as_deref().filter(|_| has_dial) {
+        // The title is beside the cover then.
+        let how = match device.state.as_deref().filter(|_| has_dial || playing.is_some()) {
             Some(state) => house::plain(state),
             None => house::how(&device, region()),
         };
@@ -513,7 +517,8 @@ impl Render for Controls {
             )
             .children(offline)
             .children(fault)
-            .children(remote::permission(&device, &style))
+            .children(permission)
+            .children(playing)
             .children(from_hub::now(&device, cx))
             .children(remote)
             .children(is_off.then(|| {
@@ -530,6 +535,7 @@ impl Render for Controls {
             .children(presets)
             .children(heating::thermostat_says(&device, cx))
             .children(deeds)
+            .children(phone_remote::button(&device, cx).map(|button| div().flex().justify_center().child(button)))
             .children(upcoming(&device, Place::Beside, cx))
             .children(heats)
             .children(switches)

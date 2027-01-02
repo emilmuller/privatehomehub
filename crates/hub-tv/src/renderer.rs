@@ -124,7 +124,7 @@ async fn carry_out(sound: &Service, transport: Option<&Transport>, order: Order)
         Order::Pause => plays()?.tell("Pause").await,
         Order::Stop => plays()?.tell("Stop").await,
         Order::Show(medium) => plays()?.show(&medium).await,
-        Order::Ask => Ok(()),
+        Order::Ask | Order::Code(_) => Ok(()),
         _ => refused("It can't do this"),
     }
 }

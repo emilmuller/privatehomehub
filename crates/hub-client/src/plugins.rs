@@ -2,8 +2,8 @@ use hub_protocol::{
     changes::DeletedBy,
     house::{
         AddDevice, AddNearby, AddedNearby, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice,
-        ChangeFloor, ChangePlaying, ChangeRoom, Command, Device, Floor, Graph, Inside, Invitation, Layout, Nearby,
-        NewAppliance, NewFloor, NewRoom, Play, Playing, Removed, Room, ThreadNetwork, UseDevice,
+        ChangeFloor, ChangeNearby, ChangeOtherApps, ChangePlaying, ChangeRoom, Command, Device, Floor, Graph, Inside, Invitation, Layout, Nearby,
+        NewAppliance, NewFloor, NewRoom, OtherApps, PhoneRemote, Play, Playing, Removed, Room, ThreadNetwork, UseDevice,
     },
     plugins::{BuildPlugin, ChangePlugin, NewPlugin, PluginProgram, Plugins, Step},
 };
@@ -84,6 +84,12 @@ impl Session {
         read(self.send(Method::GET, &format!("/house/{id}/graph"), |request| request.query(graph)).await?).await
     }
 
+    /// The picture of what a device plays, by the name that its details have for it.
+    pub async fn device_cover(&self, id: Uuid, cover: Uuid) -> Result<Vec<u8>, Error> {
+        let response = self.send(Method::GET, &format!("/house/{id}/cover/{cover}"), |request| request).await?;
+        Ok(response.bytes().await?.into())
+    }
+
     /// The Thread network of the hub's own smart home. While it is looked at, its members are asked how they are connected.
     /// Follow the topic [`NETWORK`](hub_protocol::house::NETWORK), which comes once after each time that this is asked.
     pub async fn thread_network(&self) -> Result<ThreadNetwork, Error> {
@@ -95,10 +101,42 @@ impl Session {
         self.get("/house/network?peek=true").await
     }
 
+    /// The other apps that use what is in the hub, such as Apple Home, and what they see. The topic is
+    /// [`OTHER_APPS`](hub_protocol::house::OTHER_APPS).
+    pub async fn other_apps(&self) -> Result<OtherApps, Error> {
+        self.get("/house/other-apps").await
+    }
+
+    /// How it stands after that, with the code for another app if one can be added now.
+    pub async fn change_other_apps(&self, change: &ChangeOtherApps) -> Result<OtherApps, Error> {
+        read(self.send(Method::PATCH, "/house/other-apps", |request| request.json(change)).await?).await
+    }
+
+    /// What a phone at home opens the remote control of this device with, if somebody has turned that on. The topic is
+    /// [`PHONE_REMOTES`](hub_protocol::house::PHONE_REMOTES).
+    pub async fn phone_remote(&self, device: Uuid) -> Result<Option<PhoneRemote>, Error> {
+        self.get(&format!("/house/{device}/phone-remote")).await
+    }
+
+    /// Turns it on. If it is on already, nothing changes.
+    pub async fn turn_on_phone_remote(&self, device: Uuid) -> Result<PhoneRemote, Error> {
+        read(self.send(Method::POST, &format!("/house/{device}/phone-remote"), |request| request).await?).await
+    }
+
+    /// No phone can use the device any more with the code that there was.
+    pub async fn turn_off_phone_remote(&self, device: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/house/{device}/phone-remote"), |request| request).await.map(drop)
+    }
+
     /// The TVs and speakers in the network that aren't in the smart home yet. Follow the topic
     /// [`NEARBY`](hub_protocol::house::NEARBY). Whoever `looks` has all of them asked right now whether they are there.
     pub async fn nearby(&self, looks: bool) -> Result<Vec<Nearby>, Error> {
         self.get(if looks { "/house/nearby?looks=true" } else { "/house/nearby" }).await
+    }
+
+    /// Whether one of them is still suggested.
+    pub async fn change_nearby(&self, change: &ChangeNearby) -> Result<(), Error> {
+        self.send(Method::PATCH, "/house/nearby", |request| request.json(change)).await.map(drop)
     }
 
     /// Adds one of them. A TV may ask on its screen whether that's allowed.

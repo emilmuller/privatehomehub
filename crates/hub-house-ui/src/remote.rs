@@ -12,7 +12,7 @@ use gpui_kit::{
     Pixels, Point, Role, SharedString, Window, canvas, div, point, px, rgb,
 };
 use hub_app::{Account, failure, online_aside};
-use hub_client::protocol::house::{Command, Device, PAIR, TYPE};
+use hub_client::protocol::house::{CODE, Command, Device, PAIR, TYPE};
 use hub_colors::Hue;
 use hub_ui::{ActiveStyle, Button, Field, FormGroup, Icon, KeyboardFocus, Kind, Notice, Style, StyledText, Tone, smooth};
 use hub_views::house::remote::{Held, RemoteButton, by_key, has_remote, on_ring};
@@ -437,19 +437,76 @@ fn quarter(center: Point<Pixels>, turned: f32, color: Hsla, window: &mut Window)
 }
 
 /// Says what somebody has to do in front of a TV that doesn't let this home control it yet.
-pub fn permission(device: &Device, style: &Style) -> Option<AnyElement> {
-    if !device.details.needs_permission || !device.reachable {
+pub fn permission(device: &Device, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let details = &device.details;
+    if !details.needs_permission || !device.reachable {
         return None;
     }
+    if details.needs_code {
+        return Some(code(device, window, cx));
+    }
+    let style = &cx.style();
     let of = device.clone();
     let again = Button::new("ask-again", "Ask again")
         .on_click(move |_, window, cx| act(&of, Command::new(PAIR), window, cx));
-    let words = "The TV asks whether “Private Home Hub” can connect. Select “Allow” with its remote, or with the button \
-                 on the TV itself.";
+    let words = "The TV asks on its screen whether your hub can connect. Allow it with its remote, or with the button on \
+                 the TV itself.";
     let hint = "No question on the TV? Turn it on first, then ask again.";
     let hint = div().text_caption(style).child(hint);
     let notice = Notice::new(Tone::Info, "Allow access on the TV").text(words);
     Some(notice.child(div().flex().flex_col().gap(px(8.)).pt(px(6.)).child(hint).child(div().flex().child(again))).into_any_element())
+}
+
+/// The same for one that shows a code, which somebody has to enter here.
+fn code(device: &Device, window: &mut Window, cx: &mut App) -> AnyElement {
+    let (shows, of) = (device.details.shows_code, device.clone());
+    let key = SharedString::from(format!("{} code", device.id));
+    let entry = window.use_keyed_state(key, cx, |window, cx| CodeEntry::new(of.clone(), window, cx));
+    let field = entry.read(cx).field.clone();
+    let show = Button::new("show-code", if shows { "Show a new code" } else { "Show code" }).on_click({
+        let field = field.clone();
+        move |_, window, cx| {
+            field.update(cx, |field, cx| field.set_value("", window, cx));
+            act(&of, Command::new(PAIR), window, cx);
+        }
+    });
+    if !shows {
+        let words = "To use the remote control here, your hub needs a code that the TV shows on its screen.";
+        let notice = Notice::new(Tone::Info, "Allow access on the TV").text(words);
+        return notice.child(div().flex().pt(px(8.)).child(show)).into_any_element();
+    }
+    let connect = Button::new("connect", "Connect")
+        .primary()
+        .on_click(move |_, window, cx| entry.update(cx, |entry, cx| entry.connect(window, cx)));
+    let field = Field::new(&field, "Code").hint("Six characters, each a digit or a letter from A to F");
+    let buttons = div().flex().flex_wrap().gap(px(8.)).child(connect).child(show);
+    let form = div().flex().flex_col().gap(px(12.)).pt(px(8.)).child(field).child(buttons);
+    Notice::new(Tone::Info, "Enter the code that the TV shows").child(form).into_any_element()
+}
+
+struct CodeEntry {
+    device: Device,
+    field: Entity<InputState>,
+}
+
+impl CodeEntry {
+    fn new(device: Device, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let field = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(&field, window, |this, _, event, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.connect(window, cx);
+            }
+        })
+        .detach();
+        Self { device, field }
+    }
+
+    fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let code = self.field.read(cx).value().trim().to_owned();
+        if !code.is_empty() {
+            act(&self.device, Command::to(CODE, code), window, cx);
+        }
+    }
 }
 
 /// The apps on it, to open one of them.

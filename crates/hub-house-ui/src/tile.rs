@@ -22,7 +22,7 @@ use crate::{
     add, appliance,
     arrange::{OTHER_ROOMS, may_arrange},
     automations::AllAutomations,
-    controls, page, scene, signs,
+    controls, cover, page, scene, signs,
     state::{House, act},
 };
 
@@ -133,7 +133,7 @@ impl RenderOnce for DeviceTile {
             false => 0.,
         };
         let shines = motion::follow(SharedString::from(format!("{key} shines")), shines, motion::USUAL, window, cx);
-        let sign = signs::badge(&device, px(34.), &style);
+        let sign = cover::badge(&device, px(34.), cx);
         let tools = div().h(px(30.)).flex().items_center().gap(px(2.)).children(tools(&device, cx));
         let name = div().text_strong(&style).child(device.name.clone());
         let text = div().relative().flex().flex_col().map(|this| match said.is_empty() {

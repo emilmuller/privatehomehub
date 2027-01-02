@@ -8,9 +8,10 @@ publish.workspace = true
 
 [features]
 # TVs and speakers that exist only in memory, for tests and for trying things out.
-pretend = ["dep:rcgen"]
+pretend = []
 
 [dependencies]
+aws-lc-rs.workspace = true
 bytes.workspace = true
 data-encoding.workspace = true
 futures.workspace = true
@@ -19,7 +20,7 @@ hyper.workspace = true
 hyper-util.workspace = true
 mdns-sd.workspace = true
 parking_lot.workspace = true
-rcgen = { workspace = true, optional = true }
+rcgen.workspace = true
 roxmltree.workspace = true
 rustls.workspace = true
 serde.workspace = true

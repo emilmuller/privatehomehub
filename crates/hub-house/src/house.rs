@@ -54,6 +54,11 @@ pub(crate) struct Registered {
 }
 
 impl Registered {
+    /// Its name without what kind of thing it is.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     pub fn new(name: &str, is_waiting: bool, details: Vec<String>, at: Option<SocketAddr>, fresh: u32) -> Self {
         let place = at.map(|address| place_of(address, &details));
         let name = name.split('.').next().unwrap_or(name).to_owned();
@@ -143,7 +148,7 @@ impl House {
         });
         let before = before.collect();
         let lan =
-            Lan::open().await.inspect_err(|error| tracing::warn!(%error, "Only devices with Thread can be reached"));
+            Lan::open(OWN_PORT).await.inspect_err(|error| tracing::warn!(%error, "Only devices with Thread can be reached"));
         let at_home =
             look_around().inspect_err(|error| tracing::warn!(%error, "No device is found in the network at home"));
         let (threads, joins) = mpsc::unbounded_channel();

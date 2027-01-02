@@ -29,6 +29,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 hub-matter = { path = ".", features = ["pretend"] }
+parking_lot.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

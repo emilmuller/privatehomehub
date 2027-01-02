@@ -5,24 +5,31 @@
 //! the network.
 
 use std::{
-    collections::{BTreeMap, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry},
     net::SocketAddr,
     sync::Arc,
 };
 
-use hub_house_line::{Guest, Medium, News, Row};
+use data_encoding::BASE64;
+use hub_house_line::{Cover, Guest, Medium, News, Row};
 use hub_tv::{Around, Button, Can, Ear, Found, Order, Player, Plays, Says, State, Way};
-use hub_protocol::house::{AddedNearby, Command, DeviceKind, Fact, HOLD, Nearby, PAIR, PRESS, TYPE};
+use hub_protocol::house::{AddedNearby, CODE, Command, DeviceKind, Fact, HOLD, Nearby, PAIR, PRESS, TYPE};
 use jiff::Timestamp;
 use parking_lot::Mutex;
 use tokio::sync::{Notify, mpsc::UnboundedReceiver, watch};
+use url::Url;
 use uuid::Uuid;
 
 use crate::{
     SmartHome, SmartHomeError,
+    automations::id_of,
     guests::{Known, Visitor, says},
     home::{NO_LONGER, refused},
+    store::Store,
 };
+
+/// Under this name in the store are those that nobody wants to add.
+const DISMISSED: &str = "dismissed nearby";
 
 #[derive(Default)]
 pub(crate) struct Players {
@@ -31,6 +38,19 @@ pub(crate) struct Players {
     ear: Mutex<Option<Arc<Ear>>>,
     /// Somebody wants to know right now who is there.
     looks: Arc<Notify>,
+    /// Where the picture of what each of them plays is.
+    covers: Mutex<HashMap<Uuid, String>>,
+    dismissed: Mutex<BTreeSet<String>>,
+}
+
+impl Players {
+    pub(crate) fn new(store: &Store) -> Self {
+        let dismissed = store.rules(DISMISSED).unwrap_or_else(|error| {
+            tracing::warn!(%error, "Couldn't read which TVs and speakers nobody wants to add");
+            None
+        });
+        Self { dismissed: Mutex::new(dismissed.unwrap_or_default()), ..Self::default() }
+    }
 }
 
 /// The connections last for as long as somebody has this.
@@ -67,15 +87,15 @@ fn names(all: &[&str]) -> Vec<String> {
 /// people nor for automations.
 fn abilities(way: Way, state: &State) -> Vec<String> {
     let mut can = match way {
-        Way::Samsung => names(&["on", "off", "play", "pause", "mode", PRESS, HOLD]),
+        Way::Samsung | Way::Lg | Way::Android => names(&["on", "off", "play", "pause", "mode", PRESS, HOLD]),
         Way::Cast | Way::Sonos => names(&["play", "pause", "next", "previous"]),
         Way::Renderer => names(&["play", "pause"]),
         Way::Other => Vec::new(),
     };
-    if way != Way::Samsung || state.can.contains(&Can::Volume) {
+    if !way.has_remote() || state.can.contains(&Can::Volume) {
         can.extend(names(&["level", "mute"]));
     }
-    if !state.sources.is_empty() && way != Way::Samsung {
+    if !state.sources.is_empty() && !way.has_remote() {
         can.push("mode".into());
     }
     if !state.apps.is_empty() {
@@ -97,7 +117,7 @@ fn row_of(before: &Row, way: Way, state: State) -> Row {
         (None, Plays::Nothing) if state.can.contains(&Can::Play) => "paused",
         (None, Plays::Nothing) => "idle",
     };
-    if !is_off && !state.needs_permission {
+    if !is_off && !state.can.is_empty() {
         row.can = abilities(way, &state);
         row.details.modes.clone_from(&state.sources);
         row.details.apps.clone_from(&state.apps);
@@ -109,12 +129,15 @@ fn row_of(before: &Row, way: Way, state: State) -> Row {
         };
         row.details.plays = names(plays);
     }
-    row.can.retain(|can| ![TYPE, PAIR].contains(&&**can));
+    row.can.retain(|can| ![TYPE, PAIR, CODE].contains(&&**can));
     if state.can.contains(&Can::Type) {
         row.can.push(TYPE.into());
     }
     if state.needs_permission {
         row.can.push(PAIR.into());
+    }
+    if state.shows_code {
+        row.can.push(CODE.into());
     }
     row.reachable = true;
     row.state = Some(word.into());
@@ -124,9 +147,16 @@ fn row_of(before: &Row, way: Way, state: State) -> Row {
     row.mode = state.source;
     let details = &mut row.details;
     (details.title, details.by, details.album) = (state.title, state.by, state.album);
+    details.cover = state.picture.as_deref().map(id_of);
     (details.app, details.is_muted, details.with) = (state.app, state.is_muted, state.with);
     details.needs_permission = state.needs_permission;
+    (details.needs_code, details.shows_code) = (state.needs_permission && way.has_code(), state.shows_code);
     row
+}
+
+/// Whether both are the same device, perhaps in two ways.
+fn is_same(one: &Found, other: &Found) -> bool {
+    one.is(&other.id) || other.is(&one.id)
 }
 
 /// The order for what people call it.
@@ -149,6 +179,7 @@ fn order(command: &Command) -> Option<Order> {
         HOLD => Order::Hold(button()?),
         TYPE => Order::Type(text()?),
         PAIR => Order::Ask,
+        CODE => Order::Code(text()?),
         _ => return None,
     })
 }
@@ -192,13 +223,14 @@ impl SmartHome {
     }
 
     fn are_around(&self, now: Around) {
-        let before = self.nearby(false);
+        let (before, mut others) = (self.nearby(false), Vec::new());
         {
             let mut guests = self.0.guests.all.lock();
             let players = self.0.players.all.lock();
             for (id, visitor) in guests.iter_mut() {
                 let Some(known) = &mut visitor.known.player else { continue };
-                let Some(found) = now.get(&known.id) else { continue };
+                let found = now.get(&known.id).or_else(|| now.values().find(|found| found.is(&known.id)));
+                let Some(found) = found else { continue };
                 // What it has said once, it may leave out the next time.
                 let mut found = found.clone();
                 found.description = found.description.or(known.description.take());
@@ -206,13 +238,22 @@ impl SmartHome {
                     found.adapters.clone_from(&known.adapters);
                 }
                 if *known != found {
+                    visitor.known.guest.through = found.way.name().into();
                     known.clone_from(&found);
                     visitor.is_new = true;
                 }
-                if let Some(player) = players.get(id) {
+                // It can do more in another way than in the one that somebody has added.
+                if players.get(id).is_some_and(|player| player.found().way != found.way) {
+                    others.push((*id, found));
+                } else if let Some(player) = players.get(id) {
                     player.is_at(found);
                 }
             }
+        }
+        for (id, found) in others {
+            tracing::info!(name = found.name, way = ?found.way, "There is a better way to a TV or speaker");
+            self.0.players.all.lock().remove(&id);
+            self.begin_player(id, found);
         }
         *self.0.players.around.lock() = now;
         if self.nearby(false) != before {
@@ -226,17 +267,31 @@ impl SmartHome {
             self.0.players.looks.notify_one();
         }
         let guests = self.0.guests.all.lock();
-        let is_added = |found: &Found| guests.values().any(|one| one.known.player.as_ref().is_some_and(|it| it.id == found.id));
-        let around = self.0.players.around.lock();
+        let is_added = |found: &Found| guests.values().any(|one| one.known.player.as_ref().is_some_and(|it| is_same(it, found)));
+        let (around, dismissed) = (self.0.players.around.lock(), self.0.players.dismissed.lock());
         let new = around.values().filter(|found| !is_added(found)).map(|found| Nearby {
             id: found.id.clone(),
             name: found.name.clone(),
             maker: found.maker.clone(),
             model: found.model.clone(),
             is_tv: found.is_tv,
-            asks: found.way == Way::Samsung,
+            asks: found.way.has_remote(),
+            dismissed: dismissed.iter().any(|id| found.is(id)),
         });
         new.collect()
+    }
+
+    /// Whether one of them is still suggested.
+    pub fn dismiss_nearby(&self, which: &str, is_dismissed: bool) -> Result<(), SmartHomeError> {
+        let mut dismissed = self.0.players.dismissed.lock();
+        let mut new = dismissed.clone();
+        if if is_dismissed { new.insert(which.into()) } else { new.remove(which) } {
+            self.0.store.keep_rules(DISMISSED, &new)?;
+            *dismissed = new;
+            drop(dismissed);
+            self.tell(News::Nearby);
+        }
+        Ok(())
     }
 
     /// Adds one that is there. A TV asks on its screen then.
@@ -246,7 +301,7 @@ impl SmartHome {
         };
         let (at, id) = (Timestamp::now(), Uuid::now_v7());
         let mut guests = self.0.guests.all.lock();
-        let known = guests.iter().find(|(_, one)| one.known.player.as_ref().is_some_and(|it| it.id == found.id));
+        let known = guests.iter().find(|(_, one)| one.known.player.as_ref().is_some_and(|it| is_same(it, &found)));
         if let Some((id, _)) = known {
             return Ok(AddedNearby { inside: *id });
         }
@@ -258,7 +313,7 @@ impl SmartHome {
         guests.insert(id, visitor);
         drop(guests);
         tracing::info!(name = found.name, way = ?found.way, "Added a TV or speaker");
-        let asks = found.way == Way::Samsung;
+        let asks = found.way.has_remote();
         self.begin_player(id, found);
         if asks {
             let home = self.clone();
@@ -269,6 +324,7 @@ impl SmartHome {
                 }
             });
         }
+        self.dismiss_nearby(which, false)?;
         self.tell(News::Nearby);
         self.name_in_code(&self.0.devices.lock());
         Ok(AddedNearby { inside: id })
@@ -277,12 +333,13 @@ impl SmartHome {
     /// Nobody needs it any more. Says whether there was one.
     pub(crate) fn remove_player(&self, id: Uuid) -> Result<bool, SmartHomeError> {
         let mut guests = self.0.guests.all.lock();
-        if guests.get(&id).is_none_or(|one| one.known.player.is_none()) {
+        let Some(which) = guests.get(&id).and_then(|one| one.known.player.as_ref()).map(|found| found.id.clone()) else {
             return Ok(false);
-        }
+        };
         self.0.store.forget_guests(&[id])?;
         guests.remove(&id);
         self.0.players.all.lock().remove(&id);
+        self.0.players.covers.lock().remove(&id);
         if let Err(error) = self.0.secrets.keep_player(id, None) {
             tracing::warn!(%error, "What a TV gave this home isn't deleted");
         }
@@ -290,6 +347,8 @@ impl SmartHome {
         self.0.rules.gone(id);
         self.tell(News::Gone { keys: vec![Guest::key(id)] });
         drop(guests);
+        // Whoever removes one doesn't want to be asked right away whether to add it.
+        self.dismiss_nearby(&which, true)?;
         self.tell(News::Nearby);
         Ok(true)
     }
@@ -344,6 +403,21 @@ impl SmartHome {
         self.tell_player(id, Order::Show(show)).await
     }
 
+    /// The picture of what one plays, as long as it's still that one.
+    pub async fn cover(&self, id: Uuid, cover: Uuid) -> Result<Cover, SmartHomeError> {
+        let address = self.0.players.covers.lock().get(&id).filter(|address| id_of(address) == cover).cloned();
+        let Some(address) = address else { return refused("Something else is playing now") };
+        let at = self.0.guests.all.lock().get(&id).and_then(|one| Some(one.known.player.as_ref()?.address.ip()));
+        let host = Url::parse(&address).ok().and_then(|url| url.host_str()?.trim_matches(['[', ']']).parse().ok());
+        if host.is_none() || host != at {
+            return Ok(Cover::Address(address));
+        }
+        match hub_tv::picture(&address).await {
+            Ok(file) => Ok(Cover::File(BASE64.encode(&file))),
+            Err(problem) => refused(problem.to_string()),
+        }
+    }
+
     async fn tell_player(&self, id: Uuid, order: Order) -> Result<(), SmartHomeError> {
         // Nobody else waits while one takes its time.
         let did = {
@@ -366,7 +440,15 @@ impl SmartHome {
         let Some(visitor) = guests.get_mut(&id) else { return };
         let mut guest = visitor.known.guest.clone();
         match says {
-            Says::State(state) => guest.row = row_of(&guest.row, way, state),
+            Says::State(state) => {
+                let mut covers = self.0.players.covers.lock();
+                match &state.picture {
+                    Some(picture) => covers.insert(id, picture.clone()),
+                    None => covers.remove(&id),
+                };
+                drop(covers);
+                guest.row = row_of(&guest.row, way, state);
+            }
             Says::Gone(problem) => {
                 tracing::info!(name = guest.row.name, problem, "Connection lost");
                 guest.row.reachable = false;

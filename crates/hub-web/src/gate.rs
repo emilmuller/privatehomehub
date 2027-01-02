@@ -198,7 +198,7 @@ pub fn is_lasting(method: &str, path: &str) -> bool {
     match parts[..] {
         // Whoever has read a link once can always open it, just as with the key of the backups.
         ["backups", "recovery-key"] => true,
-        ["shares", _, _, "link"] => method != "DELETE",
+        ["shares", _, _, "link"] | ["house", _, "phone-remote"] => method != "DELETE",
         ["apps" | "connectors" | "packages" | "passkeys" | "plugins", ..]
         | ["accounts", "services", _]
         | ["ai", "settings"]
@@ -211,6 +211,7 @@ pub fn is_lasting(method: &str, path: &str) -> bool {
         | ["emergency-access", "contacts", _]
         | ["homes", ..]
         | ["house", _, "invite"]
+        | ["house", "other-apps"]
         | ["hub", "away" | "relay" | "web-address"]
         | ["notices", "kinds"]
         | ["people", _, "carers" | "invite" | "password-link" | "role"]

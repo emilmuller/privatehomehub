@@ -7,7 +7,7 @@ use rustls::{
     ClientConfig, DigitallySignedStruct, Error, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     crypto::{CryptoProvider, aws_lc_rs, verify_tls12_signature, verify_tls13_signature},
-    pki_types::{CertificateDer, ServerName, UnixTime},
+    pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime},
 };
 
 /// For all connections, because nothing of it changes.
@@ -21,6 +21,14 @@ pub(crate) fn config() -> Arc<ClientConfig> {
         Arc::new(config.dangerous().with_custom_certificate_verifier(any).with_no_client_auth())
     });
     CONFIG.clone()
+}
+
+/// The same for a device that wants to know who this is, and knows this certificate.
+pub(crate) fn config_as(certificate: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> Result<ClientConfig, Error> {
+    let provider = Arc::new(aws_lc_rs::default_provider());
+    let any = Arc::new(Anybody(provider.clone()));
+    let config = ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions()?;
+    config.dangerous().with_custom_certificate_verifier(any).with_client_auth_cert(vec![certificate], key)
 }
 
 #[derive(Debug)]

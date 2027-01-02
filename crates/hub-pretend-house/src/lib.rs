@@ -99,20 +99,36 @@ impl PretendHouse {
         let messages = Arc::<Messages>::default();
         let matter = Matter { devices: matter, around, thread: thread::begin(keys.home()?, messages.clone()) };
         let (tv, speaker) = (pretend::samsung("Living room TV").await?, pretend::sonos("Kitchen speaker").await?);
+        speaker.change(|now| (now.title, now.by) = ("Gymnopédie No. 1".into(), "Erik Satie".into()));
         let stick = pretend::cast("Bedroom TV").await?;
         stick.change(|now| now.app = Some("YouTube".into()));
-        let nearby = [&tv, &speaker, &stick].map(|one| (one.found.id.clone(), one.found.clone()));
+        let mut cinema = pretend::android("Cinema").await?;
+        let cinema_plays = pretend::cast("Cinema").await?;
+        cinema.found.cast = Some(cinema_plays.found.address);
+        let mut shown = cinema.now.subscribe();
+        let nearby = [&tv, &speaker, &stick, &cinema].map(|one| (one.found.id.clone(), one.found.clone()));
         let (end, ends) = oneshot::channel::<()>();
         let lives = home.clone();
         let runs = tokio::spawn(async move {
-            let (_stays, nearby) = (stick, watch::channel(nearby.into()).1);
+            let (_stays, nearby) = ((stick, cinema, cinema_plays), watch::channel(nearby.into()).1);
             let ends = async {
                 let _ = ends.await;
             };
+            // Nobody sees its screen.
+            let shows = async {
+                let mut last = None;
+                while let Ok(now) = shown.wait_for(|now| now.code != last).await {
+                    last = now.code.clone();
+                    println!("The TV “Cinema” shows this code: {}", last.as_deref().unwrap_or("none"));
+                }
+                std::future::pending().await
+            };
             tokio::select! {
                 () = serve(lives.clone(), door) => {}
+                () = shows => {}
                 () = lives.live(matter, heard, ends) => {}
                 () = lives.live_with_players(nearby) => {}
+                () = lives.clone().live_with_other_apps() => {}
                 () = moving::moves_in(&lives, &network, &keys, &own) => {}
             }
             lives.stop_rules();

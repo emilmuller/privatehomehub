@@ -43,6 +43,7 @@ use hub_protocol::{
     meet::GUESTS,
     prepared,
 };
+use hub_remote::Remotes;
 use hub_rules::Automations;
 use hub_screens::Screens;
 use hub_search_models::Models;
@@ -107,6 +108,7 @@ pub struct App {
     pub sources: Sources,
     pub plugins: Plugins,
     pub playing: PlayingService,
+    pub remotes: Remotes,
     pub automations: Automations,
     pub connectors: Connectors,
     pub skills: Skills,
@@ -275,6 +277,7 @@ pub fn router(app: &App) -> Router {
         .merge(hub_screens::router(gate.clone(), app.screens.clone()))
         .merge(hub_plugins::router(gate.clone(), app.plugins.clone()))
         .merge(hub_playing::router(gate.clone(), app.playing.clone()))
+        .merge(hub_remote::router(gate.clone(), app.remotes.clone()))
         .merge(hub_rules::router(gate.clone(), app.automations.clone()))
         .merge(hub_connectors::router(gate.clone(), app.connectors.clone()))
         .merge(hub_skills::router(gate.clone(), app.skills.clone(), app.wikis.clone(), app.home.clone()))

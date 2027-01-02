@@ -158,6 +158,7 @@ async fn live(folder: &Path, antenna: Option<&str>, door: Door, end: impl Future
     home.start_rules()?;
     tokio::spawn(home.clone().learn());
     tokio::spawn(home.clone().keep_plans());
+    tokio::spawn(home.clone().live_with_other_apps());
     let players = home.clone();
     tokio::spawn(async move { players.live_with_players(look_around(players.looks_for_players())).await });
     let done = tokio::select! {
@@ -416,6 +417,8 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
         }
         Ask::Nearby { looks } => written(serde_json::to_value(home.nearby(looks))),
         Ask::Play { device, medium } => home.play(device, medium).await.map(|()| Value::Null),
+        Ask::Cover { device, cover } => written(serde_json::to_value(home.cover(device, cover).await?)),
+        Ask::DismissNearby { which, dismissed } => home.dismiss_nearby(&which, dismissed).map(|()| Value::Null),
         Ask::AddNearby { which } => written(serde_json::to_value(home.add_nearby(&which)?)),
         Ask::Remove { device } => written(serde_json::to_value(home.remove(device).await?)),
         Ask::Software => written(serde_json::to_value(home.software())),
@@ -436,6 +439,8 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
         Ask::Weather { hours } => home.set_weather(&hours).map(|()| Value::Null),
         Ask::Electricity { currency, prices } => home.set_electricity(&currency, &prices).map(|()| Value::Null),
         Ask::Used { from, to, columns } => written(serde_json::to_value(home.used(from, to, columns)?)),
+        Ask::OtherApps { change } => written(serde_json::to_value(home.other_apps(change).await?)),
+        Ask::InOtherApps { rows } => home.in_other_apps(rows).map(|()| Value::Null),
         Ask::Rooms { rooms } => home.set_rooms(rooms).await.map(|()| Value::Null),
         Ask::Guests { guests, all } => home.hear_guests(guests, all).map(|()| Value::Null),
         Ask::Appliances { appliances } => home.set_appliances(appliances).map(|()| Value::Null),

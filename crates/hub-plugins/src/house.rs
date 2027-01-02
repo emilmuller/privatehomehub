@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use hub_home::Home;
-use hub_house_line::{Guest, GuestNow, Row};
+use hub_house_line::{Guest, GuestNow, InOtherApps, Row};
 use hub_protocol::house::{AUTOMATIC, ChangeDevice, Device, LATER, OWN};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, types::Json};
@@ -35,6 +35,8 @@ pub type Keys = BTreeSet<(Uuid, String)>;
 
 enum Which<'a> {
     All,
+    /// Also those that are missing for a while.
+    Ever,
     One(Uuid),
     /// Those that plugins brought, all of them or some. One that is missing for a while is here too.
     OfPlugins(Option<&'a Keys>),
@@ -43,6 +45,7 @@ enum Which<'a> {
 async fn rows(home: &Home, which: Which<'_>) -> Result<Vec<Value>> {
     let (condition, some): (_, (Vec<Uuid>, Vec<&str>)) = match which {
         Which::All => ("d.missing_since is null", Default::default()),
+        Which::Ever => ("true", Default::default()),
         Which::One(id) => ("d.missing_since is null and d.id = any($1)", (vec![id], vec![])),
         Which::OfPlugins(None) => ("d.plugin <> all($1)", (vec![OWN], vec![])),
         Which::OfPlugins(Some(keys)) => (
@@ -130,6 +133,48 @@ pub async fn by_key(home: &Home) -> Result<HashMap<String, (Uuid, String)>> {
         sqlx::query_as(query).fetch_all(&mut *home.connection().await?).await?;
     let with_key = |(plugin, key, id, name)| (key_of(plugin, key, id), (id, name));
     Ok(rows.into_iter().map(with_key).collect())
+}
+
+/// Those that other apps see, such as Apple Home: their ids, and what the smart home has to know.
+pub async fn in_other_apps(home: &Home) -> Result<Vec<(Uuid, InOtherApps)>> {
+    // One that is missing for a while stays there. Otherwise people would have to put it into its room again in each app.
+    let query = "select id, plugin, key, in_other_apps from house_devices";
+    let said: Vec<(Uuid, Uuid, String, Option<bool>)> =
+        sqlx::query_as(query).fetch_all(&mut *home.connection().await?).await?;
+    let mut known: HashMap<_, _> = said.into_iter().map(|(id, plugin, key, said)| (id, (plugin, key, said))).collect();
+    let devices: Vec<Device> = rows(home, Which::Ever).await?.into_iter().filter_map(read).collect();
+    let is_there = |device: &Device, said: Option<bool>| match said {
+        Some(said) => said && device.fits_other_apps(),
+        None => device.is_in_other_apps(),
+    };
+    let shown: Vec<_> = devices
+        .into_iter()
+        .filter_map(|device| {
+            let (plugin, key, said) = known.remove(&device.id)?;
+            is_there(&device, said).then(|| (key_of(plugin, key, device.id), device))
+        })
+        .collect();
+    let mut names: HashMap<String, usize> = HashMap::new();
+    shown.iter().for_each(|(_, device)| *names.entry(device.name.clone()).or_default() += 1);
+    let with_name = |(row, Device { id, name, room, .. }): (String, Device)| {
+        // Nobody could tell two apart that are called the same.
+        let name = match room.filter(|_| names.get(&name).is_some_and(|count| *count > 1)) {
+            Some(room) => format!("{room} {name}"),
+            None => name,
+        };
+        (id, InOtherApps { row, name })
+    };
+    Ok(shown.into_iter().map(with_name).collect())
+}
+
+/// From now on, other apps see these, or don't see them any more.
+pub async fn show_in_other_apps(home: &Home, ids: &[Uuid], shows: bool) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let query = sqlx::query("update house_devices set in_other_apps = $2 where id = any($1)").bind(ids).bind(shows);
+    query.execute(&mut *home.connection().await?).await?;
+    Ok(())
 }
 
 /// One, and how its plugin sees it.

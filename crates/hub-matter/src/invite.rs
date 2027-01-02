@@ -20,7 +20,7 @@ use crate::{
 
 const WINDOW: u32 = 0x3C;
 /// Matter allows 3 to 15 minutes.
-const OPEN_FOR: Duration = Duration::from_secs(15 * 60);
+pub(crate) const OPEN_FOR: Duration = Duration::from_secs(15 * 60);
 /// How much work each guess of the code is.
 const ROUNDS: u32 = 10_000;
 
@@ -50,17 +50,22 @@ fn random(most: u32) -> u32 {
     u32::try_from(u64::from_le_bytes(bytes) % u64::from(most)).unwrap_or(0)
 }
 
+/// A passcode, and a number by which whoever has the code finds the device.
+pub(crate) fn new_code() -> (u32, u16) {
+    let mark = random(1 << 12) as u16;
+    loop {
+        let passcode = 1 + random(99_999_998);
+        // The easy ones aren't allowed.
+        if passcode % 11_111_111 != 0 && ![12_345_678, 87_654_321].contains(&passcode) {
+            return (passcode, mark);
+        }
+    }
+}
+
 impl<C: Crypto> Home<'_, C> {
     /// `made` are the numbers of the maker and the product, which some apps want to see in the code.
     pub(crate) async fn invite(&self, device: &Device, made: (u16, u16)) -> Result<Invitation, MatterError> {
-        let mark = random(1 << 12) as u16;
-        // The easy ones aren't allowed.
-        let passcode = loop {
-            let passcode = 1 + random(99_999_998);
-            if passcode % 11_111_111 != 0 && ![12_345_678, 87_654_321].contains(&passcode) {
-                break passcode;
-            }
-        };
+        let (passcode, mark) = new_code();
         let code = || BasicCommData { password: passcode.to_le_bytes().into(), discriminator: mark };
         let (mut salt, mut proof) = ([0; 32], Spake2pVerifierStr::new());
         hub_primitives::random(&mut salt);

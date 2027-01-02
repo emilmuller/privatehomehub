@@ -78,6 +78,7 @@ hub-primitives.workspace = true
 hub-projects.workspace = true
 hub-protocol.workspace = true
 hub-safe.workspace = true
+hub-remote.workspace = true
 hub-rules.workspace = true
 hub-screens.workspace = true
 hub-service.workspace = true
@@ -148,6 +149,7 @@ hub-sync = { workspace = true, features = ["pretend"] }
 image.workspace = true
 regex.workspace = true
 reqwest = { workspace = true, features = ["form"] }
+tokio-tungstenite.workspace = true
 zip.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]

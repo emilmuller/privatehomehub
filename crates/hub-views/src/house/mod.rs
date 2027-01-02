@@ -35,7 +35,7 @@ pub use appliances::{TYPES, Type, appliances_before, effect, made_of, noun};
 pub use firmware::{about_update, how_far, share_done};
 pub use graph::{Mark, Range, Span, as_it_is, exactly, in_their_unit, marks, of_key, scale, yes_or_no};
 pub use hub_protocol::house::is_low;
-pub use notes::{AtHome, Note, Opens, Weight, at_home, notes, warmth, warmth_inside};
+pub use notes::{AtHome, Note, Opens, Weight, at_home, note_of_nearby, notes, warmth, warmth_inside};
 pub use plugins::{how_it_is, notes_of_plugins};
 pub use rooms::{
     Over, Room, arranged, back, dragged, groups, ideas, name_beside, name_of_thing, place_in, rooms, things, with_ids,
@@ -143,6 +143,7 @@ pub fn expect(device: &mut Device, command: &Command) {
         "mute" => device.details.is_muted = command.to.as_bool(),
         "app" => {
             (device.details.app, device.details.title, device.details.by) = (words, None, None);
+            device.details.cover = None;
             device.is_on = Some(true);
             state(device, "on");
         }

@@ -9,7 +9,7 @@ use std::{
 
 use data_encoding::BASE64;
 use hub_blobs::Key;
-use hub_matter::{Keys, Memory};
+use hub_matter::{Keys, Memory, bridge};
 use hub_protocol::house::Wifi;
 use hub_safe::Safe;
 use hub_thread::Saved;
@@ -23,6 +23,8 @@ const CONNECTIONS: &str = "matter/connections";
 const THREAD: &str = "thread/network";
 const REMEMBERED: &str = "thread/remembered";
 const WIFI: &str = "wifi/network";
+/// What the hub is for other apps.
+const BRIDGE: &str = "matter/bridge";
 /// The node writes several things in a row, and each takes a moment.
 const TOGETHER: Duration = Duration::from_millis(250);
 
@@ -70,6 +72,22 @@ impl Secrets {
 
     pub fn keep_wifi(&self, wifi: &Wifi) -> anyhow::Result<()> {
         Ok(self.0.put(WIFI, &Zeroizing::new(serde_json::to_string(wifi)?))?)
+    }
+
+    /// What other apps know the hub by. It is made when somebody wants to use it in one for the first time.
+    pub fn bridge(&self) -> anyhow::Result<bridge::Kept> {
+        if let Some(text) = self.0.get(BRIDGE)? {
+            return Ok(serde_json::from_str(&text)?);
+        }
+        let new = bridge::Kept::default();
+        self.0.put(BRIDGE, &Zeroizing::new(serde_json::to_string(&new)?))?;
+        Ok(new)
+    }
+
+    /// Writes that down whenever it changes.
+    pub fn keep_bridge(&self) -> impl Fn(&bridge::Kept) + Send + 'static {
+        let says = self.keep_writing(BRIDGE, |kept: &bridge::Kept| Ok(Zeroizing::new(serde_json::to_string(kept)?)));
+        move |kept| drop(says.send(kept.clone()))
     }
 
     fn place_of_player(id: Uuid) -> String {

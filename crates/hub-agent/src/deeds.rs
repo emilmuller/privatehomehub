@@ -2046,6 +2046,15 @@ pub static DEEDS: &[Deed] = &[
     )
     .open(),
     deed(
+        "house.change_nearby",
+        "PATCH",
+        "/house/nearby",
+        Shared,
+        "{ id, dismissed: boolean /* true = the Smart home page doesn't suggest it */ }",
+        "Nothing else changes.",
+    )
+    .open(),
+    deed(
         "house.play",
         "POST",
         "/house/{id}/playing",
@@ -2093,6 +2102,27 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Gives you a code with which another app, such as Apple Home, can use a device as well. It is valid for \
          15 minutes. Whoever has the code can control the device from then on.",
+    )
+    .open(),
+    deed(
+        "house.other_apps",
+        "GET",
+        "/house/other-apps",
+        Looks,
+        "",
+        "The other apps that use what is in the hub, such as Apple Home, Google Home and Alexa, and the `devices` that they \
+         see. For them the hub is a Matter bridge.",
+    )
+    .open(),
+    deed(
+        "house.change_other_apps",
+        "PATCH",
+        "/house/other-apps",
+        Final,
+        "{ is_on?: boolean, invite?: boolean, remove?: number, show?: id[], hide?: id[] }",
+        "Turns that on or off, and says which devices other apps see. `invite` gives you a code for 15 minutes with which \
+         another app can add the hub, and `remove` takes an app's access away. Whoever can use the app controls the devices \
+         from then on, so locks and garage doors are only there when someone asks for them.",
     )
     .open(),
     deed(

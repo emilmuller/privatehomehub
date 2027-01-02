@@ -61,6 +61,12 @@ pub(crate) async fn get(address: &str) -> Result<Answer> {
     ask(Method::GET, address, &[], String::new()).await
 }
 
+/// Gets the picture of what is playing from the device itself.
+pub async fn picture(address: &str) -> Result<Bytes> {
+    let answer = get(address).await?;
+    if answer.status == StatusCode::OK { Ok(answer.body) } else { Err(strange(answer.status)) }
+}
+
 /// Asks one thing. Every answer is fine, also one that says no.
 pub(crate) async fn ask(method: Method, address: &str, headers: &[(&str, &str)], body: String) -> Result<Answer> {
     let url = Url::parse(address).map_err(strange)?;

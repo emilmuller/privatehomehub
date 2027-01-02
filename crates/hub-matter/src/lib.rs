@@ -13,6 +13,7 @@
 //! Values are what devices send, by number ([`Value`]). What they mean is another matter, and somebody else's.
 
 mod adding;
+pub mod bridge;
 mod code;
 mod controller;
 mod firmware;
@@ -23,6 +24,7 @@ mod memory;
 pub mod pretend;
 mod radio;
 mod report;
+mod table;
 mod talk;
 mod value;
 mod versions;

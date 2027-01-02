@@ -29,6 +29,7 @@ use crate::{
     Entity, RecordedError, Secrets,
     adding::Desk,
     automations::{APP, Rules, Wanted, told},
+    bridge::Bridged,
     firmware::{ForOne, Shelf},
     guests::{Guests, Visitor},
     happened,
@@ -103,6 +104,7 @@ pub(crate) struct Inner {
     pub plans: Plans,
     pub guests: Guests,
     pub players: Players,
+    pub bridged: Bridged,
     /// Somebody adds a device that may need the Thread network.
     pub wants_thread: Notify,
     /// Somebody looks at a device.
@@ -322,6 +324,7 @@ impl SmartHome {
         });
         let devices = Mutex::new(devices.collect());
         let guests = Guests::open(store.guests()?, Timestamp::now());
+        let (bridged, players) = (Bridged::load(&store), Players::new(&store));
         let (news, _) = broadcast::channel(1024);
         let home = Self(Arc::new(Inner {
             store,
@@ -335,7 +338,8 @@ impl SmartHome {
             rules: Rules::default(),
             plans: Plans::default(),
             guests,
-            players: Players::default(),
+            players,
+            bridged,
             wants_thread: Notify::new(),
             looks: Notify::new(),
             network: Mutex::default(),
@@ -760,6 +764,19 @@ impl SmartHome {
         // What the rules make may come once more in the news, and that's no harm.
         rows.extend(self.0.rules.rows());
         (rows, news)
+    }
+
+    /// How those with such a key are now, wherever they come from.
+    pub(crate) fn every_row(&self, is_meant: impl Fn(&str) -> bool) -> BTreeMap<String, Row> {
+        let devices = self.0.devices.lock();
+        let of_devices = devices.values().flat_map(|device| &device.rows).filter(|row| is_meant(&row.key)).cloned();
+        let mut rows: Vec<Row> = of_devices.collect();
+        drop(devices);
+        let guests = self.0.guests.all.lock();
+        rows.extend(guests.values().filter(|one| is_meant(&one.known.guest.row.key)).map(Visitor::row));
+        drop(guests);
+        rows.extend(self.0.rules.rows().into_iter().filter(|row| is_meant(&row.key)));
+        rows.into_iter().map(|row| (row.key.clone(), row)).collect()
     }
 
     /// What rules wanted to tell somebody while no hub was there.

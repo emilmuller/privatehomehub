@@ -15,6 +15,7 @@
 //! house, the AI, the screens it builds and the schedules that watch something.
 
 mod appliances;
+mod cover;
 mod firmware;
 mod for_home;
 mod house;
@@ -41,12 +42,13 @@ use std::{
 
 use hub_firmware::Register;
 use hub_home::{Home, HomeError, Journal};
-use hub_house_line::{Ask, Guest, Medium, OldDevice, Rooms};
+use hub_house_line::{Ask, Guest, LineError, Medium, OldDevice, OtherAppsNow, Rooms};
 use hub_live::{Live, To};
 use hub_protocol::{
     house::{
-        AUTOMATIC, AddDevice, AddNearby, AddedNearby, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice, Command, Device,
-        Graph, Inside, Invitation, LATER, Layout, Link, Nearby, NewAppliance, OWN, OldAppliance, Removed, ThreadNetwork,
+        AUTOMATIC, AddDevice, AddNearby, AddedNearby, Adding, AirReport, AirTasks, AskGraph, ChangeAppliance, ChangeDevice,
+        ChangeNearby, ChangeOtherApps, Command, Device, Graph, Inside, Invitation, LATER, Layout, Link, Nearby,
+        NewAppliance, OWN, OldAppliance, OtherApps, Removed, ThreadNetwork,
     },
     plugins::{
         About, ActionAbout, BuildPlugin, ChangePlugin, Given, NewPlugin, Offer, PLUGINS, Plugin, PluginProgram,
@@ -158,6 +160,7 @@ struct Inner {
     /// Two changes at the same time would get in each other's way.
     changing: Mutex<()>,
     turns: Turns,
+    covers: cover::Covers,
     stop: CancellationToken,
 }
 
@@ -210,6 +213,7 @@ impl Plugins {
             added: RwLock::default(),
             changing: Mutex::default(),
             turns: Turns::default(),
+            covers: cover::Covers::default(),
             stop: CancellationToken::new(),
         }));
         for row in plugins.0.store.all().await? {
@@ -758,6 +762,10 @@ impl Plugins {
         house::all(&self.0.home).await
     }
 
+    pub async fn device(&self, id: Uuid) -> Result<Device> {
+        house::one(&self.0.home, id).await.map(|(device, _)| device)
+    }
+
     /// The floors and rooms of the home. The topics [`ROOMS`](hub_protocol::house::ROOMS) and
     /// [`FLOORS`](hub_protocol::house::FLOORS) say when they are different, and that of the entities when one has another name.
     pub async fn layout(&self) -> Result<Layout> {
@@ -932,8 +940,32 @@ impl Plugins {
         self.0.own.ask(&Ask::Nearby { looks }).await
     }
 
+    pub async fn change_nearby(&self, change: ChangeNearby) -> Result<()> {
+        let ChangeNearby { id: which, dismissed } = change;
+        self.0.own.ask::<Value>(&Ask::DismissNearby { which, dismissed }).await.map(drop)
+    }
+
     pub async fn add_nearby(&self, new: AddNearby) -> Result<AddedNearby> {
         self.0.own.ask(&Ask::AddNearby { which: new.id }).await
+    }
+
+    /// How it stands with other apps that use what is in the hub, such as Apple Home. The topic
+    /// [`OTHER_APPS`](hub_protocol::house::OTHER_APPS) says when that is different.
+    pub async fn other_apps(&self, change: ChangeOtherApps) -> Result<OtherApps> {
+        house::show_in_other_apps(&self.0.home, &change.show, true).await?;
+        house::show_in_other_apps(&self.0.home, &change.hide, false).await?;
+        if !change.show.is_empty() || !change.hide.is_empty() {
+            self.0.own.changes.look();
+            self.0.own.say_other_apps();
+        }
+        let change = ChangeOtherApps { show: Vec::new(), hide: Vec::new(), ..change };
+        let devices = house::in_other_apps(&self.0.home).await?.into_iter().map(|(id, _)| id).collect();
+        if change == ChangeOtherApps::default() && !self.0.own.is_connected() {
+            let problem = Some(LineError::Gone.to_string());
+            return Ok(OtherApps { devices, problem, ..OtherApps::default() });
+        }
+        let OtherAppsNow { now, .. } = self.0.own.ask(&Ask::OtherApps { change }).await?;
+        Ok(OtherApps { devices, ..now })
     }
 
     /// Has a TV or speaker play something of the hub, or stop that. Returns when it plays.

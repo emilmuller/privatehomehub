@@ -23,6 +23,7 @@ use rs_matter::{
         networks::{NetChangeNotif, wireless::ThreadNetworks},
     },
     error::Error,
+    persist::DummyKvBlobStore,
     root_endpoint,
     sc::pase::MAX_COMM_WINDOW_TIMEOUT_SECS,
 };
@@ -31,8 +32,13 @@ use tokio::{
     time::sleep,
 };
 
-use super::{Device, Model, Network, Pretend, clusters, endpoints, parts, serve};
-use crate::{KeysError, Packets, radio::Radio, wire::In};
+use super::{Device, Model, Network, Pretend};
+use crate::{
+    KeysError, Packets,
+    radio::Radio,
+    table::{clusters, endpoints, parts, serve},
+    wire::In,
+};
 
 /// The code of every new device here.
 pub const CODE: &str = "MT:Y.K9042C00KA0648G00";
@@ -72,7 +78,7 @@ impl Unboxed {
             let matter = Box::new(Matter::new(&about, TEST_DEV_COMM, &TEST_DEV_ATT, 0));
             matter.open_basic_comm_window(MAX_COMM_WINDOW_TIMEOUT_SECS, crate::crypto(), &())?;
 
-            let parts = parts(&model);
+            let parts = parts(&model.values, &model.commands, |_| true);
             let clusters = clusters(&parts);
             let mut endpoints = endpoints(&clusters);
             endpoints.retain(|endpoint| endpoint.id != 0);
@@ -83,6 +89,7 @@ impl Unboxed {
             let handler = ThreadSysHandlerBuilder::new(ThreadNetworks::<1>::new(), &air, &air);
             let all = handler.build(&matter, crate::Random).chain(|endpoint, _| endpoint != 0, &device);
 
+            let store = matter.kv(DummyKvBlobStore);
             let (radio, to_radio) = Radio::new();
             out.to_radio = to_radio;
             let from = In::new(from, radio.pieces.clone());
@@ -107,7 +114,7 @@ impl Unboxed {
                 }
             };
             tokio::select! {
-                ended = serve(&matter, (Node::new(&endpoints), all), out, from) => ended,
+                ended = serve(&matter, (Node::new(&endpoints), all), &store, out, from) => ended,
                 ended = carry => ended,
                 () = register => Ok(()),
             }

@@ -194,7 +194,7 @@ impl Speaker {
                 let Some(one) = favorite else { return refused(format!("{source} isn't a favorite in Sonos")) };
                 self.play_favorite(&transport, group, one).await
             }
-            Order::Ask => Ok(()),
+            Order::Ask | Order::Code(_) => Ok(()),
             _ => refused("It can't do this"),
         }
     }

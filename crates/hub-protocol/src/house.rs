@@ -18,6 +18,7 @@ mod inside;
 mod layout;
 mod media;
 mod network;
+mod other_apps;
 mod scenes;
 mod schedules;
 
@@ -31,6 +32,7 @@ pub use inside::*;
 pub use layout::*;
 pub use media::*;
 pub use network::*;
+pub use other_apps::*;
 pub use scenes::*;
 pub use schedules::*;
 
@@ -292,6 +294,10 @@ pub struct DeviceDetails {
     pub by: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub album: Option<String>,
+    /// Names the picture of what is playing, such as the cover of an album. Another picture has another name, and the hub
+    /// has it at `/house/{id}/cover/{cover}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_muted: Option<bool>,
     /// The app that is on the screen, and those that the command `app` can start.
@@ -314,6 +320,12 @@ pub struct DeviceDetails {
     /// Somebody has to allow this home on its screen first, see [`PAIR`].
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub needs_permission: bool,
+    /// It shows a code for that, and somebody has to enter it here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub needs_code: bool,
+    /// The code is on its screen right now, and it waits for [`CODE`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shows_code: bool,
     /// How full its battery is, in percent. When it's offline, how full it was when it last said so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery: Option<f64>,
@@ -558,6 +570,7 @@ pub const COMMANDS: &[(&str, Takes)] = &[
     (HOLD, Takes::Button),
     (TYPE, Takes::Text),
     (PAIR, Takes::Nothing),
+    (CODE, Takes::Text),
     // On from then until then. The device or its service takes care of it, also when the hub is off.
     ("period", Takes::Period),
     // The automations decide again about what somebody set by hand.

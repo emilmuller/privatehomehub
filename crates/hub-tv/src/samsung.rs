@@ -12,7 +12,6 @@ use rustls::pki_types::ServerName;
 use serde_json::{Value, json};
 use tokio::{
     net::TcpStream,
-    sync::watch,
     time::{Instant, sleep, sleep_until, timeout},
 };
 use tokio_rustls::{TlsConnector, client::TlsStream};
@@ -26,6 +25,7 @@ use crate::{
     refused,
     renderer::Transport,
     strange, tls,
+    tv::{LOOK_EVERY, Look, Tv, Waiting},
     upnp::{Description, News, Service, mute, set_volume, volume},
     wake::wake,
 };
@@ -37,7 +37,6 @@ pub(crate) const PORT: u16 = 8001;
 /// Where its volume is, if nobody has said.
 pub(crate) const VOLUME: &str = "9197/dmr";
 
-const LOOK_EVERY: Duration = Duration::from_secs(10);
 /// Which app is on the screen takes a question for each.
 const LOOK_FOR_APPS_EVERY: Duration = Duration::from_secs(30);
 /// An app needs a moment until it's there.
@@ -46,8 +45,6 @@ const STARTS_WITHIN: Duration = Duration::from_secs(2);
 const ALLOWED_WITHIN: Duration = Duration::from_secs(45);
 const ANSWERS_WITHIN: Duration = Duration::from_secs(6);
 const TURNS_ON_WITHIN: Duration = Duration::from_secs(25);
-/// It doesn't hear right away when it has just been turned on.
-const LISTENS_WITHIN: Duration = Duration::from_secs(20);
 /// After it was turned on, the part that plays and sets the volume comes last.
 const PLAYS_WITHIN: Duration = Duration::from_secs(15);
 const AGAIN: Duration = Duration::from_secs(1);
@@ -186,74 +183,35 @@ pub(crate) async fn about(address: SocketAddr) -> Result<About> {
     })
 }
 
-/// Goes on for as long as somebody needs the TV. One that doesn't answer is off.
-pub(crate) async fn live(at: &mut watch::Receiver<Found>, link: &mut Link) -> Result<()> {
-    // What the TV was turned on for, and until when that is worth a try.
-    let mut waits: Option<(Order, Done, Instant)> = None;
-    loop {
-        let found = at.borrow_and_update().clone();
-        let about = about(found.address).await;
-        let mut line = None;
-        match &about {
-            Ok(about) if about.is_on && link.secret.is_some() => match Line::open(&found, link).await {
-                Ok(open) => line = Some(open),
-                Err(problem) => tracing::debug!(name = found.name, %problem, "A TV doesn't listen"),
-            },
-            _ => {}
+impl Tv for Samsung {
+    /// One that doesn't answer is off.
+    async fn look(found: &Found, link: &mut Link) -> Look<Self> {
+        let Some(about) = about(found.address).await.ok().filter(|about| about.is_on) else { return Look::Off };
+        if link.secret.is_none() {
+            return Look::Deaf;
         }
-        if let Some(line) = line {
-            let mut tv = Tv::new(found, line, about.is_ok_and(|about| about.is_frame), link).await;
-            match tv.serve(link, waits.take()).await {
-                Ok(()) => return Ok(()),
-                Err(problem) => tracing::debug!(%problem, "The line to a TV has ended"),
-            }
-            continue;
-        }
-        let is_on = about.as_ref().is_ok_and(|about| about.is_on);
-        if let Some((_, done, _)) = waits.take_if(|(_, _, until)| !is_on || Instant::now() > *until) {
-            done.is(Err(Problem::Silent));
-        }
-        if waits.is_some() {
-            sleep(Duration::from_secs(1)).await;
-            continue;
-        }
-        let needs_permission = link.secret.is_none();
-        let can = if is_on { Vec::new() } else { vec![Can::On] };
-        link.say(State { is_on: Some(is_on), needs_permission, can, ..State::default() });
-        let until = Instant::now() + LOOK_EVERY;
-        loop {
-            tokio::select! {
-                () = sleep_until(until) => break,
-                // It has said that it's there again.
-                _ = at.changed() => break,
-                asked = link.next() => {
-                    let Some((order, done)) = asked else { return Ok(()) };
-                    match order {
-                        Order::On => done.is(turn_on(&found, link).await),
-                        Order::Off if !is_on => done.is(Ok(())),
-                        // Whoever wants to see something wants the TV to be on for that.
-                        Order::App(_) | Order::Source(_) | Order::Show(_) if !is_on && !needs_permission => {
-                            match turn_on(&found, link).await {
-                                Ok(()) => waits = Some((order, done, Instant::now() + LISTENS_WITHIN)),
-                                Err(problem) => done.is(Err(problem)),
-                            }
-                        }
-                        Order::Ask => done.is(Line::ask(&found, link).await.map(drop)),
-                        _ if needs_permission && is_on => {
-                            done.is(refused("Someone has to allow this on the TV first"));
-                            continue;
-                        }
-                        _ if !is_on => {
-                            done.is(refused("The TV is off"));
-                            continue;
-                        }
-                        // It was turned on a moment ago.
-                        _ => waits = Some((order, done, Instant::now() + LISTENS_WITHIN)),
-                    }
-                    break;
-                }
+        match Line::open(found, link).await {
+            Ok(line) => Look::Hears(Self::new(found.clone(), line, about.is_frame, link).await),
+            Err(problem) => {
+                tracing::debug!(name = found.name, %problem, "A TV doesn't listen");
+                Look::Deaf
             }
         }
+    }
+
+    async fn ask(found: &Found, link: &mut Link) -> Result<()> {
+        if !about(found.address).await?.is_on {
+            return refused("Turn on the TV first. It asks on its screen whether you allow this.");
+        }
+        Line::begin(found, link, ALLOWED_WITHIN).await.map(drop)
+    }
+
+    async fn turn_on(found: &Found, link: &mut Link) -> Result<()> {
+        turn_on(found, link).await
+    }
+
+    async fn serve(mut self, link: &mut Link, first: Option<Waiting>) -> Result<()> {
+        self.follow(link, first).await
     }
 }
 
@@ -290,14 +248,6 @@ struct Line(WebSocketStream<TlsStream<TcpStream>>);
 impl Line {
     async fn open(found: &Found, link: &mut Link) -> Result<Self> {
         Self::begin(found, link, ANSWERS_WITHIN).await
-    }
-
-    /// The TV asks on its screen, and somebody there has to agree.
-    async fn ask(found: &Found, link: &mut Link) -> Result<Self> {
-        if !about(found.address).await?.is_on {
-            return refused("Turn on the TV first. It asks on its screen whether you allow this.");
-        }
-        Self::begin(found, link, ALLOWED_WITHIN).await
     }
 
     async fn begin(found: &Found, link: &mut Link, within: Duration) -> Result<Self> {
@@ -377,7 +327,7 @@ async fn hear(line: &mut WebSocketStream<TlsStream<TcpStream>>) -> Result<Value>
 }
 
 /// One that is on.
-struct Tv {
+pub(crate) struct Samsung {
     found: Found,
     line: Line,
     is_frame: bool,
@@ -395,7 +345,7 @@ struct Tv {
     wants_text: bool,
 }
 
-impl Tv {
+impl Samsung {
     async fn new(found: Found, line: Line, is_frame: bool, link: &Link) -> Self {
         let (sound, transport, apps, app) = Default::default();
         let (ear, news) = (link.ear.clone(), News::of(&link.ear, &[]));
@@ -423,7 +373,7 @@ impl Tv {
         true
     }
 
-    async fn serve(&mut self, link: &mut Link, first: Option<(Order, Done, Instant)>) -> Result<()> {
+    async fn follow(&mut self, link: &mut Link, first: Option<Waiting>) -> Result<()> {
         // Old ones answer that. New ones say nothing, and are asked for each app.
         let installed = json!({ "event": "ed.installedApp.get", "to": "host" });
         self.line.send("ms.channel.emit", installed).await?;
@@ -567,7 +517,7 @@ impl Tv {
     async fn try_to(&mut self, order: Order) -> Result<()> {
         let cannot = || Problem::Refused("This TV can't do this over the network".into());
         match order {
-            Order::On | Order::Ask => Ok(()),
+            Order::On | Order::Ask | Order::Code(_) => Ok(()),
             Order::Off => self.turn_off().await,
             Order::Volume(volume) => set_volume(self.sound.as_ref().ok_or_else(cannot)?, volume).await,
             Order::Mute(is_muted) => mute(self.sound.as_ref().ok_or_else(cannot)?, is_muted).await,

@@ -15,6 +15,7 @@ use tokio_rustls::{TlsConnector, client::TlsStream};
 use crate::{
     Can, Found, Medium, Order, Plays, Problem, Result, State,
     http::connect,
+    packets::{Fields, LONGEST, Packet},
     player::{Done, Link},
     refused, strange, tls,
 };
@@ -40,8 +41,6 @@ const DEAD_AFTER: Duration = Duration::from_secs(12);
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 /// An app has to be loaded from the internet first.
 const LOADS_WITHIN: Duration = Duration::from_secs(25);
-/// More than any message. Without that, somebody could fill the memory.
-const LONGEST: usize = 1024 * 1024;
 
 /// What an app can do with what it plays, as a sum.
 mod takes {
@@ -60,66 +59,19 @@ pub(crate) struct Message {
 }
 
 impl Message {
-    /// Each field is its number and kind in one byte, its length and its text (protobuf).
     pub fn write(&self) -> Vec<u8> {
-        let mut all = vec![0x08, 0];
-        for (number, text) in [(2, &self.from), (3, &self.to), (4, &self.about)] {
-            put(&mut all, number, text);
-        }
+        let all = Packet::default().number(1, 0).bytes(2, &self.from).bytes(3, &self.to).bytes(4, &self.about);
         // What it says is text.
-        all.extend([0x28, 0]);
-        put(&mut all, 6, &self.says);
+        let mut all = all.number(5, 0).bytes(6, &self.says).into_bytes();
         let mut packet = u32::try_from(all.len()).unwrap_or_default().to_be_bytes().to_vec();
         packet.append(&mut all);
         packet
     }
 
-    pub fn read(mut bytes: &[u8]) -> Option<Self> {
-        let mut message = Self { from: String::new(), to: String::new(), about: String::new(), says: String::new() };
-        while !bytes.is_empty() {
-            let tag = number(&mut bytes)?;
-            match tag & 7 {
-                0 => drop(number(&mut bytes)?),
-                2 => {
-                    let length = usize::try_from(number(&mut bytes)?).ok()?;
-                    let text = bytes.split_off(..length)?;
-                    let text = || String::from_utf8_lossy(text).into_owned();
-                    match tag >> 3 {
-                        2 => message.from = text(),
-                        3 => message.to = text(),
-                        4 => message.about = text(),
-                        6 => message.says = text(),
-                        _ => {}
-                    }
-                }
-                _ => return None,
-            }
-        }
-        Some(message)
+    pub fn read(bytes: &[u8]) -> Option<Self> {
+        let fields = Fields::read(bytes)?;
+        Some(Self { from: fields.text(2), to: fields.text(3), about: fields.text(4), says: fields.text(6) })
     }
-}
-
-fn put(all: &mut Vec<u8>, field: u8, text: &str) {
-    all.push(field << 3 | 2);
-    let mut length = text.len();
-    while length > 0x7F {
-        all.push(length as u8 | 0x80);
-        length >>= 7;
-    }
-    all.push(length as u8);
-    all.extend(text.as_bytes());
-}
-
-fn number(bytes: &mut &[u8]) -> Option<u64> {
-    let mut number = 0;
-    for place in 0..10 {
-        let byte = *bytes.split_off_first()?;
-        number |= u64::from(byte & 0x7F) << (7 * place);
-        if byte & 0x80 == 0 {
-            return Some(number);
-        }
-    }
-    None
 }
 
 /// Reads one message after the other.
@@ -438,7 +390,7 @@ impl Line {
                 done.is(Ok(()));
                 Ok(())
             }
-            Order::On | Order::Source(_) | Order::App(_) | Order::Press(_) | Order::Hold(_) | Order::Type(_) => {
+            Order::On | Order::Code(_) | Order::Source(_) | Order::App(_) | Order::Press(_) | Order::Hold(_) | Order::Type(_) => {
                 done.is(refused("It can't do this"));
                 Ok(())
             }
@@ -467,7 +419,5 @@ mod tests {
         let packet = message.write();
         assert_eq!(u32::from_be_bytes(packet[..4].try_into().unwrap()) as usize, packet.len() - 4);
         assert_eq!(Message::read(&packet[4..]), Some(message));
-        assert_eq!(Message::read(&[0x12, 200, 1]), None, "it's longer than what came");
-        assert_eq!(Message::read(&[0x0D, 1, 2, 3, 4]), None, "nobody sends this kind");
     }
 }
