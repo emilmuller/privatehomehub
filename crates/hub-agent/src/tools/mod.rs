@@ -1076,8 +1076,14 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         <visit::VisitSite as Job>::NAME,
     ]
     .contains(&tool.name());
-    let is_house = [USE_DEVICES, LOOK_AT_DEVICE, <plugin::UsePlugin as Job>::NAME, deeds::PARTS[deeds::HOUSE].tool]
-        .contains(&tool.name());
+    let is_house = [
+        USE_DEVICES,
+        LOOK_AT_DEVICE,
+        LOOK_AT_THREAD,
+        <plugin::UsePlugin as Job>::NAME,
+        deeds::PARTS[deeds::HOUSE].tool,
+    ]
+    .contains(&tool.name());
     let is_automation = [
         <automation::OpenAutomations as Job>::NAME,
         <automation::SaveAutomationJob as Job>::NAME,

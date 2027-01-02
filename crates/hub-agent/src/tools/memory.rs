@@ -25,9 +25,8 @@ pub struct RememberInput {
     /// The id of the open question that this answers, if there is one.
     #[serde(default)]
     answers: Option<Uuid>,
-    /// Only for what you should do from now on, as an order to you: what it is about, such as “mail”, the address of one
-    /// mail account, “automations” for how you write those, “project/” and the id of a project, or “everything” if
-    /// nothing else fits. What is about automations is for everyone at home, unless visible_to says private.
+    /// Only for what you should do from now on, as an order to you: what it is about, such as “mail”, one mail address,
+    /// “automations” (for everyone at home unless visible_to says private), “project/” and its id, or “everything”.
     #[serde(default)]
     applies_to: Option<String>,
 }
@@ -54,8 +53,8 @@ impl Job for Remember {
     const NAME: &'static str = "remember";
     const ABOUT: &'static str = "Keeps a fact, wish, habit, plan or decision that a person told you and that will matter again, one \
         for each call. Not for appointments, lists and other data, not for a detail of someone or something that \
-        people look up (save_field), not for passwords, codes and the numbers of cards, and not for what you found \
-        out or think yourself.";
+        people look up (save_field), not for passwords, codes and card numbers, and not for what you found out or \
+        think yourself.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {

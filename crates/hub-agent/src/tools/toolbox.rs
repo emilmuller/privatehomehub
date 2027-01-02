@@ -156,7 +156,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: TO_DOS,
-        about: "any list, such as chores, shopping or packing, on the page To-do: make, add, assign, change, tick off",
+        about: "any list, such as chores, shopping or packing, on the page To-do: make, add, assign, tick off",
         tools: &[of(deeds::TO_DOS)],
         guides: &[],
         kinds: &["to_dos"],
@@ -170,7 +170,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: PEOPLE,
-        about: "whoever people know, at home and elsewhere, organizations and groups, with any detail about them",
+        about: "whoever people know, at home and elsewhere, organizations and groups, with any detail",
         tools: &[of(deeds::PEOPLE), of(deeds::GROUPS), <field::SaveField as Job>::NAME],
         guides: &[Guide::Audience],
         kinds: &["person", "organization"],
@@ -219,8 +219,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: DESIGN,
-        about: "for show: everything about its parts, and how to build what none of them does, as a design or a program that \
-            runs in the conversation and can do what any app can. Save it to use it again",
+        about: "for show: all about its parts, and how to build what none of them does, as a design or a program that can \
+            do what any app can. Save it to use it again",
         tools: &[<element::PreviewDesign as Job>::NAME, <element::SaveElement as Job>::NAME],
         guides: &[Guide::Parts, Guide::Designing, Guide::Programming],
         kinds: &[],
