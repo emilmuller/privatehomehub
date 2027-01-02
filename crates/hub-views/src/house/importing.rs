@@ -114,7 +114,12 @@ pub fn in_backup(backup: &InBackup) -> Vec<Found> {
             _ => "The assistant can set them up for you after the import".into(),
         },
     });
-    let first = [devices, network, history, automations].into_iter().flatten();
+    let here = (backup.here > 0).then(|| Found {
+        kind: FoundKind::Connected,
+        title: counted(backup.here, "Matter device", "Matter devices"),
+        about: "Already on your hub, so nothing changes for them".into(),
+    });
+    let first = [devices, network, history, here, automations].into_iter().flatten();
     // What works comes first.
     let (known, unknown): (Vec<_>, Vec<_>) =
         backup.others.iter().map(other).partition(|one| one.kind != FoundKind::Unknown);
@@ -205,7 +210,8 @@ pub fn imported_appliances(backup: &InBackup) -> Option<Found> {
 
 /// What is said about it once it's done.
 pub fn after_import(backup: &InBackup) -> String {
-    match (has_devices(backup), backup.automations.is_empty()) {
+    let connects = backup.others.iter().any(|one| one.link == Link::Connected);
+    match (has_devices(backup), connects || backup.automations.is_empty()) {
         (true, _) => {
             "Your devices connect over the next few minutes. Battery devices can take longer, because they only listen \
              now and then."
@@ -314,6 +320,18 @@ mod tests {
         assert_eq!(found[0].about, "Lamp, Plug, Blind, Button, 2 more");
         assert_eq!(found[4].kind, FoundKind::Unknown);
         assert!(before_import(&home()).unwrap().contains("antenna"));
+    }
+
+    #[test]
+    fn a_second_import_says_what_is_here_already() {
+        let again =
+            InBackup { devices: vec![], rooms: vec![], has_network: false, here: 6, automations: vec![], ..home() };
+        let found: Vec<_> = in_backup(&again).into_iter().map(|one| (one.kind, one.title)).collect();
+        let here = (FoundKind::Connected, "6 Matter devices".to_owned());
+        assert_eq!(found[..2], [here, (FoundKind::Connected, "MELCloud".into())]);
+        assert_eq!((import_button(&again), before_import(&again)), (Some("Import"), None));
+        assert_eq!(after_import(&again), "Your devices are in Smart home.");
+        assert_eq!(import_button(&InBackup { others: vec![], ..again }), None, "there is nothing new");
     }
 
     #[test]

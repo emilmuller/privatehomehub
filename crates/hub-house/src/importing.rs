@@ -1,7 +1,7 @@
 //! Moving a home from Home Assistant to here, with a backup of it. The keys of its networks take the place of the ones
 //! that the smart home has made for itself, so it begins anew with them while it runs.
 
-use std::{path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 use hub_house_line::Imported;
 use hub_protocol::house::InBackup;
@@ -13,7 +13,7 @@ use tokio::{
     time::sleep,
 };
 
-use crate::{Backup, SmartHome, SmartHomeError, home::refused};
+use crate::{Backup, SmartHome, SmartHomeError, home::refused, store::Moves};
 
 /// What the old network still had to write down is written by then.
 const SETTLED: Duration = Duration::from_millis(600);
@@ -43,6 +43,12 @@ impl SmartHome {
         if found.problem.is_some() {
             // Nobody knows here which plug is which one there.
             found.appliances.clear();
+        } else if self.is_from_here(&backup)? {
+            let new = self.new_ones(&backup)?;
+            found.here = backup.devices.keys().filter(|node| self.with_number(**node).is_some()).count();
+            found.devices = new.values().map(|one| one.name.clone()).collect();
+            found.rooms.retain(|name| new.values().any(|one| one.room.as_ref().is_some_and(|room| room.name == *name)));
+            (found.has_network, found.has_history) = (false, found.has_history && !new.is_empty());
         }
         Ok(found)
     }
@@ -62,6 +68,24 @@ impl SmartHome {
         Ok((!is_free).then_some(TAKEN))
     }
 
+    /// Whether its devices are in the network that this already has, because somebody has imported them before.
+    fn is_from_here(&self, backup: &Backup) -> Result<bool, SmartHomeError> {
+        let broken = |error: anyhow::Error| SmartHomeError::Safe(error.to_string());
+        if backup.keys.is_none() || self.0.devices.lock().is_empty() {
+            return Ok(false);
+        }
+        let has_network = backup.network.is_none() || self.secrets().thread().map_err(broken)?.is_some();
+        Ok(has_network && self.problem(backup)?.is_none())
+    }
+
+    /// The devices in it that aren't here yet. Whoever has removed one here doesn't want it back.
+    fn new_ones(&self, backup: &Backup) -> Result<BTreeMap<u64, Moves>, SmartHomeError> {
+        let removed = self.removed()?;
+        let is_new = |node: &u64| self.with_number(*node).is_none() && !removed.contains(node);
+        let new = backup.devices.iter().filter(|(node, _)| is_new(node));
+        Ok(new.map(|(node, moves)| (*node, moves.clone())).collect())
+    }
+
     /// Takes over the devices and the network. The history follows. Returns what the hub has to go on with.
     pub(crate) async fn import(&self, file: PathBuf) -> Result<Imported, SmartHomeError> {
         self.hand_over(self.open_backup(file).await?).await
@@ -70,6 +94,18 @@ impl SmartHome {
     async fn hand_over(&self, backup: Backup) -> Result<Imported, SmartHomeError> {
         if let Some(problem) = self.problem(&backup)? {
             return refused(problem);
+        }
+        if self.is_from_here(&backup)? {
+            // Nothing that works has to stop for it, and what somebody has changed here since then stays.
+            let new = self.new_ones(&backup)?;
+            if !new.is_empty() {
+                self.take_over(&new)?;
+                if let Some(matter) = &*self.0.matter.read() {
+                    new.keys().for_each(|node| matter.devices.follow(*node));
+                }
+            }
+            tracing::info!(devices = new.len(), "Imported what was missing from Home Assistant");
+            return Ok(self.goes_on_with(backup));
         }
         let (done, is_done) = oneshot::channel();
         *self.0.import.next.lock() = Some((backup, done));
@@ -87,15 +123,16 @@ impl SmartHome {
     pub async fn change_keys(&self) {
         let Some((backup, done)) = self.0.import.next.lock().take() else { return };
         sleep(SETTLED).await;
+        let _ = done.send(self.take_backup(&backup).map(|()| self.goes_on_with(backup)));
+    }
+
+    /// What the hub has to go on with, now that the devices are here. Their history follows.
+    fn goes_on_with(&self, backup: Backup) -> Imported {
         let part = |node, endpoint| Some(format!("{}/{endpoint}", self.with_number(node)?));
-        let taken = self.take_backup(&backup);
-        let taken = taken
-            .map(|()| Imported::All { automations: backup.automations(&part), appliances: backup.appliances(&part) });
-        if taken.is_ok() {
-            let home = self.clone();
-            drop(spawn_blocking(move || home.take_history(&backup)));
-        }
-        let _ = done.send(taken);
+        let all = Imported::All { automations: backup.automations(&part), appliances: backup.appliances(&part) };
+        let home = self.clone();
+        drop(spawn_blocking(move || home.take_history(&backup)));
+        all
     }
 
     /// Everything but the history.
@@ -132,7 +169,7 @@ impl SmartHome {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use hub_house_line::News;
     use hub_matter::Keys;
@@ -169,7 +206,8 @@ mod tests {
         assert!(rows.is_empty());
 
         let backup = backup("Lamp");
-        let theirs = backup.keys.as_ref().unwrap().home().unwrap();
+        let keys = backup.keys.clone().unwrap();
+        let theirs = keys.home().unwrap();
         home.hand_over(backup).await.unwrap();
         assert_eq!(home.secrets().matter().unwrap().unwrap().home().unwrap(), theirs);
         assert_eq!(home.secrets().thread().unwrap().unwrap().as_slice(), [0x0E, 8, 0, 0xFF]);
@@ -177,10 +215,23 @@ mod tests {
         let News::Changed { rows } = said else { panic!("the hub hears of the devices at once: {said:?}") };
         assert_eq!((rows[0].name.as_str(), rows[0].room.as_deref()), ("Lamp", Some("Hall")));
 
-        // It talks with them now, and nobody else can take the place of these.
+        // It talks with them now.
         while home.0.matter.read().is_none() {
             sleep(Duration::from_millis(20)).await;
         }
+        // The same backup once more only brings what is missing, and leaves alone what somebody has changed since then.
+        let mut again = self::backup("Lamp");
+        again.keys = Some(keys);
+        let lamp = home.with_number(15).unwrap();
+        home.rename(&format!("{lamp}/1"), "Reading lamp").unwrap();
+        again.devices.insert(16, Moves { name: "Plug".into(), room: None });
+        home.hand_over(again).await.unwrap();
+        assert!(home.0.matter.read().is_some(), "nothing stops for it");
+        assert_eq!(home.with_number(15), Some(lamp));
+        let names: BTreeSet<_> = home.follow().0.into_iter().map(|row| row.name).collect();
+        assert_eq!(names, ["Plug", "Reading lamp"].map(str::to_owned).into());
+
+        // Nobody else can take the place of these.
         let other = home.hand_over(self::backup("Other")).await.unwrap_err();
         assert!(other.to_string().contains("Share"), "{other}");
         let nothing = home.hand_over(Backup::default()).await.unwrap_err();

@@ -218,12 +218,14 @@ impl Files {
                 continue;
             }
             let is_from_here = |device: &&Json| {
-                let entries = device["config_entries"].as_array().into_iter().flatten();
-                device["entry_type"].is_null() && entries.into_iter().any(|one| *one == entry["entry_id"])
+                // In newer versions a device belongs to one connection. In older ones, it has a list.
+                let before = device["config_entries"].as_array().into_iter().flatten();
+                let mut belongs_to = before.chain([&device["config_entry_id"]]);
+                device["entry_type"].is_null() && belongs_to.any(|one| *one == entry["entry_id"])
             };
-            let devices = list(&self.devices, "devices").filter(is_from_here).count();
-            if devices > 0 {
-                *all.entry(domain).or_default() += devices;
+            match list(&self.devices, "devices").filter(is_from_here).count() {
+                0 => tracing::info!("{domain} has no devices in the backup of Home Assistant"),
+                devices => *all.entry(domain).or_default() += devices,
             }
         }
         let mut all: Vec<_> = all
@@ -528,9 +530,18 @@ mod tests {
 
     #[test]
     fn what_else_was_connected_is_counted() {
-        let others = files().others();
-        let others: Vec<_> = others.iter().map(|one| (one.name.as_str(), one.devices)).collect();
-        assert_eq!(others, [("Zigbee", 2), ("MELCloud", 1)]);
+        let others = |files: &Files| -> Vec<_> {
+            files.others().into_iter().map(|one| (one.name, one.devices)).collect::<Vec<_>>()
+        };
+        let all = [("Zigbee".to_owned(), 2), ("MELCloud".to_owned(), 1)];
+        assert_eq!(others(&files()), all);
+        // Newer versions write it in another way.
+        let mut newer = files();
+        for device in newer.devices["data"]["devices"].as_array_mut().unwrap() {
+            let entry = device.as_object_mut().unwrap().remove("config_entries").unwrap()[0].take();
+            device["config_entry_id"] = entry;
+        }
+        assert_eq!(others(&newer), all);
         assert_eq!(files().saved_for("melcloud"), [json!({ "username": "bob@example.com", "token": "abc" })]);
     }
 

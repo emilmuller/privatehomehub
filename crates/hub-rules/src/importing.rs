@@ -127,6 +127,7 @@ impl Automations {
         // Whoever has removed one here doesn't want it back.
         let known = self.0.plugins.known_old_appliances().await?;
         found.appliances.retain(|one| !known.contains(&one.key));
+        self.without_done(&mut found.automations).await?;
         for other in &mut found.others {
             other.link = self.0.plugins.link(&other.key, &self.saved_for(id, &other.key).await);
             tracing::info!(link = ?other.link, "{} is in a backup of Home Assistant", other.name);
@@ -177,6 +178,7 @@ impl Automations {
             }
         }
         self.add_old(&found.automations).await?;
+        self.without_done(&mut found.automations).await?;
         *import = None;
         self.clear_imports().await;
         drop(import);

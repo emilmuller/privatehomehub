@@ -279,6 +279,14 @@ impl Automations {
         Ok(())
     }
 
+    /// Nobody has to hear again of those that are set up here or dismissed.
+    pub(crate) async fn without_done(&self, all: &mut Vec<OldAutomation>) -> Result<()> {
+        let query = "select key from house_old_automations where done_at is not null";
+        let done: Vec<String> = sqlx::query_scalar(query).fetch_all(&mut *self.0.family.connection().await?).await?;
+        all.retain(|one| !done.contains(&one.key));
+        Ok(())
+    }
+
     /// It's done by an automation here now, or nobody wants it any more.
     pub async fn is_done(&self, who: &Who, id: Uuid, by: Option<Uuid>) -> Result<()> {
         if who.is_child {

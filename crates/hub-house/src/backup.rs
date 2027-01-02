@@ -109,7 +109,7 @@ impl Backup {
             automations: self.automations(|_, _| None),
             appliances: self.keys.iter().flat_map(|_| self.appliances(|_, _| None)).collect(),
             others: self.files.others(),
-            problem: None,
+            ..InBackup::default()
         }
     }
 

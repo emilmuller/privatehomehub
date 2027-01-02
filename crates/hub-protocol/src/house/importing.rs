@@ -12,8 +12,11 @@ pub const OLD_AUTOMATIONS: &str = "house_old_automations";
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InBackup {
-    /// The names of the Matter devices.
+    /// The names of the Matter devices, without those that are here already.
     pub devices: Vec<String>,
+    /// How many of them are here already, because somebody has imported them before.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub here: usize,
     /// The names of the rooms that they are in.
     pub rooms: Vec<String>,
     /// The Thread network that some of them are in.
@@ -27,6 +30,10 @@ pub struct InBackup {
     pub others: Vec<OtherSystem>,
     /// Why the devices can't be imported here, in words for people. The rest still can.
     pub problem: Option<String>,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
