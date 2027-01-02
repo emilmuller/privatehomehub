@@ -862,7 +862,7 @@ impl<C: Crypto> Home<'_, C> {
 
     /// Keeps in touch with a device for as long as somebody wants that.
     async fn follow(&self, device: Rc<Device>) {
-        let mut failed = 0_u32;
+        let (mut failed, mut has_missed_one) = (0_u32, false);
         while device.is_followed.get() {
             let Some(place) = *device.place.borrow() else {
                 if device.goes_on.get() && timeout(UNTIL_IN_NETWORK, device.news.notified()).await.is_ok() {
@@ -895,8 +895,11 @@ impl<C: Crypto> Home<'_, C> {
                     });
                     self.until_silent(&device, every).await;
                 }
-                // It has heard the question, so it's there, and only its answer got lost.
-                Err(MatterError::Silent) if goes_on && device.has_confirmed.get() => {
+                // It has heard the question, so it's there, and only its answer got lost. Or this was the first question
+                // after the restart, when all devices speak at once. It was there a moment ago, so it's asked once more, as
+                // if it had forgotten everything, before anybody hears that it's gone.
+                Err(MatterError::Silent) if goes_on && (device.has_confirmed.get() || !has_missed_one) => {
+                    has_missed_one = true;
                     device.goes_on.set(true);
                     device.is_subscribing.set(true);
                     sleep(FIRST_WAIT).await;
