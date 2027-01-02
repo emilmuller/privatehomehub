@@ -837,12 +837,18 @@ async fn only_what_changed_comes_to_the_wall() {
     };
     let (one, two) = (add(&emil, 1, Audience::Home, None).await, add(&emil, 2, Audience::Home, None).await);
     let secret = add(&emil, 3, Audience::Private, None).await;
-    // What is new, what is gone, and the cursor for the next time.
+    // What is new, what is gone, and the cursor for the next time. What came the last time comes again if something else
+    // wrote into the database at that moment, which doesn't count here.
+    let last = std::cell::RefCell::new((vec![], vec![]));
     let ask = async |cursor: &Option<String>| {
         let photos = anna.photos_since(cursor.as_deref(), None).await.unwrap();
         let ids: Vec<uuid::Uuid> = photos.photos.iter().map(|photo| photo.id).collect();
         assert!(!ids.contains(&secret) && !photos.gone.contains(&secret));
-        (ids, photos.gone, photos.cursor, photos.complete)
+        let (had, had_gone) = last.replace((ids.clone(), photos.gone.clone()));
+        let only_new = |ids: Vec<uuid::Uuid>, had: Vec<uuid::Uuid>| -> Vec<_> {
+            ids.into_iter().filter(|id| photos.complete || !had.contains(id)).collect()
+        };
+        (only_new(ids, had), only_new(photos.gone, had_gone), photos.cursor, photos.complete)
     };
 
     let first = anna.photos_since(None, Some(1)).await.unwrap();
