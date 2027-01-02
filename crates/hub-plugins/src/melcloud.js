@@ -29,8 +29,8 @@ const LOOK_EVERY = 360;
 /// Asking again would only make it longer.
 const WHEN_LOCKED_OUT = 2 * 3600;
 const HOUR = 3600 * 1000;
-/// One that hasn't reported for this long can't be reached.
-const SILENT = 2 * HOUR;
+/// They report every ten minutes. One that hasn't for this long can't be reached.
+const SILENT = HOUR;
 
 function sign_in() {
     const { LoginData, LoginMinutes } = post(`${SERVICE}/Login/ClientLogin`, {
