@@ -1045,8 +1045,8 @@ var AnyEvent = class extends Happening {
 		super();
 		this.from = from;
 	}
-	listen(listener) {
-		return new Several(this.from.map((event) => listen(event, listener)));
+	listen(listener, past) {
+		return new Several(this.from.map((event) => event.listen(listener, past)));
 	}
 	/** Only if all of them know it. */
 	nextAt() {
@@ -1099,9 +1099,9 @@ function every(time) {
 	return new EveryEvent(time);
 }
 /** Tells the listener each time that something happens. If it is a condition, one that is true already counts, too. */
-function listen(trigger, listener, truth) {
+function listen(trigger, listener, truth, past) {
 	if (trigger instanceof Value) return new TruthWatcher(trigger, true, listener, truth);
-	if (trigger instanceof Happening) return trigger.listen(listener);
+	if (trigger instanceof Happening) return trigger.listen(listener, past);
 	if (typeof trigger === "function") return new TruthWatcher(conditionOf(trigger), true, listener, truth);
 	throw new TypeError("This needs an event, an observable or a function, such as () => temperature() > 25.");
 }
@@ -1542,13 +1542,10 @@ function reportEndless() {
 	report(/* @__PURE__ */ new Error(`${busy.join(" and ")} kept causing each other, so they were stopped until the next change.`));
 	isEndless = false;
 }
-let remembers;
-/**
-* For a program that ends and starts again while the world goes on, such as one for a home. The function is asked for each
-* condition of `whenever` and `once` whether it was true at the end.
-*/
-function rememberConditions(remember) {
-	remembers = remember;
+let memory;
+/** For a program that ends and starts again while the world goes on, such as one for a home. */
+function remember(before) {
+	memory = before;
 }
 /** What is behind every reaction. */
 var OwnReaction = class {
@@ -1593,8 +1590,9 @@ var OwnReaction = class {
 			return;
 		}
 		try {
-			const truth = typeof trigger === "function" ? remembers?.(trigger, action) : void 0;
-			this.#keep(listen(this.trigger, this, truth));
+			const truth = typeof trigger === "function" ? memory?.truthOf(trigger, action) : void 0;
+			const isForeseen = trigger instanceof Happening && trigger.nextAt() !== void 0;
+			this.#keep(listen(this.trigger, this, truth, isForeseen ? memory?.pastOf(trigger, action) : void 0));
 			if (stopWhen && this.#isListening) this.#keep(listen(stopWhen, { hear: () => this.#stop() }));
 			if (maxWait && this.#isListening) this.#keep(new Timer(milliseconds(maxWait), () => this.#stop()));
 		} catch (error) {
@@ -2159,6 +2157,17 @@ var File = class {
 			note: (isTrue) => host().save(this.name, name, isTrue || void 0)
 		};
 	}
+	/** Up to when everything has happened at times like this. Only for those that are there from the start on. */
+	pastOf(text) {
+		if (loading !== this) return void 0;
+		const name = this.#key(`?${hash(text)}`);
+		this.#used.add(name);
+		const until = this.#saved[name];
+		return {
+			until: typeof until === "number" ? until : void 0,
+			note: (until) => host().save(this.name, name, until)
+		};
+	}
 	/** An observable that was made while the file started. Later ones are only there for a moment. */
 	keep(kept) {
 		this.#kept?.push(kept);
@@ -2459,6 +2468,10 @@ function ago(value, time) {
 // src/clock.ts
 const MINUTE$1 = 6e4;
 const DAY$1 = 1440 * MINUTE$1;
+/** What was missed because the hub restarted still happens, but not any later: that was meant for another time. */
+const LATE = 10 * MINUTE$1;
+/** After a start, devices need a moment until they answer. */
+const SETTLES = MINUTE$1 / 2;
 const WEEKDAYS = [
 	"Sunday",
 	"Monday",
@@ -2514,25 +2527,30 @@ var Moments = class extends Happening {
 	nextAt() {
 		return this.#next(Date.now());
 	}
-	listen(listener) {
+	listen(listener, past) {
 		let timer;
 		let isOver = false;
+		const start = Date.now();
 		const plan = (after) => {
 			timer?.stop();
 			const at = this.#next(after);
-			timer = new Timer((at ?? after + DAY$1) - Date.now(), () => {
-				plan(Math.max(Date.now(), at ?? 0));
+			timer = new Timer(at !== void 0 && at <= start ? SETTLES : (at ?? after + DAY$1) - Date.now(), () => {
+				const until = Math.max(Date.now(), at ?? 0);
+				plan(until);
 				if (isOver || at === void 0) return;
+				past?.note(until);
 				listener.hear([]);
 				settle();
 			});
 		};
-		plan(Date.now());
+		if (past && past.until === void 0) past.note(start);
+		plan(Math.min(start, Math.max(past?.until ?? start, start - LATE)));
 		const moved = this.#isAboutPlace ? placeChanged(() => plan(Date.now())) : void 0;
 		return { stop() {
 			isOver = true;
 			timer?.stop();
 			moved?.stop();
+			past?.note(void 0);
 		} };
 	}
 };
@@ -4971,4 +4989,4 @@ function tryTest(name, index) {
 	const failed = (error) => end(String(error?.message ?? error), fileAt(error?.stack) ?? test.at);
 	Promise.resolve().then(() => test.run(home)).then(wentWell, failed);
 }
-export { publishValue as $, depends as $n, TemperatureDifference as $t, PowerMeter as A, accessor as An, ago as At, Valve as B, every as Bn, fileAt as Bt, Light as C, onError as Cn, electricity as Ct, MotionSensor as D, currentRun as Dn, place as Dt, MediaPlayer as E, Wait as En, nextTime as Et, Speaker as F, Happening as Fn, realState as Ft, toggleAll as G, Derived as Gn, Illuminance as Gt, WhiteLight as H, Alarm as Hn, register as Ht, Switch as I, OwnEvent as In, rowOf as It, act as J, Source as Jn, Power as Jt, once as K, Failure as Kn, LightTemperature as Kt, TemperatureSensor as L, anyOf as Ln, File as Lt, Scene as M, computed as Mn, answered as Mt, Sensor as N, observable as Nn, belongsTo as Nt, MultiMode as O, scope as On, sun as Ot, SmokeAlarm as P, readable as Pn, offeredAs as Pt, plain as Q, batch as Qn, Temperature as Qt, Thermostat as R, becameTrue as Rn, RULES as Rt, HumiditySensor as S, onActivity as Sn, looksAhead as St, Lock as T, Run as Tn, at as Tt, YesNoSensor as U, Timer as Un, Color as Ut, WaterSensor as V, listen as Vn, files as Vt, implement as W, milliseconds as Wn, Energy as Wt, now$1 as X, Value as Xn, Price as Xt, isValue as Y, UnknownValueError as Yn, Precipitation as Yt, orderOf as Z, Watcher$1 as Zn, Speed as Zt, Device as _, watts as _n, startsEarly as _t, testsOf as a, kelvin as an, unknown as ar, gone as at, Gate as b, OwnReaction as bn, goOn as bt, weather as c, kilowatts as cn, freeze as cr, idOf as ct, BatteryPowered as d, millimeters as dn, report as dr, floorAs as dt, celsius as en, enqueue as er, calledInCode as et, Blind as f, pack as fn, roomAs as ft, Cover as g, unpack as gn, setByHand as gt, ContactSensor as h, unitOf as hn, learned as ht, test as i, fahrenheit as in, settle as ir, devices as it, RainSensor as j, clock as jn, recalled as jt, Plug as k, within$1 as kn, time as kt, AdjustableBlind as l, lux as ln, same as lr, namesFor as lt, ColorLight as m, percent as mn, EarlyStart as mt, noteMessage as n, degrees as nn, look as nr, deviceAs as nt, tryTest as o, kilometersPerHour as on, untracked as or, happened as ot, Button as p, perKilowattHour as pn, presence as pt, whenever as q, NODE as qn, Percent as qt, stepped as r, degreesFahrenheit as rn, refuseInComputed as rr, deviceWith as rt, setWeather as s, kilowattHours as sn, valueOf as sr, hear as st, expect as t, color as tn, isWatched as tr, describeDevices as tt, Appliance as u, metersPerSecond as un, isCancelled as ur, arrange as ut, DimmableLight as v, connect as vn, OwnKeep as vt, LightSensor as w, DISPOSE as wn, setElectricity as wt, Heater as x, rememberConditions as xn, laterOf as xt, Fan as y, host as yn, keep as yt, Vacuum as z, event as zn, currentFile as zt };
+export { publishValue as $, depends as $n, TemperatureDifference as $t, PowerMeter as A, accessor as An, ago as At, Valve as B, every as Bn, fileAt as Bt, Light as C, onError as Cn, electricity as Ct, MotionSensor as D, currentRun as Dn, place as Dt, MediaPlayer as E, Wait as En, nextTime as Et, Speaker as F, Happening as Fn, realState as Ft, toggleAll as G, Derived as Gn, Illuminance as Gt, WhiteLight as H, Alarm as Hn, register as Ht, Switch as I, OwnEvent as In, rowOf as It, act as J, Source as Jn, Power as Jt, once as K, Failure as Kn, LightTemperature as Kt, TemperatureSensor as L, anyOf as Ln, File as Lt, Scene as M, computed as Mn, answered as Mt, Sensor as N, observable as Nn, belongsTo as Nt, MultiMode as O, scope as On, sun as Ot, SmokeAlarm as P, readable as Pn, offeredAs as Pt, plain as Q, batch as Qn, Temperature as Qt, Thermostat as R, becameTrue as Rn, RULES as Rt, HumiditySensor as S, onActivity as Sn, looksAhead as St, Lock as T, Run as Tn, at as Tt, YesNoSensor as U, Timer as Un, Color as Ut, WaterSensor as V, listen as Vn, files as Vt, implement as W, milliseconds as Wn, Energy as Wt, now$1 as X, Value as Xn, Price as Xt, isValue as Y, UnknownValueError as Yn, Precipitation as Yt, orderOf as Z, Watcher$1 as Zn, Speed as Zt, Device as _, watts as _n, startsEarly as _t, testsOf as a, kelvin as an, unknown as ar, gone as at, Gate as b, OwnReaction as bn, goOn as bt, weather as c, kilowatts as cn, freeze as cr, idOf as ct, BatteryPowered as d, millimeters as dn, report as dr, floorAs as dt, celsius as en, enqueue as er, calledInCode as et, Blind as f, pack as fn, roomAs as ft, Cover as g, unpack as gn, setByHand as gt, ContactSensor as h, unitOf as hn, learned as ht, test as i, fahrenheit as in, settle as ir, devices as it, RainSensor as j, clock as jn, recalled as jt, Plug as k, within$1 as kn, time as kt, AdjustableBlind as l, lux as ln, same as lr, namesFor as lt, ColorLight as m, percent as mn, EarlyStart as mt, noteMessage as n, degrees as nn, look as nr, deviceAs as nt, tryTest as o, kilometersPerHour as on, untracked as or, happened as ot, Button as p, perKilowattHour as pn, presence as pt, whenever as q, NODE as qn, Percent as qt, stepped as r, degreesFahrenheit as rn, refuseInComputed as rr, deviceWith as rt, setWeather as s, kilowattHours as sn, valueOf as sr, hear as st, expect as t, color as tn, isWatched as tr, describeDevices as tt, Appliance as u, metersPerSecond as un, isCancelled as ur, arrange as ut, DimmableLight as v, connect as vn, OwnKeep as vt, LightSensor as w, DISPOSE as wn, setElectricity as wt, Heater as x, remember as xn, laterOf as xt, Fan as y, host as yn, keep as yt, Vacuum as z, event as zn, currentFile as zt };

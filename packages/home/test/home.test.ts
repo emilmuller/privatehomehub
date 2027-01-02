@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
 import {
-  ago, celsius, computed, degrees, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
+  ago, at, celsius, computed, degrees, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
   Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Scene, Switch, VirtualScene, toggleAll, watts, Temperature, type TemperatureSensor,
   type BatteryPowered, type Borrowed, type ContactSensor, Device, electricity, expect, presence, tell, test as aTest, time, weather,
 } from "../src/index.ts";
@@ -235,6 +235,48 @@ test("a file goes on after a restart where it was", () => {
   assert.equal(published.get("house/warm")?.target, 10);
   act("house/warm", { do: "target", to: 19 });
   assert.equal(again.warm().celsius, 19);
+});
+
+test("what was missed because the hub restarted still happens", (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2027-01-04T06:20:00+01:00") });
+  const go = (minutes: number) => {
+    for (let step = 0; step < minutes * 6; step++) context.mock.timers.tick(10_000);
+  };
+  const did: string[] = [];
+  const file = () => {
+    whenever(at("06:30"), () => did.push("warm"));
+    whenever(at("06:25", { on: ["Tuesday"] }), () => did.push("other day"));
+    return {};
+  };
+  /** The hub is off for a while, and nobody has ended the file. */
+  const restart = (minutes: number) => {
+    const before = structuredClone([...saved]);
+    stopFile("week");
+    saved.clear();
+    for (const [name, value] of before) saved.set(name, value);
+    go(minutes);
+    run("week", file);
+  };
+  run("week", file);
+  go(8);
+  restart(5);
+  assert.deepEqual(did, [], "the devices need a moment");
+  go(1);
+  assert.deepEqual(did, ["warm"]);
+  restart(1);
+  go(5);
+  assert.deepEqual(did, ["warm"], "only once");
+  go(24 * 60 - 25);
+  restart(25);
+  go(5);
+  assert.deepEqual(did, ["warm"], "after so long, it's another time");
+  // Somebody turns it off shortly before, and on again shortly after.
+  go(24 * 60 - 20);
+  stopFile("week");
+  go(10);
+  run("week", file);
+  go(5);
+  assert.deepEqual(did, ["warm"]);
 });
 
 test("settings go up and down in steps that make sense", () => {

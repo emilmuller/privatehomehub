@@ -2,7 +2,7 @@
 // restart as before.
 
 import { batch, scope, type Reaction, type Scope } from "../../observable/src/index.ts";
-import { currentRun, report, ValueWatcher, type Stoppable, type Truth, type Value } from "../../observable/src/inside.ts";
+import { currentRun, report, ValueWatcher, type Past, type Stoppable, type Truth, type Value } from "../../observable/src/inside.ts";
 import { host } from "./host.ts";
 import type { Test } from "./tests.ts";
 import { pack, unpack } from "./units.ts";
@@ -189,6 +189,15 @@ export class File {
     const name = this.#key(`?${hash(text)}`);
     this.#used.add(name);
     return { wasTrue: this.#saved[name] === true, note: (isTrue) => host().save(this.name, name, isTrue || undefined) };
+  }
+
+  /** Up to when everything has happened at times like this. Only for those that are there from the start on. */
+  pastOf(text: string): Past | undefined {
+    if (loading !== this) return undefined;
+    const name = this.#key(`?${hash(text)}`);
+    this.#used.add(name);
+    const until = this.#saved[name];
+    return { until: typeof until === "number" ? until : undefined, note: (until) => host().save(this.name, name, until) };
   }
 
   /** An observable that was made while the file started. Later ones are only there for a moment. */

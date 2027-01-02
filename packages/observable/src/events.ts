@@ -44,7 +44,8 @@ export abstract class Happening {
     this.label = label;
   }
 
-  abstract listen(listener: Listener): Stoppable;
+  /** With a past, what was missed while the program was off can still happen. Only those that depend on the time know it. */
+  abstract listen(listener: Listener, past?: Past): Stoppable;
 
   /** For those that only depend on the time. */
   nextAt(): number | undefined {
@@ -180,6 +181,14 @@ export interface Truth {
   note(isTrue: boolean): void;
 }
 
+/** Remembers up to when everything has happened, such as at a time of day, for a program that goes on after a restart. */
+export interface Past {
+  /** Everything until then has happened. Left out if it's new. */
+  readonly until: number | undefined;
+  /** Nothing if it has ended, so that it's new if somebody starts it again. */
+  note(until: number | undefined): void;
+}
+
 /**
  * A condition that is unknown for a while and then still true hasn't become true again. In a batch, only what it is at the
  * end counts.
@@ -246,8 +255,8 @@ class AnyEvent extends Happening {
     this.from = from;
   }
 
-  listen(listener: Listener): Stoppable {
-    return new Several(this.from.map((event) => listen(event, listener)));
+  listen(listener: Listener, past?: Past): Stoppable {
+    return new Several(this.from.map((event) => (event as unknown as Happening).listen(listener, past)));
   }
 
   /** Only if all of them know it. */
@@ -314,9 +323,9 @@ export function every(time: Time): Event {
 }
 
 /** Tells the listener each time that something happens. If it is a condition, one that is true already counts, too. */
-export function listen(trigger: Trigger | Value, listener: Listener, truth?: Truth): Stoppable {
+export function listen(trigger: Trigger | Value, listener: Listener, truth?: Truth, past?: Past): Stoppable {
   if (trigger instanceof Value) return new TruthWatcher(trigger, true, listener, truth);
-  if (trigger instanceof Happening) return trigger.listen(listener);
+  if (trigger instanceof Happening) return trigger.listen(listener, past);
   if (typeof trigger === "function") return new TruthWatcher(conditionOf(trigger), true, listener, truth);
   throw new TypeError("This needs an event, an observable or a function, such as () => temperature() > 25.");
 }

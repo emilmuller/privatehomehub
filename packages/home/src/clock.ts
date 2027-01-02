@@ -1,11 +1,15 @@
 // The time of day at home, and the sun.
 
 import { computed, observable, untracked, type Event } from "../../observable/src/index.ts";
-import { Alarm, Happening, now, settle, Timer, valueOf, ValueWatcher, type Listener, type Stoppable } from "../../observable/src/inside.ts";
+import { Alarm, Happening, now, settle, Timer, valueOf, ValueWatcher, type Listener, type Past, type Stoppable } from "../../observable/src/inside.ts";
 import { host } from "./host.ts";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
+/** What was missed because the hub restarted still happens, but not any later: that was meant for another time. */
+const LATE = 10 * MINUTE;
+/** After a start, devices need a moment until they answer. */
+const SETTLES = MINUTE / 2;
 
 /** A time of day, such as `"07:00"` or `"22:30"`. */
 export type TimeOfDay = `${number}:${number}`;
@@ -68,21 +72,26 @@ class Moments extends Happening {
     return this.#next(Date.now());
   }
 
-  listen(listener: Listener): Stoppable {
+  listen(listener: Listener, past?: Past): Stoppable {
     let timer: Timer | undefined;
     let isOver = false;
+    const start = Date.now();
     const plan = (after: number) => {
       timer?.stop();
       const at = this.#next(after);
+      const wait = at !== undefined && at <= start ? SETTLES : (at ?? after + DAY) - Date.now();
       // Where the sun doesn't rise for weeks, it's worth looking again tomorrow.
-      timer = new Timer((at ?? after + DAY) - Date.now(), () => {
-        plan(Math.max(Date.now(), at ?? 0));
+      timer = new Timer(wait, () => {
+        const until = Math.max(Date.now(), at ?? 0);
+        plan(until);
         if (isOver || at === undefined) return;
+        past?.note(until);
         listener.hear([]);
         settle();
       });
     };
-    plan(Date.now());
+    if (past && past.until === undefined) past.note(start);
+    plan(Math.min(start, Math.max(past?.until ?? start, start - LATE)));
     // The sun is up at another time where somebody has moved to.
     const moved = this.#isAboutPlace ? placeChanged(() => plan(Date.now())) : undefined;
     return {
@@ -90,6 +99,7 @@ class Moments extends Happening {
         isOver = true;
         timer?.stop();
         moved?.stop();
+        past?.note(undefined);
       },
     };
   }

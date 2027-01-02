@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { batch, computed, observable, scope, unknown, whenever } from "../src/index.ts";
-import { currentRun, rememberConditions, Wait } from "../src/inside.ts";
+import { currentRun, remember, Wait } from "../src/inside.ts";
 
 class Length {
   readonly #meters: number;
@@ -52,10 +52,13 @@ test("everything knows the scope that it comes from in the end", () => {
 
 test("a condition that was true before a restart hasn't become true again", () => {
   const known = new Map<string, boolean>();
-  rememberConditions((trigger) => ({
-    wasTrue: known.get(String(trigger)) ?? false,
-    note: (isTrue) => void known.set(String(trigger), isTrue),
-  }));
+  remember({
+    truthOf: (trigger) => ({
+      wasTrue: known.get(String(trigger)) ?? false,
+      note: (isTrue) => void known.set(String(trigger), isTrue),
+    }),
+    pastOf: () => undefined,
+  });
   const temperature = observable<number>(30);
   let runs = 0;
   const start = () => scope(() => whenever(() => temperature() > 25, () => runs++));
@@ -72,7 +75,7 @@ test("a condition that was true before a restart hasn't become true again", () =
   temperature.set(20);
   start();
   assert.equal(runs, 2);
-  rememberConditions(undefined);
+  remember(undefined);
   assert.equal(computed(() => temperature() > 25)(), false);
 });
 

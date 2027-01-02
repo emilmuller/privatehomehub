@@ -1,4 +1,4 @@
-import { An as accessor, Bt as fileAt, Cn as onError, Dt as place, En as Wait, Fn as Happening, Ft as realState, Gn as Derived, Hn as Alarm, It as rowOf, J as act, Jn as Source, Kn as Failure, Lt as File, Mt as answered, Nt as belongsTo, Pn as readable, Pt as offeredAs, Q as plain, Rt as RULES, Sn as onActivity, Vt as files, W as implement, X as now, Xn as Value, Y as isValue, Z as orderOf, Zn as Watcher, _ as Device, a as testsOf, ar as unknown, at as gone, bn as OwnReaction, ct as idOf, dt as floorAs, et as calledInCode, fn as pack, ft as roomAs, gn as unpack, hn as unitOf, ht as learned, jt as recalled, lt as namesFor, nr as look, nt as deviceAs, o as tryTest, ot as happened, qn as NODE, r as stepped, rt as deviceWith, s as setWeather, sr as valueOf$1, st as hear, tt as describeDevices, ut as arrange, vn as connect$1, vt as OwnKeep, wt as setElectricity, xn as rememberConditions, yn as host, zt as currentFile } from "./shared.js";
+import { An as accessor, Bt as fileAt, Cn as onError, Dt as place, En as Wait, Fn as Happening, Ft as realState, Gn as Derived, Hn as Alarm, It as rowOf, J as act, Jn as Source, Kn as Failure, Lt as File, Mt as answered, Nt as belongsTo, Pn as readable, Pt as offeredAs, Q as plain, Rt as RULES, Sn as onActivity, Vt as files, W as implement, X as now, Xn as Value, Y as isValue, Z as orderOf, Zn as Watcher, _ as Device, a as testsOf, ar as unknown, at as gone, bn as OwnReaction, ct as idOf, dt as floorAs, et as calledInCode, fn as pack, ft as roomAs, gn as unpack, hn as unitOf, ht as learned, jt as recalled, lt as namesFor, nr as look, nt as deviceAs, o as tryTest, ot as happened, qn as NODE, r as stepped, rt as deviceWith, s as setWeather, sr as valueOf$1, st as hear, tt as describeDevices, ut as arrange, vn as connect$1, vt as OwnKeep, wt as setElectricity, xn as remember, yn as host, zt as currentFile } from "./shared.js";
 // ../observable/src/explain.ts
 /**
 * Says what something comes from, down to the values that your code sets. An app can show it as a picture:
@@ -126,7 +126,10 @@ global["clearTimeout"] ??= (id) => {
 /** Has to be called once, before any file starts. */
 function connect(around) {
 	connect$1(around);
-	rememberConditions((trigger, action) => currentFile()?.truthOf(`${textOf(trigger)} => ${textOf(action)}`));
+	remember({
+		truthOf: (trigger, action) => currentFile()?.truthOf(`${textOf(trigger)} => ${textOf(action)}`),
+		pastOf: (trigger, action) => currentFile()?.pastOf(`${trigger.label} => ${textOf(action)}`)
+	});
 	const from = /* @__PURE__ */ new WeakMap();
 	onActivity(({ what, reaction, run, error }) => {
 		if (what === "created") {

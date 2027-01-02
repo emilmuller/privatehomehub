@@ -1,7 +1,7 @@
 // Runs the files, and says what is going on in them.
 
 import { explain, onActivity, onError, type Activity, type Explanation, type Reaction, type Readable } from "../../observable/src/index.ts";
-import { accessor, NODE, readable, rememberConditions, type Accessor } from "../../observable/src/inside.ts";
+import { accessor, NODE, readable, remember, type Accessor, type Happening } from "../../observable/src/inside.ts";
 import { place } from "./clock.ts";
 import { currentFile, File, fileAt, files, RULES, type Saved } from "./file.ts";
 import { connect as connectHost, host, type Host } from "./host.ts";
@@ -13,7 +13,10 @@ import { unitOf } from "./units.ts";
 /** Has to be called once, before any file starts. */
 export function connect(around: Host): void {
   connectHost(around);
-  rememberConditions((trigger, action) => currentFile()?.truthOf(`${textOf(trigger)} => ${textOf(action)}`));
+  remember({
+    truthOf: (trigger, action) => currentFile()?.truthOf(`${textOf(trigger)} => ${textOf(action)}`),
+    pastOf: (trigger, action) => currentFile()?.pastOf(`${(trigger as unknown as Happening).label} => ${textOf(action)}`),
+  });
   const from = new WeakMap<Reaction, File>();
   onActivity(({ what, reaction, run, error }: Activity) => {
     if (what === "created") {

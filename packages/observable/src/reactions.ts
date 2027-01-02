@@ -1,5 +1,5 @@
 import { note } from "./activity.ts";
-import { conditionOf, listen, type Before, type Changed, type Event, type Listener, type Trigger, type Truth } from "./events.ts";
+import { conditionOf, Happening, listen, type Before, type Changed, type Event, type Listener, type Past, type Trigger, type Truth } from "./events.ts";
 import { change, enqueue, refuseInComputed, settle, type Value } from "./graph.ts";
 import { report } from "./errors.ts";
 import { currentRun, DISPOSE, Run, within, type Holder, type RunContext } from "./runs.ts";
@@ -63,15 +63,18 @@ export interface Reaction {
   [Symbol.dispose](): void;
 }
 
-type Remembers = (trigger: () => boolean, action: (...payload: never[]) => unknown) => Truth | undefined;
-let remembers: Remembers | undefined;
+/** What is known about the time before the program started. */
+export interface Memory {
+  /** Whether a condition of `whenever` or `once` was true at the end. */
+  truthOf(trigger: () => boolean, action: (...payload: never[]) => unknown): Truth | undefined;
+  /** Up to when everything has happened of what only depends on the time. */
+  pastOf(trigger: Event<any>, action: (...payload: never[]) => unknown): Past | undefined;
+}
+let memory: Memory | undefined;
 
-/**
- * For a program that ends and starts again while the world goes on, such as one for a home. The function is asked for each
- * condition of `whenever` and `once` whether it was true at the end.
- */
-export function rememberConditions(remember: Remembers | undefined): void {
-  remembers = remember;
+/** For a program that ends and starts again while the world goes on, such as one for a home. */
+export function remember(before: Memory | undefined): void {
+  memory = before;
 }
 
 /** What is behind every reaction. */
@@ -118,8 +121,9 @@ export class OwnReaction implements Reaction, Listener, Holder {
       return;
     }
     try {
-      const truth = typeof trigger === "function" ? remembers?.(trigger, action) : undefined;
-      this.#keep(listen(this.trigger, this, truth));
+      const truth = typeof trigger === "function" ? memory?.truthOf(trigger, action) : undefined;
+      const isForeseen = trigger instanceof Happening && trigger.nextAt() !== undefined;
+      this.#keep(listen(this.trigger, this, truth, isForeseen ? memory?.pastOf(trigger as never, action) : undefined));
       if (stopWhen && this.#isListening) this.#keep(listen(stopWhen, { hear: () => this.#stop() }));
       if (maxWait && this.#isListening) this.#keep(new Timer(milliseconds(maxWait), () => this.#stop()));
     } catch (error) {
