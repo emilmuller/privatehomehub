@@ -7,14 +7,14 @@ use std::collections::BTreeMap;
 
 use hub_automations::{PriceSpan as Span, Prices};
 use hub_history::{HistoryError, Series};
-use hub_house_line::Used;
+use hub_house_line::{Guest, Used};
 use hub_matter::Attribute;
 use hub_protocol::{electricity::PriceSpan, house::MOST_COLUMNS};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{SmartHome, SmartHomeError, home::symbol, store::Store};
+use crate::{SmartHome, SmartHomeError, home::symbol, matter, store::Store};
 
 const ELECTRICITY: &str = "electricity";
 /// Automations compare the hours of a day. What was before only counts for those that live through last week once more.
@@ -94,19 +94,37 @@ fn attribute(name: &str) -> Option<Attribute> {
     })
 }
 
-/// The best that each part has: a meter that counts is more exact than what it takes now and then. If a device also says it
-/// for all of its parts together, that is enough.
-fn best(all: Vec<Series>) -> Vec<(Series, Says)> {
-    let mut parts: BTreeMap<u16, (Series, Says)> = BTreeMap::new();
+/// What one part of a device says.
+#[derive(Debug, Default, PartialEq)]
+struct Part {
+    counts: Option<(Series, f64)>,
+    takes: Option<(Series, f64)>,
+}
+
+/// Each part of a device that says what it uses. If it also says that for all of them together, that is enough.
+fn parts(all: Vec<Series>) -> BTreeMap<u16, Part> {
+    let mut parts: BTreeMap<u16, Part> = BTreeMap::new();
     for series in all {
         let Some((part, says)) = says(&series) else { continue };
-        if matches!(says, Says::Counts(_)) || !parts.contains_key(&part) {
-            parts.insert(part, (series, says));
+        let part = parts.entry(part).or_default();
+        match says {
+            Says::Counts(in_one) => part.counts = Some((series, in_one)),
+            Says::Takes(in_one) => part.takes = Some((series, in_one)),
         }
     }
     match parts.remove(&0) {
-        Some(whole) => vec![whole],
-        None => parts.into_values().collect(),
+        Some(whole) => BTreeMap::from([(0, whole)]),
+        None => parts,
+    }
+}
+
+/// Column by column, the first one that is known.
+fn or(first: Vec<Option<f64>>, other: Vec<Option<f64>>) -> Vec<Option<f64>> {
+    match first.is_empty() {
+        true => other,
+        false => {
+            first.into_iter().zip(other.into_iter().chain(std::iter::repeat(None))).map(|(a, b)| a.or(b)).collect()
+        }
     }
 }
 
@@ -122,57 +140,68 @@ impl SmartHome {
         Ok(())
     }
 
-    /// How much electricity each device used. Those that an automation has made use what their plugs do.
+    /// How much electricity each part of a device used. Those that an automation has made use what their plugs do.
     pub fn used(&self, from: Timestamp, to: Timestamp, columns: u32) -> Result<Vec<Used>, SmartHomeError> {
-        let mut devices: Vec<Uuid> = self.0.devices.lock().keys().copied().collect();
-        devices.extend(
-            self.0.guests.all.lock().iter().filter(|(_, one)| one.known.appliance.is_none()).map(|(id, _)| *id),
-        );
-        let columns = columns.min(MOST_COLUMNS) as usize;
-        let mut all = Vec::new();
-        for device in devices {
-            let series = best(self.0.history.series(&device.to_string()));
-            if series.is_empty() {
-                continue;
+        let parts_of = |id: Uuid| (id, parts(self.0.history.series(&id.to_string())));
+        let devices: Vec<Uuid> = self.0.devices.lock().keys().copied().collect();
+        let devices: Vec<_> = devices.into_iter().map(parts_of).filter(|(_, parts)| !parts.is_empty()).collect();
+        let mut all: Vec<(String, Part)> = Vec::new();
+        {
+            let known = self.0.devices.lock();
+            for (id, parts) in devices {
+                let Some(device) = known.get(&id) else { continue };
+                let row = |at| matter::row_of_meter(id, &device.values, &device.rows, at);
+                all.extend(parts.into_iter().filter_map(|(at, part)| Some((row(at)?, part))));
             }
-            let mut used: Vec<Option<f64>> = vec![None; columns];
-            for (series, says) in series {
-                for (sum, more) in used.iter_mut().zip(self.used_in(&series, says, from, to, columns)?) {
-                    *sum = match (*sum, more) {
-                        (Some(sum), Some(more)) => Some(sum + more),
-                        (one, other) => one.or(other),
-                    };
-                }
-            }
-            all.push(Used { device, used });
         }
-        Ok(all)
+        let guests = self.0.guests.all.lock();
+        let guests = guests.iter().filter(|(_, one)| one.known.appliance.is_none());
+        let guests: Vec<Uuid> = guests.map(|(id, _)| *id).collect();
+        for (id, parts) in guests.into_iter().map(parts_of) {
+            all.extend(parts.into_values().map(|part| (Guest::key(id), part)));
+        }
+
+        let columns = columns.min(MOST_COLUMNS) as usize;
+        let mut sums: BTreeMap<String, Vec<Option<f64>>> = BTreeMap::new();
+        for (key, part) in all {
+            let sums = sums.entry(key).or_insert_with(|| vec![None; columns]);
+            for (sum, more) in sums.iter_mut().zip(self.used_in(&part, from, to, columns)?) {
+                *sum = match (*sum, more) {
+                    (Some(sum), Some(more)) => Some(sum + more),
+                    (one, other) => one.or(other),
+                };
+            }
+        }
+        Ok(sums.into_iter().map(|(key, used)| Used { key, used }).collect())
     }
 
+    /// A meter that counts is more exact than what a device takes now and then. That only helps for the time before there was
+    /// one, such as in the history from another system.
     fn used_in(
         &self,
-        series: &Series,
-        says: Says,
+        part: &Part,
         from: Timestamp,
         to: Timestamp,
         columns: usize,
     ) -> Result<Vec<Option<f64>>, HistoryError> {
         let history = &self.0.history;
-        match says {
-            Says::Counts(in_one) => {
+        let counted = match &part.counts {
+            Some((series, in_one)) => {
                 let rises = history.rises(series, from, to, columns)?;
-                Ok(rises.into_iter().map(|rise| rise.map(|rise| rise / in_one)).collect())
+                rises.into_iter().map(|rise| rise.map(|rise| rise / in_one)).collect()
             }
-            Says::Takes(in_one) => {
-                let hours = to.duration_since(from).as_secs_f64() / 3600. / columns.max(1) as f64;
-                let all = history.graph(series, from, to, columns)?;
-                // What goes back into the grid, such as from solar panels on the balcony, wasn't used.
-                let used = all
-                    .into_iter()
-                    .map(|one| one.numbers.map(|numbers| numbers.average.max(0.) * one.known * hours / in_one));
-                Ok(used.collect())
-            }
-        }
+            None => Vec::new(),
+        };
+        let Some((series, in_one)) =
+            part.takes.as_ref().filter(|_| counted.iter().any(Option::is_none) || counted.is_empty())
+        else {
+            return Ok(counted);
+        };
+        let hours = to.duration_since(from).as_secs_f64() / 3600. / columns.max(1) as f64;
+        // What goes back into the grid, such as from solar panels on the balcony, wasn't used.
+        let taken = history.graph(series, from, to, columns)?.into_iter();
+        let taken = taken.map(|one| one.numbers.map(|numbers| numbers.average.max(0.) * one.known * hours / in_one));
+        Ok(or(counted, taken.collect()))
     }
 }
 
@@ -189,9 +218,11 @@ mod tests {
     #[test]
     fn what_a_device_used_comes_from_its_meter() {
         let of = |all: &[(&str, &str)]| {
-            let all = best(all.iter().map(|(name, unit)| series(name, unit)).collect());
-            all.into_iter().map(|(series, says)| (series.name, says)).collect::<Vec<_>>()
+            let all = parts(all.iter().map(|(name, unit)| series(name, unit)).collect());
+            let words = |one: Option<(Series, f64)>| one.map(|(series, in_one)| (series.name, in_one));
+            all.into_values().map(|part| (words(part.counts), words(part.takes))).collect::<Vec<_>>()
         };
+        let is = |name: &str, in_one: f64| Some((name.to_owned(), in_one));
         let plug = [
             ("1/144/8", "watt"),
             ("1/144/4", "volt"),
@@ -199,15 +230,21 @@ mod tests {
             ("1/145/2.0", "kilowatt_hour"),
             ("1/145/3.0", "kilowatt_hour"),
         ];
-        assert_eq!(of(&plug), [("1/145/1.0".into(), Says::Counts(1.))]);
-        assert_eq!(of(&plug[..2]), [("1/144/8".into(), Says::Takes(1000.))]);
+        assert_eq!(of(&plug), [(is("1/145/1.0", 1.), is("1/144/8", 1000.))]);
+        assert_eq!(of(&plug[..2]), [(None, is("1/144/8", 1000.))]);
         // Two sockets in one, and one that also says it for both.
         let two = [("1/144/8", "watt"), ("2/145/1.0", "kilowatt_hour")];
         assert_eq!(of(&two).len(), 2);
-        assert_eq!(of(&[two[0], two[1], ("0/145/1.0", "kilowatt_hour")]), [("0/145/1.0".into(), Says::Counts(1.))]);
+        assert_eq!(of(&[two[0], two[1], ("0/145/1.0", "kilowatt_hour")]), [(is("0/145/1.0", 1.), None)]);
         // A heat pump that is connected with a plugin, and its thermometer.
-        assert_eq!(of(&[("value", "kWh")]), [("value".into(), Says::Counts(1.))]);
-        assert_eq!(of(&[("power", "W"), ("value", "°C")]), [("power".into(), Says::Takes(1000.))]);
+        assert_eq!(of(&[("value", "kWh")]), [(is("value", 1.), None)]);
+        assert_eq!(of(&[("power", "W"), ("value", "°C")]), [(None, is("power", 1000.))]);
         assert_eq!(of(&[("value", "°C"), ("target", "°C")]), []);
+    }
+
+    #[test]
+    fn before_there_was_a_meter_the_power_says_it() {
+        assert_eq!(or(vec![None, Some(0.), Some(2.)], vec![Some(1.), Some(1.), None]), [Some(1.), Some(0.), Some(2.)]);
+        assert_eq!(or(Vec::new(), vec![Some(1.), None]), [Some(1.), None]);
     }
 }

@@ -51,6 +51,8 @@ pub const NAMES: [(u64, &str); 9] = [
 pub const REGISTER: &str = "127.0.0.1:8499";
 /// How long the devices have been there.
 const DAYS: i64 = 40;
+/// What the heater has used since it was made, in milliwatt-hours.
+const METER: i64 = 412_300_000;
 
 /// It runs until it is stopped.
 pub struct PretendHouse {
@@ -153,11 +155,14 @@ impl PretendHouse {
     pub async fn go_on(&self) {
         let mut every = interval(Duration::from_secs(4));
         let mut step = Timestamp::now().as_second();
+        let mut counted = METER;
         loop {
             every.tick().await;
             step += 1;
             let power = 1_180_000 + (25_000. * chance(step)) as i64;
             self.device("Heater in the hallway").set(1, 0x90, 8, Value::Int(power));
+            counted += power / 900;
+            self.device("Heater in the hallway").set(1, 0x91, 1, Value::Struct(vec![(0, Value::Int(counted))]));
             self.outside(-3.1 + 0.2 * chance(step));
             self.says("Heater in the hallway");
             self.says("Outside");
@@ -238,7 +243,7 @@ fn models() -> [(u64, Model); 8] {
     heater.values.set(1, 0x90, 4, Value::Int(231_000));
     heater.values.set(1, 0x90, 5, Value::Int(5_200));
     heater.values.set(1, 0x90, 8, Value::Int(1_200_000));
-    heater.values.set(1, 0x91, 1, Value::Struct(vec![(0, Value::Int(412_300_000))]));
+    heater.values.set(1, 0x91, 1, Value::Struct(vec![(0, Value::Int(METER))]));
 
     let lamp = Model::lamp("Hue white ambiance").takes_updates(Updates::PutsBack);
 
@@ -324,15 +329,23 @@ fn past(history: &History, ids: &[String; 9]) {
     let hour = |at: Timestamp| (at.as_second() % 86_400) as f64 / 3600.;
 
     let (is_on, power) = (series(0, "1/6/0", None), series(0, "1/144/8", Some("watt")));
+    // What its meter counts ends at what it says now.
+    let counts = series(0, "1/145/1.0", Some("kilowatt_hour"));
+    let is_heater_on = |at: Timestamp| (5.5..8.).contains(&hour(at)) || (16.0..21.5).contains(&hour(at));
+    let heats = |step: i64, at| is_heater_on(at) && step % 7 < 4;
+    let watts = |step: i64, at| if heats(step, at) { 1180. + 25. * chance(step) } else { 0.4 };
+    let in_all: f64 = every(5).map(|(step, at)| watts(step, at) / 12_000.).sum();
+    let mut counted = METER as f64 / 1_000_000. - in_all;
     let mut was_on = None;
     for (step, at) in every(5) {
-        let on = (5.5..8.).contains(&hour(at)) || (16.0..21.5).contains(&hour(at));
+        let on = is_heater_on(at);
         if was_on != Some(on) {
             history.record(&is_on, at, Reading::YesOrNo(on));
             was_on = Some(on);
         }
-        let heats = on && step % 7 < 4;
-        history.record(&power, at, Reading::Number(if heats { 1180. + 25. * chance(step) } else { 0.4 }));
+        history.record(&power, at, Reading::Number(watts(step, at)));
+        counted += watts(step, at) / 12_000.;
+        history.record(&counts, at, Reading::Number((counted * 1000.).round() / 1000.));
     }
     let (warm, wet) = (series(3, "1/1026/0", Some("celsius")), series(3, "2/1029/0", Some("percent")));
     for (step, at) in every(10) {

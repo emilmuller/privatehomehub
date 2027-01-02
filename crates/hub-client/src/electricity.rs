@@ -1,8 +1,9 @@
 //! What electricity costs at home, and what each device used of it. Follow the topic `electricity`.
 
-use hub_protocol::electricity::{ContractChoices, Electricity, ElectricityUse, SaveContract};
+use hub_protocol::electricity::{ContractChoices, Electricity, ElectricityUse, HomeMeter, SaveContract};
 use jiff::Timestamp;
 use reqwest::Method;
+use uuid::Uuid;
 
 use crate::{Error, Session, hub::read};
 
@@ -24,6 +25,11 @@ impl Session {
 
     pub async fn forget_electricity(&self) -> Result<(), Error> {
         self.send(Method::DELETE, "/electricity", |request| request).await.map(drop)
+    }
+
+    /// Which device measures what the whole home uses. Without one, only what the devices measured is known.
+    pub async fn set_home_meter(&self, device: Option<Uuid>) -> Result<(), Error> {
+        self.send(Method::PUT, "/electricity/meter", |request| request.json(&HomeMeter { device })).await.map(drop)
     }
 
     /// What each device used between two moments, in so many parts of the same length.

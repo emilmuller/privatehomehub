@@ -21,6 +21,8 @@ pub enum OnDesktop {
     Glance(Uuid),
     /// A device of the smart home.
     Device(Uuid),
+    /// What electricity costs.
+    Electricity,
 }
 
 #[derive(Clone, Copy)]

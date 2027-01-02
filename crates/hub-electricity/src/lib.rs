@@ -9,6 +9,7 @@
 
 mod areas;
 mod count;
+mod for_home;
 mod market;
 mod routes;
 
@@ -22,7 +23,7 @@ use hub_house_line::{Ask, Used};
 use hub_live::{Changed, Live, To};
 use hub_plugins::{FromRules, Plugins, PluginsError};
 use hub_protocol::electricity::{
-    Contract, ContractChoices, Electricity, ElectricityUse, PriceSource, PriceSpan, SaveContract, UsedBy,
+    Contract, ContractChoices, Electricity, ElectricityUse, HomeMeter, PriceSource, PriceSpan, SaveContract, UsedBy,
 };
 use jiff::{
     SignedDuration, Timestamp, ToSpan,
@@ -77,6 +78,8 @@ struct Inner {
 #[serde(default)]
 struct Kept {
     contract: Option<Contract>,
+    /// The device that measures what the whole home uses.
+    meter: Option<Uuid>,
     /// What was before this stays as it is, because another contract held then.
     settled: Option<Timestamp>,
     /// What the market said, in the money of the contract, and for which of its days.
@@ -245,8 +248,24 @@ impl ElectricityService {
 
     /// Forgets the contract and all prices.
     pub fn forget(&self) {
-        self.change(|kept| *kept = Kept { rates: std::mem::take(&mut kept.rates), ..Kept::default() });
+        self.change(|kept| {
+            *kept = Kept { meter: kept.meter, rates: std::mem::take(&mut kept.rates), ..Kept::default() };
+        });
         self.0.changed.notify_one();
+    }
+
+    /// Which device measures what the whole home uses, or that none does.
+    pub async fn set_meter(&self, HomeMeter { device }: HomeMeter) -> Result<(), String> {
+        if let Some(device) = device {
+            let all = self.0.plugins.devices().await.map_err(|error| error.to_string())?;
+            if !all.iter().any(|one| one.id == device) {
+                return Err("There is no such device".into());
+            }
+        }
+        self.change(|kept| kept.meter = device);
+        // What was counted so far is another sum now.
+        self.0.live.tell(To::Everyone, ELECTRICITY);
+        Ok(())
     }
 
     pub async fn choices(&self) -> Result<ContractChoices, HomeError> {
@@ -254,17 +273,26 @@ impl ElectricityService {
         Ok(ContractChoices { areas: areas::all(), usual: areas::usual(home.as_ref()) })
     }
 
-    /// What each device used and what that cost, those that used most first.
+    /// What each device used and what that cost, those that used most first, and what the whole home did.
     pub async fn used(&self, from: Timestamp, to: Timestamp, columns: u32) -> Result<ElectricityUse, PluginsError> {
         let all: Vec<Used> = self.0.plugins.ask_smart_home(&Ask::Used { from, to, columns }).await?;
-        let prices = self.0.kept.lock().prices.clone();
-        let mut devices: Vec<UsedBy> = all
-            .into_iter()
-            .map(|Used { device, used }| UsedBy { device, cost: cost(&used, &prices, from, to), used })
-            .filter(|one| one.used.iter().any(Option::is_some))
-            .collect();
+        let (prices, meter) = {
+            let kept = self.0.kept.lock();
+            (kept.prices.clone(), kept.meter)
+        };
+        let known = self.0.plugins.devices_by_key().await?;
+        let of_device = |Used { key, used }: Used| {
+            let (device, _) = known.get(&key)?;
+            Some(UsedBy { device: *device, cost: cost(&used, &prices, from, to), used })
+        };
+        let is_known = |one: &UsedBy| one.used.iter().any(Option::is_some);
+        let mut devices: Vec<UsedBy> = all.into_iter().filter_map(of_device).filter(is_known).collect();
         devices.sort_by(|one, other| other.all_used().total_cmp(&one.all_used()));
-        Ok(ElectricityUse { devices })
+        let home = meter.map(|device| match devices.iter().position(|one| one.device == device) {
+            Some(at) => devices.remove(at),
+            None => UsedBy { device, used: Vec::new(), cost: Vec::new() },
+        });
+        Ok(ElectricityUse { devices, home })
     }
 
     async fn zone(&self) -> TimeZone {

@@ -1854,7 +1854,18 @@ pub static DEEDS: &[Deed] = &[
         "/electricity/use?from&until&columns",
         Looks,
         "{ from: time, until: time, columns?: number /* parts of the same length, such as 24 for the hours of a day */ }",
-        "How much electricity each device used in kWh, and what that cost, those that used most first. null where nobody knows.",
+        "How much electricity each device used in kWh, and what that cost, those that used most first. null where nobody knows. \
+         `home` is what the whole home used, if there is a meter for that.",
+    )
+    .open(),
+    deed(
+        "electricity.meter",
+        "PUT",
+        "/electricity/meter",
+        Shared,
+        "{ device: id or null }",
+        "Says which device measures what the whole home uses, such as a reader on the electricity meter, so that it doesn't \
+         count twice. Only for administrators.",
     )
     .open(),
     deed("electricity.choices", "GET", "/electricity/choices", Looks, "", "The contracts that are usual where the home is, and the areas with market prices.").open(),

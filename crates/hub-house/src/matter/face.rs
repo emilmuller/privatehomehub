@@ -128,6 +128,16 @@ fn meter(values: &Values, endpoint: u16) -> Option<u16> {
     (is_only_plug && meters.next().is_none()).then_some(first)
 }
 
+/// The row that tells of what the part `at` measures: the one of this part, or of the part that it measures for. What belongs
+/// to nothing that people see is about the first one.
+pub fn row_of_meter(device: uuid::Uuid, values: &Values, rows: &[Row], at: u16) -> Option<String> {
+    let begin = format!("{device}/");
+    let part = |row: &Row| row.key.strip_prefix(&begin)?.split('/').next()?.parse::<u16>().ok();
+    let own = rows.iter().find(|row| part(row) == Some(at));
+    let measured = || rows.iter().find(|row| part(row).is_some_and(|part| meter(values, part) == Some(at)));
+    own.or_else(measured).or(rows.first()).map(|row| row.key.clone())
+}
+
 /// In watts.
 fn power(values: &Values, endpoint: u16) -> Option<f64> {
     let watts = values.number(meter(values, endpoint)?, cluster::POWER, 8)?;
@@ -751,6 +761,10 @@ mod tests {
         let row = only(&plug);
         assert_eq!((row.kind, row.is_on, row.details.power), (DeviceKind::Switch, Some(true), Some(45.3)));
         assert_eq!(row.name, "Balcony");
+        let id = row.key.split('/').next().unwrap().parse().unwrap();
+        for part in [1, 2, 7] {
+            assert_eq!(row_of_meter(id, &plug, &[row.clone()], part).as_ref(), Some(&row.key), "the meter in {part}");
+        }
 
         let said = [(1, 0x45, 0, false.into()), (0, 0x2F, 0xC, Value::Uint(171))];
         let door = only(&device(&[(1, 0x15)], &said));

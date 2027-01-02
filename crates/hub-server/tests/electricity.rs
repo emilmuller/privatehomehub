@@ -74,7 +74,7 @@ async fn a_home_says_once_what_it_pays() {
     let save = |contract: &Contract| SaveContract { contract: contract.clone(), also_before: false };
     assert_eq!(anna.save_electricity(&save(&contract)).await.map_err(refusal).unwrap_err(), ProblemCode::NotAllowed);
     let unknown = Contract { pays: Pays::Market { area: "Atlantis".into(), tax: 0. }, ..contract.clone() };
-    assert_eq!(emil.save_electricity(&save(&unknown)).await.map_err(refusal).unwrap_err(), ProblemCode::BadRequest);
+    assert_eq!(emil.save_electricity(&save(&unknown)).await.map_err(refusal).unwrap_err(), ProblemCode::Refused);
     emil.save_electricity(&save(&contract)).await.unwrap();
 
     let now = || Timestamp::now();
@@ -103,6 +103,12 @@ async fn a_home_says_once_what_it_pays() {
     assert_eq!(known.contract.as_ref(), Some(&contract));
     assert!(known.prices.iter().any(|span| span.from <= now() && now() < span.until));
     assert_eq!(asked.lock().iter().filter(|(file, _)| file.contains(&today())).count(), count);
+
+    // Only a device that is there can be the meter.
+    let meter = Some(uuid::Uuid::from_u128(7));
+    assert_eq!(emil.set_home_meter(meter).await.map_err(refusal).unwrap_err(), ProblemCode::Refused);
+    assert_eq!(anna.set_home_meter(None).await.map_err(refusal).unwrap_err(), ProblemCode::NotAllowed);
+    emil.set_home_meter(None).await.unwrap();
 
     emil.forget_electricity().await.unwrap();
     let known = anna.electricity(from, until).await.unwrap();

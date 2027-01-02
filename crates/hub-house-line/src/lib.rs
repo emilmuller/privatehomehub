@@ -268,10 +268,11 @@ pub struct Guest {
     pub through: String,
 }
 
-/// How much electricity a device used.
+/// How much electricity a part of a device used.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Used {
-    pub device: Uuid,
+    /// The one of its [`Row`].
+    pub key: String,
     /// In kilowatt-hours, for each column. Nothing where nobody knows it.
     pub used: Vec<Option<f64>>,
 }

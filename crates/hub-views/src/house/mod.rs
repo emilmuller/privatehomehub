@@ -3,6 +3,7 @@
 mod adding;
 mod appliances;
 pub mod automations;
+pub mod electricity;
 mod firmware;
 mod graph;
 pub mod heating;

@@ -2,9 +2,9 @@ use axum::{
     Json, Router,
     extract::{FromRef, Query, State},
     http::StatusCode,
-    routing::get,
+    routing::{get, put},
 };
-use hub_protocol::electricity::{ContractChoices, Electricity, ElectricityUse, SaveContract};
+use hub_protocol::electricity::{ContractChoices, Electricity, ElectricityUse, HomeMeter, SaveContract};
 use hub_web::{Administrator, ApiError, Gate, SignedIn};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
@@ -23,6 +23,7 @@ pub fn router(gate: Gate, service: ElectricityService) -> Router {
         .route("/electricity", get(prices).put(save).delete(forget))
         .route("/electricity/choices", get(choices))
         .route("/electricity/use", get(used))
+        .route("/electricity/meter", put(set_meter))
         .with_state(RouterState { gate, service })
 }
 
@@ -58,6 +59,15 @@ async fn forget(State(service): State<ElectricityService>, _: Administrator) -> 
 
 async fn choices(State(service): State<ElectricityService>, _: SignedIn) -> Result<Json<ContractChoices>, ApiError> {
     Ok(Json(service.choices().await?))
+}
+
+async fn set_meter(
+    State(service): State<ElectricityService>,
+    _: Administrator,
+    Json(meter): Json<HomeMeter>,
+) -> Result<StatusCode, ApiError> {
+    service.set_meter(meter).await.map_err(ApiError::refused)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

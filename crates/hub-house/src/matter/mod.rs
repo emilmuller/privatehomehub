@@ -11,7 +11,7 @@ mod orders;
 mod values;
 
 pub use button::press;
-pub use face::rows;
+pub use face::{row_of_meter, rows};
 pub use known::{RUNS_FOR, Values};
 pub use orders::{Order, orders, stays_on};
 pub use values::{Foreign, about, happened, happened_then, is_told, readings, recorded, unread, values};

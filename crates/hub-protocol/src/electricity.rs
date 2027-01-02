@@ -173,8 +173,20 @@ pub struct UsualContract {
 /// What the devices used from one time until another.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ElectricityUse {
-    /// Those that used most are the first.
+    /// Those that used most are the first. The meter for the whole home isn't one of them.
     pub devices: Vec<UsedBy>,
+    /// What everything at home used, also what no device says, if there is a meter that measures that. It has no
+    /// columns while that has said nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<UsedBy>,
+}
+
+/// The device that measures what the whole home uses, such as a reader on the electricity meter. Otherwise, all of it would
+/// count twice: there and at the devices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeMeter {
+    /// Nothing takes it back.
+    pub device: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -583,6 +583,7 @@ impl App {
         fronts.add(notices.clone());
         fronts.add(self.weather.clone());
         fronts.add(self.plugins.clone());
+        fronts.add(self.electricity.clone());
         fronts.add(self.screens.clone());
         fronts.add(self.files.clone());
         fronts.add(self.posts.clone());

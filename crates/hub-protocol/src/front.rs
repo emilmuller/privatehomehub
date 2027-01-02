@@ -51,7 +51,7 @@ impl HomeThing {
         Some(match self.kind {
             HomeKind::Upcoming | HomeKind::Schedule => "calendar".into(),
             HomeKind::Weather => "weather".into(),
-            HomeKind::House | HomeKind::Device => "house".into(),
+            HomeKind::House | HomeKind::Device | HomeKind::Electricity => "house".into(),
             HomeKind::Photo => "photos".into(),
             HomeKind::Wall => "posts".into(),
             HomeKind::Screen => format!("{SCREEN}{}", self.widget()?.0).into(),
@@ -91,6 +91,8 @@ pub enum HomeKind {
     House,
     /// One of these devices, by its id. It is only there for people who want to see it.
     Device,
+    /// What electricity costs now and in the next hours. It is only there for people who want to see it.
+    Electricity,
     /// What a screen of the assistant says in a few words, or one of the widgets that it brings, see
     /// [`HomeThing::widget`]. The id begins with the one of the screen.
     Screen,

@@ -9,9 +9,11 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+hub-front.workspace = true
 hub-home.workspace = true
 hub-house-line.workspace = true
 hub-live.workspace = true
+hub-notice.workspace = true
 hub-plugins.workspace = true
 hub-protocol.workspace = true
 hub-web.workspace = true

@@ -8,6 +8,8 @@
 //! - `upcoming` shows what is going to happen with a device, and has the window where somebody schedules a change.
 //! - `details` has everything about one device of the hub's own smart home, and `history` draws what a value was over time.
 //! - `network` shows the Thread network: who passes messages on for whom, and whether it is healthy.
+//! - `electricity` shows what electricity costs and which device used how much, and `contract` is the window where somebody
+//!   enters what the home pays.
 //! - `automations` has what the house does by itself, and why. `preview` draws what a change of one would do.
 //! - `page` is the section, `widget` what the widget shows of it, `alone` the widget of a single device, and `element` shows devices between other things, such as the
 //!   words of the AI.
@@ -23,9 +25,11 @@ mod alone;
 mod appliance;
 mod arrange;
 mod automations;
+mod contract;
 mod controls;
 mod details;
 mod dial;
+mod electricity;
 mod element;
 mod form;
 mod heating;
@@ -35,6 +39,7 @@ mod network;
 mod page;
 mod plugins;
 mod preview;
+mod price_tile;
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 mod scan;
 mod signs;
@@ -50,6 +55,7 @@ use hub_app::{Section, Seen};
 use hub_client::protocol::Audience;
 use hub_ui::Icon;
 pub use plugins::PluginList;
+pub use price_tile::{follow_price, has_price, price_widget};
 pub use state::follow_house;
 pub use widget::{has_devices, widget};
 
@@ -63,7 +69,7 @@ pub const HOUSE: Section =
             ],
         ))
         .about("Lights, heating, locks and sensors")
-        .also("home assistant, lamps, temperature inside, door lock, smarthus, lys, varme")
+        .also("home assistant, lamps, temperature inside, door lock, smarthus, lys, varme, electricity price, power use, strøm, strømpris")
         .finds(page::find_everywhere)
         .opens(page::opens)
         .shows(page::shown);

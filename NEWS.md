@@ -20,6 +20,10 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Automations can have tests: sentences such as “When someone walks through the hall in the dark, the lamp turns on, and off after 5 minutes”. The hub tries them in a simulated home before each change is saved, so a change can't break what already worked. The page of an automation shows its tests and whether they pass.
 - Schedule a change for any device: open a light, the blinds or the heating, select “Schedule a change” and choose the date and time. Or tell the assistant, such as “Close the blinds tomorrow at 21:00”. Under “Upcoming” you see what's going to happen, and can cancel it. You also see there what your automations will do next with the device, such as “Turn off, today at 23:00”, and which automation does it.
 - Warm in time: say “I'm coming home tomorrow at 10”, and heating starts early enough for your rooms to be warm by then, even if the house is set to away until then. The hub learns how fast each room gets warm in different weather, and notices when you add or remove a heater. The thermostat of the room shows when heating starts, and tells you if the room won't get as warm as you want.
+- Electricity prices: Smart home > Electricity shows what a kilowatt-hour costs each hour today and tomorrow, which hours are cheap, and what the price is made of. An administrator enters once what your home pays, such as the market price of your area or a fixed price, with the grid fee. For many countries in Europe, the hub gets the market prices automatically, and the price service only learns which area you ask about.
+- See which devices use the most electricity and what each one costs you, for a day, a week or a month. It works for everything that measures its own use, such as smart plugs and heat pumps, and also for the time before you entered a price. If one device measures your whole home, such as a reader on your electricity meter, select it there, and you also see what everything else used.
+- Widget “Electricity price”: see on the desktop or on Home what electricity costs now, and when it's cheap in the next hours.
+- Automations know what electricity costs. Say “Heat the water during the 4 cheapest hours of the night” or “Turn the heating down by one degree when electricity is expensive”.
 - Automations know the weather at home and the forecast, such as in “Water the garden at 6, but not if it's going to rain today”.
 - Automations know your rooms and floors. Ask for “Turn off everything upstairs at night”, and it also works for devices that you add or move there later.
 - Automations can react when someone is in the house: motion, an opened door or a button press shows it, and nobody needs the app for that. For example, ask for “Send me a message if someone is there while we're on vacation”. Motion while your robot vacuum runs doesn't count.
@@ -93,6 +97,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 - In a browser, the background and photos are as sharp as your screen allows.
 - After your hub restarts, the assistant and some parts of Home are ready sooner.
 - When you copy a photo without a date of its own into an earlier month on the network drive, it keeps the day of the file.
+- When an import or an upload continues after an interruption, no photo is left out anymore.
+- If the database of your hub stops unexpectedly, such as because the computer ran out of memory, the hub works again sooner.
 
 ## 0.4.0
 

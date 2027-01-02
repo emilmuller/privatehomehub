@@ -52,6 +52,9 @@ impl Face {
         let screens = Screens::all(cx);
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
         hub_house_ui::follow_house(cx);
+        if kind == Kind::Electricity {
+            hub_house_ui::follow_price(cx);
+        }
         let wall = (kind == Kind::Wall).then(|| cx.new(WallWidget::new));
         let device = match kind {
             Kind::Device(device) => Some(cx.new(|cx| DeviceWidget::new(device, cx))),
@@ -125,6 +128,7 @@ impl Face {
             Kind::Today => self.day(cx),
             Kind::Schedule => hub_day_ui::schedule(today, room, cx),
             Kind::House => hub_house_ui::widget(room, cx),
+            Kind::Electricity => hub_house_ui::price_widget(room, cx),
             Kind::Device(_) => DeviceWidget::draw(self.device.as_ref()?, room, cx),
             Kind::Photo => PhotoOfTheDay::framed(&self.photo, room, window, cx),
             Kind::Screen(id) => self.screen(id, room, cx),
