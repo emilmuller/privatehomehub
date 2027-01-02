@@ -10,7 +10,7 @@ use gpui_kit::{
 use hub_app::{Account, AskHub, Loaded, could_not_load, did_not_work, failure, keep, on_change_of};
 use hub_client::protocol::{
     electricity::{Contract, ContractChoices, Electricity, ElectricityUse},
-    house::Device,
+    house::{AUTOMATIONS_NOW, Device},
 };
 use hub_colors::Hue;
 use hub_ui::{
@@ -166,6 +166,12 @@ impl ElectricityPage {
             |session| async move { session.electricity_choices().await },
         );
         on_change_of(cx, vec![TOPIC.into()], |this: &mut Self, cx| this.count(cx));
+        // The smart home may be running again.
+        on_change_of(cx, vec![AUTOMATIONS_NOW.into()], |this: &mut Self, cx| {
+            if this.used.ready().is_none() {
+                this.count(cx);
+            }
+        });
         let goes_on = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(AGAIN).await;
@@ -545,15 +551,17 @@ impl ElectricityPage {
                 .child(steps)
                 .child(periods)
         };
-        let name = self.stretch.name(today);
+        // What was there before stays until the new answer comes, so that nothing below jumps.
+        let waits = self.shown != self.stretch;
+        let stretch = if self.used.ready().is_some() { &self.shown } else { &self.stretch };
+        let name = stretch.name(today);
         let all = match &self.used {
-            Loaded::Ready(all) if self.shown == self.stretch => by_bar(all, &self.stretch),
+            Loaded::Ready(all) => by_bar(all, stretch),
             Loaded::Failed(words) => {
                 let trouble = could_not_load("Couldn't load what your devices used", words.clone());
                 return Card::new().child(heading(" ".into(), name)).child(trouble).into_any_element();
             }
-            // The last one stays where it is until the next one comes.
-            _ => {
+            Loaded::Loading => {
                 let waits = div().h(px(USED + 60.)).flex().items_center().justify_center();
                 let waits = waits.child(progress_ring("counting", px(24.), cx));
                 return Card::new().child(heading(" ".into(), name)).child(waits).into_any_element();
@@ -561,7 +569,7 @@ impl ElectricityPage {
         };
         let devices = House::of(cx).read(cx).devices().unwrap_or_default();
         if all.is_empty() {
-            let words = match self.stretch.until > now {
+            let words = match stretch.until > now {
                 true => {
                     "No device has reported any use yet. Smart plugs, heat pumps and appliances that measure their own use are listed here."
                 }
@@ -572,9 +580,9 @@ impl ElectricityPage {
             return Card::new().child(heading(used(0.), name)).child(words).children(meter).into_any_element();
         }
         let chosen = self.device.and_then(|id| all.get(id));
-        let bars = self.stretch.bars.len() - 1;
+        let bars = stretch.bars.len() - 1;
         let (sums, about) = match (self.bar.filter(|bar| *bar < bars), chosen) {
-            (Some(bar), _) => (all.of_bar(bar), format!("{name}, {}", self.stretch.of_bar(bar, &zone, region()))),
+            (Some(bar), _) => (all.of_bar(bar), format!("{name}, {}", stretch.of_bar(bar, &zone, region()))),
             (None, Some(device)) => {
                 let named = whole(&devices, device.device).map(|device| device.name.clone());
                 let named = named.unwrap_or_else(|| named_otherwise(device.device).into());
@@ -582,11 +590,11 @@ impl ElectricityPage {
             }
             (None, None) => (all.sum(), name.clone()),
         };
-        let about = match self.stretch.period {
+        let about = match stretch.period {
             Period::Day => about,
             // `January 2027, Monday 4 January` says it twice.
             _ => match self.bar.filter(|bar| *bar < bars) {
-                Some(bar) => self.stretch.of_bar(bar, &zone, region()),
+                Some(bar) => stretch.of_bar(bar, &zone, region()),
                 None => about,
             },
         };
@@ -602,7 +610,9 @@ impl ElectricityPage {
         });
         let rows = div().flex().flex_col().mx(px(-8.)).children(rows);
         let meter = self.meter(&devices, cx);
-        Card::new().child(heading).child(graph).child(rows).children(note).children(meter).into_any_element()
+        let below = div().flex().flex_col().gap(px(12.)).when(waits, |below| below.opacity(0.5));
+        let below = below.child(graph).child(rows).children(note).children(meter);
+        Card::new().child(heading).child(below).into_any_element()
     }
 
     /// Which device measures all of it. Without one, nobody knows what everything else uses, and a meter for the whole home
@@ -618,8 +628,14 @@ impl ElectricityPage {
             .into_iter()
             .filter_map(|id| {
                 let device = whole(devices, id)?;
-                let room = device.room.clone().unwrap_or_default();
-                Some((id, Picked::from(device.name.clone()).note(room)))
+                let name = Picked::from(device.name.clone());
+                Some((
+                    id,
+                    match &device.room {
+                        Some(room) => name.note(room.clone()),
+                        None => name,
+                    },
+                ))
             })
             .unzip();
         let chosen = known.home.as_ref().and_then(|home| ids.iter().position(|id| *id == home.device));
@@ -662,7 +678,7 @@ impl ElectricityPage {
     fn used_bars(&self, all: &HomeUse, chosen: Option<&DeviceUse>, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = style.colors.clone();
-        let (zone, stretch) = (TimeZone::system(), &self.stretch);
+        let (zone, stretch) = (TimeZone::system(), &self.shown);
         let count = stretch.bars.len() - 1;
         let sums: Vec<f64> = (0..count).map(|bar| all.of_bar(bar).0).collect();
         let levels = levels(0., sums.iter().copied().fold(0., f64::max));

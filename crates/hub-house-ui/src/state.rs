@@ -2,16 +2,18 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    rc::Rc,
     time::Duration,
 };
 
 use futures::future::join_all;
 use gpui_kit::{App, Context, Entity, SharedString, Window};
-use hub_app::{Account, AskHub, Loaded, can_undo, failure, keep, moments::until, online};
+use hub_app::{Account, AskHub, Loaded, can_undo, failure, keep, moments::until, on_change, online};
 use hub_client::{
     Session,
     protocol::house::{
-        AUTOMATIONS, ChangeDevice, Command, Device, FLOORS, HOUSE, Layout, ROOMS, Room, RoomHeating, UseDevice,
+        AUTOMATIONS, AUTOMATIONS_NOW, ChangeDevice, Command, Device, FLOORS, HOUSE, Layout, ROOMS, Room, RoomHeating,
+        UseDevice,
     },
 };
 use hub_ui::Sure;
@@ -43,7 +45,16 @@ impl House {
             let layout = |session: hub_client::Session| async move { session.layout().await };
             Loaded::follow(cx, &[ROOMS, FLOORS, "entities"], |this: &mut Self| &mut this.layout, layout);
             let heating = |session: hub_client::Session| async move { session.heating().await };
-            Loaded::follow(cx, &[AUTOMATIONS, ROOMS], |this: &mut Self| &mut this.heating, heating);
+            let heating = Rc::new(Loaded::fetcher(|this: &mut Self| &mut this.heating, heating));
+            heating(cx);
+            let again = heating.clone();
+            on_change(cx, &[AUTOMATIONS, ROOMS], move |_: &mut Self, cx| heating(cx));
+            // While the smart home isn't running, such as right after a start, the hub can't say it.
+            on_change(cx, &[AUTOMATIONS_NOW], move |this: &mut Self, cx| {
+                if !this.has_heating() {
+                    again(cx);
+                }
+            });
             Self {
                 all: Loaded::Loading,
                 layout: Loaded::Loading,
