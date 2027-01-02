@@ -4,7 +4,7 @@ use std::{
     net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
     process::Stdio,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, bail};
@@ -20,6 +20,9 @@ const COMPRESSION: &str = "pglz";
 
 /// How often the hub looks whether PostgreSQL is still there.
 const LOOKS: Duration = Duration::from_secs(5);
+
+/// How long the processes of a PostgreSQL may take to end after the first of them was ended by force.
+const OTHERS_END: Duration = Duration::from_secs(60);
 
 /// The number of the process of the PostgreSQL that uses this folder. All others that it has are its children.
 pub fn process_in(folder: &Path) -> Option<u32> {
@@ -249,12 +252,23 @@ impl Engine {
             fs::rename(&log, self.data.with_extension("old.log"))?;
         }
         let log_path = log.to_str().context("the data folder has an unusual name")?;
-        let before = fs::metadata(&log).map_or(0, |file| file.len());
-        // It begins with whatever is only in its log. After a power cut or a restore, that takes a small computer minutes. If
-        // it can't start, it ends at once, so nobody waits in vain.
-        self.pg_ctl(&["start", "--wait", "--timeout=1800", "--log", log_path])
-            .await
-            .with_context(|| format!("PostgreSQL did not start. The end of its log:\n{}", end_of(&log, before)))
+        let asked = Instant::now();
+        loop {
+            let before = fs::metadata(&log).map_or(0, |file| file.len());
+            // It begins with whatever is only in its log. After a power cut or a restore, that takes a small computer minutes.
+            // If it can't start, it ends at once, so nobody waits in vain.
+            let begun = self.pg_ctl(&["start", "--wait", "--timeout=1800", "--log", log_path]).await;
+            let Err(error) = begun else { return Ok(()) };
+            let said = end_of(&log, before);
+            // When only the first of its processes was ended, such as by a system without memory, the others finish what
+            // they are doing. Until then, the next one doesn't touch the data.
+            if said.contains("shared memory block") && said.contains("still in use") && asked.elapsed() < OTHERS_END {
+                tracing::info!("The last PostgreSQL is still ending");
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                continue;
+            }
+            return Err(error).with_context(|| format!("PostgreSQL did not start. The end of its log:\n{said}"));
+        }
     }
 
     /// The port of a PostgreSQL that is already running on our data.
