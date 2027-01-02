@@ -20,8 +20,13 @@ pub fn how_it_is(plugin: &Plugin) -> String {
         PluginState::Trouble { why, broken } => {
             let why = capital(why);
             let end = if why.ends_with(['.', '?', '!']) { "" } else { "." };
-            let then = if *broken { "This plugin has an error" } else { "The hub will try again" };
-            format!("{why}{end} {then}")
+            // Its second sentence already says what somebody has to do, such as sign in again.
+            let says_what_to_do = why.contains(". ");
+            match broken {
+                true => format!("{why}{end} This plugin has an error."),
+                false if says_what_to_do => format!("{why}{end}"),
+                false => format!("{why}{end} The hub will try again."),
+            }
         }
     }
 }
@@ -82,7 +87,10 @@ mod tests {
         };
         assert!(notes(&plugin).is_empty());
         plugin.state = PluginState::Trouble { why: "it does not answer".into(), broken: false };
-        assert_eq!(how_it_is(&plugin), "It does not answer. The hub will try again");
+        assert_eq!(how_it_is(&plugin), "It does not answer. The hub will try again.");
+        let expired = "Your sign-in has expired. Sign in again";
+        plugin.state = PluginState::Trouble { why: expired.into(), broken: false };
+        assert_eq!(how_it_is(&plugin), format!("{expired}."));
         assert_eq!(notes(&plugin), ["Lamps isn't connected"]);
         plugin.paused = true;
         assert_eq!(how_it_is(&plugin), "Paused");

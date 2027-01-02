@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::component::input::{Escape, MoveDown};
+use gpui_kit::component::input::{Enter, Escape, MoveDown};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, Div, ElementId, FocusHandle, KeyDownEvent, Pixels, Point, Role, ScrollHandle, SharedString, Stateful,
@@ -249,7 +249,8 @@ impl ListKeys {
         found.map(ListKey::Select)
     }
 
-    /// The arrow down leads from the field into the list, and Escape empties the field.
+    /// The arrow down leads from the field into the list, and so does Enter, because whoever searches wants the first one.
+    /// A field that does something else then keeps the Enter to itself. Escape empties the field.
     pub fn field<E: InteractiveElement>(
         &self,
         field: E,
@@ -257,16 +258,19 @@ impl ListKeys {
         on_key: impl Fn(ListKey, &mut Window, &mut App) + 'static,
         clear: impl Fn(&mut Window, &mut App) + 'static,
     ) -> E {
-        let (down, escape) = (self.clone(), self.clone());
+        let (list, escape) = (self.clone(), self.clone());
+        let into = Rc::new(move |window: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
+            if rows.count > 0 {
+                list.focus(window, cx);
+                list.reveal();
+                on_key(ListKey::Select(0), window, cx);
+            }
+        });
+        let enter = into.clone();
         field
-            .capture_action(move |_: &MoveDown, window, cx| {
-                cx.stop_propagation();
-                if rows.count > 0 {
-                    down.focus(window, cx);
-                    down.reveal();
-                    on_key(ListKey::Select(0), window, cx);
-                }
-            })
+            .capture_action(move |_: &MoveDown, window, cx| into(window, cx))
+            .on_action(move |_: &Enter, window, cx| enter(window, cx))
             .capture_action(move |_: &Escape, window, cx| {
                 cx.stop_propagation();
                 clear(window, cx);

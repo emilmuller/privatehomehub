@@ -4,7 +4,7 @@
 use std::{cell::RefCell, collections::HashSet, time::Duration};
 
 use gpui_kit::component::{
-    input::{InputEvent, InputState},
+    input::{Enter, InputEvent, InputState},
     tooltip::Tooltip,
 };
 use gpui_kit::prelude::*;
@@ -220,7 +220,9 @@ impl Page {
             }
         });
         let clear = move |window: &mut Window, cx: &mut App| clear(&(), window, cx);
-        let field = keys.field_over(stays(field), rows.clone(), on_key(), clear);
+        // Enter opens the first chat and leads on to the field for a message, see `find_field`.
+        let field = stays(field).on_action(|_: &Enter, _, cx| cx.stop_propagation());
+        let field = keys.field_over(div().child(field), rows.clone(), on_key(), clear);
         let list = div()
             .size_full()
             .flex()
