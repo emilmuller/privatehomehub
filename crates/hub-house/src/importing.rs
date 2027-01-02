@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
-use hub_house_line::Imported;
+use hub_house_line::{Imported, OldDevice};
 use hub_protocol::house::InBackup;
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -56,6 +56,11 @@ impl SmartHome {
     /// What is in there to connect with a service.
     pub(crate) async fn saved_for(&self, file: PathBuf, service: &str) -> Result<Vec<Value>, SmartHomeError> {
         Ok(self.open_backup(file).await?.saved_for(service))
+    }
+
+    /// What people called the devices of a service in there.
+    pub(crate) async fn called(&self, file: PathBuf, service: &str) -> Result<Vec<OldDevice>, SmartHomeError> {
+        Ok(self.open_backup(file).await?.called(service))
     }
 
     /// Why its devices can't be taken over.

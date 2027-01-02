@@ -14,8 +14,8 @@ use hub_matter::{
     pretend::{CODE, Fault, Model, Network, Pretend, Unboxed, Updates, firmware},
 };
 use hub_protocol::house::{
-    AUTOMATIC, AddDevice, Adding, AirHeard, AirReport, AirTask, AskGraph, Command, ContactState, DeviceKind, NewFirmware,
-    PreviewStep, Removed, Stage, UpdateStage,
+    AUTOMATIC, AddDevice, Adding, AirHeard, AirReport, AirTask, AskGraph, Command, ContactState, DeviceKind,
+    NewFirmware, PreviewStep, Removed, Stage, UpdateStage,
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
@@ -342,9 +342,8 @@ async fn a_device_that_was_reset_and_added_again_is_still_the_same() {
     let folder = tempfile::tempdir().unwrap();
     let home = Home::open(folder.path(), &[]);
     let dataset = join_thread(&home);
-    let lamp = |number| {
-        Unboxed::new(&home.network, number, Model::switched("Lamp", 0x0100), Some(dataset.clone())).unwrap()
-    };
+    let lamp =
+        |number| Unboxed::new(&home.network, number, Model::switched("Lamp", 0x0100), Some(dataset.clone())).unwrap();
     let (first, bluetooth) = bring_in(&home, lamp(1)).await;
     let row = home.until("Lamp", |row| row.reachable).await;
     home.home.rename(&row.key, "Reading lamp").unwrap();

@@ -390,6 +390,7 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
         }
         Ask::LookInto { backup } => written(serde_json::to_value(home.look_into(backup).await?)),
         Ask::Saved { backup, service } => written(serde_json::to_value(home.saved_for(backup, &service).await?)),
+        Ask::Called { backup, service } => written(serde_json::to_value(home.called(backup, &service).await?)),
         Ask::Import { backup, all } => {
             let imported = home.import(backup).await?;
             written(if all { serde_json::to_value(imported) } else { serde_json::to_value(imported.into_parts().0) })

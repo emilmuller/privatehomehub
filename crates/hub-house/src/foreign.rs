@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use hub_house_line::OldDevice;
 use hub_protocol::house::{Link, Meaning, OldAutomation, OldKind, OtherSystem};
 use serde_json::{Value as Json, json};
 
@@ -209,6 +210,32 @@ impl Files {
         self.in_use().filter(|entry| text(entry, "domain") == service).map(|entry| entry["data"].clone()).collect()
     }
 
+    /// The devices of a connection.
+    fn devices_of<'a>(&'a self, entry: &'a Json) -> impl Iterator<Item = &'a Json> {
+        list(&self.devices, "devices").filter(|device| {
+            // In newer versions a device belongs to one connection. In older ones, it has a list.
+            let before = device["config_entries"].as_array().into_iter().flatten();
+            let mut belongs_to = before.chain([&device["config_entry_id"]]);
+            device["entry_type"].is_null() && belongs_to.any(|one| *one == entry["entry_id"])
+        })
+    }
+
+    /// What people called the devices of this service, and in which of the `rooms` they were.
+    pub fn called(&self, service: &str, rooms: &Json) -> Vec<OldDevice> {
+        let entries = self.in_use().filter(|entry| text(entry, "domain") == service);
+        let room = |device: &Json| {
+            let area = device["area_id"].as_str()?;
+            let room = list(rooms, "areas").find(|room| room["id"] == area)?;
+            Some(text(room, "name").to_owned())
+        };
+        let all = entries.flat_map(|entry| self.devices_of(entry)).map(|device| OldDevice {
+            name: text(device, "name").to_owned(),
+            called: device["name_by_user"].as_str().map(str::to_owned),
+            room: room(device),
+        });
+        all.filter(|one| !one.name.is_empty()).collect()
+    }
+
     /// Everything else that has devices, those with the most first.
     pub fn others(&self) -> Vec<OtherSystem> {
         let mut all = BTreeMap::<&str, usize>::new();
@@ -217,13 +244,7 @@ impl Files {
             if NOT_ONE.contains(&domain) || HELPERS.contains(&domain) {
                 continue;
             }
-            let is_from_here = |device: &&Json| {
-                // In newer versions a device belongs to one connection. In older ones, it has a list.
-                let before = device["config_entries"].as_array().into_iter().flatten();
-                let mut belongs_to = before.chain([&device["config_entry_id"]]);
-                device["entry_type"].is_null() && belongs_to.any(|one| *one == entry["entry_id"])
-            };
-            match list(&self.devices, "devices").filter(is_from_here).count() {
+            match self.devices_of(entry).count() {
                 0 => tracing::info!("{domain} has no devices in the backup of Home Assistant"),
                 devices => *all.entry(domain).or_default() += devices,
             }
@@ -543,6 +564,14 @@ mod tests {
         }
         assert_eq!(others(&newer), all);
         assert_eq!(files().saved_for("melcloud"), [json!({ "username": "bob@example.com", "token": "abc" })]);
+        newer.devices["data"]["devices"][3]["area_id"] = "attic".into();
+        newer.devices["data"]["devices"][3]["name_by_user"] = "Heat pump".into();
+        let rooms = json!({ "data": { "areas": [{ "id": "attic", "name": "Attic" }] } });
+        let pump = |called: Option<&str>, room: Option<&str>| {
+            vec![OldDevice { name: "Pump".into(), called: called.map(Into::into), room: room.map(Into::into) }]
+        };
+        assert_eq!(newer.called("melcloud", &rooms), pump(Some("Heat pump"), Some("Attic")));
+        assert_eq!(files().called("melcloud", &rooms), pump(None, None));
     }
 
     #[test]

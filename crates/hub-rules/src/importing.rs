@@ -11,7 +11,7 @@ use std::{
 
 use axum::body::BodyDataStream;
 use futures::StreamExt;
-use hub_house_line::{Ask, Imported};
+use hub_house_line::{Ask, Imported, OldDevice};
 use hub_protocol::house::{FinishImport, ImportState, InBackup, Link, OldAppliance};
 use serde_json::{Map, Value};
 use tokio::{
@@ -146,6 +146,12 @@ impl Automations {
         self.0.plugins.ask_smart_home(&ask).await.unwrap_or_default()
     }
 
+    /// What people called the devices of a service there. A smart home of an older version doesn't know it.
+    async fn called_in(&self, id: Uuid, service: &str) -> Vec<OldDevice> {
+        let ask = Ask::Called { backup: self.import_file(id), service: service.to_owned() };
+        self.0.plugins.ask_smart_home(&ask).await.unwrap_or_default()
+    }
+
     /// Takes over everything that can be, in the name of `by`. Says how it went with the other connections, and which lamps
     /// and appliances were `chosen`.
     pub(crate) async fn finish_import(&self, id: Uuid, by: Uuid, chosen: FinishImport) -> Result<InBackup> {
@@ -155,7 +161,8 @@ impl Automations {
         let mut connections = Vec::new();
         for other in found.others.iter_mut().filter(|other| other.link == Link::SignIn) {
             let saved = self.saved_for(id, &other.key).await;
-            connections.push((other, saved));
+            let called = self.called_in(id, &other.key).await;
+            connections.push((other, saved, called));
         }
         found.appliances.retain(|one| match &chosen.appliances {
             Some(chosen) => chosen.contains(&one.key),
@@ -182,8 +189,8 @@ impl Automations {
         *import = None;
         self.clear_imports().await;
         drop(import);
-        for (other, saved) in connections {
-            other.link = self.0.plugins.move_in(by, &other.key, &saved).await.unwrap_or_else(|error| {
+        for (other, saved, called) in connections {
+            other.link = self.0.plugins.move_in(by, &other.key, &saved, &called).await.unwrap_or_else(|error| {
                 tracing::warn!("{} can't be connected after the import: {error}", other.name);
                 Link::Plugin
             });

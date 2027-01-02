@@ -117,6 +117,8 @@ pub enum Ask {
     /// What Home Assistant has saved in this backup to connect with `service`, such as the token of an account: one object
     /// for each connection. Only the hub itself may see that.
     Saved { backup: PathBuf, service: String },
+    /// What people called the devices of `service` in this backup, and where they were: a list of [`OldDevice`].
+    Called { backup: PathBuf, service: String },
     /// Takes over the devices, the network and the history out of it. The file isn't needed any longer after the answer,
     /// which comes before all of the history is there. It is [`Imported`]. An older smart home only knows the first part of
     /// that, and a hub that only wants this doesn't ask for `all`.
@@ -254,6 +256,20 @@ pub struct Floor {
     /// How high it is, from 0 for the one on the ground.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<f64>,
+}
+
+/// A device of another service in Home Assistant.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OldDevice {
+    /// What the service calls it.
+    pub name: String,
+    /// What people called it there, if they did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub called: Option<String>,
+    /// The name of the room that it was in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<String>,
 }
 
 /// A device that the hub reaches in another way, such as through a plugin. Automations use it like all others.

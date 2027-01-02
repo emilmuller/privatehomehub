@@ -549,7 +549,8 @@ impl SmartHome {
     ) -> Option<Uuid> {
         devices.get(&id).filter(|new| new.values.identity().is_none())?;
         let identity = matter::Identity::in_report(said)?;
-        let same = devices.values().filter(|one| one.known.id != id && one.values.identity().as_ref() == Some(&identity));
+        let same =
+            devices.values().filter(|one| one.known.id != id && one.values.identity().as_ref() == Some(&identity));
         // With several, or one that is there as well, its maker gives the same number to more than one device.
         let same: Vec<_> = same.map(|one| (one.known.id, one.contact.state == State::Connected)).collect();
         let [(before, false)] = same[..] else { return None };

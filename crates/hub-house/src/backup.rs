@@ -12,7 +12,7 @@ use std::{
 };
 
 use flate2::read::GzDecoder;
-use hub_house_line::Floor;
+use hub_house_line::{Floor, OldDevice};
 use hub_matter::{Keys, KeysError};
 use hub_protocol::house::{InBackup, OldAppliance, OldAutomation};
 use serde_json::Value as Json;
@@ -127,6 +127,11 @@ impl Backup {
     /// What Home Assistant knew to connect with a service.
     pub fn saved_for(&self, service: &str) -> Vec<Json> {
         self.files.saved_for(service)
+    }
+
+    /// What people called the devices of a service, and where they were.
+    pub fn called(&self, service: &str) -> Vec<OldDevice> {
+        self.files.called(service, &self.rooms)
     }
 
     /// Reads one of the archives inside.

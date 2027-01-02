@@ -41,7 +41,7 @@ use std::{
 
 use hub_firmware::Register;
 use hub_home::{Home, HomeError, Journal};
-use hub_house_line::{Ask, Guest, Rooms};
+use hub_house_line::{Ask, Guest, OldDevice, Rooms};
 use hub_live::{Live, To};
 use hub_protocol::{
     house::{
@@ -481,7 +481,14 @@ impl Plugins {
 
     /// Adds the plugin for a service of Home Assistant, signed in with what that has saved. Returns when it has brought its
     /// devices. If that isn't accepted any more, it stays, so that somebody only has to sign in again.
-    pub async fn move_in(&self, by: Uuid, service: &str, saved: &[Map<String, Value>]) -> Result<Link> {
+    /// The devices are called what they were `called` there, and come into the same rooms.
+    pub async fn move_in(
+        &self,
+        by: Uuid,
+        service: &str,
+        saved: &[Map<String, Value>],
+        called: &[OldDevice],
+    ) -> Result<Link> {
         let (key, manifest) = self.like(service).ok_or(PluginsError::NotFound)?;
         for moved in saved.iter().filter_map(|saved| manifest.moved(service, saved)) {
             if self.is_connected(key, &moved) {
@@ -499,8 +506,33 @@ impl Plugins {
             if let Some(why) = self.trouble_of(id).await {
                 return Ok(Link::Failed { why });
             }
+            self.call(id, called).await?;
         }
         Ok(Link::Connected)
+    }
+
+    /// Calls the new devices of a plugin what they were called before, and puts them where they were. What somebody has
+    /// chosen here stays.
+    async fn call(&self, plugin: Uuid, called: &[OldDevice]) -> Result<()> {
+        let all = self.devices().await?;
+        for old in called {
+            // Such as “Heat pump fan speed” for “Heat pump”.
+            let is_part = |name: &str| name.strip_prefix(&*old.name).is_some_and(|rest| rest.starts_with(' '));
+            for device in all.iter().filter(|device| device.plugin == plugin) {
+                let is_it = device.name == old.name;
+                let belongs_there = device.room_id.is_none() && !device.details.is_outside;
+                let change = ChangeDevice {
+                    name: old.called.clone().filter(|_| is_it),
+                    room: old.room.clone().filter(|_| belongs_there && (is_it || is_part(&device.name))),
+                    only_this_part: true,
+                    ..ChangeDevice::default()
+                };
+                if change.name.is_some() || change.room.is_some() {
+                    self.change_device(device.id, change, true).await?;
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn enter(&self, by: Uuid, key: &str, known: Option<Row>, given: Given) -> Result<Step> {

@@ -2,14 +2,7 @@
 //! no new mail, or no backup, until somebody restarts the hub, and only the log would say why. If beginning again does not
 //! help, whoever runs the hub sees a notice.
 
-use std::{
-    collections::BTreeMap,
-    future::poll_fn,
-    panic::AssertUnwindSafe,
-    pin::pin,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeMap, future::poll_fn, panic::AssertUnwindSafe, pin::pin, sync::Arc, time::Duration};
 
 use futures::{FutureExt, future::join_all};
 use hub_live::{Live, To};

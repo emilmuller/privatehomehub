@@ -337,7 +337,8 @@ pub async fn place(home: &Home, device: Uuid, to: To, only_this_part: bool) -> R
     sqlx::query(
         "insert into house_places (device, room, chosen)
          select o.id, $2, true from house_devices d join house_devices o on o.id = d.id
-             or not $3 and o.plugin = d.plugin and o.details ->> 'inside' = d.details ->> 'inside'
+             or not $3 and o.plugin = d.plugin
+                and (o.details ->> 'inside' = d.details ->> 'inside' or o.details ->> 'thing' = d.details ->> 'thing')
                 and (select p.room from house_places p where p.device = o.id) is not distinct from $4
                 and o.id not in (select part from house_parts)
          where d.id = $1
