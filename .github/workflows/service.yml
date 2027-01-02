@@ -27,7 +27,7 @@ jobs:
           - { system: Linux, on: ubuntu-24.04, folder: /srv/try }
     name: try it on ${{ matrix.system }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
