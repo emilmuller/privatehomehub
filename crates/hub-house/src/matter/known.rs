@@ -9,6 +9,25 @@ use super::{COMMANDS, FEATURES, cluster};
 /// For how many seconds a device has been running.
 pub const RUNS_FOR: Attribute = Attribute { endpoint: 0, cluster: cluster::DIAGNOSTICS, attribute: 2 };
 
+/// What its maker calls this one device and no other: the numbers of the maker and of the product, and the serial number. It
+/// stays the same when somebody resets the device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Identity(i64, i64, String);
+
+impl Identity {
+    /// None if the device says too little, or has a serial number that others surely have as well, such as `00000000`.
+    pub fn of<'a>(get: impl Fn(u32) -> Option<&'a Value>) -> Option<Self> {
+        let serial = get(0xF)?.as_text()?.trim();
+        let is_unique = serial.len() >= 4 && serial.chars().collect::<BTreeSet<_>>().len() > 1;
+        is_unique.then_some(Self(get(2)?.as_int()?, get(4)?.as_int()?, serial.to_owned()))
+    }
+
+    pub fn in_report(said: &[Said]) -> Option<Self> {
+        let about = |attribute| Attribute { endpoint: 0, cluster: cluster::INFORMATION, attribute };
+        Self::of(|attribute| Some(&said.iter().find(|one| one.attribute == about(attribute))?.value))
+    }
+}
+
 /// What a device last said of each of its values, and when.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Values(pub BTreeMap<Attribute, (Value, Timestamp)>);
@@ -33,6 +52,10 @@ impl Values {
     pub fn get(&self, endpoint: u16, cluster: u32, attribute: u32) -> Option<&Value> {
         let (value, _) = self.0.get(&Attribute { endpoint, cluster, attribute })?;
         (*value != Value::Null).then_some(value)
+    }
+
+    pub fn identity(&self) -> Option<Identity> {
+        Identity::of(|attribute| self.get(0, cluster::INFORMATION, attribute))
     }
 
     /// With its unit, if it has one: 21.5 for 2150.

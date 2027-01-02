@@ -14,7 +14,7 @@ use hub_matter::{
     pretend::{CODE, Fault, Model, Network, Pretend, Unboxed, Updates, firmware},
 };
 use hub_protocol::house::{
-    AUTOMATIC, AddDevice, AirHeard, AirReport, AirTask, AskGraph, Command, ContactState, DeviceKind, NewFirmware,
+    AUTOMATIC, AddDevice, Adding, AirHeard, AirReport, AirTask, AskGraph, Command, ContactState, DeviceKind, NewFirmware,
     PreviewStep, Removed, Stage, UpdateStage,
 };
 use jiff::{SignedDuration, Timestamp};
@@ -272,15 +272,9 @@ async fn lend_bluetooth(home: SmartHome, adding: Uuid, device: Unboxed) {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_new_lamp_is_added_with_its_code_and_removed() {
-    let folder = tempfile::tempdir().unwrap();
-    let home = Home::open(folder.path(), &[]);
-    let dataset = [&[3, 4][..], b"Home", &[2, 8, 1, 2, 3, 4, 5, 6, 7, 8]].concat();
-    home.home.secrets().keep_thread(&dataset).unwrap();
-    home.says_around.send_modify(|around| around.has_thread = true);
-    let lamp = Unboxed::new(&home.network, 1, Model::switched("Lamp", 0x0100), Some(dataset)).unwrap();
-    let (mut registered, place, matter) = (lamp.node.clone(), lamp.device.place, home.matter.clone());
+/// Adds a device that comes out of its box, with its code. Returns how that went, and what lends it Bluetooth.
+async fn bring_in(home: &Home, device: Unboxed) -> (Adding, JoinHandle<()>) {
+    let (mut registered, place, matter) = (device.node.clone(), device.device.place, home.matter.clone());
     tokio::spawn(async move {
         while registered.changed().await.is_ok() {
             if let Some(node) = *registered.borrow_and_update() {
@@ -288,11 +282,8 @@ async fn a_new_lamp_is_added_with_its_code_and_removed() {
             }
         }
     });
-
-    let new = |code: &str| AddDevice { code: code.into(), wifi: None };
-    assert_eq!(home.home.add(new("3497-011-2333")).unwrap_err().to_string(), "A digit of the code is wrong");
     let begun = loop {
-        match home.home.add(new(CODE)) {
+        match home.home.add(AddDevice { code: CODE.into(), wifi: None }) {
             Err(error) if error.to_string() == "The smart home is still starting" => {
                 tokio::time::sleep(Duration::from_millis(5)).await
             }
@@ -300,7 +291,7 @@ async fn a_new_lamp_is_added_with_its_code_and_removed() {
         }
     };
     assert_eq!(begun.stage, Stage::Looks);
-    let bluetooth = tokio::spawn(lend_bluetooth(home.home.clone(), begun.id, lamp));
+    let bluetooth = tokio::spawn(lend_bluetooth(home.home.clone(), begun.id, device));
     let (_, mut news) = home.home.follow();
     let over = async {
         loop {
@@ -312,11 +303,30 @@ async fn a_new_lamp_is_added_with_its_code_and_removed() {
             let _ = news.recv().await;
         }
     };
-    let done = timeout(Duration::from_secs(60), over).await.expect("it takes too long");
+    (timeout(Duration::from_secs(60), over).await.expect("it takes too long"), bluetooth)
+}
+
+/// The dataset of a Thread network, which the home is in from now on.
+fn join_thread(home: &Home) -> Vec<u8> {
+    let dataset = [&[3, 4][..], b"Home", &[2, 8, 1, 2, 3, 4, 5, 6, 7, 8]].concat();
+    home.home.secrets().keep_thread(&dataset).unwrap();
+    home.says_around.send_modify(|around| around.has_thread = true);
+    dataset
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_lamp_is_added_with_its_code_and_removed() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = Home::open(folder.path(), &[]);
+    let dataset = join_thread(&home);
+    let wrong = home.home.add(AddDevice { code: "3497-011-2333".into(), wifi: None });
+    assert_eq!(wrong.unwrap_err().to_string(), "A digit of the code is wrong");
+    let lamp = Unboxed::new(&home.network, 1, Model::switched("Lamp", 0x0100), Some(dataset)).unwrap();
+    let (done, bluetooth) = bring_in(&home, lamp).await;
     assert_eq!((done.stage, done.problem.as_deref(), done.network.as_deref()), (Stage::Added, None, Some("Home")));
     assert_eq!((done.maker.as_deref(), done.name.as_deref()), (Some("Pretend"), Some("Lamp")));
     let row = home.until("Lamp", |row| row.reachable).await;
-    assert_eq!(done.device, Some(id(&row)));
+    assert_eq!((done.device, done.was_here), (Some(id(&row)), false));
     home.home.order(&row.key, &Command::new("on")).await.unwrap();
 
     let invitation = home.home.invite(id(&row)).await.unwrap();
@@ -325,6 +335,41 @@ async fn a_new_lamp_is_added_with_its_code_and_removed() {
     assert!(home.home.follow().0.is_empty() && home.home.removed().unwrap().len() == 1);
     bluetooth.abort();
     home.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_was_reset_and_added_again_is_still_the_same() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = Home::open(folder.path(), &[]);
+    let dataset = join_thread(&home);
+    let lamp = |number| {
+        Unboxed::new(&home.network, number, Model::switched("Lamp", 0x0100), Some(dataset.clone())).unwrap()
+    };
+    let (first, bluetooth) = bring_in(&home, lamp(1)).await;
+    let row = home.until("Lamp", |row| row.reachable).await;
+    home.home.rename(&row.key, "Reading lamp").unwrap();
+    let node = home.home.nodes()[0].number;
+
+    // Another one of the same kind is another lamp.
+    bluetooth.abort();
+    let (second, bluetooth) = bring_in(&home, lamp(2)).await;
+    assert!(!second.was_here && second.device != first.device);
+    bluetooth.abort();
+
+    home.matter.place(node, None);
+    // Nobody waits for the next sign of life once it doesn't answer.
+    home.home.order(&row.key, &Command::new("on")).await.unwrap_err();
+    home.until("Reading lamp", |row| !row.reachable).await;
+    let (third, bluetooth) = bring_in(&home, lamp(1)).await;
+    assert_eq!((third.device, third.was_here), (first.device, true));
+    let now = home.until("Reading lamp", |row| row.reachable).await;
+    assert_eq!((&now.key, home.home.follow().0.len()), (&row.key, 2));
+    home.home.order(&now.key, &Command::new("on")).await.unwrap();
+    assert!(home.home.removed().unwrap().contains(&node), "nobody looks for its old number any more");
+    bluetooth.abort();
+    home.close().await;
+    let home = SmartHome::open(folder.path()).unwrap();
+    assert_eq!(home.nodes().len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

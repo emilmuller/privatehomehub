@@ -216,7 +216,10 @@ impl SmartHome {
         };
         // It's in the home either way.
         let _ = timeout(SPEAKS, speaks).await;
-        Ok(device)
+        // It may have turned out to be one that was here before.
+        let now = self.with_number(node).unwrap_or(device);
+        self.tell_adding(id, |adding| adding.was_here = now != device);
+        Ok(now)
     }
 
     /// The Thread network, as soon as the antenna is in it. The first device makes a new one if there is none.

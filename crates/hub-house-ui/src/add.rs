@@ -23,7 +23,7 @@ use hub_ui::{
     cheer, close_dialog, close_dialog_then, dialog_buttons, dialog_content, open_dialog, open_one_beside,
     progress_ring, smooth,
 };
-use hub_views::house::{self, AddStep, CodeKind, StepState, add_steps, grouped, kind_of_code, new_device};
+use hub_views::house::{self, AddStep, CodeKind, StepState, add_steps, added, grouped, kind_of_code, new_device};
 use uuid::Uuid;
 
 use crate::{
@@ -538,11 +538,12 @@ impl Form {
             .bg(style.colors.added.opacity(0.16))
             .child(Icon::Check.size(px(22.)).text_color(style.colors.added))
             .children(cheer(Cheer::Sparks(style.colors.added), 1, px(44.)));
+        let (title, words) = added(adding);
         let heading = div().flex().items_center().gap(px(14.)).child(sign).child(
             div()
                 .min_w_0()
-                .child(div().text_subtitle(&style).child("Device added"))
-                .child(div().text_caption(&style).child(new_device(adding))),
+                .child(div().text_subtitle(&style).child(title))
+                .child(div().text_caption(&style).child(words)),
         );
         let content = div()
             .flex()

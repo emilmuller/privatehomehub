@@ -42,6 +42,16 @@ pub fn new_device(adding: &Adding) -> String {
     if words.is_empty() { "New device".into() } else { words.join(" ") }
 }
 
+/// What the app says once a device is there, as a title and a line below it.
+pub fn added(adding: &Adding) -> (&'static str, String) {
+    let name = new_device(adding);
+    if adding.was_here {
+        let words = format!("{name}. Your home already knew it, so its name, room, history and automations are still there");
+        return ("Device added again", words);
+    }
+    ("Device added", name)
+}
+
 /// What a camera has read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodeKind {
@@ -108,5 +118,8 @@ mod tests {
         };
         assert_eq!(of("IKEA of Sweden", "TRADFRI bulb"), "IKEA of Sweden TRADFRI bulb");
         assert_eq!(of("", " "), "New device");
+        let back = Adding { name: Some("Blind".into()), was_here: true, ..Adding::default() };
+        assert_eq!(added(&back).0, "Device added again");
+        assert!(added(&back).1.starts_with("Blind. Your home already knew it"));
     }
 }

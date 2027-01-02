@@ -54,6 +54,10 @@ pub struct Adding {
     pub needs_wifi: bool,
     /// The new device, once it is added: the same as [`inside`](super::DeviceDetails::inside) in its details.
     pub device: Option<Uuid>,
+    /// It was here before, for example before somebody reset it. So it has its name, its room, its history and its
+    /// automations again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub was_here: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

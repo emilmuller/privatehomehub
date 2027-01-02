@@ -249,6 +249,19 @@ impl Store {
         Ok(())
     }
 
+    /// A device has turned out to be one that was here before, which `known` is now. Forgets the new one with this id, and
+    /// that the other had this number.
+    pub fn merge(&self, known: &Known, new: Uuid, node: u64) -> Result<(), StoreError> {
+        let text = serde_json::to_vec(known)?;
+        let write = self.0.begin_write()?;
+        write.open_table(DEVICES)?.remove(new.as_u128())?;
+        write.open_table(DEVICES)?.insert(known.id.as_u128(), text.as_slice())?;
+        write.open_table(VALUES)?.remove(new.as_u128())?;
+        write.open_table(REMOVED)?.insert(node, ())?;
+        write.commit()?;
+        Ok(())
+    }
+
     pub fn removed(&self) -> Result<BTreeSet<u64>, StoreError> {
         let removed = self.0.begin_read()?.open_table(REMOVED)?;
         let mut all = BTreeSet::new();

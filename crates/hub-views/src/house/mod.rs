@@ -23,7 +23,7 @@ use std::collections::HashSet;
 use hub_protocol::house::{AUTOMATIC, Command, Device, DeviceKind, LATER, Later, Layout, is_same};
 use uuid::Uuid;
 
-pub use adding::{AddStep, CodeKind, StepState, add_steps, grouped, kind_of_code, new_device};
+pub use adding::{AddStep, CodeKind, StepState, add_steps, added, grouped, kind_of_code, new_device};
 pub use appliances::{TYPES, Type, appliances_before, effect, made_of, noun};
 pub use firmware::{about_update, how_far, share_done};
 pub use graph::{Mark, Range, Span, as_it_is, exactly, in_their_unit, marks, of_key, scale, yes_or_no};

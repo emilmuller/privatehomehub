@@ -510,7 +510,11 @@ impl SmartHome {
                 id
             }
         };
-        let Some(device) = devices.get_mut(&id) else { return };
+        let before = match &heard {
+            Heard::Said { said, is_all: true, .. } => self.was_here_before(&mut devices, id, said, at),
+            _ => None,
+        };
+        let Some(device) = devices.get_mut(&before.unwrap_or(id)) else { return };
         device.is_new = true;
         device.is_untold = true;
         match heard {
@@ -531,6 +535,46 @@ impl SmartHome {
         if device.known.in_code.is_none() {
             self.name_in_code(&devices);
         }
+    }
+
+    /// A device that was reset and added again has another number, and says nothing about that. It's still the same one, so
+    /// it goes on with its name, its room, its history and the automations, and isn't there twice. Returns which one it is,
+    /// when it says for the first time who it is.
+    fn was_here_before(
+        &self,
+        devices: &mut BTreeMap<Uuid, Device>,
+        id: Uuid,
+        said: &[Said],
+        at: Timestamp,
+    ) -> Option<Uuid> {
+        devices.get(&id).filter(|new| new.values.identity().is_none())?;
+        let identity = matter::Identity::in_report(said)?;
+        let same = devices.values().filter(|one| one.known.id != id && one.values.identity().as_ref() == Some(&identity));
+        // With several, or one that is there as well, its maker gives the same number to more than one device.
+        let same: Vec<_> = same.map(|one| (one.known.id, one.contact.state == State::Connected)).collect();
+        let [(before, false)] = same[..] else { return None };
+        let (new, old) = (devices.remove(&id)?, devices.get_mut(&before)?);
+        let node = old.known.node;
+        let (place, last_event) = (new.known.place, new.known.last_event);
+        let known = Known { node: new.known.node, place, last_event, ..old.known.clone() };
+        if let Err(error) = self.0.store.merge(&known, id, node) {
+            tracing::error!(%error, "A device that is back stays there twice");
+            devices.insert(id, new);
+            return None;
+        }
+        tracing::info!(name = known.name, "A device was added again, and goes on as it was");
+        (old.known, old.radio, old.begun) = (known, new.radio, new.begun);
+        // What it said was before the reset.
+        (old.values, old.versions, old.started) = (Values::default(), Arc::default(), None);
+        self.contact(old, new.contact, at);
+        let keys: Vec<String> = new.rows.into_iter().map(|row| row.key).collect();
+        self.0.rules.gone(id);
+        self.0.rules.hear(self.parts_are_now(&mut self.0.guests.all.lock(), &[], &keys, at));
+        self.tell(News::Gone { keys });
+        if let Some(matter) = &*self.0.matter.read() {
+            matter.devices.forget(node);
+        }
+        Some(before)
     }
 
     /// Tells the hub and the rules what is different about a device. Nobody else can change anything meanwhile, so news come

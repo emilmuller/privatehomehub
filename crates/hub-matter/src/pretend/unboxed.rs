@@ -66,7 +66,9 @@ impl Unboxed {
         let live = move |model: Model, mut out: super::Out, from, changes| async move {
             let text = |attribute: u32| model.values.get(0, 0x28, attribute).as_text().unwrap_or_default().to_owned();
             let (maker, name) = (text(1), text(3));
-            let about = BasicInfoConfig { vendor_name: &maker, product_name: &name, ..TEST_DEV_DET };
+            let serial = format!("PRETEND{number:04}");
+            let about =
+                BasicInfoConfig { vendor_name: &maker, product_name: &name, serial_no: &serial, ..TEST_DEV_DET };
             let matter = Box::new(Matter::new(&about, TEST_DEV_COMM, &TEST_DEV_ATT, 0));
             matter.open_basic_comm_window(MAX_COMM_WINDOW_TIMEOUT_SECS, crate::crypto(), &())?;
 
