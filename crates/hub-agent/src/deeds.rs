@@ -268,21 +268,42 @@ pub struct Part {
     names: &'static [&'static str],
 }
 
-pub const PEOPLE: usize = 0;
-pub const CALENDARS: usize = 1;
-pub const POSTS: usize = 2;
-pub const PHOTOS: usize = 3;
-pub const SHARING: usize = 4;
-pub const PLACES: usize = 5;
-pub const HISTORY: usize = 6;
-pub const LETTERS: usize = 7;
-pub const MAILBOXES: usize = 8;
-pub const HOUSE: usize = 9;
-pub const APP: usize = 10;
-pub const HUB: usize = 11;
-pub const ASSISTANT: usize = 12;
-pub const TO_DOS: usize = 13;
-pub const GROUPS: usize = 14;
+pub const PEOPLE: usize = part("use_people");
+pub const CALENDARS: usize = part("use_calendars");
+pub const POSTS: usize = part("use_posts");
+pub const PHOTOS: usize = part("use_photos");
+pub const SHARING: usize = part("use_sharing");
+pub const PLACES: usize = part("use_places");
+pub const HISTORY: usize = part("use_history");
+pub const LETTERS: usize = part("use_letters");
+pub const MAILBOXES: usize = part("use_mailboxes");
+pub const HOUSE: usize = part("use_house");
+pub const ELECTRICITY: usize = part("use_electricity");
+pub const APP: usize = part("use_app");
+pub const HUB: usize = part("use_hub");
+pub const ASSISTANT: usize = part("use_assistant");
+pub const TO_DOS: usize = part("use_to_dos");
+pub const GROUPS: usize = part("use_groups");
+
+/// Where the part with this tool is. It's found while the hub is built, so a new part doesn't move the others.
+const fn part(tool: &str) -> usize {
+    let mut at = 0;
+    while at < PARTS.len() {
+        if is_same(PARTS[at].tool.as_bytes(), tool.as_bytes()) {
+            return at;
+        }
+        at += 1;
+    }
+    panic!("no part has this tool")
+}
+
+const fn is_same(one: &[u8], other: &[u8]) -> bool {
+    let mut at = 0;
+    while at < one.len() && at < other.len() && one[at] == other[at] {
+        at += 1;
+    }
+    at == one.len() && at == other.len()
+}
 
 pub const PARTS: [Part; 16] = [
     Part {
@@ -1854,9 +1875,9 @@ pub static DEEDS: &[Deed] = &[
         "GET",
         "/electricity/use?from&until&columns",
         Looks,
-        "{ from: time, until: time, columns?: number /* parts of the same length, such as 24 for the hours of a day */ }",
-        "How much electricity each device used in kWh, and what that cost, those that used most first. null where nobody knows. \
-         `home` is what the whole home used, if there is a meter for that.",
+        "{ from?: time, until?: time, columns?: number /* parts of the same length, such as 24 for the hours of a day */ }",
+        "How much electricity each device used in kWh, and what that cost, those that used most first, in the last 24 hours \
+         without times. null where nobody knows. `home` is what the whole home used, if there is a meter for that.",
     )
     .open(),
     deed(
@@ -1880,6 +1901,16 @@ pub static DEEDS: &[Deed] = &[
         "What the home pays for a kilowatt-hour, in its money and with taxes: a fixed price or the market price, what the \
          supplier adds, the grid fee also by time of day, and the support of the state. Ask for their bill instead of guessing. \
          Only for administrators. Undo it with the old one.",
+    )
+    .open(),
+    deed(
+        "electricity.remove",
+        "DELETE",
+        "/electricity",
+        Shared,
+        "",
+        "Removes what the home pays, so that nothing has a price any more. Only for administrators. Undo it with \
+         electricity.set and what electricity.prices showed before.",
     )
     .open(),
     deed(
@@ -2560,6 +2591,7 @@ mod tests {
             assert_eq!(parts, 1, "{} is in {parts} of them", deed.name);
         }
         for part in &PARTS {
+            assert!(crate::tools::own(part.tool).is_some(), "the assistant doesn't get {}", part.tool);
             // In characters. Whatever makes one longer is better off in a part of its own.
             let length = part.list().len();
             assert!((1..6_000).contains(&length), "{} has {length}", part.tool);

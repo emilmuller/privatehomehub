@@ -287,6 +287,13 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
+        name: "electricity",
+        about: "what electricity costs at each time, and which device uses how much",
+        tools: &[of(deeds::ELECTRICITY)],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
         name: AUTOMATIONS,
         about: "what the house does by itself: rules, modes, virtual devices",
         tools: &[

@@ -70,10 +70,11 @@ async fn set_meter(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Without times, the last 24 hours.
 #[derive(Deserialize)]
 struct Time {
-    from: Timestamp,
-    until: Timestamp,
+    from: Option<Timestamp>,
+    until: Option<Timestamp>,
     /// Into how many parts of the same length it's divided.
     columns: Option<u32>,
 }
@@ -83,6 +84,8 @@ async fn used(
     _: SignedIn,
     Query(Time { from, until, columns }): Query<Time>,
 ) -> Result<Json<ElectricityUse>, ApiError> {
+    let until = until.unwrap_or_else(Timestamp::now);
+    let from = from.unwrap_or_else(|| until - SignedDuration::from_hours(24));
     if until <= from {
         return Err(ApiError::bad_request("until has to be after from"));
     }

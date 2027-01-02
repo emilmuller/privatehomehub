@@ -824,6 +824,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<hub::Use<{ deeds::LETTERS }>>(),
         hidden::<hub::Use<{ deeds::MAILBOXES }>>(),
         hidden::<hub::Use<{ deeds::HOUSE }>>(),
+        hidden::<hub::Use<{ deeds::ELECTRICITY }>>(),
         hidden::<hub::Use<{ deeds::APP }>>(),
         hidden::<hub::Use<{ deeds::HUB }>>(),
         hidden::<hub::Use<{ deeds::ASSISTANT }>>(),
