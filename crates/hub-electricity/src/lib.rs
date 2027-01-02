@@ -275,12 +275,16 @@ impl ElectricityService {
 
     /// What each device used and what that cost, those that used most first, and what the whole home did.
     pub async fn used(&self, from: Timestamp, to: Timestamp, columns: u32) -> Result<ElectricityUse, PluginsError> {
+        let known = self.0.plugins.devices_by_key().await?;
+        if known.is_empty() {
+            // Such as in a home without a smart home, where nobody could be asked.
+            return Ok(ElectricityUse::default());
+        }
         let all: Vec<Used> = self.0.plugins.ask_smart_home(&Ask::Used { from, to, columns }).await?;
         let (prices, meter) = {
             let kept = self.0.kept.lock();
             (kept.prices.clone(), kept.meter)
         };
-        let known = self.0.plugins.devices_by_key().await?;
         let of_device = |Used { key, used }: Used| {
             let (device, _) = known.get(&key)?;
             Some(UsedBy { device: *device, cost: cost(&used, &prices, from, to), used })
