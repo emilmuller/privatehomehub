@@ -2164,7 +2164,8 @@ mod tests {
         let both = |is_on| vec![switch("lamp", is_on, true), switch("heater", is_on, true)];
         let mut home = Evening::with(vec![file("warm", keeps), file("out", once)], both(true));
         home.told();
-        assert_eq!(home.until(61), ["off", "off"]);
+        // The heater is told again and again that it may stay on.
+        assert_eq!(home.until(60), [STAYS, "off", "off"]);
         both(false).into_iter().for_each(|device| drop(home.hear(device)));
         let by_hand = |home: &Evening, row: &str| {
             home.engine.by_hand.get(row).map(|hand| (hand.by.clone().unwrap(), hand.until.map(|until| until / HOUR)))
