@@ -14,7 +14,7 @@ use std::{
 
 use futures::{StreamExt, stream::FuturesUnordered};
 use hub_automations::{
-    Ahead, Around, Automations, Described, Layout, Order, Origin, Prices, Recall, RuleFile, Shown, Spot, Told,
+    Acted, Ahead, Around, Automations, Described, Layout, Order, Origin, Prices, Recall, RuleFile, Shown, Spot, Told,
     WeatherHour,
 };
 use hub_history::{Kind, Reading, Series};
@@ -688,8 +688,11 @@ impl SmartHome {
             }),
             Err(error) => return Some(Err(error)),
         }
-        let is_done = did.await.unwrap_or(false);
-        let problem = (!is_done).then(|| format!("{name} can't do this"));
+        let problem = match did.await {
+            Ok(Acted::Done) => None,
+            Ok(Acted::Failed(problem)) => Some(format!("{name} has a problem: {problem}")),
+            Ok(Acted::Unknown) | Err(_) => Some(format!("{name} can't do this")),
+        };
         self.has_acted(row, &self.readable(command), APP, problem.as_deref());
         Some(problem.map_or(Ok(()), refused))
     }

@@ -19,9 +19,9 @@ use hub_client::{
         homes::AUTOMATIONS,
         house::{
             AUTOMATIC, AskGraph, AskPreview, AutomationState, ByHand, ChangeAppliance, ChangeDevice, Command, Contact,
-            ContactState, Device, DeviceDetails, DeviceKind, FinishImport, Graph, GraphColumn, HOUSE, InBackup, Inside,
-            LATER, Later, Link, Meaning, NewAppliance, OldAppliance, OldAutomation, OldKind, OtherSystem, PreviewStep,
-            SaveAutomation, SetRoomHeating, UseDevice, inside_topic,
+            ContactState, Device, DeviceDetails, DeviceKind, FinishImport, Graph, GraphColumn, HOUSE, InBackup,
+            InScene, Inside, LATER, Later, Link, Meaning, NewAppliance, OldAppliance, OldAutomation, OldKind,
+            OtherSystem, PreviewStep, SaveAutomation, SetRoomHeating, SetScene, UseDevice, inside_topic,
         },
         plugins::{BuildPlugin, Step},
     },
@@ -180,6 +180,7 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                                    [{action: switch.turn_off, target: {entity_id: switch.heater}}]"
                         .into();
                     old[2].means = vec![means("switch.heater", 1), means("sensor.bed", 2), means("fan.ceiling", 9)];
+                    old[3].means = vec![means("switch.heater", 1)];
                     json!(Imported::All { automations: old, appliances })
                 }
                 Ask::Saved { service, .. } => {
@@ -262,6 +263,10 @@ fn in_backup(content: &[u8]) -> InBackup {
             old("automation.1", "Hall light", OldKind::Automation),
             old("automation.2", "Night", OldKind::Automation),
             old("climate.bed", "Bedroom", OldKind::Thermostat),
+            OldAutomation {
+                code: "- name: Movie\n  entities:\n    switch.heater: 'off'".into(),
+                ..old("scene.movie", "Movie", OldKind::Scene)
+            },
         ],
         others: vec![
             OtherSystem { key: "melcloud".into(), name: "MELCloud".into(), devices: 1, link: Link::Unknown },
@@ -549,6 +554,33 @@ async fn a_room_keeps_its_temperature() {
     let here = when(&anna, "The thermostat changing", |device| device.target == Some(22.)).await;
     assert_eq!(here.room_id, Some(hall));
 
+    // A scene sets it together with the devices that really exist.
+    let to = |device: &Device, command| InScene { device: device.id, to: vec![command] };
+    let scene = SetScene {
+        name: "Good night".into(),
+        room: None,
+        devices: vec![to(&heater, Command::new("off")), to(&here, Command::to("target", 18.))],
+    };
+    let night = emil.set_scene(None, &scene).await.unwrap();
+    assert_eq!(night.setup.as_ref(), Some(&scene));
+    let code = emil.automation(night.automation).await.unwrap().code;
+    let does = "import { roomTemperature } from \"./temperature-in-bedroom\";\n\nexport const goodNight = new \
+                VirtualScene(\"Good night\", () => {\n  heater.turnOff();\n  \
+                roomTemperature.targetTemperature.set(celsius(18));\n});\n";
+    assert!(code.ends_with(does), "{code}");
+    // With another name it's still the same one for whatever starts it.
+    let scene = SetScene { name: "Sleep well".into(), room: Some(bedroom), ..scene };
+    let changed = anna.set_scene(Some(night.automation), &scene).await.unwrap();
+    assert_eq!((changed.automation, changed.setup.as_ref()), (night.automation, Some(&scene)));
+    let inside = emil.automation(night.automation).await.unwrap();
+    assert_eq!((&*inside.automation.name, inside.versions.len()), ("Sleep well", 2));
+    assert!(inside.code.ends_with("}, bedroom);\n") && inside.code.contains("const goodNight ="), "{}", inside.code);
+    assert_eq!(anna.scenes().await.unwrap(), [changed]);
+    let nothing = SetScene { devices: vec![], ..scene.clone() };
+    assert_eq!(words(emil.set_scene(None, &nothing).await.unwrap_err()), "Select the devices that the scene sets");
+    let wrong = SetScene { devices: vec![to(&heater, Command::to("level", 20.))], ..scene };
+    assert!(words(emil.set_scene(None, &wrong).await.unwrap_err()).contains("cannot do “level”"));
+
     emil.delete_automation(made.automation).await.unwrap();
     assert!(emil.heating().await.unwrap().is_empty());
 }
@@ -706,13 +738,13 @@ async fn a_home_moves_here_from_home_assistant() {
     // What it did there waits for somebody to set it up, and what nobody wants doesn't come back.
     let waiting = anna.waiting_automations().await.unwrap();
     let names: Vec<&str> = waiting.iter().map(|one| &*one.name).collect();
-    assert_eq!(names, ["Hall light", "Night", "Bedroom"]);
+    assert_eq!(names, ["Hall light", "Night", "Bedroom", "Movie"]);
     anna.dismiss_waiting_automation(waiting[0].id).await.unwrap();
     let again = emil.upload_backup(&file, |_, _| {}).await.unwrap();
     assert_eq!(links(emil.look_into_backup(again).await.unwrap())[0], Link::Connected);
     emil.finish_import(again, &nothing_else).await.unwrap();
     let waiting = emil.waiting_automations().await.unwrap();
-    assert_eq!(waiting.iter().map(|one| &*one.name).collect::<Vec<_>>(), ["Night", "Bedroom"]);
+    assert_eq!(waiting.iter().map(|one| &*one.name).collect::<Vec<_>>(), ["Night", "Bedroom", "Movie"]);
     assert_eq!(emil.plugins().await.unwrap().added.len(), 1);
 
     // Its thermostat is set up like there, once what it measured with is here too.
@@ -736,6 +768,14 @@ async fn a_home_moves_here_from_home_assistant() {
     assert_eq!((&*set_up.name, &*set_up.about, set_up.audience), ("Night", does, Audience::Home));
     let inside = emil.automation(set_up.id).await.unwrap();
     assert!(inside.code.ends_with("whenever(at(\"22:00\"), () => heater.turnOff());\n"), "{}", inside.code);
+    // A scene becomes one that people can change in the app.
+    let [movie] = &emil.waiting_automations().await.unwrap()[..] else { panic!("only the scene waits") };
+    assert_eq!(movie.does.as_deref(), Some("Sets “Heater” when you start it."));
+    let made = emil.set_up_waiting_automation(movie.id).await.unwrap();
+    let [scene] = &anna.scenes().await.unwrap()[..] else { panic!("one scene") };
+    let sets = vec![InScene { device: heater.id, to: vec![Command::new("off")] }];
+    assert_eq!(scene.setup, Some(SetScene { name: "Movie".into(), room: None, devices: sets }));
+    assert_eq!(scene.automation, made.id);
     assert!(emil.waiting_automations().await.unwrap().is_empty());
     emil.delete_automation(set_up.id).await.unwrap();
     assert_eq!(emil.waiting_automations().await.unwrap()[0].does.as_deref(), Some(does));

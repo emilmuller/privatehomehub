@@ -4,7 +4,7 @@ import { unknown, untracked, type Readable } from "../../observable/src/index.ts
 import { Derived, Failure, NODE, ValueWatcher, type Accessor, type Source } from "../../observable/src/inside.ts";
 import { earlyOf, hasRow } from "./early.ts";
 import { host, type Coming, type Command, type Details, type Row, type Shown } from "./host.ts";
-import { kindsOf, MultiMode, Thermostat, type Device } from "./kinds.ts";
+import { kindsOf, MultiMode, startedByHand, Thermostat, type Device } from "./kinds.ts";
 import { laterOf } from "./later.ts";
 import type { Observable } from "./own.ts";
 import { addVirtual } from "./real.ts";
@@ -43,7 +43,8 @@ class Publisher extends ValueWatcher {
 
 /** What people can set in one row: each value that a command would set, and to what. Something to do only says that it is. */
 interface Taker {
-  take(command: Command): { state: Settable; to: unknown } | (() => void) | undefined;
+  /** What to set to what, or what to do. That gives back what went wrong. */
+  take(command: Command): { state: Settable; to: unknown } | (() => string | undefined) | undefined;
   readonly states: readonly Settable[];
 }
 type Settable = Accessor & { set(value: unknown): void } & Partial<Pick<Observable<unknown>, "setAt" | "planned" | "cancelPlans">>;
@@ -51,14 +52,14 @@ const canWait = (state: Settable): state is Settable & Observable<unknown> => "s
 
 const takers = new Map<string, Taker>();
 
-/** Somebody wants something from a virtual device or a value, now or later. Says whether it knew what to do. */
-export function act(row: string, command: Command): boolean {
+/** Somebody wants something from a virtual device or a value, now or later. Says whether it knew what to do, or what went wrong. */
+export function act(row: string, command: Command): boolean | string {
   const taker = takers.get(row);
   if (!taker) return false;
   if (command.do !== LATER) {
     const taken = taker.take(command);
-    if (typeof taken === "function") taken();
-    else taken?.state.set(taken.to);
+    if (typeof taken === "function") return taken() ?? true;
+    taken?.state.set(taken.to);
     return taken !== undefined;
   }
   if (!command.to) {
@@ -152,7 +153,7 @@ export function publish(file: string, key: string, device: Device): () => void {
           if (to !== undefined) return { state, to };
         }
         const method = Object.entries(spec.acts ?? {}).find(([, name]) => name === command.do)?.[0];
-        return method === undefined ? undefined : () => (all[method] as () => void).call(device);
+        return method === undefined ? undefined : () => startedByHand(device, () => (all[method] as () => void).call(device));
       },
     });
   });

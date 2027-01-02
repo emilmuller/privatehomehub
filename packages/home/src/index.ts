@@ -11,7 +11,7 @@ export { electricity, type CheapestOptions } from "./electricity.ts";
 export { keep, type Keep, type KeepOptions } from "./keep.ts";
 export {
   AdjustableBlind, Appliance, BatteryPowered, Blind, Button, ColorLight, ContactSensor, Cover, Device, DimmableLight, Fan, Gate, Heater, HumiditySensor,
-  Light, LightSensor, Lock, MediaPlayer, MotionSensor, MultiMode, Plug, PowerMeter, RainSensor, Scene, Sensor, SmokeAlarm, Switch,
+  Light, LightSensor, Lock, MediaPlayer, MotionSensor, MultiMode, Plug, PowerMeter, RainSensor, Scene, Sensor, SmokeAlarm, Speaker, Switch,
   TemperatureSensor, Thermostat, toggleAll, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor, type Kind,
 } from "./kinds.ts";
 export type { Borrowed, OnlyItsDevicesAndValuesCanBeUsedHere } from "./others.ts";
@@ -21,6 +21,7 @@ export { presence, type Sign } from "./presence.ts";
 export { devices, type Devices } from "./real.ts";
 export { RoomThermostat, type RoomClimate } from "./room.ts";
 export type { Floor, Room } from "./rooms.ts";
+export { VirtualScene } from "./scene.ts";
 export { once, whenever } from "./when.ts";
 export type { State } from "./state.ts";
 export { expect, test, type Message, type TestHome, type TestOptions, type TestPrice, type TestWeather } from "./tests.ts";

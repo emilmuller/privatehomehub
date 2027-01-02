@@ -22,7 +22,7 @@ use crate::{
     add, appliance,
     arrange::{OTHER_ROOMS, may_arrange},
     automations::AllAutomations,
-    controls, page, signs,
+    controls, page, scene, signs,
     state::{House, act},
 };
 
@@ -259,7 +259,7 @@ fn tools(device: &Rc<Device>, cx: &App) -> Vec<AnyElement> {
                 tools.push(warmer.into_any_element());
                 return tools;
             }
-            DeviceKind::Setting if let Some(mode) = controls::mode(device) => {
+            DeviceKind::Setting if let Some(mode) = controls::mode(device, &controls::at_once()) => {
                 tools.push(div().min_w_0().child(mode).into_any_element());
                 return tools;
             }
@@ -294,7 +294,15 @@ pub enum MenuOn {
 pub fn menu(device: &Device, on: MenuOn, place: Point<Pixels>, window: &mut Window, cx: &mut App) {
     type Does = fn(&Device, Point<Pixels>, &mut Window, &mut App);
     let mut options: Vec<(Picked, Does)> = Vec::new();
-    if on == MenuOn::Tile {
+    let scene = scene::of_device(device, cx).filter(|_| may_arrange(cx));
+    if scene.is_some() {
+        options.push((Picked::from("Edit scene").icon(Icon::Edit), |device, _, window, cx| {
+            if let Some(scene) = scene::of_device(device, cx) {
+                scene::edit(scene, window, cx);
+            }
+        }));
+    }
+    if on == MenuOn::Tile && device.kind != DeviceKind::Scene {
         options.push((Picked::from("All controls").icon(Icon::Named("adjust")), |device, _, window, cx| {
             controls::open(device, window, cx);
         }));
@@ -338,6 +346,13 @@ pub fn menu(device: &Device, on: MenuOn, place: Point<Pixels>, window: &mut Wind
         let (words, icon) = if device.hidden { ("Unhide", Icon::Eye) } else { ("Hide", Icon::Named("eye-off")) };
         options.push((Picked::from(words).icon(icon), |device, _, _, cx| {
             change(device.id, ChangeDevice { hidden: Some(!device.hidden), ..Default::default() }, cx);
+        }));
+    }
+    if scene.is_some() {
+        options.push((Picked::from("Remove scene").icon(Icon::Delete).divided(), |device, _, window, cx| {
+            if let Some(automation) = maker(device, cx) {
+                scene::remove(automation, &device.name, window, cx);
+            }
         }));
     }
     if appliance::can_show_as(device, cx) {

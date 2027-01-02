@@ -4,8 +4,8 @@ use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Empty, Entity, FontWeight, MouseButton, MouseDownEvent,
-    Pixels, Point, Role, SharedString, Task, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Empty, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
+    Role, SharedString, Task, Window, div, px,
 };
 use hub_app::{
     AccessChip, Account, CONNECTIONS, Go, Hit, Loaded, ModelPicker, OnDesktop, Reference, could_not_load, go_to,
@@ -22,10 +22,10 @@ use hub_client::{
 };
 use hub_instructions_ui::{ABOUT_AUTOMATIONS, Instructions};
 use hub_ui::{
-    ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picked, Picture,
-    Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, apart, cheer, fitting_icon, high, list_room,
-    motion::Appears, open_menu, page_width, paper, progress_ring, region, screen, section, side, side_heading,
-    side_icon, side_item, side_title, smooth, wide, with_list, with_title_sign,
+    ActiveStyle, AfterClick, AppIcon, Button, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picked, Reachable,
+    Scrolls, Side, StyledText, Toolbar, Tools, Turn, apart, high, list_room, motion::Appears, open_menu, page_width,
+    paper, progress_ring, region, screen, section, side, side_heading, side_icon, side_item, side_title, smooth, wide,
+    with_list, with_title_sign,
 };
 use hub_views::{
     house::{self, Note, Opens, Room, Weight, notes, notes_of_plugins, rooms},
@@ -43,6 +43,7 @@ use crate::{
     heating, import,
     network::{HasNetwork, MESH, NetworkPage, THREAD_NETWORK},
     price_tile::has_price,
+    scene::{self, scenes},
     signs,
     state::{House, act},
     tile::{MenuOn, Tiles, menu},
@@ -542,72 +543,6 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
     (!devices.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).children(chips))
 }
 
-/// What sets several things at once.
-fn scenes(devices: &[&Device]) -> Option<Div> {
-    let scenes = devices.iter().map(|device| Scene((*device).clone()));
-    (!devices.is_empty()).then(|| div().flex().flex_wrap().gap(px(10.)).children(scenes))
-}
-
-/// One of them, with an icon that fits its name. Sparks say that it was done, because what it does can be in another room.
-#[derive(IntoElement)]
-struct Scene(Device);
-
-impl RenderOnce for Scene {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        const ICON: Pixels = px(34.);
-        let Self(device) = self;
-        let (style, id) = (cx.style(), SharedString::from(format!("scene {}", device.id)));
-        let c = &style.colors;
-        let done = window.use_keyed_state((ElementId::from(id.clone()), "done"), cx, |_, _| 0_usize);
-        let guess = window
-            .use_keyed_state((ElementId::from(id.clone()), "icon"), cx, |_, _| fitting_icon(&device.name, &[], None));
-        let icon = match guess.read(cx) {
-            Some(emoji) => Picture::new(emoji).size(px(19.)).into_any_element(),
-            None => signs::icon(&device).size(px(18.)).into_any_element(),
-        };
-        let icon = div()
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(ICON)
-            .rounded_full()
-            .bg(c.subtle_hover)
-            .child(icon)
-            .children(cheer(Cheer::Sparks(c.accent), *done.read(cx), ICON));
-        let (name, reachable) = (device.name.clone(), device.reachable);
-        div()
-            .id(id)
-            .role(Role::Button)
-            .aria_label(name.clone())
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .min_h(px(50.))
-            .pl(px(8.))
-            .pr(px(18.))
-            .py(px(7.))
-            .rounded(style.metrics.card_radius)
-            .bg(c.card)
-            .child(icon)
-            .child(div().text_strong(&style).child(name))
-            .map(|this| match reachable {
-                false => this.opacity(0.5),
-                true => this
-                    .hover(|this| this.bg(c.control_hover))
-                    .active(|this| this.bg(c.subtle_pressed))
-                    .reachable(cx)
-                    .on_click(move |_, window, cx| {
-                        if let Some(command) = house::by_click(&device) {
-                            act(&device, command, window, cx);
-                            done.update(cx, |done, _| *done += 1);
-                        }
-                    }),
-            })
-    }
-}
-
 /// What is worth knowing, with what can be done about it right there.
 fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
     let style = cx.style();
@@ -1095,6 +1030,11 @@ fn ask_what_to_add(room: Option<Uuid>, place: Point<Pixels>, window: &mut Window
         }));
         options.push((Picked::from("New room").icon(Icon::Named("door")), |_, window, cx| {
             arrange::new_room(None, true, window, cx);
+        }));
+    }
+    if scene::may_make(cx) {
+        options.push((Picked::from("New scene").icon(Icon::Named("palette")), |room, window, cx| {
+            scene::open_new(room, window, cx);
         }));
     }
     let automation = Picked::from("New automation").icon(Icon::Named("automation"));

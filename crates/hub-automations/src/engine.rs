@@ -80,6 +80,16 @@ pub struct Described {
     pub parts: BTreeMap<String, String>,
 }
 
+/// What came of telling a virtual device something.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Acted {
+    Done,
+    /// It has code for this, which ended with this error.
+    Failed(String),
+    /// There is no such device, or it can't do that.
+    Unknown,
+}
+
 /// Which rule wanted something.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Origin {
@@ -146,7 +156,7 @@ pub(crate) enum Do {
     Arrange(Layout),
     Learned(BTreeMap<String, Value>),
     Recalled { recall: Recall, rows: Vec<(i64, Row)> },
-    Act { row: String, command: Command, done: Answer<bool> },
+    Act { row: String, command: Command, done: Answer<Acted> },
     ByHand { row: String, command: Command },
     Automatic { row: String },
     Overview(Answer<Vec<FileNow>>),
@@ -241,8 +251,8 @@ impl Automations {
         self.send(Do::Recalled { recall, rows });
     }
 
-    /// Somebody wants something from a virtual device. Answers whether it knew what to do.
-    pub fn act(&self, row: String, command: Command, done: impl FnOnce(bool) + Send + 'static) {
+    /// Somebody wants something from a virtual device.
+    pub fn act(&self, row: String, command: Command, done: impl FnOnce(Acted) + Send + 'static) {
         self.send(Do::Act { row, command, done: Box::new(done) });
     }
 
@@ -814,7 +824,7 @@ impl<A: Around> Engine<A> {
             Do::Act { row, command, done } => {
                 let does = self.act_by_hand(&row, &command);
                 if let Some(power) = self.power_of_lamp(&row, &command)
-                    && self.act(&row, &power)
+                    && self.act(&row, &power) != Acted::Unknown
                 {
                     self.by_hand(&row, &power);
                 }
@@ -1389,19 +1399,21 @@ impl<A: Around> Engine<A> {
         }
     }
 
-    fn act(&mut self, row: &str, command: &Command) -> bool {
-        self.maker(row)
-            .flatten()
-            .and_then(|group| self.with(group, |group| group.take("act", &json!([row, command]))))
-            .unwrap_or(false)
+    fn act(&mut self, row: &str, command: &Command) -> Acted {
+        let group = self.maker(row).flatten();
+        match group.and_then(|group| self.with(group, |group| group.take("act", &json!([row, command])))) {
+            Some(Value::Bool(true)) => Acted::Done,
+            Some(Value::String(problem)) => Acted::Failed(problem),
+            _ => Acted::Unknown,
+        }
     }
 
-    fn act_by_hand(&mut self, row: &str, command: &Command) -> bool {
-        let does = self.act(row, command);
-        if does {
+    fn act_by_hand(&mut self, row: &str, command: &Command) -> Acted {
+        let did = self.act(row, command);
+        if did != Acted::Unknown {
             self.by_hand(row, command);
         }
-        does
+        did
     }
 
     fn tell_learned(&mut self, row: &str) {
@@ -1491,7 +1503,7 @@ impl<A: Around> Engine<A> {
             let (own, tell): (Vec<_>, Vec<_>) = tell.into_iter().partition(|one| self.maker(&one.place.row).is_some());
             for ToTell { place, command, file, .. } in own {
                 has_news = true;
-                if !self.act(&place.row, &command) {
+                if self.act(&place.row, &command) == Acted::Unknown {
                     let words = format!("{} doesn't know how to do that", self.name_of(&place.row));
                     self.around.log(Some(&file), true, &words);
                 }
@@ -1710,7 +1722,7 @@ impl<A: Around> Engine<A> {
         match later {
             Later::Tell { group, seen_by, told } => self.tell_groups(Some(group), &seen_by, &[told]),
             Later::Due { row, command } => {
-                if self.act_by_hand(&row, &command) {
+                if self.act_by_hand(&row, &command) != Acted::Unknown {
                     self.around.was_due(&row, &command);
                 }
             }
@@ -1733,7 +1745,7 @@ impl<A: Around> Engine<A> {
                         return refuse(self);
                     }
                     self.claims.is_told(&row, &command);
-                    let did = self.act(&row, &command);
+                    let did = self.act(&row, &command) != Acted::Unknown;
                     let why = if maker.is_some() {
                         "It doesn't know how to do that."
                     } else {
@@ -2529,7 +2541,7 @@ whenever(() => window.isOn(), async () => {
             evening.engine.take(Do::Act {
                 row: "guests/guests".into(),
                 command: Command::new(name),
-                done: Box::new(|did| assert!(did)),
+                done: Box::new(|did| assert_eq!(did, Acted::Done)),
             });
             evening.engine.go_on();
             evening.told()
@@ -2594,7 +2606,7 @@ whenever(() => window.isOn(), async () => {
             evening.engine.take(Do::Act {
                 row: row.into(),
                 command: Command::new(name),
-                done: Box::new(|did| assert!(did)),
+                done: Box::new(|did| assert_eq!(did, Acted::Done)),
             });
             evening.engine.go_on();
             evening.told()

@@ -1,6 +1,8 @@
 //! Everything that one device can do, in a small window beside the page. What it shows depends only on what the device
 //! says it understands, so it fits devices that nobody has thought of yet.
 
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Hsla, MouseDownEvent, SharedString, Window, div, hsla, px, rgb};
 use hub_app::words::{ago, since, time};
@@ -75,25 +77,37 @@ fn code(color: Hsla) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-fn sends(device: &Device, command: impl Fn(f32) -> Command + 'static) -> impl Fn(f32, &mut Window, &mut App) + 'static {
-    let device = device.clone();
-    move |share, window, cx| act(&device, command(share), window, cx)
+/// What the controls do with what somebody sets: [`act`], or only keep it, such as for a scene.
+pub type Acts = Rc<dyn Fn(&Device, Command, &mut Window, &mut App)>;
+
+/// The device does it right away.
+pub fn at_once() -> Acts {
+    Rc::new(act)
+}
+
+fn sends(
+    device: &Device,
+    acts: &Acts,
+    command: impl Fn(f32) -> Command + 'static,
+) -> impl Fn(f32, &mut Window, &mut App) + 'static {
+    let (device, acts) = (device.clone(), acts.clone());
+    move |share, window, cx| acts(&device, command(share), window, cx)
 }
 
 /// How bright, how loud or how far open. None for what somebody has to say yes to at every step, which is no way to drag.
-pub fn level(device: &Device, style: &Style) -> Option<Slider> {
+pub fn level(device: &Device, acts: &Acts, style: &Style) -> Option<Slider> {
     if !device.can("level") || device.is_careful("level") {
         return None;
     }
     let share = device.level.filter(|_| device.is_on == Some(true) || device.kind == DeviceKind::Media).unwrap_or(0.);
     let to = |share: f32| Command::to("level", f64::from((share * 100.).round()));
-    let line = Slider::new("level", house::level(device.kind), share as f32 / 100., sends(device, to));
+    let line = Slider::new("level", house::level(device.kind), share as f32 / 100., sends(device, acts, to));
     let line = line.words(format!("{}%", share.round()));
     Some(if device.kind == DeviceKind::Light { line.color(signs::tint(device, style)) } else { line })
 }
 
 /// How bright, how warm and which color.
-pub fn light(device: &Device) -> Vec<AnyElement> {
+pub fn light(device: &Device, acts: &Acts) -> Vec<AnyElement> {
     let details = &device.details;
     let mut parts = Vec::new();
     let (warmest, coolest) = (details.warmest.unwrap_or(2000.), details.coolest.unwrap_or(6500.));
@@ -106,7 +120,7 @@ pub fn light(device: &Device) -> Vec<AnyElement> {
             let kelvin = warmest + (coolest - warmest) * f64::from(share);
             Command::to("warmth", ((kelvin / 50.).round() * 50.).clamp(warmest, coolest))
         };
-        let warmth = Slider::new("warmth", "Color temperature", share, sends(device, to)).between(colors);
+        let warmth = Slider::new("warmth", "Color temperature", share, sends(device, acts, to)).between(colors);
         let warmth = match details.warmth {
             Some(kelvin) => warmth.words(format!("{} K", hub_app::words::count(kelvin.round() as u64))),
             None => warmth,
@@ -118,14 +132,16 @@ pub fn light(device: &Device) -> Vec<AnyElement> {
         let rainbow = (0..=12).map(|part| hsla(part as f32 / 12., 0.9, 0.62, 1.)).collect();
         let to = |share: f32| Command::to("color", code(hsla(share.min(0.999), 1., 0.6, 1.)));
         parts.push(
-            Slider::new("color", "Color", hue.unwrap_or(0.), sends(device, to)).between(rainbow).into_any_element(),
+            Slider::new("color", "Color", hue.unwrap_or(0.), sends(device, acts, to))
+                .between(rainbow)
+                .into_any_element(),
         );
         let now = details.color.as_deref().and_then(Hue::written);
         let selected = COLORS.iter().position(|hue| Some(*hue) == now);
         let dots = COLORS.map(|hue| Swatch { color: rgb(hue.fill(false)).into(), name: hue.name().into(), icon: None });
-        let of = device.clone();
+        let (of, acts) = (device.clone(), acts.clone());
         let dots = Swatches::new("colors", "Color", dots.into(), selected, move |index, window, cx| {
-            act(&of, Command::to("color", COLORS[index].hex()), window, cx);
+            acts(&of, Command::to("color", COLORS[index].hex()), window, cx);
         });
         parts.push(dots.into_any_element());
     }
@@ -167,7 +183,7 @@ fn target(device: &Device, cx: &App) -> Option<AnyElement> {
                 .map(|value| format!("{} now", house::measure(value, unit, region())))
                 .unwrap_or_default()
                 .into(),
-            on_turn: std::rc::Rc::new(move |value, window, cx| {
+            on_turn: Rc::new(move |value, window, cx| {
                 let command = nearest(value);
                 if command.to.as_f64() != of.target {
                     act(&of, command, window, cx);
@@ -180,7 +196,7 @@ fn target(device: &Device, cx: &App) -> Option<AnyElement> {
     let line = limits.map(|(least, most)| {
         let share = ((target - least) / (most - least)) as f32;
         let to = move |share: f32| nearest(least + (most - least) * f64::from(share));
-        Slider::new("target", "Set to", share, sends(device, to)).words(big.clone())
+        Slider::new("target", "Set to", share, sends(device, &at_once(), to)).words(big.clone())
     });
     let number = line.is_none().then(|| div().text_title(&style).child(big));
     let row = div().flex().items_end().gap(px(10.)).child(less);
@@ -189,8 +205,8 @@ fn target(device: &Device, cx: &App) -> Option<AnyElement> {
 }
 
 /// Which of its modes it is in, and a list of all of them to pick another one.
-pub fn mode(device: &Device) -> Option<Choice> {
-    let (names, now, pick) = modes_of(device)?;
+pub fn mode(device: &Device, acts: &Acts) -> Option<Choice> {
+    let (names, now, pick) = modes_of(device, acts)?;
     let options = names.into_iter().map(Picked::from).collect();
     Some(
         Choice::new(SharedString::from(format!("mode {}", device.id)), options, now)
@@ -201,24 +217,24 @@ pub fn mode(device: &Device) -> Option<Choice> {
 
 type Modes<Pick> = (Vec<SharedString>, Option<usize>, Pick);
 
-fn modes_of(device: &Device) -> Option<Modes<impl Fn(usize, &mut Window, &mut App) + 'static>> {
+fn modes_of(device: &Device, acts: &Acts) -> Option<Modes<impl Fn(usize, &mut Window, &mut App) + 'static>> {
     let modes = &device.details.modes;
     if modes.is_empty() || !device.can("mode") {
         return None;
     }
     let names: Vec<SharedString> = modes.iter().map(|mode| house::plain(mode).into()).collect();
     let now = device.mode.as_ref().and_then(|now| modes.iter().position(|mode| mode == now));
-    let of = device.clone();
+    let (of, acts) = (device.clone(), acts.clone());
     let pick = move |index: usize, window: &mut Window, cx: &mut App| {
         if let Some(mode) = of.details.modes.get(index) {
-            act(&of, Command::to("mode", mode.clone()), window, cx);
+            acts(&of, Command::to("mode", mode.clone()), window, cx);
         }
     };
     Some((names, now, pick))
 }
 
 fn modes(device: &Device) -> Option<AnyElement> {
-    let (names, now, pick) = modes_of(device)?;
+    let (names, now, pick) = modes_of(device, &at_once())?;
     let letters: usize = names.iter().map(|name| name.len()).sum();
     if let (Some(now), true) = (now, names.len() <= SIDE_BY_SIDE && letters <= 24) {
         return Some(div().flex().justify_center().child(Segmented::of("mode", names, now, pick)).into_any_element());
@@ -338,8 +354,8 @@ impl Render for Controls {
                     .children(place.map(|place| div().truncate().text_caption(&style).child(place))),
             )
             .children(power);
-        let level = level(&device, &style);
-        let lamp = if device.kind == DeviceKind::Light { light(&device) } else { Vec::new() };
+        let level = level(&device, &at_once(), &style);
+        let lamp = if device.kind == DeviceKind::Light { light(&device, &at_once()) } else { Vec::new() };
         let deeds = deeds(&device, false);
         let deeds = (!deeds.is_empty()).then(|| div().flex().flex_wrap().justify_center().gap(px(8.)).children(deeds));
         let trouble = self.house.read(cx).trouble(self.id);

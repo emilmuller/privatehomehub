@@ -2,9 +2,8 @@
 //! the assistant would write as well. So it has versions, everybody can read what it does, and the assistant can take it
 //! further. From then on the app only shows it, because [`Written::read`] doesn't understand more than [`Written::write`].
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
-use hub_house_line::{Ask, InCode};
 use hub_protocol::{
     Audience,
     house::{Device, MOST_SAVED, RoomHeating, SaveAutomation, SetRoomHeating},
@@ -105,33 +104,7 @@ fn room_in(code: &str) -> Option<&str> {
     (!room.is_empty() && !room.starts_with(['"', '\'', '`'])).then_some(room)
 }
 
-/// How everything is called in code at this moment.
-struct Names {
-    rooms: BTreeMap<Uuid, String>,
-    /// For each part of a device, by its id in the hub.
-    devices: HashMap<Uuid, String>,
-}
-
-impl Names {
-    fn room(&self, name: &str) -> Option<Uuid> {
-        self.rooms.iter().find(|(_, known)| *known == name).map(|(id, _)| *id)
-    }
-
-    /// Without those that aren't there any more.
-    fn devices(&self, names: &[String]) -> Vec<Uuid> {
-        let id = |name: &String| self.devices.iter().find(|(_, known)| *known == name).map(|(id, _)| *id);
-        names.iter().filter_map(id).collect()
-    }
-}
-
 impl Automations {
-    async fn names_in_code(&self) -> Result<Names> {
-        let InCode { parts, rooms, .. } = self.0.plugins.ask_smart_home(&Ask::InCode).await?;
-        let known = self.0.plugins.devices_by_key().await?;
-        let devices = parts.into_iter().filter_map(|(key, name)| Some((known.get(&key)?.0, name)));
-        Ok(Names { rooms, devices: devices.collect() })
-    }
-
     /// Each room that an automation keeps warm.
     pub async fn heating(&self, who: &Who) -> Result<Vec<RoomHeating>> {
         let all = self.all(who).await?;
@@ -139,12 +112,12 @@ impl Automations {
         if !all.iter().any(|kept| is_one(&kept)) {
             return Ok(Vec::new());
         }
-        let names = self.names_in_code().await?;
+        let names = self.names_in_code(&all).await?;
         let heating = |kept: &Kept| {
             let setup = Written::read(&kept.row.code).map(|written| SetRoomHeating {
-                sensors: names.devices(&written.sensors),
-                heaters: names.devices(&written.heaters),
-                coolers: names.devices(&written.coolers),
+                sensors: names.devices(&written.sensors, Device::measures_warmth),
+                heaters: names.devices(&written.heaters, Device::can_heat),
+                coolers: names.devices(&written.coolers, Device::can_cool),
                 target: written.target,
                 save_when_expensive: written.save_when_expensive,
             });
@@ -160,12 +133,13 @@ impl Automations {
         let here = layout.room(room).ok_or(RulesError::NotFound)?;
         // It may have been added just now.
         self.say_rooms(false).await?;
-        let (names, devices) = (self.names_in_code().await?, self.0.plugins.devices().await?);
+        let all = self.all(who).await?;
+        let names = self.names_in_code(&all).await?;
         let SetRoomHeating { sensors, heaters, coolers, target, save_when_expensive } = &new;
         if heaters.is_empty() && coolers.is_empty() {
             return refused("Choose what heats the room".into());
         }
-        let find = |id: &Uuid| devices.iter().find(|device| device.id == *id).ok_or(RulesError::NotFound);
+        let find = |id: &Uuid| names.all.iter().find(|device| device.id == *id).ok_or(RulesError::NotFound);
         let find = |ids: &[Uuid]| ids.iter().map(find).collect::<Result<Vec<&Device>>>();
         let (measuring, heating, cooling) = (find(sensors)?, find(heaters)?, find(coolers)?);
         if let Some(other) = measuring.iter().find(|device| !device.measures_warmth()) {

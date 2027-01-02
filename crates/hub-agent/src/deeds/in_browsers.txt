@@ -211,6 +211,8 @@ POST /house/import/{id}/look
 POST /house/rooms
 PATCH,DELETE /house/rooms/{id}
 PUT /house/rooms/{id}/heating
+POST /house/scenes
+PUT /house/scenes/{id}
 POST /house/updates
 PATCH,DELETE /house/{id}
 POST /house/{id}/do

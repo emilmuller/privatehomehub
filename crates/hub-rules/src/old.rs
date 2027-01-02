@@ -6,14 +6,21 @@ use std::collections::BTreeMap;
 use hub_house_line::{Appliance, Ask, InCode};
 use hub_protocol::{
     Audience,
-    house::{Automation, Meaning, OldAutomation, OldKind, SaveAutomation, SetRoomHeating, WaitingAutomation},
+    house::{
+        Automation, Device, Meaning, OldAutomation, OldKind, SaveAutomation, SetRoomHeating, SetScene,
+        WaitingAutomation,
+    },
 };
 use hub_rewrite::{Home, Name, Unknown, Written, rewrite};
 use serde_json::Value;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use crate::{Automations, Result, RulesError, Saved, Who, heating::TARGETS};
+use crate::{
+    Automations, Result, RulesError, Saved, Who,
+    heating::TARGETS,
+    old_scenes::{scene, sets},
+};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -28,19 +35,19 @@ struct Row {
 
 /// A part of a device here. If it controls a lamp, it stands for the lamp.
 #[derive(Clone)]
-struct Part {
+pub(crate) struct Part {
     /// How it is called itself.
-    name: String,
-    id: Uuid,
+    pub name: String,
+    pub id: Uuid,
     /// Whether that is the one of a lamp, or another appliance.
-    is_appliance: bool,
+    pub is_appliance: bool,
 }
 
 /// All of them by their keys in the smart home.
-type Parts = BTreeMap<String, Part>;
+pub(crate) type Parts = BTreeMap<String, Part>;
 
 /// The one thing here that a name there stands for. A group can be a lamp here or several, and then it is none of them.
-fn device<'a>(one: &Meaning, parts: &'a Parts) -> Option<&'a Part> {
+pub(crate) fn device<'a>(one: &Meaning, parts: &'a Parts) -> Option<&'a Part> {
     let keys = || one.part.iter().chain(&one.parts);
     let mut here = keys().filter_map(|key| parts.get(key));
     let first = here.next()?;
@@ -55,7 +62,7 @@ fn called(one: &Meaning) -> &str {
 }
 
 /// What is missing if the hub doesn't have it: the device “Hall sensor” rather than its “Occupancy”.
-fn missing(one: &Meaning) -> &str {
+pub(crate) fn missing(one: &Meaning) -> &str {
     let device = one.what.split_once("the device “").and_then(|(_, rest)| rest.split_once('”'));
     device.map_or_else(|| called(one), |(name, _)| name)
 }
@@ -73,7 +80,7 @@ impl Row {
         names
     }
 
-    /// What the hub makes of it itself, or why it can't. It doesn't try that with anything but automations.
+    /// What the hub makes of an automation itself, or why it can't.
     fn written(&self, parts: &Parts, here: &InCode, home: &Home) -> Option<Result<Written, String>> {
         if self.kind.0 != OldKind::Automation {
             return None;
@@ -104,6 +111,20 @@ impl Row {
                 _ => what.words(),
             }
         }))
+    }
+
+    /// The same for a scene.
+    fn scene(&self, parts: &Parts, all: &[Device]) -> Option<Result<SetScene, String>> {
+        let is_scene = self.kind.0 == OldKind::Scene;
+        is_scene.then(|| {
+            scene(&self.name, &self.code, &self.means.0, parts, all).map_err(|what| {
+                tracing::debug!(%what, "The hub can't set up a scene from Home Assistant itself");
+                match what {
+                    Unknown::Action(device) => format!("A scene can't set “{device}” like this"),
+                    what => what.words(),
+                }
+            })
+        })
     }
 
     /// What a thermostat was made of, if all of it is here.
@@ -147,10 +168,16 @@ impl Automations {
         };
         let here = self.in_code(&parts).await;
         let home = Home::read(&here.types);
+        let devices = match rows.iter().any(|row| row.kind.0 == OldKind::Scene) {
+            true => self.0.plugins.devices().await?,
+            false => Vec::new(),
+        };
         let shown = |row: Row| {
             let (heating, waits_for) = (row.heating(&parts), row.waits_for(&parts));
-            let (does, unknown) = match row.written(&parts, &here, &home) {
-                Some(Ok(written)) => (Some(written.about), None),
+            let written = row.written(&parts, &here, &home).map(|written| written.map(|written| written.about));
+            let scene = || row.scene(&parts, &devices).map(|scene| scene.map(|scene| sets(&scene, &devices)));
+            let (does, unknown) = match written.or_else(scene) {
+                Some(Ok(does)) => (Some(does), None),
                 Some(Err(why)) => (None, Some(why)),
                 None => (None, None),
             };
@@ -180,14 +207,23 @@ impl Automations {
     pub async fn set_up(&self, who: &Who, id: Uuid) -> Result<Automation> {
         let row = self.old_rows().await?.into_iter().find(|row| row.id == id).ok_or(RulesError::NotFound)?;
         let parts = self.parts().await?;
+        let refused = |why: Option<String>| {
+            let why = why.map(|why| format!(" {why}.")).unwrap_or_default();
+            Err(RulesError::Refused(format!("The assistant has to set up “{}”.{why}", row.name)))
+        };
+        if let Some(scene) = row.scene(&parts, &self.0.plugins.devices().await?) {
+            let scene = match scene {
+                Ok(scene) => scene,
+                Err(why) => return refused(Some(why)),
+            };
+            let made = self.set_scene(who, None, scene).await?.automation;
+            self.is_done(who, id, Some(made)).await?;
+            return Ok(self.look(who, made).await?.automation);
+        }
         let here = self.in_code(&parts).await;
         let written = match row.written(&parts, &here, &Home::read(&here.types)) {
             Some(Ok(written)) => written,
-            why => {
-                let why = why.and_then(Result::err).map(|why| format!(" {why}.")).unwrap_or_default();
-                let name = row.name;
-                return Err(RulesError::Refused(format!("The assistant has to set up “{name}”.{why}")));
-            }
+            why => return refused(why.and_then(Result::err)),
         };
         let save = SaveAutomation {
             name: Some(row.name),

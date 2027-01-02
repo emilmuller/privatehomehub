@@ -9,9 +9,12 @@
 
 mod heating;
 mod importing;
+mod names;
 mod now;
 mod old;
+mod old_scenes;
 mod routes;
+mod scenes;
 mod sharing;
 mod store;
 mod trying;

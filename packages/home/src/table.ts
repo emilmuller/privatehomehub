@@ -251,6 +251,13 @@ function make(): readonly Spec[] {
     { kind: kinds.Lock, fits: is("lock", "lock"), as: { kind: "lock" }, properties: { isLocked: yesOrNo("locked", "unlocked", true) }, acts: { lock: "lock" } },
     { kind: kinds.Valve, fits: is("valve", "open"), as: { kind: "valve" }, properties: { isOpen: yesOrNo("open", "closed") }, acts: { open: "open", close: "close" } },
     {
+      kind: kinds.Speaker,
+      fits: is("media", "play", "pause", "level"),
+      as: { kind: "media" },
+      properties: { isPlaying: does(["playing"], "paused"), volume: level },
+      acts: { play: "play", pause: "pause" },
+    },
+    {
       kind: kinds.MediaPlayer,
       fits: is("media", "play", "pause"),
       as: { kind: "media" },

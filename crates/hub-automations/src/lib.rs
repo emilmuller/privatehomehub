@@ -22,7 +22,7 @@ mod trial;
 
 pub use ahead::Ahead;
 pub use claims::ByHand;
-pub use engine::{Automations, Described, Origin, PriceSpan, Prices, Recall, Shown, Told, WeatherHour};
+pub use engine::{Acted, Automations, Described, Origin, PriceSpan, Prices, Recall, Shown, Told, WeatherHour};
 pub use hub_house_line::{FileNow, RuleFile};
 pub use past::{Earlier, Offset, Past, Played, PlayedMessage, PlayedRow, Then, play};
 pub use trial::{OfTest, TestHome, try_out};

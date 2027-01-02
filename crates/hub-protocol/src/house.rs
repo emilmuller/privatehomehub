@@ -17,6 +17,7 @@ mod importing;
 mod inside;
 mod layout;
 mod network;
+mod scenes;
 
 pub use adding::*;
 pub use appliances::*;
@@ -27,6 +28,7 @@ pub use importing::*;
 pub use inside::*;
 pub use layout::*;
 pub use network::*;
+pub use scenes::*;
 
 /// The table with the devices in the home database, and with that the topic that says that one has changed.
 pub const HOUSE: &str = "house_devices";

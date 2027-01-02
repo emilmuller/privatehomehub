@@ -39,6 +39,26 @@ export function kindsOf(device: object): Kind[] {
   return kinds;
 }
 
+let partsOf: (device: Device) => Virtual | undefined;
+
+/**
+ * Somebody has a virtual device do something. It belongs to the file that has made it, and so do its mistakes. Gives back
+ * what went wrong, as far as that is known right away.
+ */
+export function startedByHand(device: Device, work: () => unknown): string | undefined {
+  const run = () => {
+    try {
+      const done = work();
+      if (done instanceof Promise) done.catch(report);
+    } catch (error) {
+      report(error);
+      return error instanceof Error ? error.message : String(error);
+    }
+  };
+  const parts = partsOf(device);
+  return parts ? parts.scope.run(run) : run();
+}
+
 /** A device at home. All kinds of devices have what is in here. */
 export abstract class Device {
   static [Symbol.hasInstance](it: unknown): boolean {
@@ -49,6 +69,11 @@ export abstract class Device {
   /** Whether it answers. While it doesn't, its values are unknown. */
   readonly isReachable: Readable<boolean> = computed(() => true);
   readonly #parts: Virtual;
+
+  static {
+    // One that is real has no parts.
+    partsOf = (device) => (#parts in device ? device.#parts : undefined);
+  }
 
   /** Makes a virtual device, which shows up in the app like any other, and there in this room. */
   constructor(name: string, room?: Room) {
@@ -270,6 +295,11 @@ export abstract class MediaPlayer extends Device {
   abstract readonly isPlaying: Readable<boolean>;
   abstract play(): void;
   abstract pause(): void;
+}
+
+/** A loudspeaker, a TV or anything else that plays with a volume. */
+export abstract class Speaker extends MediaPlayer {
+  abstract readonly volume: State<Percent>;
 }
 
 export abstract class Vacuum extends Device {

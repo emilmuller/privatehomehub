@@ -653,6 +653,10 @@ export declare abstract class MediaPlayer extends Device {
   abstract play(): void;
   abstract pause(): void;
 }
+/** A loudspeaker, a TV or anything else that plays with a volume. */
+export declare abstract class Speaker extends MediaPlayer {
+  abstract readonly volume: State<Percent>;
+}
 export declare abstract class Vacuum extends Device {
   abstract readonly isRunning: Readable<boolean>;
   abstract start(): void;
@@ -761,7 +765,7 @@ export interface Mode<T extends string> extends Observable<T> {
  *     export const houseMode = new Mode("House", ["Normal", "Vacation", "Guests"]);
  */
 export declare const Mode: new <const T extends string>(name: string, modes: readonly [T, ...T[]]) => Mode<T>;
-type All = [AdjustableBlind, Appliance, BatteryPowered, Blind, Button, ColorLight, ContactSensor, Cover, DimmableLight, Fan, Gate, Heater, HumiditySensor, Light, LightSensor, Lock, MediaPlayer, MotionSensor, MultiMode, Plug, PowerMeter, RainSensor, Scene, Sensor, SmokeAlarm, Switch, TemperatureSensor, Thermostat, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor];
+type All = [AdjustableBlind, Appliance, BatteryPowered, Blind, Button, ColorLight, ContactSensor, Cover, DimmableLight, Fan, Gate, Heater, HumiditySensor, Light, LightSensor, Lock, MediaPlayer, MotionSensor, MultiMode, Plug, PowerMeter, RainSensor, Scene, Sensor, SmokeAlarm, Speaker, Switch, TemperatureSensor, Thermostat, Vacuum, Valve, WaterSensor, WhiteLight, YesNoSensor];
 type KindsOf<T, Of = All> = Of extends [infer Kind, ...infer Others] ? (T extends Kind ? Kind : unknown) & KindsOf<T, Others> : unknown;
 /** A function or a class of a file for everyone. Its name is there to be read in a mistake. */
 interface OnlyItsDevicesAndValuesCanBeUsedHere {
@@ -863,6 +867,21 @@ export declare class RoomThermostat extends Thermostat implements MultiMode {
   readonly coolingWith: Readable<readonly string[]>;
   readonly limits: readonly [Temperature, Temperature];
   constructor(room: Room | string, { sensors, heatWith, coolWith, target, earlyStart, saveWhenExpensive }: RoomClimate);
+}
+/**
+ * Sets several devices at once, each time that somebody starts it:
+ *
+ *     export const movieNight = new VirtualScene("Movie night", () => {
+ *       ceiling.turnOff();
+ *       shelf.dimTo(percent(20));
+ *     });
+ *
+ * People start it in the app, and so can a button or a rule with `movieNight.start()`.
+ */
+export declare class VirtualScene extends Scene {
+  #private;
+  constructor(name: string, action: () => void, room?: Room);
+  start(): void;
 }
 /** A message that an automation has sent during a test. */
 interface Message {

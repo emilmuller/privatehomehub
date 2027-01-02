@@ -114,7 +114,7 @@ function keep_up() {
 }
 
 const SIMPLE = {
-    on: ({ kind }) => ({ is_on: true, state: 'on', ...(kind === 'light' && { level: 70 }) }),
+    on: ({ kind, level }) => ({ is_on: true, state: 'on', ...(kind === 'light' && { level: level || 70 }) }),
     off: ({ kind }) => ({ is_on: false, state: 'off', ...(kind === 'light' && { level: null }) }),
     open: ({ can }) => ({ is_on: true, state: 'open', ...(can.includes('level') && { level: 100 }) }),
     close: ({ can }) => ({ is_on: false, state: 'closed', ...(can.includes('level') && { level: 0 }) }),

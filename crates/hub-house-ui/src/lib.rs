@@ -42,6 +42,7 @@ mod preview;
 mod price_tile;
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 mod scan;
+mod scene;
 mod signs;
 mod state;
 mod tile;

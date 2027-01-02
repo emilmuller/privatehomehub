@@ -68,6 +68,10 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
   inside the function, like a value. A home doesn't need rooms: if what you need is missing, name the devices.
 - **One button for several lamps** is `toggleAll(upstairs.devices.of(Light))` or `toggleAll([deskLamp, shelfLamp])`. It turns all of
   them off if one is on, and all of them on otherwise. With `toggle()` on each, they would go different ways.
+- **A scene** such as "Good night" sets several devices at once when somebody starts it in the app. Make one with
+  `house.add_scene`, so that people can change it there. A button or a time starts it, too, and what depends on something stays
+  in the rule: `whenever(bedroomButton.heldDown, () => goodNight.start())` with `import { goodNight } from "./good-night"`. Only
+  for a scene that does more than set devices, write a `new VirtualScene("Good night", () => { … })` yourself.
 - **Read a value with `()`,** and inside the function: `() => door.isOpen()`. Outside of it you get the value once and the
   rule never hears of a change.
 - **A value is unknown while a device is offline.** A `computed` or `keep` that reads it then does nothing. Use

@@ -6,7 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_automations::{Around, Automations, ByHand, FileNow, Order, Origin, RuleFile, Shown, Told, appliance::see};
+use hub_automations::{
+    Acted, Around, Automations, ByHand, FileNow, Order, Origin, RuleFile, Shown, Told, appliance::see,
+};
 use hub_house_line::Row;
 use hub_protocol::house::{Command, DeviceKind};
 use serde_json::{Map, Value, json};
@@ -261,7 +263,7 @@ fn values_and_virtual_devices_are_there_for_everybody() {
     rules.act("guests/guests".into(), Command::new("on"), move |did| {
         let _ = done.send(did);
     });
-    assert!(answer.recv().unwrap());
+    assert_eq!(answer.recv().unwrap(), Acted::Done);
     home.after(&rules);
     assert_eq!(home.ordered(), ["lamp/1 off", "lamp/1 on"]);
     assert_eq!(home.0.lock().unwrap().told, ["everyone: Guests"]);
@@ -667,7 +669,7 @@ keep(attic.targetTemperature, () => celsius(17), { label: "Nobody is up there" }
         did.recv_timeout(Duration::from_secs(20)).unwrap()
     };
     let soon = jiff::Timestamp::now() + Duration::from_secs(2);
-    assert!(act(&rules, plan(soon)));
+    assert_eq!(act(&rules, plan(soon)), Acted::Done);
     home.after(&rules);
     assert_eq!(attic().details.later.len(), 1, "{:?}", attic().details);
     assert!(attic().details.later[0].is_planned);

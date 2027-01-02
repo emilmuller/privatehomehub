@@ -3,7 +3,7 @@ import { afterEach, test } from "node:test";
 
 import {
   ago, celsius, computed, degrees, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
-  Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Switch, toggleAll, watts, Temperature, type TemperatureSensor,
+  Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Scene, Switch, VirtualScene, toggleAll, watts, Temperature, type TemperatureSensor,
   type BatteryPowered, type Borrowed, type ContactSensor, Device, electricity, expect, presence, tell, test as aTest, time, weather,
 } from "../src/index.ts";
 import {
@@ -373,6 +373,33 @@ test("a virtual thermostat is a thermostat like any other", () => {
   bathroom.dispose();
   assert.equal(claims.size, 0);
   assert.deepEqual(devices.of(Thermostat), []);
+});
+
+test("a scene sets several devices, for people, buttons and rules", () => {
+  hear([lamp(false), { id: "b", name: "Remote", as: "remote", rows: [row("b/1", "Remote", "sensor", { what: "button" })] }]);
+  const { movieNight } = run("movie", () => {
+    const sofa = deviceAs("sofaLamp") as DimmableLight;
+    const movieNight = new VirtualScene("Movie night", () => {
+      sofa.dimTo(percent(20));
+      if (sofa.level().equals(percent(99))) throw new Error("Too bright");
+    });
+    whenever((deviceAs("remote") as unknown as Button).pressed, () => movieNight.start());
+    return { movieNight };
+  });
+  assert.ok(movieNight instanceof Scene && movieNight instanceof Device);
+  const { kind, can } = published.get("movie/movieNight")!;
+  assert.deepEqual([kind, can], ["scene", ["run"]]);
+  assert.equal(act("movie/movieNight", { do: "run" }), true);
+  const level = ["lamp/1", "level", 20, "movie"];
+  const on = ["lamp/1", "on", undefined, "movie"];
+  const asked = () => ordered.splice(0).map(({ row, command, origin }) => [row, command.do, command.to, origin?.file]);
+  assert.deepEqual(asked(), [level, on], "the hub knows which file did it");
+  happened("b", "b/1", "pressed");
+  assert.deepEqual(asked(), [level, on]);
+
+  hear([lamp(true, { level: 99 })]);
+  assert.equal(act("movie/movieNight", { do: "run" }), "Too bright", "whoever starts it gets to know that it failed");
+  assert.match(logged.join(), /Too bright/);
 });
 
 test("a room reaches its temperature with what heats it", (context) => {

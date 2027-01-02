@@ -1,6 +1,6 @@
 use hub_protocol::house::{
-    AskPreview, Automation, AutomationInside, AutomationTest, CheckAutomation, CheckedAutomation, Preview, RoomHeating,
-    SaveAutomation, SavedAutomation, SetRoomHeating, UseDevice,
+    AskPreview, Automation, AutomationInside, AutomationTest, CheckAutomation, CheckedAutomation, HomeScene, Preview,
+    RoomHeating, SaveAutomation, SavedAutomation, SetRoomHeating, SetScene, UseDevice,
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -48,6 +48,21 @@ impl Session {
     /// Has an automation keep the temperature of a room with these devices. To end that, delete the automation.
     pub async fn heat_room(&self, room: Uuid, new: &SetRoomHeating) -> Result<RoomHeating, Error> {
         read(self.send(Method::PUT, &format!("/house/rooms/{room}/heating"), |request| request.json(new)).await?).await
+    }
+
+    /// The scenes that people have made here. Follow the same topics as for the automations.
+    pub async fn scenes(&self) -> Result<Vec<HomeScene>, Error> {
+        self.get("/house/scenes").await
+    }
+
+    /// Saves a new scene, or changes the one of this automation. To remove one, delete the automation.
+    pub async fn set_scene(&self, automation: Option<Uuid>, new: &SetScene) -> Result<HomeScene, Error> {
+        match automation {
+            None => self.post("/house/scenes", new).await,
+            Some(id) => {
+                read(self.send(Method::PUT, &format!("/house/scenes/{id}"), |request| request.json(new)).await?).await
+            }
+        }
     }
 
     /// Saves a new one or a new version of one, if nothing is wrong with it. Otherwise the answer says what.

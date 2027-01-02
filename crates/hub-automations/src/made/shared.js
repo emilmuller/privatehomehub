@@ -3733,6 +3733,19 @@ function make() {
 			}
 		},
 		{
+			kind: Speaker,
+			fits: is("media", "play", "pause", "level"),
+			as: { kind: "media" },
+			properties: {
+				isPlaying: does(["playing"], "paused"),
+				volume: level
+			},
+			acts: {
+				play: "play",
+				pause: "pause"
+			}
+		},
+		{
 			kind: MediaPlayer,
 			fits: is("media", "play", "pause"),
 			as: { kind: "media" },
@@ -4216,14 +4229,14 @@ var Publisher = class extends ValueWatcher {
 };
 const canWait = (state) => "setAt" in state;
 const takers = /* @__PURE__ */ new Map();
-/** Somebody wants something from a virtual device or a value, now or later. Says whether it knew what to do. */
+/** Somebody wants something from a virtual device or a value, now or later. Says whether it knew what to do, or what went wrong. */
 function act(row, command) {
 	const taker = takers.get(row);
 	if (!taker) return false;
 	if (command.do !== LATER) {
 		const taken = taker.take(command);
-		if (typeof taken === "function") taken();
-		else taken?.state.set(taken.to);
+		if (typeof taken === "function") return taken() ?? true;
+		taken?.state.set(taken.to);
 		return taken !== void 0;
 	}
 	if (!command.to) {
@@ -4330,7 +4343,7 @@ function publish(file, key, device) {
 					};
 				}
 				const method = Object.entries(spec.acts ?? {}).find(([, name]) => name === command.do)?.[0];
-				return method === void 0 ? void 0 : () => all[method].call(device);
+				return method === void 0 ? void 0 : () => startedByHand(device, () => all[method].call(device));
 			}
 		});
 	});
@@ -4527,6 +4540,24 @@ function kindsOf(device) {
 	else add(device.constructor);
 	return kinds;
 }
+let partsOf;
+/**
+* Somebody has a virtual device do something. It belongs to the file that has made it, and so do its mistakes. Gives back
+* what went wrong, as far as that is known right away.
+*/
+function startedByHand(device, work) {
+	const run = () => {
+		try {
+			const done = work();
+			if (done instanceof Promise) done.catch(report);
+		} catch (error) {
+			report(error);
+			return error instanceof Error ? error.message : String(error);
+		}
+	};
+	const parts = partsOf(device);
+	return parts ? parts.scope.run(run) : run();
+}
 /** A device at home. All kinds of devices have what is in here. */
 var Device = class {
 	static [Symbol.hasInstance](it) {
@@ -4536,6 +4567,9 @@ var Device = class {
 	/** Whether it answers. While it doesn't, its values are unknown. */
 	isReachable = computed(() => true);
 	#parts;
+	static {
+		partsOf = (device) => #parts in device ? device.#parts : void 0;
+	}
 	/** Makes a virtual device, which shows up in the app like any other, and there in this room. */
 	constructor(name, room) {
 		this.name = name;
@@ -4675,6 +4709,8 @@ var Thermostat = class extends Device {
 var MultiMode = class extends Device {};
 var Valve = class extends Device {};
 var MediaPlayer = class extends Device {};
+/** A loudspeaker, a TV or anything else that plays with a volume. */
+var Speaker = class extends MediaPlayer {};
 var Vacuum = class extends Device {};
 /** A washing machine, dishwasher, oven or anything else that has something to do for a while. */
 var Appliance = class extends Device {};
@@ -4935,4 +4971,4 @@ function tryTest(name, index) {
 	const failed = (error) => end(String(error?.message ?? error), fileAt(error?.stack) ?? test.at);
 	Promise.resolve().then(() => test.run(home)).then(wentWell, failed);
 }
-export { calledInCode as $, enqueue as $n, celsius as $t, PowerMeter as A, clock as An, recalled as At, WaterSensor as B, listen as Bn, files as Bt, Light as C, DISPOSE as Cn, setElectricity as Ct, MotionSensor as D, scope as Dn, sun as Dt, MediaPlayer as E, currentRun as En, place as Et, Switch as F, OwnEvent as Fn, rowOf as Ft, once as G, Failure as Gn, LightTemperature as Gt, YesNoSensor as H, Timer as Hn, Color as Ht, TemperatureSensor as I, anyOf as In, File as It, isValue as J, UnknownValueError as Jn, Precipitation as Jt, whenever as K, NODE as Kn, Percent as Kt, Thermostat as L, becameTrue as Ln, RULES as Lt, Scene as M, observable as Mn, belongsTo as Mt, Sensor as N, readable as Nn, offeredAs as Nt, MultiMode as O, within$1 as On, time as Ot, SmokeAlarm as P, Happening as Pn, realState as Pt, publishValue as Q, depends as Qn, TemperatureDifference as Qt, Vacuum as R, event as Rn, currentFile as Rt, HumiditySensor as S, onError as Sn, electricity as St, Lock as T, Wait as Tn, nextTime as Tt, implement as U, milliseconds as Un, Energy as Ut, WhiteLight as V, Alarm as Vn, register as Vt, toggleAll as W, Derived as Wn, Illuminance as Wt, orderOf as X, Watcher$1 as Xn, Speed as Xt, now$1 as Y, Value as Yn, Price as Yt, plain as Z, batch as Zn, Temperature as Zt, Device as _, connect as _n, OwnKeep as _t, testsOf as a, kilometersPerHour as an, untracked as ar, happened as at, Gate as b, rememberConditions as bn, laterOf as bt, weather as c, lux as cn, same as cr, namesFor as ct, BatteryPowered as d, pack as dn, roomAs as dt, color as en, isWatched as er, describeDevices as et, Blind as f, perKilowattHour as fn, presence as ft, Cover as g, watts as gn, startsEarly as gt, ContactSensor as h, unpack as hn, setByHand as ht, test as i, kelvin as in, unknown as ir, gone as it, RainSensor as j, computed as jn, answered as jt, Plug as k, accessor as kn, ago as kt, AdjustableBlind as l, metersPerSecond as ln, isCancelled as lr, arrange as lt, ColorLight as m, unitOf as mn, learned as mt, noteMessage as n, degreesFahrenheit as nn, refuseInComputed as nr, deviceWith as nt, tryTest as o, kilowattHours as on, valueOf as or, hear as ot, Button as p, percent as pn, EarlyStart as pt, act as q, Source as qn, Power as qt, stepped as r, fahrenheit as rn, settle as rr, devices as rt, setWeather as s, kilowatts as sn, freeze as sr, idOf as st, expect as t, degrees as tn, look as tr, deviceAs as tt, Appliance as u, millimeters as un, report as ur, floorAs as ut, DimmableLight as v, host as vn, keep as vt, LightSensor as w, Run as wn, at as wt, Heater as x, onActivity as xn, looksAhead as xt, Fan as y, OwnReaction as yn, goOn as yt, Valve as z, every as zn, fileAt as zt };
+export { publishValue as $, depends as $n, TemperatureDifference as $t, PowerMeter as A, accessor as An, ago as At, Valve as B, every as Bn, fileAt as Bt, Light as C, onError as Cn, electricity as Ct, MotionSensor as D, currentRun as Dn, place as Dt, MediaPlayer as E, Wait as En, nextTime as Et, Speaker as F, Happening as Fn, realState as Ft, toggleAll as G, Derived as Gn, Illuminance as Gt, WhiteLight as H, Alarm as Hn, register as Ht, Switch as I, OwnEvent as In, rowOf as It, act as J, Source as Jn, Power as Jt, once as K, Failure as Kn, LightTemperature as Kt, TemperatureSensor as L, anyOf as Ln, File as Lt, Scene as M, computed as Mn, answered as Mt, Sensor as N, observable as Nn, belongsTo as Nt, MultiMode as O, scope as On, sun as Ot, SmokeAlarm as P, readable as Pn, offeredAs as Pt, plain as Q, batch as Qn, Temperature as Qt, Thermostat as R, becameTrue as Rn, RULES as Rt, HumiditySensor as S, onActivity as Sn, looksAhead as St, Lock as T, Run as Tn, at as Tt, YesNoSensor as U, Timer as Un, Color as Ut, WaterSensor as V, listen as Vn, files as Vt, implement as W, milliseconds as Wn, Energy as Wt, now$1 as X, Value as Xn, Price as Xt, isValue as Y, UnknownValueError as Yn, Precipitation as Yt, orderOf as Z, Watcher$1 as Zn, Speed as Zt, Device as _, watts as _n, startsEarly as _t, testsOf as a, kelvin as an, unknown as ar, gone as at, Gate as b, OwnReaction as bn, goOn as bt, weather as c, kilowatts as cn, freeze as cr, idOf as ct, BatteryPowered as d, millimeters as dn, report as dr, floorAs as dt, celsius as en, enqueue as er, calledInCode as et, Blind as f, pack as fn, roomAs as ft, Cover as g, unpack as gn, setByHand as gt, ContactSensor as h, unitOf as hn, learned as ht, test as i, fahrenheit as in, settle as ir, devices as it, RainSensor as j, clock as jn, recalled as jt, Plug as k, within$1 as kn, time as kt, AdjustableBlind as l, lux as ln, same as lr, namesFor as lt, ColorLight as m, percent as mn, EarlyStart as mt, noteMessage as n, degrees as nn, look as nr, deviceAs as nt, tryTest as o, kilometersPerHour as on, untracked as or, happened as ot, Button as p, perKilowattHour as pn, presence as pt, whenever as q, NODE as qn, Percent as qt, stepped as r, degreesFahrenheit as rn, refuseInComputed as rr, deviceWith as rt, setWeather as s, kilowattHours as sn, valueOf as sr, hear as st, expect as t, color as tn, isWatched as tr, describeDevices as tt, Appliance as u, metersPerSecond as un, isCancelled as ur, arrange as ut, DimmableLight as v, connect as vn, OwnKeep as vt, LightSensor as w, DISPOSE as wn, setElectricity as wt, Heater as x, rememberConditions as xn, laterOf as xt, Fan as y, host as yn, keep as yt, Vacuum as z, event as zn, currentFile as zt };

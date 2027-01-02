@@ -180,9 +180,9 @@ fn others(device: &Device, cx: &App) -> Option<Div> {
         return None;
     }
     let mut parts: Vec<AnyElement> = Vec::new();
-    parts.extend(controls::level(device, &cx.style()).map(IntoElement::into_any_element));
+    parts.extend(controls::level(device, &controls::at_once(), &cx.style()).map(IntoElement::into_any_element));
     if device.kind == DeviceKind::Light {
-        parts.extend(controls::light(device));
+        parts.extend(controls::light(device, &controls::at_once()));
     }
     let deeds = controls::deeds(device, true);
     if !deeds.is_empty() && device.kind != DeviceKind::Scene {

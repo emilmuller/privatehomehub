@@ -12,8 +12,8 @@ use hub_app::{Account, AskHub, Loaded, can_undo, failure, keep, moments::until, 
 use hub_client::{
     Session,
     protocol::house::{
-        AUTOMATIONS, AUTOMATIONS_NOW, ChangeDevice, Command, Device, FLOORS, HOUSE, Layout, ROOMS, Room, RoomHeating,
-        UseDevice,
+        AUTOMATIONS, AUTOMATIONS_NOW, ChangeDevice, Command, Device, FLOORS, HOUSE, HomeScene, Layout, ROOMS, Room,
+        RoomHeating, UseDevice,
     },
 };
 use hub_ui::Sure;
@@ -29,6 +29,8 @@ pub struct House {
     layout: Loaded<Layout>,
     /// The rooms that keep a temperature. An older hub doesn't know of that.
     heating: Loaded<Vec<RoomHeating>>,
+    /// The scenes that people have made here. An older hub can't keep any.
+    scenes: Loaded<Vec<HomeScene>>,
     wishes: Wishes,
     trouble: HashMap<Uuid, SharedString>,
     /// What only private automations have, and which one it is. Known for as long as somebody looks at it.
@@ -46,19 +48,29 @@ impl House {
             Loaded::follow(cx, &[ROOMS, FLOORS, "entities"], |this: &mut Self| &mut this.layout, layout);
             let heating = |session: hub_client::Session| async move { session.heating().await };
             let heating = Rc::new(Loaded::fetcher(|this: &mut Self| &mut this.heating, heating));
+            let scenes = |session: hub_client::Session| async move { session.scenes().await };
+            let scenes = Rc::new(Loaded::fetcher(|this: &mut Self| &mut this.scenes, scenes));
             heating(cx);
-            let again = heating.clone();
-            on_change(cx, &[AUTOMATIONS, ROOMS], move |_: &mut Self, cx| heating(cx));
+            scenes(cx);
+            let (heating_again, scenes_again) = (heating.clone(), scenes.clone());
+            on_change(cx, &[AUTOMATIONS, ROOMS], move |_: &mut Self, cx| {
+                heating(cx);
+                scenes(cx);
+            });
             // While the smart home isn't running, such as right after a start, the hub can't say it.
             on_change(cx, &[AUTOMATIONS_NOW], move |this: &mut Self, cx| {
                 if !this.has_heating() {
-                    again(cx);
+                    heating_again(cx);
+                }
+                if !this.has_scenes() {
+                    scenes_again(cx);
                 }
             });
             Self {
                 all: Loaded::Loading,
                 layout: Loaded::Loading,
                 heating: Loaded::Loading,
+                scenes: Loaded::Loading,
                 wishes: Wishes::default(),
                 trouble: HashMap::new(),
                 own: HashMap::new(),
@@ -142,6 +154,16 @@ impl House {
     /// The room that an automation keeps warm.
     pub fn heated_by(&self, automation: Uuid) -> Option<Uuid> {
         self.heating.ready()?.iter().find(|heating| heating.automation == automation).map(|heating| heating.room)
+    }
+
+    /// Whether the hub can keep scenes.
+    pub fn has_scenes(&self) -> bool {
+        self.scenes.ready().is_some()
+    }
+
+    /// The scene that this automation has.
+    pub fn scene(&self, automation: Uuid) -> Option<&HomeScene> {
+        self.scenes.ready()?.iter().find(|scene| scene.automation == automation)
     }
 
     /// What people call the room of a device.

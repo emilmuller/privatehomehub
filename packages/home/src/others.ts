@@ -88,7 +88,7 @@ export function borrowed(file: string, name: string): unknown {
 type All = [
   kinds.AdjustableBlind, kinds.Appliance, kinds.BatteryPowered, kinds.Blind, kinds.Button, kinds.ColorLight, kinds.ContactSensor, kinds.Cover,
   kinds.DimmableLight, kinds.Fan, kinds.Gate, kinds.Heater, kinds.HumiditySensor, kinds.Light, kinds.LightSensor, kinds.Lock, kinds.MediaPlayer,
-  kinds.MotionSensor, kinds.MultiMode, kinds.Plug, kinds.PowerMeter, kinds.RainSensor, kinds.Scene, kinds.Sensor, kinds.SmokeAlarm, kinds.Switch,
+  kinds.MotionSensor, kinds.MultiMode, kinds.Plug, kinds.PowerMeter, kinds.RainSensor, kinds.Scene, kinds.Sensor, kinds.SmokeAlarm, kinds.Speaker, kinds.Switch,
   kinds.TemperatureSensor, kinds.Thermostat, kinds.Vacuum, kinds.Valve, kinds.WaterSensor, kinds.WhiteLight, kinds.YesNoSensor,
 ];
 type KindsOf<T, Of = All> = Of extends [infer Kind, ...infer Others] ? (T extends Kind ? Kind : unknown) & KindsOf<T, Others> : unknown;

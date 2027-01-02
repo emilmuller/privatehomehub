@@ -1859,6 +1859,38 @@ pub static DEEDS: &[Deed] = &[
     .tells(Tells::Home)
     .open(),
     deed(
+        "house.scenes",
+        "GET",
+        "/house/scenes",
+        Looks,
+        "",
+        "The scenes that people have made here, with the id of their automation. Without a setup, the automation does more, \
+         and you change that one with save_automation.",
+    )
+    .open(),
+    deed(
+        "house.add_scene",
+        "POST",
+        "/house/scenes",
+        Shared,
+        "{ name, room?: id, devices: { device: id, to: { do: string, to?: any }[] /* such as [{ do: \"level\", to: 20 }] */ \
+         }[] }",
+        "Makes a button that sets several devices at once, such as \"Movie night\". People see and change it in Smart home, \
+         and automations can start it. Use this instead of an automation of your own, unless it has to do more.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "house.change_scene",
+        "PUT",
+        "/house/scenes/{id}",
+        Shared,
+        "{ id: id of its automation, name, room?, devices /* all of them, as in add_scene */ }",
+        "Changes a scene. To remove one, delete the automation.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
         "electricity.prices",
         "GET",
         "/electricity?from&until",

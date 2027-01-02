@@ -14,6 +14,7 @@ mod notes;
 mod plugins;
 pub mod preview;
 mod rooms;
+pub mod scenes;
 mod wishes;
 mod words;
 

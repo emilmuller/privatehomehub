@@ -15,6 +15,7 @@ use std::fmt;
 
 pub use home::Home;
 use plan::Plan;
+use serde_json::{Map, Value};
 use steps::{Automation, Target, Targets};
 
 /// What a name in the old code is here.
@@ -94,6 +95,18 @@ pub fn rewrite(code: &str, names: &[Name], home: &Home) -> Result<Written, Unkno
     let rules = automation.rules().ok_or_else(|| automation.because())?;
     let plan = automation.mode().and_then(|mode| Plan::of(rules, mode)).ok_or(Unknown::Together)?;
     Ok(Written { code: write::write(&plan), about: say::say(&plan, home) })
+}
+
+/// How a scene sets each of its devices, by their names there. None if nobody can read it.
+pub fn scene(code: &str) -> Option<Vec<(String, Map<String, Value>)>> {
+    let mut item = yaml::automation(code)?;
+    let Value::Object(entities) = item.remove("entities")? else { return None };
+    let state = |(name, state)| match state {
+        Value::Object(state) => (name, state),
+        // In short, it only says the state.
+        state => (name, Map::from_iter([("state".to_owned(), state)])),
+    };
+    Some(entities.into_iter().map(state).collect())
 }
 
 /// `light.living_room` is `livingRoom`.

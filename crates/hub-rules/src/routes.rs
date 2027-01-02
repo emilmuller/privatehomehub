@@ -9,8 +9,8 @@ use hub_protocol::{
     Role,
     house::{
         AskPreview, Automation, AutomationInside, AutomationTest, CheckAutomation, CheckedAutomation, FinishImport,
-        ImportState, InBackup, NewImport, Preview, RoomHeating, SaveAutomation, SavedAutomation, SetRoomHeating,
-        UseDevice, WaitingAutomation,
+        HomeScene, ImportState, InBackup, NewImport, Preview, RoomHeating, SaveAutomation, SavedAutomation,
+        SetRoomHeating, SetScene, UseDevice, WaitingAutomation,
     },
 };
 use hub_web::{Administrator, ApiError, Body, Gate, SignedIn};
@@ -35,6 +35,8 @@ pub fn router(gate: Gate, automations: Automations) -> Router {
         .layer(DefaultBodyLimit::disable())
         .route("/house/heating", get(heating))
         .route("/house/rooms/{id}/heating", put(heat))
+        .route("/house/scenes", get(scenes).post(add_scene))
+        .route("/house/scenes/{id}", put(change_scene))
         .route("/house/automations/old", get(waiting))
         .route("/house/automations/old/{id}", delete(dismiss))
         .route("/house/automations/old/{id}/set-up", post(set_up))
@@ -139,6 +141,24 @@ async fn heat(
     Body(new): Body<SetRoomHeating>,
 ) -> Reply<RoomHeating> {
     Ok(Json(all.heat(&who, room, new).await?))
+}
+
+async fn scenes(State(all): State<Automations>, Asks(who): Asks) -> Reply<Vec<HomeScene>> {
+    Ok(Json(all.scenes(&who).await?))
+}
+
+async fn add_scene(State(all): State<Automations>, Asks(who): Asks, Body(new): Body<SetScene>) -> Reply<HomeScene> {
+    Ok(Json(all.set_scene(&who, None, new).await?))
+}
+
+/// The id is that of its automation.
+async fn change_scene(
+    State(all): State<Automations>,
+    Asks(who): Asks,
+    Path(id): Path<Uuid>,
+    Body(new): Body<SetScene>,
+) -> Reply<HomeScene> {
+    Ok(Json(all.set_scene(&who, Some(id), new).await?))
 }
 
 /// Those of Home Assistant that nobody has set up here yet.
