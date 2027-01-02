@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use cpu_time::ThreadTime;
 use hub_house_line::RuleFile;
 use rquickjs::{
     CatchResultExt, Context, Ctx, Exception, Function, Module, Object, Persistent, Runtime,
@@ -129,6 +130,8 @@ struct Shared {
     /// Those that nobody wants any more.
     unwanted: RefCell<HashSet<u64>>,
     since: Cell<Instant>,
+    /// How long this thread had computed by then.
+    worked: Cell<ThreadTime>,
     /// How many commands it has given since then.
     orders: Cell<usize>,
     time: Time,
@@ -254,6 +257,7 @@ impl Group {
             timers: RefCell::default(),
             unwanted: RefCell::default(),
             since: Cell::new(Instant::now()),
+            worked: Cell::new(ThreadTime::now()),
             orders: Cell::new(0),
             time: before.time.clone(),
             unheard: RefCell::default(),
@@ -510,6 +514,7 @@ impl Group {
 
     fn begin(&self) {
         self.shared.since.set(Instant::now());
+        self.shared.worked.set(ThreadTime::now());
         self.shared.orders.set(0);
     }
 
@@ -546,9 +551,11 @@ impl Group {
 }
 
 impl Shared {
-    /// Whether the code has to be stopped.
+    /// Whether the code has to be stopped. Only the time counts in which it really computed, because a busy computer can let
+    /// it wait for as long.
     fn is_lost(&self) -> bool {
-        self.since.get().elapsed() > LONGEST_THOUGHT || self.orders.get() > MOST_ORDERS
+        let is_late = || self.since.get().elapsed() > LONGEST_THOUGHT;
+        self.orders.get() > MOST_ORDERS || (is_late() && self.worked.get().elapsed() > LONGEST_THOUGHT)
     }
 
     fn call(&self, what: String, given: &str, offset: &dyn Fn(i64) -> i32) -> Option<String> {
