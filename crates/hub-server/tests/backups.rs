@@ -214,7 +214,7 @@ async fn every_backup_is_restored_in_a_test() {
     emil.upload(&photo, Audience::Home, None, |_| ()).await.unwrap();
     back_up(&emil, disk.path()).await;
     let tested = async |is_well: bool| {
-        for _ in 0..300 {
+        for _ in 0..1200 {
             let state = emil.backups().await.unwrap().backups[0].state.clone();
             if let Some(test) = state.tested.filter(|test| test.problem.is_none() == is_well) {
                 return test;

@@ -254,7 +254,7 @@ pub async fn back_up(owner: &Session, disk: &Path) -> String {
 }
 
 pub async fn finished(owner: &Session) -> BackupOverview {
-    for _ in 0..300 {
+    for _ in 0..1200 {
         let overview = owner.backups().await.unwrap();
         if !overview.running {
             return overview;

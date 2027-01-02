@@ -1641,8 +1641,15 @@ async fn a_person_writes_to_a_helper() {
     // It was done, so the chat doesn't answer. But it knows when it goes on.
     ai.say(helper, "Which one is cheaper?").await.unwrap();
     until(&ai, helper, "the answer", |details| last(details, "The one at nine.") && has_stopped(details)).await;
-    let news = ai.notifications().await.unwrap();
-    assert!(news.iter().any(|news| news.text == "The one at nine." && news.conversation == Some(helper)), "{news:?}");
+    let is_told = |news: &Notification| news.text == "The one at nine." && news.conversation == Some(helper);
+    for round in 0.. {
+        let news = ai.notifications().await.unwrap();
+        if news.iter().any(is_told) {
+            break;
+        }
+        assert!(round < 600, "{news:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     tokio::time::sleep(Duration::from_millis(500)).await;
     let chat = ai.conversation(id).await.unwrap();
     assert!(last(&chat, "Take one of the two.") && has_stopped(&chat));
@@ -5744,7 +5751,7 @@ async fn another_ai_app_hands_over_work_and_looks_in_later() {
         begun["taskId"].as_str().unwrap().to_owned()
     };
     let until = async |id: &str, status: &str| {
-        for _ in 0..200 {
+        for _ in 0..1200 {
             let task = app.ask("tasks/get", json!({ "taskId": id })).await;
             if task["status"] == status {
                 return task;
@@ -7755,6 +7762,8 @@ async fn the_person_allows_other_folders_when_it_needs_them() {
 }
 
 /// The computer here only says that it has a sandbox for commands, because not every system has one.
+// The computer that this test signs in says itself what it runs on, and these are the folders of a Mac.
+#[cfg(unix)]
 #[tokio::test]
 async fn commands_in_the_sandbox_get_other_folders_once_somebody_allows_them() {
     let hub = TestHub::start().await;

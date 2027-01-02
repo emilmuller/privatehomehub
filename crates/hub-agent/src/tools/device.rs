@@ -228,6 +228,7 @@ mod tests {
             unit: Some("W".into()),
             at: then,
             is_technical: false,
+            sides: None,
         };
         let firmware = Firmware {
             version: "1.2".into(),
