@@ -143,14 +143,12 @@ fn json(row: &PgRow) -> Result<Value, sqlx::Error> {
     Ok(Value::Object(object))
 }
 
-/// A connection to the [room](Home::room) of these people for this one piece of work. It is closed afterwards, so that no
-/// setting made on it reaches the next.
+/// A connection to the [room](Home::room) of these people for this one piece of work. No setting made on it reaches the next.
 ///
 /// `zone` is the time zone of whoever it is for. Events and most other times are kept as clocks show them there. In
 /// another zone, now() and every time with an offset would be some hours off beside them.
 pub async fn connect(home: &Home, longest: Duration, zone: &str) -> Result<HomeConnection, Trouble> {
-    let mut connection = home.room().await?.connection().await?;
-    connection.close_on_drop();
+    let mut connection = home.room().await?.connection_for_program().await?;
     let limit = format!("set statement_timeout = {}", longest.as_millis());
     sqlx::raw_sql(AssertSqlSafe(limit)).execute(&mut *connection).await?;
     sqlx::query("select set_config('timezone', $1, false)").bind(zone).execute(&mut *connection).await?;

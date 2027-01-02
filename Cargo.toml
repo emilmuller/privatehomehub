@@ -488,6 +488,7 @@ gpui-fast-web = { path = "vendor/gpui-fast-web" }
 gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 openthread = { path = "vendor/openthread" }
 openthread-sys = { path = "vendor/openthread-sys" }
+sqlx-core = { path = "vendor/sqlx-core" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -1,13 +1,17 @@
 use std::time::Duration;
 
 use sqlx::{
-    AssertSqlSafe, PgPool,
+    AssertSqlSafe, Connection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 
-/// Every connection is a process of PostgreSQL that takes a few megabytes, and all databases of a home share the few
-/// hundred that there can be. Opening one takes a few milliseconds.
-const LIFETIME: Duration = Duration::from_secs(2 * 60);
+/// How long a connection rests before it is closed. Each is a process of PostgreSQL that takes a few megabytes, and all
+/// databases of a home share the few hundred that there can be. But opening one takes a small computer as long as dozens of
+/// questions.
+const REST: Duration = Duration::from_secs(2 * 60);
+const JUST_NOW: Duration = Duration::from_secs(1);
+/// They take more memory the longer they live.
+const LIFETIME: Duration = Duration::from_secs(60 * 60);
 
 /// A database with a role of its own that can do anything inside it and nothing outside.
 pub struct Database<'a> {
@@ -35,18 +39,41 @@ impl Database<'_> {
 
     /// Connections as this role, opened when they are needed and closed again soon after a rush.
     pub fn pool(&self, admin: &PgConnectOptions) -> PgPool {
-        self.pool_for(admin, LIFETIME)
+        self.connections(self.most(), REST).connect_lazy_with(self.options(admin))
     }
 
-    fn pool_for(&self, admin: &PgConnectOptions, lifetime: Duration) -> PgPool {
+    /// The same, and others for programs that nobody has checked. Whatever they set on one of those is gone afterwards, as
+    /// if each had a new one.
+    pub fn pools(&self, admin: &PgConnectOptions) -> (PgPool, PgPool) {
+        let (half, options) = (self.most() / 2, self.options(admin));
+        let like_new = self.connections(half, REST).after_release(|connection, _| {
+            Box::pin(async move {
+                connection.clear_cached_statements().await?;
+                sqlx::raw_sql("discard all").execute(connection).await?;
+                Ok(true)
+            })
+        });
+        (self.connections(half, REST).connect_lazy_with(options.clone()), like_new.connect_lazy_with(options))
+    }
+
+    /// Leaves room for commands run next to the server.
+    fn most(&self) -> u32 {
+        self.max_connections - 4
+    }
+
+    fn connections(&self, most: u32, rest: Duration) -> PgPoolOptions {
         PgPoolOptions::new()
-            .max_connections(self.max_connections - 4) // Leaves room for commands run next to the server.
+            .max_connections(most)
             .acquire_timeout(Duration::from_secs(15))
-            // Connections are used in turns, and sqlx even counts looking after one as using it. So with a limit on how
-            // long they are idle, all that a rush has opened would stay open for good.
-            .idle_timeout(None)
-            .max_lifetime(lifetime)
-            .connect_lazy_with(self.options(admin))
+            // Only works because the last one is used first, see `vendor/sqlx-core/CHANGES.md`.
+            .idle_timeout(rest)
+            .max_lifetime(LIFETIME)
+            // sqlx asks each connection whether it still works when it comes back, and by default again right before the
+            // next question. That is only worth the wait if it was away for a while.
+            .test_before_acquire(false)
+            .before_acquire(|connection, since| {
+                Box::pin(async move { Ok(since.idle_for < JUST_NOW || connection.ping().await.is_ok()) })
+            })
     }
 
     /// Settings to connect as this role.
@@ -112,7 +139,7 @@ pub fn quote_text(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::{collections::HashSet, path::PathBuf};
 
     use futures::future::join_all;
 
@@ -128,18 +155,42 @@ mod tests {
         let database = Database { name: "rush", role: "rush", password: "secret", max_connections: 12 };
         database.ensure(&admin).await.unwrap();
 
-        let pool = database.pool_for(engine.admin(), Duration::from_secs(1));
+        let pool = database.connections(8, Duration::from_secs(1)).connect_lazy_with(database.options(engine.admin()));
         let work = || sqlx::raw_sql("select pg_sleep(0.2)").execute(&pool);
         join_all((0..8).map(|_| work())).await.into_iter().for_each(|done| drop(done.unwrap()));
         assert_eq!(pool.size(), 8);
-        // Somebody who looks again and again does not keep all of them open.
+        // Somebody who looks again and again keeps one of them open, and only that.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut used = HashSet::new();
         for _ in 0..30 {
-            sqlx::raw_sql("select 1").execute(&pool).await.unwrap();
+            used.insert(sqlx::query_scalar::<_, i32>("select pg_backend_pid()").fetch_one(&pool).await.unwrap());
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        assert!(pool.size() <= 2, "{} are still open", pool.size());
-
+        assert_eq!((pool.size(), used.len()), (1, 1));
         pool.close().await;
+
+        // Nothing that a program has set reaches the next, although both get the same connection.
+        let (_, like_new) = database.pools(engine.admin());
+        let mut first = like_new.acquire().await.unwrap();
+        let process = "select pg_backend_pid()";
+        let was: i32 = sqlx::query_scalar(process).fetch_one(&mut *first).await.unwrap();
+        let sets = "set work_mem = '1MB'; create temp table mine (id int); prepare mine as select 1; select pg_advisory_lock(1)";
+        sqlx::raw_sql(sets).execute(&mut *first).await.unwrap();
+        drop(first);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut second = like_new.acquire().await.unwrap();
+        assert_eq!(was, sqlx::query_scalar::<_, i32>(process).fetch_one(&mut *second).await.unwrap());
+        let left = "select current_setting('work_mem') = '1MB' or to_regclass('mine') is not null
+            or exists (select from pg_prepared_statements where name = 'mine') or exists (select from pg_locks where locktype = 'advisory')";
+        assert!(!sqlx::query_scalar::<_, bool>(left).fetch_one(&mut *second).await.unwrap());
+        // One that somebody has left in the middle of something is not used again.
+        sqlx::raw_sql("begin").execute(&mut *second).await.unwrap();
+        drop(second);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut third = like_new.acquire().await.unwrap();
+        assert_ne!(was, sqlx::query_scalar::<_, i32>(process).fetch_one(&mut *third).await.unwrap());
+        drop(third);
+        like_new.close().await;
         admin.close().await;
         engine.stop().await.unwrap();
     }

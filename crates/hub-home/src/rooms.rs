@@ -157,6 +157,8 @@ pub struct Room {
 struct Now {
     name: String,
     pool: PgPool,
+    /// For programs that nobody has checked.
+    for_programs: PgPool,
     /// What was finished in the hub's database when the room was brought up to date.
     snapshot: String,
     at: Instant,
@@ -166,6 +168,13 @@ struct Now {
     gone: String,
     /// What refers to tables of the hub from there.
     ties: Vec<Tie>,
+}
+
+/// How to connect to a room.
+pub(crate) struct Ways {
+    pub usual: PgPool,
+    /// Whatever a program sets on one of these is gone afterwards.
+    pub for_programs: PgPool,
 }
 
 /// What it was like before a program changed something.
@@ -549,8 +558,8 @@ fn short(id: Uuid) -> String {
 }
 
 /// Whoever is still in there has a moment to finish what they do.
-async fn remove(admin: PgConnectOptions, Now { name, pool, .. }: Now) -> Result<()> {
-    let _ = tokio::time::timeout(TO_FINISH, pool.close()).await;
+async fn remove(admin: PgConnectOptions, Now { name, pool, for_programs, .. }: Now) -> Result<()> {
+    let _ = tokio::time::timeout(TO_FINISH, futures::future::join(pool.close(), for_programs.close())).await;
     let mut admin = PgConnection::connect_with(&admin).await?;
     drop_database(&mut admin, &name).await
 }
@@ -605,11 +614,11 @@ impl AllTables {
 type Key = BTreeMap<String, Box<RawValue>>;
 
 impl Room {
-    /// Brings what has changed since the last time, and returns the database to use.
+    /// Brings what has changed since the last time, and returns how to connect.
     ///
     /// It goes on when whoever needs it stops waiting, such as an app that is closed. The next one would only begin again,
     /// and something half done would be in the way.
-    pub(crate) fn refresh(self: &Arc<Self>) -> BoxFuture<'static, Result<PgPool>> {
+    pub(crate) fn refresh(self: &Arc<Self>) -> BoxFuture<'static, Result<Ways>> {
         let room = self.clone();
         Box::pin(async move {
             // It is the hub that does this, and it is real, whatever the one who needs it is doing.
@@ -622,7 +631,7 @@ impl Room {
         })
     }
 
-    async fn catch_up(&self) -> Result<PgPool> {
+    async fn catch_up(&self) -> Result<Ways> {
         const ROUNDS: u32 = 10;
         let mut now = self.now.lock().await;
         if self.is_removed.load(Ordering::Relaxed) {
@@ -654,7 +663,8 @@ impl Room {
                 break;
             }
         }
-        Ok(now.as_ref().expect("it was just made").pool.clone())
+        let now = now.as_ref().expect("it was just made");
+        Ok(Ways { usual: now.pool.clone(), for_programs: now.for_programs.clone() })
     }
 
     /// Deletes what the assistant has noted about something that is gone, the way it wanted it. Returns whether there was
@@ -768,7 +778,7 @@ impl Room {
         drop_database(&mut admin, &name).await?;
         run(&mut admin, format!("create database {} template {TEMPLATE}", quote_name(&name))).await?;
         admin.close().await?;
-        let database = Database { name: &name, role: &self.login, password: &self.password, max_connections: 12 };
+        let database = Database { name: &name, role: &self.login, password: &self.password, max_connections: 20 };
         let administrator = PgPool::connect_with(self.admin.clone()).await?;
         database.ensure(&administrator).await?;
         // It can do anything in here, like whoever owns the tables, and connect to no other room.
@@ -780,7 +790,7 @@ impl Room {
         .execute(&administrator)
         .await?;
         administrator.close().await;
-        let pool = database.pool(&self.admin);
+        let (pool, for_programs) = database.pools(&self.admin);
 
         // sqlx doesn't count what is still to come of a `copy` that ends early, so whoever got the same connection next would
         // hear the answer to somebody else's question. Nobody gets these two.
@@ -816,7 +826,7 @@ impl Room {
         made::bring(&mut here, &mut there, &self.hub_shape.shape, &made, None).await?;
         here.commit().await?;
         there.commit().await?;
-        Ok(Now { name, pool: pool.clone(), snapshot, at, made, gone, ties })
+        Ok(Now { name, pool: pool.clone(), for_programs, snapshot, at, made, gone, ties })
     }
 
     /// Brings the rows with these keys. Returns whether some of them are gone.

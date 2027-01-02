@@ -59,7 +59,7 @@ use sqlx::{PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnecti
 use uuid::Uuid;
 
 use preview::At;
-use rooms::Rooms;
+use rooms::{Rooms, Ways};
 use shared::EVERYBODY;
 
 #[derive(Debug, thiserror::Error)]
@@ -350,9 +350,22 @@ impl Home {
     /// Whatever it changes is written down in the name of the current [`Doer`]. While a [`Preview`] is shown, it cannot
     /// change anything, and it sees the changes of the preview.
     pub async fn connection(&self) -> Result<HomeConnection> {
+        self.connection_by(|ways| ways.usual).await
+    }
+
+    /// The same for a program that nobody has checked. No setting that it makes reaches whoever connects next.
+    pub(crate) async fn connection_for_program(&self) -> Result<HomeConnection> {
+        let mut connection = self.connection_by(|ways| ways.for_programs).await?;
+        if self.as_room().is_err() || Preview::now().is_some() {
+            connection.close_on_drop();
+        }
+        Ok(connection)
+    }
+
+    async fn connection_by(&self, way: fn(Ways) -> PgPool) -> Result<HomeConnection> {
         loop {
             let pool = match &self.place {
-                Place::Room(room) => room.refresh().await?,
+                Place::Room(room) => way(room.refresh().await?),
                 _ => self.pool.clone(),
             };
             match self.connect(&pool).await {
