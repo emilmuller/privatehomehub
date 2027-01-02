@@ -3,6 +3,7 @@
 
 mod logs;
 mod sensors;
+mod uses;
 
 use std::{
     collections::VecDeque,
@@ -16,7 +17,7 @@ use axum::{
     extract::{FromRef, Query, State},
     routing::get,
 };
-use hub_protocol::machine::{LogPage, LogQuery, Machine as Overview, Moment, Space};
+use hub_protocol::machine::{LogPage, LogQuery, Machine as Overview, Moment, Space, Use, UsedBy};
 use hub_web::{Administrator, ApiError, Gate};
 use jiff::Timestamp;
 use parking_lot::Mutex;
@@ -24,7 +25,7 @@ use sysinfo::{DiskRefreshKind, Disks};
 
 use crate::{logs::Logs, sensors::Sensors};
 
-/// Each look takes a millisecond or so.
+/// Each look takes some milliseconds.
 const PAUSE: Duration = Duration::from_secs(10);
 /// So many looks become one moment of the day, which is a quarter of an hour.
 const TOGETHER: usize = 90;
@@ -32,12 +33,16 @@ const DAY: usize = 24 * 4;
 /// How often it goes into the log, for whoever finds out later why a hub was slow. In moments of the day.
 const LOGGED: usize = 4;
 
+/// Says the number of the process of the database, which changes when it starts again.
+type Database = Arc<dyn Fn() -> Option<u32> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Machine(Arc<Inner>);
 
 struct Inner {
     /// Where the hub keeps its data.
     data: PathBuf,
+    database: Database,
     logs: Logs,
     since: Timestamp,
     seen: Mutex<Seen>,
@@ -46,6 +51,7 @@ struct Inner {
 #[derive(Default)]
 struct Seen {
     now: Option<Moment>,
+    uses: Vec<Use>,
     /// The looks that haven't become a moment of the day yet.
     last: Vec<Moment>,
     day: VecDeque<Moment>,
@@ -79,39 +85,55 @@ fn together(all: &[Moment]) -> Option<Moment> {
 }
 
 impl Machine {
-    /// `data` is the folder of the hub, and `keeper` the one where the keeper writes its log, if there is one.
-    pub fn new(data: &Path, keeper: Option<PathBuf>) -> Self {
-        let logs = Logs::new(data, keeper);
-        Self(Arc::new(Inner { data: data.to_owned(), logs, since: Timestamp::now(), seen: Mutex::default() }))
+    /// `data` is the folder of the hub, and `keeper` the one where the keeper writes its log, if there is one. `database`
+    /// says the number of the process of the database.
+    pub fn new(
+        data: &Path,
+        keeper: Option<PathBuf>,
+        database: impl Fn() -> Option<u32> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(Inner {
+            data: data.to_owned(),
+            database: Arc::new(database),
+            logs: Logs::new(data, keeper),
+            since: Timestamp::now(),
+            seen: Mutex::default(),
+        }))
     }
 
     /// Looks for as long as the hub runs.
     pub async fn work(self) {
-        let Some(mut sensors) = Sensors::new() else { return };
+        let Some(mut sensors) = Sensors::new(self.0.database.clone()) else { return };
         let mut moments = 0;
         loop {
             tokio::time::sleep(PAUSE).await;
-            let is_new = self.0.seen.lock().add(sensors.look());
+            let now = sensors.look();
+            let is_new = {
+                let mut seen = self.0.seen.lock();
+                seen.uses = sensors.uses().lately();
+                seen.add(now)
+            };
             if !is_new {
                 continue;
             }
             if moments % LOGGED == 0 {
-                self.log().await;
+                self.log(&sensors.uses().in_the_last_hour()).await;
             }
             moments += 1;
         }
     }
 
-    async fn log(&self) {
+    async fn log(&self, uses: &[Use]) {
         let Some(Moment { busy, memory, celsius, .. }) = self.0.seen.lock().day.back().copied() else { return };
         let gigabytes = |bytes: u64| bytes as f64 / 1e9;
         let heat = celsius.map(|celsius| format!(", {celsius:.0} °C")).unwrap_or_default();
         let free = self.storage().await.map(|(space, _)| format!(", {:.0} GB of storage free", gigabytes(space.free)));
         tracing::info!(
-            "This computer: processor {:.0} % busy, {:.1} GB of memory in use{heat}{}",
+            "This computer: processor {:.0} % busy, {:.1} GB of memory in use{heat}{}. Used in the last hour by: {}",
             busy * 100.,
             gigabytes(memory),
-            free.unwrap_or_default()
+            free.unwrap_or_default(),
+            uses.iter().map(in_log).collect::<Vec<_>>().join(", ")
         );
     }
 
@@ -137,10 +159,24 @@ impl Machine {
             hub_since: Some(self.0.since),
             now: seen.now,
             day: seen.day.iter().copied().collect(),
+            uses: seen.uses.clone(),
             logs: self.0.logs.parts(),
             ..about.clone()
         }
     }
+}
+
+fn in_log(one: &Use) -> String {
+    let who = match one.by {
+        UsedBy::Hub => "hub",
+        UsedBy::Models => "AI models",
+        UsedBy::SmartHome => "smart home",
+        UsedBy::Database => "database",
+        UsedBy::Started => "programs of the hub",
+        UsedBy::Other => "others",
+    };
+    let memory = one.memory.map(|bytes| format!(" and {:.0} MB", bytes as f64 / 1e6)).unwrap_or_default();
+    format!("{who} {:.1} %{memory}", one.busy * 100.)
 }
 
 fn storage_at(folder: &Path) -> Option<(Space, bool)> {
@@ -210,7 +246,7 @@ mod tests {
 
     #[test]
     fn this_computer_says_how_it_is() {
-        let mut sensors = Sensors::new().unwrap();
+        let mut sensors = Sensors::new(Arc::new(|| None)).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         let now = sensors.look();
         let about = sensors::about();

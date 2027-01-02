@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use hub_protocol::machine::{LogLevel, LogLine, LogPart, Machine, Moment, Space};
+use hub_protocol::machine::{LogLevel, LogLine, LogPart, Machine, Moment, Space, Use, UsedBy};
 use hub_words::{Region, day_name, size};
 use jiff::{Timestamp, ZonedDateTime};
 
@@ -73,6 +73,40 @@ pub fn shares(machine: &Machine) -> Vec<Share> {
         day: Vec::new(),
     });
     [processor, memory, storage].into_iter().flatten().collect()
+}
+
+/// What has used the computer lately, each with how much of it. Empty if the hub doesn't say.
+pub fn uses(machine: &Machine) -> Vec<(&'static str, Vec<String>)> {
+    let words = |one: &Use| {
+        let share = match one.busy {
+            busy if busy < 0.005 => "Less than 1% of the processor".into(),
+            busy => format!("{:.0}% of the processor", busy * 100.),
+        };
+        match one.memory {
+            Some(memory) => format!("{share}, {} of memory", size(memory as i64)),
+            None => share,
+        }
+    };
+    let about = |by| {
+        Some(match by {
+            UsedBy::Models => {
+                "They run on the hub for search, photos and recordings. Their memory is part of the hub's."
+            }
+            UsedBy::Started => "Started by the hub, such as the assistant's browser.",
+            UsedBy::Other => "The system and programs that aren't part of your hub.",
+            UsedBy::Hub | UsedBy::SmartHome | UsedBy::Database => return None,
+        })
+    };
+    let name = |by| match by {
+        UsedBy::Hub => "Hub",
+        UsedBy::Models => "AI models",
+        UsedBy::SmartHome => "Smart home",
+        UsedBy::Database => "Database",
+        UsedBy::Started => "Tools",
+        UsedBy::Other => "Other",
+    };
+    let line = |one: &Use| (name(one.by), [Some(words(one)), about(one.by).map(str::to_owned)]);
+    machine.uses.iter().map(line).map(|(name, words)| (name, words.into_iter().flatten().collect())).collect()
 }
 
 /// Nothing if the computer doesn't say how warm it is.
@@ -204,6 +238,20 @@ mod tests {
             ("51°. Highest in the last 24 hours: 62°.".into(), false)
         );
         assert!(troubles(&machine).is_empty());
+    }
+
+    #[test]
+    fn it_says_what_uses_it() {
+        let uses = [
+            Use { by: UsedBy::Hub, busy: 0.124, memory: Some(410_000_000) },
+            Use { by: UsedBy::Models, busy: 0.05, memory: None },
+            Use { by: UsedBy::SmartHome, busy: 0.004, memory: Some(60_000_000) },
+        ];
+        let words = super::uses(&Machine { uses: uses.into(), ..machine() });
+        assert_eq!(words[0], ("Hub", vec!["12% of the processor, 410 MB of memory".to_owned()]));
+        assert_eq!((words[1].0, words[1].1[0].as_str()), ("AI models", "5% of the processor"));
+        assert_eq!(words[2].1, ["Less than 1% of the processor, 60 MB of memory"]);
+        assert!(super::uses(&machine()).is_empty());
     }
 
     #[test]

@@ -513,7 +513,11 @@ impl App {
             wikis,
             weather,
             updates,
-            machine: Machine::new(data, ground.programs.as_ref().map(|update| update.folder().to_owned())),
+            machine: {
+                let database = data.join("postgres");
+                let keeper = ground.programs.as_ref().map(|update| update.folder().to_owned());
+                Machine::new(data, keeper, move || hub_postgres::process_in(&database))
+            },
             about,
         };
         this.introduce();

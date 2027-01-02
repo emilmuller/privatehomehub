@@ -4,30 +4,36 @@ use hub_protocol::machine::{Machine, Moment};
 use jiff::Timestamp;
 use sysinfo::{CpuRefreshKind, MemoryRefreshKind, Product, RefreshKind, System};
 
+use crate::{Database, uses::Uses};
+
 /// What tells how the computer is doing.
 pub struct Sensors {
     system: System,
     what: RefreshKind,
+    uses: Uses,
 }
 
 impl Sensors {
     /// Nothing on a system that doesn't say anything.
-    pub fn new() -> Option<Self> {
+    pub fn new(database: Database) -> Option<Self> {
         let what = RefreshKind::nothing()
             .with_cpu(CpuRefreshKind::nothing().with_usage())
             .with_memory(MemoryRefreshKind::nothing().with_ram());
-        Some(Self { system: System::new_with_specifics(what).ok()?, what })
+        Some(Self { system: System::new_with_specifics(what).ok()?, what, uses: Uses::new(database)? })
     }
 
     /// How busy the processor was since the last look, and how the rest is now.
     pub fn look(&mut self) -> Moment {
         self.system.refresh_specifics(self.what);
-        Moment {
-            at: Timestamp::now(),
-            busy: (self.system.global_cpu_usage() / 100.).clamp(0., 1.),
-            memory: self.system.used_memory(),
-            celsius: celsius(),
-        }
+        let busy = (self.system.global_cpu_usage() / 100.).clamp(0., 1.);
+        self.uses.look(busy, self.system.cpus().len());
+        Moment { at: Timestamp::now(), busy, memory: self.system.used_memory(), celsius: celsius() }
+    }
+}
+
+impl Sensors {
+    pub fn uses(&self) -> &Uses {
+        &self.uses
     }
 }
 

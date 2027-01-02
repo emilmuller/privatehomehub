@@ -27,6 +27,8 @@ pub struct Machine {
     pub now: Option<Moment>,
     /// One for every quarter of an hour that the hub has run, oldest first.
     pub day: Vec<Moment>,
+    /// What has used the processor during the last minutes, the most first.
+    pub uses: Vec<Use>,
     /// The programs whose logs can be read.
     pub logs: Vec<LogPart>,
 }
@@ -48,6 +50,33 @@ pub struct Moment {
     /// The warmest place at the processor, in °C. Many computers don't say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub celsius: Option<f32>,
+}
+
+/// How much of the computer somebody needs.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Use {
+    pub by: UsedBy,
+    /// How much of the processor, from 0 to 1.
+    pub busy: f32,
+    /// In bytes. Nothing if nobody can tell it apart from somebody else's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UsedBy {
+    /// Without what has a name of its own here.
+    Hub,
+    /// Those that run on the hub itself: for the search, photos and recordings.
+    Models,
+    SmartHome,
+    Database,
+    /// What else the hub has started, such as the browser of the assistant.
+    Started,
+    /// Everything that is not the hub's.
+    #[serde(other)]
+    Other,
 }
 
 /// A program on the computer of the hub that writes down what it does.

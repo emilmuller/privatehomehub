@@ -21,6 +21,12 @@ const COMPRESSION: &str = "pglz";
 /// How often the hub looks whether PostgreSQL is still there.
 const LOOKS: Duration = Duration::from_secs(5);
 
+/// The number of the process of the PostgreSQL that uses this folder. All others that it has are its children.
+pub fn process_in(folder: &Path) -> Option<u32> {
+    let mut files = fs::read_dir(folder).ok()?.flatten().map(|entry| entry.path().join("postmaster.pid"));
+    files.find_map(|file| fs::read_to_string(file).ok()?.lines().next()?.trim().parse().ok())
+}
+
 /// A running PostgreSQL that belongs to this hub.
 #[derive(Clone)]
 pub struct Engine {

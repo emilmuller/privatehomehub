@@ -89,6 +89,12 @@ impl Details {
         Self { id: id.into(), name: "Details".into(), rows, is_alone: false }
     }
 
+    /// For details of one thing among several in the card.
+    pub fn named(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = name.into();
+        self
+    }
+
     /// For a card that has nothing else in it, so that people know what the details are about.
     pub fn alone(mut self, name: impl Into<SharedString>) -> Self {
         (self.name, self.is_alone) = (name.into(), true);

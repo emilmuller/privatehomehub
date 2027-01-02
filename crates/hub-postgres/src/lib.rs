@@ -14,7 +14,7 @@ pub mod trash;
 mod try_out;
 
 pub use accounts::{AccountDatabase, AccountDatabases, PerAccount};
-pub use engine::Engine;
+pub use engine::{Engine, process_in};
 pub use places::{Places, deleted};
 pub use provision::{Database, close_shared_databases, quote_name, quote_text};
 pub use snapshot::Snapshots;

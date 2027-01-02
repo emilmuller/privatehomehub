@@ -4,7 +4,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Hsla, PathBuilder, Task, Window, canvas, div, point, px};
 use hub_app::{Loaded, Part, Section, Seen};
 use hub_client::protocol::machine::{LogPart, Machine};
-use hub_ui::{ActiveStyle, Card, Icon, Notice, Tone, leads_to, page, region, row, row_icon, share_ring, smooth};
+use hub_ui::{
+    ActiveStyle, Card, DetailRows, Details, Icon, Notice, Tone, leads_to, page, region, row, row_icon, share_ring,
+    smooth,
+};
 use hub_views::machine::{self as words, Share};
 use jiff::ZonedDateTime;
 
@@ -22,6 +25,7 @@ pub const HUB_COMPUTER: Section =
         .parts(&[
             Part::of("Processor", Icon::Chip),
             Part::of("Storage", Icon::Disk),
+            Part::of("Usage by program", Icon::Chip),
             Part::of("Logs", Icon::Named("notes")),
         ]);
 
@@ -70,6 +74,11 @@ impl HubComputer {
             let row = row(row_icon(Icon::Named("notes"), cx), "Logs", words, Vec::new(), false, cx);
             leads_to(row, "logs", "Logs", move |_, window, cx| hub_logs::open(parts.clone(), window, cx), cx)
         });
+        let uses = words::uses(machine);
+        let by_program = (!uses.is_empty()).then(|| {
+            let rows = uses.into_iter().fold(DetailRows::new(), |rows, (name, words)| rows.lines(name, words));
+            Details::new("uses", rows.lines("Period", ["Average of the last 5 minutes."])).named("Usage by program")
+        });
         let troubles =
             words::troubles(machine).into_iter().map(|(title, words)| Notice::new(Tone::Caution, title).text(words));
         div().flex().flex_col().gap(px(16.)).child(smooth("trouble").in_gap(px(16.)).children(troubles)).child(
@@ -78,7 +87,8 @@ impl HubComputer {
                 .child(row(row_icon(Icon::Named("computer"), cx), title, about, Vec::new(), true, cx))
                 .children(words::shares(machine).into_iter().map(share))
                 .children(heat)
-                .children(logs),
+                .children(logs)
+                .children(by_program),
         )
     }
 }
