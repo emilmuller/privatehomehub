@@ -26,6 +26,8 @@ pub(crate) fn scene(
             devices.push(InScene { device: here.id, to });
         }
     }
+    // As people see them here.
+    devices.sort_by_key(|one| all.iter().position(|device| device.id == one.device));
     match devices.is_empty() {
         true => Err(Unknown::Code),
         false => Ok(SetScene { name: name.to_owned(), room: None, devices }),
@@ -142,7 +144,7 @@ mod tests {
                     current_position: 30\n      state: open\n    climate.pump:\n      temperature: 19.5\n      state: \
                     heat\n    lock.door: locked\n";
         let set = of(code).unwrap();
-        assert_eq!(sets(&set, &all), "Sets “Pump”, “Blind” and 4 others when you start it.");
+        assert_eq!(sets(&set, &all), "Sets “Ceiling”, “Shelf” and 4 others when you start it.");
         let to = |name: &str| {
             let device = all.iter().find(|device| device.name == name).unwrap();
             set.devices.iter().find(|one| one.device == device.id).unwrap().to.clone()

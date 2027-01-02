@@ -659,8 +659,7 @@ impl Render for Choose {
         let place = |device: &Device| device.room_id.and_then(|id| layout.room(id)).map(|room| layout.full_name(room));
         let is_found = |device: &Device| {
             // Somebody may look for what it measures.
-            let inside = device.details.inside;
-            let is_part = |other: &&Device| inside.is_some() && other.details.inside == inside;
+            let is_part = |other: &&Device| other.is_one_with(device);
             let mut text = format!("{} {}", device.name, place(device).unwrap_or_default());
             parts.iter().filter(is_part).for_each(|part| text.extend([" ", &part.name]));
             let text = text.to_lowercase();

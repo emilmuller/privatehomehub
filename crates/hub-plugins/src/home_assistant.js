@@ -155,7 +155,7 @@ function keep_up() {
             // Somebody arranges things there, and rarely only one.
             wait(1);
             book = read_book(line);
-            replace('devices', [...known].map(([id, it]) => device(id, it, book)));
+            replace('devices', [...known].flatMap(([id, it]) => devices(id, it, book)));
             continue;
         }
         const { a: added = {}, c: changed = {}, r: removed = [] } = said.event;
@@ -170,13 +170,13 @@ function keep_up() {
         }
         removed.forEach(id => known.delete(id));
         if (!is_complete) {
-            replace('devices', [...known].map(([id, it]) => device(id, it, book)));
+            replace('devices', [...known].flatMap(([id, it]) => devices(id, it, book)));
             is_complete = true;
             continue;
         }
-        const news = [...touched].filter(id => known.has(id)).map(id => device(id, known.get(id), book)).filter(Boolean);
+        const news = [...touched].filter(id => known.has(id)).flatMap(id => devices(id, known.get(id), book));
         if (news.length) save('devices', news);
-        if (removed.length) remove('devices', removed);
+        if (removed.length) remove('devices', removed.flatMap(id => [id, ...Object.keys(WITH_CLIMATE).map(part => `${id} ${part}`)]));
     }
 }
 
@@ -233,6 +233,36 @@ const hex = rgb => rgb && `#${rgb.map(part => Math.round(part).toString(16).padS
 /// The names of those that are true.
 const those = all => Object.keys(all).filter(name => all[name]);
 
+/// What a climate entity has besides its mode and its temperature. Each one is a setting of its own here, like the fan speed
+/// of any other air conditioner.
+const WITH_CLIMATE = {
+    fan_mode: { all: 'fan_modes', what: 'fan_speed', words: 'fan speed' },
+    swing_mode: { all: 'swing_modes', what: 'vertical_airflow', words: 'airflow' },
+    swing_horizontal_mode: { all: 'swing_horizontal_modes', what: 'horizontal_airflow', words: 'horizontal airflow' },
+    preset_mode: { all: 'preset_modes', what: 'preset', words: 'preset' },
+};
+
+/// An entity with all that is set on its own.
+function devices(key, it, book) {
+    const main = device(key, it, book);
+    if (!main) return [];
+    if (!key.startsWith('climate.')) return [main];
+    const parts = Object.entries(WITH_CLIMATE).filter(([, { all }]) => it.has[all]?.length > 1);
+    return [main, ...parts.map(([part, { all, what, words }]) => ({
+        key: `${key} ${part}`,
+        name: `${main.name} ${words}`,
+        room: main.room,
+        floor: main.floor,
+        kind: 'setting',
+        what,
+        state: it.has[part],
+        mode: it.has[part],
+        details: { modes: it.has[all], thing: main.details.thing },
+        can: ['mode'],
+        reachable: main.reachable,
+    }))];
+}
+
 /// One entity of Home Assistant as a device of the hub, or nothing if it is none.
 function device(key, { state, has }, book) {
     const [domain] = key.split('.');
@@ -249,6 +279,8 @@ function device(key, { state, has }, book) {
         reachable: state !== 'unavailable',
         ...it,
         state: ['unavailable', 'unknown'].includes(it.state) ? undefined : it.state,
+        // Everything of one device is on the same page.
+        details: { ...it.details, thing: entity?.device_id ?? key },
     };
 }
 
@@ -494,6 +526,7 @@ const DOES = {
         target: to => ['set_temperature', { temperature: to }],
         mode: to => ['set_hvac_mode', { hvac_mode: to }],
         off: () => ['set_hvac_mode', { hvac_mode: 'off' }],
+        ...Object.fromEntries(Object.keys(WITH_CLIMATE).map(part => [part, to => [`set_${part}`, { [part]: to }]])),
     },
     water_heater: {
         target: to => ['set_temperature', { temperature: to }],
@@ -531,12 +564,13 @@ const DOES = {
 };
 
 function control({ key }, command, to) {
-    const [domain] = key.split('.');
+    const [entity, part] = key.split(' ');
+    const [domain] = entity.split('.');
     const plain = { on: () => ['turn_on'], off: () => ['turn_off'] };
-    const does = DOES[domain]?.[command] ?? plain[command];
+    const does = DOES[domain]?.[part ?? command] ?? plain[command];
     if (!does) throw new Error("This device doesn't support this action");
     const [service, data = {}] = does(to);
-    answered(ask('POST', `/api/services/${domain}/${service}`, { entity_id: key, ...data }));
+    answered(ask('POST', `/api/services/${domain}/${service}`, { entity_id: entity, ...data }));
 }
 
 const actions = {

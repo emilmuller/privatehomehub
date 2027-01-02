@@ -278,6 +278,7 @@ pub const HISTORY: usize = part("use_history");
 pub const LETTERS: usize = part("use_letters");
 pub const MAILBOXES: usize = part("use_mailboxes");
 pub const HOUSE: usize = part("use_house");
+pub const ROOMS: usize = part("use_rooms");
 pub const ELECTRICITY: usize = part("use_electricity");
 pub const APP: usize = part("use_app");
 pub const HUB: usize = part("use_hub");
@@ -305,7 +306,7 @@ const fn is_same(one: &[u8], other: &[u8]) -> bool {
     at == one.len() && at == other.len()
 }
 
-pub const PARTS: [Part; 16] = [
+pub const PARTS: [Part; 17] = [
     Part {
         tool: "use_people",
         about: "the people at home, everyone else they know, and organizations",
@@ -336,6 +337,11 @@ pub const PARTS: [Part; 16] = [
     Part { tool: "use_letters", about: "letters that the hub has read", names: &["letters"] },
     Part { tool: "use_mailboxes", about: "mailboxes and drafts", names: &["mail"] },
     Part { tool: "use_house", about: "the devices in the house and plugins", names: &["house", "plugins"] },
+    Part {
+        tool: "use_rooms",
+        about: "rooms and floors, what keeps them warm, scenes, and weekly schedules of devices",
+        names: &["rooms"],
+    },
     Part {
         tool: "use_electricity",
         about: "what electricity costs, and which device uses it",
@@ -1726,7 +1732,7 @@ pub static DEEDS: &[Deed] = &[
         "{ id, name?: string, room?: string, room_id?: id, only_this_part?: boolean, hidden?: boolean }",
         "Calls a device something else for everyone, puts it in another room, or hides it. An empty name restores the \
          original one, and an empty room takes it out of its room. A room that doesn't exist yet is added. Give room_id \
-         from house.rooms if several have the same name. The other parts of the same device move along unless \
+         from rooms.list if several have the same name. The other parts of the same device move along unless \
          only_this_part is true.",
     )
     .tells(Tells::Home),
@@ -1735,7 +1741,7 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/house/appliances",
         Shared,
-        "{ name: string, kind: \"light\" | \"fan\" | \"switch\", what?: string, parts: id[], room?: id from house.rooms }",
+        "{ name: string, kind: \"light\" | \"fan\" | \"switch\", what?: string, parts: id[], room?: id from rooms.list }",
         "Adds a lamp, heater or anything else that isn't smart itself and says which devices control it: its smart plug, a \
          relay, or all smart bulbs in it. It becomes a device of its own with its own name, room and history, and its parts \
          are no longer listed on their own. Automations for all lights include a lamp on a plug then. kind is switch for \
@@ -1767,7 +1773,7 @@ pub static DEEDS: &[Deed] = &[
     ).undone()
     .open(),
     deed(
-        "house.rooms",
+        "rooms.list",
         "GET",
         "/house/rooms",
         Looks,
@@ -1776,17 +1782,17 @@ pub static DEEDS: &[Deed] = &[
     )
     .open(),
     deed(
-        "house.add_room",
+        "rooms.add",
         "POST",
         "/house/rooms",
         Shared,
         "{ name: string, floor?: id }",
-        "Adds a room, on a floor from house.rooms if you know it.",
+        "Adds a room, on a floor from rooms.list if you know it.",
     ).undone()
     .tells(Tells::Home)
     .open(),
     deed(
-        "house.change_room",
+        "rooms.change",
         "PATCH",
         "/house/rooms/{id}",
         Shared,
@@ -1796,7 +1802,7 @@ pub static DEEDS: &[Deed] = &[
     .tells(Tells::Home)
     .open(),
     deed(
-        "house.remove_room",
+        "rooms.remove",
         "DELETE",
         "/house/rooms/{id}",
         Shared,
@@ -1805,7 +1811,7 @@ pub static DEEDS: &[Deed] = &[
     ).undone()
     .open(),
     deed(
-        "house.add_floor",
+        "rooms.add_floor",
         "POST",
         "/house/floors",
         Shared,
@@ -1815,7 +1821,7 @@ pub static DEEDS: &[Deed] = &[
     .tells(Tells::Home)
     .open(),
     deed(
-        "house.change_floor",
+        "rooms.change_floor",
         "PATCH",
         "/house/floors/{id}",
         Shared,
@@ -1825,7 +1831,7 @@ pub static DEEDS: &[Deed] = &[
     .tells(Tells::Home)
     .open(),
     deed(
-        "house.remove_floor",
+        "rooms.remove_floor",
         "DELETE",
         "/house/floors/{id}",
         Shared,
@@ -1834,7 +1840,7 @@ pub static DEEDS: &[Deed] = &[
     ).undone()
     .open(),
     deed(
-        "house.heating",
+        "rooms.heating",
         "GET",
         "/house/heating",
         Looks,
@@ -1844,7 +1850,7 @@ pub static DEEDS: &[Deed] = &[
     )
     .open(),
     deed(
-        "house.heat",
+        "rooms.heat",
         "PUT",
         "/house/rooms/{id}/heating",
         Shared,
@@ -1859,7 +1865,7 @@ pub static DEEDS: &[Deed] = &[
     .tells(Tells::Home)
     .open(),
     deed(
-        "house.scenes",
+        "rooms.scenes",
         "GET",
         "/house/scenes",
         Looks,
@@ -1869,7 +1875,7 @@ pub static DEEDS: &[Deed] = &[
     )
     .open(),
     deed(
-        "house.add_scene",
+        "rooms.add_scene",
         "POST",
         "/house/scenes",
         Shared,
@@ -1881,12 +1887,36 @@ pub static DEEDS: &[Deed] = &[
     .tells(Tells::Home)
     .open(),
     deed(
-        "house.change_scene",
+        "rooms.change_scene",
         "PUT",
         "/house/scenes/{id}",
         Shared,
         "{ id: id of its automation, name, room?, devices /* all of them, as in add_scene */ }",
         "Changes a scene. To remove one, delete the automation.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed("rooms.schedules", "GET", "/house/schedules", Looks, "", "The weekly schedules of devices, like rooms.scenes.")
+        .open(),
+    deed(
+        "rooms.add_schedule",
+        "POST",
+        "/house/schedules",
+        Shared,
+        "{ device: id, changes: { at: \"06:30\", days?: string[] /* such as Monday, every day without */, to: { device: id, \
+         to: { do: string, to?: any }[] }[] }[] }",
+        "Sets a device and its settings at the same times every week, like the timer of a heat pump. People see and change it \
+         on the page of the device.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "rooms.change_schedule",
+        "PUT",
+        "/house/schedules/{id}",
+        Shared,
+        "{ id: id of its automation, device, changes /* all of them, none to remove it */ }",
+        "Changes a weekly schedule.",
     )
     .tells(Tells::Home)
     .open(),

@@ -9,7 +9,7 @@ use std::{
 use hub_protocol::house::{self, ChangeDevice, Device, DeviceKind, Floor, Layout, is_same};
 use uuid::Uuid;
 
-use super::warmth;
+use super::{main_of, warmth};
 
 /// What stands under each other for one room, or for everything that is in none.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,7 +47,8 @@ pub fn groups(layout: &Layout) -> Vec<(Option<&Floor>, Vec<&house::Room>)> {
 pub fn rooms<'a>(all: &'a [Device], layout: &'a Layout, with_hidden: bool) -> Vec<Room<'a>> {
     // The plug of a lamp is on the page of the lamp.
     let is_shown = |device: &&Device| (with_hidden || !device.hidden) && device.part_of.is_none();
-    let shown: Vec<&Device> = all.iter().filter(is_shown).collect();
+    // So are the settings of a heat pump.
+    let shown: Vec<&Device> = all.iter().filter(is_shown).filter(|device| main_of(device, all).is_none()).collect();
     let of = |id: Option<Uuid>, name: Option<&'a str>, floor: Option<&'a Floor>| {
         let here: Vec<&Device> = shown.iter().copied().filter(|device| device.room_id == id).collect();
         let of = |wanted: &dyn Fn(&Device) -> bool| -> Vec<&Device> {
@@ -101,9 +102,8 @@ pub fn things(all: &[Device]) -> Vec<&Device> {
     let mut known = HashSet::new();
     // What people know it by.
     things.sort_by_key(|device| (device.minor, device.can.is_empty()));
-    // Those of plugins only stand for themselves.
-    let of = |device: &Device| device.details.inside.filter(|inside| *inside != device.id);
-    things.retain(|device| of(device).map_or(!device.minor, |inside| known.insert(inside)));
+    let is_alone = |device: &Device| device.whole() == (device.id, "");
+    things.retain(|device| if is_alone(device) { !device.minor } else { known.insert(device.whole()) });
     things.sort_by_key(|device| device.name.to_lowercase());
     things
 }
@@ -111,8 +111,7 @@ pub fn things(all: &[Device]) -> Vec<&Device> {
 /// What a real device is called: what the names of its parts begin with, such as “Balcony” for “Balcony temperature” and
 /// “Balcony humidity”.
 pub fn name_of_thing<'a>(device: &'a Device, all: &[Device]) -> &'a str {
-    let Some(inside) = device.details.inside else { return &device.name };
-    let is_part = |other: &&Device| other.details.inside == Some(inside) && !other.minor && !other.hidden;
+    let is_part = |other: &&Device| other.is_one_with(device) && !other.minor && !other.hidden;
     let begins = all.iter().filter(is_part).fold(device.name.as_str(), |name, part| {
         let mut end = 0;
         for (word, other) in name.split_inclusive(' ').zip(part.name.split(' ')) {
@@ -130,13 +129,14 @@ pub fn name_of_thing<'a>(device: &'a Device, all: &[Device]) -> &'a str {
 }
 
 /// The name next to what it measures. An icon and the unit say already what “Balcony humidity” is about, so it's only
-/// “Balcony” there. “Front door” stays as it is, because nothing else in that device needs a name.
+/// “Balcony” there. “Front door” stays as it is, because nothing else in that device needs a name, and so does “Hall smoke”,
+/// because “Clear” says nothing about what is clear.
 pub fn name_beside<'a>(device: &'a Device, others: &[&Device]) -> &'a str {
-    let Some(what) = device.what.as_deref().filter(|_| device.reachable) else { return &device.name };
-    let is_part = |other: &&&Device| device.details.inside.is_some() && other.details.inside == device.details.inside;
+    let has_unit = device.reachable && device.unit.is_some();
+    let Some(what) = device.what.as_deref().filter(|_| has_unit) else { return &device.name };
     let short = device.name.strip_suffix(&what.replace('_', " ")).map(str::trim_end).filter(|short| !short.is_empty());
     let Some(short) = short else { return &device.name };
-    let have_it = others.iter().filter(is_part).filter(|other| other.name.starts_with(short)).count();
+    let have_it = others.iter().filter(|other| other.is_one_with(device) && other.name.starts_with(short)).count();
     if have_it > 1 { short } else { &device.name }
 }
 
@@ -165,9 +165,8 @@ pub fn back(all: &[Device], id: Uuid, change: &ChangeDevice) -> Vec<(Uuid, Chang
     before.only_this_part = true;
     let only_room = ChangeDevice { name: None, hidden: None, ..before.clone() };
     let comes_along = |other: &&Device| {
-        let is_part = other.plugin == device.plugin && other.details.inside == device.details.inside;
         let is_free = other.part_of.is_none() && other.id != id;
-        is_part && is_free && device.details.inside.is_some() && other.room_id == device.room_id
+        is_free && other.is_one_with(device) && other.room_id == device.room_id
     };
     let others = all.iter().filter(comes_along).filter(|_| !change.only_this_part);
     [(id, before)].into_iter().chain(others.map(|other| (other.id, only_room.clone()))).collect()
@@ -384,17 +383,20 @@ mod tests {
 
     #[test]
     fn a_name_does_not_repeat_what_the_icon_says() {
-        let one = |inside, name: &str, what: &str| {
-            device(json!({ "kind": "sensor", "name": name, "what": what, "details": { "inside": id(inside) } }))
+        let one = |inside, name: &str, what: &str, unit: Option<&str>| {
+            let details = json!({ "inside": id(inside) });
+            device(json!({ "kind": "sensor", "name": name, "what": what, "unit": unit, "details": details }))
         };
         let all = [
-            one(1, "Balcony temperature", "temperature"),
-            one(1, "Balcony humidity", "humidity"),
-            one(2, "Front door", "door"),
-            one(3, "Humidity", "humidity"),
+            one(1, "Balcony temperature", "temperature", Some("°C")),
+            one(1, "Balcony humidity", "humidity", Some("%")),
+            one(2, "Front door", "door", None),
+            one(3, "Humidity", "humidity", Some("%")),
+            one(4, "Hall smoke", "smoke", None),
+            one(4, "Hall carbon monoxide", "carbon_monoxide", None),
         ];
         let all: Vec<&Device> = all.iter().collect();
         let names: Vec<&str> = all.iter().map(|device| name_beside(device, &all)).collect();
-        assert_eq!(names, ["Balcony", "Balcony", "Front door", "Humidity"]);
+        assert_eq!(names, ["Balcony", "Balcony", "Front door", "Humidity", "Hall smoke", "Hall carbon monoxide"]);
     }
 }

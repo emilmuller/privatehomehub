@@ -13,7 +13,7 @@ impl Device {
     /// Whether it can say how warm a room is.
     pub fn measures_warmth(&self) -> bool {
         match self.kind {
-            DeviceKind::Sensor => self.what.as_deref() == Some("temperature"),
+            DeviceKind::Sensor => self.what.as_deref() == Some("temperature") && !self.details.is_outside,
             _ => self.kind == DeviceKind::Climate && self.what.is_none() && self.can("target"),
         }
     }

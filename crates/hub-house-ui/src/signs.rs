@@ -42,7 +42,7 @@ pub fn badge(device: &Device, size: Pixels, style: &Style) -> Div {
 }
 
 /// Dark on what shines, and light on what does not.
-fn ink_on(color: Hsla) -> Hsla {
+pub fn ink_on(color: Hsla) -> Hsla {
     let light = color.to_rgb();
     let light = 0.299 * light.r + 0.587 * light.g + 0.114 * light.b;
     if light > 0.55 { gpui_kit::black().opacity(0.78) } else { gpui_kit::white() }

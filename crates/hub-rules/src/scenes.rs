@@ -17,7 +17,7 @@ use crate::{
 
 const MADE: &str = " = new VirtualScene(";
 /// What amounts are made with. They are in the code only if something needs them.
-const UNITS: [&str; 4] = ["celsius", "color", "kelvin", "percent"];
+pub(crate) const UNITS: [&str; 4] = ["celsius", "color", "kelvin", "percent"];
 /// A name is for a button.
 const LONGEST_NAME: usize = 60;
 const MOST_DEVICES: usize = 100;
@@ -100,6 +100,54 @@ fn read_line(line: &str) -> Option<(&str, Command)> {
     })
 }
 
+/// What a line sets in the file with these imports, and how.
+pub(crate) fn in_import(line: &str, imports: &Imports) -> Option<(Import, String)> {
+    let (device, _) = read_line(line)?;
+    let call = line.trim_start().strip_prefix(device)?.strip_suffix(';')?;
+    Some((imports.global(device)?, call.to_owned()))
+}
+
+/// The lines that set these devices, or what is wrong. `who` is what they are for, such as `A scene`.
+pub(crate) fn lines_for(names: &Names, devices: &[InScene], who: &str) -> Result<Vec<(Import, String)>> {
+    let mut lines = Vec::new();
+    for InScene { device, to } in devices {
+        let device = names.all.iter().find(|one| one.id == *device).ok_or(RulesError::NotFound)?;
+        let cannot = || RulesError::Refused(format!("{who} can't set “{}” like this", device.name));
+        let mut commands = Vec::new();
+        for command in to {
+            let command = command.clone().check(device).map_err(RulesError::Refused)?;
+            // Nobody stands there and looks.
+            if device.needs_care(&command) {
+                return Err(cannot());
+            }
+            commands.push(command);
+        }
+        let calls = calls(device, &commands).filter(|calls| !calls.is_empty()).ok_or_else(cannot)?;
+        let Some(import) = names.import(device.id) else {
+            let words = format!("“{}” is still being set up. Try again in a moment", device.name);
+            return Err(RulesError::Refused(words));
+        };
+        lines.extend(calls.into_iter().map(|call| (import.clone(), call)));
+    }
+    Ok(lines)
+}
+
+/// What such lines set, without the devices that aren't there any more.
+pub(crate) fn devices_in(lines: &[(Import, String)], names: &Names) -> Vec<InScene> {
+    let mut devices: Vec<InScene> = Vec::new();
+    for (import, call) in lines {
+        let Some((_, command)) = read_line(&format!("  {call};")) else { continue };
+        let Some(device) = names.device(import, |device| device.can(&command.name)) else { continue };
+        match devices.iter_mut().find(|one| one.device == device) {
+            // A fan with a speed is on.
+            Some(known) if command.name == "on" && known.to.iter().any(|one| one.name == "level") => {}
+            Some(known) => known.to.push(command),
+            None => devices.push(InScene { device, to: vec![command] }),
+        }
+    }
+    devices
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Written {
     /// What the scene is called in code. Its history and everything that people have chosen for it hang on that, so it stays
@@ -139,33 +187,18 @@ impl Written {
             Some(room) => Some(imports.global(room)?.name),
             None => None,
         };
-        let line = |line: &str| {
-            let (device, _) = read_line(line)?;
-            let call = line.trim_start().strip_prefix(device)?.strip_suffix(';')?;
-            Some((imports.global(device)?, call.to_owned()))
-        };
         let read = Self {
             constant: head.rsplit_once("export const ")?.1.to_owned(),
             name: serde_json::from_str(name).ok()?,
             room,
-            lines: lines.lines().map(line).collect::<Option<_>>()?,
+            lines: lines.lines().map(|line| in_import(line, &imports)).collect::<Option<_>>()?,
         };
         (read.write() == code).then_some(read)
     }
 
     /// As people have chosen it, without the devices that aren't there any more.
     fn setup(&self, names: &Names) -> SetScene {
-        let mut devices: Vec<InScene> = Vec::new();
-        for (import, call) in &self.lines {
-            let Some((_, command)) = read_line(&format!("  {call};")) else { continue };
-            let Some(device) = names.device(import, |device| device.can(&command.name)) else { continue };
-            match devices.iter_mut().find(|one| one.device == device) {
-                // A fan with a speed is on.
-                Some(known) if command.name == "on" && known.to.iter().any(|one| one.name == "level") => {}
-                Some(known) => known.to.push(command),
-                None => devices.push(InScene { device, to: vec![command] }),
-            }
-        }
+        let devices = devices_in(&self.lines, names);
         let room = self.room.as_ref().and_then(|room| names.room(room));
         SetScene { name: self.name.clone(), room, devices }
     }
@@ -225,25 +258,7 @@ impl Automations {
         // A room or a device may have been added just now.
         self.say_rooms(false).await?;
         let names = self.names_in_code(&all).await?;
-        let mut lines = Vec::new();
-        for InScene { device, to } in &new.devices {
-            let device = names.all.iter().find(|one| one.id == *device).ok_or(RulesError::NotFound)?;
-            let cannot = || RulesError::Refused(format!("A scene can't set “{}” like this", device.name));
-            let mut commands = Vec::new();
-            for command in to {
-                let command = command.clone().check(device).map_err(RulesError::Refused)?;
-                // Nobody stands there and looks when a button starts it.
-                if device.needs_care(&command) {
-                    return Err(cannot());
-                }
-                commands.push(command);
-            }
-            let calls = calls(device, &commands).filter(|calls| !calls.is_empty()).ok_or_else(cannot)?;
-            let Some(import) = names.import(device.id) else {
-                return refused(format!("“{}” is still being set up. Try again in a moment", device.name));
-            };
-            lines.extend(calls.into_iter().map(|call| (import.clone(), call)));
-        }
+        let lines = lines_for(&names, &new.devices, "A scene")?;
         let room = new.room.map(|room| names.rooms.get(&room).cloned().ok_or(RulesError::NotFound)).transpose()?;
         let constant = known.map_or_else(|| in_code(&name), |known| known.constant);
         let written = Written { constant, name: name.clone(), room, lines };

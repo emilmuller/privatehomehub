@@ -18,6 +18,7 @@ mod inside;
 mod layout;
 mod network;
 mod scenes;
+mod schedules;
 
 pub use adding::*;
 pub use appliances::*;
@@ -29,6 +30,7 @@ pub use inside::*;
 pub use layout::*;
 pub use network::*;
 pub use scenes::*;
+pub use schedules::*;
 
 /// The table with the devices in the home database, and with that the topic that says that one has changed.
 pub const HOUSE: &str = "house_devices";
@@ -116,6 +118,19 @@ impl Device {
     /// shared, updated and removed here.
     pub fn is_direct(&self) -> bool {
         self.plugin == OWN && self.details.made_by.is_none() && !self.is_appliance()
+    }
+
+    /// The real device that this is a part of: the same for all its parts, and different for all others.
+    pub fn whole(&self) -> (Uuid, &str) {
+        match &self.details.thing {
+            Some(thing) => (self.plugin, thing),
+            None => (self.details.inside.unwrap_or(self.id), ""),
+        }
+    }
+
+    /// Whether both belong to the same real device, such as a heat pump and its fan speed.
+    pub fn is_one_with(&self, other: &Self) -> bool {
+        self.whole() == other.whole()
     }
 
     pub fn can(&self, command: &str) -> bool {
@@ -296,9 +311,31 @@ pub struct DeviceDetails {
     /// How much warmer or colder than its target a room is kept right now because of the price of electricity, in °C.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by_price: Option<f64>,
+    /// It measures how it is outside, wherever it hangs, such as the sensor of a heat pump.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_outside: bool,
+    /// For a device of a plugin: which real device it is a part of. All parts of that one say the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thing: Option<String>,
+    /// For something that is on for a while, such as a holiday mode: when that is. The command `period` sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<Period>,
+    /// What its maker calls it, such as what the code of a fault means.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
     /// Whatever else the plugin keeps for itself.
     #[serde(flatten)]
     pub more: Map<String, Value>,
+}
+
+/// Without a start it begins right away, and without an end it goes on until somebody ends it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Period {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<Timestamp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<Timestamp>,
 }
 
 /// A device that people have set to something else than an automation wants.
@@ -432,6 +469,8 @@ pub enum Takes {
     Mode,
     /// Another command, and at which time, see [`Command::later`]. Nothing cancels what is planned.
     Plan,
+    /// From when and until when, see [`Period`].
+    Period,
 }
 
 /// All there are. A plugin says which of them a device understands.
@@ -456,6 +495,8 @@ pub const COMMANDS: &[(&str, Takes)] = &[
     ("run", Takes::Nothing),
     ("start", Takes::Nothing),
     ("dock", Takes::Nothing),
+    // On from then until then. The device or its service takes care of it, also when the hub is off.
+    ("period", Takes::Period),
     // The automations decide again about what somebody set by hand.
     (AUTOMATIC, Takes::Nothing),
     (LATER, Takes::Plan),
@@ -545,6 +586,15 @@ impl Command {
                 }
                 command.check(device)?.later(at).to
             }
+            Takes::Period => {
+                let now = Timestamp::now();
+                let period = Period::deserialize(&self.to).ok().and_then(|period| Some((period, period.until?)));
+                let (period, until) = period.ok_or_else(|| format!("{} needs the time when it ends", device.name))?;
+                if until <= period.from.map_or(now, |from| from.max(now)) {
+                    return Err("The end has to be in the future and after the start".into());
+                }
+                json!(period)
+            }
             Takes::Mode => {
                 let mode = self.to.as_str().unwrap_or_default();
                 let known = details.modes.iter().find(|known| known.eq_ignore_ascii_case(mode.trim()));
@@ -600,6 +650,33 @@ mod tests {
         // Nothing gets through with a command that takes nothing.
         assert_eq!(check("off", json!("a secret")), Ok(Value::Null));
         assert!(check("unlock", Value::Null).unwrap_err().contains("It can: target, mode"));
+    }
+
+    #[test]
+    fn something_is_on_for_a_while() {
+        let mut heater = heater();
+        heater.can.push("period".into());
+        let day = |days: i64| (Timestamp::now() + SignedDuration::from_hours(24 * days)).to_string();
+        let check = |to: Value| Command::to("period", to).check(&heater);
+        assert!(check(json!({ "from": day(1), "until": day(8) })).is_ok() && check(json!({ "until": day(8) })).is_ok());
+        assert!(check(Value::Null).unwrap_err().contains("when it ends"));
+        assert!(check(json!({ "from": day(8), "until": day(1) })).unwrap_err().contains("after the start"));
+        assert!(check(json!({ "until": day(-1) })).is_err());
+    }
+
+    #[test]
+    fn parts_belong_together() {
+        let part = |plugin: u128, inside: Option<u128>, thing: Option<&str>| {
+            let mut part = heater();
+            (part.id, part.plugin) = (Uuid::now_v7(), Uuid::from_u128(plugin));
+            (part.details.inside, part.details.thing) = (inside.map(Uuid::from_u128), thing.map(Into::into));
+            part
+        };
+        let one = part(1, None, Some("pump"));
+        assert!(one.is_one_with(&part(1, Some(9), Some("pump"))) && one.is_one_with(&one));
+        assert!(!one.is_one_with(&part(2, None, Some("pump"))) && !one.is_one_with(&part(1, None, Some("other"))));
+        assert!(part(1, Some(5), None).is_one_with(&part(1, Some(5), None)));
+        assert!(!part(1, None, None).is_one_with(&part(1, None, None)));
     }
 
     #[test]

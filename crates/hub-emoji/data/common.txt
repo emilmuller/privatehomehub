@@ -92,7 +92,7 @@
 🐣 easter
 🦃 thanksgiving
 🕎 hanukkah
-🌙 ramadan|eid|moon|moon phases|night shift|good night
+🌙 ramadan|eid|moon|moon phases|night shift|good night|night
 🗳️ election|vote|voting
 🛏️ sleepover|sleep|bedtime|overnatting|make the bed|change the sheets|sheets
 📺 tv

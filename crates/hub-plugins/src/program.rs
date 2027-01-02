@@ -12,7 +12,7 @@ use std::{
 };
 
 use hub_words::cut;
-use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use jiff::{Timestamp, Unit, ZonedDateTime, civil::DateTime, tz::TimeZone};
 use parking_lot::{Mutex, RwLock};
 use rquickjs::{CatchResultExt, Context, Ctx, Function, Runtime, context::EvalOptions};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -396,6 +396,26 @@ impl Host {
             }
             "proof" => Ok(proof()),
             "today" => Ok(ZonedDateTime::now().with_time_zone(self.world.zone.clone()).date().to_string().into()),
+            "local_time" => {
+                let at: Timestamp = read_input(input)?;
+                Ok(at
+                    .to_zoned_datetime(self.world.zone.clone())
+                    .datetime()
+                    .round(Unit::Second)
+                    .unwrap_or_default()
+                    .to_string()
+                    .into())
+            }
+            "moment" => {
+                // What some services send has a `Z` at the end and is still meant by the clock at home.
+                let at: String = read_input(input)?;
+                let at: DateTime = at
+                    .trim_end_matches('Z')
+                    .parse()
+                    .map_err(|error| No::Bad(format!("“{at}” isn't a time like 2026-12-31T18:30: {error}")))?;
+                let at = at.to_zoned_datetime(self.world.zone.clone()).map_err(|error| No::Bad(error.to_string()))?;
+                Ok(at.timestamp().to_string().into())
+            }
             "log" => {
                 let words: String = read_input(input)?;
                 self.world.log.note(&secrets.hide(&words));

@@ -824,6 +824,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<hub::Use<{ deeds::LETTERS }>>(),
         hidden::<hub::Use<{ deeds::MAILBOXES }>>(),
         hidden::<hub::Use<{ deeds::HOUSE }>>(),
+        hidden::<hub::Use<{ deeds::ROOMS }>>(),
         hidden::<hub::Use<{ deeds::ELECTRICITY }>>(),
         hidden::<hub::Use<{ deeds::APP }>>(),
         hidden::<hub::Use<{ deeds::HUB }>>(),
@@ -1083,8 +1084,10 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         LOOK_AT_THREAD,
         <plugin::UsePlugin as Job>::NAME,
         deeds::PARTS[deeds::HOUSE].tool,
+        deeds::PARTS[deeds::ROOMS].tool,
     ]
     .contains(&tool.name());
+    let is_electricity = tool.name() == deeds::PARTS[deeds::ELECTRICITY].tool;
     let is_automation = [
         <automation::OpenAutomations as Job>::NAME,
         <automation::SaveAutomationJob as Job>::NAME,
@@ -1116,7 +1119,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
             || !FOR_PEOPLE.contains(&tool.name()) && (is_tidying || !is_deed && !ONLY_OF_SOMEBODY.contains(&tool.name())))
         && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()) || may_change())
         && (!is_screen || screen::can_build(account, talk.shown.kind))
-        && (!(is_calendar || is_reading || is_house || is_automation) || account.chat().is_none_or(|chat| !chat.has_guests()))
+        && (!(is_calendar || is_reading || is_house || is_electricity || is_automation) || account.chat().is_none_or(|chat| !chat.has_guests()))
         // What it says there is the notification.
         && (!is_notice || account.chat().is_none() || talk.shown.kind != ConversationKind::Chat)
         // People have one page for everyone at home, and it does not say what is only known in one chat.
@@ -1460,6 +1463,7 @@ mod tests {
         "use_letters",
         "use_mailboxes",
         "use_house",
+        "use_rooms",
         "use_electricity",
         "save_automation",
         "use_app",

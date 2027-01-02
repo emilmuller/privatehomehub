@@ -503,6 +503,9 @@ struct OldMelcloud {
     unit: Value,
     asked: usize,
     is_locked: bool,
+    /// What the hub has sent about them last.
+    frost: Value,
+    holiday: Value,
 }
 
 /// What the service has under another name in the list.
@@ -538,18 +541,38 @@ async fn old_melcloud() -> (Arc<Mutex<OldMelcloud>>, SocketAddr) {
         ask(&there, &headers)?;
         let device = json!({
             "DeviceID": 7, "BuildingID": 3, "DeviceName": "Living room", "Device": in_list(&there.lock().unit),
+            "Presets": [{
+                "ID": 5, "NumberDescription": "Evening", "Power": true, "OperationMode": 1, "SetTemperature": 23.0,
+                "FanSpeed": 3, "VaneVerticalDirection": 4, "VaneHorizontalDirection": 0,
+            }],
         });
         // It is in an area, and in the floor of that area as well.
         let floors = json!([{ "Devices": [device], "Areas": [{ "Devices": [device] }] }]);
         Ok::<_, StatusCode>(Json(json!([{ "Structure": { "Devices": [], "Areas": [], "Floors": floors } }])))
     };
-    let state = async |State(there): There, headers: HeaderMap| {
+    let frost = async |State(there): There, headers: HeaderMap, Query(query): Query<BTreeMap<String, String>>| {
         ask(&there, &headers)?;
-        Ok::<_, StatusCode>(Json(there.lock().unit.clone()))
+        assert_eq!((&*query["id"], &*query["tableName"]), ("7", "DeviceLocation"));
+        let now = json!({ "FPDefined": true, "FPEnabled": false, "FPMinTemperature": 5, "FPMaxTemperature": 8 });
+        Ok::<_, StatusCode>(Json(now))
+    };
+    let set_frost = async |State(there): There, headers: HeaderMap, Json(new): Json<Value>| {
+        ask(&there, &headers)?;
+        there.lock().frost = new;
+        Ok::<_, StatusCode>(Json(json!({ "Success": true })))
+    };
+    let holiday = async |State(there): There, headers: HeaderMap| {
+        ask(&there, &headers)?;
+        Ok::<_, StatusCode>(Json(json!({ "HMEnabled": false, "HMStartDate": null, "HMEndDate": null })))
+    };
+    let set_holiday = async |State(there): There, headers: HeaderMap, Json(new): Json<Value>| {
+        ask(&there, &headers)?;
+        there.lock().holiday = new;
+        Ok::<_, StatusCode>(Json(json!({ "Success": true })))
     };
     let set = async |State(there): There, headers: HeaderMap, Json(new): Json<Value>| {
         ask(&there, &headers)?;
-        assert_eq!(new["HasPendingCommand"], true);
+        assert_eq!((&new["HasPendingCommand"], &new["DeviceID"]), (&true.into(), &7.into()));
         let flags = new["EffectiveFlags"].as_u64().unwrap();
         let mut there = there.lock();
         for (flag, name) in [
@@ -575,11 +598,20 @@ async fn old_melcloud() -> (Arc<Mutex<OldMelcloud>>, SocketAddr) {
         "ModelSupportsVaneHorizontal": true, "ModelSupportsVaneVertical": false, "SwingFunction": true,
         "HasEnergyConsumedMeter": true, "CurrentEnergyConsumed": 1_234_500,
     });
-    let there = Arc::new(Mutex::new(OldMelcloud { unit, asked: 0, is_locked: false }));
+    let there = Arc::new(Mutex::new(OldMelcloud {
+        unit,
+        asked: 0,
+        is_locked: false,
+        frost: Value::Null,
+        holiday: Value::Null,
+    }));
     let inside = Router::new()
         .route("/Login/ClientLogin", post(login))
         .route("/User/ListDevices", get(list))
-        .route("/Device/Get", get(state))
+        .route("/FrostProtection/GetSettings", get(frost))
+        .route("/FrostProtection/Update", post(set_frost))
+        .route("/HolidayMode/GetSettings", get(holiday))
+        .route("/HolidayMode/Update", post(set_holiday))
         .route("/Device/SetAta", post(set))
         .with_state(there.clone());
     (there, serve(Router::new().nest("/Mitsubishi.Wifi.Client", inside)).await)
@@ -611,13 +643,29 @@ async fn it_works_with_melcloud() {
     );
     assert_eq!((pump.value, pump.target, pump.details.least), (Some(20.5), Some(21.), Some(10.)));
     assert_eq!(pump.details.modes, ["off", "heat", "cool", "auto", "fan_only"]);
+    // How it's protected comes a moment after the rest.
+    eventually("the frost protection", || named(&anna, "Living room frost protection")).await;
     let devices = anna.house().await.unwrap();
     let names: BTreeSet<_> = devices.iter().map(|device| &*device.name).collect();
-    let all = ["", " energy use", " fan speed", " fault", " outdoor temperature", " vertical airflow"];
+    let all = [
+        "",
+        " Evening",
+        " energy use",
+        " fan speed",
+        " fault",
+        " frost protection",
+        " frost protection starts below",
+        " frost protection stops at",
+        " holiday mode",
+        " outdoor temperature",
+        " vertical airflow",
+    ];
     assert_eq!(names, all.map(|more| format!("Living room{more}")).iter().map(|name| &**name).collect());
+    assert!(devices.iter().all(|device| device.is_one_with(&pump)), "all of them are on its page");
     let find = |name: &str| devices.iter().find(|device| device.name.ends_with(name)).unwrap();
     assert_eq!((find("outdoor temperature").value, find("energy use").value), (Some(-7.), Some(1234.5)));
-    assert_eq!(there.lock().asked, 1);
+    assert!(!find("outdoor temperature").measures_warmth(), "it says nothing about a room");
+    assert_eq!(there.lock().asked, 3);
 
     // Everybody sees at once what somebody has set, and only that changes there.
     anna.use_device(pump.id, &Command::to("mode", "cool"), false).await.unwrap();
@@ -633,6 +681,43 @@ async fn it_works_with_melcloud() {
         );
         assert_eq!(unit["SetTemperature"], 21.);
     }
+    assert_eq!(there.lock().asked, 6, "one request for each command");
+
+    // A preset sets everything at once.
+    let evening = find("Evening");
+    assert_eq!((evening.kind, evening.is_on), (DeviceKind::Scene, Some(false)));
+    anna.use_device(evening.id, &Command::new("run"), false).await.unwrap();
+    let is_evening = async || named(&emil, "Living room Evening").await.filter(|it| it.is_on == Some(true));
+    eventually("the preset", is_evening).await;
+    let pump = named(&emil, "Living room").await.unwrap();
+    assert_eq!((pump.mode.as_deref(), pump.target), (Some("heat"), Some(23.)));
+    assert_eq!(named(&emil, "Living room fan speed").await.unwrap().mode.as_deref(), Some("3"));
+
+    // What the service does by itself: the warmer limit makes room for the colder one.
+    let frost = find("frost protection").id;
+    anna.use_device(find("starts below").id, &Command::to("target", 9), false).await.unwrap();
+    anna.use_device(frost, &Command::new("on"), false).await.unwrap();
+    let sent = json!({ "Enabled": true, "MinimumTemperature": 9, "MaximumTemperature": 11, "DeviceIds": [7] });
+    assert_eq!(there.lock().frost, sent);
+    let is_wider =
+        async || named(&emil, "Living room frost protection stops at").await.filter(|it| it.target == Some(11.));
+    eventually("the other limit", is_wider).await;
+    let (from, until) = ("2098-07-01T10:00:00Z", "2098-07-15T18:30:00Z");
+    let away = Command::to("period", json!({ "from": from, "until": until }));
+    anna.use_device(find("holiday mode").id, &away, false).await.unwrap();
+    {
+        let sent = there.lock().holiday.clone();
+        assert_eq!((&sent["Enabled"], &sent["HMTimeZones"]), (&true.into(), &json!([{ "Devices": [7] }])));
+        assert_eq!((&sent["EndDate"]["Year"], &sent["EndDate"]["Minute"]), (&2098.into(), &30.into()));
+    }
+    let is_planned = async || named(&emil, "Living room holiday mode").await.filter(|it| it.details.period.is_some());
+    let holiday = eventually("the holiday", is_planned).await;
+    let period = holiday.details.period.unwrap();
+    assert_eq!((period.from, period.until), (from.parse().ok(), until.parse().ok()), "by the clock at home and back");
+    assert_eq!((holiday.is_on, holiday.details.thing.is_some()), (Some(false), true));
+    anna.use_device(holiday.id, &Command::new("off"), false).await.unwrap();
+    let is_over = async || named(&emil, "Living room holiday mode").await.filter(|it| it.details.period.is_none());
+    eventually("the end of the holiday", is_over).await;
 
     // Whoever presses + ten times does not lock everybody out. How many of them are skipped depends on how fast they arrive.
     let before = there.lock().asked;
@@ -658,9 +743,17 @@ async fn it_works_with_melcloud() {
     again().await;
     let is_gone = async || named(&anna, "Living room").await.filter(|it| !it.reachable && it.value.is_some());
     eventually("the heat pump being gone", is_gone).await;
-    there.lock().unit["Offline"] = json!(false);
+    {
+        let unit = &mut there.lock().unit;
+        unit["Offline"] = json!(false);
+        unit["HasError"] = json!(true);
+        unit["ErrorCode"] = json!(6840);
+        unit["ErrorMessages"] = json!("Communication error");
+    }
     again().await;
     eventually("the heat pump being back", async || named(&anna, "Living room").await.filter(|it| it.reachable)).await;
+    let fault = named(&anna, "Living room fault").await.unwrap();
+    assert_eq!((fault.is_on, fault.details.says.as_deref()), (Some(true), Some("Communication error. Code 6840")));
 
     // It says why it doesn't work, and does not ask again soon.
     there.lock().is_locked = true;
@@ -681,6 +774,8 @@ struct NewMelcloud {
     news: tokio::sync::broadcast::Sender<String>,
     challenge: String,
     renewals: usize,
+    /// What the hub has sent about each of them last.
+    protections: BTreeMap<String, Value>,
 }
 
 async fn new_melcloud() -> (Arc<Mutex<NewMelcloud>>, SocketAddr) {
@@ -776,6 +871,12 @@ async fn new_melcloud() -> (Arc<Mutex<NewMelcloud>>, SocketAddr) {
         let _ = there.news.send(news.to_string());
         Ok::<_, StatusCode>(StatusCode::OK)
     };
+    let protect =
+        async move |Path(what): Path<String>, State(there): There, headers: HeaderMap, Json(new): Json<Value>| {
+            may(&headers)?;
+            there.lock().protections.insert(what, new);
+            Ok::<_, StatusCode>(StatusCode::OK)
+        };
     let settings = [
         ("Power", "True"),
         ("OperationMode", "Heat"),
@@ -789,6 +890,7 @@ async fn new_melcloud() -> (Arc<Mutex<NewMelcloud>>, SocketAddr) {
         news: tokio::sync::broadcast::channel(16).0,
         challenge: String::new(),
         renewals: 0,
+        protections: BTreeMap::new(),
     }));
     let router = Router::new()
         .route("/connect/par", post(begin))
@@ -801,6 +903,7 @@ async fn new_melcloud() -> (Arc<Mutex<NewMelcloud>>, SocketAddr) {
         .route("/context", get(context))
         .route("/report/v1/trendsummary", get(warmth))
         .route("/monitor/ataunit/a-b-c", put(set))
+        .route("/monitor/{*what}", post(protect))
         .route("/ticket", get(ticket))
         .route("/", get(news))
         .with_state(there.clone());
@@ -843,6 +946,25 @@ async fn it_works_with_melcloud_home() {
     eventually("its speed", async || named(&emil, "Loft fan speed").await.filter(|it| it.mode.as_deref() == Some("3")))
         .await;
     assert_eq!(there.lock().settings["SetFanSpeed"], "Three");
+
+    // What the service does by itself.
+    let does = async |name: &str, command: Command| {
+        let device = named(&anna, &format!("Loft {name}")).await.unwrap();
+        anna.use_device(device.id, &command, false).await.unwrap();
+    };
+    does("frost protection", Command::new("on")).await;
+    does("overheat protection starts above", Command::to("target", 34)).await;
+    does("holiday mode", Command::to("period", json!({ "until": "2098-07-15T18:30:00Z" }))).await;
+    let sent = there.lock().protections.clone();
+    let units = json!({ "ATA": ["a-b-c"] });
+    assert_eq!(sent["protection/frost"], json!({ "enabled": true, "min": 4, "max": 10, "units": units }));
+    assert_eq!(sent["protection/overheat"], json!({ "enabled": false, "min": 31, "max": 34, "units": units }));
+    assert!(sent["holidaymode"]["enabled"] == true && sent["holidaymode"]["units"] == units);
+    let holiday = named(&emil, "Loft holiday mode").await.unwrap();
+    assert_eq!(
+        (holiday.is_on, holiday.details.period.unwrap().until),
+        (Some(true), "2098-07-15T18:30:00Z".parse().ok())
+    );
 }
 
 /// Set `HUB_TEST_HOME_ASSISTANT` to the address of one that has the integration `demo`, and a user bob with the

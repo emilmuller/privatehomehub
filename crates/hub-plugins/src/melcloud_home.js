@@ -177,9 +177,12 @@ function warmth_outside({ id, kind }) {
 const [AIR, WATER] = ['ataunit', 'atwunit'];
 
 /// The settings come as texts at first, and as numbers and codes later.
-const about = ({ id, givenDisplayName, settings = [], capabilities, isConnected }, kind) => ({
+const about = ({ id, givenDisplayName, settings = [], capabilities, isConnected, ...more }, kind) => ({
     id,
     kind,
+    frost: more.frostProtection,
+    heat: more.overheatProtection,
+    holiday: more.holidayMode,
     name: givenDisplayName?.trim() || 'Heat pump',
     can: capabilities ?? {},
     is_connected: isConnected !== false,
@@ -210,7 +213,55 @@ const SIDES = [
     ['right_center', 'RightCentre'], ['right', 'Right'], ['swing', 'Swing'],
 ];
 
-const devices = unit => (unit.kind === AIR ? air : water)(unit).map(it => ({ reachable: unit.is_connected, ...it }));
+const devices = unit => [
+    ...(unit.kind === AIR ? air : water)(unit).map(it => ({ reachable: unit.is_connected, ...it })),
+    ...protection(unit),
+].map(it => ({ ...it, details: { ...it.details, thing: unit.id } }));
+
+const switched = is_on => ({ is_on, state: is_on ? 'on' : 'off' });
+
+/// What the service does by itself, also when the hub is off. The limits are those that it takes, in °C, and there have to
+/// be at least two degrees between them.
+const PROTECTIONS = {
+    frost: { of: 'frost', words: 'frost protection', starts: 'starts below', from: [4, 14], to: [6, 16], now: [4, 10] },
+    heat: { of: 'overheat', words: 'overheat protection', starts: 'starts above', from: [33, 40], to: [31, 38], now: [31, 35] },
+};
+
+function protection({ id, name, kind, frost, heat, holiday }) {
+    const pair = (part, has) => {
+        const { words, starts, from, to, now: [least, most] } = PROTECTIONS[part];
+        const { enabled, min = least, max = most } = has ?? {};
+        const limit = (end, more, target, [least, most]) => ({
+            key: `${id} ${part}_${end}`, name: `${name} ${words} ${more}`, kind: 'setting', unit: '°C', minor: true,
+            target, details: { least, most, step: 1 }, can: ['target'],
+        });
+        const [first, last] = part === 'frost' ? [min, max] : [max, min];
+        return [
+            {
+                key: `${id} ${part}`, name: `${name} ${words}`, kind: 'switch', what: `${PROTECTIONS[part].of}_protection`,
+                minor: true, ...switched(!!enabled), can: ['on', 'off'],
+            },
+            limit('from', starts, first, from),
+            limit('to', 'stops at', last, to),
+        ];
+    };
+    return [
+        ...pair('frost', frost),
+        ...kind === AIR ? pair('heat', heat) : [],
+        {
+            key: `${id} holiday`, name: `${name} holiday mode`, kind: 'switch', what: 'holiday_mode', minor: true,
+            ...holiday_now(holiday ?? {}), can: ['off', 'period'],
+        },
+    ];
+}
+
+function holiday_now({ enabled, startDate, endDate }) {
+    const [from, until] = [startDate, endDate].map(at => at ? moment(at) : undefined);
+    const is_over = until && Date.parse(until) < Date.now();
+    if (!enabled || is_over) return switched(false);
+    const is_on = !(from && Date.parse(from) > Date.now());
+    return { is_on, state: is_on ? 'on' : 'planned', details: { period: { from, until } } };
+}
 
 function air({ id, name, has, can, outside }) {
     const is_on = yes(has.Power);
@@ -231,6 +282,7 @@ function air({ id, name, has, can, outside }) {
         key: `${id} ${what}`,
         name: `${name} ${title}`,
         kind: 'setting',
+        what: title.replace(' ', '_'),
         state: said(names, named(codes, has[what])),
         mode: said(names, named(codes, has[what])),
         details: { modes: names.map(([ours]) => ours) },
@@ -264,6 +316,7 @@ function air({ id, name, has, can, outside }) {
             what: 'temperature',
             value: outside,
             unit: '°C',
+            details: { is_outside: true },
         }],
     ];
 }
@@ -364,7 +417,39 @@ function wanted(part, command, to) {
 function control({ key }, command, to) {
     const [id] = key.split(' ', 1);
     const part = key.slice(id.length + 1);
+    if (/^(frost|heat|holiday)/.test(part)) return protect(id, part, command, to);
     const kind = /^(zone|tank)/.test(part) ? WATER : AIR;
     const nothing = Object.fromEntries(NOTHING[kind].map(name => [name, null]));
     ask(`${SERVICE}/monitor/${kind}/${id}`, { method: 'PUT', json: { ...nothing, ...wanted(part, command, to) } });
+}
+
+function protect(id, part, command, to) {
+    const all = rows('devices').filter(({ details }) => details?.thing === id);
+    const get = name => all.find(it => it.key === `${id} ${name}`);
+    const units = { [get('tank') || get('zone 1') ? 'ATW' : 'ATA']: [id] };
+    if (part === 'holiday') {
+        const { period = {} } = get('holiday').details;
+        const { from, until } = command === 'period' ? to : period;
+        // By the clock at home.
+        const [startDate, endDate] = [from ?? new Date().toISOString(), until ?? new Date().toISOString()].map(local_time);
+        const now = { enabled: command === 'period', startDate, endDate };
+        ask(`${SERVICE}/monitor/holidaymode`, { method: 'POST', json: { ...now, units } });
+        const { details = {}, ...is } = holiday_now(now);
+        return save('devices', { key: `${id} holiday`, ...is, details: { ...details, thing: id } });
+    }
+    const [which, end] = part.split('_');
+    const now = { from: get(`${which}_from`).target, to: get(`${which}_to`).target };
+    const is_on = end ? get(which).is_on : command === 'on';
+    if (end) now[end] = to;
+    // The other one makes room.
+    const other = end === 'from' ? 'to' : 'from';
+    const is_warmer = (which === 'frost') === (other === 'to');
+    if (end) now[other] = is_warmer ? Math.max(now[other], to + 2) : Math.min(now[other], to - 2);
+    const json = { enabled: is_on, min: Math.min(now.from, now.to), max: Math.max(now.from, now.to), units };
+    ask(`${SERVICE}/monitor/protection/${PROTECTIONS[which].of}`, { method: 'POST', json });
+    save('devices', [
+        { key: `${id} ${which}`, ...switched(is_on) },
+        { key: `${id} ${which}_from`, target: now.from },
+        { key: `${id} ${which}_to`, target: now.to },
+    ]);
 }

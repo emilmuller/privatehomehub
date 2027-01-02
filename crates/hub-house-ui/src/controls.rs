@@ -4,30 +4,43 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Hsla, MouseDownEvent, SharedString, Window, div, hsla, px, rgb};
-use hub_app::words::{ago, since, time};
-use hub_client::protocol::house::{AUTOMATIC, Command, Device, DeviceKind};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, Hsla, MouseDownEvent, SharedString, Window, div, hsla, px, rgb};
+use hub_app::{
+    Account, Loaded, weather_icon,
+    words::{ago, since, time},
+};
+use hub_client::protocol::{
+    house::{AUTOMATIC, Command, Device, DeviceKind},
+    weather::Forecast,
+};
 use hub_colors::Hue;
 use hub_ui::{
-    ActiveStyle, Button, Choice, Icon, Kind, Notice, Picked, Segmented, Slider, Style, StyledText, Swatch, Swatches,
-    Tone, close_dialog, open_beside, region, smooth, switch,
+    ActiveStyle, Button, Choice, FormGroup, Icon, Kind, Notice, Picked, Segmented, Slider, Style, StyledText, Swatch,
+    Swatches, Tone, close_dialog, form_block, open_beside, region, smooth, switch,
 };
-use hub_views::house::{self, step};
+use hub_views::{
+    house::{self, parts as parts_of, step},
+    weather::{Clock, Now},
+};
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
-    appliance,
+    add, air, appliance,
+    arrange::named,
     automations::AllAutomations,
     details::find_cause,
     dial::Dial,
     heating,
     history::{History, Place},
-    page, signs,
+    page, parts, signs,
     state::{House, act},
     tile::{MenuOn, maker, menu},
     upcoming::upcoming,
 };
 
+/// A device that hasn't answered for this long may not be there any more.
+const LONG_GONE: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// Colors that lamps look good in.
 const COLORS: [Hue; 8] = [Hue::Red, Hue::Orange, Hue::Yellow, Hue::Green, Hue::Cyan, Hue::Blue, Hue::Purple, Hue::Pink];
 /// More of them than this need a list.
@@ -49,6 +62,8 @@ struct Controls {
     house: Entity<House>,
     /// What was measured, for a device that has more to say.
     history: Option<Entity<History>>,
+    /// The weather, beside what heats or cools.
+    forecast: Loaded<Option<Forecast>>,
 }
 
 impl Controls {
@@ -64,9 +79,14 @@ impl Controls {
             cx.notify();
         })
         .detach();
-        let graph = house.read(cx).device(id).and_then(|device| device.details.graph);
+        let device = house.read(cx).device(id);
+        if device.as_ref().is_some_and(|device| device.kind == DeviceKind::Climate) {
+            let forecast = Account::session(cx);
+            Loaded::fetch(cx, |this| &mut this.forecast, async move { forecast.forecast(None).await });
+        }
+        let graph = device.and_then(|device| device.details.graph);
         let history = graph.map(|key| cx.new(|cx| History::new(id, key, Place::Beside, cx)));
-        Self { id, house, history }
+        Self { id, house, history, forecast: Loaded::Loading }
     }
 }
 
@@ -75,6 +95,26 @@ fn code(color: Hsla) -> String {
     let color = color.to_rgb();
     let [r, g, b] = [color.r, color.g, color.b].map(|part| (part * 255.).round() as u8);
     format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// The weather right now and what comes, for whoever wonders how much to heat.
+fn outside(forecast: &Forecast, style: &Style) -> Option<AnyElement> {
+    let zone = TimeZone::get(&forecast.time_zone).unwrap_or_else(|_| TimeZone::system());
+    let now = Now::of(forecast, Timestamp::now(), Clock { zone: &zone, region: region() })?;
+    let words = [Some(now.said), now.today].into_iter().flatten().collect::<Vec<_>>().join(". ");
+    let line = div()
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .child(weather_icon(now.sky, now.is_night).size(px(24.)).painted())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_body(style).child(format!("Outside {}", now.degrees)))
+                .child(div().text_caption(style).child(words)),
+        );
+    Some(form_block().child(line).into_any_element())
 }
 
 /// What the controls do with what somebody sets: [`act`], or only keep it, such as for a scene.
@@ -204,6 +244,21 @@ fn target(device: &Device, cx: &App) -> Option<AnyElement> {
     Some(row.child(middle).child(more).into_any_element())
 }
 
+/// The number that somebody can set, between two buttons for a step down and up.
+pub fn stepper(device: &Device, acts: &Acts, cx: &App) -> Option<Div> {
+    let target = device.target.filter(|_| device.can("target") && !device.is_careful("target"))?;
+    let button = |key: &str, icon: &'static str, words: &'static str, turns: f64| {
+        let (of, acts) = (device.clone(), acts.clone());
+        Button::icon_only(named(key, device.id), Icon::Named(icon), words)
+            .kind(Kind::Subtle)
+            .on_click(move |_, window, cx| acts(&of, step(&of, turns), window, cx))
+    };
+    let words = house::measure(target, device.unit.as_deref(), region());
+    let number = div().text_strong(&cx.style()).child(words);
+    let (less, more) = (button("less", "minus", "Decrease", -1.), button("more", "add", "Increase", 1.));
+    Some(div().flex().items_center().child(less).child(number).child(more))
+}
+
 /// Which of its modes it is in, and a list of all of them to pick another one.
 pub fn mode(device: &Device, acts: &Acts) -> Option<Choice> {
     let (names, now, pick) = modes_of(device, acts)?;
@@ -314,7 +369,7 @@ pub fn deeds(device: &Device, is_short: bool) -> Vec<Button> {
 }
 
 impl Render for Controls {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = style.colors.clone();
         let Some(device) = self.house.read(cx).device(self.id) else {
@@ -354,6 +409,14 @@ impl Render for Controls {
                     .children(place.map(|place| div().truncate().text_caption(&style).child(place))),
             )
             .children(power);
+        // What belongs to it is shown here as well.
+        let all = self.house.read(cx).devices().unwrap_or_default();
+        let parts = parts_of(&device, &all);
+        let settings = if device.reachable { parts::settings(&device, &parts, window, cx) } else { Vec::new() };
+        let fault = parts::fault(&parts);
+        let presets = device.reachable.then(|| parts::presets(&device, &parts, cx)).flatten();
+        let (switches, facts) = (parts::switches(&device, &parts, cx), parts::facts(&device, &parts, cx));
+        let modes = air::modes(&device, &at_once(), window, cx).or_else(|| modes(&device));
         let level = level(&device, &at_once(), &style);
         let lamp = if device.kind == DeviceKind::Light { light(&device, &at_once()) } else { Vec::new() };
         let deeds = deeds(&device, false);
@@ -361,7 +424,7 @@ impl Render for Controls {
         let trouble = self.house.read(cx).trouble(self.id);
         let of = device.clone();
         let maker = maker(&device, cx);
-        let appliance = appliance::why_offline(&device, &self.house.read(cx).devices().unwrap_or_default());
+        let appliance = appliance::why_offline(&device, &all);
         let offline = (!device.reachable).then(|| {
             let silent = match device.silent_since {
                 Some(moment) => format!("It hasn't answered since {}.", since(moment)),
@@ -372,6 +435,17 @@ impl Render for Controls {
                 (Some(_), _) => "The automation that makes this device isn't running.".into(),
                 (None, None) => format!("{silent} {}", device.help_if_offline()),
             };
+            // Nobody misses it, so it may be broken, or an old entry of a device that is here under another name.
+            let is_long_gone = device.silent_since.is_some_and(|since| since < Timestamp::now() - LONG_GONE);
+            let can_go = is_long_gone && device.is_direct() && add::may_add(cx);
+            let why = if can_go { format!("{why} If you don't have it any more, you can remove it.") } else { why };
+            let gone = device.clone();
+            let remove = can_go.then(|| {
+                Button::new("remove", "Remove device")
+                    .icon(Icon::Delete)
+                    .kind(Kind::Subtle)
+                    .on_click(move |_, window, cx| add::remove(&gone, window, cx))
+            });
             let help = match maker {
                 Some(automation) => Some(
                     Button::new("maker", "Show automation")
@@ -386,12 +460,15 @@ impl Render for Controls {
                 None => device.parts.as_ref().is_none_or(|parts| !parts.is_empty()).then(|| find_cause(&device.name)),
             };
             let words = div().text_body(&style).text_color(c.text_secondary).child(why);
-            div().flex().flex_col().gap(px(8.)).child(words).children(help.map(|help| div().flex().child(help)))
+            let can_do = div().flex().flex_wrap().gap(px(4.)).children(help).children(remove);
+            div().flex().flex_col().gap(px(8.)).child(words).child(can_do)
         });
         let is_own = self.house.read(cx).is_own(self.id);
         // The graph says when it changed, and an offline device hasn't.
         let changed = device.reachable && self.history.is_none() && !is_own;
         let heats = heating::in_thermostat(&device, cx);
+        let forecast = self.forecast.ready().and_then(Option::as_ref);
+        let outside = forecast.filter(|_| device.reachable).and_then(|forecast| outside(forecast, &style));
         let details = device.details.inside.is_some().then(|| {
             Button::new("details", "Details").icon(Icon::Info).kind(Kind::Subtle).on_click(move |_, window, cx| {
                 page::show_details(&of, cx);
@@ -417,16 +494,22 @@ impl Render for Controls {
                     .children(trouble.map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words))),
             )
             .children(offline)
+            .children(fault)
             .children(by_hand(&device, cx))
             .children(level)
             .children(lamp)
             .children(target(&device, cx))
-            .children(modes(&device))
+            .children(modes)
+            .children(settings)
+            .children(presets)
             .children(heating::thermostat_says(&device, cx))
             .children(deeds)
             .children(upcoming(&device, Place::Beside, cx))
             .children(heats)
+            .children(switches)
             .children(self.history.clone())
+            .children(facts)
+            .children(outside.map(|outside| FormGroup::new().child(outside)))
             .children(appliance::belongs(&device, true, cx))
             .children(automations(&device, true, cx))
             .child(

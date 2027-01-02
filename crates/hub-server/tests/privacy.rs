@@ -883,6 +883,13 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/house/rooms/{id}/heating", &[], r#"{"sensors":["$id"],"heaters":["$id"],"target":21}"#),
     ("POST", "/house/scenes", &[], r#"{"name":"mine","room":"$id","devices":[{"device":"$id","to":[{"do":"off"}]}]}"#),
     ("PUT", "/house/scenes/{id}", &[], r#"{"name":"mine","devices":[{"device":"$id","to":[{"do":"off"}]}]}"#),
+    (
+        "POST",
+        "/house/schedules",
+        &[],
+        r#"{"device":"$id","changes":[{"at":"06:30","to":[{"device":"$id","to":[{"do":"off"}]}]}]}"#,
+    ),
+    ("PUT", "/house/schedules/{id}", &[], r#"{"device":"$id","changes":[]}"#),
     ("POST", "/house/appliances", &[], r#"{"name":"mine","kind":"light","parts":["$id"],"room":"$id"}"#),
     ("PATCH", "/house/appliances/{id}", &[], r#"{"kind":"fan","parts":["$id"]}"#),
     ("POST", "/house/{id}/do", &[], r#"{"do":"turn_on","to":null,"confirmed":true}"#),

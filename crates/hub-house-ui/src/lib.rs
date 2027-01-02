@@ -21,6 +21,7 @@
 //! - `plugins` and `form` are where an administrator adds them, on the page with everything that is connected.
 
 mod add;
+mod air;
 mod alone;
 mod appliance;
 mod arrange;
@@ -37,6 +38,7 @@ mod history;
 mod import;
 mod network;
 mod page;
+mod parts;
 mod plugins;
 mod preview;
 mod price_tile;
@@ -48,6 +50,7 @@ mod state;
 mod tile;
 mod upcoming;
 mod update;
+mod weekly;
 mod widget;
 
 pub use alone::DeviceWidget;

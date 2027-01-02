@@ -1539,7 +1539,7 @@ impl StepKind {
                 Self::Files
             }
             "find_places" | "whereabouts" | "use_places" => Self::Places,
-            "use_devices" | "use_house" | "use_electricity" => Self::Devices,
+            "use_devices" | "use_house" | "use_rooms" | "use_electricity" => Self::Devices,
             "look_at_plugins" | "save_plugin" | "use_plugin" => Self::Plugins,
             "save_project" => Self::Projects,
             PLAN => Self::Plan,

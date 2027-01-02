@@ -15,6 +15,7 @@ mod old;
 mod old_scenes;
 mod routes;
 mod scenes;
+mod schedules;
 mod sharing;
 mod store;
 mod trying;

@@ -31,6 +31,8 @@ pub fn icon(device: &Device) -> &str {
         (DeviceKind::Mower, _) => "plant",
         (DeviceKind::Valve, _) => "water",
         (DeviceKind::Scene, _) => "palette",
+        (DeviceKind::Setting, "fan_speed") => "fan",
+        (DeviceKind::Setting, "vertical_airflow" | "horizontal_airflow") => "wind",
         (DeviceKind::Setting, _) => "adjust",
         (_, "temperature" | "heat" | "cold") => "temperature",
         (_, "humidity" | "moisture" | "water" | "precipitation") => "water",
@@ -46,7 +48,7 @@ pub fn icon(device: &Device) -> &str {
         (_, "sound") => "volume",
         (_, "monetary") => "coins",
         (_, "problem" | "safety" | "tamper") => "warning",
-        (_, "connectivity") => "router",
+        (_, "connectivity" | "signal_strength") => "router",
         (_, "button") => "record",
         (_, "") => "chip",
         // Many of them have the name of an icon.
@@ -131,10 +133,23 @@ pub fn how(device: &Device, region: &Region) -> String {
         },
         DeviceKind::Setting => device.mode.as_deref().map(plain).or(target).unwrap_or_else(state),
         DeviceKind::Scene => String::new(),
+        DeviceKind::Sensor if device.what.as_deref() == Some("signal_strength") && unit == Some("dBm") => {
+            let exactly = value.unwrap_or_default();
+            device.value.map_or_else(state, |signal| format!("{} ({exactly})", signal_in_words(signal)))
+        }
         // A button has nothing to say until somebody presses it.
         _ => value
             .or(Some(state()).filter(|state| !state.is_empty()))
             .unwrap_or_else(|| device.what.as_deref().map(plain).unwrap_or_default()),
+    }
+}
+
+/// How well a device hears the Wi-Fi, which hardly anybody can tell from the number in dBm.
+fn signal_in_words(signal: f64) -> &'static str {
+    match signal {
+        -60.0.. => "Good",
+        -72.0.. => "Fair",
+        _ => "Weak",
     }
 }
 
@@ -205,6 +220,15 @@ mod tests {
 
     use super::super::tests::device;
     use super::*;
+
+    #[test]
+    fn a_signal_is_said_in_words() {
+        let of = |value: i32| {
+            let signal = json!({ "kind": "sensor", "what": "signal_strength", "value": value, "unit": "dBm" });
+            how(&device(signal), &Region::from_locale("nb-NO"))
+        };
+        assert_eq!([of(-58), of(-70), of(-80)], ["Good (−58 dBm)", "Fair (−70 dBm)", "Weak (−80 dBm)"]);
+    }
 
     #[test]
     fn numbers_are_short() {

@@ -44,15 +44,15 @@ fn notices(devices: &[Device], asked: &Asked) -> Vec<Notice> {
     let is_over = |since: Timestamp, patience| asked.now.duration_since(since) >= patience;
 
     // One device can have several parts, and all of them are silent together.
-    let of = |device: &Device| device.details.inside.unwrap_or(device.id);
-    let guards: BTreeSet<Uuid> =
-        silent.iter().filter(|(device, _)| device.watches_for().is_some()).map(|(device, _)| of(device)).collect();
+    let guards: BTreeSet<(Uuid, &str)> =
+        silent.iter().filter(|(device, _)| device.watches_for().is_some()).map(|(device, _)| device.whole()).collect();
     let mut told = guards.clone();
     let others = silent.iter().filter(|(device, since)| !device.minor && is_over(*since, PATIENCE));
-    let others: Vec<_> = others.filter(|(device, _)| told.insert(of(device))).copied().collect();
+    let others: Vec<_> = others.filter(|(device, _)| told.insert(device.whole())).copied().collect();
 
-    let parts =
-        |guard: &Uuid| -> Vec<_> { silent.iter().filter(|(device, _)| of(device) == *guard).copied().collect() };
+    let parts = |guard: &(Uuid, &str)| -> Vec<_> {
+        silent.iter().filter(|(device, _)| device.whole() == *guard).copied().collect()
+    };
     let guards = guards.iter().map(parts).filter(|parts| is_over(parts[0].1, PATIENCE_WITH_GUARDS));
     guards.map(|parts| without_guard(&parts, asked)).chain(together(&others, asked)).collect()
 }

@@ -19,9 +19,10 @@ use hub_client::{
         homes::AUTOMATIONS,
         house::{
             AUTOMATIC, AskGraph, AskPreview, AutomationState, ByHand, ChangeAppliance, ChangeDevice, Command, Contact,
-            ContactState, Device, DeviceDetails, DeviceKind, FinishImport, Graph, GraphColumn, HOUSE, InBackup,
+            ContactState, Day, Device, DeviceDetails, DeviceKind, FinishImport, Graph, GraphColumn, HOUSE, InBackup,
             InScene, Inside, LATER, Later, Link, Meaning, NewAppliance, OldAppliance, OldAutomation, OldKind,
-            OtherSystem, PreviewStep, SaveAutomation, SetRoomHeating, SetScene, UseDevice, inside_topic,
+            OtherSystem, PreviewStep, SaveAutomation, SetRoomHeating, SetScene, SetSchedule, UseDevice, WeeklyChange,
+            inside_topic,
         },
         plugins::{BuildPlugin, Step},
     },
@@ -187,6 +188,7 @@ async fn smart_home(door: Door, device: Uuid, asked: Arc<Mutex<Vec<Ask>>>, mut s
                     assert_eq!(service, "melcloud", "nothing else has a plugin");
                     json!([{ "username": "bob@example.com", "token": KEY }])
                 }
+                Ask::Called { .. } => json!([{ "name": "Heat pump", "called": "Attic pump", "room": "Attic" }]),
                 Ask::Guests { guests, .. } => {
                     let known = |guest: Guest| guest_now(guest.id, by_hand.get(&guest.id).cloned());
                     news(News::Guests { guests: guests.into_iter().map(known).collect() });
@@ -581,6 +583,29 @@ async fn a_room_keeps_its_temperature() {
     let wrong = SetScene { devices: vec![to(&heater, Command::to("level", 20.))], ..scene };
     assert!(words(emil.set_scene(None, &wrong).await.unwrap_err()).contains("cannot do “level”"));
 
+    // So does a weekly schedule, and it's gone when nothing is left in it.
+    let change = |at: &str, days: &[Day], command| WeeklyChange {
+        at: at.parse().unwrap(),
+        days: days.to_vec(),
+        to: vec![to(&heater, command)],
+    };
+    let (evening, morning) =
+        (change("22:00", &[], Command::new("off")), change("06:30", &[Day::Monday, Day::Friday], Command::new("on")));
+    let week = SetSchedule { device: heater.id, changes: vec![evening.clone(), morning.clone()] };
+    let made_week = emil.set_schedule(None, &week).await.unwrap().unwrap();
+    let in_order = SetSchedule { changes: vec![morning, evening.clone()], ..week };
+    assert_eq!(made_week.setup.as_ref(), Some(&in_order));
+    let inside = anna.automation(made_week.automation).await.unwrap();
+    assert!(inside.code.contains("at(\"06:30\", { on: [\"Monday\", \"Friday\"] })"), "{}", inside.code);
+    assert_eq!(anna.schedules().await.unwrap(), [made_week.clone()]);
+    let less = SetSchedule { changes: vec![evening], ..in_order };
+    let changed = anna.set_schedule(Some(made_week.automation), &less).await.unwrap();
+    assert_eq!(changed.unwrap().setup, Some(less.clone()));
+    let nothing = SetSchedule { changes: vec![], ..less };
+    assert_eq!(words(emil.set_schedule(None, &nothing).await.unwrap_err()), "Add a change to the schedule");
+    assert_eq!(emil.set_schedule(Some(made_week.automation), &nothing).await.unwrap(), None);
+    assert_eq!(emil.schedules().await.unwrap(), []);
+
     emil.delete_automation(made.automation).await.unwrap();
     assert!(emil.heating().await.unwrap().is_empty());
 }
@@ -733,7 +758,8 @@ async fn a_home_moves_here_from_home_assistant() {
     assert_eq!(links(now), [Link::Connected, Link::Unknown]);
     let added = emil.plugins().await.unwrap().added.remove(0);
     assert_eq!((added.account.as_deref(), &*added.secrets), (Some("bob@example.com"), &["token".to_owned()][..]));
-    when(&anna, "The heat pump", |device| device.name == "Heat pump" && device.value == Some(20.)).await;
+    let is_it = |device: &Device| device.name == "Attic pump" && device.room.as_deref() == Some("Attic");
+    when(&anna, "The heat pump", |device| is_it(device) && device.value == Some(20.)).await;
 
     // What it did there waits for somebody to set it up, and what nobody wants doesn't come back.
     let waiting = anna.waiting_automations().await.unwrap();

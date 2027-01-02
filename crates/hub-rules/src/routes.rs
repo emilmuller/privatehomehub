@@ -10,7 +10,7 @@ use hub_protocol::{
     house::{
         AskPreview, Automation, AutomationInside, AutomationTest, CheckAutomation, CheckedAutomation, FinishImport,
         HomeScene, ImportState, InBackup, NewImport, Preview, RoomHeating, SaveAutomation, SavedAutomation,
-        SetRoomHeating, SetScene, UseDevice, WaitingAutomation,
+        SetRoomHeating, SetScene, SetSchedule, UseDevice, WaitingAutomation, WeekSchedule,
     },
 };
 use hub_web::{Administrator, ApiError, Body, Gate, SignedIn};
@@ -37,6 +37,8 @@ pub fn router(gate: Gate, automations: Automations) -> Router {
         .route("/house/rooms/{id}/heating", put(heat))
         .route("/house/scenes", get(scenes).post(add_scene))
         .route("/house/scenes/{id}", put(change_scene))
+        .route("/house/schedules", get(schedules).post(add_schedule))
+        .route("/house/schedules/{id}", put(change_schedule))
         .route("/house/automations/old", get(waiting))
         .route("/house/automations/old/{id}", delete(dismiss))
         .route("/house/automations/old/{id}/set-up", post(set_up))
@@ -159,6 +161,28 @@ async fn change_scene(
     Body(new): Body<SetScene>,
 ) -> Reply<HomeScene> {
     Ok(Json(all.set_scene(&who, Some(id), new).await?))
+}
+
+async fn schedules(State(all): State<Automations>, Asks(who): Asks) -> Reply<Vec<WeekSchedule>> {
+    Ok(Json(all.schedules(&who).await?))
+}
+
+async fn add_schedule(
+    State(all): State<Automations>,
+    Asks(who): Asks,
+    Body(new): Body<SetSchedule>,
+) -> Reply<Option<WeekSchedule>> {
+    Ok(Json(all.set_schedule(&who, None, new).await?))
+}
+
+/// The id is that of its automation. Without any changes in it, the schedule is removed.
+async fn change_schedule(
+    State(all): State<Automations>,
+    Asks(who): Asks,
+    Path(id): Path<Uuid>,
+    Body(new): Body<SetSchedule>,
+) -> Reply<Option<WeekSchedule>> {
+    Ok(Json(all.set_schedule(&who, Some(id), new).await?))
 }
 
 /// Those of Home Assistant that nobody has set up here yet.

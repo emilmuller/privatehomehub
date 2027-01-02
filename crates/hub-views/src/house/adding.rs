@@ -46,7 +46,8 @@ pub fn new_device(adding: &Adding) -> String {
 pub fn added(adding: &Adding) -> (&'static str, String) {
     let name = new_device(adding);
     if adding.was_here {
-        let words = format!("{name}. Your home already knew it, so its name, room, history and automations are still there");
+        let words =
+            format!("{name}. Your home already knew it, so its name, room, history and automations are still there");
         return ("Device added again", words);
     }
     ("Device added", name)

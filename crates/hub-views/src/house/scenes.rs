@@ -4,7 +4,7 @@ use hub_protocol::house::{Command, Device, DeviceKind, InScene, Layout, SetScene
 use hub_words::Region;
 use uuid::Uuid;
 
-use super::{expect, how, measure, plain, rooms};
+use super::{expect, how, measure, parts, plain, rooms};
 
 /// More of them than this are too much to read at a glance.
 const NAMED: usize = 5;
@@ -82,7 +82,10 @@ pub fn to_add<'a>(all: &'a [Device], layout: &'a Layout, scene: &[Uuid]) -> Vec<
     let fits = |device: &&Device| !scene.contains(&device.id) && at_first(device).is_some();
     let of = |room: super::Room<'a>| {
         let name = room.id.and_then(|id| layout.room(id)).map(|room| layout.full_name(room));
-        (name.or_else(|| room.name.map(str::to_owned)), room.tiles.into_iter().filter(fits).collect::<Vec<_>>())
+        // The fan speed of a heat pump is below the heat pump.
+        let with_settings = |device: &'a Device| [device].into_iter().chain(parts(device, all).settings);
+        let devices = room.tiles.into_iter().flat_map(with_settings).filter(fits);
+        (name.or_else(|| room.name.map(str::to_owned)), devices.collect::<Vec<_>>())
     };
     rooms(all, layout, false).into_iter().map(of).filter(|(_, devices)| !devices.is_empty()).collect()
 }

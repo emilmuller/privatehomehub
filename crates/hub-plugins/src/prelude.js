@@ -106,6 +106,8 @@
         ask_for: (setting, why) => { throw Object.assign(new Asks(why), { setting }); },
         wait: seconds => hub('wait', { seconds }),
         today: () => hub('today', null),
+        local_time: at => hub('local_time', new Date(at).toISOString()),
+        moment: at => hub('moment', at),
         log: (...words) => hub('log', words.map(word => typeof word === 'string' ? word : json(word)).join(' ')),
     });
     globalThis.console = { log, info: log, warn: log, error: log, debug: log };

@@ -30,6 +30,7 @@ use hub_ui::{
     close_dialog, date_state, dialog_buttons, dialog_content, form_block, form_words, high, region, smooth, switch,
 };
 use hub_views::calendar::ahead::near;
+use hub_words::read_time;
 use jiff::{
     ZonedDateTime,
     civil::{Date, DateTime, Time},
@@ -896,22 +897,6 @@ fn understand(
 /// A time that shows how to write one.
 const EVENING: Time = Time::constant(18, 30, 0, 0);
 
-/// Such as `18:30`, `7.05`, `8` and `6:30 pm`.
-fn read_time(text: &str) -> Option<Time> {
-    let text = text.trim().to_lowercase().replace('.', ":").replace("a:m:", "am").replace("p:m:", "pm");
-    let half = [("am", 0), ("pm", 12)];
-    let half = half.into_iter().find_map(|(name, hours)| Some((text.strip_suffix(name)?.trim_end(), hours)));
-    let (clock, later) = half.map_or((text.as_str(), None), |(clock, hours)| (clock, Some(hours)));
-    let (hour, rest) = clock.split_once(':').unwrap_or((clock, "0"));
-    let hour: i8 = hour.trim().parse().ok()?;
-    let hour = match later {
-        None => hour,
-        Some(later) => (1..=12).contains(&hour).then_some(hour % 12 + later)?,
-    };
-    let minutes = rest.split(':').next()?;
-    Time::new(hour, minutes.trim().parse().ok()?, 0, 0).ok()
-}
-
 impl FormView {
     /// The first field, as the last row of a list, with what it understood at the end.
     fn in_a_line(&self, cx: &App) -> AnyElement {
@@ -1163,23 +1148,5 @@ mod tests {
         let list = |text| read(text).and_then(|known| known.list);
         assert_eq!(list("Water the plants").as_deref(), Some("tasks"));
         assert_eq!(list("Alice waters the plants"), None);
-    }
-
-    #[test]
-    fn times_are_read_the_way_people_write_them() {
-        for (text, hour, minute) in [
-            ("18:30", 18, 30),
-            ("8", 8, 0),
-            ("7.05", 7, 5),
-            ("18:30:00", 18, 30),
-            ("6:30 PM", 18, 30),
-            ("12 a.m.", 0, 0),
-            ("12pm", 12, 0),
-        ] {
-            assert_eq!(read_time(text), Some(Time::constant(hour, minute, 0, 0)), "{text}");
-        }
-        assert_eq!(read_time("soon"), None);
-        assert_eq!(read_time("25:00"), None);
-        assert_eq!(read_time("18 pm"), None);
     }
 }

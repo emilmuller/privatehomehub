@@ -1,6 +1,6 @@
 use hub_protocol::house::{
     AskPreview, Automation, AutomationInside, AutomationTest, CheckAutomation, CheckedAutomation, HomeScene, Preview,
-    RoomHeating, SaveAutomation, SavedAutomation, SetRoomHeating, SetScene, UseDevice,
+    RoomHeating, SaveAutomation, SavedAutomation, SetRoomHeating, SetScene, SetSchedule, UseDevice, WeekSchedule,
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -61,6 +61,26 @@ impl Session {
             None => self.post("/house/scenes", new).await,
             Some(id) => {
                 read(self.send(Method::PUT, &format!("/house/scenes/{id}"), |request| request.json(new)).await?).await
+            }
+        }
+    }
+
+    /// What happens with devices every week. Follow the same topics as for the automations.
+    pub async fn schedules(&self) -> Result<Vec<WeekSchedule>, Error> {
+        self.get("/house/schedules").await
+    }
+
+    /// Saves a new weekly schedule, or changes the one of this automation. It is removed if there is nothing left in it.
+    pub async fn set_schedule(
+        &self,
+        automation: Option<Uuid>,
+        new: &SetSchedule,
+    ) -> Result<Option<WeekSchedule>, Error> {
+        match automation {
+            None => self.post("/house/schedules", new).await,
+            Some(id) => {
+                let to = format!("/house/schedules/{id}");
+                read(self.send(Method::PUT, &to, |request| request.json(new)).await?).await
             }
         }
     }

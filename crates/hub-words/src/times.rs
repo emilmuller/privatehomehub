@@ -1,6 +1,6 @@
 use jiff::{
     Timestamp, ToSpan, ZonedDateTime,
-    civil::{Date, DateTime},
+    civil::{Date, DateTime, Time},
 };
 
 use crate::Region;
@@ -147,6 +147,22 @@ impl Region {
     }
 }
 
+/// What somebody has typed: `18:30`, `7.05`, `8` and `6:30 pm`.
+pub fn read_time(text: &str) -> Option<Time> {
+    let text = text.trim().to_lowercase().replace('.', ":").replace("a:m:", "am").replace("p:m:", "pm");
+    let half = [("am", 0), ("pm", 12)];
+    let half = half.into_iter().find_map(|(name, hours)| Some((text.strip_suffix(name)?.trim_end(), hours)));
+    let (clock, later) = half.map_or((text.as_str(), None), |(clock, hours)| (clock, Some(hours)));
+    let (hour, rest) = clock.split_once(':').unwrap_or((clock, "0"));
+    let hour: i8 = hour.trim().parse().ok()?;
+    let hour = match later {
+        None => hour,
+        Some(later) => (1..=12).contains(&hour).then_some(hour % 12 + later)?,
+    };
+    let minutes = rest.split(':').next()?;
+    Time::new(hour, minutes.trim().parse().ok()?, 0, 0).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use jiff::civil::date;
@@ -221,5 +237,23 @@ mod tests {
         let said = [today, date(2026, 12, 21), date(2026, 12, 18), date(2026, 12, 5), date(2025, 6, 1)];
         let names = said.map(|day| day_name(day, today));
         assert_eq!(names, ["Today", "Yesterday", "Friday", "Saturday 5 December", "1 June 2025"]);
+    }
+
+    #[test]
+    fn a_typed_time_is_understood() {
+        for (text, hour, minute) in [
+            ("18:30", 18, 30),
+            ("8", 8, 0),
+            ("7.05", 7, 5),
+            ("18:30:00", 18, 30),
+            ("6:30 PM", 18, 30),
+            ("12 a.m.", 0, 0),
+            ("12pm", 12, 0),
+        ] {
+            assert_eq!(read_time(text), Some(Time::constant(hour, minute, 0, 0)), "{text}");
+        }
+        for text in ["soon", "25:00", "18 pm"] {
+            assert_eq!(read_time(text), None, "{text}");
+        }
     }
 }

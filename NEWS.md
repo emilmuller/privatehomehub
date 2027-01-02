@@ -32,10 +32,13 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Automations can react when someone is in the house: motion, an opened door or a button press shows it, and nobody needs the app for that. For example, ask for “Send me a message if someone is there while we're on vacation”. Motion while your robot vacuum runs doesn't count.
 - Make your home look lived in while you're on vacation: the lamps that you choose go on and off as they did a week before. Just ask the assistant for it.
 - Automations can have a priority. For example, a light that goes on with motion can come before “away”. An automation that has no effect says which other one has priority.
-- A rule such as “off after 5 minutes without motion” is also right after a restart.
+- A rule such as “off after 5 minutes without motion” is also right after a restart. What should happen at a time of day, such as “heat at 06:30”, also happens if the hub is restarting at that moment.
 - An automation shows when it runs next, such as “Next run: Today at 23:00”.
 - Automations also work with devices that come from plugins, such as the heat pump or everything in Home Assistant, together with the Matter devices of your home.
-- Heat pumps from Mitsubishi Electric: add the plugin MELCloud in Settings, or MELCloud Home if your heat pump has one of the newer Wi-Fi adapters. You control temperature, mode, fan and airflow in Smart home, and see the outdoor temperature.
+- Heat pumps from Mitsubishi Electric: add the plugin MELCloud in Settings, or MELCloud Home if your heat pump has one of the newer Wi-Fi adapters. One page has everything the heat pump can do: temperature, mode, fan speed, airflow up and down and to the sides, presets, frost protection and holiday mode. You also see the outdoor temperature, the weather, the Wi-Fi signal, and what is wrong if the heat pump reports a fault.
+- Air conditioners and heat pumps from Home Assistant also show their fan speed, airflow and presets on one page.
+- Presets: when the heat pump is the way you like it, select “Save current settings” on its page and enter a name. One click brings all of it back, and automations can start it.
+- Weekly schedule for any device: select “Weekly schedule” on its page, such as to heat to 21° at 06:30 from Monday to Friday and to 18° at 22:00. You can change it by hand at any time in between.
 - If a connection such as MELCloud needs you to sign in again, administrators see it at the top of Smart home.
 - See what a change of an automation means before you rely on it: the hub replays the last 7 days with the history of your devices, and shows for each day when a lamp or the heating would have been on, before and after the change. You can compare every earlier version with the current one, and the assistant checks its own changes the same way.
 - Pages of the wiki can show an automation as it is right now, with its rules and its code. The page explains why you have it, and what it does is always up to date.

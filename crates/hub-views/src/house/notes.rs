@@ -69,7 +69,7 @@ const OLD_NEWS: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// One for each real device, because some have several parts.
 fn once_each(mut devices: Vec<&Device>) -> Vec<&Device> {
     let mut known = HashSet::new();
-    devices.retain(|device| device.details.inside.is_none_or(|inside| known.insert(inside)));
+    devices.retain(|device| known.insert(device.whole()));
     devices
 }
 
@@ -201,7 +201,7 @@ pub fn notes(all: &[Device], region: &Region) -> Vec<Note> {
 pub fn warmth(devices: &[&Device]) -> Option<(f64, String)> {
     let of = |is_sensor: bool| -> Vec<(f64, &str)> {
         let fits = |device: &&&Device| match device.kind {
-            DeviceKind::Sensor => is_sensor && device.what.as_deref() == Some("temperature") && !device.minor,
+            DeviceKind::Sensor => is_sensor && device.measures_warmth() && !device.minor,
             DeviceKind::Climate => !is_sensor && device.what.is_none() && !device.minor,
             _ => false,
         };
@@ -277,6 +277,8 @@ mod tests {
             device(json!({ "kind": "sensor", "what": "temperature", "room": "Kitchen", "value": 21, "unit": "°C" })),
             device(json!({ "kind": "sensor", "what": "temperature", "room": "Hall", "value": 22, "unit": "°C" })),
             device(json!({ "kind": "sensor", "what": "temperature", "room": "Kitchen", "value": -18, "unit": "°C" })),
+            device(json!({ "kind": "sensor", "what": "temperature", "room": "Hall", "value": 9, "unit": "°C",
+                "details": { "is_outside": true } })),
         ];
         let region = Region::from_locale("nb-NO");
         let notes = notes(&all, &region);

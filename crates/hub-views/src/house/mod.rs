@@ -1,6 +1,7 @@
 //! The devices at home: what they do, which room they are in, and what is worth knowing about all of them.
 
 mod adding;
+mod air;
 mod appliances;
 pub mod automations;
 pub mod electricity;
@@ -15,6 +16,8 @@ mod plugins;
 pub mod preview;
 mod rooms;
 pub mod scenes;
+pub mod schedules;
+mod whole;
 mod wishes;
 mod words;
 
@@ -24,6 +27,7 @@ use hub_protocol::house::{AUTOMATIC, Command, Device, DeviceKind, LATER, Later, 
 use uuid::Uuid;
 
 pub use adding::{AddStep, CodeKind, StepState, add_steps, added, grouped, kind_of_code, new_device};
+pub use air::{Air, Steps, mode_icon, step_now};
 pub use appliances::{TYPES, Type, appliances_before, effect, made_of, noun};
 pub use firmware::{about_update, how_far, share_done};
 pub use graph::{Mark, Range, Span, as_it_is, exactly, in_their_unit, marks, of_key, scale, yes_or_no};
@@ -32,6 +36,7 @@ pub use plugins::{how_it_is, notes_of_plugins};
 pub use rooms::{
     Over, Room, arranged, back, dragged, groups, ideas, name_beside, name_of_thing, place_in, rooms, things, with_ids,
 };
+pub use whole::{Parts, explained, main_of, name_within, parts, period};
 pub use wishes::{SETTLES, ToSend, Wishes};
 pub use words::{by_click, how, how_beside, icon, is_busy, level, measure, plain, question, says_nothing};
 

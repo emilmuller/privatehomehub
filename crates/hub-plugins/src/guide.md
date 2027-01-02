@@ -71,7 +71,8 @@ use rows or keep.
 - replace(table, rows): these are all there are. save(table, rows): changes the columns given and adds new rows.
   remove(table, keys). rows(table): what the plugin wrote before. Every row needs key, a text that stays the same.
 - keep(name, value) for tokens, also when a service gives out new ones. null forgets it.
-- wait(seconds), today() as '2026-12-31' where the home is, log(…) for you to read later.
+- wait(seconds), log(…) for you to read later. today() is '2026-12-31' where the home is, local_time(date) the clock there
+  as '2026-12-31T18:30:00', and moment('2026-12-31T18:30') turns that into an exact time such as '2026-12-31T17:30:00Z'.
 - throw new Error('The door is blocked') is for people to read. The hub tries again soon. try_later(3600, 'Weather Now
   received too many requests') does the same and says in how many seconds. Every other error counts as a mistake in the
   program.
@@ -91,8 +92,14 @@ save('devices', { key: 'lamp-1', name: 'Ceiling', room: 'Kitchen', kind: 'light'
   the battery of a sensor. reachable: false if it does not answer.
 - room: its name, if the other side knows it. floor: the name of the floor that the room is on, or { name, level } with 0
   for the ground floor. Both only count until someone at home says something else.
-- details: { least, most, step, modes, color: '#ffb46b', warmth, warmest, coolest (kelvin), title, by }.
+- details: { least, most, step, modes, color: '#ffb46b', warmth, warmest, coolest (kelvin), title, by, thing, period, says,
+  is_outside }. is_outside: true for a sensor that measures outdoors, so that it doesn't count for the room it's in.
+- thing: the same text for every row of one real device, such as its id. Its settings, scenes and sensors are then on the
+  page of the device itself, without the name of the device in theirs: 'Hall heat pump' has 'Hall heat pump fan speed'.
+  The app draws a picture for a setting with what: fan_speed (modes auto, 1 to 5), vertical_airflow (auto, 1 to 5,
+  swing) and horizontal_airflow (auto, left, left_center, center, right_center, right, wide, swing).
+- period: { from, until } while something is on for a while, such as a holiday mode. says: what the maker calls a fault.
 - can: which of these it understands: on, off, open, close, stop, lock, unlock, disarm, play, pause, next, previous,
-  run, start, dock, and with a value level, target, mode, warmth, color. careful: those of them that a person has to
-  confirm, such as unlock and opening a garage.
+  run, start, dock, and with a value level, target, mode, warmth, color, period ({ from, until }). careful: those of them
+  that a person has to confirm, such as unlock and opening a garage.
 - control does not have to write anything if keep_up hears about the change soon. Otherwise save the new state there.

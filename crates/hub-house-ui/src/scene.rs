@@ -22,9 +22,8 @@ use hub_ui::{
     form_block, form_name, form_words, on_off, open_dialog, region,
 };
 use hub_views::house::{
-    self,
+    self, parts,
     scenes::{as_in, at_first, before, how_in_scene, is_active, set, sets, to_add},
-    step,
 };
 use uuid::Uuid;
 
@@ -37,8 +36,8 @@ use crate::{
 };
 
 const WIDTH: f32 = 480.;
-/// The name of a scene that somebody is about to make.
-const EXAMPLE: &str = "Movie night";
+/// The name of a scene that somebody is about to make, and of one that is only for one device.
+const EXAMPLES: [&str; 2] = ["Movie night", "Warm evening"];
 
 /// Whether this person can make scenes, and the hub can keep them.
 pub fn may_make(cx: &mut App) -> bool {
@@ -67,6 +66,37 @@ pub fn edit(scene: HomeScene, window: &mut Window, cx: &mut App) {
     );
 }
 
+/// Opens the window for a scene with the way that one device is right now, such as the temperature, the fan speed and the
+/// airflow of a heat pump.
+pub fn open_for(device: &Device, window: &mut Window, cx: &mut App) {
+    let all = House::of(cx).read(cx).devices().unwrap_or_default();
+    let of_it = parts(device, &all).settings.into_iter().chain([device]).filter_map(at_first).collect::<Vec<_>>();
+    let room = device.room_id;
+    let form = move |window: &mut Window, cx: &mut App| {
+        cx.new(|cx| {
+            let mut form = Form::new(None, room, window, cx);
+            (form.devices, form.with_others, form.is_preset) = (of_it, false, true);
+            form.name.update(cx, |name, cx| name.set_placeholder(EXAMPLES[1], window, cx));
+            form
+        })
+    };
+    open_dialog("New preset", px(WIDTH), form, window, cx);
+}
+
+/// The scenes that set nothing but this device and what belongs to it.
+pub fn only_for(device: &Device, cx: &mut App) -> Vec<Device> {
+    let all = House::of(cx).read(cx).devices().unwrap_or_default();
+    let is_here = |id: Uuid| all.iter().any(|one| one.id == id && one.is_one_with(device));
+    let is_only_here = |scene: &HomeScene| {
+        scene
+            .setup
+            .as_ref()
+            .is_some_and(|setup| !setup.devices.is_empty() && setup.devices.iter().all(|one| is_here(one.device)))
+    };
+    let scenes = all.iter().filter(|scene| scene.kind == DeviceKind::Scene);
+    scenes.filter(|scene| of_device(scene, cx).is_some_and(|scene| is_only_here(&scene))).cloned().collect()
+}
+
 /// Asks first. The devices stay as they are.
 pub fn remove(automation: Uuid, name: &str, window: &mut Window, cx: &mut App) {
     let act = move |cx: &mut App| {
@@ -86,26 +116,36 @@ pub fn remove(automation: Uuid, name: &str, window: &mut Window, cx: &mut App) {
 
 /// All scenes of one place beside each other.
 pub fn scenes(devices: &[&Device]) -> Option<Div> {
-    let scenes = devices.iter().map(|device| Scene((*device).clone()));
-    (!devices.is_empty()).then(|| div().flex().flex_wrap().gap(px(10.)).children(scenes))
+    (!devices.is_empty()).then(|| named_scenes(devices.iter().map(|device| ((*device).clone(), device.name.clone()))))
+}
+
+/// The same with other names, such as without that of the device on whose page they are.
+pub fn named_scenes(scenes: impl IntoIterator<Item = (Device, String)>) -> Div {
+    let scenes = scenes.into_iter().map(|(device, name)| Scene { device, name });
+    div().flex().flex_wrap().gap(px(10.)).children(scenes)
 }
 
 /// One of them, with an icon that fits its name. Sparks say that it was done, because what it does can be in another room.
 #[derive(IntoElement)]
-struct Scene(Device);
+struct Scene {
+    device: Device,
+    name: String,
+}
 
 impl RenderOnce for Scene {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         const ICON: Pixels = px(34.);
-        let device = Rc::new(self.0);
+        let (device, name) = (Rc::new(self.device), self.name);
         let (style, id) = (cx.style(), named("scene", device.id));
         let c = &style.colors;
         let done = window.use_keyed_state((ElementId::from(id.clone()), "done"), cx, |_, _| 0_usize);
         let setup = of_device(&device, cx).and_then(|scene| scene.setup);
         let all = setup.as_ref().and_then(|_| House::of(cx).read(cx).devices()).unwrap_or_default();
-        let is_on = device.reachable && setup.as_ref().is_some_and(|scene| is_active(scene, &all));
+        // One that a plugin brings says so itself.
+        let is_active = setup.as_ref().map_or(device.is_on == Some(true), |scene| is_active(scene, &all));
+        let is_on = device.reachable && is_active;
         let says = setup.as_ref().map(|scene| sets(scene, &all, region())).filter(|says| !says.is_empty());
-        let sign = sign(&device.name, px(19.), window, cx);
+        let sign = sign(&name, px(19.), window, cx);
         let icon = div()
             .relative()
             .flex()
@@ -123,7 +163,7 @@ impl RenderOnce for Scene {
             cx.stop_propagation();
             menu(&opened, MenuOn::Tile, event.position(), window, cx);
         });
-        let (name, state) = (device.name.clone(), if is_on { ". Active" } else { "" });
+        let state = if is_on { ". Active" } else { "" };
         div()
             .id(id.clone())
             .group(id.clone())
@@ -208,6 +248,8 @@ struct Form {
     devices: Vec<Device>,
     /// Shows those as well that aren't in the scene.
     with_others: bool,
+    /// For one device and its settings.
+    is_preset: bool,
     is_saving: bool,
     trouble: Option<SharedString>,
 }
@@ -217,7 +259,7 @@ impl Form {
         let house = House::of(cx);
         cx.observe(&house, |_, _, cx| cx.notify()).detach();
         let setup = known.as_ref().and_then(|known| known.setup.clone()).unwrap_or_default();
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(EXAMPLE).default_value(setup.name.clone()));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(EXAMPLES[0]).default_value(setup.name.clone()));
         cx.subscribe_in(&name, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { .. } => this.save(window, cx),
             InputEvent::Change => cx.notify(),
@@ -237,6 +279,7 @@ impl Form {
             devices: devices.collect(),
             room: setup.room.or(room),
             with_others: known.is_none(),
+            is_preset: false,
             known,
             name,
             is_saving: false,
@@ -324,40 +367,50 @@ impl Form {
     /// One device, and what it will be like if it's in the scene.
     fn row(&self, device: &Device, in_scene: Option<&Device>, cx: &mut Context<Self>) -> Div {
         let id = device.id;
-        let shown = in_scene.unwrap_or(device);
-        let words = match in_scene {
-            Some(shown) => how_in_scene(shown, region()),
-            None => String::new(),
-        };
-        let option = FormOption::new(named("in-scene", id), device.name.clone())
-            .text(words)
-            .picture(signs::icon(shown).size(px(20.)).flex_none())
-            .ticked(in_scene.is_some())
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(id, cx)));
-        let Some(shown) = in_scene else { return div().child(option) };
+        let toggle = cx.listener(move |this: &mut Self, (): &(), _, cx| this.toggle(id, cx));
         let this = cx.weak_entity();
-        // Only what is chosen here changes, and not the device.
-        let acts: Acts = Rc::new(move |device, command, _, cx| {
+        let change = move |command: &Command, cx: &mut App| {
             _ = this.update(cx, |this, cx| {
-                if let Some(shown) = this.devices.iter_mut().find(|one| one.id == device.id) {
-                    set(shown, &command);
+                if let Some(shown) = this.devices.iter_mut().find(|one| one.id == id) {
+                    set(shown, command);
                     this.trouble = None;
                     cx.notify();
                 }
             });
-        });
-        let option = option.children(beside(shown, &acts, cx).map(|it| div().occlude().child(it)));
-        let style = cx.style();
-        let mut below: Vec<AnyElement> = Vec::new();
-        if shown.is_on == Some(true) && shown.kind != DeviceKind::Climate {
-            below.extend(controls::level(shown, &acts, &style).map(IntoElement::into_any_element));
-            if shown.kind == DeviceKind::Light {
-                below.extend(controls::light(shown, &acts));
-            }
-        }
-        let below = (!below.is_empty()).then(|| form_block().flex().flex_col().gap(px(14.)).children(below));
-        div().child(option).children(below.map(|below| div().id(named("sets", id)).child(below)))
+        };
+        to_set(device, device.name.clone(), in_scene, move |window, cx| toggle(&(), window, cx), change, cx)
     }
+}
+
+/// One device in a form, what it will be like if somebody has ticked it, and the controls to choose that. Only what is
+/// chosen here changes, and not the device.
+pub fn to_set(
+    device: &Device,
+    name: String,
+    chosen: Option<&Device>,
+    toggle: impl Fn(&mut Window, &mut App) + 'static,
+    change: impl Fn(&Command, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    let id = device.id;
+    let words = chosen.map(|shown| how_in_scene(shown, region())).unwrap_or_default();
+    let option = FormOption::new(named("in-scene", id), name)
+        .text(words)
+        .picture(signs::icon(chosen.unwrap_or(device)).size(px(20.)).flex_none())
+        .ticked(chosen.is_some())
+        .on_click(move |_, window, cx| toggle(window, cx));
+    let Some(shown) = chosen else { return div().child(option) };
+    let acts: Acts = Rc::new(move |_, command, _, cx| change(&command, cx));
+    let option = option.children(beside(shown, &acts, cx).map(|it| div().occlude().child(it)));
+    let mut below: Vec<AnyElement> = Vec::new();
+    if shown.is_on == Some(true) && shown.kind != DeviceKind::Climate {
+        below.extend(controls::level(shown, &acts, &cx.style()).map(IntoElement::into_any_element));
+        if shown.kind == DeviceKind::Light {
+            below.extend(controls::light(shown, &acts));
+        }
+    }
+    let below = (!below.is_empty()).then(|| form_block().flex().flex_col().gap(px(14.)).children(below));
+    div().child(option).children(below.map(|below| div().id(named("sets", id)).child(below)))
 }
 
 /// What stands at the end of the row: on and off, open and closed, the mode or the temperature.
@@ -381,22 +434,7 @@ fn beside(device: &Device, acts: &Acts, cx: &App) -> Option<AnyElement> {
         DeviceKind::Climate => {
             let is_off = device.mode.as_deref() == Some("off");
             let mode = controls::mode(device, acts).map(IntoElement::into_any_element);
-            let target = device.target.filter(|_| may("target") && !is_off).map(|target| {
-                let button = |key: &str, icon: &'static str, words: &'static str, turns: f64| {
-                    let (of, acts) = (device.clone(), acts.clone());
-                    Button::icon_only(named(key, device.id), Icon::Named(icon), words)
-                        .kind(Kind::Subtle)
-                        .on_click(move |_, window, cx| acts(&of, step(&of, turns), window, cx))
-                };
-                let words = house::measure(target, device.unit.as_deref(), region());
-                div()
-                    .flex()
-                    .items_center()
-                    .child(button("less", "minus", "Decrease", -1.))
-                    .child(div().text_strong(&cx.style()).child(words))
-                    .child(button("more", "add", "Increase", 1.))
-                    .into_any_element()
-            });
+            let target = (!is_off).then(|| controls::stepper(device, acts, cx)).flatten();
             Some(div().flex().items_center().gap(px(8.)).children(mode).children(target).into_any_element())
         }
         DeviceKind::Setting if device.can("mode") => controls::mode(device, acts).map(IntoElement::into_any_element),
@@ -453,12 +491,17 @@ impl Render for Form {
             });
         });
         let name = self.name.read(cx).value();
-        let sign = sign(if name.is_empty() { EXAMPLE } else { &name }, px(22.), window, cx);
+        let sign =
+            sign(if name.is_empty() { EXAMPLES[usize::from(self.is_preset)] } else { &name }, px(22.), window, cx);
         let sign = div().flex().flex_none().items_center().justify_center().size(px(34.)).child(sign);
         let about = FormGroup::new().child(form_name(sign, Field::new(&self.name, "Name"))).children(room);
         let groups = self.groups(cx);
         let words = match groups.is_empty() {
             true => "No device can be in a scene yet. Add a lamp, a smart plug or a thermostat",
+            false if self.is_preset => {
+                "Select what this preset sets. It starts with how the device is now, and nothing changes until you start \
+                the preset."
+            }
             false => {
                 "Select devices and choose how each of them will be. They start with how they are now, and only \
                 change when you start the scene."

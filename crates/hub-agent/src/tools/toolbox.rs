@@ -275,7 +275,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: HOUSE,
-        about: "lights, heating, locks and other devices: use, add, share, update, remove, scenes, find problems. Also plugins",
+        about: "lights, heating, locks and other devices: use, add, share, update, remove, find problems. Also plugins",
         tools: &[
             <house::UseDevices as Job>::NAME,
             <device::LookAtDevice as Job>::NAME,
@@ -283,6 +283,13 @@ const GROUPS: &[Group] = &[
             <plugin::UsePlugin as Job>::NAME,
             of(deeds::HOUSE),
         ],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: "rooms",
+        about: "rooms and floors, what keeps them warm, scenes, weekly schedules of devices",
+        tools: &[of(deeds::ROOMS)],
         guides: &[],
         kinds: &[],
     },

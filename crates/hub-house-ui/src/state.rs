@@ -13,7 +13,7 @@ use hub_client::{
     Session,
     protocol::house::{
         AUTOMATIONS, AUTOMATIONS_NOW, ChangeDevice, Command, Device, FLOORS, HOUSE, HomeScene, Layout, ROOMS, Room,
-        RoomHeating, UseDevice,
+        RoomHeating, UseDevice, WeekSchedule,
     },
 };
 use hub_ui::Sure;
@@ -31,6 +31,8 @@ pub struct House {
     heating: Loaded<Vec<RoomHeating>>,
     /// The scenes that people have made here. An older hub can't keep any.
     scenes: Loaded<Vec<HomeScene>>,
+    /// What happens every week. An older hub can't keep any of it.
+    schedules: Loaded<Vec<WeekSchedule>>,
     wishes: Wishes,
     trouble: HashMap<Uuid, SharedString>,
     /// What only private automations have, and which one it is. Known for as long as somebody looks at it.
@@ -50,12 +52,16 @@ impl House {
             let heating = Rc::new(Loaded::fetcher(|this: &mut Self| &mut this.heating, heating));
             let scenes = |session: hub_client::Session| async move { session.scenes().await };
             let scenes = Rc::new(Loaded::fetcher(|this: &mut Self| &mut this.scenes, scenes));
+            let schedules = |session: hub_client::Session| async move { session.schedules().await };
+            let schedules = Rc::new(Loaded::fetcher(|this: &mut Self| &mut this.schedules, schedules));
             heating(cx);
             scenes(cx);
-            let (heating_again, scenes_again) = (heating.clone(), scenes.clone());
+            schedules(cx);
+            let (heating_again, scenes_again, schedules_again) = (heating.clone(), scenes.clone(), schedules.clone());
             on_change(cx, &[AUTOMATIONS, ROOMS], move |_: &mut Self, cx| {
                 heating(cx);
                 scenes(cx);
+                schedules(cx);
             });
             // While the smart home isn't running, such as right after a start, the hub can't say it.
             on_change(cx, &[AUTOMATIONS_NOW], move |this: &mut Self, cx| {
@@ -65,12 +71,16 @@ impl House {
                 if !this.has_scenes() {
                     scenes_again(cx);
                 }
+                if this.schedules().is_none() {
+                    schedules_again(cx);
+                }
             });
             Self {
                 all: Loaded::Loading,
                 layout: Loaded::Loading,
                 heating: Loaded::Loading,
                 scenes: Loaded::Loading,
+                schedules: Loaded::Loading,
                 wishes: Wishes::default(),
                 trouble: HashMap::new(),
                 own: HashMap::new(),
@@ -164,6 +174,11 @@ impl House {
     /// The scene that this automation has.
     pub fn scene(&self, automation: Uuid) -> Option<&HomeScene> {
         self.scenes.ready()?.iter().find(|scene| scene.automation == automation)
+    }
+
+    /// What happens every week. None if the hub can't keep that.
+    pub fn schedules(&self) -> Option<&[WeekSchedule]> {
+        self.schedules.ready().map(Vec::as_slice)
     }
 
     /// What people call the room of a device.

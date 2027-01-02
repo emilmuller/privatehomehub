@@ -24,6 +24,7 @@ use crate::{
     automations::AllAutomations,
     history::Place,
     state::{House, act},
+    weekly,
 };
 
 const WIDTH: f32 = 400.;
@@ -35,24 +36,27 @@ pub(crate) fn upcoming(device: &Device, place: Place, cx: &mut App) -> Option<An
     // How fast a room gets warm only matters for what comes, or for whoever wants to know everything.
     let pace = device.details.pace.as_ref().filter(|_| !later.is_empty() || place == Place::Page);
     let can_plan = !plannable(device).is_empty();
-    if !can_plan && later.is_empty() && pace.is_none() {
+    let (weekly, every_week) = (weekly::list(device, cx), weekly::first(device, cx));
+    if !can_plan && later.is_empty() && pace.is_none() && weekly.is_none() && every_week.is_none() {
         return None;
     }
     let is_own = House::of(cx).read(cx).is_own(device.id);
     let rows: Vec<_> = later.iter().enumerate().map(|(index, later)| row(device, index, later, is_own, cx)).collect();
     let of = device.clone();
+    // Alone, they are more of the things that the device can do.
+    let is_alone = later.is_empty() && weekly.is_none() && place != Place::Page;
     let schedule = can_plan.then(|| {
         let schedule = Button::new("schedule", "Schedule a change").icon(Icon::Clock);
-        // Alone, it's one more of the things that the device can do.
-        let is_alone = later.is_empty() && place != Place::Page;
-        let schedule = schedule.on_click(move |_, window, cx| open(&of, window, cx));
-        div().flex().when(is_alone, |it| it.justify_center()).child(schedule)
+        schedule.on_click(move |_, window, cx| open(&of, window, cx))
     });
+    let has_buttons = schedule.is_some() || every_week.is_some();
+    let buttons = div().flex().flex_wrap().gap(px(8.)).when(is_alone, |it| it.justify_center());
+    let buttons = has_buttons.then(|| buttons.children(schedule).children(every_week));
     let cold = out_of_reach(device, region()).map(|words| Notice::new(Tone::Caution, "Not enough power").text(words));
     let pace = pace.map(|pace| div().text_caption(&style).child(warming(pace, region())));
     let title = (!rows.is_empty()).then(|| div().text_strong(&style).child("Upcoming"));
     let part = div().flex().flex_col().gap(px(8.)).children(title).children(rows).children(pace);
-    Some(part.children(cold).children(schedule).into_any_element())
+    Some(part.children(cold).children(buttons).children(weekly).into_any_element())
 }
 
 fn row(device: &Device, index: usize, later: &Later, is_own: bool, cx: &mut App) -> AnyElement {

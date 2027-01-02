@@ -7,12 +7,12 @@ use hub_protocol::{
     ai::Area,
     changes::{ChangedThing, How, Said},
     children::ChildArea,
-    house::{Command, Device, Floor, LATER, Later, Layout, Room, is_same},
+    house::{Command, Device, Floor, LATER, Later, Layout, Period, Room, is_same},
 };
-use jiff::tz::TimeZone;
+use jiff::{Timestamp, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{Failure, Job, Output, Request, Sent, Work, capital};
 use crate::{account::Account, backs::Back, clock};
@@ -45,7 +45,7 @@ struct Order {
     #[serde(rename = "do")]
     does: String,
     /// For level a number from 0 to 100, for target a number in its unit, for warmth kelvin, for color such as
-    /// #ffb46b, for mode one of its modes.
+    /// #ffb46b, for mode one of its modes, for period the start and the end, such as 2026-12-24T08:00/2027-01-02T18:00.
     #[serde(default)]
     to: Option<To>,
     /// Only for what should happen later, once: when, such as 2026-12-24T08:00. The hub then does it automatically, also if
@@ -118,6 +118,14 @@ fn called<'a, T>(
     Err(Failure(format!("There is no {what} called “{name}”{known}")))
 }
 
+/// A start and an end, with a slash between them.
+fn period(text: &str, zone: &TimeZone) -> Result<Period, Failure> {
+    let (from, until) =
+        text.split_once('/').ok_or_else(|| Failure("Give the start and the end with / between them".into()))?;
+    let at = |text: &str| clock::read(text.trim(), zone).map_err(Failure);
+    Ok(Period { from: Some(at(from)?), until: Some(at(until)?) })
+}
+
 /// Which devices should do what. Fails if one of them is not there or cannot do it, before anything happens.
 fn plan(all: &[Device], layout: &Layout, orders: &[Order], zone: &TimeZone) -> Result<Vec<(Device, Command)>, Failure> {
     let mut plan: Vec<(Device, Command)> = Vec::new();
@@ -125,6 +133,7 @@ fn plan(all: &[Device], layout: &Layout, orders: &[Order], zone: &TimeZone) -> R
         let to = match &order.to {
             None => Value::Null,
             Some(To::Number(number)) => (*number).into(),
+            Some(To::Text(text)) if is_same(&order.does, "period") => json!(period(text, zone)?),
             Some(To::Text(text)) => text.as_str().into(),
         };
         let at = order.at.as_ref().map(|at| clock::read(at, zone)).transpose().map_err(Failure)?;
@@ -201,6 +210,10 @@ fn way_back(device: &Device, command: &Command) -> Option<Vec<Command>> {
         "warmth" => to("warmth", device.details.warmth)?,
         "color" => vec![Command::to("color", device.details.color.clone()?)],
         "mode" => vec![Command::to("mode", device.mode.clone()?)],
+        "period" => match device.details.period {
+            Some(period) => vec![Command::to("period", json!(period))],
+            None => vec![Command::new("off")],
+        },
         LATER => return Some(plans_back(device, command)),
         _ => return None,
     };
@@ -260,6 +273,14 @@ pub(super) fn coming(device: &Device, zone: &TimeZone) -> Option<String> {
     };
     let all: Vec<String> = device.details.later.iter().map(one).collect();
     (!all.is_empty()).then(|| format!("Coming: {}", all.join(", ")))
+}
+
+/// How long something is on that has a start and an end, such as a holiday mode.
+fn in_period(device: &Device, zone: &TimeZone) -> Option<String> {
+    let Period { from, until } = device.details.period?;
+    let at = |at: Timestamp| zone.to_datetime(at).strftime("%Y-%m-%d %H:%M").to_string();
+    let parts = [from.map(|from| format!("from {}", at(from))), until.map(|until| format!("until {}", at(until)))];
+    Some(capital(&parts.into_iter().flatten().collect::<Vec<_>>().join(" ")))
 }
 
 async fn planned(work: &Work, input: &UseInput) -> Result<Vec<(Device, Command)>, Failure> {
@@ -364,7 +385,8 @@ impl Job for UseDevices {
             Err(why) => format!("{}: failed: {why}", device.name),
             Ok(()) => {
                 let device = now.iter().find(|known| known.id == device.id).unwrap_or(device);
-                [Some(describe(device)), coming(device, &zone)].into_iter().flatten().collect::<Vec<_>>().join(". ")
+                let parts = [Some(describe(device)), in_period(device, &zone), coming(device, &zone)];
+                parts.into_iter().flatten().collect::<Vec<_>>().join(". ")
             }
         });
         Ok(lines.collect::<Vec<_>>().join("\n").into())
@@ -440,7 +462,6 @@ fn all_by_room(all: &[Device], layout: &Layout) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use hub_protocol::house::DeviceKind;
-    use serde_json::json;
 
     use super::*;
 
@@ -554,6 +575,26 @@ mod tests {
         assert!(cancel(None, "open").is_err());
         let porch = order(&house, json!({ "devices": ["Porch"], "do": "off", "at": evening }));
         assert!(porch.unwrap_err().contains("create_schedule"));
+    }
+
+    #[test]
+    fn something_is_on_from_one_day_to_another() {
+        let mut house = house();
+        house[2].can.push("period".into());
+        let zone = TimeZone::get("Europe/Oslo").unwrap();
+        let order = |to: &str| {
+            let order = json!({ "devices": [house[2].name], "do": "period", "to": to });
+            plan(&house, &home(), &[Order::deserialize(order).unwrap()], &zone).map_err(|failure| failure.0)
+        };
+        let (device, command) = order("2099-12-24T08:00/2100-01-02T18:00").unwrap().remove(0);
+        assert_eq!(command.to, json!({ "from": "2099-12-24T07:00:00Z", "until": "2100-01-02T17:00:00Z" }));
+        assert!(order("2099-12-24T08:00").unwrap_err().contains('/'));
+        assert!(order("2100-12-24T08:00/2100-01-02T18:00").is_err(), "it ends before it starts");
+        let mut device = Device { can: vec!["period".into(), "off".into()], ..device };
+        assert_eq!(way_back(&device, &command), Some(vec![Command::new("off")]));
+        device.details.period = serde_json::from_value(command.to.clone()).unwrap();
+        assert_eq!(way_back(&device, &command), Some(vec![command]));
+        assert_eq!(in_period(&device, &zone).unwrap(), "From 2099-12-24 08:00 until 2100-01-02 18:00");
     }
 
     #[test]
