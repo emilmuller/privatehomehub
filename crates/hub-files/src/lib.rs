@@ -48,7 +48,7 @@ mod uploads;
 mod versions;
 mod wall;
 
-use std::{collections::HashSet, panic::AssertUnwindSafe, path::PathBuf, sync::Arc, time::Duration};
+use std::{panic::AssertUnwindSafe, path::PathBuf, sync::Arc, time::Duration};
 
 use futures::FutureExt;
 use hub_blobs::{Key, Store};
@@ -123,7 +123,7 @@ struct Inner {
     shared_otherwise: Notify,
     drive: drive::Shared,
     /// Uploads that are receiving or finishing right now, because two requests must not write to one file.
-    busy: parking_lot::Mutex<HashSet<Uuid>>,
+    uploads: uploads::InUse,
 }
 
 /// The models that look at pictures and listen to recordings. Each is downloaded once there is something for it.
@@ -189,14 +189,15 @@ impl Files {
             home_changed: Notify::new(),
             shared_otherwise: Notify::new(),
             drive: Default::default(),
-            busy: Default::default(),
+            uploads: Default::default(),
         })))
     }
 
     /// Everything that happens in the background, for as long as the hub runs.
     pub async fn work(self) {
         const MINUTE: Duration = Duration::from_secs(60);
-        let (calm, never) = (Some(&self.0.live), Notify::new());
+        let (calm, never) = (For::Nobody(&self.0.live), Notify::new());
+        let news = For::WhoeverChanges(&self.0.live);
         tokio::join!(
             async {
                 let (changed, changes) = tokio::sync::mpsc::unbounded_channel();
@@ -209,7 +210,7 @@ impl Files {
             self.hear_from_homes(),
             hub_talk::work(self.clone()),
             // Whoever adds photos waits for these.
-            repeat(None, "Creating previews", 10 * MINUTE, &self.0.new_pictures, || async {
+            repeat(For::People, "Creating previews", 10 * MINUTE, &self.0.new_pictures, || async {
                 // Only pictures wait for a preview, and everything new comes past here.
                 self.0.new_documents.notify_one();
                 self.0.new_texts.notify_one();
@@ -223,11 +224,11 @@ impl Files {
                 self.look_at_pictures()
             }),
             repeat(calm, "Recognizing people", 10 * MINUTE, &self.0.new_faces, || self.recognise_people()),
-            repeat(calm, "Processing documents", 10 * MINUTE, &self.0.new_documents, || self.take_documents_apart()),
-            repeat(calm, "Reading files", 10 * MINUTE, &self.0.new_texts, || self.read_texts()),
+            repeat(news, "Processing documents", 10 * MINUTE, &self.0.new_documents, || self.take_documents_apart()),
+            repeat(news, "Reading files", 10 * MINUTE, &self.0.new_texts, || self.read_texts()),
             repeat(calm, "Transcribing recordings", 10 * MINUTE, &self.0.new_sounds, || self.listen_to_sounds()),
-            repeat(calm, "Organizing photos", 10 * MINUTE, &self.0.new_order, || self.keep_order()),
-            repeat(calm, "Backing up the databases", MINUTE, &self.0.home_changed, || self.update_homes()),
+            repeat(news, "Organizing photos", 10 * MINUTE, &self.0.new_order, || self.keep_order()),
+            repeat(news, "Backing up the databases", MINUTE, &self.0.home_changed, || self.update_homes()),
             repeat(calm, "Emptying the trash", 60 * MINUTE, &never, || self.sweep()),
             repeat(calm, "Removing previews from other homes", 60 * MINUTE, &self.0.shared_otherwise, || self
                 .tidy_kept()),
@@ -235,17 +236,31 @@ impl Files {
     }
 }
 
-/// Does something now, whenever there is news, and after a while in any case, in case it failed before. With `calm`, it is
-/// something that nobody waits for, so people go first.
-async fn repeat<F>(calm: Option<&Live>, what: &str, pause: Duration, news: &Notify, work: impl Fn() -> F)
+/// Who waits for something that the hub does in the background. The others go first, see [`Live::let_people_go_first`].
+#[derive(Clone, Copy)]
+enum For<'a> {
+    People,
+    /// They look for what comes out of it in the next moment. Otherwise, it is only there in case it failed before.
+    WhoeverChanges(&'a Live),
+    Nobody(&'a Live),
+}
+
+/// Does something now, whenever there is news, and after a while in any case, in case it failed before.
+async fn repeat<F>(is_for: For<'_>, what: &str, pause: Duration, news: &Notify, work: impl Fn() -> F)
 where
     F: Future<Output = Result<()>> + Send,
 {
     // Repeating the same complaint every minute would hide everything else.
     let mut last = None;
+    let mut is_news = false;
     loop {
-        if let Some(live) = calm {
-            live.let_people_go_first().await;
+        match is_for {
+            For::WhoeverChanges(live) if !is_news => tokio::select! {
+                () = live.let_people_go_first() => {}
+                () = news.notified() => {}
+            },
+            For::Nobody(live) => live.let_people_go_first().await,
+            For::People | For::WhoeverChanges(_) => {}
         }
         // A picture that makes one of these crash must not take the others along.
         let error = match AssertUnwindSafe(async { work().await }).catch_unwind().await {
@@ -256,6 +271,6 @@ where
             tracing::error!("{what} failed: {error}");
         }
         last = error;
-        let _ = tokio::time::timeout(pause, news.notified()).await;
+        is_news = tokio::time::timeout(pause, news.notified()).await.is_ok();
     }
 }

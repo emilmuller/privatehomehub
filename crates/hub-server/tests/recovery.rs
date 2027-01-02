@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use common::{TestHub, family, family_with_leo, password_link, people::Person, refusal, role};
 use hub_client::{
@@ -47,6 +47,8 @@ impl Accounts {
 
     async fn another_hour_goes_by(&self) {
         self.vault.count_recovery_hour().await.unwrap();
+        // The hub didn't count this one itself, so for a moment it still says what it has read before.
+        tokio::time::sleep(Duration::from_millis(2200)).await;
     }
 }
 

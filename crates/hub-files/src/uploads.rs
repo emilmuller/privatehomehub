@@ -1,12 +1,19 @@
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    sync::Arc,
+};
+
 use bytes::Bytes;
-use futures::{Stream, TryStreamExt, stream};
+use futures::{Stream, StreamExt, TryStreamExt, stream};
 use hub_blobs::BlobId;
 use hub_index::Touch;
 use hub_protocol::{
     Audience, Destination, File, FileKind, Kept, NewUpload, Replaces, SameName, UploadState, free_name,
 };
 use jiff_sqlx::ToSqlx;
+use parking_lot::Mutex;
 use sqlx::{PgConnection, types::Json};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::{
@@ -17,24 +24,53 @@ use crate::{
     versions::{Replaced, keep_version},
 };
 
-/// Marks an upload as in use until dropped.
-struct Busy<'a>(&'a Files, Uuid);
+/// The uploads that a request is working on right now.
+#[derive(Default)]
+pub(crate) struct InUse {
+    /// Each with whoever asks for it in the meantime.
+    uploads: Mutex<HashMap<Uuid, Arc<Notify>>>,
+    /// One of them is free again.
+    freed: Notify,
+}
 
-impl Drop for Busy<'_> {
+impl InUse {
+    pub(crate) fn ids(&self) -> Vec<Uuid> {
+        self.uploads.lock().keys().copied().collect()
+    }
+
+    /// Nobody else works on this upload until the answer is dropped. An app that lost the connection or was closed goes on
+    /// with a new request, while the hub may still be at the last one. What the app said there counts, so this waits until
+    /// it is done.
+    async fn reserve(&self, upload: Uuid) -> Reserved<'_> {
+        loop {
+            let freed = self.freed.notified();
+            match self.uploads.lock().entry(upload) {
+                Entry::Vacant(free) => {
+                    let wanted = free.insert(Arc::default()).clone();
+                    return Reserved { all: self, upload, wanted };
+                }
+                Entry::Occupied(taken) => taken.get().notify_one(),
+            }
+            freed.await;
+        }
+    }
+}
+
+struct Reserved<'a> {
+    all: &'a InUse,
+    upload: Uuid,
+    /// Another request waits for it.
+    wanted: Arc<Notify>,
+}
+
+impl Drop for Reserved<'_> {
     fn drop(&mut self) {
-        self.0.0.busy.lock().remove(&self.1);
+        self.all.uploads.lock().remove(&self.upload);
+        self.all.freed.notify_waiters();
     }
 }
 
 impl Files {
-    fn reserve(&self, upload: Uuid) -> Result<Busy<'_>> {
-        if self.0.busy.lock().insert(upload) {
-            Ok(Busy(self, upload))
-        } else {
-            Err(FilesError::BadRequest("This file is already being uploaded".into()))
-        }
-    }
-
     pub async fn begin_upload(&self, viewer: &Viewer, mut new: NewUpload) -> Result<UploadState> {
         new.name = clean_file_name(&new.name)?;
         if new.history.is_none() && self.goes_elsewhere(&new).await? {
@@ -299,10 +335,12 @@ impl Files {
 
     /// How much has arrived.
     pub async fn upload_offset(&self, viewer: &Viewer, id: Uuid) -> Result<u64> {
+        let _reserved = self.0.uploads.reserve(id).await;
         let (name, _) = self.upload(viewer, id).await?;
         Ok(self.0.store.upload_len(&name).await?)
     }
 
+    /// Takes in the next piece and says how much has arrived.
     pub async fn receive<E: std::fmt::Display>(
         &self,
         viewer: &Viewer,
@@ -310,8 +348,8 @@ impl Files {
         offset: u64,
         content: impl Stream<Item = Result<Bytes, E>>,
     ) -> Result<u64> {
+        let reserved = self.0.uploads.reserve(id).await;
         let (name, request) = self.upload(viewer, id).await?;
-        let _busy = self.reserve(id)?;
         let mut left = request.size.saturating_sub(offset);
         let content =
             content.map_err(|e| hub_blobs::Error::Io(std::io::Error::other(e.to_string()))).and_then(|bytes| {
@@ -324,19 +362,22 @@ impl Files {
                 };
                 std::future::ready(result)
             });
+        // Whoever asks for the same upload has given up on this request. A phone that lost its network can't say so, and the
+        // rest would never come.
+        let content = content.take_until(reserved.wanted.notified());
         Ok(self.0.store.append(&name, offset, content).await?)
     }
 
     pub async fn finish_upload(&self, viewer: &Viewer, id: Uuid) -> Result<File> {
-        let (name, request) = self.upload(viewer, id).await?;
-        if request.history.is_none() && self.goes_elsewhere(&request).await? {
-            let file = {
-                let _busy = self.reserve(id)?;
-                self.pass_upload_on(request, self.0.store.upload_file(&name).await?).await?
-            };
-            // It is over there now, and nothing of it stays here.
-            self.cancel_upload(viewer, id).await?;
-            return Ok(file);
+        {
+            let _reserved = self.0.uploads.reserve(id).await;
+            let (name, request) = self.upload(viewer, id).await?;
+            if request.history.is_none() && self.goes_elsewhere(&request).await? {
+                let file = self.pass_upload_on(request, self.0.store.upload_file(&name).await?).await?;
+                // It is over there now, and nothing of it stays here.
+                self.drop_upload(id, &name).await?;
+                return Ok(file);
+            }
         }
         let item = self.keep_upload(viewer, id, None).await?;
         self.file(viewer, item).await
@@ -344,8 +385,8 @@ impl Files {
 
     /// Seals what has arrived and makes it a file, or the new content of the file `instead_of`.
     pub(crate) async fn keep_upload(&self, viewer: &Viewer, id: Uuid, instead_of: Option<Uuid>) -> Result<Uuid> {
+        let _reserved = self.0.uploads.reserve(id).await;
         let (name, mut request) = self.upload(viewer, id).await?;
-        let _busy = self.reserve(id)?;
         let audience = viewer.audience(request.space)?;
         let instead_of = instead_of.or(request.replaces.as_ref().map(|replaces| replaces.file));
         if let Some(replaces) = &request.replaces {
@@ -487,9 +528,13 @@ impl Files {
     }
 
     pub async fn cancel_upload(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
+        let _reserved = self.0.uploads.reserve(id).await;
         let (name, _) = self.upload(viewer, id).await?;
-        let _busy = self.reserve(id)?;
-        self.0.store.cancel_upload(&name).await?;
+        self.drop_upload(id, &name).await
+    }
+
+    async fn drop_upload(&self, id: Uuid, name_there: &str) -> Result<()> {
+        self.0.store.cancel_upload(name_there).await?;
         sqlx::query("delete from uploads where id = $1").bind(id).execute(&self.0.pool).await?;
         Ok(())
     }
@@ -522,4 +567,32 @@ async fn unchanged(tx: &mut PgConnection, audience: Uuid, replaces: &Replaces) -
     .fetch_optional(tx)
     .await?;
     now.map(|(name, parent)| Now { name, parent }).ok_or(FilesError::Conflict)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::time::timeout;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_new_request_goes_on_when_the_last_one_has_ended() {
+        let (uploads, upload) = (InUse::default(), Uuid::now_v7());
+        let last = uploads.reserve(upload).await;
+        let new = async {
+            drop(uploads.reserve(upload).await);
+            drop(uploads.reserve(upload).await);
+        };
+        let last = async {
+            // It is asked to end, and others don't wait for it.
+            last.wanted.notified().await;
+            drop(uploads.reserve(Uuid::now_v7()).await);
+            assert_eq!(uploads.ids(), [upload]);
+            drop(last);
+        };
+        timeout(Duration::from_secs(5), futures::future::join(new, last)).await.unwrap();
+        assert!(uploads.ids().is_empty());
+    }
 }

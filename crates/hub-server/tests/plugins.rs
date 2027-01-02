@@ -213,6 +213,9 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     let mut reader = hub.home().await;
     let mut reading = reader.begin().await.unwrap();
     sqlx::query("select from house_devices").execute(&mut *reading).await.unwrap();
+    // His own pages, lists and calendars are made when something needs them for the first time.
+    emil.screens().await.unwrap();
+    emil.calendars().await.unwrap();
     let mut news = Box::pin(emil.changes());
     // The first thing it says is that anything can be different.
     assert!(news.next().await.unwrap().topics.is_none());

@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    pin::pin,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -134,14 +135,10 @@ impl Index {
             let mut error = None;
             // One step each, so that nobody waits until the mail of somebody else is in.
             for audience in busy {
-                if !self.has_news(audience) {
-                    live.let_people_go_first().await;
-                    // Somebody may have changed something meanwhile, and wants to find that.
-                    for audience in self.with_news() {
-                        if let Err(wrong) = self.step(audience, true).await {
-                            error = Some(format!("{wrong:#}"));
-                        }
-                    }
+                if !self.has_news(audience)
+                    && let Err(wrong) = self.let_people_go_first(live).await
+                {
+                    error = Some(format!("{wrong:#}"));
                 }
                 if let Err(wrong) = self.step(audience, false).await {
                     error = Some(format!("{wrong:#}"));
@@ -154,6 +151,21 @@ impl Index {
                 tokio::time::sleep(AGAIN).await;
             }
             last = error;
+        }
+    }
+
+    /// Except with what they have just changed, because they want to find that.
+    async fn let_people_go_first(&self, live: &Live) -> anyhow::Result<()> {
+        let mut done = Ok(());
+        let mut all_have_their_answer = pin!(live.let_people_go_first());
+        loop {
+            for audience in self.with_news() {
+                done = done.and(self.step(audience, true).await.map(drop));
+            }
+            tokio::select! {
+                () = &mut all_have_their_answer => return done,
+                () = self.0.news.notified() => {}
+            }
         }
     }
 

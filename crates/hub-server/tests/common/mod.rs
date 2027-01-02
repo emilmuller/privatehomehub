@@ -364,7 +364,15 @@ pub async fn books(hub: &TestHub, user: Uuid) -> PgConnection {
 /// One of the databases that every account has for itself.
 pub async fn database(hub: &TestHub, kind: &str, user: Uuid) -> PgConnection {
     let name = format!("{kind}_{}", &user.simple().to_string()[18..]);
-    let password = std::fs::read_to_string(hub.folder.path().join(format!("secrets/database-{name}"))).unwrap();
+    let secret = hub.folder.path().join(format!("secrets/database-{name}"));
+    // After a start, the apps of people go first.
+    for _ in 0..400 {
+        if secret.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let password = std::fs::read_to_string(secret).unwrap();
     let options = sees(hub.folder.path(), Uuid::nil()).username(&name).password(&password).database(&name);
     let mut connection = connect(&options).await;
     // The hub may still be making the tables. This is the last one.

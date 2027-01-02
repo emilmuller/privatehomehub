@@ -158,16 +158,26 @@ fn nobody_knows_what_was_while_it_was_gone() {
 /// Whoever switches the computer off doesn't ask first.
 #[test]
 fn survives_a_power_cut() {
-    let folder = tempfile::tempdir().unwrap();
-    let (path, copy) = (folder.path().join("history"), folder.path().join("after the power cut"));
+    const CUT: &str = "HISTORY_BEFORE_THE_POWER_CUT";
     let (series, all) = (series("odd", Kind::Holds), odd(3000));
-    let history = History::open(&path).unwrap();
-    for moment in &all {
-        history.record(&series, moment.at, moment.reading.clone());
+    if let Some(path) = std::env::var_os(CUT) {
+        let history = History::open(path.as_ref()).unwrap();
+        for moment in &all {
+            history.record(&series, moment.at, moment.reading.clone());
+        }
+        history.flush();
+        // Nothing is closed.
+        std::process::exit(0);
     }
-    history.flush();
-    std::fs::copy(&path, &copy).unwrap();
-    check(&History::open(&copy).unwrap(), &series, &all);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("history");
+    let this = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "survives_a_power_cut"])
+        .env(CUT, &path)
+        .output()
+        .unwrap();
+    assert!(this.status.success(), "{this:?}");
+    check(&History::open(&path).unwrap(), &series, &all);
 }
 
 #[test]
