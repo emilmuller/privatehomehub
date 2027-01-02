@@ -2,7 +2,14 @@
 //! no new mail, or no backup, until somebody restarts the hub, and only the log would say why. If beginning again does not
 //! help, whoever runs the hub sees a notice.
 
-use std::{collections::BTreeMap, panic::AssertUnwindSafe, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    future::poll_fn,
+    panic::AssertUnwindSafe,
+    pin::pin,
+    sync::Arc,
+    time::Duration,
+};
 
 use futures::{FutureExt, future::join_all};
 use hub_live::{Live, To};
@@ -28,6 +35,9 @@ const WELL: Duration = Duration::from_secs(10 * 60);
 const TOO_MANY: usize = 3;
 /// Nobody waits longer for something that is in the middle of a calculation.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// Whoever calculates for more than `MUCH` of such a time is in the log.
+const A_WHILE: Duration = Duration::from_secs(60);
+const MUCH: Duration = Duration::from_secs(15);
 
 /// Jobs that end together.
 pub struct Jobs {
@@ -65,7 +75,7 @@ impl Jobs {
                 sleep(pause).await;
             }
         };
-        self.running.push(tokio::spawn(working.instrument(job)));
+        self.running.push(tokio::spawn(noting_work(working).instrument(job)));
     }
 
     /// Returns when none of them does anything any more.
@@ -75,6 +85,28 @@ impl Jobs {
             tracing::warn!("Some work in the background is still going on");
         }
     }
+}
+
+/// Does this work, and notes when it takes much of the processor. So whoever wonders why the hub was busy at night finds
+/// out in the log which part it was.
+async fn noting_work<T>(work: impl Future<Output = T>) -> T {
+    let mut work = pin!(work);
+    let (mut since, mut until, mut busy) = (Instant::now(), Instant::now(), Duration::ZERO);
+    poll_fn(|cx| {
+        let begins = Instant::now();
+        if begins - since >= A_WHILE {
+            if busy >= MUCH {
+                let (busy, all) = (busy.as_secs(), (until - since).as_secs());
+                tracing::info!("Took much of the processor: {busy} s of work within {all} s");
+            }
+            (since, busy) = (begins, Duration::ZERO);
+        }
+        let done = work.as_mut().poll(cx);
+        until = Instant::now();
+        busy += until - begins;
+        done
+    })
+    .await
 }
 
 /// Which parts of the hub crash again and again. Cheap to clone.
