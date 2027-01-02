@@ -551,12 +551,13 @@ impl Drive {
         let Place::File(item) = self.find(path).await? else { return Ok(()) };
         let time = Timestamp::try_from(time).map_err(|_| FilesError::BadRequest("This time is invalid".into()))?;
         // For a photo it only counts if the camera did not write down when it was taken, which shows as the moment it
-        // arrived.
+        // arrived. If somebody has put it into a month, it is from the start of that month until here, and stays in it.
         sqlx::query(
             "update items i set taken_at = case when is_unknown then $2 else taken_at end,
                  edited_at = case when edited_at is not null then $2 end
              from (select id, kind = 'file' or taken_at between added_at - interval '1 minute'
-                                                            and added_at + interval '1 minute' as is_unknown
+                                                            and added_at + interval '1 minute'
+                              or taken_at = date_trunc('month', $2, 'UTC') as is_unknown
                    from items where id = $1) o
              where i.id = o.id and (is_unknown or edited_at is not null)",
         )

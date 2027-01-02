@@ -7,6 +7,7 @@ use hub_client::protocol::{
     Audience,
     apps::{Access, Allowed},
 };
+use jiff::Timestamp;
 use reqwest::{Client, Method, Response, StatusCode};
 
 fn allowed(access: Access, private: bool) -> Allowed {
@@ -125,12 +126,21 @@ async fn files_as_a_drive() {
     // Photos are sorted by month, and nothing else can be put there.
     let mut photo = std::io::Cursor::new(Vec::new());
     image::RgbImage::new(40, 30).write_to(&mut photo, image::ImageFormat::Png).unwrap();
-    let headers = [("x-oc-mtime", "1561975200")];
-    let sent = drive.send("PUT", "Photos%20(Everyone%20at%20home)/2026-12/lake.png", &headers, photo.get_ref()).await;
-    assert_eq!(sent.status(), StatusCode::CREATED);
+    let now = Timestamp::now().strftime("%Y-%m").to_string();
+    let put = async |path: &str, time: &str| {
+        let path = format!("Photos%20(Everyone%20at%20home)/{path}");
+        let sent = drive.send("PUT", &path, &[("x-oc-mtime", time)], photo.get_ref()).await;
+        assert_eq!(sent.status(), StatusCode::CREATED, "{path}");
+    };
+    put(&format!("{now}/lake.png"), "1561975200").await;
     assert!(drive.list("Photos%20(Everyone%20at%20home)/").await.contains("2019-07"));
     assert!(drive.list("Photos%20(Everyone%20at%20home)/2019-07/").await.contains("lake.png"));
     assert_eq!(emil.wall().await.unwrap().len(), 1);
+    // What somebody puts into another month stays there, on its own day if that is in this month.
+    put("2018-05/sea.png", "1526810400").await;
+    put("2018-05/hill.png", "1561975200").await;
+    let may = drive.list("Photos%20(Everyone%20at%20home)/2018-05/").await;
+    assert!(may.contains("sea.png") && may.contains("20 May 2018") && may.contains("hill.png"), "{may}");
     assert_eq!(drive.put("Photos%20(Everyone%20at%20home)/list.txt", b"x").await, StatusCode::FORBIDDEN);
 
     // A folder with everything in it, copied to where only one person sees it, and deleted into the trash.

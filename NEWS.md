@@ -92,6 +92,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Browser access: what you do in a browser can't let anyone in permanently. Roles, AI models, where backups are stored and sharing a device with another app can now only be changed in the app.
 - In a browser, the background and photos are as sharp as your screen allows.
 - After your hub restarts, the assistant and some parts of Home are ready sooner.
+- When you copy a photo without a date of its own into an earlier month on the network drive, it keeps the day of the file.
 
 ## 0.4.0
 
