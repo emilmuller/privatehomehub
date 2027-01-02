@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
 import {
-  ago, celsius, computed, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
+  ago, celsius, computed, degrees, devices, fahrenheit, keep, Mode, observable, percent, unknown, whenever, Light, Plug, PowerMeter, Thermostat,
   Button, ColorLight, DimmableLight, Heater, MultiMode, RoomThermostat, Switch, toggleAll, watts, Temperature, type TemperatureSensor,
   type BatteryPowered, type Borrowed, type ContactSensor, Device, electricity, expect, presence, tell, test as aTest, time, weather,
 } from "../src/index.ts";
@@ -841,5 +841,48 @@ test("new prices change what is still to come, and not how long something runs",
     context.mock.timers.tick(HOUR);
   }
   assert.deepEqual(on, [0, 3, 4, 5]);
+  setElectricity({ prices: [] });
+});
+
+test("a room saves while electricity is expensive, and stores warmth before that", (context) => {
+  const HOUR = 3_600_000;
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 23 * HOUR });
+  const plug = (id: string) => ({ id, name: id, as: id, rows: [row(`${id}/1`, id, "switch", { what: "outlet", is_on: false, can: ["on", "off"] })] });
+  hear([plug("heater"), plug("fan"), { id: "sensor", name: "Sensor", as: "sensor", rows: [row("sensor/1", "Sensor", "sensor", { what: "temperature", value: 20, unit: "°C" })] }]);
+  const sensors = [deviceAs("sensor") as TemperatureSensor];
+  const [heatWith, coolWith] = [[deviceAs("heater") as Switch], [deviceAs("fan") as Switch]];
+  const { living, usual } = run("living", () => {
+    const living = new RoomThermostat("Living room", { sensors, heatWith, coolWith, saveWhenExpensive: degrees(1) });
+    keep(living.targetTemperature, () => (time.isBetween("06:00", "22:00") ? celsius(21) : celsius(18)));
+    return { living, usual: new RoomThermostat("Hall", { sensors, heatWith, target: celsius(19) }) };
+  });
+  const targets = (hours: number) => {
+    const found: number[] = [];
+    for (let hour = 0; hour < hours; hour++) {
+      found.push(living.becauseOfPrice().valueOf());
+      context.mock.timers.tick(HOUR);
+    }
+    return found;
+  };
+  // Nobody knows the prices.
+  assert.deepEqual(targets(24), Array(24).fill(0));
+
+  const day = [2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 2, 2, 2, 2, 2, 2, 2, 5, 5, 5, 2, 2, 2, 2];
+  const prices = (from: number) => day.map((price, index) => ({ from: (from + index) * HOUR, until: (from + index + 1) * HOUR, price }));
+  setElectricity({ currency: "NOK", prices: [...prices(47), ...prices(71), ...prices(95)] });
+  const saves = [0, 0, 0, 0, 0, 0, 1, 1, -1, -1, 0, 0, 0, 0, 0, 1, 1, -1, -1, -1, 0, 0, 0, 0];
+  assert.deepEqual(targets(24), saves);
+  living.mode.set("cool");
+  assert.deepEqual(targets(9), saves.slice(0, 9).map((saved) => (saved ? -saved : 0)));
+  living.mode.set("heat");
+  assert.deepEqual([living.becauseOfPrice().valueOf(), living.activeTarget().celsius, usual.activeTarget().celsius], [-1, 20, 19]);
+  const shown = (name: string) => published.get(`living/${name}`)!;
+  assert.deepEqual([shown("living").target, shown("living").details.by_price, shown("usual").details.by_price], [21, -1, undefined]);
+
+  // Somebody is cold now. They get what they set, until the price is another one.
+  living.targetTemperature.set(celsius(23));
+  assert.deepEqual([living.activeTarget().celsius, living.becauseOfPrice().valueOf()], [23, 0]);
+  context.mock.timers.tick(6 * HOUR);
+  assert.deepEqual(targets(4), [1, 1, -1, -1]);
   setElectricity({ prices: [] });
 });

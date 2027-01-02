@@ -43,6 +43,8 @@ export interface Details {
   /** What it will be, as far as that is known, in the order of the time. */
   later?: Coming[];
   /** How fast a room gets warmer, or colder if it's cooled. */
+  /** How much warmer or colder than the target it may be right now because of the price of electricity, in °C. */
+  by_price?: number;
   pace?: { work: "heat" | "cool"; per_hour: number; most?: number; is_learned?: true };
   [name: string]: unknown;
 }

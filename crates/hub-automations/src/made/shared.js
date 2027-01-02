@@ -2340,7 +2340,7 @@ const rowOf = (state) => rows.get(state);
 const offered = /* @__PURE__ */ new WeakMap();
 const offer = (state, claimed) => void offered.set(state[NODE], claimed);
 /** Sets this value in the way that people do it, if they can. */
-function setByHand(value, to) {
+function setByHand$1(value, to) {
 	const own = offered.get(value);
 	if (own) host().due(own.row, own.order(to));
 	return own !== void 0;
@@ -2757,25 +2757,38 @@ const price = computed((() => {
 const MOST_HOURS = 6;
 /** And each of them has to differ by this much from the day's average. */
 const MUCH = .1;
-const levelAlarm = new Alarm();
-/** How this hour compares with the rest of the day: -1 is cheap, and 1 is expensive. */
-const level$1 = computed((() => {
-	const at = now$3();
-	const all = prices();
+/** How the hour that has this moment compares with the rest of its day: -1 is cheap, and 1 is expensive. */
+function levelAt(all, at) {
 	const hours = hoursOf({
 		from: last$1(0, at),
 		until: next(0, at)
 	});
-	const here = hours.find(({ until }) => at < until);
-	levelAlarm.hasCome(here.until);
-	const price = average(all, here);
-	if (price === void 0) return unknown;
+	const price = average(all, hours.find(({ until }) => at < until));
+	if (price === void 0) return void 0;
 	const known = hours.map((hour) => average(all, hour)).filter((one) => one !== void 0);
 	const usual = known.reduce((sum, one) => sum + one, 0) / known.length;
 	if (Math.abs(price - usual) < Math.abs(usual) * MUCH || price === usual) return 0;
 	const side = price < usual ? -1 : 1;
 	return known.filter((one) => (one - price) * side > 0).length < MOST_HOURS ? side : 0;
+}
+/** A day doesn't begin with a full hour everywhere. */
+const nextHour = (at) => Math.min((Math.floor(at / HOUR$1) + 1) * HOUR$1, next(0, at));
+const levelAlarm = new Alarm();
+const level$1 = computed((() => {
+	const at = now$3();
+	levelAlarm.hasCome(nextHour(at));
+	return levelAt(prices(), at) ?? unknown;
 }), { label: "Level of the price" });
+/** So many hours before it gets expensive. Most of the warmth is still there when it does. */
+const SOON = 2;
+const soonAlarm = new Alarm();
+const isExpensiveSoon = computed(() => {
+	const at = now$3();
+	const comes = nextHour(at);
+	soonAlarm.hasCome(comes);
+	if (level$1.ifUnknown(0) > 0) return false;
+	return Array.from({ length: SOON }, (_, hour) => levelAt(prices(), comes + hour * HOUR$1)).some((level) => (level ?? 0) > 0);
+}, { label: "Electricity gets expensive soon" });
 /** One value for each of the times that people ask for. */
 const asked = /* @__PURE__ */ new Map();
 function amongCheapest(time, from, until, inOneGo, label) {
@@ -2836,6 +2849,8 @@ const electricity = {
 	isCheap: computed(() => level$1() < 0, { label: "Electricity is cheap" }),
 	/** Whether this hour is at least 10% above the day's average, and fewer than six hours of the day are more expensive. */
 	isExpensive: computed(() => level$1() > 0, { label: "Electricity is expensive" }),
+	/** Whether it isn't expensive yet, but will be within the next two hours. */
+	isExpensiveSoon,
 	/**
 	* Whether it's now one of the cheapest hours, which are this long together. Each day has as many of them, also while nobody
 	* knows the prices. Then they are the first ones, so that the water still gets warm.
@@ -2905,7 +2920,7 @@ var Later = class {
 			enqueue(() => {
 				const due = this.#known.filter(({ at }) => at <= Math.max(Date.now(), first.at)).at(-1);
 				this.set(this.#known.filter(({ at }) => at > due.at));
-				if (!setByHand(this.#value, due.value)) this.#value.set(due.value);
+				if (!setByHand$1(this.#value, due.value)) this.#value.set(due.value);
 			});
 			settle();
 		});
@@ -3108,6 +3123,18 @@ function hours$1(work, from, to, speed, outside) {
 	if ((near - to) * sign >= 0) return inHours(to);
 	return (near - from) * sign > 0 ? Math.max(careful, inHours(near)) : careful;
 }
+/** Says whether the target is another one than it was last time, and not because that was planned: somebody has set it. */
+function setByHand(target) {
+	const ahead = target.ahead("24 h");
+	let before = [];
+	let last;
+	return () => {
+		const [is, changes] = [target.ifUnknown(void 0), ahead()];
+		const isPlanned = !is || !last || is.equals(last) || before.some(({ at, value }) => at <= now$3() && value.equals(is));
+		[before, last] = [changes, is];
+		return !isPlanned;
+	};
+}
 /** Looks at what a room should be later, and begins in time. */
 var EarlyStart = class {
 	#learned = new Source({}, void 0);
@@ -3119,24 +3146,19 @@ var EarlyStart = class {
 		const alarm = new Alarm();
 		const ahead = target.ahead("24 h");
 		const learned = accessor(this.#learned, readable);
-		/** What it is doing, and what the target was when it began. */
+		const isSet = setByHand(target);
 		let begun;
 		/** Somebody has set another target by hand in the meantime, so they don't want it. */
 		let refused;
-		let before = [];
 		const next = () => {
 			const [does, is, wanted] = [
 				work(),
 				temperature.ifUnknown(void 0),
 				target.ifUnknown(void 0)
 			];
-			const changes = ahead();
+			const [changes, isByHand] = [ahead(), isSet()];
 			if (begun && (!changes.some(({ at }) => at === begun.at) || !does)) begun = void 0;
-			if (begun && wanted && !wanted.equals(begun.target)) {
-				if (before.some(({ at, value }) => at <= now$3() && value.equals(wanted))) begun.target = wanted;
-				else [refused, begun] = [begun.at, void 0];
-			}
-			before = changes;
+			if (begun && isByHand) [refused, begun] = [begun.at, void 0];
 			if (!does || !is || !wanted) return void 0;
 			const { [does]: speed = CAREFUL, outside } = learned();
 			const sign = signOf(does);
@@ -3148,8 +3170,7 @@ var EarlyStart = class {
 				if (starts <= now$3()) {
 					begun ??= {
 						at,
-						starts,
-						target: wanted
+						starts
 					};
 					return {
 						at,
@@ -4314,6 +4335,7 @@ function publish(file, key, device) {
 		});
 	});
 	const limits = device instanceof Thermostat ? device.limits : void 0;
+	const { becauseOfPrice: byPrice } = device;
 	const isGone = hasRow(device, rowKey(0));
 	const leave = untracked(() => addVirtual(device));
 	const stop = show(file, keys, () => {
@@ -4327,6 +4349,7 @@ function publish(file, key, device) {
 			const [early, pace] = index ? [] : [earlyOf(device)?.next(), earlyOf(device)?.pace()];
 			const ready = early && later.find(({ at, do: name }) => name === "target" && Date.parse(at) === early.at);
 			if (ready) ready.starts = new Date(early.starts).toISOString();
+			if (!index && byPrice && byPrice().valueOf()) row.details.by_price = byPrice().valueOf();
 			if (pace) {
 				const tenths = (number) => Math.round(number * 10) / 10;
 				row.details.pace = {
@@ -4912,4 +4935,4 @@ function tryTest(name, index) {
 	const failed = (error) => end(String(error?.message ?? error), fileAt(error?.stack) ?? test.at);
 	Promise.resolve().then(() => test.run(home)).then(wentWell, failed);
 }
-export { calledInCode as $, isWatched as $n, color as $t, PowerMeter as A, computed as An, answered as At, WaterSensor as B, Alarm as Bn, register as Bt, Light as C, Run as Cn, at as Ct, MotionSensor as D, within$1 as Dn, time as Dt, MediaPlayer as E, scope as En, sun as Et, Switch as F, anyOf as Fn, File as Ft, once as G, NODE as Gn, Percent as Gt, YesNoSensor as H, milliseconds as Hn, Energy as Ht, TemperatureSensor as I, becameTrue as In, RULES as It, isValue as J, Value as Jn, Price as Jt, whenever as K, Source as Kn, Power as Kt, Thermostat as L, event as Ln, currentFile as Lt, Scene as M, readable as Mn, offeredAs as Mt, Sensor as N, Happening as Nn, realState as Nt, MultiMode as O, accessor as On, ago as Ot, SmokeAlarm as P, OwnEvent as Pn, rowOf as Pt, publishValue as Q, enqueue as Qn, celsius as Qt, Vacuum as R, every as Rn, fileAt as Rt, HumiditySensor as S, DISPOSE as Sn, setElectricity as St, Lock as T, currentRun as Tn, place as Tt, implement as U, Derived as Un, Illuminance as Ut, WhiteLight as V, Timer as Vn, Color as Vt, toggleAll as W, Failure as Wn, LightTemperature as Wt, orderOf as X, batch as Xn, Temperature as Xt, now$1 as Y, Watcher$1 as Yn, Speed as Yt, plain as Z, depends as Zn, TemperatureDifference as Zt, Device as _, host as _n, keep as _t, testsOf as a, kilowattHours as an, valueOf as ar, happened as at, Gate as b, onActivity as bn, looksAhead as bt, weather as c, metersPerSecond as cn, isCancelled as cr, namesFor as ct, BatteryPowered as d, perKilowattHour as dn, roomAs as dt, degrees as en, look as er, describeDevices as et, Blind as f, percent as fn, presence as ft, Cover as g, connect as gn, OwnKeep as gt, ContactSensor as h, watts as hn, startsEarly as ht, test as i, kilometersPerHour as in, untracked as ir, gone as it, RainSensor as j, observable as jn, belongsTo as jt, Plug as k, clock as kn, recalled as kt, AdjustableBlind as l, millimeters as ln, report as lr, arrange as lt, ColorLight as m, unpack as mn, learned as mt, noteMessage as n, fahrenheit as nn, settle as nr, deviceWith as nt, tryTest as o, kilowatts as on, freeze as or, hear as ot, Button as p, unitOf as pn, EarlyStart as pt, act as q, UnknownValueError as qn, Precipitation as qt, stepped as r, kelvin as rn, unknown as rr, devices as rt, setWeather as s, lux as sn, same as sr, idOf as st, expect as t, degreesFahrenheit as tn, refuseInComputed as tr, deviceAs as tt, Appliance as u, pack as un, floorAs as ut, DimmableLight as v, OwnReaction as vn, goOn as vt, LightSensor as w, Wait as wn, nextTime as wt, Heater as x, onError as xn, electricity as xt, Fan as y, rememberConditions as yn, laterOf as yt, Valve as z, listen as zn, files as zt };
+export { calledInCode as $, enqueue as $n, celsius as $t, PowerMeter as A, clock as An, recalled as At, WaterSensor as B, listen as Bn, files as Bt, Light as C, DISPOSE as Cn, setElectricity as Ct, MotionSensor as D, scope as Dn, sun as Dt, MediaPlayer as E, currentRun as En, place as Et, Switch as F, OwnEvent as Fn, rowOf as Ft, once as G, Failure as Gn, LightTemperature as Gt, YesNoSensor as H, Timer as Hn, Color as Ht, TemperatureSensor as I, anyOf as In, File as It, isValue as J, UnknownValueError as Jn, Precipitation as Jt, whenever as K, NODE as Kn, Percent as Kt, Thermostat as L, becameTrue as Ln, RULES as Lt, Scene as M, observable as Mn, belongsTo as Mt, Sensor as N, readable as Nn, offeredAs as Nt, MultiMode as O, within$1 as On, time as Ot, SmokeAlarm as P, Happening as Pn, realState as Pt, publishValue as Q, depends as Qn, TemperatureDifference as Qt, Vacuum as R, event as Rn, currentFile as Rt, HumiditySensor as S, onError as Sn, electricity as St, Lock as T, Wait as Tn, nextTime as Tt, implement as U, milliseconds as Un, Energy as Ut, WhiteLight as V, Alarm as Vn, register as Vt, toggleAll as W, Derived as Wn, Illuminance as Wt, orderOf as X, Watcher$1 as Xn, Speed as Xt, now$1 as Y, Value as Yn, Price as Yt, plain as Z, batch as Zn, Temperature as Zt, Device as _, connect as _n, OwnKeep as _t, testsOf as a, kilometersPerHour as an, untracked as ar, happened as at, Gate as b, rememberConditions as bn, laterOf as bt, weather as c, lux as cn, same as cr, namesFor as ct, BatteryPowered as d, pack as dn, roomAs as dt, color as en, isWatched as er, describeDevices as et, Blind as f, perKilowattHour as fn, presence as ft, Cover as g, watts as gn, startsEarly as gt, ContactSensor as h, unpack as hn, setByHand as ht, test as i, kelvin as in, unknown as ir, gone as it, RainSensor as j, computed as jn, answered as jt, Plug as k, accessor as kn, ago as kt, AdjustableBlind as l, metersPerSecond as ln, isCancelled as lr, arrange as lt, ColorLight as m, unitOf as mn, learned as mt, noteMessage as n, degreesFahrenheit as nn, refuseInComputed as nr, deviceWith as nt, tryTest as o, kilowattHours as on, valueOf as or, hear as ot, Button as p, percent as pn, EarlyStart as pt, act as q, Source as qn, Power as qt, stepped as r, fahrenheit as rn, settle as rr, devices as rt, setWeather as s, kilowatts as sn, freeze as sr, idOf as st, expect as t, degrees as tn, look as tr, deviceAs as tt, Appliance as u, millimeters as un, report as ur, floorAs as ut, DimmableLight as v, host as vn, keep as vt, LightSensor as w, Run as wn, at as wt, Heater as x, onActivity as xn, looksAhead as xt, Fan as y, OwnReaction as yn, goOn as yt, Valve as z, every as zn, fileAt as zt };

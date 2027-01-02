@@ -102,23 +102,38 @@ const MOST_HOURS = 6;
 /** And each of them has to differ by this much from the day's average. */
 const MUCH = 0.1;
 
-const levelAlarm = new Alarm();
-/** How this hour compares with the rest of the day: -1 is cheap, and 1 is expensive. */
-const level = computed((() => {
-  const at = now();
-  const all = prices();
-  const day = { from: last(0, at), until: next(0, at) };
-  const hours = hoursOf(day);
-  const here = hours.find(({ until }) => at < until)!;
-  levelAlarm.hasCome(here.until);
-  const price = average(all, here);
-  if (price === undefined) return unknown;
+/** How the hour that has this moment compares with the rest of its day: -1 is cheap, and 1 is expensive. */
+function levelAt(all: readonly PriceSpan[], at: number): number | undefined {
+  const hours = hoursOf({ from: last(0, at), until: next(0, at) });
+  const price = average(all, hours.find(({ until }) => at < until)!);
+  if (price === undefined) return undefined;
   const known = hours.map((hour) => average(all, hour)).filter((one) => one !== undefined);
   const usual = known.reduce((sum, one) => sum + one, 0) / known.length;
   if (Math.abs(price - usual) < Math.abs(usual) * MUCH || price === usual) return 0;
   const side = price < usual ? -1 : 1;
   return known.filter((one) => (one - price) * side > 0).length < MOST_HOURS ? side : 0;
+}
+
+/** A day doesn't begin with a full hour everywhere. */
+const nextHour = (at: number): number => Math.min((Math.floor(at / HOUR) + 1) * HOUR, next(0, at));
+
+const levelAlarm = new Alarm();
+const level = computed((() => {
+  const at = now();
+  levelAlarm.hasCome(nextHour(at));
+  return levelAt(prices(), at) ?? unknown;
 }) as () => never, { label: "Level of the price" }) as unknown as Readable<number>;
+
+/** So many hours before it gets expensive. Most of the warmth is still there when it does. */
+const SOON = 2;
+const soonAlarm = new Alarm();
+const isExpensiveSoon = computed(() => {
+  const at = now();
+  const comes = nextHour(at);
+  soonAlarm.hasCome(comes);
+  if (level.ifUnknown(0) > 0) return false;
+  return Array.from({ length: SOON }, (_, hour) => levelAt(prices(), comes + hour * HOUR)).some((level) => (level ?? 0) > 0);
+}, { label: "Electricity gets expensive soon" }) as Readable<boolean>;
 
 export interface CheapestOptions {
   /** From this time of day on. Without it, it's the whole day from midnight to midnight. */
@@ -177,6 +192,8 @@ export const electricity = {
   isCheap: computed(() => level() < 0, { label: "Electricity is cheap" }) as Readable<boolean>,
   /** Whether this hour is at least 10% above the day's average, and fewer than six hours of the day are more expensive. */
   isExpensive: computed(() => level() > 0, { label: "Electricity is expensive" }) as Readable<boolean>,
+  /** Whether it isn't expensive yet, but will be within the next two hours. */
+  isExpensiveSoon,
   /**
    * Whether it's now one of the cheapest hours, which are this long together. Each day has as many of them, also while nobody
    * knows the prices. Then they are the first ones, so that the water still gets warm.

@@ -1,4 +1,4 @@
-import { $n as isWatched, $t as color, A as PowerMeter, An as computed, B as WaterSensor, Bt as register, C as Light, Cn as Run, Ct as at, D as MotionSensor, Dn as within, Dt as time, E as MediaPlayer, En as scope, Et as sun, F as Switch, Fn as anyOf, G as once, Gn as NODE, Gt as Percent, H as YesNoSensor, Hn as milliseconds, Ht as Energy, I as TemperatureSensor, In as becameTrue, Jt as Price, K as whenever, Kn as Source, Kt as Power, L as Thermostat, Ln as event, Lt as currentFile, M as Scene, Mn as readable, N as Sensor, O as MultiMode, On as accessor, Ot as ago, P as SmokeAlarm, Pn as OwnEvent, Q as publishValue, Qn as enqueue, Qt as celsius, R as Vacuum, Rn as every, S as HumiditySensor, Sn as DISPOSE, T as Lock, Tn as currentRun, U as implement, Un as Derived, Ut as Illuminance, V as WhiteLight, Vn as Timer, Vt as Color, W as toggleAll, Wn as Failure, Wt as LightTemperature, Xn as batch, Xt as Temperature, Yn as Watcher, Yt as Speed, Zn as depends, Zt as TemperatureDifference, _ as Device, _n as host, _t as keep, an as kilowattHours, b as Gate, bt as looksAhead, c as weather, cn as metersPerSecond, cr as isCancelled, d as BatteryPowered, dn as perKilowattHour, en as degrees, er as look, f as Blind, fn as percent, ft as presence, g as Cover, h as ContactSensor, hn as watts, ht as startsEarly, i as test, in as kilometersPerHour, ir as untracked, j as RainSensor, jn as observable$1, k as Plug, kn as clock, l as AdjustableBlind, ln as millimeters, lr as report, m as ColorLight, n as noteMessage, nn as fahrenheit, nr as settle, on as kilowatts, or as freeze, p as Button, pt as EarlyStart, qn as UnknownValueError, qt as Precipitation, rn as kelvin, rr as unknown, rt as devices, sn as lux, sr as same, t as expect, tn as degreesFahrenheit, tr as refuseInComputed, u as Appliance, v as DimmableLight, vt as goOn, w as LightSensor, wn as Wait, wt as nextTime, x as Heater, xt as electricity, y as Fan, yt as laterOf, z as Valve, zn as listen } from "./shared.js";
+import { $n as enqueue, $t as celsius, A as PowerMeter, An as clock, B as WaterSensor, Bn as listen, C as Light, Cn as DISPOSE, D as MotionSensor, Dn as scope, Dt as sun, E as MediaPlayer, En as currentRun, F as Switch, Fn as OwnEvent, G as once, Gn as Failure, Gt as LightTemperature, H as YesNoSensor, Hn as Timer, Ht as Color, I as TemperatureSensor, In as anyOf, Jn as UnknownValueError, Jt as Precipitation, K as whenever, Kn as NODE, Kt as Percent, L as Thermostat, Ln as becameTrue, M as Scene, Mn as observable$1, N as Sensor, Nn as readable, O as MultiMode, On as within, Ot as time, P as SmokeAlarm, Q as publishValue, Qn as depends, Qt as TemperatureDifference, R as Vacuum, Rn as event, Rt as currentFile, S as HumiditySensor, St as electricity, T as Lock, Tn as Wait, Tt as nextTime, U as implement, Un as milliseconds, Ut as Energy, V as WhiteLight, Vt as register, W as toggleAll, Wn as Derived, Wt as Illuminance, Xn as Watcher, Xt as Speed, Yt as Price, Zn as batch, Zt as Temperature, _ as Device, an as kilometersPerHour, ar as untracked, b as Gate, bt as laterOf, c as weather, cn as lux, cr as same, d as BatteryPowered, en as color, er as isWatched, f as Blind, fn as perKilowattHour, ft as presence, g as Cover, gn as watts, gt as startsEarly, h as ContactSensor, ht as setByHand, i as test, in as kelvin, ir as unknown, j as RainSensor, jn as computed, k as Plug, kn as accessor, kt as ago, l as AdjustableBlind, ln as metersPerSecond, lr as isCancelled, m as ColorLight, n as noteMessage, nn as degreesFahrenheit, nr as refuseInComputed, on as kilowattHours, p as Button, pn as percent, pt as EarlyStart, qn as Source, qt as Power, rn as fahrenheit, rr as settle, rt as devices, sn as kilowatts, sr as freeze, t as expect, tn as degrees, tr as look, u as Appliance, un as millimeters, ur as report, v as DimmableLight, vn as host, vt as keep, w as LightSensor, wn as Run, wt as at, x as Heater, xt as looksAhead, y as Fan, yt as goOn, z as Valve, zn as every } from "./shared.js";
 // ../observable/src/collections.ts
 const MISSING = Symbol("missing");
 /** Knows who depends on which key of a map or set. A key takes up space here only while something depends on it. */
@@ -466,6 +466,8 @@ const TOO_FAR = 1;
 const MINUTES_TO_HELP = 30;
 /** Nobody wants a room to be colder or warmer, and a mistake must not heat it to 60°. */
 const LIMITS = [celsius(5), celsius(30)];
+/** It should only save money, and not become uncomfortable. */
+const MOST_BY_PRICE = 3;
 /** Modes in which a heat pump doesn't do it. */
 const CANNOT = {
 	heat: [
@@ -500,8 +502,13 @@ const remembering = (work) => accessor(new Derived(work, void 0, true), readable
 */
 var RoomThermostat = class extends Thermostat {
 	targetTemperature;
-	/** What the room works towards right now: the target, or already the next one while it gets ready for that. */
+	/**
+	* What the room works towards right now: the target, or already the next one while it gets ready for that, and a bit more
+	* or less because of the price of electricity.
+	*/
 	activeTarget;
+	/** How far that is from the target because of the price of electricity. */
+	becauseOfPrice;
 	/** "heat" or "cool", if there is something for it, and "off". */
 	mode;
 	temperature;
@@ -512,7 +519,7 @@ var RoomThermostat = class extends Thermostat {
 	/** The names of those that cool right now. */
 	coolingWith;
 	limits = LIMITS;
-	constructor(room, { sensors = [], heatWith = [], coolWith = [], target = celsius(20), earlyStart = true }) {
+	constructor(room, { sensors = [], heatWith = [], coolWith = [], target = celsius(20), earlyStart = true, saveWhenExpensive }) {
 		const name = typeof room === "string" ? room : room.name;
 		super(name, typeof room === "string" ? void 0 : room);
 		if (typeof room !== "string") Object.defineProperty(this, "name", {
@@ -544,9 +551,11 @@ var RoomThermostat = class extends Thermostat {
 			target: this.targetTemperature
 		}) : void 0;
 		if (early) startsEarly(this, early);
+		const most = Math.min(MOST_BY_PRICE, Math.max(0, saveWhenExpensive?.valueOf() ?? 0));
+		const byPrice = this.becauseOfPrice = most ? savedBy(most, work, this.targetTemperature) : computed(() => degrees(0));
 		const wanted = this.activeTarget = computed(() => {
 			const next = early?.next();
-			const wanted = next?.hasBegun ? next.target : this.targetTemperature();
+			const wanted = (next?.hasBegun ? next.target : this.targetTemperature()).plus(byPrice());
 			return wanted < LIMITS[0] ? LIMITS[0] : wanted > LIMITS[1] ? LIMITS[1] : wanted;
 		});
 		const efforts = {
@@ -577,6 +586,19 @@ var RoomThermostat = class extends Thermostat {
 	}
 };
 implement(RoomThermostat, () => [MultiMode]);
+/** How much warmer or colder a room is because of the price: less while it's expensive, and a bit in store before that. */
+function savedBy(most, work, target) {
+	const isSet = setByHand(target);
+	let before = 0;
+	let isRefused = false;
+	return remembering(() => {
+		const [does, isByHand] = [work(), isSet()];
+		const now = electricity.isExpensive.ifUnknown(false) ? -1 : electricity.isExpensiveSoon.ifUnknown(false) ? 1 : 0;
+		isRefused = now === before && (isRefused || isByHand);
+		before = now;
+		return degrees(isRefused || !does || !now ? 0 : does === "heat" ? now * most : -now * most);
+	});
+}
 function average(all) {
 	const known = all.map((one) => one.temperature.ifUnknown(void 0)).filter((one) => one !== void 0);
 	if (!known.length) return all[0].temperature();

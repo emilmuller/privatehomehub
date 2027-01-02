@@ -291,6 +291,9 @@ pub struct DeviceDetails {
     /// For a room with a thermostat: how fast it gets warmer, or colder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<Pace>,
+    /// How much warmer or colder than its target a room is kept right now because of the price of electricity, in °C.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_price: Option<f64>,
     /// Whatever else the plugin keeps for itself.
     #[serde(flatten)]
     pub more: Map<String, Value>,

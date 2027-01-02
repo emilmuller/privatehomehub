@@ -2,11 +2,12 @@
 
 import { computed, type Readable } from "../../observable/src/index.ts";
 import { accessor, Derived, readable } from "../../observable/src/inside.ts";
-import { EarlyStart, startsEarly, type Work } from "./early.ts";
+import { EarlyStart, setByHand, startsEarly, type Work } from "./early.ts";
+import { electricity } from "./electricity.ts";
 import { implement, MultiMode, Switch, Thermostat, type Device, type TemperatureSensor } from "./kinds.ts";
 import { Mode, observable, type Observable } from "./own.ts";
 import type { Room } from "./rooms.ts";
-import { celsius, degrees, type Temperature } from "./units.ts";
+import { celsius, degrees, type Temperature, type TemperatureDifference } from "./units.ts";
 
 /** So far it may be from the target before something goes on or off, in °C. Otherwise it would do so every minute. */
 const BAND = 0.3;
@@ -15,6 +16,8 @@ const TOO_FAR = 1;
 const MINUTES_TO_HELP = 30;
 /** Nobody wants a room to be colder or warmer, and a mistake must not heat it to 60°. */
 const LIMITS = [celsius(5), celsius(30)] as const;
+/** It should only save money, and not become uncomfortable. */
+const MOST_BY_PRICE = 3;
 
 /** Modes in which a heat pump doesn't do it. */
 const CANNOT: Readonly<Record<Work, readonly string[]>> = {
@@ -44,6 +47,13 @@ export interface RoomClimate {
    * `false`, the room begins when the target changes.
    */
   earlyStart?: boolean;
+  /**
+   * While electricity is expensive, the room may be this much colder than the target, or warmer if it's cooled. In the two
+   * hours before that, it's as much the other way, so that it stays comfortable for longer. Whoever sets a target by hand
+   * meanwhile gets exactly that. At most 3°, and nothing happens as long as the hub doesn't know the prices:
+   * `saveWhenExpensive: degrees(1)`.
+   */
+  saveWhenExpensive?: TemperatureDifference;
 }
 
 /** A computed with a function that keeps something from one time to the next. */
@@ -64,8 +74,13 @@ const remembering = <T>(work: () => T): Readable<T> => accessor(new Derived(work
  */
 export class RoomThermostat extends Thermostat implements MultiMode {
   readonly targetTemperature: Observable<Temperature>;
-  /** What the room works towards right now: the target, or already the next one while it gets ready for that. */
+  /**
+   * What the room works towards right now: the target, or already the next one while it gets ready for that, and a bit more
+   * or less because of the price of electricity.
+   */
   readonly activeTarget: Readable<Temperature>;
+  /** How far that is from the target because of the price of electricity. */
+  readonly becauseOfPrice: Readable<TemperatureDifference>;
   /** "heat" or "cool", if there is something for it, and "off". */
   readonly mode: Mode<Work | "off">;
   readonly temperature: Readable<Temperature>;
@@ -77,7 +92,7 @@ export class RoomThermostat extends Thermostat implements MultiMode {
   readonly coolingWith: Readable<readonly string[]>;
   override readonly limits = LIMITS;
 
-  constructor(room: Room | string, { sensors = [], heatWith = [], coolWith = [], target = celsius(20), earlyStart = true }: RoomClimate) {
+  constructor(room: Room | string, { sensors = [], heatWith = [], coolWith = [], target = celsius(20), earlyStart = true, saveWhenExpensive }: RoomClimate) {
     const name = typeof room === "string" ? room : room.name;
     super(name, typeof room === "string" ? undefined : room);
     // It is called like its room, also when that gets another name.
@@ -101,9 +116,11 @@ export class RoomThermostat extends Thermostat implements MultiMode {
     };
     const early = earlyStart ? new EarlyStart({ work, temperature: this.temperature, target: this.targetTemperature }) : undefined;
     if (early) startsEarly(this, early);
+    const most = Math.min(MOST_BY_PRICE, Math.max(0, saveWhenExpensive?.valueOf() ?? 0));
+    const byPrice = (this.becauseOfPrice = most ? savedBy(most, work, this.targetTemperature) : computed(() => degrees(0)));
     const wanted = (this.activeTarget = computed(() => {
       const next = early?.next();
-      const wanted = next?.hasBegun ? next.target : this.targetTemperature();
+      const wanted = (next?.hasBegun ? next.target : this.targetTemperature()).plus(byPrice());
       return wanted < LIMITS[0] ? LIMITS[0] : wanted > LIMITS[1] ? LIMITS[1] : wanted;
     }));
     const efforts = { heat: new Effort("heat", heatWith, this.temperature, wanted), cool: new Effort("cool", coolWith, this.temperature, wanted) };
@@ -137,6 +154,21 @@ export class RoomThermostat extends Thermostat implements MultiMode {
   }
 }
 implement(RoomThermostat, () => [MultiMode]);
+
+/** How much warmer or colder a room is because of the price: less while it's expensive, and a bit in store before that. */
+function savedBy(most: number, work: () => Work | undefined, target: Readable<Temperature>): Readable<TemperatureDifference> {
+  const isSet = setByHand(target);
+  let before = 0;
+  let isRefused = false;
+  return remembering(() => {
+    const [does, isByHand] = [work(), isSet()];
+    const now = electricity.isExpensive.ifUnknown(false) ? -1 : electricity.isExpensiveSoon.ifUnknown(false) ? 1 : 0;
+    // Somebody wants exactly this temperature, until the price is another one.
+    isRefused = now === before && (isRefused || isByHand);
+    before = now;
+    return degrees(isRefused || !does || !now ? 0 : does === "heat" ? now * most : -now * most);
+  });
+}
 
 function average(all: readonly { readonly temperature: Readable<Temperature> }[]): Temperature {
   const known = all.map((one) => one.temperature.ifUnknown(undefined)).filter((one) => one !== undefined);

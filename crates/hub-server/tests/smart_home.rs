@@ -519,8 +519,12 @@ async fn a_room_keeps_its_temperature() {
     let words_of = anna.heat_room(hall, &setup).await.unwrap_err();
     assert_eq!(words(words_of), "“Heater” is already used in “Bedroom”. Remove it there first");
 
+    let wrong = SetRoomHeating { save_when_expensive: Some(4.), ..setup.clone() };
+    let most = "Choose at most 3° for when electricity is expensive";
+    assert_eq!(words(emil.heat_room(bedroom, &wrong).await.unwrap_err()), most);
+
     // A change is a new version of the same automation.
-    let changed = SetRoomHeating { target: Some(20.), ..setup };
+    let changed = SetRoomHeating { target: Some(20.), save_when_expensive: Some(1.), ..setup };
     assert_eq!(anna.heat_room(bedroom, &changed).await.unwrap().automation, made.automation);
     assert_eq!(emil.automation(made.automation).await.unwrap().versions.len(), 2);
 

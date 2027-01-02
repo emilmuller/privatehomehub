@@ -67,6 +67,22 @@ fn is_switch(device: &Device) -> bool {
     device.kind != DeviceKind::Climate
 }
 
+/// How much less a room can be heated while electricity is expensive: a number in °C, and its words.
+pub fn savings(region: &Region) -> [(f64, String); 3] {
+    let all = if region.counts_in_fahrenheit() { [1., 2., 4.] } else { [0.5, 1., 2.] };
+    let celsius = |degrees: f64| match region.counts_in_fahrenheit() {
+        true => (degrees / 1.8 * 100.).round() / 100.,
+        false => degrees,
+    };
+    all.map(|degrees| (celsius(degrees), format!("{} less", measure(degrees, Some("°"), region))))
+}
+
+/// A difference in °C, such as `1.5°`.
+fn difference(degrees: f64, region: &Region) -> String {
+    let degrees = if region.counts_in_fahrenheit() { degrees * 1.8 } else { degrees };
+    measure(degrees.abs(), Some("°"), region)
+}
+
 /// What will happen with these, in a sentence for each thing. `target` is in °C.
 pub fn explained(setup: &SetRoomHeating, target: f64, all: &[Device], region: &Region) -> Vec<String> {
     let at = |value: f64| measure(value, Some("°C"), region);
@@ -97,8 +113,7 @@ pub fn explained(setup: &SetRoomHeating, target: f64, all: &[Device], region: &R
                 }
                 0 => format!("{name} is set to the target temperature of the room."),
                 _ => {
-                    let degrees = if region.counts_in_fahrenheit() { TOO_FAR * 1.8 } else { TOO_FAR };
-                    let (degrees, minutes) = (measure(degrees, Some("°"), region), index * MINUTES_TO_HELP);
+                    let (degrees, minutes) = (difference(TOO_FAR, region), index * MINUTES_TO_HELP);
                     let before = quoted(&devices[..index]);
                     let (too, does) = if cools { ("warm", "cool") } else { ("cold", "heat") };
                     format!(
@@ -124,6 +139,21 @@ pub fn explained(setup: &SetRoomHeating, target: f64, all: &[Device], region: &R
     let (work, warm) = if setup.heaters.is_empty() { ("cooling", "cool") } else { ("heating", "warm") };
     if !at_work.is_empty() {
         says.push(format!("Before a scheduled change, {work} starts early, so that the room is {warm} in time."));
+    }
+    if let Some(degrees) = setup.save_when_expensive.filter(|_| !at_work.is_empty()) {
+        let degrees = difference(degrees, region);
+        says.push(match (setup.heaters.is_empty(), setup.coolers.is_empty()) {
+            (false, true) => format!(
+                "While electricity is expensive, the room is kept {degrees} cooler. In the two hours before that, it gets {degrees} warmer, so that it stays comfortable."
+            ),
+            (true, _) => format!(
+                "While electricity is expensive, the room is kept {degrees} warmer. In the two hours before that, it gets {degrees} cooler, so that it stays comfortable."
+            ),
+            (false, false) => format!(
+                "While electricity is expensive, the room is heated or cooled {degrees} less, and {degrees} more in the two hours before that, so that it stays comfortable."
+            ),
+        });
+        says.push("If you change the target temperature meanwhile, you get exactly what you set.".into());
     }
     says
 }
@@ -167,6 +197,13 @@ pub fn heating_now(
         };
     };
     let Some(target) = thermostat.target else { return say("no target temperature".into()) };
+    let shift = thermostat.details.by_price.unwrap_or_default();
+    let target = target + if unit == Some("°F") { shift * 1.8 } else { shift };
+    let price = match shift {
+        0. => "",
+        shift if (shift < 0.) == cools => " before electricity gets expensive",
+        _ => " while electricity is expensive",
+    };
     let to = measure(target, unit, region);
     let with = &thermostat.details.through;
     if !with.is_empty() {
@@ -177,10 +214,10 @@ pub fn heating_now(
             let to = measure(target, unit, region);
             return say(format!("{does} early to {to} with {}", names(with.iter().map(String::as_str))));
         }
-        return say(format!("{does} to {to} with {}", names(with.iter().map(String::as_str))));
+        return say(format!("{does} to {to} with {}{price}", names(with.iter().map(String::as_str))));
     }
     if if cools { value <= target + BAND } else { value >= target - BAND } {
-        return say(format!("set to {to}"));
+        return say(format!("set to {to}{price}"));
     }
     let offline: Vec<&Device> = heaters.iter().filter(|heater| !heater.reachable).copied().collect();
     let by_hand = heaters.iter().find(|heater| heater.reachable && heater.details.by_hand.is_some());
@@ -347,7 +384,20 @@ mod tests {
             explained(&only_fan, 24., &all, &region)[0],
             "When cooling, “Fan” turns on above 24.3° and off below 23.7°."
         );
+        let saves = |save: f64, setup| SetRoomHeating { save_when_expensive: Some(save), ..setup };
+        let says = explained(&saves(1., setup(&[13], &[12])), 21., &all, &region);
+        assert_eq!(
+            says[2..],
+            [
+                "While electricity is expensive, the room is kept 1° cooler. In the two hours before that, it gets 1° warmer, so that it stays comfortable.",
+                "If you change the target temperature meanwhile, you get exactly what you set.",
+            ]
+        );
         let american = Region::from_locale("en-US");
+        let [(least, words), ..] = savings(&american);
+        assert_eq!((least, &*words), (0.56, "1° less"));
+        let says = explained(&saves(least, setup(&[13], &[12])), 21., &all, &american);
+        assert!(says[2].contains("kept 1° cooler"), "{}", says[2]);
         assert_eq!(
             explained(&setup(&[13], &[11]), 21., &all, &american)[0],
             "“Heater” turns on below 69.3° and off above 70.3°."
@@ -383,6 +433,13 @@ mod tests {
         let cools = json!({ "value": 26, "mode": "cool", "details": { "through": ["Fan"] } });
         assert_eq!(says(cools, json!({}), true), "26°, cooling to 21° with “Fan”");
         assert_eq!(says(json!({ "value": 20, "mode": "cool" }), json!({}), true), "20°, set to 21°");
+        let saves = json!({ "value": 20.1, "details": { "by_price": -1 } });
+        assert_eq!(says(saves, json!({}), true), "20.1°, set to 20° while electricity is expensive");
+        let stores = json!({ "value": 20.1, "details": { "through": ["Heater"], "by_price": 1 } });
+        assert_eq!(
+            says(stores, json!({}), true),
+            "20.1°, heating to 22° with “Heater” before electricity gets expensive"
+        );
         let off = json!({ "value": 20, "mode": "off", "details": { "modes": ["heat", "cool", "off"] } });
         assert_eq!(says(off, json!({}), true), "20°, heating and cooling are off");
         let by_hand = json!({ "by_hand": { "wants": { "do": "on" } } });

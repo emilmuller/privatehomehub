@@ -11,7 +11,7 @@ import { addVirtual } from "./real.ts";
 import { hasKeys, saidRoom } from "./rooms.ts";
 import { offer } from "./state.ts";
 import { table, withoutParents, type Spec } from "./table.ts";
-import { Amount, Color, percent, Percent, Temperature, celsius, unitOf } from "./units.ts";
+import { Amount, Color, percent, Percent, Temperature, type TemperatureDifference, celsius, unitOf } from "./units.ts";
 import { wordsOf } from "./words.ts";
 
 export const isValue = (value: unknown): value is Accessor => typeof value === "function" && NODE in value;
@@ -158,6 +158,8 @@ export function publish(file: string, key: string, device: Device): () => void {
   });
 
   const limits = device instanceof Thermostat ? device.limits : undefined;
+  // Of a `RoomThermostat`. Its file needs this one, so it can't be asked for here.
+  const { becauseOfPrice: byPrice } = device as { readonly becauseOfPrice?: Readable<TemperatureDifference> };
   const isGone = hasRow(device, rowKey(0));
   const leave = untracked(() => addVirtual(device));
   const stop = show(file, keys, () => {
@@ -171,6 +173,7 @@ export function publish(file: string, key: string, device: Device): () => void {
       const [early, pace] = index ? [] : [earlyOf(device)?.next(), earlyOf(device)?.pace()];
       const ready = early && later.find(({ at, do: name }) => name === "target" && Date.parse(at) === early.at);
       if (ready) ready.starts = new Date(early.starts).toISOString();
+      if (!index && byPrice && byPrice().valueOf()) row.details.by_price = byPrice().valueOf();
       if (pace) {
         const tenths = (number: number) => Math.round(number * 10) / 10;
         row.details.pace = {

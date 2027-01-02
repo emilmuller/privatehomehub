@@ -127,6 +127,7 @@ impl Row {
             heaters: if cools { vec![] } else { vec![heater] },
             coolers: if cools { vec![heater] } else { vec![] },
             target: target.filter(|target| TARGETS.contains(target)),
+            ..SetRoomHeating::default()
         })
     }
 }
@@ -344,8 +345,10 @@ mod tests {
             row.heating(&parts)
         };
         let usual = json!({ "heater": "switch.heater", "target_sensor": "sensor.air", "ac_mode": false });
-        let setup =
-            |target| Some(SetRoomHeating { sensors: vec![sensor], heaters: vec![heater], coolers: vec![], target });
+        let setup = |target| {
+            let (sensors, heaters) = (vec![sensor], vec![heater]);
+            Some(SetRoomHeating { sensors, heaters, target, ..SetRoomHeating::default() })
+        };
         assert_eq!(of(usual.clone(), json!(18.5)), setup(Some(18.5)));
         assert_eq!(of(usual.clone(), json!(68)), setup(Some(20.)), "in °F");
         assert_eq!(of(usual, json!(35)), setup(None), "too warm for a room");

@@ -435,6 +435,8 @@ export declare const electricity: {
   isCheap: Readable<boolean>;
   /** Whether this hour is at least 10% above the day's average, and fewer than six hours of the day are more expensive. */
   isExpensive: Readable<boolean>;
+  /** Whether it isn't expensive yet, but will be within the next two hours. */
+  isExpensiveSoon: Readable<boolean>;
   /**
    * Whether it's now one of the cheapest hours, which are this long together. Each day has as many of them, also while nobody
    * knows the prices. Then they are the first ones, so that the water still gets warm.
@@ -819,6 +821,13 @@ interface RoomClimate {
    * `false`, the room begins when the target changes.
    */
   earlyStart?: boolean;
+  /**
+   * While electricity is expensive, the room may be this much colder than the target, or warmer if it's cooled. In the two
+   * hours before that, it's as much the other way, so that it stays comfortable for longer. Whoever sets a target by hand
+   * meanwhile gets exactly that. At most 3°, and nothing happens as long as the hub doesn't know the prices:
+   * `saveWhenExpensive: degrees(1)`.
+   */
+  saveWhenExpensive?: TemperatureDifference;
 }
 /**
  * Keeps one temperature in a room. People set it in the app, like at a thermostat:
@@ -836,8 +845,13 @@ interface RoomClimate {
 export declare class RoomThermostat extends Thermostat implements MultiMode {
   #private;
   readonly targetTemperature: Observable<Temperature>;
-  /** What the room works towards right now: the target, or already the next one while it gets ready for that. */
+  /**
+   * What the room works towards right now: the target, or already the next one while it gets ready for that, and a bit more
+   * or less because of the price of electricity.
+   */
   readonly activeTarget: Readable<Temperature>;
+  /** How far that is from the target because of the price of electricity. */
+  readonly becauseOfPrice: Readable<TemperatureDifference>;
   /** "heat" or "cool", if there is something for it, and "off". */
   readonly mode: Mode<Work | "off">;
   readonly temperature: Readable<Temperature>;
@@ -848,7 +862,7 @@ export declare class RoomThermostat extends Thermostat implements MultiMode {
   /** The names of those that cool right now. */
   readonly coolingWith: Readable<readonly string[]>;
   readonly limits: readonly [Temperature, Temperature];
-  constructor(room: Room | string, { sensors, heatWith, coolWith, target, earlyStart }: RoomClimate);
+  constructor(room: Room | string, { sensors, heatWith, coolWith, target, earlyStart, saveWhenExpensive }: RoomClimate);
 }
 /** A message that an automation has sent during a test. */
 interface Message {

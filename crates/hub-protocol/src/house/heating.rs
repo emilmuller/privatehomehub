@@ -77,7 +77,14 @@ pub struct SetRoomHeating {
     /// The temperature in °C to begin with, until somebody sets another one at the thermostat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<f64>,
+    /// How much colder than the target the room may be while electricity is expensive, in °C, or warmer if it's cooled. In
+    /// the hours before that, it's as much the other way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub save_when_expensive: Option<f64>,
 }
+
+/// A room that gets much colder isn't comfortable, in °C.
+pub const MOST_SAVED: f64 = 3.;
 
 impl SetRoomHeating {
     /// What changes the temperature of the room, each only once.

@@ -1828,7 +1828,8 @@ pub static DEEDS: &[Deed] = &[
         "/house/rooms/{id}/heating",
         Shared,
         "{ id: id of the room, sensors: id[], heaters: id[] /* the best first, the others only help */, coolers?: id[] /* \
-         what cools it in the same way */, target?: number /* in °C, to begin with */ }",
+         what cools it in the same way */, target?: number /* in °C, to begin with */, \
+         save_when_expensive?: number /* so many °C less while electricity is expensive, up to 3 */ }",
         "Has the hub keep one temperature in a room, with everything that heats it: heaters on a plug, thermostats, a heat \
          pump. With coolers, people choose the mode heat or cool at its thermostat, and it never does both. It makes an \
          automation and a thermostat in that room, and use_devices sets the temperature there. Use this instead of an \

@@ -47,8 +47,8 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
   such as hot water or a car, use `electricity.isAmongCheapest("4 h", { from: "22:00", until: "06:00" })`. It's true in the
   cheapest hours that are this long together, and with `inOneGo: true` in one go, such as for a washing machine. It also is
   while nobody knows the prices, so the water always gets warm. `electricity.isCheap()` and `electricity.isExpensive()`
-  compare this hour with the rest of the day, and a day can have none. Use them for a little more or less, such as
-  `electricity.isExpensive() ? celsius(20) : celsius(21)`. `electricity.price()` is unknown until an administrator has said in
+  compare this hour with the rest of the day, and a day can have none. Use them for a little more or less, such as a dimmer
+  light. For the temperature of a room, there is `saveWhenExpensive`, see below. `electricity.price()` is unknown until an administrator has said in
   Smart home > Electricity what the home pays, so tell people to do that if it's missing.
 - **Whether someone is there** is in `presence` from `"home"`. `presence.someoneNoticedWithin("1 h")()` is true if a motion
   sensor, a door, a window or a button has noticed someone in this time, and `presence.lastSign()` is what it was and when. If
@@ -194,6 +194,9 @@ export const roomTemperature = new RoomThermostat("Bedroom", {
 The room starts to heat early enough to be warm in time. It looks ahead at what its target will be, through a mode of the
 house or a time of day, and the hub learns from the history how fast this room gets warm in which weather. So write down when
 it should be warm, never when it should start. `earlyStart: false` turns that off. In a test, it takes about an hour for 1°.
+
+`saveWhenExpensive: degrees(1)` keeps the room 1° cooler while electricity is expensive, and 1° warmer in the two hours before
+that. Whoever changes the target meanwhile gets exactly what they set. People can choose it in the app, too.
 
 What cools the room goes into `coolWith` in the same way, such as a heat pump or a fan. Its mode is then "heat", "cool" or
 "off", and people choose it in the app. It never heats and cools at the same time, and only changes between the two if

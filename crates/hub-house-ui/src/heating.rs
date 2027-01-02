@@ -9,11 +9,16 @@ use hub_ui::{
     ActiveStyle, Button, FormGroup, FormOption, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog,
     close_dialog_then, dialog_buttons, dialog_content, form_words, open_dialog, region,
 };
-use hub_views::house::heating::{self, best_first, choices, explained, suggested, target_of};
+use hub_views::house::{
+    electricity::is_flat,
+    heating::{self, best_first, choices, explained, savings, suggested, target_of},
+};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{add, arrange::named, automations::AllAutomations, controls, page, signs, state::House};
+use crate::{
+    add, arrange::named, automations::AllAutomations, controls, electricity::Prices, page, signs, state::House,
+};
 
 const WIDTH: f32 = 480.;
 /// With so few devices in the room itself, those of other rooms are there from the beginning.
@@ -178,6 +183,7 @@ impl Use {
 
 struct Heating {
     house: Entity<House>,
+    prices: Entity<Prices>,
     room: Room,
     setup: SetRoomHeating,
     /// What there is already.
@@ -194,6 +200,8 @@ impl Heating {
     fn new(room: Room, setup: Option<SetRoomHeating>, cx: &mut Context<Self>) -> Self {
         let house = House::of(cx);
         cx.observe(&house, |_, _, cx| cx.notify()).detach();
+        let prices = Prices::of(cx);
+        cx.observe(&prices, |_, _, cx| cx.notify()).detach();
         let known = house.read(cx).heating(room.id).cloned();
         let all = house.read(cx).devices().unwrap_or_default();
         let setup = setup.or_else(|| known.as_ref().and_then(|known| known.setup.clone()));
@@ -204,7 +212,7 @@ impl Heating {
             here.len() <= FEW || others.iter().any(|device| what.of(&setup).contains(&device.id))
         });
         let with_cooling = !setup.coolers.is_empty();
-        Self { house, room, setup, known, with_others, with_cooling, is_saving: false, trouble: None }
+        Self { house, prices, room, setup, known, with_others, with_cooling, is_saving: false, trouble: None }
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -281,6 +289,31 @@ impl Heating {
         let nothing = rows.is_empty() && more.is_none();
         let group = FormGroup::new().title(what.title()).children(rows);
         group.children(nothing.then(|| form_words(what.without(), cx).pt(px(12.)))).children(more)
+    }
+
+    /// Whether the price of electricity counts. Only for homes where it differs, and where the hub knows it.
+    fn by_price(&self, cx: &mut Context<Self>) -> Option<FormGroup> {
+        let prices = self.prices.read(cx);
+        let is_different = prices.contract().is_some() && !is_flat(&prices.days());
+        let saved = self.setup.save_when_expensive;
+        if !is_different && saved.is_none() {
+            return None;
+        }
+        let mut choices = vec![(None, "As usual".to_owned())];
+        choices.extend(savings(region()).map(|(degrees, words)| (Some(degrees), words)));
+        if !choices.iter().any(|(degrees, _)| *degrees == saved) {
+            // Somebody has chosen it in an app that counts in other degrees.
+            choices.push((saved, "Other".to_owned()));
+        }
+        let options = choices.into_iter().enumerate().map(|(index, (degrees, words))| {
+            let option = FormOption::new(("by-price", index), words).chosen(degrees == saved);
+            option.on_click(cx.listener(move |this, _, _, cx| {
+                this.setup.save_when_expensive = degrees;
+                this.trouble = None;
+                cx.notify();
+            }))
+        });
+        Some(FormGroup::new().title("While electricity is expensive").children(options))
     }
 
     fn line(&self, device: &Device, what: Use, cx: &mut Context<Self>) -> FormOption {
@@ -364,6 +397,7 @@ impl Render for Heating {
             }));
             div().flex().child(add)
         });
+        let by_price = self.by_price(cx);
         let thermostat = of_room(self.room.id, cx).and_then(|(_, thermostat)| thermostat);
         let target = target_of(&self.setup, thermostat.as_ref(), &all);
         let mut explained = explained(&self.setup, target, &all, region());
@@ -395,6 +429,7 @@ impl Render for Heating {
             .gap(px(18.))
             .children(groups)
             .children(add_cooling)
+            .children(by_price)
             .children(happens)
             .children(trouble);
         let save = Button::new("save", "Save").primary().needs(needs).busy(self.is_saving);

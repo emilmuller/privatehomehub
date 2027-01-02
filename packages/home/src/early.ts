@@ -79,6 +79,19 @@ interface Room {
   readonly target: Readable<Temperature>;
 }
 
+/** Says whether the target is another one than it was last time, and not because that was planned: somebody has set it. */
+export function setByHand(target: Readable<Temperature>): () => boolean {
+  const ahead = target.ahead("24 h");
+  let before: ReturnType<typeof ahead> = [];
+  let last: Temperature | undefined;
+  return () => {
+    const [is, changes] = [target.ifUnknown(undefined), ahead()];
+    const isPlanned = !is || !last || is.equals(last) || before.some(({ at, value }) => at <= now() && value.equals(is));
+    [before, last] = [changes, is];
+    return !isPlanned;
+  };
+}
+
 /** Looks at what a room should be later, and begins in time. */
 export class EarlyStart {
   readonly #learned = new Source({}, undefined);
@@ -91,21 +104,15 @@ export class EarlyStart {
     const alarm = new Alarm();
     const ahead = target.ahead("24 h");
     const learned = accessor(this.#learned, readable) as () => Learned;
-    /** What it is doing, and what the target was when it began. */
-    let begun: { readonly at: number; readonly starts: number; target: Temperature } | undefined;
+    const isSet = setByHand(target);
+    let begun: { readonly at: number; readonly starts: number } | undefined;
     /** Somebody has set another target by hand in the meantime, so they don't want it. */
     let refused: number | undefined;
-    let before: ReturnType<typeof ahead> = [];
     const next = (): Early | undefined => {
       const [does, is, wanted] = [work(), temperature.ifUnknown(undefined), target.ifUnknown(undefined)];
-      const changes = ahead();
+      const [changes, isByHand] = [ahead(), isSet()];
       if (begun && (!changes.some(({ at }) => at === begun!.at) || !does)) begun = undefined;
-      if (begun && wanted && !wanted.equals(begun.target)) {
-        const isExpected = before.some(({ at, value }) => at <= now() && value.equals(wanted));
-        if (isExpected) begun.target = wanted;
-        else [refused, begun] = [begun.at, undefined];
-      }
-      before = changes;
+      if (begun && isByHand) [refused, begun] = [begun.at, undefined];
       if (!does || !is || !wanted) return undefined;
       const { [does]: speed = CAREFUL, outside } = learned();
       const sign = signOf(does);
@@ -115,7 +122,7 @@ export class EarlyStart {
         if (at === refused || (value.celsius - wanted.celsius) * sign <= 0) continue;
         const starts = begun?.at === at ? begun.starts : at - Math.min(MOST, hours(does, is.celsius, value.celsius, speed, outside) * HOUR);
         if (starts <= now()) {
-          begun ??= { at, starts, target: wanted };
+          begun ??= { at, starts };
           return { at, target: value, starts, hasBegun: true };
         }
         wakes = Math.min(wakes, starts);
