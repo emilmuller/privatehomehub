@@ -25,6 +25,7 @@ pub mod data;
 pub mod day;
 pub mod design;
 mod edit;
+pub mod electricity;
 pub mod emergency;
 mod era;
 mod facts;

@@ -8,6 +8,7 @@ use hub_backup::Backups;
 use hub_calendar::Calendars;
 use hub_chat_ai::ChatAi;
 use hub_day::Days;
+use hub_electricity::ElectricityService;
 use hub_features::Features;
 use hub_files::Files;
 use hub_front::Fronts;
@@ -85,6 +86,8 @@ pub async fn begin(
     jobs.keep("Smart home", (app.automations.clone(), app.weather.clone()), |(automations, weather)| {
         automations.say_weather(forecast_of(weather))
     });
+    jobs.keep("Smart home", app.electricity.clone(), ElectricityService::keep_up);
+    jobs.keep("Smart home", app.electricity.clone(), ElectricityService::tell_smart_home);
     jobs.keep("Mail", app.mail.clone(), Mail::work);
     jobs.keep("Posts", app.posts.clone(), Posts::work);
     jobs.keep("Photos", app.sources.clone(), Sources::work);

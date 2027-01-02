@@ -40,6 +40,7 @@ mod copies;
 mod data;
 #[cfg_attr(target_family = "wasm", path = "disk_in_browser.rs")]
 mod disk;
+mod electricity;
 mod emergency;
 mod error;
 mod events;

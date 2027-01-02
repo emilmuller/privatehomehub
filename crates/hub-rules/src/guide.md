@@ -43,6 +43,13 @@ keep(hallLamp.level, () => (isNight() ? brightness() : percent(100)));
 - **The weather at home** is in `weather` from `"home"`: `temperature`, `isWet`, `precipitation`, `wind`, `gusts` and `clouds`,
   each with what the forecast says: `weather.temperature.ahead("24 h")`. It's unknown if the home has no address yet or the
   hub has been offline for days, so say with `ifUnknown` what should happen then.
+- **What electricity costs** is in `electricity` from `"home"`. For what has to run for some time but not at a certain one,
+  such as hot water or a car, use `electricity.isAmongCheapest("4 h", { from: "22:00", until: "06:00" })`. It's true in the
+  cheapest hours that are this long together, and with `inOneGo: true` in one go, such as for a washing machine. It also is
+  while nobody knows the prices, so the water always gets warm. `electricity.isCheap()` and `electricity.isExpensive()`
+  compare this hour with the rest of the day, and a day can have none. Use them for a little more or less, such as
+  `electricity.isExpensive() ? celsius(20) : celsius(21)`. `electricity.price()` is unknown until an administrator has said in
+  Smart home > Electricity what the home pays, so tell people to do that if it's missing.
 - **Whether someone is there** is in `presence` from `"home"`. `presence.someoneNoticedWithin("1 h")()` is true if a motion
   sensor, a door, a window or a button has noticed someone in this time, and `presence.lastSign()` is what it was and when. If
   it's false, someone may still be home, such as asleep. So use it for a message or to switch something on, and never to turn
@@ -165,7 +172,8 @@ after the function on another day. Everything is at rest then: lights, plugs and
 moves, it's 20 °C inside and 10 °C outside, dry with a light wind, and settings are as the code says. `home.setAsync` is
 what a device measures or what somebody sets, which counts as by hand for a lamp. `home.happensAsync(button.pressed)` is for
 events, and `home.messages` has what `tell` has sent. `home.setWeatherAsync({ for: "3 h" }, { precipitation: millimeters(2)
-})` is the weather from now on, and the forecast. If a test fails, you read what had happened in it until then. Correct the
+})` is the weather from now on, and the forecast. So is `home.setPricesAsync({ for: "2 h", price: perKilowattHour(3) },
+{ price: perKilowattHour(1) })` for electricity, which always costs the same until then. If a test fails, you read what had happened in it until then. Correct the
 rule, and a test only if the person wants something else now.
 
 **The temperature of a room** is a `RoomThermostat`. It shows up in the app as a thermostat with one target, and whatever

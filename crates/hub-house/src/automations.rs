@@ -14,7 +14,8 @@ use std::{
 
 use futures::{StreamExt, stream::FuturesUnordered};
 use hub_automations::{
-    Ahead, Around, Automations, Described, Layout, Order, Origin, Recall, RuleFile, Shown, Spot, Told, WeatherHour,
+    Ahead, Around, Automations, Described, Layout, Order, Origin, Prices, Recall, RuleFile, Shown, Spot, Told,
+    WeatherHour,
 };
 use hub_history::{Kind, Reading, Series};
 use hub_house_line::{InCode, News, Place, Rooms, Row, RuleLine, RulesNow};
@@ -33,7 +34,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    SmartHome, SmartHomeError, happened,
+    SmartHome, SmartHomeError, electricity, happened,
     home::{CONNECTED, Device, Inner, NEW, NO_LONGER, capitalized, part_of, refused},
     weather::{self, WEATHER},
 };
@@ -61,6 +62,8 @@ pub(crate) struct Rules {
     at: RwLock<Option<(f64, f64)>>,
     /// The weather at home, for as long as the forecast says it.
     pub weather: RwLock<Vec<WeatherHour>>,
+    /// What electricity costs, and what it cost in the last weeks.
+    pub electricity: RwLock<Prices>,
     pub layout: RwLock<Layout>,
     /// Somebody looks at what a change would do. One after the other, because each takes a processor for some seconds.
     pub previews: tokio::sync::Mutex<()>,
@@ -514,6 +517,9 @@ impl SmartHome {
         let weather = weather::hours(&store.rules::<Vec<_>>(WEATHER)?.unwrap_or_default());
         run.weather(weather.clone());
         *rules.weather.write() = weather;
+        let electricity = electricity::kept(store)?;
+        run.electricity(electricity::lately(&electricity));
+        *rules.electricity.write() = electricity;
         let layout: Layout = store.rules(ROOMS)?.unwrap_or_default();
         run.arrange(layout.clone());
         *rules.layout.write() = layout;

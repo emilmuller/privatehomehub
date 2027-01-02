@@ -992,7 +992,7 @@ pub(crate) fn part_of(row: &str) -> Option<(Uuid, u16)> {
 }
 
 /// How people write the unit of a series. Those of virtual devices are written like this already.
-fn symbol(unit: &str) -> Option<String> {
+pub(crate) fn symbol(unit: &str) -> Option<String> {
     let known: Result<hub_matter_standard::Unit, _> = serde_json::from_value(unit.into());
     Some(known.map_or(unit, |unit| unit.symbol()).to_owned()).filter(|symbol| !symbol.is_empty())
 }

@@ -1,0 +1,29 @@
+[package]
+name = "hub-electricity"
+description = "What electricity costs at home: the prices on the market, the grid fee and the taxes, and what each device used of it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+hub-home.workspace = true
+hub-house-line.workspace = true
+hub-live.workspace = true
+hub-plugins.workspace = true
+hub-protocol.workspace = true
+hub-web.workspace = true
+jiff.workspace = true
+parking_lot.workspace = true
+reqwest.workspace = true
+roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

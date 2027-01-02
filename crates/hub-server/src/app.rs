@@ -19,6 +19,7 @@ use hub_connectors::Connectors;
 use hub_contacts::Contacts;
 use hub_crypto::password::PasswordServer;
 use hub_day::Days;
+use hub_electricity::ElectricityService;
 use hub_features::Features;
 use hub_files::Files;
 use hub_front::Fronts;
@@ -122,6 +123,7 @@ pub struct App {
     pub search_models: Models,
     pub wikis: Wikis,
     pub weather: WeatherService,
+    pub electricity: ElectricityService,
     pub updates: Updates,
     pub machine: Machine,
     /// Only for a hub that can.
@@ -245,6 +247,7 @@ pub fn router(app: &App) -> Router {
             app.vault.clone(),
             app.weather.clone(),
         ))
+        .merge(hub_electricity::router(gate.clone(), app.electricity.clone()))
         .merge(hub_atlas::router(gate.clone(), app.atlas.clone()))
         .merge(hub_updates::router(gate.clone(), app.updates.clone()))
         .merge(hub_machine::router(gate.clone(), app.machine.clone()))

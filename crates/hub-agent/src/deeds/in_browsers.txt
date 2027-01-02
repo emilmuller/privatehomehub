@@ -188,6 +188,7 @@ POST /ai/restore-points/{id}/restore
 POST /backups/run
 POST /backups/{id}/bring-back
 PUT /devices/{id}/name
+PUT,DELETE /electricity
 POST,DELETE /house/adding
 POST /house/adding/{id}/air
 POST /house/appliances

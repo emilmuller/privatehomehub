@@ -427,6 +427,8 @@ async fn reply_to(home: &SmartHome, ask: Ask) -> Result<Value, SmartHomeError> {
         Ask::InCode => written(serde_json::to_value(home.in_code().await?)),
         Ask::Place { place } => home.set_place(&place).map(|()| Value::Null),
         Ask::Weather { hours } => home.set_weather(&hours).map(|()| Value::Null),
+        Ask::Electricity { currency, prices } => home.set_electricity(&currency, &prices).map(|()| Value::Null),
+        Ask::Used { from, to, columns } => written(serde_json::to_value(home.used(from, to, columns)?)),
         Ask::Rooms { rooms } => home.set_rooms(rooms).await.map(|()| Value::Null),
         Ask::Guests { guests, all } => home.hear_guests(guests, all).map(|()| Value::Null),
         Ask::Appliances { appliances } => home.set_appliances(appliances).map(|()| Value::Null),

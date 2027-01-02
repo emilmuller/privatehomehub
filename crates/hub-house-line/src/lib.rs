@@ -12,6 +12,7 @@ mod line;
 use std::{collections::BTreeMap, path::PathBuf};
 
 use hub_protocol::{
+    electricity::PriceSpan,
     house::{
         AddDevice, Adding, AirReport, AskGraph, ByHand, Command, DeviceDetails, DeviceKind, Later, Layout, NewFirmware,
         OldAppliance, OldAutomation, PreviewMessage, PreviewStep,
@@ -93,6 +94,12 @@ pub enum Ask {
     /// How the weather is at home, and the forecast, in the order of the time. Without hours, nobody knows. The answer is
     /// empty.
     Weather { hours: Vec<WeatherHour> },
+    /// What electricity costs at home, in the order of the time: in the last weeks, now, and as far ahead as somebody knows
+    /// it. Empty if nobody has said what the home pays. The answer is empty.
+    Electricity { currency: String, prices: Vec<PriceSpan> },
+    /// How much electricity each device used between two times, in so many columns of the same width. The answer is a list of
+    /// [`Used`], without those that don't measure it.
+    Used { from: Timestamp, to: Timestamp, columns: u32 },
     /// The rooms of the home and what is in them, for the rules. The answer is empty.
     Rooms { rooms: Rooms },
     /// How devices are that the hub reaches in another way, such as through a plugin. If they are `all`, the others are
@@ -259,6 +266,14 @@ pub struct Guest {
     pub row: Row,
     /// What the hub reaches it with, such as `Home Assistant`.
     pub through: String,
+}
+
+/// How much electricity a device used.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Used {
+    pub device: Uuid,
+    /// In kilowatt-hours, for each column. Nothing where nobody knows it.
+    pub used: Vec<Option<f64>>,
 }
 
 impl Guest {

@@ -11,10 +11,11 @@
 //! The AI pays for every line that it reads, so it never gets all of them. The first word of a name says to which of the
 //! [`PARTS`] a deed belongs, and each part is a tool.
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use bytes::Bytes;
 use futures::future::BoxFuture;
+use hub_protocol::electricity::Electricity;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -283,7 +284,7 @@ pub const ASSISTANT: usize = 12;
 pub const TO_DOS: usize = 13;
 pub const GROUPS: usize = 14;
 
-pub const PARTS: [Part; 15] = [
+pub const PARTS: [Part; 16] = [
     Part {
         tool: "use_people",
         about: "the people at home, everyone else they know, and organizations",
@@ -314,6 +315,11 @@ pub const PARTS: [Part; 15] = [
     Part { tool: "use_letters", about: "letters that the hub has read", names: &["letters"] },
     Part { tool: "use_mailboxes", about: "mailboxes and drafts", names: &["mail"] },
     Part { tool: "use_house", about: "the devices in the house and plugins", names: &["house", "plugins"] },
+    Part {
+        tool: "use_electricity",
+        about: "what electricity costs, and which device uses it",
+        names: &["electricity"],
+    },
     Part {
         tool: "use_app",
         about: "the app itself: its pages, feature requests, Home, the background, notices, projects and muted chats",
@@ -1831,6 +1837,40 @@ pub static DEEDS: &[Deed] = &[
     .tells(Tells::Home)
     .open(),
     deed(
+        "electricity.prices",
+        "GET",
+        "/electricity?from&until",
+        Looks,
+        "{ from?: time, until?: time }",
+        "What the home pays for electricity, and what a kilowatt-hour costs at each time with the grid fee and all taxes, from \
+         two days ago on and as far as the prices are known. Those of tomorrow come in the afternoon. `hours` has when each \
+         hour begins, and its price. In automations, it's `electricity`.",
+    )
+    .shortened(electricity)
+    .open(),
+    deed(
+        "electricity.use",
+        "GET",
+        "/electricity/use?from&until&columns",
+        Looks,
+        "{ from: time, until: time, columns?: number /* parts of the same length, such as 24 for the hours of a day */ }",
+        "How much electricity each device used in kWh, and what that cost, those that used most first. null where nobody knows.",
+    )
+    .open(),
+    deed("electricity.choices", "GET", "/electricity/choices", Looks, "", "The contracts that are usual where the home is, and the areas with market prices.").open(),
+    deed(
+        "electricity.set",
+        "PUT",
+        "/electricity",
+        Shared,
+        "{ contract: as electricity.prices and electricity.choices show it, also_before?: boolean /* the one before was \
+         wrong */ }",
+        "What the home pays for a kilowatt-hour, in its money and with taxes: a fixed price or the market price, what the \
+         supplier adds, the grid fee also by time of day, and the support of the state. Ask for their bill instead of guessing. \
+         Only for administrators. Undo it with the old one.",
+    )
+    .open(),
+    deed(
         "house.set_up_old",
         "POST",
         "/house/automations/old/{id}/set-up",
@@ -2441,6 +2481,29 @@ fn weather(mut forecast: Value) -> Value {
         day.retain(|name, _| ["day", "low", "high", "precipitation", "chance"].contains(&name.as_str()));
     }
     forecast
+}
+
+/// The price of each hour, without what it's made of.
+fn electricity(answer: Value) -> Value {
+    let Ok(Electricity { contract, prices, problem, .. }) = serde_json::from_value(answer.clone()) else {
+        return answer;
+    };
+    let mut hours: BTreeMap<jiff::Timestamp, (f64, f64)> = BTreeMap::new();
+    for span in &prices {
+        let mut at = span.from;
+        while at < span.until {
+            let second = at.as_second();
+            let hour = jiff::Timestamp::from_second(second - second.rem_euclid(3600)).unwrap_or(at);
+            let end = (hour + jiff::SignedDuration::from_hours(1)).min(span.until);
+            let time = end.duration_since(at).as_secs_f64();
+            let (sum, known) = hours.entry(hour).or_default();
+            (*sum, *known) = (*sum + span.price() * time, *known + time);
+            at = end;
+        }
+    }
+    let price = |(from, (sum, known)): (_, (f64, f64))| json!([from, (sum / known * 1000.).round() / 1000.]);
+    let hours: Vec<Value> = hours.into_iter().map(price).collect();
+    json!({ "contract": contract, "hours": hours, "problem": problem })
 }
 
 /// Without what only an app needs to draw the photos.

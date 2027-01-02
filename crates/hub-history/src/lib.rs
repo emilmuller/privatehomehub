@@ -3,6 +3,8 @@
 //! A [`Series`] is one value of a device, such as the temperature of a sensor. [`History::record`] takes what the
 //! device has confirmed. [`History::graph`] shows any stretch of time in as many columns as a picture is wide.
 //!
+//! [`History::rises`] does the same for a counter, such as a meter for electricity.
+//!
 //! How it is kept:
 //!
 //! - New values are in memory at once, and in the file after a few seconds, all together in one small piece. A power cut
@@ -16,6 +18,7 @@
 //! [`Reading::Silence`]: nobody knows what happened then, so a graph has a gap there and an average leaves it out. The
 //! same goes for the time in which the hub was off.
 
+mod counter;
 mod graph;
 mod pack;
 mod reading;

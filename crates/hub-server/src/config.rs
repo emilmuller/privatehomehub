@@ -139,6 +139,10 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_WEATHER_SERVICE", global = true, hide = true, value_name = "URL")]
     pub weather_service: Option<String>,
 
+    /// Ask this address for what electricity costs on the market instead of the real services. It has to answer in the same way.
+    #[arg(long, env = "HOMEHUB_ELECTRICITY_SERVICE", global = true, hide = true, value_name = "URL")]
+    pub electricity_service: Option<String>,
+
     /// Look for updates of Matter devices in this register instead of the one of the Connectivity Standards Alliance. It has
     /// to answer in the same way.
     #[arg(long, env = "HOMEHUB_DEVICE_REGISTER", global = true, hide = true, value_name = "URL")]
@@ -260,6 +264,7 @@ impl Config {
             updates_from,
             kept: _,
             weather_service,
+            electricity_service,
             device_register,
             plugin_services,
             logo_service,
@@ -301,6 +306,7 @@ impl Config {
             });
         }
         arguments.extend(weather_service.iter().map(|address| format!("--weather-service={address}")));
+        arguments.extend(electricity_service.iter().map(|address| format!("--electricity-service={address}")));
         arguments.extend(device_register.iter().map(|address| format!("--device-register={address}")));
         arguments.extend(plugin_services.iter().map(|service| format!("--plugin-service={service}")));
         arguments.extend(logo_service.iter().map(|address| format!("--logo-service={address}")));

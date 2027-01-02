@@ -181,6 +181,7 @@ impl SmartHome {
             then,
             place: rules.place(),
             weather: self.past_weather(from, to)?,
+            electricity: rules.electricity.read().clone(),
             layout: rules.layout.read().clone(),
             offset: Arc::new(move |at| offset(&zone, at)),
             saved,

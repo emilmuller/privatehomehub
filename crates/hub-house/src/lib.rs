@@ -22,6 +22,7 @@ mod air;
 mod appliances;
 mod automations;
 mod backup;
+mod electricity;
 mod firmware;
 mod foreign;
 mod guests;

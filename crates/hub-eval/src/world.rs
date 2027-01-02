@@ -174,6 +174,7 @@ impl World {
             updates_from: None,
             kept: false,
             weather_service: None,
+            electricity_service: None,
             // Nothing in a made-up world is worth asking real websites about.
             device_register: Some("http://127.0.0.1:9".parse()?),
             plugin_services: vec![],

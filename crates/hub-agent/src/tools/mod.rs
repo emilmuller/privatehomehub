@@ -1459,6 +1459,7 @@ mod tests {
         "use_letters",
         "use_mailboxes",
         "use_house",
+        "use_electricity",
         "save_automation",
         "use_app",
         "use_hub",

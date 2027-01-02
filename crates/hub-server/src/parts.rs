@@ -21,6 +21,7 @@ use hub_chat_ai::ChatAi;
 use hub_connectors::Connectors;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
+use hub_electricity::ElectricityService;
 use hub_entrance::{Entrance, Kept};
 use hub_features::Features;
 use hub_files::{Files, SharedAlbums, SharedFiles};
@@ -176,6 +177,14 @@ impl App {
             Services { only_public, instead },
         )
         .await?;
+        let electricity = ElectricityService::open(
+            data.join("electricity"),
+            config.electricity_service.as_deref().map(hub_electricity::Services::all_at).unwrap_or_default(),
+            databases.home.clone(),
+            plugins.clone(),
+            live.clone(),
+            journal.clone(),
+        )?;
         let automations = Automations::new(
             (databases.home.clone(), databases.private_homes.clone()),
             databases.vault.clone(),
@@ -512,6 +521,7 @@ impl App {
             search_models,
             wikis,
             weather,
+            electricity,
             updates,
             machine: {
                 let database = data.join("postgres");

@@ -39,6 +39,7 @@ mod places;
 mod posts;
 mod practice;
 mod pretend_ai;
+mod pretend_prices;
 mod pretend_web;
 mod pretend_yr;
 mod projects;
@@ -74,7 +75,7 @@ struct Arguments {
     /// Start again with a new home. The hub stays the same one for the apps that know it.
     #[arg(long)]
     fresh: bool,
-    /// Make the weather up instead of asking Yr.
+    /// Make the weather and the prices for electricity up instead of asking for them.
     #[arg(long)]
     pretend_weather: bool,
     /// Add an event that starts ten minutes after everything is ready, for whatever counts down to it.
@@ -163,6 +164,7 @@ async fn start() -> anyhow::Result<()> {
     connectors::start().await;
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
+        config.electricity_service = Some(pretend_prices::start().await?);
     }
     config.logo_service = Some(companies::start().await?);
     let post = mail::open(practice_restore_from.as_deref().unwrap_or(&data)).await?;
