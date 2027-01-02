@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { at, sun, time, whenever, computed } from "../src/index.ts";
+import { at, sun, time, whenever, computed, type Weekday } from "../src/index.ts";
 import { heightOfSun } from "../src/clock.ts";
 import { overview, place, run, stopFile } from "./pretend.ts";
 
@@ -40,6 +40,10 @@ test("times of day are those that the clocks at home show", (t) => {
   pass(48 * HOUR);
   assert.deepEqual(happened.sort(), ["23:00", "23:00", "23:00", "Saturday", "night", "night", "night"]);
   assert.throws(() => at("7" as never), /isn't a time of day/);
+  const label = (on?: Weekday[]) => (at("06:30", on && { on }) as unknown as { label: string }).label;
+  assert.equal(label(), "Every day at 06:30");
+  assert.equal(label(["Friday", "Monday", "Tuesday", "Wednesday", "Thursday"]), "06:30, Monday to Friday");
+  assert.equal(label(["Sunday", "Saturday", "Wednesday"]), "06:30, Wednesday, Saturday, Sunday");
   assert.throws(() => at("24:00"), /isn't a time of day/);
 });
 

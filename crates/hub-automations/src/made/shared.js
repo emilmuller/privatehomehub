@@ -2564,7 +2564,16 @@ function at(time, { on } = {}) {
 		while (!isWanted(found)) found = next(ms, found);
 		return found;
 	};
-	return new Moments(on ? `${time} on ${on.join(", ")}` : `Every day at ${time}`, find);
+	return new Moments(!on || WEEKDAYS.every((day) => on.includes(day)) ? `Every day at ${time}` : `${time}, ${inWords$1(on)}`, find);
+}
+/** Days of the week in a few words, such as `Monday to Friday, Sunday`. */
+function inWords$1(days) {
+	const runs = [];
+	let run;
+	for (const day of [...WEEKDAYS.slice(1), WEEKDAYS[0]]) if (!days.includes(day)) run = void 0;
+	else if (run) run.push(day);
+	else runs.push(run = [day]);
+	return runs.flatMap((run) => run.length > 2 ? [`${run[0]} to ${run.at(-1)}`] : run).join(", ");
 }
 /** One value for each time span that people ask for. */
 const spans = /* @__PURE__ */ new Map();

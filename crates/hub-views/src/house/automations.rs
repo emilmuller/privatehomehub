@@ -97,6 +97,8 @@ pub fn rule(rule: &RuleNow, region: &Region) -> String {
         }
     }
     match (&names[..], rule.line) {
+        // A time or a press of a button says it all.
+        ([_, ..], _) if rule.because.iter().all(|reason| reason.is_event) => names.join(" or "),
         ([_, ..], _) => format!("When something changes: {}", names.join(", ")),
         ([], Some(line)) => format!("Rule in line {line}"),
         ([], None) => "Rule".into(),
@@ -289,6 +291,12 @@ mod tests {
         assert_eq!((rule(&keeps, &region), doing(&keeps, &region)), ("Hall lamp".into(), "On".into()));
         let open = RuleNow { keeps: Some(of(Some("Hall lamp"), "isOn", Value::Null)), ..RuleNow::default() };
         assert_eq!(doing(&open, &region), "Leaves it as it is");
+        let daily = Reason { is_event: true, ..of(None, "06:30, Monday to Friday", Value::Null) };
+        let window = of(Some("Window"), "isOpen", json!(true));
+        let starts = |because| rule(&RuleNow { because, line: Some(4), ..RuleNow::default() }, &region);
+        assert_eq!(starts(vec![daily.clone()]), "06:30, Monday to Friday");
+        assert_eq!(starts(vec![daily, window]), "When something changes: 06:30, Monday to Friday, Window");
+        assert_eq!(starts(Vec::new()), "Rule in line 4");
         let named = RuleNow { label: Some("Washing machine".into()), line: Some(4), ..RuleNow::default() };
         assert_eq!((rule(&named, &region), doing(&named, &region)), ("Washing machine".into(), "Waiting".into()));
         let then = RuleDid {

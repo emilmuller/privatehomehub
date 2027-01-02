@@ -120,7 +120,20 @@ export function at(time: TimeOfDay, { on }: AtOptions = {}): Event {
     while (!isWanted(found)) found = next(ms, found);
     return found;
   };
-  return new Moments(on ? `${time} on ${on.join(", ")}` : `Every day at ${time}`, find) as never;
+  const isDaily = !on || WEEKDAYS.every((day) => on.includes(day));
+  return new Moments(isDaily ? `Every day at ${time}` : `${time}, ${inWords(on)}`, find) as never;
+}
+
+/** Days of the week in a few words, such as `Monday to Friday, Sunday`. */
+function inWords(days: readonly Weekday[]): string {
+  const runs: Weekday[][] = [];
+  let run: Weekday[] | undefined;
+  for (const day of [...WEEKDAYS.slice(1), WEEKDAYS[0]!]) {
+    if (!days.includes(day)) run = undefined;
+    else if (run) run.push(day);
+    else runs.push((run = [day]));
+  }
+  return runs.flatMap((run) => (run.length > 2 ? [`${run[0]} to ${run.at(-1)}`] : run)).join(", ");
 }
 
 /** One value for each time span that people ask for. */

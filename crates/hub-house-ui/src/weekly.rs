@@ -11,7 +11,7 @@ use hub_ui::{
     dialog_buttons, dialog_content, form_block, form_words, high, open_dialog, region,
 };
 use hub_views::house::{
-    name_within, parts,
+    main_of, name_within, parts,
     scenes::{as_in, at_first, set},
     schedules::{self, becomes, of_device, short},
 };
@@ -53,8 +53,24 @@ pub(crate) fn first(device: &Device, cx: &mut App) -> Option<Button> {
     })
 }
 
-/// Every time at which something happens, the earliest of the day first. None if there is no schedule.
+/// The part of a device's window about its weekly schedule. None if there is no schedule.
 pub(crate) fn list(device: &Device, cx: &mut App) -> Option<AnyElement> {
+    let (times, style) = (times(device, cx)?, cx.style());
+    let title = div().text_strong(&style).child("Weekly schedule");
+    Some(div().flex().flex_col().gap(px(8.)).pt(px(10.)).child(title).child(times).into_any_element())
+}
+
+/// The same for the automation that has the schedule. None for any other.
+pub(crate) fn of_automation(automation: Uuid, cx: &mut App) -> Option<Div> {
+    let house = House::of(cx).read(cx);
+    let (all, mut schedules) = (house.devices()?, house.schedules()?.iter());
+    let of = schedules.find(|one| one.automation == automation)?.setup.as_ref()?.device;
+    let device = all.iter().find(|device| device.id == of)?;
+    times(main_of(device, &all).unwrap_or(device), cx)
+}
+
+/// Every time at which something happens, the earliest of the day first.
+fn times(device: &Device, cx: &mut App) -> Option<Div> {
     let house = House::of(cx).read(cx);
     let all = house.devices()?;
     let mine = of_device(device, house.schedules()?, &all).into_iter();
@@ -71,7 +87,7 @@ pub(crate) fn list(device: &Device, cx: &mut App) -> Option<AnyElement> {
     });
     let mut rows: Vec<(Place, &WeeklyChange)> = rows.collect();
     rows.sort_by_key(|(_, change)| change.at);
-    let (style, of) = (cx.style(), device.clone());
+    let of = device.clone();
     let rows = rows.into_iter().enumerate().map(|(index, (place, change))| {
         let (of, days) = (device.clone(), schedules::days(&change.days, region().first_weekday));
         FormOption::new(("weekly", index), format!("{}, {days}", region().time(change.at)))
@@ -84,9 +100,7 @@ pub(crate) fn list(device: &Device, cx: &mut App) -> Option<AnyElement> {
         let add = Button::new("add-time", "Add a time").icon(Icon::Add).kind(Kind::Subtle);
         div().flex().child(add.on_click(move |_, window, cx| open(&of, Some(latest.clone()), window, cx)))
     });
-    let title = div().text_strong(&style).child("Weekly schedule");
-    let part = div().flex().flex_col().gap(px(8.)).pt(px(10.)).child(title);
-    Some(part.child(FormGroup::new().children(rows)).children(add).into_any_element())
+    Some(div().flex().flex_col().gap(px(8.)).child(FormGroup::new().children(rows)).children(add))
 }
 
 /// The schedule that somebody changes, and which of its times. Without one, they add to it.

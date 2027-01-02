@@ -29,7 +29,7 @@ use hub_views::house::automations as told;
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{import::Waiting, preview, state::House, tile::Tiles};
+use crate::{heating, import::Waiting, preview, scene, state::House, tile::Tiles, weekly};
 
 pub const AUTOMATION: &str = "automation";
 
@@ -132,6 +132,19 @@ impl AllAutomations {
 /// Whether this person decides about it. Children see what the house does, and only change what is their own.
 fn may_change(one: &Automation, cx: &App) -> bool {
     one.audience != Audience::Home || cx.global::<Account>().me.role != InTheHome::Child
+}
+
+/// Opens the window that the hub wrote this automation from. None for one that somebody has asked for in words.
+fn window_for(automation: Uuid, cx: &mut App) -> Option<Button> {
+    let house = House::of(cx);
+    if let Some(room) = house.read(cx).heated_by(automation) {
+        let edit = Button::new("heating", "Edit heating and cooling").icon(Icon::Named("thermostat"));
+        return heating::may_set(cx)
+            .then(|| edit.on_click(move |_, window, cx| heating::open(room, None, window, cx)));
+    }
+    let scene = house.read(cx).scene(automation).cloned()?;
+    let edit = Button::new("scene", "Edit scene").icon(Icon::Edit);
+    scene::may_make(cx).then(|| edit.on_click(move |_, window, cx| scene::edit(scene.clone(), window, cx)))
 }
 
 fn switch(one: &Automation, cx: &mut App) -> Option<AnyElement> {
@@ -435,7 +448,9 @@ impl AutomationPage {
                     .children(switch(one, cx))]),
             )
             .children(problem)
-            .when(may_change(one, cx), |this| this.child(div().flex().child(change)))
+            .when(may_change(one, cx), |this| {
+                this.child(div().flex().flex_wrap().gap(px(8.)).children(window_for(self.id, cx)).child(change))
+            })
     }
 
     /// The values that people set, and the devices that only exist because of it.
@@ -935,6 +950,7 @@ impl Render for AutomationPage {
             .flex()
             .flex_col()
             .gap(px(14.))
+            .children(weekly::of_automation(self.id, cx).map(|times| section("Weekly schedule", "", cx).child(times)))
             .children(self.makes(made, &inside.automation.makes, cx))
             .children(self.rules(&inside, cx))
             .children(self.days(&inside, cx))
