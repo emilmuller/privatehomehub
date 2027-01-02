@@ -429,7 +429,7 @@ mod tests {
         assert_eq!(of(json!(-0.013), Some("A")), "−0.013 A");
         assert_eq!(of(json!(true), None), "Yes");
         assert_eq!(of(json!([1, 2]), None), "1, 2");
-        assert_eq!(of(json!({ "Label": "room", "Value": "Oscar" }), None), "Label: room, Value: Oscar");
+        assert_eq!(of(json!({ "Label": "room", "Value": "Leo" }), None), "Label: room, Value: Leo");
         assert_eq!(exactly(&json!(20), Some("°C"), &Region::from_locale("en-US")), "68°");
     }
 }

@@ -672,8 +672,8 @@ test("rules know the rooms, and a room knows its devices", () => {
   assert.deepEqual([shown().name, shown().room_id, shown().target, shown().details.through], ["Bedroom", "r1", 18, []]);
   assert.equal(count(), 1);
   assert.ok(temperature.room === bedroom);
-  arrange(layout("Oscar's room", { "sensor/1": "r1", "bedroom/temperature": "r2" }));
-  assert.equal(shown().name, "Oscar's room", "it has the name of its room");
+  arrange(layout("Leo's room", { "sensor/1": "r1", "bedroom/temperature": "r2" }));
+  assert.equal(shown().name, "Leo's room", "it has the name of its room");
   assert.equal(count(), 0);
   assert.ok(temperature.room === roomAs("attic"), "people decide where something is");
   assert.equal(shown().room_id, "r1");

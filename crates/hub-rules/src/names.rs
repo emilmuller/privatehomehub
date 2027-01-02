@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn names_of_people_become_names_in_code() {
-        let names = ["Movie night", "God natt, Oscar!", "Øl på terrassen", "2 stearinlys", "“?”"].map(in_code);
-        assert_eq!(names, ["movieNight", "godNattOscar", "ølPåTerrassen", "one2Stearinlys", "one"]);
+        let names = ["Movie night", "God natt, Leo!", "Øl på terrassen", "2 stearinlys", "“?”"].map(in_code);
+        assert_eq!(names, ["movieNight", "godNattLeo", "ølPåTerrassen", "one2Stearinlys", "one"]);
     }
 }
