@@ -170,14 +170,14 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: PEOPLE,
-        about: "whoever people know, at home and elsewhere, organizations and groups, with any detail",
+        about: "whoever they know, organizations and groups, with any detail",
         tools: &[of(deeds::PEOPLE), of(deeds::GROUPS), <field::SaveField as Job>::NAME],
         guides: &[Guide::Audience],
         kinds: &["person", "organization"],
     },
     Group {
         name: "posts",
-        about: "notes on the wall at home, such as where someone is, and posts, also of friends in other homes",
+        about: "posts, also of friends in other homes, and notes on the wall, such as where someone is",
         tools: &[of(deeds::POSTS)],
         guides: &[],
         kinds: &[],
@@ -219,15 +219,15 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: DESIGN,
-        about: "for show: all about its parts, and how to build what none of them does, as a design or a program that can \
-            do what any app can. Save it to use it again",
+        about: "for show: all its parts, and how to build what none of them does, as a design or a program that can do what \
+            any app can, and save it",
         tools: &[<element::PreviewDesign as Job>::NAME, <element::SaveElement as Job>::NAME],
         guides: &[Guide::Parts, Guide::Designing, Guide::Programming],
         kinds: &[],
     },
     Group {
         name: TASKS,
-        about: "reminders, and whatever you do later, regularly or when something happens, and changes to that",
+        about: "reminders, and whatever you do later, regularly or when something happens: set, change",
         tools: &[<schedule::CreateSchedule as Job>::NAME, <schedule::ChangeSchedule as Job>::NAME],
         guides: &[Guide::LaterWork],
         kinds: &[],
@@ -241,8 +241,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "letters",
-        about: "a letter, invoice, invitation or school note that they give you: open it at once for the events, \
-            reminders and tasks in it",
+        about: "a letter, invoice, invitation or school note that they give you: open it at once for events, reminders \
+            and tasks in it",
         tools: &[<letter::ReadLetter as Job>::NAME, of(deeds::LETTERS)],
         guides: &[],
         kinds: &["mail", "file"],
@@ -275,7 +275,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: HOUSE,
-        about: "lights, heating, locks and other devices: use, add, share, update, remove, find problems. Also plugins",
+        about: "lights, heating, locks and other devices: use, add, share, update, remove, scenes, find problems. Also plugins",
         tools: &[
             <house::UseDevices as Job>::NAME,
             <device::LookAtDevice as Job>::NAME,
@@ -288,7 +288,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "electricity",
-        about: "what electricity costs at each time, and which device uses how much",
+        about: "what electricity costs when, and which device uses how much",
         tools: &[of(deeds::ELECTRICITY)],
         guides: &[],
         kinds: &[],
@@ -338,15 +338,15 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: FEATURES,
-        about: "note what neither you nor this app can do yet, or what someone wants added or changed in it",
+        about: "note what neither you nor this app can do yet, or what someone wants changed in it",
         tools: &[<feature::RequestFeature as Job>::NAME],
         guides: &[],
         kinds: &[],
     },
     Group {
         name: BROWSER,
-        about: "a real browser: order, book and fill in forms on websites, also in their own accounts, such as health \
-            service, bank, school or shop, and read pages that open cannot",
+        about: "a real browser: order, book and fill in forms on websites, also in their own accounts, such as bank, \
+            school or shop, and read pages that open cannot",
         tools: &[
             <visit::VisitSite as Job>::NAME,
             <browser::BrowserOpen as Job>::NAME,
