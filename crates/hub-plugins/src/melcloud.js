@@ -13,6 +13,12 @@ const plugin = {
         field('email', 'Email address', { hint: 'The one you use to sign in to the MELCloud app.' }),
         field('password', 'Password', { kind: 'secret', once: true }),
     ],
+    tables: {
+        melcloud_reports: {
+            about: 'When each unit from MELCloud last reported something.',
+            columns: { reported: 'text', noticed: 'timestamp' },
+        },
+    },
     // Home Assistant signs in the same way, and keeps the same.
     moves_from: { melcloud: { email: 'username', token: 'token' } },
 };
@@ -22,6 +28,9 @@ const SERVICE = 'https://app.melcloud.com/Mitsubishi.Wifi.Client';
 const LOOK_EVERY = 360;
 /// Asking again would only make it longer.
 const WHEN_LOCKED_OUT = 2 * 3600;
+const HOUR = 3600 * 1000;
+/// One that hasn't reported for this long can't be reached.
+const SILENT = 2 * HOUR;
 
 function sign_in() {
     const { LoginData, LoginMinutes } = post(`${SERVICE}/Login/ClientLogin`, {
@@ -54,9 +63,27 @@ function ask(path, json) {
 }
 
 function keep_up() {
-    replace('devices', ask('/User/ListDevices').flatMap(units).flatMap(devices));
+    const all = ask('/User/ListDevices').flatMap(units);
+    const reports = last_reports(all);
+    replace('melcloud_reports', reports);
+    replace('devices', all.flatMap((unit, at) => devices(unit, is_there(unit, reports[at]))));
     return LOOK_EVERY;
 }
+
+/// When each of them has last reported something new, by the clock here. The service only says it by the clock at home and
+/// not which one that is, so a report that is new here happened half a day after it at the latest.
+function last_reports(all) {
+    const known = new Map(rows('melcloud_reports').map(it => [it.key, it]));
+    return all.map(({ DeviceID, Device }) => {
+        const [key, reported] = [`${DeviceID}`, Device.LastTimeStamp ?? ''];
+        if (known.get(key)?.reported === reported) return known.get(key);
+        const latest = Date.parse(`${reported}Z`) + 12 * HOUR;
+        return { key, reported, noticed: new Date(Math.min(Date.now(), latest || 0)).toISOString() };
+    });
+}
+
+/// The service also calls some offline that report all the time.
+const is_there = ({ Device }, { noticed }) => !Device.Offline || Date.now() - Date.parse(noticed) < SILENT;
 
 /// A building has units, and so have its floors and areas. Some are in it twice.
 function units({ Structure }) {
@@ -69,7 +96,8 @@ function units({ Structure }) {
 
 const [AIR, WATER, FRESH_AIR] = [0, 1, 3];
 
-const devices = ({ DeviceID, BuildingID, DeviceName, Device: about }) => {
+const devices = ({ DeviceID, BuildingID, DeviceName, HideVaneControls, Device }, reachable) => {
+    const about = { HideVaneControls, ...Device };
     const unit = { key: `${BuildingID}/${DeviceID}`, name: DeviceName?.trim() || 'Heat pump', about };
     const parts = { [AIR]: air, [WATER]: water, [FRESH_AIR]: fresh_air }[about.DeviceType]?.(unit) ?? [];
     const problem = {
@@ -97,7 +125,7 @@ const devices = ({ DeviceID, BuildingID, DeviceName, Device: about }) => {
         unit: 'kWh',
     };
     const all = [...parts, problem, outside, energy].filter(Boolean);
-    return all.map(it => ({ reachable: !about.Offline, ...it }));
+    return all.map(it => ({ reachable, ...it }));
 };
 
 const switched = is_on => ({ is_on, state: is_on ? 'on' : 'off' });

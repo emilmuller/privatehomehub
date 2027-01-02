@@ -29,6 +29,7 @@ use hub_client::{
         plugins::{BuildPlugin, ChangePlugin, Given, NewPlugin, Plugin, PluginState, Step},
     },
 };
+use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use sqlx::Connection;
@@ -567,8 +568,8 @@ async fn old_melcloud() -> (Arc<Mutex<OldMelcloud>>, SocketAddr) {
     };
     let unit = json!({
         "DeviceID": 7, "DeviceType": 0, "Power": true, "OperationMode": 1, "SetTemperature": 21.0, "SetFanSpeed": 2,
-        "NumberOfFanSpeeds": 5, "VaneVertical": 0, "VaneHorizontal": 0, "HasError": false, "Offline": false,
-        "RoomTemperature": 20.5, "HasOutdoorTemperature": true, "OutdoorTemperature": -7.0, "CanHeat": true,
+        "NumberOfFanSpeeds": 5, "VaneVertical": 0, "VaneHorizontal": 0, "HasError": false, "Offline": true,
+        "LastTimeStamp": Timestamp::now().strftime("%FT%T").to_string(), "RoomTemperature": 20.5, "HasOutdoorTemperature": true, "OutdoorTemperature": -7.0, "CanHeat": true,
         "CanCool": true, "CanDry": false, "ModelSupportsAuto": true, "HasAutomaticFanSpeed": true, "MinTempHeat": 10.0,
         "MaxTempHeat": 31.0, "MinTempCoolDry": 16.0, "MaxTempCoolDry": 31.0, "TemperatureIncrement": 0.5,
         "ModelSupportsVaneHorizontal": true, "ModelSupportsVaneVertical": false, "SwingFunction": true,
@@ -645,13 +646,25 @@ async fn it_works_with_melcloud() {
     let is_off = async || named(&emil, "Living room").await.filter(|it| it.mode.as_deref() == Some("off"));
     assert_eq!(eventually("off", is_off).await.is_on, Some(false));
 
+    // The service calls some offline that do report. One that doesn't report can't be reached.
+    assert!(pump.reachable);
+    let again = async || {
+        for paused in [true, false] {
+            emil.change_plugin(plugin.id, &ChangePlugin { given: None, paused: Some(paused) }).await.unwrap();
+        }
+    };
+    let yesterday = Timestamp::now() - SignedDuration::from_hours(24);
+    there.lock().unit["LastTimeStamp"] = json!(yesterday.strftime("%FT%T").to_string());
+    again().await;
+    let is_gone = async || named(&anna, "Living room").await.filter(|it| !it.reachable && it.value.is_some());
+    eventually("the heat pump being gone", is_gone).await;
+    there.lock().unit["Offline"] = json!(false);
+    again().await;
+    eventually("the heat pump being back", async || named(&anna, "Living room").await.filter(|it| it.reachable)).await;
+
     // It says why it doesn't work, and does not ask again soon.
     there.lock().is_locked = true;
-    let again = async |paused| {
-        emil.change_plugin(plugin.id, &ChangePlugin { given: None, paused: Some(paused) }).await.unwrap();
-    };
-    again(true).await;
-    again(false).await;
+    again().await;
     let trouble = async || match state(&emil).await {
         PluginState::Trouble { why, broken: false } => Some(why),
         _ => None,
