@@ -1,7 +1,7 @@
 use std::fmt::{self, Debug, Formatter};
 use std::future::{self, Future};
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use crate::sync::AsyncSemaphoreReleaser;
@@ -29,6 +29,8 @@ pub(super) struct Live<DB: Database> {
     pub(super) created_at: Instant,
     /// See [`PoolConnection::note`].
     pub(super) note: Option<Box<str>>,
+    /// See [`PoolConnection::keep_for`].
+    pub(super) kept_for: Option<Weak<()>>,
 }
 
 pub(super) struct Idle<DB: Database> {
@@ -135,6 +137,19 @@ impl<DB: Database> PoolConnection<DB> {
         self.live.as_mut().expect(EXPECT_MSG).note = note;
     }
 
+    /// Keeps this connection for whoever asks with the same `whom`, see [`Pool::acquire_for`][crate::pool::Pool::acquire_for],
+    /// because it has something that nobody else can use. Nobody waits for it: if the pool can't open another one, it
+    /// closes this one and opens one instead. Once `whom` is gone, it is closed. Takes back [`close_on_drop`](Self::close_on_drop).
+    pub fn keep_for(&mut self, whom: &Arc<()>) {
+        self.close_on_drop = false;
+        self.live.as_mut().expect(EXPECT_MSG).kept_for = Some(Arc::downgrade(whom));
+    }
+
+    /// Whether somebody has asked to keep it, see [`keep_for`](Self::keep_for).
+    pub fn is_kept(&self) -> bool {
+        self.live.as_ref().expect(EXPECT_MSG).kept_for.is_some()
+    }
+
     fn take_live(&mut self) -> Live<DB> {
         self.live.take().expect(EXPECT_MSG)
     }
@@ -223,6 +238,19 @@ impl<DB: Database> Drop for PoolConnection<DB> {
 }
 
 impl<DB: Database> Live<DB> {
+    pub fn is_kept_for(&self, whom: Option<&Arc<()>>) -> bool {
+        match (&self.kept_for, whom) {
+            (None, None) => true,
+            (Some(kept), Some(whom)) => std::ptr::eq(kept.as_ptr(), Arc::as_ptr(whom)),
+            _ => false,
+        }
+    }
+
+    /// Whether it was kept for somebody who is gone.
+    pub fn is_left_over(&self) -> bool {
+        self.kept_for.as_ref().is_some_and(|whom| whom.strong_count() == 0)
+    }
+
     pub fn float(self, pool: Arc<PoolInner<DB>>) -> Floating<DB, Self> {
         Floating {
             inner: self,
@@ -260,6 +288,7 @@ impl<DB: Database> Floating<DB, Live<DB>> {
                 raw: conn,
                 created_at: Instant::now(),
                 note: None,
+                kept_for: None,
             },
             guard,
         }
@@ -294,7 +323,7 @@ impl<DB: Database> Floating<DB, Live<DB>> {
 
         // If the connection is beyond max lifetime, close the connection and
         // immediately create a new connection
-        if is_beyond_max_lifetime(&self.inner, &self.guard.pool.options) {
+        if is_beyond_max_lifetime(&self.inner, &self.guard.pool.options) || self.inner.is_left_over() {
             self.close().await;
             return false;
         }

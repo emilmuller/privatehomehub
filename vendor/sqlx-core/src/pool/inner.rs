@@ -193,34 +193,68 @@ impl<DB: Database> PoolInner<DB> {
 
         let permit = self.semaphore.try_acquire(1)?;
 
-        self.pop_idle(permit).ok()
+        self.pop_idle(permit, None).ok()
     }
 
+    /// The last one that was kept for `whom`, or else the last one that is for everybody.
     fn pop_idle<'a>(
         self: &'a Arc<Self>,
         permit: AsyncSemaphoreReleaser<'a>,
+        whom: Option<&Arc<()>>,
     ) -> Result<Floating<DB, Idle<DB>>, AsyncSemaphoreReleaser<'a>> {
-        let idle = self.idle_conns().pop_back();
+        let idle = {
+            let mut idle_conns = self.idle_conns();
+            let at = idle_conns
+                .iter()
+                .rposition(|idle| idle.is_kept_for(whom))
+                .or_else(|| idle_conns.iter().rposition(|idle| idle.is_kept_for(None)));
+            at.and_then(|at| idle_conns.remove(at))
+        };
         self.take_out(idle, permit)
+    }
+
+    /// The one that nobody has used for the longest time. All that are left are kept for others, who can't have them while
+    /// somebody waits.
+    fn pop_kept<'a>(
+        self: &'a Arc<Self>,
+        permit: AsyncSemaphoreReleaser<'a>,
+    ) -> Result<Floating<DB, Idle<DB>>, AsyncSemaphoreReleaser<'a>> {
+        let idle = self.idle_conns().pop_front();
+        self.take_out(idle, permit)
+    }
+
+    /// Closes those that were kept for somebody who is gone.
+    pub(super) async fn close_left_over(self: &Arc<Self>) {
+        while let Some(idle) = self.try_acquire_where(|idle| idle.is_left_over()) {
+            let _ = idle.close().await;
+        }
     }
 
     /// The one that nobody has used for the longest time, if it is beyond what the options allow.
     fn try_acquire_unwanted(self: &Arc<Self>) -> Option<Floating<DB, Idle<DB>>> {
+        self.try_acquire_where(|idle| {
+            is_beyond_idle_timeout(idle, &self.options)
+                || is_beyond_max_lifetime(idle, &self.options)
+                || idle.is_left_over()
+        })
+    }
+
+    fn try_acquire_where(
+        self: &Arc<Self>,
+        is_wanted: impl Fn(&Idle<DB>) -> bool,
+    ) -> Option<Floating<DB, Idle<DB>>> {
         if self.is_closed() {
             return None;
         }
 
         let permit = self.semaphore.try_acquire(1)?;
 
-        let unwanted = {
+        let found = {
             let mut idle_conns = self.idle_conns();
-            let is_unwanted = |idle: &Idle<DB>| {
-                is_beyond_idle_timeout(idle, &self.options) || is_beyond_max_lifetime(idle, &self.options)
-            };
-            let at = idle_conns.iter().position(is_unwanted);
+            let at = idle_conns.iter().position(is_wanted);
             at.and_then(|at| idle_conns.remove(at))
         };
-        self.take_out(unwanted, permit).ok()
+        self.take_out(found, permit).ok()
     }
 
     fn idle_conns(&self) -> MutexGuard<'_, VecDeque<Idle<DB>>> {
@@ -293,7 +327,10 @@ impl<DB: Database> PoolInner<DB> {
         }
     }
 
-    pub(super) async fn acquire(self: &Arc<Self>) -> Result<Floating<DB, Live<DB>>, Error> {
+    pub(super) async fn acquire(
+        self: &Arc<Self>,
+        whom: Option<&Arc<()>>,
+    ) -> Result<Floating<DB, Live<DB>>, Error> {
         if self.is_closed() {
             return Err(Error::PoolClosed);
         }
@@ -310,7 +347,7 @@ impl<DB: Database> PoolInner<DB> {
 
 
                     // First attempt to pop a connection from the idle queue.
-                    let guard = match self.pop_idle(permit) {
+                    let guard = match self.pop_idle(permit, whom) {
 
                         // Then, check that we can use it...
                         Ok(conn) => match check_idle_conn(conn, &self.options).await {
@@ -322,19 +359,24 @@ impl<DB: Database> PoolInner<DB> {
                             // we get the `DecrementSizeGuard` back to open a new one
                             Err(guard) => guard,
                         },
-                        Err(permit) => if let Ok(guard) = self.try_increment_size(permit) {
+                        Err(permit) => match self.try_increment_size(permit) {
                             // we can open a new connection
-                            guard
-                        } else {
-                            // This can happen for a child pool that's at its connection limit,
-                            // or if the pool was closed between `acquire_permit()` and
-                            // `try_increment_size()`.
-                            tracing::debug!("woke but was unable to acquire idle connection or open new one; retrying");
-                            // If so, we're likely in the current-thread runtime if it's Tokio,
-                            // and so we should yield to let any spawned return_to_pool() tasks
-                            // execute.
-                            crate::rt::yield_now().await;
-                            continue;
+                            Ok(guard) => guard,
+                            Err(permit) => match self.pop_kept(permit) {
+                                // Nobody waits for one that somebody else may not even need again.
+                                Ok(kept) => kept.close().await,
+                                Err(_) => {
+                                    // This can happen for a child pool that's at its connection limit,
+                                    // or if the pool was closed between `acquire_permit()` and
+                                    // `try_increment_size()`.
+                                    tracing::debug!("woke but was unable to acquire idle connection or open new one; retrying");
+                                    // If so, we're likely in the current-thread runtime if it's Tokio,
+                                    // and so we should yield to let any spawned return_to_pool() tasks
+                                    // execute.
+                                    crate::rt::yield_now().await;
+                                    continue;
+                                }
+                            },
                         }
                     };
 

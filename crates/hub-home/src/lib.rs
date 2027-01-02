@@ -129,52 +129,31 @@ impl Drop for Tasks {
 }
 
 /// A connection to the database.
-pub struct HomeConnection {
-    /// None once it is closed.
-    connection: Option<PoolConnection<Postgres>>,
-    /// The preview that can be seen on it, and where. It gets the connection back.
-    shows: Option<(Preview, At)>,
-}
+pub struct HomeConnection(PoolConnection<Postgres>);
 
 impl HomeConnection {
     /// Closes the connection when it is dropped, so that no setting made on it reaches whoever connects next.
     pub fn close_on_drop(&mut self) {
-        self.shows = None;
-        if let Some(connection) = &mut self.connection {
-            connection.close_on_drop();
-        }
+        self.0.close_on_drop();
     }
 
     /// Closes the connection and waits until the database has let go of it.
-    pub async fn close(mut self) -> Result<()> {
-        match self.connection.take() {
-            Some(connection) => Ok(connection.close().await?),
-            None => Ok(()),
-        }
+    pub async fn close(self) -> Result<()> {
+        Ok(self.0.close().await?)
     }
 }
-
-impl Drop for HomeConnection {
-    fn drop(&mut self) {
-        if let (Some((preview, at)), Some(connection)) = (self.shows.take(), self.connection.take()) {
-            preview.keep(at, connection);
-        }
-    }
-}
-
-const OPEN: &str = "only `close` takes the connection, and it takes all of it";
 
 impl Deref for HomeConnection {
     type Target = PgConnection;
 
     fn deref(&self) -> &PgConnection {
-        self.connection.as_ref().expect(OPEN)
+        &self.0
     }
 }
 
 impl DerefMut for HomeConnection {
     fn deref_mut(&mut self) -> &mut PgConnection {
-        self.connection.as_mut().expect(OPEN)
+        &mut self.0
     }
 }
 
@@ -382,19 +361,11 @@ impl Home {
         let Some(preview) = Preview::shown() else {
             let mut connection = pool.acquire().await?;
             changes::tell_who(&mut connection, Doer::now()).await?;
-            return Ok(HomeConnection { connection: Some(connection), shows: None });
+            return Ok(HomeConnection(connection));
         };
         let database = pool.connect_options().get_database().unwrap_or_default().to_owned();
         let at = At { audience: self.audience(), database };
-        let connection = match preview.kept(&at).await {
-            Some(connection) => connection,
-            None => {
-                let mut connection = pool.acquire().await?;
-                preview.show(&at, &mut connection).await?;
-                connection
-            }
-        };
-        Ok(HomeConnection { connection: Some(connection), shows: Some((preview, at)) })
+        Ok(HomeConnection(preview.connect(pool, at).await?))
     }
 
     /// Says that a feature relies on these columns, so that [`missing_parts`](Self::missing_parts) watches them too.

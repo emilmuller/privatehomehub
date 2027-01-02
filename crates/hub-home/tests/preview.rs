@@ -1,11 +1,11 @@
 //! Looking at a real database as if somebody had changed it.
 
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf, time::Duration};
 
 use hub_home::{Applied, Doer, Draft, Home, Preview, undo};
 use hub_live::Live;
 use hub_postgres::{Database, Engine};
-use sqlx::{Connection, PgPool, postgres::PgConnectOptions};
+use sqlx::{AssertSqlSafe, Connection, PgPool, postgres::PgConnectOptions};
 use uuid::Uuid;
 
 async fn open(name: &'static str, admin: &PgConnectOptions) -> Home {
@@ -32,8 +32,8 @@ async fn run(home: &Home, sql: &'static str) -> sqlx::Result<()> {
 }
 
 /// All rows of a query, each as one text.
-async fn rows(home: &Home, sql: &'static str) -> Vec<String> {
-    sqlx::query_scalar(sql).fetch_all(&mut *home.connection().await.unwrap()).await.unwrap()
+async fn rows(home: &Home, sql: &str) -> Vec<String> {
+    sqlx::query_scalar(AssertSqlSafe(sql.to_owned())).fetch_all(&mut *home.connection().await.unwrap()).await.unwrap()
 }
 
 #[tokio::test]
@@ -122,4 +122,51 @@ async fn whoever_looks_at_a_preview_sees_the_changes_and_nobody_else_does() {
     assert!(!home.still_fits(&later).await.unwrap());
     assert_eq!(home.apply(&later).await.unwrap(), Applied::Outdated);
     assert_eq!(rows(&home, "select who from seats where who = 'Bob'").await.len(), 2);
+}
+
+/// Everybody who wants something from a database shares a few connections.
+#[tokio::test]
+async fn nobody_waits_for_the_connections_of_a_preview() {
+    let folder = tempfile::tempdir().unwrap();
+    let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
+    let engine = Engine::start(&folder.path().join("postgres"), programs.as_deref(), "admin").await.unwrap();
+    let home = open("home", engine.admin()).await;
+    run(&home, "create table trips (id int primary key, place text not null)").await.unwrap();
+    home.announce_new_tables(&mut home.connection().await.unwrap()).await.unwrap();
+    let preview = Preview::new([(&home, draft(&home, "insert into trips values (1, 'Oslo')").await)]);
+
+    // One more is for whoever listens to the tables.
+    let all_at_once = async || {
+        let all = (0..15).map(|_| home.connection());
+        let all = futures::future::try_join_all(all);
+        tokio::time::timeout(Duration::from_secs(5), all).await.expect("nobody waits for a connection").unwrap()
+    };
+    let who = "select pg_backend_pid()::text from trips";
+    let mut shown = HashSet::new();
+    for mut connection in preview.shows(all_at_once()).await {
+        let pid: String = sqlx::query_scalar(who).fetch_one(&mut *connection).await.unwrap();
+        shown.insert(pid);
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    for _ in 0..3 {
+        assert!(shown.contains(&preview.shows(rows(&home, who)).await[0]), "it uses them again");
+    }
+
+    // All of them rest, and somebody else needs as many as there can be.
+    let others = all_at_once().await;
+    drop(others);
+    assert!(rows(&home, "select place from trips").await.is_empty(), "they see nothing of it");
+    assert_eq!(preview.shows(rows(&home, "select place from trips")).await, ["Oslo"]);
+
+    // They are of no use to anybody once it is over.
+    let last = preview.shows(rows(&home, who)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(preview);
+    let is_there = format!("select pid::text from pg_stat_activity where pid = {}", last[0]);
+    let is_gone = async {
+        while !rows(&home, &is_there).await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), is_gone).await.expect("its connections are closed");
 }

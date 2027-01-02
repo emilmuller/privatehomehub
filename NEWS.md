@@ -99,6 +99,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - When you copy a photo without a date of its own into an earlier month on the network drive, it keeps the day of the file.
 - When an import or an upload continues after an interruption, no photo is left out anymore.
 - If the database of your hub stops unexpectedly, such as because the computer ran out of memory, the hub works again sooner.
+- When several chats with the assistant change something at the same time, they no longer wait for each other.
 
 ## 0.4.0
 

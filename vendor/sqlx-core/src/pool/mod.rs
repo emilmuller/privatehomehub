@@ -356,7 +356,23 @@ impl<DB: Database> Pool<DB> {
     /// returning it.
     pub fn acquire(&self) -> impl Future<Output = Result<PoolConnection<DB>, Error>> + 'static {
         let shared = self.0.clone();
-        async move { shared.acquire().await.map(|conn| conn.reattach()) }
+        async move { shared.acquire(None).await.map(|conn| conn.reattach()) }
+    }
+
+    /// Like [`acquire`](Self::acquire), but rather one that was kept for `whom`, see [`PoolConnection::keep_for`]. Whether
+    /// it is one of those says [`PoolConnection::is_kept`].
+    pub fn acquire_for(
+        &self,
+        whom: &Arc<()>,
+    ) -> impl Future<Output = Result<PoolConnection<DB>, Error>> + 'static {
+        let (shared, whom) = (self.0.clone(), whom.clone());
+        async move { shared.acquire(Some(&whom)).await.map(|conn| conn.reattach()) }
+    }
+
+    /// Closes the connections that were kept for somebody who is gone, see [`PoolConnection::keep_for`].
+    pub fn close_left_over(&self) -> impl Future<Output = ()> + 'static {
+        let shared = self.0.clone();
+        async move { shared.close_left_over().await }
     }
 
     /// Attempts to retrieve a connection from the pool if there is one available.

@@ -551,7 +551,7 @@ impl<DB: Database> PoolOptions<DB> {
 
         // If `min_connections` is nonzero then we'll likely just pull a connection
         // from the idle queue here, but it should at least get tested first.
-        let conn = inner.acquire().await?;
+        let conn = inner.acquire(None).await?;
         inner.release(conn);
 
         Ok(Pool(inner))

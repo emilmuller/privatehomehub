@@ -15,3 +15,7 @@ Now the connection that was used last is the first to be used again, and the oth
 ## A pool tries again soon while the database starts
 
 `src/pool/inner.rs`: whoever wants a connection while PostgreSQL is away tries again and again, with pauses that got as long as three seconds. So after PostgreSQL had started, everything went on waiting. Now no pause is longer than 200 milliseconds.
+
+## A connection can be kept for somebody
+
+`src/pool/connection.rs`: `PoolConnection::keep_for` says that only whoever asks with `Pool::acquire_for` gets this connection again. A preview of changes hides tables behind views on each of its connections, which takes longer than most questions. It used to hold on to them, and two previews could have all that there were while they waited for one. Now they rest in the pool like all others. Nobody has to wait for one of them: when there is no other, the pool closes it and opens a new one.

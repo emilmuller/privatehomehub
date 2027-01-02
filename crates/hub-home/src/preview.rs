@@ -20,7 +20,7 @@ use hub_postgres::{quote_name, quote_text};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, pool::PoolConnection};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool, Postgres, pool::PoolConnection};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
@@ -49,9 +49,28 @@ pub struct Preview {
     drafts: Arc<HashMap<Uuid, Draft>>,
     /// The views that show them, once somebody needed them.
     views: Arc<Mutex<HashMap<At, Arc<OnceCell<String>>>>>,
-    /// Connections that show it already, and that nobody needs right now. To open one and to put the changes on top takes
-    /// far longer than most questions, and every part of the hub asks some.
-    kept: Arc<Mutex<HashMap<At, Vec<PoolConnection<Postgres>>>>>,
+    resting: Arc<Resting>,
+}
+
+/// The connections that show a preview already. To open one and to put the changes on top takes far longer than most
+/// questions, and every part of the hub asks some. They rest in their pool, and whoever needs one there more gets it, so
+/// that nobody waits for a preview.
+#[derive(Debug, Default)]
+struct Resting {
+    /// They are kept for as long as this is there.
+    whom: Arc<()>,
+    pools: Mutex<HashMap<At, PgPool>>,
+}
+
+impl Drop for Resting {
+    fn drop(&mut self) {
+        self.whom = Arc::default();
+        // The hub may be stopping.
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        for pool in std::mem::take(self.pools.get_mut()).into_values() {
+            runtime.spawn(pool.close_left_over());
+        }
+    }
 }
 
 /// Whose things a connection reads, and in which database: the hub's or that of a room.
@@ -61,13 +80,10 @@ pub(crate) struct At {
     pub database: String,
 }
 
-/// In each place. The others are closed, because everybody who wants something from a database shares a few.
-const MOST_KEPT: usize = 4;
-
 impl Preview {
     pub fn new<'a>(drafts: impl IntoIterator<Item = (&'a Home, Draft)>) -> Self {
         let drafts = drafts.into_iter().map(|(home, draft)| (home.audience(), draft)).collect();
-        Self { id: Uuid::now_v7(), drafts: Arc::new(drafts), views: Arc::default(), kept: Arc::default() }
+        Self { id: Uuid::now_v7(), drafts: Arc::new(drafts), views: Arc::default(), resting: Arc::default() }
     }
 
     /// Does this work as if the changes had been made.
@@ -90,37 +106,25 @@ impl Preview {
         SHOWN.try_with(Clone::clone).ok().flatten()
     }
 
-    /// Shows the changes on this connection for as long as it is open. Nothing can be written on it, also if there are no
+    /// A connection that shows the changes for as long as it is open. Nothing can be written on it, also if there are no
     /// changes for these people.
-    pub(crate) async fn show(&self, at: &At, connection: &mut PoolConnection<Postgres>) -> Result<()> {
+    pub(crate) async fn connect(&self, pool: &PgPool, at: At) -> Result<PoolConnection<Postgres>> {
+        let mut connection = pool.acquire_for(&self.resting.whom).await?;
+        if connection.is_kept() {
+            return Ok(connection);
+        }
+        // Whoever gets it after something went wrong here would see half of the changes.
         connection.close_on_drop();
         let known = self.views.lock().entry(at.clone()).or_default().clone();
         let views = match self.drafts.get(&at.audience) {
-            Some(draft) => known.get_or_try_init(|| draft.views(connection)).await?,
+            Some(draft) => known.get_or_try_init(|| draft.views(&mut connection)).await?,
             None => "",
         };
         let views = format!("{views}set default_transaction_read_only = on");
-        sqlx::raw_sql(AssertSqlSafe(views)).execute(&mut **connection).await?;
-        Ok(())
-    }
-
-    /// Takes back a connection that shows it.
-    pub(crate) fn keep(&self, at: At, connection: PoolConnection<Postgres>) {
-        let mut kept = self.kept.lock();
-        let kept = kept.entry(at).or_default();
-        if kept.len() < MOST_KEPT {
-            kept.push(connection);
-        }
-    }
-
-    /// One that was taken back. It may be gone by now, because a room starts again from time to time.
-    pub(crate) async fn kept(&self, at: &At) -> Option<PoolConnection<Postgres>> {
-        loop {
-            let mut connection = self.kept.lock().get_mut(at)?.pop()?;
-            if connection.ping().await.is_ok() {
-                return Some(connection);
-            }
-        }
+        sqlx::raw_sql(AssertSqlSafe(views)).execute(&mut *connection).await?;
+        connection.keep_for(&self.resting.whom);
+        self.resting.pools.lock().entry(at).or_insert_with(|| pool.clone());
+        Ok(connection)
     }
 }
 
