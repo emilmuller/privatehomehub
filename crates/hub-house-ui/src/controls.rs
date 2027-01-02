@@ -309,16 +309,19 @@ fn modes(device: &Device) -> Option<AnyElement> {
         DeviceKind::Setting => "Option",
         _ => "Mode",
     };
-    let choice = Choice::new("mode", options, now).label(label).placeholder("Choose").width(px(296.)).on_pick(pick);
+    let choice = Choice::new("mode", options, now).label(label).placeholder("Choose").in_form().on_pick(pick);
     Some(choice.into_any_element())
 }
 
-/// Says that somebody has set it by hand although an automation wants something else, until when, and what comes then.
+/// Says that somebody has set it by hand although an automation wants something else, or another automation has, until
+/// when, and what comes then.
 pub(crate) fn by_hand(device: &Device, cx: &mut App) -> Option<AnyElement> {
     let by_hand = device.details.by_hand.as_ref()?;
     let all = AllAutomations::of(cx);
-    let name = by_hand.automation.as_ref().and_then(|file| all.read(cx).in_file(file)).map(|one| one.name.clone());
-    let title = by_hand.until.map_or_else(|| "Manual".into(), |until| format!("Manual until {}", time(until)));
+    let name_of = |file: Option<&String>| all.read(cx).in_file(file?).map(|one| one.name.clone());
+    let name = name_of(by_hand.automation.as_ref());
+    let other = name_of(by_hand.by.as_ref().and_then(|by| by.file.as_ref()));
+    let title = house::automations::by_hand(by_hand, other.as_deref(), by_hand.until.map(time).as_deref());
     let of = device.clone();
     let resume = Button::new("resume", "Resume automation")
         .on_click(move |_, window, cx| act(&of, Command::new(AUTOMATIC), window, cx));

@@ -91,7 +91,7 @@ fn guest_now(id: Uuid, by_hand: Option<ByHand>) -> GuestNow {
 }
 
 fn set_by_hand() -> ByHand {
-    ByHand { until: None, automation: Some("evening".into()), wants: Command::new("on") }
+    ByHand { until: None, automation: Some("evening".into()), wants: Command::new("on"), by: None }
 }
 
 /// The way that the real one does it, in a home without devices.

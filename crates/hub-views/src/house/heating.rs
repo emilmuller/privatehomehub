@@ -233,7 +233,11 @@ pub fn heating_now(
     let offline: Vec<&Device> = heaters.iter().filter(|heater| !heater.reachable).copied().collect();
     let by_hand = heaters.iter().find(|heater| heater.reachable && heater.details.by_hand.is_some());
     say(match (by_hand, &offline[..]) {
-        (Some(one), _) => format!("should be {to}, but {} was set manually", quoted(&[one])),
+        (Some(one), _) => {
+            let by = one.details.by_hand.as_ref().and_then(|by_hand| by_hand.by.as_ref());
+            let how = if by.is_some() { "by another automation" } else { "manually" };
+            format!("should be {to}, but {} was set {how}", quoted(&[one]))
+        }
         (None, []) => format!("should be {to}"),
         (None, [one]) => format!("should be {to}, but {} is offline", quoted(&[one])),
         (None, some) => format!("should be {to}, but {} are offline", quoted(some)),
@@ -464,5 +468,8 @@ mod tests {
         assert_eq!(says(off, json!({}), true), "20°, heating and cooling are off");
         let by_hand = json!({ "by_hand": { "wants": { "do": "on" } } });
         assert_eq!(says(json!({ "value": 19 }), by_hand, true), "19°, should be 21°, but “Heater” was set manually");
+        let by_hand = json!({ "by_hand": { "wants": { "do": "on" }, "by": { "file": "night" } } });
+        let words = "19°, should be 21°, but “Heater” was set by another automation";
+        assert_eq!(says(json!({ "value": 19 }), by_hand, true), words);
     }
 }

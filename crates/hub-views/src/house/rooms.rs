@@ -1,6 +1,7 @@
 //! The rooms at home with what is in them, and how people sort them.
 
 use std::{
+    borrow::Cow,
     cmp::Reverse,
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
@@ -129,15 +130,23 @@ pub fn name_of_thing<'a>(device: &'a Device, all: &[Device]) -> &'a str {
 }
 
 /// The name next to what it measures. An icon and the unit say already what “Balcony humidity” is about, so it's only
-/// “Balcony” there. “Front door” stays as it is, because nothing else in that device needs a name, and so does “Hall smoke”,
-/// because “Clear” says nothing about what is clear.
-pub fn name_beside<'a>(device: &'a Device, others: &[&Device]) -> &'a str {
-    let has_unit = device.reachable && device.unit.is_some();
-    let Some(what) = device.what.as_deref().filter(|_| has_unit) else { return &device.name };
-    let short = device.name.strip_suffix(&what.replace('_', " ")).map(str::trim_end).filter(|short| !short.is_empty());
-    let Some(short) = short else { return &device.name };
-    let have_it = others.iter().filter(|other| other.is_one_with(device) && other.name.starts_with(short)).count();
-    if have_it > 1 { short } else { &device.name }
+/// “Balcony” there. “Clear” says nothing about what is clear, so it's the other way round for the two parts of “Hall alarm”:
+/// “Smoke” and “Carbon monoxide”, as long as nothing else in the room notices the same. “Front door” stays as it is, because
+/// nothing else in that device needs a name.
+pub fn name_beside<'a>(device: &'a Device, others: &[&Device]) -> Cow<'a, str> {
+    let whole = Cow::Borrowed(device.name.as_str());
+    let Some(what) = device.what.as_deref().filter(|_| device.reachable) else { return whole };
+    let what_it_is = what.replace('_', " ");
+    let thing = device.name.strip_suffix(&what_it_is).map(str::trim_end).filter(|thing| !thing.is_empty());
+    let Some(thing) = thing else { return whole };
+    let parts = others.iter().filter(|other| other.is_one_with(device) && other.name.starts_with(thing)).count();
+    let alike = others.iter().filter(|other| other.what == device.what).count();
+    match device.unit {
+        _ if parts < 2 => whole,
+        Some(_) => Cow::Borrowed(thing),
+        None if alike < 2 => Cow::Owned(hub_words::capital(&what_it_is)),
+        None => whole,
+    }
 }
 
 /// Rooms that most homes have, without those that are there already.
@@ -394,9 +403,16 @@ mod tests {
             one(3, "Humidity", "humidity", Some("%")),
             one(4, "Hall smoke", "smoke", None),
             one(4, "Hall carbon monoxide", "carbon_monoxide", None),
+            one(5, "Stairs smoke", "smoke", None),
         ];
-        let all: Vec<&Device> = all.iter().collect();
-        let names: Vec<&str> = all.iter().map(|device| name_beside(device, &all)).collect();
-        assert_eq!(names, ["Balcony", "Balcony", "Front door", "Humidity", "Hall smoke", "Hall carbon monoxide"]);
+        let named = |all: &[Device]| {
+            let all: Vec<&Device> = all.iter().collect();
+            all.iter().map(|device| name_beside(device, &all).into_owned()).collect::<Vec<_>>()
+        };
+        let mut names = vec!["Balcony", "Balcony", "Front door", "Humidity", "Smoke", "Carbon monoxide"];
+        assert_eq!(named(&all[..6]), names);
+        // Which of the two would it be?
+        names[4] = "Hall smoke";
+        assert_eq!(named(&all), [&names[..], &["Stairs smoke"]].concat());
     }
 }

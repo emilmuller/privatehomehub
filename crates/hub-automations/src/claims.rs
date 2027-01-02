@@ -6,7 +6,8 @@
 //! comes before this order.
 //!
 //! What somebody sets by hand comes before all of them, as long as they want something else. It ends when they want the
-//! same or nothing any more, and after a time that the app shows, see [`Until`].
+//! same or nothing any more, and after a time that the app shows, see [`Until`]. What another rule does once holds in the
+//! same way, unless one with high priority wants something else.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -140,13 +141,16 @@ pub(crate) enum HowLong {
     Until(String),
 }
 
-/// Something that somebody set by hand, although the rules want something else.
+/// Something that somebody set by hand, or a rule did once, although the rules want something else.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Hand {
     #[serde(flatten)]
     place: Place,
     command: Command,
     until: Until,
+    /// The file of the rule that did it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    by: Option<String>,
     /// Unknown after a start.
     #[serde(skip)]
     since: Option<Instant>,
@@ -160,6 +164,8 @@ pub struct ByHand {
     /// The file with the rule that wants something else, and what.
     pub file: String,
     pub wants: Command,
+    /// The file that did this, if it wasn't a person.
+    pub by: Option<String>,
 }
 
 /// What a rule says about itself, before the order of the files counts.
@@ -336,9 +342,20 @@ impl Claims {
         ids.into_iter().for_each(|id| self.let_go(id));
     }
 
-    /// Somebody set something by hand. The rule that wants something else may say how long that holds.
-    pub fn by_hand(&mut self, row: &str, command: &Command, now: Instant, until: impl Fn(Option<&HowLong>) -> Until) {
+    /// Somebody set something by hand, or the rules of a file did that once. That is newer than what was set before. The
+    /// rule that wants something else may say how long it holds.
+    pub fn by_hand(
+        &mut self,
+        row: &str,
+        command: &Command,
+        by: Option<&str>,
+        now: Instant,
+        until: impl Fn(&Of) -> Until,
+    ) {
         let Some(aspect) = Aspect::of(command) else { return };
+        if by.is_some() {
+            self.hands.retain(|place, hand| place.row != row || Aspect::of(&hand.command) != Some(aspect));
+        }
         for (place, claims) in self.by_place.iter().filter(|(place, _)| place.row == row) {
             let Some((claim, wanted)) = decides(claims) else { continue };
             if Aspect::of(wanted) != Some(aspect) {
@@ -348,11 +365,9 @@ impl Claims {
             if are_same(wanted, command) {
                 self.hands.remove(place);
             } else {
-                let until = until(claim.of.by_hand.as_ref());
-                self.hands.insert(
-                    place.clone(),
-                    Hand { place: place.clone(), command: command.clone(), until, since: Some(now) },
-                );
+                let (until, by) = (until(&claim.of), by.map(str::to_owned));
+                let hand = Hand { place: place.clone(), command: command.clone(), until, by, since: Some(now) };
+                self.hands.insert(place.clone(), hand);
             }
         }
     }
@@ -382,12 +397,6 @@ impl Claims {
             let is_other = matches!(&own.wish, Wish::Wants(wish) if decides.id != id && !are_same(wish, command));
             is_other.then_some(&*decides.of.file)
         })
-    }
-
-    /// A rule told the device something once. That is newer than what somebody set by hand.
-    pub fn is_told(&mut self, row: &str, command: &Command) {
-        let aspect = Aspect::of(command);
-        self.hands.retain(|place, hand| place.row != row || Aspect::of(&hand.command) != aspect);
     }
 
     /// The rules decide again.
@@ -456,7 +465,8 @@ impl Claims {
                 Until::Time(at) => Some(at),
                 Until::Change => None,
             };
-            let new = || ByHand { until, file: claim.of.file.clone(), wants: wanted.clone() };
+            let new =
+                || ByHand { until, file: claim.of.file.clone(), wants: wanted.clone(), by: hand.by.clone() };
             // Until all of it is over.
             shown
                 .entry(place.row.clone())
@@ -657,7 +667,7 @@ mod tests {
         }
 
         fn by_hand(&mut self, name: &str, until: Until) -> Vec<String> {
-            self.claims.by_hand("lamp/1", &Command::new(name), self.now, |_| until);
+            self.claims.by_hand("lamp/1", &Command::new(name), None, self.now, |_| until);
             self.settle()
         }
 
@@ -804,6 +814,27 @@ mod tests {
     }
 
     #[test]
+    fn what_a_rule_does_once_holds_like_by_hand() {
+        let mut home = Home::new(None);
+        home.wish(1, wants("off"));
+        let once = |home: &mut Home, name: &str, until: Until| {
+            home.claims.by_hand("lamp/1", &Command::new(name), Some("button"), home.now, |_| until);
+            home.settle()
+        };
+        home.by_hand("on", Until::Change);
+        assert!(once(&mut home, "on", Until::Time(60_000)).is_empty());
+        let shown = home.claims.shown().remove("lamp/1").unwrap();
+        assert_eq!((shown.by.as_deref(), shown.until, &*shown.file), (Some("button"), Some(60_000), "evening"));
+        assert_eq!(home.later(60), ["off"], "then the rule decides again");
+        once(&mut home, "on", Until::Change);
+        once(&mut home, "off", Until::Change);
+        assert!(!home.is_by_hand());
+        once(&mut home, "on", Until::Change);
+        home.by_hand("on", Until::Change);
+        assert_eq!(home.claims.shown()["lamp/1"].by, None, "a person wants it too");
+    }
+
+    #[test]
     fn a_target_by_hand_holds_through_changes_or_until_the_next() {
         let degrees = |degrees: f64| Command::to("target", degrees);
         let place = Place { row: "heater/1".into(), state: "targetTemperature".into() };
@@ -814,9 +845,9 @@ mod tests {
             claims.settle(|_| true).0.into_iter().map(|tell| tell.command.to.as_f64().unwrap()).collect::<Vec<_>>()
         };
         assert_eq!(wish(&mut claims, 19.), [19.]);
-        claims.by_hand("heater/1", &Command::new("on"), Instant::now(), |_| Until::Time(9));
+        claims.by_hand("heater/1", &Command::new("on"), None, Instant::now(), |_| Until::Time(9));
         assert!(claims.shown().is_empty(), "that is something else");
-        claims.by_hand("heater/1", &degrees(22.), Instant::now(), |_| Until::Time(9));
+        claims.by_hand("heater/1", &degrees(22.), None, Instant::now(), |_| Until::Time(9));
         assert!(wish(&mut claims, 17.).is_empty());
         // The program starts again.
         let saved = serde_json::to_value(claims.hands(true)).unwrap();
@@ -824,7 +855,7 @@ mod tests {
         assert!(wish(&mut claims, 17.).is_empty() && claims.shown()["heater/1"].until == Some(9));
         claims.look(Instant::now(), 9);
         assert_eq!(wish(&mut claims, 17.), [17.]);
-        claims.by_hand("heater/1", &degrees(22.), Instant::now(), |_| Until::Change);
+        claims.by_hand("heater/1", &degrees(22.), None, Instant::now(), |_| Until::Change);
         assert!(wish(&mut claims, 17.).is_empty());
         assert_eq!(wish(&mut claims, 21.), [21.]);
         assert!(claims.shown().is_empty());

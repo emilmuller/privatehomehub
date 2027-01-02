@@ -401,7 +401,7 @@ pub struct Period {
     pub until: Option<Timestamp>,
 }
 
-/// A device that people have set to something else than an automation wants.
+/// A device that people have set to something else than an automation wants, or another automation has, once.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ByHand {
     /// Without it, until the automation wants something new.
@@ -411,6 +411,17 @@ pub struct ByHand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automation: Option<String>,
     pub wants: Command,
+    /// Nobody did this, but another automation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ByAutomation>,
+}
+
+/// The automation that has set a device.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ByAutomation {
+    /// Left out when it's a personal one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// How fast a room gets warmer, or colder if it's cooled, while everything in it that can works as much as it can. The hub

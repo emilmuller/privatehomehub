@@ -24,9 +24,10 @@ export interface KeepOptions {
   /** What people see for this in the app. */
   label?: string;
   /**
-   * How long it holds when somebody sets the device by hand to something else: for a time such as `"3 h"`, until a time of
-   * the day such as `"04:00"`, or until the result here changes. The app shows it. Usually 3 hours for heating, until 04:00
-   * for a lamp that was turned on, and until the next change for one that was turned off and for blinds.
+   * How long it holds when somebody sets the device by hand to something else, or another automation does that once, such as
+   * with `lamp.turnOff()`: for a time such as `"3 h"`, until a time of the day such as `"04:00"`, or until the result here
+   * changes. The app shows it. Usually 3 hours for heating, until 04:00 for a lamp that was turned on, and until the next
+   * change for one that was turned off and for blinds.
    */
   byHand?: Time | TimeOfDay | "next change";
   /**

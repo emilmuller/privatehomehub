@@ -190,6 +190,8 @@ struct Heating {
     known: Option<RoomHeating>,
     /// For each [`Use`], whether the devices of other rooms are there, too.
     with_others: [bool; 3],
+    /// What was chosen when this opened. It's among the first, and stays there without its tick.
+    chosen: Vec<Uuid>,
     /// Most homes only heat, so people add the rest.
     with_cooling: bool,
     is_saving: bool,
@@ -206,13 +208,14 @@ impl Heating {
         let all = house.read(cx).devices().unwrap_or_default();
         let setup = setup.or_else(|| known.as_ref().and_then(|known| known.setup.clone()));
         let setup = setup.unwrap_or_else(|| suggested(&all, room.id));
-        // What somebody has chosen has to be there to be seen.
         let with_others = Use::ALL.map(|what| {
             let (here, others) = choices(&all, room.id, what.fits());
-            here.len() <= FEW || others.iter().any(|device| what.of(&setup).contains(&device.id))
+            let chosen = others.iter().filter(|device| what.of(&setup).contains(&device.id)).count();
+            here.len() + chosen <= FEW
         });
+        let chosen = Use::ALL.iter().flat_map(|what| what.of(&setup)).copied().collect();
         let with_cooling = !setup.coolers.is_empty();
-        Self { house, prices, room, setup, known, with_others, with_cooling, is_saving: false, trouble: None }
+        Self { house, prices, room, setup, known, with_others, chosen, with_cooling, is_saving: false, trouble: None }
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -274,8 +277,10 @@ impl Heating {
     /// The devices to choose from.
     fn group(&self, what: Use, all: &[Device], cx: &mut Context<Self>) -> FormGroup {
         let (here, others) = choices(all, self.room.id, what.fits());
+        let (chosen, others): (Vec<_>, Vec<_>) =
+            others.into_iter().partition(|device| self.chosen.contains(&device.id));
         let with_others = self.with_others[what as usize];
-        let shown = here.iter().chain(others.iter().filter(|_| with_others));
+        let shown = here.iter().chain(&chosen).chain(others.iter().filter(|_| with_others));
         let rows: Vec<_> = shown.map(|device| self.line(device, what, cx)).collect();
         let more = (!with_others && !others.is_empty()).then(|| {
             let words = format!("Show {} in other rooms", others.len());

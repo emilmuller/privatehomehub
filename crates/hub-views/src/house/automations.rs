@@ -154,6 +154,17 @@ fn amount(Command { name, to }: &Command, region: &Region) -> String {
     }
 }
 
+/// That a device isn't as its automation wants, and until when. The name is that of the other automation that has done this,
+/// if it was one and this person may know it.
+pub fn by_hand(by_hand: &ByHand, name: Option<&str>, until: Option<&str>) -> String {
+    let who = match (&by_hand.by, name) {
+        (None, _) => "Manual".into(),
+        (Some(_), None) => "Set by an automation".into(),
+        (Some(_), Some(name)) => format!("Set by “{name}”"),
+    };
+    until.map_or_else(|| who.clone(), |until| format!("{who} until {until}"))
+}
+
 /// What becomes of a device that somebody has set by hand. The name is that of the automation, if this person may know it.
 pub fn after_by_hand(by_hand: &ByHand, name: Option<&str>, region: &Region) -> String {
     let who = name.map_or_else(|| "an automation".into(), |name| format!("“{name}”"));
@@ -221,7 +232,7 @@ pub fn did(did: &RuleDid, region: &Region) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::house::{Command, Next};
+    use hub_protocol::house::{ByAutomation, Command, Next};
     use serde_json::json;
 
     use super::*;
@@ -295,10 +306,16 @@ mod tests {
     #[test]
     fn what_comes_after_by_hand() {
         let region = Region::from_locale("en-GB");
-        let mut by_hand = ByHand { until: Some(Timestamp::UNIX_EPOCH), automation: None, wants: Command::new("off") };
-        assert_eq!(after_by_hand(&by_hand, Some("Evening"), &region), "Then “Evening” turns it off.");
-        (by_hand.until, by_hand.wants) = (None, Command::to("target", 19));
+        let (until, wants) = (Some(Timestamp::UNIX_EPOCH), Command::new("off"));
+        let mut manual = ByHand { until, automation: None, wants, by: None };
+        assert_eq!(after_by_hand(&manual, Some("Evening"), &region), "Then “Evening” turns it off.");
+        (manual.until, manual.wants) = (None, Command::to("target", 19));
         let words = "An automation would set it to 19°. It takes over again with its next change.";
-        assert_eq!(after_by_hand(&by_hand, None, &region), words);
+        assert_eq!(after_by_hand(&manual, None, &region), words);
+        assert_eq!(by_hand(&manual, None, None), "Manual");
+        assert_eq!(by_hand(&manual, None, Some("04:00")), "Manual until 04:00");
+        manual.by = Some(ByAutomation::default());
+        assert_eq!(by_hand(&manual, None, Some("04:00")), "Set by an automation until 04:00");
+        assert_eq!(by_hand(&manual, Some("Film evening"), None), "Set by “Film evening”");
     }
 }

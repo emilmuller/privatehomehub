@@ -20,7 +20,7 @@ use hub_automations::{
 use hub_history::{Kind, Reading, Series};
 use hub_house_line::{InCode, News, Place, Rooms, Row, RuleLine, RulesNow};
 use hub_protocol::house::{
-    AUTOMATIC, ByHand, Command, Contact, ContactState, Fact, Happened, Inside, LATER, Later, ValueNow,
+    AUTOMATIC, ByAutomation, ByHand, Command, Contact, ContactState, Fact, Happened, Inside, LATER, Later, ValueNow,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use parking_lot::{Mutex, RwLock};
@@ -282,10 +282,12 @@ impl Around for Doors {
 
     fn by_hand(&self, row: &str, by_hand: Option<hub_automations::ByHand>) {
         let Some(home) = self.home() else { return };
-        let by_hand = by_hand.map(|hub_automations::ByHand { until, file, wants }| ByHand {
+        let public = |file: String| (!home.0.rules.is_private(&file)).then_some(file);
+        let by_hand = by_hand.map(|hub_automations::ByHand { until, file, wants, by }| ByHand {
             until: until.and_then(|until| Timestamp::from_millisecond(until).ok()),
-            automation: (!home.0.rules.is_private(&file)).then_some(file),
+            automation: public(file),
             wants,
+            by: by.map(|file| ByAutomation { file: public(file) }),
         });
         home.is_by_hand(row, by_hand);
     }
@@ -504,11 +506,16 @@ impl SmartHome {
         let Inner { store, rules, .. } = &*self.0;
         rules.saved.lock().all = store.saved()?;
         let mut lines = Lines::default();
+        let mut cannot = BTreeSet::new();
         for (file, number, line) in store.lines()? {
             lines.last = lines.last.max(number);
+            // See `stay_on`. Whoever reads it once knows it.
+            if let (true, None, Some(row)) = (line.is_problem, &line.command, &line.row) {
+                cannot.insert((file.clone(), row.clone()));
+            }
             lines.of.entry(file).or_default().push_back((number, line));
         }
-        *rules.lines.lock() = lines;
+        (*rules.lines.lock(), *rules.cannot.lock()) = (lines, cannot);
         let place: Place = store.rules(PLACE)?.unwrap_or_default();
         let files: Vec<RuleFile> = store.rules(FILES)?.unwrap_or_default();
         rules.files.write().clone_from(&files);

@@ -826,7 +826,7 @@ impl<A: Around> Engine<A> {
                 if let Some(power) = self.power_of_lamp(&row, &command)
                     && self.act(&row, &power) != Acted::Unknown
                 {
-                    self.by_hand(&row, &power);
+                    self.by_hand(&row, &power, None);
                 }
                 done(does);
             }
@@ -835,7 +835,7 @@ impl<A: Around> Engine<A> {
                 for command in power.iter().chain([&command]) {
                     for (part, command) in self.parts(&row, command) {
                         self.told_at.insert(part.clone(), self.time.now());
-                        self.by_hand(&part, &command);
+                        self.by_hand(&part, &command, None);
                     }
                 }
             }
@@ -1150,7 +1150,7 @@ impl<A: Around> Engine<A> {
             }
         }
         for (row, command) in self.at_the_device(&devices) {
-            self.by_hand(&row, &command);
+            self.by_hand(&row, &command, None);
         }
         let lamps = devices.iter().flat_map(|device| &device.rows).filter(|row| self.has_gone_on(row));
         let looks: Vec<_> = lamps.flat_map(|lamp| self.claims.looks(lamp)).map(by_keep).collect();
@@ -1269,15 +1269,20 @@ impl<A: Around> Engine<A> {
             self.claims.tell_again(place);
             return true;
         }
-        self.by_hand(&place.row, &is);
+        self.by_hand(&place.row, &is, None);
         false
     }
 
-    fn by_hand(&mut self, row: &str, command: &Command) {
+    /// Somebody has set this, or the rules of a file have, once.
+    fn by_hand(&mut self, row: &str, command: &Command, by: Option<&str>) {
         let kind = self.row(row).map(|row| row.kind).unwrap_or_default();
         let (around, clock) = (self.around.clone(), self.time.clock());
-        self.claims
-            .by_hand(row, command, self.time.now(), |rule| until(rule, kind, command, clock, |at| around.offset(at)));
+        self.claims.by_hand(row, command, by, self.time.now(), |of| {
+            // Nobody has decided that the room gets cold, or that its heater is on all night.
+            let usual = HowLong::For(3 * HOUR);
+            let rule = of.by_hand.as_ref().or_else(|| (by.is_some() && of.is_fail_safe).then_some(&usual));
+            until(rule, kind, command, clock, |at| around.offset(at))
+        });
     }
 
     /// Keeps and shows what is set by hand, if that has changed.
@@ -1411,7 +1416,7 @@ impl<A: Around> Engine<A> {
     fn act_by_hand(&mut self, row: &str, command: &Command) -> Acted {
         let did = self.act(row, command);
         if did != Acted::Unknown {
-            self.by_hand(row, command);
+            self.by_hand(row, command, None);
         }
         did
     }
@@ -1730,6 +1735,8 @@ impl<A: Around> Engine<A> {
             Later::Lend { file, now } => self.tell_borrowers(&file, &[now]),
             Later::Forget { id, seen_by } => self.is_gone(&id, |files| seen_by.has(files)),
             Later::Order { group, number, row, command, origin } => {
+                let by = origin.as_ref().map(|origin| origin.file.clone()).unwrap_or_default();
+                let by = by.as_str();
                 let answer = |this: &mut Self, problem: Option<&str>| {
                     this.with(group, |group| group.take::<Value>("answered", &json!([number, problem])).map(drop));
                 };
@@ -1744,7 +1751,7 @@ impl<A: Around> Engine<A> {
                     if self.claims.forbids(&row, &command) {
                         return refuse(self);
                     }
-                    self.claims.is_told(&row, &command);
+                    self.by_hand(&row, &command, Some(by));
                     let did = self.act(&row, &command) != Acted::Unknown;
                     let why = if maker.is_some() {
                         "It doesn't know how to do that."
@@ -1777,7 +1784,7 @@ impl<A: Around> Engine<A> {
                     self.several.insert((group, number), several);
                 }
                 for (part, command) in all {
-                    self.claims.is_told(&part, &command);
+                    self.by_hand(&part, &command, Some(by));
                     let appliance = (part != row).then(|| row.clone());
                     let waits = Waits::Code { group, number, row: part.clone() };
                     let origin = origin.clone();
@@ -2141,6 +2148,30 @@ mod tests {
         assert_eq!(before.told(), ["off"]);
         let mut again = Evening::again(before.heard.clone(), vec![warm], heater(true));
         assert_eq!(again.told(), ["off"]);
+    }
+
+    #[test]
+    fn what_another_rule_does_once_holds_for_a_while_and_says_who_did_it() {
+        let file = |name: &str, code: &str| RuleFile {
+            name: name.into(),
+            code: format!("import {{ at, keep, whenever }} from \"home\";\nimport {{ lamp, heater }} from \"devices\";\n{code}"),
+            devices: vec!["lamp".into(), "heater".into()],
+            ..RuleFile::default()
+        };
+        let keeps = "keep(heater.isOn, () => true, { failSafe: \"off\" });\nkeep(lamp.isOn, () => true);";
+        let once = "whenever(at(\"01:00\"), () => { heater.turnOff(); lamp.turnOff(); });";
+        let both = |is_on| vec![switch("lamp", is_on, true), switch("heater", is_on, true)];
+        let mut home = Evening::with(vec![file("warm", keeps), file("out", once)], both(true));
+        home.told();
+        assert_eq!(home.until(61), ["off", "off"]);
+        both(false).into_iter().for_each(|device| drop(home.hear(device)));
+        let by_hand = |home: &Evening, row: &str| {
+            home.engine.by_hand.get(row).map(|hand| (hand.by.clone().unwrap(), hand.until.map(|until| until / HOUR)))
+        };
+        assert_eq!(by_hand(&home, "lamp/1"), Some(("out".into(), None)));
+        assert_eq!(by_hand(&home, "heater/1"), Some(("out".into(), Some(4))), "no room gets cold because of that");
+        assert_eq!(home.until(241), ["on"]);
+        assert!(by_hand(&home, "heater/1").is_none() && by_hand(&home, "lamp/1").is_some());
     }
 
     #[test]

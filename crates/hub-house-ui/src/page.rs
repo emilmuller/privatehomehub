@@ -536,7 +536,7 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
         let (of, menued) = ((*device).clone(), (*device).clone());
         let (first, second) = match house::says_nothing(device) {
             true => (device.name.clone(), None),
-            false => (house::how(device, region()), Some(house::name_beside(device, devices).to_owned())),
+            false => (house::how(device, region()), Some(house::name_beside(device, devices).into_owned())),
         };
         div()
             .id(SharedString::from(format!("{key} reading {index}")))

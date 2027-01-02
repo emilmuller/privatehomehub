@@ -474,7 +474,15 @@ impl AutomationPage {
         let by_hand = device.and_then(|device| {
             let by_hand = device.details.by_hand.filter(|by_hand| told::is_about(rule, by_hand))?;
             let until = by_hand.until.map_or_else(|| "the next change".into(), |until| clock.time(until));
-            Some(format!("{} is set manually until {until}", device.name))
+            let how = by_hand.by.map_or_else(
+                || "manually".into(),
+                |by| {
+                    let all = AllAutomations::of(cx);
+                    let name = by.file.and_then(|file| Some(all.read(cx).in_file(&file)?.name.clone()));
+                    name.map_or_else(|| "by another automation".into(), |name| format!("by “{name}”"))
+                },
+            );
+            Some(format!("{} is set {how} until {until}", device.name))
         });
         let mut lines = Vec::new();
         if is_open {
