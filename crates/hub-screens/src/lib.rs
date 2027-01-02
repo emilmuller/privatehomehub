@@ -55,8 +55,8 @@ pub use versions::{
 
 use std::sync::{Arc, LazyLock, OnceLock};
 
-use futures::future::try_join_all;
-use hub_home::{Asking, Home, HomeError, Journal, PrivateHomes};
+use futures::{StreamExt, future::try_join_all, stream};
+use hub_home::{Asking, Home, HomeError, Journal, PrivateHomes, Reading};
 use hub_homes::{Homes, HomesError};
 use hub_libraries::Libraries;
 use hub_live::Live;
@@ -494,11 +494,22 @@ impl Screens {
     /// What there is to say on Home. Anybody in the room can read it there, so the private screens say nothing. Neither
     /// does one that fails.
     async fn glances(&self, asking: Asking, zone: Option<&str>) -> Result<Glances, ScreenError> {
+        let what = format!("glances {}", zone.unwrap_or_default());
+        let glances = Reading::of(what, [asking.user, asking.person], self.glances_now(asking, zone));
+        glances.await.map(Arc::unwrap_or_clone)
+    }
+
+    async fn glances_now(&self, asking: Asking, zone: Option<&str>) -> Result<Glances, ScreenError> {
         let viewer = self.viewer(asking, zone).await?;
         let reach = self.reach_of(Audience::Home, &self.family);
+        let rows = list(&self.family).await?.into_iter().filter(|row| row.brings().glance);
+        let ran = side_by_side(rows.map(async |row| {
+            let ran = heal::show(reach, &row, &viewer, &Map::new(), || Task::Glance).await;
+            (row, ran)
+        }));
         let mut glances = Glances::new();
-        for row in list(&self.family).await?.into_iter().filter(|row| row.brings().glance) {
-            match heal::show(reach, &row, &viewer, &Map::new(), || Task::Glance).await {
+        for (row, ran) in ran.await {
+            match ran {
                 Ok(Ran { glance: Some(glance), .. }) => drop(glances.insert(row.screen, glance)),
                 Ok(_) => {}
                 Err(error) => tracing::debug!("The screen {} has no glance: {error}", row.name),
@@ -510,16 +521,27 @@ impl Screens {
     /// The widgets that this person can put on the desktop: first those of everyone at home, then those of groups and their
     /// own. Whatever is wrong with one screen is no reason to leave out the others.
     async fn widgets(&self, asking: Asking, zone: Option<&str>) -> Result<Vec<Widget>, ScreenError> {
+        let what = format!("widgets {}", zone.unwrap_or_default());
+        let widgets = Reading::of(what, [asking.user, asking.person], self.widgets_now(asking, zone));
+        widgets.await.map(Arc::unwrap_or_clone)
+    }
+
+    async fn widgets_now(&self, asking: Asking, zone: Option<&str>) -> Result<Vec<Widget>, ScreenError> {
         let viewer = self.viewer(asking, zone).await?;
         let mut all: Vec<Kept> = self.all(asking).await?.into_iter().filter(|kept| kept.row.brings().widget).collect();
         all.sort_by_key(|kept| most_people_first(kept.audience));
-        let mut widgets = Vec::new();
-        for kept in all {
+        let ran = side_by_side(all.into_iter().map(async |kept| {
             let elsewhere = self.everywhere(asking, &kept).await?;
             let uses = self.uses(asking, &kept, None);
             let reach = Reach { elsewhere: &elsewhere, uses: uses.as_deref(), ..kept.reach(self) };
+            let ran = heal::show(reach, &kept.row, &viewer, &Map::new(), || Task::Widgets).await;
+            Ok::<_, ScreenError>((kept, ran))
+        }));
+        let mut widgets = Vec::new();
+        for ran in ran.await {
+            let (kept, ran) = ran?;
             let row = &kept.row;
-            match heal::show(reach, row, &viewer, &Map::new(), || Task::Widgets).await {
+            match ran {
                 Ok(ran) => widgets.extend(ran.offers.into_iter().take(MOST_WIDGETS).map(|offered| Widget {
                     screen: row.screen,
                     id: offered.id,
@@ -564,6 +586,13 @@ impl Screens {
 
 /// Looks up what a program is asked to add something to. The app only says which one it is, and here is decided whether
 /// the program may know of it: one for everyone never hears of what somebody keeps to themselves. Then it is nothing.
+/// Runs the programs of several pages at the same time, and answers in their order. Each has a thread and a connection, so
+/// it is only a few at once.
+async fn side_by_side<T>(programs: impl Iterator<Item = impl Future<Output = T>>) -> Vec<T> {
+    const AT_ONCE: usize = 4;
+    stream::iter(programs).buffered(AT_ONCE).collect().await
+}
+
 async fn thing(reach: Reach<'_>, Subject { spot, id, day }: Subject) -> Result<Option<On>, ScreenError> {
     let Some(kind) = customize::spot(&spot).map(|spot| spot.kind) else {
         return Ok(Some(On { spot, thing: json!({ "day": day }) }));

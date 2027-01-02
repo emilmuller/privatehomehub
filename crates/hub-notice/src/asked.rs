@@ -1,3 +1,6 @@
+use std::sync::Arc;
+
+use hub_home::Reading;
 use hub_web::{ApiError, SignedIn};
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, fmt::strtime, tz::TimeZone};
 use serde::Deserialize;
@@ -14,6 +17,19 @@ pub struct Asked {
     pub zone: TimeZone,
     /// Whether their clocks count to 24.
     pub clock_24: bool,
+}
+
+impl Asked {
+    /// What everybody shares who asks the same a moment later, see [`Reading`]. The answer is a few seconds old at most.
+    pub async fn share<T, E>(&self, what: &str, find: impl Future<Output = Result<T, E>>) -> Result<Arc<T>, E>
+    where
+        T: Send + Sync + 'static,
+    {
+        let Self { user, person, now, zone, clock_24 } = self;
+        let zone = zone.iana_name().map_or_else(|| format!("{zone:?}"), str::to_owned);
+        let minute = now.as_second() / 60;
+        Reading::of(format!("{what} {zone} {clock_24} {minute}"), [*user, *person], find).await
+    }
 }
 
 /// What an app sends along in the query, because only it knows.

@@ -1,9 +1,12 @@
 //! Every version of every program, in the database it is about. The newest row of a program counts, and nothing is ever
 //! written over, so each change can be undone.
 
-use std::collections::{HashMap, hash_map::Entry};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    sync::Arc,
+};
 
-use hub_home::{ForPeople, Home, HomeError, Steps, Tables};
+use hub_home::{ForPeople, Home, HomeError, Reading, Steps, Tables};
 use hub_protocol::{
     Audience,
     customize::{Customization, CustomizationState},
@@ -134,7 +137,8 @@ const NEWEST: &str = "select id, screen, name, icon, about, code, broken, brings
 
 /// The screens in one database.
 pub async fn list(home: &Home) -> Result<Vec<Row>, ScreenError> {
-    list_in(&mut *home.connection().await?).await
+    let read = async { list_in(&mut *home.connection().await?).await };
+    home.once("screens", read).await.map(Arc::unwrap_or_clone)
 }
 
 pub(crate) async fn list_in(connection: &mut PgConnection) -> Result<Vec<Row>, ScreenError> {
@@ -195,6 +199,8 @@ pub(crate) async fn mark(home: &Home, version: Uuid, problem: &str) -> Result<()
     let query = "update screens set broken = $2
         where broken is null and id in ($1, (select copy_of from screens where id = $1))";
     sqlx::query(query).bind(version).bind(problem).execute(&mut *home.connection().await?).await?;
+    // Somebody may have been looking at it.
+    Reading::forget();
     Ok(())
 }
 

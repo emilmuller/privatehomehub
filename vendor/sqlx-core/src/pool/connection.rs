@@ -27,6 +27,8 @@ pub struct PoolConnection<DB: Database> {
 pub(super) struct Live<DB: Database> {
     pub(super) raw: DB::Connection,
     pub(super) created_at: Instant,
+    /// See [`PoolConnection::note`].
+    pub(super) note: Option<Box<str>>,
 }
 
 pub(super) struct Idle<DB: Database> {
@@ -121,6 +123,16 @@ impl<DB: Database> PoolConnection<DB> {
     /// If you don't want to impact the pool's capacity, use [`.detach()`][Self::detach] instead.
     pub fn leak(mut self) -> DB::Connection {
         self.take_live().raw
+    }
+
+    /// What somebody who used this connection wrote down about it, such as a setting that it has now.
+    pub fn note(&self) -> Option<&str> {
+        self.live.as_ref().expect(EXPECT_MSG).note.as_deref()
+    }
+
+    /// Writes something down about this connection, for whoever uses it next. It stays for as long as the connection is open.
+    pub fn set_note(&mut self, note: Option<Box<str>>) {
+        self.live.as_mut().expect(EXPECT_MSG).note = note;
     }
 
     fn take_live(&mut self) -> Live<DB> {
@@ -247,6 +259,7 @@ impl<DB: Database> Floating<DB, Live<DB>> {
             inner: Live {
                 raw: conn,
                 created_at: Instant::now(),
+                note: None,
             },
             guard,
         }
@@ -289,7 +302,8 @@ impl<DB: Database> Floating<DB, Live<DB>> {
         if let Some(test) = &self.guard.pool.options.after_release {
             let meta = self.metadata();
             match (test)(&mut self.inner.raw, meta).await {
-                Ok(true) => (),
+                // It may have reset whatever the note is about.
+                Ok(true) => self.inner.note = None,
                 Ok(false) => {
                     self.close().await;
                     return false;

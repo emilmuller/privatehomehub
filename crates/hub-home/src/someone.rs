@@ -6,6 +6,8 @@
 //! Everybody is there only once, and something can be about somebody whom others have added, such as a private note about a
 //! teacher whom everyone at home knows. In a [room](crate::rooms), only their name stands in for them.
 
+use std::sync::Arc;
+
 use hub_protocol::{Person, contacts::Is};
 use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection};
 use uuid::Uuid;
@@ -230,11 +232,14 @@ impl Home {
 
     /// Everyone at home. For everybody else there is [`known`](Self::known).
     pub async fn people(&self) -> Result<Vec<Person>> {
-        let rows: Vec<(Uuid, String)> = sqlx::query_as(
-            "select e.id, e.name from people p join entities e on e.id = p.id where p.at_home order by e.name, e.id",
-        )
-        .fetch_all(&mut *self.connection().await?)
-        .await?;
-        Ok(rows.into_iter().map(|(id, name)| Person { id, name }).collect())
+        let read = async {
+            let rows: Vec<(Uuid, String)> = sqlx::query_as(
+                "select e.id, e.name from people p join entities e on e.id = p.id where p.at_home order by e.name, e.id",
+            )
+            .fetch_all(&mut *self.connection().await?)
+            .await?;
+            Ok(rows.into_iter().map(|(id, name)| Person { id, name }).collect())
+        };
+        self.once("people", read).await.map(Arc::unwrap_or_clone)
     }
 }

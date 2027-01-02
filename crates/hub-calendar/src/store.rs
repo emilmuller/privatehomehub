@@ -1,11 +1,14 @@
 //! The calendars and events that the same people see: the family, a person or a circle.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    sync::Arc,
+};
 
 use hub_colors::Hue;
 use hub_contacts::Tie;
 use hub_dates::read::KnownPerson;
-use hub_home::{Crossing, ForPeople, Home, HomeConnection, Tables};
+use hub_home::{Crossing, ForPeople, Home, HomeConnection, Reading, Tables};
 use hub_postgres::{quote_name, quote_text};
 use hub_protocol::{
     Audience,
@@ -355,10 +358,19 @@ impl Store {
     }
 
     pub async fn calendars(&self) -> Result<Vec<Calendar>> {
-        let rows = sqlx::query_as(AssertSqlSafe(format!("{CALENDAR} order by n.created_at, c.id")))
-            .fetch_all(&mut *self.connection().await?)
-            .await?;
-        Ok(readable(rows).into_iter().map(|row| self.calendar_from(row)).collect())
+        let read = async {
+            let rows = sqlx::query_as(AssertSqlSafe(format!("{CALENDAR} order by n.created_at, c.id")))
+                .fetch_all(&mut *self.connection().await?)
+                .await?;
+            Ok(readable(rows).into_iter().map(|row| self.calendar_from(row)).collect())
+        };
+        self.home.once("calendars", read).await.map(Arc::unwrap_or_clone)
+    }
+
+    /// Who has added these events.
+    pub async fn added_by(&self, events: &[Uuid]) -> Result<Vec<(Uuid, Uuid)>> {
+        let query = "select id, created_by from events where id = any($1) and created_by is not null";
+        Ok(sqlx::query_as(query).bind(events).fetch_all(&mut *self.connection().await?).await?)
     }
 
     pub async fn calendar(&self, id: Uuid) -> Result<Option<Calendar>> {
@@ -367,6 +379,14 @@ impl Store {
             .fetch_optional(&mut *self.connection().await?)
             .await?;
         Ok(readable(row.into_iter().collect()).into_iter().next().map(|row| self.calendar_from(row)))
+    }
+
+    /// The calendars that fill themselves and were offered here already, and what they are called.
+    pub async fn offered(&self) -> Result<HashMap<String, Option<String>>> {
+        let offered: Vec<(String, Option<String>)> = sqlx::query_as("select provider, name from offered_calendars")
+            .fetch_all(&mut *self.connection().await?)
+            .await?;
+        Ok(offered.into_iter().collect())
     }
 
     /// Whether a calendar that fills itself has not been offered here before. One that is there already takes over a new
@@ -412,6 +432,8 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        // Somebody may have been looking at their calendars, and this one is offered to them.
+        Reading::forget();
         Ok(Calendar { id, audience: self.audience, version: 1, to_add: None, details })
     }
 
@@ -799,6 +821,11 @@ impl Store {
 
     /// What a view behind a live calendar shows. The AI writes these views, so they can only read and not take long.
     pub async fn live_days(&self, view: &str) -> Result<Vec<LiveDay>> {
+        let read = self.home.once(format!("the days of {view}"), self.read_live_days(view));
+        read.await.map(Arc::unwrap_or_clone)
+    }
+
+    async fn read_live_days(&self, view: &str) -> Result<Vec<LiveDay>> {
         let there = match self.audience {
             Audience::Home => self.home.with(&[view]).await?,
             // Otherwise the birthdays of the family would be in everybody's own calendar as well.

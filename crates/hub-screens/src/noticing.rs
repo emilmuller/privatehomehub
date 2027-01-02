@@ -1,6 +1,7 @@
 //! What screens notice. A screen that defines `notices()`, such as the chores, points something out to somebody in the
 //! overview of their day, and its buttons run the actions of the screen.
 
+use futures::future::try_join_all;
 use hub_homes::{Outsider, Shared};
 use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{Asking, Ran, Row, ScreenError, Screens, Task, heal, list, on_calendar::emoji};
+use crate::{Asking, Ran, Row, ScreenError, Screens, Task, heal, list, on_calendar::emoji, side_by_side};
 
 /// More than this from one screen is a list, and that is what the screen is for.
 const MOST: usize = 4;
@@ -74,12 +75,20 @@ impl Screens {
         let people = self.family.people().await?;
         let person = |name: &str| people.iter().find(|person| person.name == name).map(|person| person.id);
         let mut found = self.outgrown(asked).await?;
-        for (audience, home) in &databases {
+        let troubles =
+            databases.iter().map(|(audience, home)| heal::troubles(home, asked, *audience != Audience::Home));
+        let (troubles, lists) =
+            futures::try_join!(try_join_all(troubles), try_join_all(databases.iter().map(|(_, home)| list(home))))?;
+        for (((audience, home), troubles), rows) in databases.iter().zip(troubles).zip(lists) {
             let (reach, private) = (self.reach_of(*audience, home), *audience != Audience::Home);
-            found.extend(heal::troubles(home, asked, private).await?);
-            let rows = list(home).await?;
-            for row in rows.into_iter().filter(|row| row.brings().notices) {
-                match heal::show(reach, &row, &viewer, &Map::new(), || Task::Notices).await {
+            found.extend(troubles);
+            let rows = rows.into_iter().filter(|row| row.brings().notices);
+            let ran = side_by_side(rows.map(async |row| {
+                let ran = heal::show(reach, &row, &viewer, &Map::new(), || Task::Notices).await;
+                (row, ran)
+            }));
+            for (row, ran) in ran.await {
+                match ran {
                     Ok(Ran { noticed, .. }) => found.extend(noticed.into_iter().take(MOST).map(|noticed| {
                         let people = noticed.person.as_deref().and_then(person).into_iter().collect();
                         Notice { people, private, ..notice(&row, noticed, asked) }

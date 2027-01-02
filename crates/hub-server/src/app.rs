@@ -279,7 +279,7 @@ pub fn router(app: &App) -> Router {
     Router::new()
         .nest("/v1", features)
         .fallback(async || ApiError::not_found())
-        .layer(middleware::from_fn(remember_who))
+        .layer(middleware::from_fn_with_state(app.gate.clone(), remember_who))
         .layer(middleware::from_fn_with_state(app.gate.clone(), add_nonce))
         .layer(TraceLayer::new_for_http())
 }
@@ -296,7 +296,7 @@ pub fn outside(app: &App, everything: Router) -> Router {
         .merge(hub_calendar::outside_router(gate.clone(), app.calendars.clone()))
         .merge(hub_files::outside_router(gate.clone(), app.files.clone()))
         .merge(hub_agent::outside_router(gate.clone(), app.agents.clone()))
-        .layer(middleware::from_fn(remember_who))
+        .layer(middleware::from_fn_with_state(gate.clone(), remember_who))
         .merge(app.messages.for_guests())
         .merge(hub_links::router(app.homes.clone(), for_links(app)))
         .merge(app.web_address.for_everybody())
@@ -329,7 +329,8 @@ pub fn between_homes(app: &App) -> (Router, hub_homes::About) {
         version: hub_release::VERSION.into(),
         source: Some(hub_release::RELEASES.into()),
     };
-    let router = hub_homes::between_homes(homes.clone(), routes.layer(middleware::from_fn(remember_who)));
+    let remember = middleware::from_fn_with_state(app.gate.clone(), remember_who);
+    let router = hub_homes::between_homes(homes.clone(), routes.layer(remember));
     (router.layer(TraceLayer::new_for_http()), hub_homes::About { software: Some(software), features })
 }
 

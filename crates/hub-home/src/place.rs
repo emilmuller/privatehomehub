@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use hub_protocol::{ChangePlace, Location, NewPlace, ShownIn};
 use sqlx::Connection;
@@ -31,13 +31,16 @@ pub async fn time_zone_at(latitude: f64, longitude: f64) -> Option<String> {
 impl Home {
     /// Where the family lives, once somebody has said so.
     pub async fn location(&self) -> Result<Option<Location>> {
-        let row: Option<(String, f64, f64, Option<String>)> = sqlx::query_as(
-            "select address, latitude, longitude, country from places
-             where is_home and latitude is not null and longitude is not null",
-        )
-        .fetch_optional(&mut *self.connection().await?)
-        .await?;
-        Ok(row.map(|(address, latitude, longitude, country)| Location { address, latitude, longitude, country }))
+        let read = async {
+            let row: Option<(String, f64, f64, Option<String>)> = sqlx::query_as(
+                "select address, latitude, longitude, country from places
+                 where is_home and latitude is not null and longitude is not null",
+            )
+            .fetch_optional(&mut *self.connection().await?)
+            .await?;
+            Ok(row.map(|(address, latitude, longitude, country)| Location { address, latitude, longitude, country }))
+        };
+        self.once("location", read).await.map(Arc::unwrap_or_clone)
     }
 
     /// The time zone the home is in, once its location is known.

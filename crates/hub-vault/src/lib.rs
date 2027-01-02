@@ -175,6 +175,11 @@ impl Vault {
         Ok(Self { pool, live })
     }
 
+    /// What tells everybody when something changes.
+    pub fn live(&self) -> &Live {
+        &self.live
+    }
+
     pub async fn hub(&self) -> Result<Hub> {
         let (name, claimed) =
             sqlx::query_as("select name, claimed_at is not null from hub").fetch_one(&self.pool).await?;

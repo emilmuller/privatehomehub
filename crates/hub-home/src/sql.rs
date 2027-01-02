@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use futures::TryStreamExt;
+use hub_postgres::quote_text;
 use serde_json::Value;
 use sqlx::{
     AssertSqlSafe, Column, Either, Executor, PgConnection, Row, SqlSafeStr, Statement, TypeInfo, ValueRef,
@@ -149,9 +150,14 @@ fn json(row: &PgRow) -> Result<Value, sqlx::Error> {
 /// another zone, now() and every time with an offset would be some hours off beside them.
 pub async fn connect(home: &Home, longest: Duration, zone: &str) -> Result<HomeConnection, Trouble> {
     let mut connection = home.room().await?.connection_for_program().await?;
-    let limit = format!("set statement_timeout = {}", longest.as_millis());
-    sqlx::raw_sql(AssertSqlSafe(limit)).execute(&mut *connection).await?;
-    sqlx::query("select set_config('timezone', $1, false)").bind(zone).execute(&mut *connection).await?;
+    // All of it at once, because whoever opens a page waits for it. Values in programs are written the way the first one has
+    // it.
+    let settings = format!(
+        "set standard_conforming_strings = on; set statement_timeout = {}; select set_config('timezone', {}, false)",
+        longest.as_millis(),
+        quote_text(zone)
+    );
+    sqlx::raw_sql(AssertSqlSafe(settings)).execute(&mut *connection).await?;
     Ok(connection)
 }
 

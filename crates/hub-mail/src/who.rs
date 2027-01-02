@@ -3,6 +3,8 @@
 //! Anybody can write any name into a mail. So only the address counts, and not even that if something speaks against the
 //! mail. Whose address it is stands in the person's contacts, or they said it on a card of the sender.
 
+use std::sync::Arc;
+
 use hub_contacts::Everybody;
 use hub_home::Asking;
 use hub_protocol::{
@@ -18,7 +20,7 @@ use crate::{
 };
 
 /// Those whom one person knows. Nobody, if the hub could not look, because mail has to be there in any case.
-pub(crate) struct Who(Option<Everybody>);
+pub(crate) struct Who(Option<Arc<Everybody>>);
 
 impl Who {
     pub fn of(&self, address: &str) -> Option<Known> {
@@ -27,7 +29,7 @@ impl Who {
 
     /// The name and address of everybody.
     pub fn contacts(&self) -> Vec<(String, String)> {
-        self.0.as_ref().map(Everybody::contacts).unwrap_or_default()
+        self.0.as_deref().map(Everybody::contacts).unwrap_or_default()
     }
 
     /// Somebody of this name, if there is only one.

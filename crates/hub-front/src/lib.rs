@@ -28,7 +28,7 @@ use std::{
 };
 
 use futures::future::join_all;
-use hub_home::{Home, HomeError, PrivateHomes};
+use hub_home::{Home, HomeError, PrivateHomes, Reading};
 use hub_live::Live;
 use hub_notice::{Answer, Asked, Memory};
 use hub_protocol::front::{ChosenBy, HomePage, HomePlaced, HomeThing, HomeWish, Wish};
@@ -145,7 +145,7 @@ impl Fronts {
     }
 
     async fn table(&self, store: &Store, asked: &Asked) -> Result<Table> {
-        let offers = async { Ok(self.offers(asked).await) };
+        let offers = async { Ok(Reading::once(self.offers(asked)).await) };
         let (mut offers, wishes, last) = futures::try_join!(offers, store.wishes(), store.last(asked))?;
         let wishes = decided(&offers, wishes);
         leave_out_unwanted(&mut offers, &wishes);

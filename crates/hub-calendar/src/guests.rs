@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use futures::future::try_join_all;
 use hub_contacts::{Tie, known_in};
 use hub_home::Home;
 use hub_live::To;
@@ -74,10 +75,12 @@ impl Stores {
 
     /// Who comes to these events, as far as whoever has these databases can see.
     pub async fn guests(&self, events: &[Uuid]) -> Result<HashMap<Uuid, Vec<Guest>>> {
-        let mut ties = self.linked.ties.to(events).await?;
-        for store in self.all() {
-            ties.extend(store.linked_contacts(events).await?);
+        if events.is_empty() {
+            return Ok(HashMap::new());
         }
+        let here = try_join_all(self.all().map(|store| store.linked_contacts(events)));
+        let (mut ties, here) = futures::try_join!(async { Ok(self.linked.ties.to(events).await?) }, here)?;
+        ties.extend(here.into_iter().flatten());
         let mut guests: HashMap<Uuid, Vec<Guest>> = HashMap::new();
         if ties.is_empty() {
             return Ok(guests);

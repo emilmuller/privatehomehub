@@ -7,6 +7,7 @@
 //! Nothing has to follow when somebody shares a contact or moves an event. What is deleted leaves its ties behind, so that
 //! they are there again when somebody undoes that.
 
+use futures::future::try_join_all;
 use hub_home::Home;
 use hub_protocol::{
     Audience,
@@ -211,9 +212,6 @@ impl Contacts {
 /// The contacts in these databases, or those of them with these ids. Whoever calls this has made sure that somebody may see
 /// all of them.
 pub async fn known_in(homes: Vec<(Audience, Home)>, only: Option<&[Uuid]>) -> Result<Vec<Contact>> {
-    let mut all = Vec::new();
-    for (audience, home) in homes {
-        all.extend(Store::new(home, audience).contacts(only).await?);
-    }
-    Ok(all)
+    let stores = homes.into_iter().map(|(audience, home)| Store::new(home, audience));
+    Ok(try_join_all(stores.map(async |store| store.contacts(only).await)).await?.concat())
 }

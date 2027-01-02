@@ -213,7 +213,8 @@ async fn a_browser_on_the_network_at_home_needs_no_web_address() {
     // A reverse proxy may pass on the name that the visitor asked for.
     let own = AddressFrom::Own { address: "https://home.example.com".into() };
     emil.choose_web_address(Some(own)).await.unwrap();
-    assert!(ask("home.example.com").await.unwrap().status().is_success());
+    let is_there = async || ask("home.example.com").await.unwrap().status().is_success().then_some(());
+    until("the name leads to the hub", is_there).await;
 
     // Nobody else at home gets to this hub, so a router can't send visitors there either.
     emil.choose_web_address(Some(AddressFrom::Direct { host: None })).await.unwrap();

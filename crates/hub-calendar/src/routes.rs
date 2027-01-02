@@ -2,13 +2,14 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, FromRef, Path, Query, State},
     http::{StatusCode, header::CONTENT_TYPE},
+    middleware,
     response::IntoResponse,
     routing::{any, get, post, put},
 };
 use hub_dates::{holidays, time_zone};
 use hub_home::Doer;
 use hub_protocol::{AskedBy, ProblemCode, calendar::*, changes::DeletedBy};
-use hub_web::{ApiError, Area, Body, Gate, SignedIn};
+use hub_web::{ApiError, Area, Body, Gate, SignedIn, only_looks};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -35,7 +36,7 @@ pub fn router(gate: Gate, calendars: Calendars) -> Router {
         .route("/calendars/{id}/import", post(import).layer(DefaultBodyLimit::max(LARGEST_FILE)))
         .route("/calendar/look", post(look_into).layer(DefaultBodyLimit::max(LARGEST_FILE)))
         .route("/calendar/bring", post(bring).layer(DefaultBodyLimit::max(LARGEST_FILE)))
-        .route("/calendar/agenda", post(agenda))
+        .route("/calendar/agenda", post(agenda).layer(middleware::from_fn(only_looks)))
         .route("/calendar/search", get(search))
         .route("/calendar/events", post(add_event))
         .route("/calendar/events/{id}", get(event).put(change_event))

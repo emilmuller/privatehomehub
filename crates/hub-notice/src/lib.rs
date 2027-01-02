@@ -15,7 +15,7 @@ mod store;
 use std::{collections::HashSet, pin::Pin, sync::Arc, time::Duration};
 
 use futures::future::join_all;
-use hub_home::{Home, HomeError, PrivateHomes};
+use hub_home::{Home, HomeError, PrivateHomes, Reading};
 use hub_live::{Live, Moment, To};
 use hub_protocol::notices::{Does, NOTICES, Notice, NoticeKind, PressNotice, Pressed, TakeBack, WantNotices};
 use hub_web::SignedIn;
@@ -158,6 +158,10 @@ impl Notices {
     /// What is the matter for somebody now, the most important first. For the few that belong in front, see
     /// [`in_front`](hub_protocol::notices::in_front).
     pub async fn of(&self, asked: &Asked) -> Result<Vec<Notice>> {
+        Reading::once(asked.share("notices", self.look_around(asked))).await.map(Arc::unwrap_or_clone)
+    }
+
+    async fn look_around(&self, asked: &Asked) -> Result<Vec<Notice>> {
         let lookouts = self.lookouts();
         let moment = self.memory.moment(asked);
         let looks = lookouts.iter().map(|lookout| look(&**lookout, asked));

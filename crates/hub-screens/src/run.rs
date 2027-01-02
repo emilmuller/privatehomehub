@@ -995,10 +995,7 @@ fn referred_to(shown: &Value, found: &mut Vec<Uuid>) {
 }
 
 pub(crate) async fn open(home: &Home, zone: &str) -> std::result::Result<HomeConnection, Trouble> {
-    let mut connection = sql::connect(home, LONGEST_STATEMENT, zone).await?;
-    // The values below are written the way this setting has it.
-    sqlx::raw_sql("set standard_conforming_strings = on").execute(&mut *connection).await?;
-    Ok(connection)
+    sql::connect(home, LONGEST_STATEMENT, zone).await
 }
 
 struct Query {

@@ -18,7 +18,7 @@ mod store;
 mod tests;
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -39,7 +39,6 @@ use hub_weather::WeatherService;
 use jiff::{Timestamp, ToSpan, civil::Date};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 pub use routes::router;
@@ -60,8 +59,6 @@ const TRY_AGAIN: Duration = Duration::from_secs(60 * 60);
 const ROUND: Duration = Duration::from_secs(10 * 60);
 /// So many plans at once are put to the small model.
 const MOST_PLANS: usize = 40;
-/// So many questions are answered at the same time without finding out the same things again.
-const AT_ONCE: usize = 8;
 
 type Result<T> = anyhow::Result<T>;
 
@@ -103,16 +100,7 @@ struct Inner {
     setup: Setup,
     /// Questions that a model has now, or could not answer a while ago.
     asked: Mutex<HashMap<(Uuid, String), Instant>>,
-    /// Home and the notices ask for the same day several times to answer one question. This is what was found out for
-    /// the last ones, by the account and the exact moment of the question, so it is never older than that.
-    known: Mutex<VecDeque<(Question, Shared)>>,
 }
-
-/// The account, the moment, and the changes that are previewed.
-type Question = (Uuid, Timestamp, Option<Uuid>);
-
-/// What everybody waits for who asked the same question.
-type Shared = Arc<OnceCell<Arc<Known>>>;
 
 /// Puts the tables of this feature into a database. Whoever opens one does this before the AI can use it.
 pub async fn furnish(home: &Home) -> Result<()> {
@@ -129,7 +117,7 @@ pub async fn furnish(home: &Home) -> Result<()> {
 
 impl Days {
     pub fn new(setup: Setup) -> Self {
-        Self(Arc::new(Inner { setup, asked: Mutex::default(), known: Mutex::default() }))
+        Self(Arc::new(Inner { setup, asked: Mutex::default() }))
     }
 
     /// The day of somebody, from what they can see.
@@ -165,21 +153,10 @@ impl Days {
 
     /// Everything about the days ahead that somebody can see.
     async fn known(&self, asked: &Asked) -> Result<Arc<Known>> {
-        let question = (asked.user, asked.now, Preview::now());
-        let shared = {
-            let mut known = self.0.known.lock();
-            let shared = known.iter().find(|(other, _)| *other == question).map(|(_, shared)| shared.clone());
-            shared.unwrap_or_else(|| {
-                let shared = Shared::default();
-                known.push_front((question, shared.clone()));
-                known.truncate(AT_ONCE);
-                shared
-            })
-        };
         let today = asked.today();
         // Something that began yesterday can still be on.
         let ahead = (today, today.saturating_add(noticing::AHEAD.days()));
-        shared.get_or_try_init(|| async { self.find_out(asked, ahead).await.map(Arc::new) }).await.cloned()
+        asked.share("day", self.find_out(asked, ahead)).await
     }
 
     /// Collects it from all over the hub, for the days from the first until the last.
@@ -245,16 +222,9 @@ impl Days {
         self.read_natures(viewer, &mut plans).await?;
 
         let me = asked.person;
-        let mut invited_by = HashMap::new();
-        for plan in &plans {
-            let is_open = plan.it.people.iter().any(|who| who.person == me && who.reply == Reply::Waiting);
-            let Some(event) = plan.it.event.filter(|event| is_open && !invited_by.contains_key(event)) else {
-                continue;
-            };
-            if let Some(by) = setup.calendars.event(viewer, event).await.ok().and_then(|event| event.created_by) {
-                invited_by.insert(event, by);
-            }
-        }
+        let is_open = |plan: &&Plan| plan.it.people.iter().any(|who| who.person == me && who.reply == Reply::Waiting);
+        let open: HashSet<Uuid> = plans.iter().filter(is_open).filter_map(|plan| plan.it.event).collect();
+        let invited_by = setup.calendars.added_by(viewer, &Vec::from_iter(open)).await?;
         let has_ai = (setup.has_ai)();
         Ok(Known { asked: asked.clone(), people, plans, marks, weather, invited_by, has_ai })
     }

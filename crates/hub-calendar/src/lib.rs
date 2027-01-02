@@ -31,12 +31,12 @@ pub use linked::Linked;
 pub use provide::{Answer, Asked, Provided, Provider, Providers, Touched};
 pub use routes::{AREA, outside_router, router};
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use futures::future::try_join_all;
 use hub_accounts::Accounts;
 use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
-use hub_home::{Doer, Home, HomeError, Journal, Preview, PrivateHomes};
+use hub_home::{Doer, Home, HomeError, Journal, Preview, PrivateHomes, Reading};
 use hub_homes::{Homes, HomesError};
 use hub_internet::Internet;
 use hub_live::Live;
@@ -305,6 +305,11 @@ impl Calendars {
     }
 
     pub async fn calendars(&self, viewer: Viewer) -> Result<Vec<Calendar>> {
+        let read = self.calendars_of(viewer);
+        Reading::of("calendars of somebody", [viewer.user, viewer.person], read).await.map(Arc::unwrap_or_clone)
+    }
+
+    async fn calendars_of(&self, viewer: Viewer) -> Result<Vec<Calendar>> {
         let stores = self.stores(viewer).await?;
         let (offers, silent) = self.providers.about(viewer).await;
         // They are there from then on, whatever is shown to whoever asks first, who has nothing to do with it either.
@@ -447,6 +452,16 @@ impl Calendars {
         let stores = self.stores(viewer).await?;
         let (_, row) = stores.event(id).await?;
         stores.shown(&[row]).await?.pop().ok_or(CalendarError::NotFound)
+    }
+
+    /// Who has added these events, as far as somebody has.
+    pub async fn added_by(&self, viewer: Viewer, events: &[Uuid]) -> Result<HashMap<Uuid, Uuid>> {
+        if events.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let stores = self.stores(viewer).await?;
+        let found = try_join_all(stores.all().map(|store| store.added_by(events))).await?;
+        Ok(found.into_iter().flatten().collect())
     }
 
     pub async fn search(&self, viewer: Viewer, text: &str) -> Result<Vec<Event>> {
@@ -671,9 +686,17 @@ fn move_between(before: Series, changes: Vec<Change>, target: Uuid) -> (Vec<Chan
 
 /// Adds the calendars that fill themselves and have not been offered here before.
 async fn take_offers(stores: &Stores, offers: &[ProviderAbout]) -> Result<()> {
+    let is_offered_to = |store: &&Store| offers.iter().any(|about| about.offer == Some(store.audience));
+    let offered = async |store: &Store| -> Result<_> { Ok((store.audience, store.offered().await?)) };
+    let known = try_join_all(stores.all().filter(is_offered_to).map(offered)).await?;
+    let known: HashMap<Audience, _> = known.into_iter().collect();
     for (offer, audience) in offers.iter().filter_map(|about| Some((about, about.offer?))) {
         // Somebody may have been taken out of a circle in this very moment.
         let Ok(store) = stores.of(audience) else { continue };
+        let name = known.get(&audience).and_then(|known| known.get(&offer.id));
+        if name.is_some_and(|name| name.as_ref() == Some(&offer.name)) {
+            continue;
+        }
         if store.is_first_offer(&offer.id, &offer.name).await? {
             let there = stores.calendars().await?;
             let details = CalendarDetails {

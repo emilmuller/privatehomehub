@@ -1732,10 +1732,12 @@ async fn a_helper_can_begin_with_everything_that_the_chat_knows() {
     let first = |task: &str| {
         let seen = model.seen.lock();
         let at = seen.iter().position(|seen| Seen(seen.clone()).last().contains(task)).unwrap();
-        (
-            seen[at].clone(),
-            seen[..at].iter().rev().find(|seen| seen.to_string().contains("1. [ ] Ask someone")).cloned(),
-        )
+        // The chat may have gone on already, before the first question of the helper.
+        let is_before = |seen: &&Value| {
+            let seen = seen.to_string();
+            seen.contains("1. [ ] Ask someone") && !seen.contains(task)
+        };
+        (seen[at].clone(), seen[..at].iter().rev().find(is_before).cloned())
     };
     let (friend, before) = first("say the code word");
     let before = before.unwrap();

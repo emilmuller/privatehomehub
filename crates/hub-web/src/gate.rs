@@ -18,7 +18,7 @@ use axum::{
 };
 use data_encoding::BASE64URL_NOPAD;
 use hub_crypto::{device::Proof, secret::random_bytes};
-use hub_home::{Asking, Doer};
+use hub_home::{Asking, Doer, Reading, Readings};
 use hub_protocol::{
     DeviceKind, ProblemCode, Role,
     children::{ChildArea, Lasts},
@@ -49,12 +49,14 @@ struct Inner {
     started: Instant,
     nonce_key: hmac::Key,
     seen: Mutex<HashMap<String, Instant>>,
+    readings: Readings,
 }
 
 impl Gate {
     pub fn new(vault: Vault) -> Self {
         let nonce_key = hmac::Key::new(hmac::HMAC_SHA256, &random_bytes::<32>());
-        Self(Arc::new(Inner { vault, started: Instant::now(), nonce_key, seen: Mutex::default() }))
+        let (seen, readings) = Default::default();
+        Self(Arc::new(Inner { vault, started: Instant::now(), nonce_key, seen, readings }))
     }
 
     pub(crate) fn vault(&self) -> &Vault {
@@ -336,6 +338,7 @@ where
         let gate = Gate::from_ref(state);
         let who = gate.check(parts).await?;
         gate.is_allowed(&who, parts).await?;
+        gate.0.readings.join(gate.0.vault.live(), who.user_id, who.person_id);
         parts.extensions.insert(who.clone());
         Ok(who)
     }
@@ -425,13 +428,29 @@ where
     }
 }
 
-/// Middleware that lets the databases write down who changes something, as soon as the request says who it is from.
-pub async fn remember_who(request: Request, next: Next) -> Response {
-    // Those only look.
+/// Middleware that lets the databases write down who changes something, as soon as the request says who it is from. A
+/// request that only looks reads everything once, see [`Reading`].
+pub async fn remember_who(State(gate): State<Gate>, request: Request, next: Next) -> Response {
     if request.method().is_safe() {
-        return next.run(request).await;
+        return only_looks(request, next).await;
     }
-    Doer::turns_out(next.run(request)).await
+    let response = Doer::turns_out(next.run(request)).await;
+    if response.extensions().get::<OnlyLooked>().is_none() {
+        gate.0.readings.end();
+    }
+    response
+}
+
+/// On the answer to a request that has changed nothing.
+#[derive(Clone)]
+struct OnlyLooked;
+
+/// Middleware for a route that only looks, although its method doesn't say so, because what it is asked is too long for an
+/// address.
+pub async fn only_looks(request: Request, next: Next) -> Response {
+    let mut response = Reading::once(next.run(request)).await;
+    response.extensions_mut().insert(OnlyLooked);
+    response
 }
 
 /// Middleware that puts the current nonce on every reply, so apps rarely have to sign twice.

@@ -10,7 +10,7 @@ use std::{collections::HashMap, time::Duration};
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use serde_json::{Map, Value};
-use sqlx::{Connection, FromRow, PgConnection, PgPool};
+use sqlx::{Connection, FromRow, PgConnection, PgPool, Postgres, pool::PoolConnection};
 use uuid::Uuid;
 
 use crate::{
@@ -460,9 +460,23 @@ pub(crate) fn without_stamps(change: Change) -> Change {
 }
 
 /// Tells a connection who uses it now. It may have belonged to somebody else before.
-pub(crate) async fn tell_who(connection: &mut PgConnection, doer: Option<Doer>) -> sqlx::Result<()> {
+pub(crate) async fn tell_who(connection: &mut PoolConnection<Postgres>, doer: Option<Doer>) -> sqlx::Result<()> {
     let doer = doer.map_or_else(String::new, Doer::written);
-    sqlx::query("select set_config('hub.doer', $1, false)").bind(doer).execute(connection).await.map(drop)
+    // Most often, nobody is behind it, as with one that is new.
+    if connection.note().unwrap_or_default() == doer {
+        return Ok(());
+    }
+    // Nobody knows what it has heard if this ends early.
+    connection.set_note(Some("?".into()));
+    sqlx::query("select set_config('hub.doer', $1, false)").bind(&doer).execute(&mut **connection).await?;
+    connection.set_note(Some(doer.into()));
+    Ok(())
+}
+
+/// Tells a transaction whose it is, and only that.
+pub(crate) async fn tell_whose(transaction: &mut PgConnection, doer: Option<Doer>) -> sqlx::Result<()> {
+    let doer = doer.map_or_else(String::new, Doer::written);
+    sqlx::query("select set_config('hub.doer', $1, true)").bind(doer).execute(transaction).await.map(drop)
 }
 
 /// Forgets the old ones, for as long as somebody uses the database.

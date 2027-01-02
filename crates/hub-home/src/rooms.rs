@@ -40,7 +40,7 @@ pub(crate) use made::{FUNCTIONS, KEEPS, TABLES};
 
 use crate::{
     Doer, Home, HomeError, Place, Preview, Result, Tasks,
-    changes::{keep_all, tell_who},
+    changes::{keep_all, tell_whose},
     columns,
     moving::{self, BUSY, Tie, WHO, is_overtaken},
     origins,
@@ -810,12 +810,14 @@ impl Room {
         }
         let ties = made::ties_to_hub(&mut here, &self.hub_shape.shape).await?;
         run(&mut here, "set local session_replication_role = replica").await?;
-        for table in &self.hub_shape.shape.tables {
-            let name = format!("public.{}", quote_name(&table.name));
-            let columns: Option<String> = sqlx::query_scalar(COLUMNS).bind(&table.name).fetch_one(&mut *there).await?;
-            let Some(columns) = columns else { continue };
-            let values: String =
-                sqlx::query_scalar(VALUES).bind(&table.name).bind(WITH_OTHERS).fetch_one(&mut *there).await?;
+        let tables: Vec<&str> = self.hub_shape.shape.tables.iter().map(|table| &*table.name).collect();
+        // All at once, because there are many tables, and somebody waits for this after each start.
+        let all = format!("select t, ({COLUMNS}), ({VALUES}) from unnest($1::text[]) t").replace("$1::text)", "t)");
+        let copied: Vec<(String, Option<String>, Option<String>)> =
+            sqlx::query_as(AssertSqlSafe(all)).bind(&tables).bind(WITH_OTHERS).fetch_all(&mut *there).await?;
+        for (table, columns, values) in copied {
+            let name = format!("public.{}", quote_name(&table));
+            let Some((columns, values)) = columns.zip(values) else { continue };
             let mut rows = there.copy_out_raw(&format!("copy (select {values} from {name}) to stdout")).await?;
             let mut copy = here.copy_in_raw(&format!("copy {name} ({columns}) from stdin")).await?;
             while let Some(part) = futures::TryStreamExt::try_next(&mut rows).await? {
@@ -910,7 +912,7 @@ impl Room {
             Err(kept) => return Ok(Err(kept)),
         };
         let mut there = self.hub.pool.begin().await?;
-        tell_who(&mut there, Doer::now()).await?;
+        tell_whose(&mut there, Doer::now()).await?;
         if is_quiet {
             run(&mut there, QUIET).await?;
         }
@@ -1137,7 +1139,7 @@ pub async fn keep_moved_field(
     }
     columns::forget(&mut tx, table, column, id).await?;
     run(&mut tx, format!("set local hub.forgets = 'off'; set local role {}", login(arrived.audience))).await?;
-    tell_who(&mut tx, Doer::now()).await?;
+    tell_whose(&mut tx, Doer::now()).await?;
     Ok(match arrived.apply(&mut tx, there, new).await? {
         Kept::Yes => Ok(tx),
         kept => Err(kept),
@@ -1194,7 +1196,7 @@ impl Crossing {
 
     pub async fn arrive(&mut self) -> Result<()> {
         run(&mut self.tx, format!("set local hub.forgets = 'off'; set local role {}", login(self.to))).await?;
-        Ok(tell_who(&mut self.tx, Doer::now()).await?)
+        Ok(tell_whose(&mut self.tx, Doer::now()).await?)
     }
 
     pub async fn end(self) -> Result<()> {

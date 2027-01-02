@@ -22,7 +22,8 @@ use std::{
     sync::Arc,
 };
 
-use hub_home::{Asking, Home, HomeError, Journal, Moving, PrivateHomes, may_move, move_between, why_stays};
+use futures::future::try_join_all;
+use hub_home::{Asking, Home, HomeError, Journal, Moving, PrivateHomes, Reading, may_move, move_between, why_stays};
 use hub_homes::{Homes, HomesError};
 use hub_internet::Internet;
 use hub_live::{Live, To};
@@ -503,12 +504,13 @@ impl Contacts {
     }
 
     /// Everybody whom somebody knows, to ask whose an address is. What it says about relations is only for them.
-    pub async fn everybody(&self, me: Asking) -> Result<Everybody> {
+    pub async fn everybody(&self, me: Asking) -> Result<Arc<Everybody>> {
+        Reading::of("everybody", [me.user, me.person], self.all_known(me)).await
+    }
+
+    async fn all_known(&self, me: Asking) -> Result<Everybody> {
         let stores = self.stores(me).await?;
-        let mut all = Vec::new();
-        for store in stores.iter().rev() {
-            all.extend(store.everybody().await?);
-        }
+        let mut all = try_join_all(stores.iter().rev().map(Store::everybody)).await?.concat();
         // The family is the first of them and the person comes next.
         all.sort_by_key(|one| match one.audience {
             Audience::Private => 0,
