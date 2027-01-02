@@ -17,11 +17,11 @@ use std::{
 
 use hub_files::{Files, FilesError, Viewer};
 use hub_house_line::Medium;
-use hub_live::{Live, To};
+use hub_live::{Changed, Live, To};
 use hub_plugins::{Plugins, PluginsError};
 use hub_protocol::{
     File,
-    house::{ChangePlaying, PLAYING, Play, Playing},
+    house::{ChangePlaying, HOUSE, PLAYING, Play, Playing},
 };
 use parking_lot::Mutex;
 use tokio::{
@@ -42,6 +42,8 @@ const LONGEST: u32 = 3600;
 const MOST: usize = 2000;
 /// Between two photos or videos, a TV plays nothing for a moment.
 const SETTLES: Duration = Duration::from_secs(4);
+/// So long it may be out of reach, for example because its Wi-Fi is weak, or the smart home gets a new version.
+const COMES_BACK: Duration = Duration::from_secs(60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum PlayingError {
@@ -302,7 +304,7 @@ impl PlayingService {
 
     /// Returns when the device doesn't play it any more.
     async fn ends(&self, device: Uuid, file: &File) {
-        let mut news = self.0.live.listen_to_rows();
+        let mut news = self.0.live.listen_for_all();
         let (begun, mut has_played, mut still) = (Instant::now(), false, None::<Instant>);
         // For one that never says so.
         let longest = file.seconds.map(|seconds| begun + Duration::from_secs_f32(seconds.max(0.)) + Duration::from_secs(30));
@@ -312,14 +314,17 @@ impl PlayingService {
             let plays = now.reachable && matches!(now.state.as_deref(), Some("playing" | "paused"));
             has_played |= plays;
             still = if plays || !has_played { None } else { Some(still.unwrap_or_else(Instant::now)) };
-            let over = still.map(|since| since + SETTLES).or(longest.filter(|_| !has_played));
+            let patience = if now.reachable { SETTLES } else { COMES_BACK };
+            let over = still.map(|since| since + patience).or(longest.filter(|_| !has_played));
             let hears = async {
-                // Anything could have changed if there was too much to keep up with.
-                while let Ok(rows) = news.next().await {
-                    if rows.ids.is_none_or(|ids| ids.contains(&device)) {
-                        return;
+                while let Some(changed) = news.next().await {
+                    if matches!(&changed, Changed::Topics(topics) if !topics.contains(HOUSE)) {
+                        continue;
                     }
+                    return;
                 }
+                // The hub is about to stop.
+                pending().await
             };
             match over {
                 Some(over) if Instant::now() >= over => return,

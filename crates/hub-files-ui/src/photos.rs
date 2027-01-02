@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use gpui_kit::component::Selectable;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -17,7 +18,7 @@ use gpui_kit::{
     Subscription, Task, Window, div, point, px, size,
 };
 use hub_app::{
-    AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Player,
+    AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, NowPlaying, OtherHomes, Player,
     Section, Seen, Thing, ToShare, Turns, Whose, add_to_do, ask_hub, can_restore, can_send_files, can_undo,
     choose_player, could_not_load, did_not_work, each, each_of, failure, follow_players, go_to, go_to_and, gone,
     gone_and, hide_shared, keep, keep_in, offer_access, on_change, online, open_window, play_on, play_words,
@@ -258,6 +259,8 @@ pub struct Photos {
 impl Photos {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         follow_players(cx);
+        let playing = NowPlaying::of(cx);
+        cx.observe(&playing, |_, _, cx| cx.notify()).detach();
         let pictures = with_missing(cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Try “dog in the snow”"));
         cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
@@ -1219,6 +1222,7 @@ impl Photos {
         // Everywhere else, what is shown has a name that needs the room more. Its photos still change size with the wheel.
         let searches = is_searching || self.showing == Showing::Timeline || room > px(1080.);
         if self.is_wall() && room > px(720.) {
+            let playing = NowPlaying::of(cx);
             let zoom = |id, icon, name, by| {
                 Button::icon_only(id, icon, name)
                     .on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, None, cx)))
@@ -1233,8 +1237,16 @@ impl Photos {
             toolbar = toolbar.right(slides);
             let tvs = tvs_for(self.shown.iter().flat_map(|shown| shown.iter()), cx);
             if !tvs.is_empty() {
-                let tv = Button::icon_only("on-tv", Icon::Named("tv"), play_words(&tvs));
-                toolbar = toolbar.right(tv.on_click(cx.listener(|this, _, window, cx| {
+                let on = playing.read(cx).mine(&tvs).cloned();
+                let words = match &on {
+                    Some(tv) => format!("Stop showing on {}", tv.name).into(),
+                    None => play_words(&tvs),
+                };
+                let tv = Button::icon_only("on-tv", Icon::Named("tv"), words).selected(on.is_some());
+                toolbar = toolbar.right(tv.on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(tv) = &on {
+                        return playing.update(cx, |playing, cx| playing.stop(tv.id, cx));
+                    }
                     let Some(shown) = this.shown.clone() else { return };
                     // An album tells a story, which begins with the oldest one.
                     let mut all: Vec<&WallPhoto> = shown.iter().collect();

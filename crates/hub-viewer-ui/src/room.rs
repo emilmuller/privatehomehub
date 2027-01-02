@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, Hsla, Pixels, RenderImage, SharedString, Window, black, div,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, Focusable, Hsla, Pixels, RenderImage, SharedString, Window, black, div,
     hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_ui::{ActiveStyle, Button, Icon, Reachable, StyledText, TitleBar, Tools, motion::mix, window_menu_button};
@@ -58,16 +58,20 @@ pub fn top_shade() -> Div {
     ))
 }
 
-/// One of the buttons in the [`Bar`]. A click on the picture behind them does something else.
-pub fn tool<V: 'static>(
+/// One of the buttons in the [`Bar`]. A click on the picture behind them does something else. Whoever clicks one with the
+/// mouse goes on with the keys of what they look at, such as to the next photo.
+pub fn tool<V: Focusable>(
     id: &'static str,
     icon: Icon,
     name: impl Into<SharedString>,
     cx: &Context<V>,
     act: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Button {
-    Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+    Button::icon_only(id, icon, name).on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
         cx.stop_propagation();
+        if !event.is_keyboard() {
+            window.focus(&this.focus_handle(cx), cx);
+        }
         act(this, window, cx);
     }))
 }

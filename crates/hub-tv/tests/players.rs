@@ -108,11 +108,15 @@ async fn a_tv_asks_first_and_then_hears_every_button() {
     }
     until(&mut says, |state| state.volume == Some(21.)).await;
     player.order(Order::Source("HDMI".into())).await.unwrap();
-    player.order(Order::Type("Ålesund".into())).await.unwrap();
     player.order(Order::App("Netflix".into())).await.unwrap();
     until(&mut says, |state| state.app.as_deref() == Some("Netflix")).await;
+    player.order(Order::Press(Button::Ok)).await.unwrap();
+    until(&mut says, |state| state.can.contains(&Can::Type)).await;
+    player.order(Order::Type("Ålesund".into())).await.unwrap();
+    player.order(Order::Press(Button::Back)).await.unwrap();
+    until(&mut says, |state| !state.can.contains(&Can::Type)).await;
     let now = tv.now.borrow().clone();
-    assert_eq!(now.pressed, ["KEY_UP", "KEY_ENTER", "KEY_VOLUP", "KEY_HDMI"]);
+    assert_eq!(now.pressed, ["KEY_UP", "KEY_ENTER", "KEY_VOLUP", "KEY_HDMI", "KEY_ENTER", "KEY_RETURN"]);
     assert_eq!(now.typed.as_deref(), Some("Ålesund"));
 }
 

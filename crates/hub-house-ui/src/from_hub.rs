@@ -17,9 +17,14 @@ pub fn follow_players(cx: &mut App) {
 pub fn now(device: &Device, cx: &mut App) -> Option<AnyElement> {
     let (id, all) = (device.id, NowPlaying::of(cx));
     let Playing { by, at, count, seconds, is_paused, .. } = all.read(cx).on(id)?.clone();
-    let who = HomePeople::who_did(by, cx).map(|name| format!("Started by {name}"));
-    let words = if count > 1 { format!("{} of {count}", at + 1) } else { String::new() };
-    let words = [Some(words).filter(|words| !words.is_empty()), who].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    // Whoever started it knows that.
+    let who = HomePeople::who_did(by, cx).filter(|name| *name != "you");
+    let words = match (count > 1, who) {
+        (true, Some(name)) => format!("{} of {count}, started by {name}", at + 1),
+        (true, None) => format!("{} of {count}", at + 1),
+        (false, Some(name)) => format!("Started by {name}"),
+        (false, None) => String::new(),
+    };
     let button = |name: &'static str, icon, words, change: ChangePlaying| {
         let all = all.clone();
         let button = Button::icon_only(name, Icon::Named(icon), words).kind(Kind::Subtle);

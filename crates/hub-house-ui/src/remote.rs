@@ -517,8 +517,8 @@ impl Render for Remote {
             div().capture_key_down(cx.listener(Self::on_key_in_field)).child(field)
         });
         let keys = has_keyboard(window).then(|| {
-            let words = "You can also use your keyboard: the arrow keys, Enter for OK and Backspace for Back. Point at a \
-                         button to see its key.";
+            let words = "You can also use the arrow keys, Enter for OK and Backspace for Back. Point at a button to see its \
+                         key.";
             div().text_caption(&style).text_center().child(words)
         });
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words));

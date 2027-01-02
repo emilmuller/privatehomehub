@@ -529,7 +529,7 @@ async fn a_tv_shows_photos_of_the_hub() {
     let notes = anna.upload(&notes, Audience::Private, None, |_| ()).await.unwrap().id;
     let play = |files: &[Uuid]| Play { files: files.to_vec(), seconds: Some(600), ..Play::default() };
     let refused = anna.play_on(tv_here, &play(&[photos[0], notes])).await.unwrap_err();
-    assert_eq!(words(refused), "Living room TV can't play “notes”");
+    assert_eq!(words(refused), "Living room TV can't play “notes.txt”");
     // The photos are Anna's alone.
     assert!(emil.play_on(tv_here, &play(&photos)).await.is_err());
     assert!(anna.play_on(device, &play(&photos)).await.is_err());
@@ -556,7 +556,7 @@ async fn a_tv_shows_photos_of_the_hub() {
 
     // Everybody at home sees it on the TV and can go on, but only Anna hears which one it is.
     let all = emil.playing().await.unwrap();
-    assert_eq!((all[0].device, all[0].by, all[0].file), (tv_here, anna.me().await.unwrap().person_id, None));
+    assert_eq!((all[0].device, all[0].by, all[0].file), (tv_here, anna.me().await.unwrap().person.id, None));
     emil.change_playing(tv_here, ChangePlaying { at: Some(1), ..ChangePlaying::default() }).await.unwrap();
     when(&anna, "The next photo", |_| shown().len() == 2).await;
     assert_eq!(anna.playing().await.unwrap()[0].file, Some(photos[1]));

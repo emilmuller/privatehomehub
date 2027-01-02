@@ -74,7 +74,9 @@ pub fn presets(main: &Device, parts: &Parts, cx: &mut App) -> Option<AnyElement>
             .kind(Kind::Subtle)
             .on_click(move |_, window, cx| scene::open_for(&of, window, cx))
     });
-    let title = div().text_strong(&style).child("Presets");
+    // A device with one setting, such as a lamp, has nothing that somebody would call a preset.
+    let has_presets = !parts.presets.is_empty() || !parts.settings.is_empty();
+    let title = div().text_strong(&style).child(if has_presets { "Presets" } else { "Scenes" });
     let part =
         div().flex().flex_col().gap(px(8.)).child(title).child(chips).children(save.map(|it| div().flex().child(it)));
     Some(part.into_any_element())

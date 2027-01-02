@@ -96,6 +96,11 @@ impl NowPlaying {
         self.all.ready()?.iter().find(|one| one.device == device)
     }
 
+    /// The one of these that plays what somebody has started in this account.
+    pub fn mine<'a>(&self, players: &'a [Player]) -> Option<&'a Player> {
+        players.iter().find(|one| self.on(one.id).is_some_and(|playing| playing.file.is_some()))
+    }
+
     fn all(&mut self) -> Option<&mut Vec<Playing>> {
         if let Loaded::Ready(all) = &mut self.all { Some(all) } else { None }
     }

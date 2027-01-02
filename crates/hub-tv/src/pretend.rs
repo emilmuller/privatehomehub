@@ -54,6 +54,8 @@ pub struct Now {
     pub pressed: Vec<String>,
     pub app: Option<String>,
     pub typed: Option<String>,
+    /// There is a field for text on the screen. In an app, OK opens one and closes it again.
+    pub wants_text: bool,
     /// What somebody in front of the TV answers when it asks.
     pub allows: bool,
     /// A TV that was turned on a moment ago can't set its volume yet.
@@ -73,6 +75,7 @@ impl Default for Now {
             pressed: Vec::new(),
             app: None,
             typed: None,
+            wants_text: false,
             allows: true,
             is_ready: true,
         }
@@ -369,14 +372,22 @@ async fn hear_one(tls: TlsAcceptor, stream: TcpStream, now: watch::Sender<Now>) 
     }
     let data = if knows { json!({ "clients": [] }) } else { json!({ "token": TOKEN }) };
     line.send(Message::text(json!({ "event": "ms.channel.connect", "data": data }).to_string())).await.ok()?;
-    let mut changes = now.subscribe();
+    let (mut changes, mut wanted) = (now.subscribe(), false);
     loop {
         let heard = tokio::select! {
             heard = line.next() => heard?.ok()?,
             Ok(()) = changes.changed() => {
+                let (is_on, wants) = {
+                    let now = changes.borrow_and_update();
+                    (now.is_on, now.wants_text)
+                };
                 // A TV that turns off hangs up.
-                if !changes.borrow_and_update().is_on {
+                if !is_on {
                     return line.close(None).await.ok();
+                }
+                if std::mem::replace(&mut wanted, wants) != wants {
+                    let event = if wants { "ms.remote.imeStart" } else { "ms.remote.imeEnd" };
+                    line.send(Message::text(json!({ "event": event }).to_string())).await.ok()?;
                 }
                 continue;
             }
@@ -390,7 +401,9 @@ async fn hear_one(tls: TlsAcceptor, stream: TcpStream, now: watch::Sender<Now>) 
                 now.pressed.push(key.into());
                 match key {
                     "KEY_POWER" => now.is_on = !now.is_on,
-                    "KEY_HOME" => now.app = None,
+                    "KEY_HOME" => (now.app, now.wants_text) = (None, false),
+                    "KEY_RETURN" => now.wants_text = false,
+                    "KEY_ENTER" if now.app.is_some() => now.wants_text = !now.wants_text,
                     "KEY_VOLUP" => now.volume = (now.volume + 1).min(100),
                     "KEY_VOLDOWN" => now.volume = now.volume.saturating_sub(1),
                     "KEY_MUTE" => now.is_muted = !now.is_muted,

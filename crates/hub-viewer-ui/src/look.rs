@@ -4,7 +4,7 @@ use std::{collections::HashMap, path::PathBuf, pin::Pin, rc::Rc, sync::Arc, time
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, SharedString, Task, Window, canvas, div, img, point, px,
     size, white,
 };
@@ -592,6 +592,12 @@ impl<S: Source> Looker<S> {
             .child(div().text_body(&style).text_center().text_color(style.colors.text_secondary).child(words))
             .children(open)
             .into_any_element()
+    }
+}
+
+impl<S: Source> Focusable for Looker<S> {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
     }
 }
 

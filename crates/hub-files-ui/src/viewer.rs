@@ -1833,6 +1833,12 @@ impl Fills for Viewer {
     }
 }
 
+impl Focusable for Viewer {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_screen(window, cx);
