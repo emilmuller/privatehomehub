@@ -77,6 +77,17 @@ pub fn savings(region: &Region) -> [(f64, String); 3] {
     all.map(|degrees| (celsius(degrees), format!("{} less", measure(degrees, Some("°"), region))))
 }
 
+/// What a room does about the price of electricity, in °C.
+pub fn saved_by_price(saves: Option<f64>, region: &Region) -> String {
+    match saves.filter(|degrees| *degrees > 0.) {
+        Some(degrees) => {
+            let degrees = difference(degrees, region);
+            format!("{degrees} less, and {degrees} more in the two hours before")
+        }
+        None => "As usual".into(),
+    }
+}
+
 /// A difference in °C, such as `1.5°`.
 fn difference(degrees: f64, region: &Region) -> String {
     let degrees = if region.counts_in_fahrenheit() { degrees * 1.8 } else { degrees };
@@ -402,6 +413,15 @@ mod tests {
             explained(&setup(&[13], &[11]), 21., &all, &american)[0],
             "“Heater” turns on below 69.3° and off above 70.3°."
         );
+    }
+
+    #[test]
+    fn it_says_what_a_room_does_about_the_price() {
+        let (european, american) = (Region::from_locale("en-GB"), Region::from_locale("en-US"));
+        assert_eq!(saved_by_price(None, &european), "As usual");
+        assert_eq!(saved_by_price(Some(1.), &european), "1° less, and 1° more in the two hours before");
+        let (degrees, _) = savings(&american)[1];
+        assert_eq!(saved_by_price(Some(degrees), &american), "2° less, and 2° more in the two hours before");
     }
 
     #[test]

@@ -22,13 +22,14 @@ use hub_views::house::{
         DeviceUse, HomeUse, Level, Period, PriceDay, PriceHour, PriceNow, Stretch, about_contract, by_bar, is_flat,
         level_name, levels, made_of, price, price_days, price_now, today_and_tomorrow, used, used_and_cost,
     },
+    heating::saved_by_price,
     whole,
 };
 use hub_words::money;
 use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{contract, page::show_details, signs, state::House};
+use crate::{arrange::named, contract, heating, page::show_details, signs, state::House};
 
 pub const ELECTRICITY: &str = "Electricity";
 /// The name of its icon.
@@ -156,6 +157,7 @@ impl ElectricityPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let prices = Prices::of(cx);
         cx.observe(&prices, |_, _, cx| cx.notify()).detach();
+        cx.observe(&House::of(cx), |_, _, cx| cx.notify()).detach();
         Loaded::follow(
             cx,
             &[TOPIC],
@@ -818,14 +820,54 @@ impl ElectricityPage {
             .child(div().flex_1().text_strong(&style).child("What you pay per kWh, including taxes"));
         Card::new().child(title.children(change)).children(lines).children(source).into_any_element()
     }
+
+    /// Which rooms are heated less while electricity is expensive. Nothing where its price is always the same, or where
+    /// nobody has chosen that and this person can't.
+    fn rooms(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let style = cx.style();
+        let prices = self.prices.read(cx);
+        if prices.contract().is_none() || is_flat(&prices.days()) {
+            return None;
+        }
+        let can_change = heating::may_set(cx);
+        let house = House::of(cx).read(cx);
+        let layout = house.layout();
+        // Those with an automation of their own say there what they do.
+        let heated = house.heated().iter().filter_map(|heating| Some((heating.room, heating.setup.as_ref()?)));
+        let heated = heated.filter_map(|(id, setup)| {
+            let words = saved_by_price(setup.save_when_expensive, region());
+            Some((id, layout.full_name(layout.room(id)?), words, setup.save_when_expensive.is_some()))
+        });
+        let mut heated: Vec<_> = heated.filter(|(.., saves)| can_change || *saves).collect();
+        if heated.is_empty() {
+            return None;
+        }
+        heated.sort_by_cached_key(|(_, name, ..)| name.to_lowercase());
+        let rows = heated.into_iter().map(|(id, name, words, _)| {
+            let change = can_change.then(|| {
+                Button::new(named("saves", id), "Change")
+                    .explained(format!("Heating and cooling in {name}"))
+                    .on_click(move |_, window, cx| heating::open(id, None, window, cx))
+            });
+            let words = div()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_body(&style).child(name.clone()))
+                .child(div().text_caption(&style).child(words));
+            let row = div().flex().items_center().gap(px(16.)).pt(px(12.));
+            row.border_t_1().border_color(style.colors.divider).child(words).children(change)
+        });
+        let title = div().text_strong(&style).child("Rooms while electricity is expensive");
+        Some(Card::new().child(title).children(rows).into_any_element())
+    }
 }
 
-/// As wide as that many parts beside others.
 /// What has no name of its own.
 fn named_otherwise(id: Uuid) -> &'static str {
     if id == HomeUse::REST { "Everything else" } else { "Removed device" }
 }
 
+/// As wide as that many parts beside others.
 fn flexible(parts: usize) -> Div {
     div().min_w_0().flex_basis(px(0.)).flex_shrink_1().flex_grow(parts as f32)
 }
@@ -856,7 +898,9 @@ impl Render for ElectricityPage {
                 let prices = self.prices(electricity, width, cx);
                 let used = self.usage(currency, width, cx);
                 let pays = electricity.contract.as_ref().map(|contract| self.contract(electricity, contract, cx));
-                let content = div().flex().flex_col().gap(px(18.)).child(prices).child(used).children(pays);
+                let rooms = self.rooms(cx);
+                let content = div().flex().flex_col().gap(px(18.)).child(prices).child(used).children(rooms);
+                let content = content.children(pays);
                 content.into_any_element()
             }
             _ => content,
