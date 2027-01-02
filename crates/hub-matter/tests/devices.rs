@@ -498,6 +498,55 @@ async fn connections_go_on_after_a_restart() {
     last.until_on(8, true).await;
 }
 
+/// Right after a restart, all devices speak at once, and some of it gets lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_answer_after_a_restart_is_no_break() {
+    let mut house = house();
+    let lamp = house.add(8, Model::switched("Lamp", PLUG));
+    house.until_connected(8).await;
+    let connections = house.controller.rest().await;
+    lamp.set(1, ON_OFF, 0, Value::Bool(true));
+    lamp.fault(Fault::Swallows { after: 0, lost: 6 });
+    let (say, heard) = unbounded_channel();
+    let memory = Memory { connections, ..Memory::default() };
+    house.controller = Controller::start_with(&house.keys, house.network.connect(), say, memory).unwrap();
+    house.heard = heard;
+    house.controller.follow(8);
+    house.controller.place(8, Some(lamp.place));
+    let mut states = Vec::new();
+    let is_on = house.until(|heard| match heard {
+        Heard::Contact { contact, .. } => {
+            states.push(contact.state);
+            None
+        }
+        Heard::Said { said, .. } => said.iter().find(|one| one.attribute == IS_ON).map(|one| one.value.clone()),
+        Heard::Happened { .. } => None,
+    });
+    assert_eq!(is_on.await, Value::Bool(true));
+    assert!(states.iter().all(|state| *state == State::Connected), "{states:?}");
+}
+
+/// A question that gets lost is no reason to begin anew with a device that says other things meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_speaks_stays_connected_when_it_misses_a_question() {
+    let mut house = house();
+    let lamp = house.add(8, Model::switched("Lamp", PLUG));
+    house.until_connected(8).await;
+    lamp.fault(Fault::LosesLong(150));
+    let (controller, long) = (house.controller.clone(), vec![IS_ON.into(); 40]);
+    let question = tokio::spawn(async move { controller.read(8, long).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    lamp.set(1, ON_OFF, 0, Value::Bool(true));
+    house.until_on(8, true).await;
+    assert_eq!(question.await.unwrap(), Err(MatterError::Silent));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    while let Ok(heard) = house.heard.try_recv() {
+        assert!(!matches!(heard, Heard::Contact { .. }), "{heard:?}");
+    }
+    lamp.set(1, ON_OFF, 0, Value::Bool(false));
+    house.until_on(8, false).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_knows_where_it_is() {
     let house = house();

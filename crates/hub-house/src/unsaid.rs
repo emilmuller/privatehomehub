@@ -4,7 +4,7 @@
 use std::{convert::Infallible, time::Duration};
 
 use futures::{StreamExt, stream::FuturesUnordered};
-use hub_matter::{Controller, MatterError, Said, State, Where};
+use hub_matter::{Contact, Controller, MatterError, Said, State, Where};
 use jiff::{SignedDuration, Timestamp};
 use tokio::time::{MissedTickBehavior, interval};
 use uuid::Uuid;
@@ -97,7 +97,11 @@ impl SmartHome {
     /// The next one that it's time for. All devices that come back after a break are more important.
     fn overdue(&self, now: Timestamp) -> Option<Question> {
         let devices = self.0.devices.lock();
-        if devices.values().any(|device| device.contact.state == State::Connecting) {
+        let is_coming = |contact: &Contact| match contact.state {
+            State::Connected => contact.every.is_none(),
+            state => state == State::Connecting,
+        };
+        if devices.values().any(|device| is_coming(&device.contact)) {
             return None;
         }
         let mut overdue = devices.iter().filter(|(_, device)| is_there(device) && device.unsaid.next <= now);
@@ -122,8 +126,9 @@ impl SmartHome {
     }
 }
 
+/// Right after a restart, a device only counts as connected because it was before. It has more important things to say then.
 fn is_there(device: &Device) -> bool {
-    device.contact.state == State::Connected
+    device.contact.state == State::Connected && device.contact.every.is_some()
 }
 
 fn question(id: Uuid, device: &Device) -> Question {

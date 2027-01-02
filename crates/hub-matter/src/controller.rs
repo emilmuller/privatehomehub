@@ -810,9 +810,11 @@ impl<C: Crypto> Home<'_, C> {
         work: impl AsyncFnOnce(Exchange<'_>) -> Result<T, MatterError>,
     ) -> Result<T, MatterError> {
         let exchange = self.talk(device).await?;
-        let pace = device.place.borrow().map(|place| place.pace).unwrap_or_default();
+        let (pace, began) = (device.place.borrow().map(|place| place.pace).unwrap_or_default(), Instant::now());
         let result = timeout(answer(pace), work(exchange)).await.unwrap_or(Err(MatterError::Silent));
         match &result {
+            // It has said something else meanwhile, so it only missed this, and still knows what they agreed on.
+            Err(MatterError::Silent) if device.last_heard.get() >= began => {}
             // It may have been without power, and then it has forgotten what they agreed on. What it has promised to say
             // is gone as well, so whoever follows it doesn't wait for that and begins anew.
             Err(MatterError::Silent) => self.begin_anew(device),
@@ -892,6 +894,12 @@ impl<C: Crypto> Home<'_, C> {
                     self.until_silent(&device, every).await;
                     device.subscription.set(None);
                     self.forget_session(&device);
+                }
+                // It has heard the question, so it's there, and only its answer got lost.
+                Err(MatterError::Silent) if goes_on && device.has_confirmed.get() => {
+                    device.goes_on.set(true);
+                    device.is_subscribing.set(true);
+                    sleep(FIRST_WAIT).await;
                 }
                 // It turned out to be somewhere else meanwhile, which says nothing about the way there.
                 Err(_) if device.place.borrow().is_none_or(|now| now.address != place.address) => failed = 0,
