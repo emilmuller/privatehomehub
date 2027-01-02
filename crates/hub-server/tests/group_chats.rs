@@ -18,7 +18,7 @@ use hub_client::{
         calendar::{AgendaRequest, CalendarContent, CalendarDetails, EventDetails, EventStatus, NewCalendar, When},
     },
 };
-use jiff::civil::date;
+use jiff::civil::{Date, date};
 use uuid::Uuid;
 
 async fn person(session: &Session) -> Uuid {
@@ -174,9 +174,11 @@ async fn a_group_that_was_made_without_an_app_gets_its_chat() {
 }
 
 /// What stands in the calendars of this person on the big day.
+/// Far enough away that the assistant never takes it for a slip, as it does with what is over.
+const DAY: Date = date(2086, 5, 4);
+
 async fn on_the_day(session: &Session) -> Vec<String> {
-    let day = date(2026, 5, 4);
-    let request = AgendaRequest { from: day, to: date(2026, 5, 5), time_zone: "UTC".into(), calendars: vec![] };
+    let request = AgendaRequest { from: DAY, to: date(2086, 5, 5), time_zone: "UTC".into(), calendars: vec![] };
     let mut titles: Vec<_> =
         session.agenda(&request).await.unwrap().occurrences.into_iter().map(|one| one.title).collect();
     titles.sort_unstable();
@@ -196,9 +198,9 @@ async fn the_ai_in_the_chat_of_a_group_knows_what_the_group_has() {
         () if last.contains("Cake at noon") => "The cake comes at noon.",
         () if last.contains("No events") => "I have no idea.",
         () if last.contains("Add the balloons") => {
-            r#"call save_event {"calendar":"Surprises","title":"Balloons","start":"2026-05-04"}"#
+            r#"call save_event {"calendar":"Surprises","title":"Balloons","start":"2086-05-04"}"#
         }
-        () if last.contains("the big day") => r#"call agenda {"database":"private","from":"2026-05-04"}"#,
+        () if last.contains("the big day") => r#"call agenda {"database":"private","from":"2086-05-04"}"#,
         () => "[quiet]",
     })
     .await;
@@ -216,7 +218,7 @@ async fn the_ai_in_the_chat_of_a_group_knows_what_the_group_has() {
     let cake = EventDetails {
         calendar,
         title: "Cake at noon".into(),
-        when: When::Days { first: date(2026, 5, 4), last: date(2026, 5, 4) },
+        when: When::Days { first: DAY, last: DAY },
         repeat: None,
         location: String::new(),
         notes: String::new(),
