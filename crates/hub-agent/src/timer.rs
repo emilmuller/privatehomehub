@@ -471,6 +471,17 @@ pub async fn run(account: Arc<Account>) {
             tracing::error!("Looking back at a conversation failed: {error:#}");
             Duration::MAX
         }));
+        // Everybody at home hears of each change, and usually nobody has asked for anything to be watched.
+        let watched = watched(&account).await;
+        if let Err(error) = &watched {
+            tracing::error!("Looking for what is watched failed: {error:#}");
+        }
+        let is_watched = |sorts: &[&str]| match &watched {
+            Ok(watched) => watched.iter().any(|sort| sorts.contains(&sort.as_str())),
+            Err(_) => true,
+        };
+        let (data, people) = (["home", "private", "group"], ["person"]);
+        let (is_data, is_people) = (is_watched(&data), is_watched(&people));
         // The clock of a computer that was asleep jumps, so never trust a long wait.
         let mut over = pin!(tokio::time::sleep(wait.min(Duration::from_secs(60))));
         // Somebody on the way or a sensor brings news every few seconds, and mostly nobody waits for it.
@@ -482,9 +493,13 @@ pub async fn run(account: Arc<Account>) {
                     None => return, // The hub stops.
                     // That is no table, and `whereabouts` says it too.
                     Some(Changed::Topics(topics)) if topics.iter().all(|topic| **topic == *POSITIONS) => continue,
-                    Some(_) => look_at_data(&account, &["home", "private", "group"]).await,
+                    Some(_) if !is_data => continue,
+                    Some(_) => look_at_data(&account, &data).await,
                 },
-                Ok(()) = whereabouts.changed() => look_at_data(&account, &["person"]).await,
+                Ok(()) = whereabouts.changed() => match is_people {
+                    true => look_at_data(&account, &people).await,
+                    false => continue,
+                },
             };
             match is_due {
                 Ok(true) => break,
@@ -493,6 +508,16 @@ pub async fn run(account: Arc<Account>) {
             }
         }
     }
+}
+
+/// What the schedules watch that look every few minutes, such as `home` for everyone's data.
+async fn watched(account: &Account) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "select distinct sort from schedules, jsonb_object_keys(watches::jsonb) sort
+         where enabled and rule::jsonb ? 'every_minutes' and watches is not null",
+    )
+    .fetch_all(&account.books.pool)
+    .await
 }
 
 /// Makes the schedules due that watch data which is different now, and returns whether there are any.
