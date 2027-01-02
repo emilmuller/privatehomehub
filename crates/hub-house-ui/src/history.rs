@@ -13,7 +13,7 @@ use hub_app::{Account, AskHub, failure, words};
 use hub_client::protocol::house::{AskGraph, Graph, GraphColumn, GraphKind, GraphMoment};
 use hub_colors::Hue;
 use hub_ui::{ActiveStyle, Reachable, Segmented, Style, StyledText, motion, region};
-use hub_views::house::{Range, Span, exactly, in_their_unit, levels, marks, yes_or_no};
+use hub_views::house::{Range, Span, exactly, in_their_unit, marks, of_key, scale, yes_or_no};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::Value;
 use uuid::Uuid;
@@ -268,7 +268,7 @@ impl History {
         let at = self.pointer.map(|pointer| self.span.at(f64::from(pointer)));
         let (value, when) = match (loaded, at) {
             (None, _) => (" ".to_owned(), " ".to_owned()),
-            (Some(loaded), Some(at)) => (says(loaded, at), words::when(moment(at))),
+            (Some(loaded), Some(at)) => (says(&self.key, loaded, at), words::when(moment(at))),
             (Some(Stretch { graph, .. }), None) => {
                 let last = graph.last.as_ref().filter(|last| !last.is_gone);
                 let last = last.or_else(|| graph.moments.iter().rev().find(|moment| !moment.is_gone));
@@ -277,8 +277,8 @@ impl History {
                     Some(last) => {
                         let unit = graph.unit.as_deref();
                         let value = match last.value {
-                            Value::Bool(is_so) => yes_or_no(&graph.name, is_so).into(),
-                            _ => exactly(&last.value, unit, region()),
+                            Value::Bool(is_so) => yes_or_no(graph, is_so).into(),
+                            _ => of_key(&self.key, &last.value, unit, region()),
                         };
                         (value, format!("Last changed {}", words::ago(last.at)))
                     }
@@ -363,7 +363,8 @@ impl History {
         match loaded.graph.shows {
             GraphKind::Numbers => {
                 let unit = loaded.graph.unit.as_deref();
-                let ticks = loaded.numbers(self.span).map(|(low, high)| levels(low, high, unit)).unwrap_or_default();
+                let ticks = loaded.numbers(self.span).map(|(low, high)| scale(&loaded.graph, low, high));
+                let ticks = ticks.unwrap_or_default();
                 let words = ticks.into_iter().map(|tick| exactly(&tick.into(), unit.map(plain_unit), region()));
                 let longest = words.map(|words| words.chars().count()).max().unwrap_or_default();
                 // In steps, so that the graph doesn't move with every digit.
@@ -390,7 +391,7 @@ impl History {
         match loaded.graph.shows {
             GraphKind::Numbers => {
                 let Some((lowest, highest)) = loaded.numbers(span) else { return whole };
-                let ticks = levels(lowest, highest, loaded.graph.unit.as_deref());
+                let ticks = scale(&loaded.graph, lowest, highest);
                 let (bottom, top) = (ticks[0], ticks[ticks.len() - 1]);
                 // The scale glides when something higher comes into view.
                 let of = |name: &str| SharedString::from(format!("{name} {}", self.key));
@@ -464,7 +465,7 @@ impl History {
                 continue;
             }
             let color: Hsla = rgb(HUES[number % HUES.len()].fill(style.dark)).into();
-            let words = exactly(&moment.value, graph.unit.as_deref(), region());
+            let words = of_key(&self.key, &moment.value, graph.unit.as_deref(), region());
             let has_room = (to - from) * width > 44.;
             blocks.push(
                 div()
@@ -581,7 +582,7 @@ fn for_people(mut graph: Graph) -> Graph {
 }
 
 /// What the value was at a moment.
-fn says(loaded: &Stretch, at: f64) -> String {
+fn says(key: &str, loaded: &Stretch, at: f64) -> String {
     let (graph, column) = (&loaded.graph, loaded.column(at));
     let unit = graph.unit.as_deref();
     let number = |number: f64| {
@@ -595,16 +596,16 @@ fn says(loaded: &Stretch, at: f64) -> String {
             (low, high) => format!("{} ({low} to {high})", number(average)),
         },
         (GraphKind::YesOrNo, Some([.., share])) if share > 0. && share < 1. => {
-            format!("{} for {}% of the time", yes_or_no(&graph.name, true), (share * 100.).round().max(1.))
+            format!("{} for {}% of the time", yes_or_no(graph, true), (share * 100.).round().max(1.))
         }
-        (GraphKind::YesOrNo, Some([.., share])) => yes_or_no(&graph.name, share > 0.).into(),
+        (GraphKind::YesOrNo, Some([.., share])) => yes_or_no(graph, share > 0.).into(),
         (GraphKind::Events, _) => match column.map_or(0, |column| column.count) {
             0 => "No events".into(),
             count => words::many(count as usize, "event", "events"),
         },
         (GraphKind::Words, _) => match loaded.value(at) {
             Some(moment) if moment.is_gone => "Offline".into(),
-            Some(moment) => exactly(&moment.value, unit, region()),
+            Some(moment) => of_key(key, &moment.value, unit, region()),
             None => "No data".into(),
         },
         _ => "No data".into(),

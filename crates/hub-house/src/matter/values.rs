@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use serde_json::{Map, Value as Json};
 
 use super::{FIRST_GLOBAL, Values, cluster, face};
+use crate::home::capitalized;
 
 /// Who may do what with the device, and its keys. It has no meaning for anybody but controllers.
 const NOT_KEPT: [u32; 3] = [cluster::ACCESS, cluster::CREDENTIALS, cluster::GROUP_KEYS];
@@ -354,10 +355,17 @@ pub fn values(values: &Values) -> Vec<ValueNow> {
                 unit: unit.and_then(symbol),
                 at: *since,
                 is_technical: is_technical(*at),
+                sides: sides(values, *at),
             });
         }
     }
     all
+}
+
+/// What people call no and yes at a sensor that only knows those two.
+fn sides(values: &Values, at: Attribute) -> Option<[String; 2]> {
+    let is_one = (at.cluster, at.attribute) == (cluster::YES_OR_NO, 0);
+    is_one.then(|| face::two_sides(&values.types(at.endpoint)).1.map(capitalized))
 }
 
 /// Something that happened, with its name and all that is known about it, and how it goes into the history.
@@ -417,6 +425,17 @@ mod tests {
 
     fn said(cluster: u32, attribute: u32, value: Value) -> Said {
         Said { attribute: Attribute { endpoint: 1, cluster, attribute }, value }
+    }
+
+    #[test]
+    fn yes_has_the_word_for_what_the_sensor_is_about() {
+        let of = |kind: u64| {
+            let types = Value::List(vec![Value::Struct(vec![(0, Value::Uint(kind)), (1, Value::Uint(1))])]);
+            let said = [(1, cluster::DESCRIPTOR, 0, types), (1, cluster::YES_OR_NO, 0, Value::Bool(true))];
+            let shown = values(&Values::of(&said)).into_iter().find(|value| value.key == "1/69/0").unwrap();
+            shown.sides.map(|[_, yes]| yes)
+        };
+        assert_eq!((of(0x15).as_deref(), of(0x43).as_deref()), (Some("Closed"), Some("Wet")));
     }
 
     #[test]

@@ -93,11 +93,30 @@ pub(crate) struct Says {
     name: String,
     pub value: Json,
     pub unit: Option<String>,
+    /// See [`ValueNow::sides`].
+    sides: Option<[&'static str; 2]>,
+}
+
+/// What people call the two sides of something that is either on or off, off first.
+fn sides(row: &Row) -> Option<[&'static str; 2]> {
+    Some(match (row.kind, row.what.as_deref().unwrap_or_default()) {
+        (DeviceKind::Lock, _) | (DeviceKind::Sensor, "lock") => ["Locked", "Unlocked"],
+        (DeviceKind::Cover | DeviceKind::Valve, _) => ["Closed", "Open"],
+        (DeviceKind::Sensor, "door" | "window" | "opening" | "garage_door") => ["Closed", "Open"],
+        (DeviceKind::Sensor, "moisture") => ["Dry", "Wet"],
+        (DeviceKind::Sensor, "occupancy") => ["Empty", "Occupied"],
+        (DeviceKind::Sensor, "presence") => ["Away", "Home"],
+        (DeviceKind::Sensor, "battery") => ["Normal", "Low"],
+        (DeviceKind::Sensor, "connectivity") => ["Disconnected", "Connected"],
+        (DeviceKind::Sensor, "motion" | "smoke" | "gas" | "carbon_monoxide" | "vibration" | "sound") => {
+            ["Clear", "Detected"]
+        }
+        _ => return None,
+    })
 }
 
 /// Everything that a row says, and what it says most about itself with comes first.
 pub(crate) fn says(row: &Row) -> Vec<Says> {
-    let is_sensor = row.kind == DeviceKind::Sensor;
     let what = || row.what.as_deref().map(capitalized);
     let measured = || match row.kind {
         DeviceKind::Climate => "Temperature".into(),
@@ -110,7 +129,13 @@ pub(crate) fn says(row: &Row) -> Vec<Says> {
         DeviceKind::Fan => "Speed",
         _ => "Level",
     };
-    let is_on = if is_sensor { what().unwrap_or_else(|| "State".into()) } else { "On".into() };
+    let is_on = match row.kind {
+        DeviceKind::Sensor => what().unwrap_or_else(|| "State".into()),
+        DeviceKind::Lock => "Lock".into(),
+        DeviceKind::Cover => "Cover".into(),
+        DeviceKind::Valve => "Valve".into(),
+        _ => "On".into(),
+    };
     // `on` says no more than the value for that.
     let state = row.state.as_deref().filter(|state| row.is_on.is_none() || !["on", "off"].contains(state));
     let (details, percent) = (&row.details, || Some("%".to_owned()));
@@ -128,7 +153,11 @@ pub(crate) fn says(row: &Row) -> Vec<Says> {
         ("title", "Playing".into(), details.title.as_deref().map(Json::from), None),
         ("by", "Artist".into(), details.by.as_deref().map(Json::from), None),
     ];
-    all.into_iter().filter_map(|(key, name, value, unit)| Some(Says { key, name, value: value?, unit })).collect()
+    let said = all.into_iter().filter_map(|(key, name, value, unit)| {
+        let sides = if key == "is_on" { sides(row) } else { None };
+        Some(Says { key, name, value: value?, unit, sides })
+    });
+    said.collect()
 }
 
 /// The way back: puts what the history has into a row. `None` is what it didn't say then.
@@ -222,6 +251,12 @@ impl Visitor {
     fn look(&self) -> Inside {
         let Known { guest, added_at, appliance, .. } = &self.known;
         let is_there = guest.row.reachable;
+        // Where the value before has said it with the same word, the state would only repeat it.
+        let word = sides(&guest.row).zip(guest.row.is_on).map(|(sides, is_on)| sides[usize::from(is_on)]);
+        let repeats = |one: &Says| {
+            one.key == "state"
+                && word.is_some_and(|word| one.value.as_str().is_some_and(|it| it.eq_ignore_ascii_case(word)))
+        };
         let value = |one: Says| ValueNow {
             at: self.values.get(one.key).copied().unwrap_or(self.since),
             key: one.key.into(),
@@ -231,6 +266,7 @@ impl Visitor {
             value: one.value,
             unit: one.unit,
             is_technical: false,
+            sides: one.sides.map(|sides| sides.map(str::to_owned)),
         };
         let heard = self.values.values().max().copied();
         let contact = match appliance {
@@ -249,7 +285,7 @@ impl Visitor {
             about: vec![Fact::new("Added", added_at.strftime("%-d %B %Y").to_string())],
             contact,
             firmware: None,
-            values: says(&guest.row).into_iter().map(value).collect(),
+            values: says(&guest.row).into_iter().filter(|one| !repeats(one)).map(value).collect(),
             happened: self.happened.iter().rev().cloned().collect(),
         }
     }

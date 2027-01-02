@@ -256,9 +256,13 @@ pub fn act(device: &Device, command: Command, window: &mut Window, cx: &mut App)
     let act = move |cx: &mut App| {
         House::of(cx).update(cx, |house, cx| house.ask(id, confirmed.clone(), true, cx));
     };
-    let words = match command.plans() {
-        Some(plan) => format!("This happens automatically {}, even if no one is there.", until(plan.at)),
-        None => "This happens immediately, even if someone is there.".into(),
+    let (title, words, yes) = match command.plans() {
+        Some(plan) => (
+            format!("Schedule “{yes}” for {}?", device.name),
+            format!("It's scheduled for {}, and happens automatically, even if no one is there.", until(plan.at)),
+            "Schedule",
+        ),
+        None => (title, "This happens immediately, even if someone is there.".into(), yes),
     };
     Sure::ask(title, words, yes, "Cancel", act, window, cx);
 }

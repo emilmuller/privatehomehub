@@ -788,7 +788,17 @@ impl SmartHome {
                     continue;
                 }
                 history.record(&series, at, reading);
-                let now = ValueNow { key, part: 0, group: String::new(), name, value, unit, at, is_technical: false };
+                let now = ValueNow {
+                    key,
+                    part: 0,
+                    group: String::new(),
+                    name,
+                    value,
+                    unit,
+                    at,
+                    is_technical: false,
+                    sides: None,
+                };
                 match made.values.iter_mut().find(|known| known.key == now.key) {
                     Some(known) => *known = now,
                     None => made.values.push(now),

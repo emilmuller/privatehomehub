@@ -9,7 +9,7 @@ use hub_ui::{
     ActiveStyle, Button, Card, Icon, Kind, Notice, PAGE_EDGE, Reachable, Scrolls, StyledText, Tone, details_row,
     motion::Appears, progress_ring, region, section, section_with, wide,
 };
-use hub_views::house::exactly;
+use hub_views::house::{as_it_is, exactly};
 use uuid::Uuid;
 
 use crate::{
@@ -174,7 +174,7 @@ impl Details {
         let style = cx.style();
         let c = &style.colors;
         let is_chosen = self.chosen.as_deref() == Some(value.key.as_str());
-        let says = exactly(&value.value, value.unit.as_deref(), region());
+        let says = as_it_is(value, region());
         let key = value.key.clone();
         let is_unknown = value.value.is_null();
         div()

@@ -139,6 +139,18 @@ pub(super) fn is_light(values: &Values, endpoint: u16) -> bool {
         || values.has(endpoint, cluster::COLOR)
 }
 
+/// What a sensor is about that only knows yes and no, and what each of them means, no first.
+pub(super) fn two_sides(types: &[u32]) -> (&'static str, [&'static str; 2]) {
+    match () {
+        // Yes means that it touches, so the door is closed.
+        () if types.contains(&0x15) => ("door", ["open", "closed"]),
+        () if types.contains(&0x43) => ("moisture", ["dry", "wet"]),
+        () if types.contains(&0x41) => ("cold", ["normal", "freezing"]),
+        () if types.contains(&0x44) => ("precipitation", ["dry", "raining"]),
+        () => ("state", ["off", "on"]),
+    }
+}
+
 /// What a part of a device is. What it does counts more than what it measures on the side: a heater with a thermometer is a
 /// heater.
 fn faces(values: &Values, endpoint: u16) -> Vec<Face> {
@@ -591,13 +603,10 @@ impl Part<'_> {
         match cluster {
             cluster::YES_OR_NO => {
                 let value = self.values.yes(self.endpoint, cluster, 0);
-                one(match () {
-                    // Yes means that it touches, so the door is closed.
-                    () if self.is_a(&[0x15]) => noticed("door", value.map(|closed| !closed), ["open", "closed"]),
-                    () if self.is_a(&[0x43]) => noticed("moisture", value, ["wet", "dry"]),
-                    () if self.is_a(&[0x41]) => noticed("cold", value, ["freezing", "normal"]),
-                    () if self.is_a(&[0x44]) => noticed("precipitation", value, ["raining", "dry"]),
-                    () => noticed("state", value, ["on", "off"]),
+                let (what, [no, yes]) = two_sides(&self.types);
+                one(match what {
+                    "door" => noticed(what, value.map(|closed| !closed), [no, yes]),
+                    what => noticed(what, value, [yes, no]),
                 })
             }
             cluster::OCCUPANCY => {

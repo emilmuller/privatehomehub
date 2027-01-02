@@ -14,7 +14,7 @@ use hub_matter::{
 };
 use hub_protocol::house::{
     AUTOMATIC, AskGraph, ByHand, Command, Contact as ContactNow, ContactState, Fact, Graph, GraphColumn, GraphKind,
-    GraphMoment, Happened, Inside, LATER, Later, MOST_COLUMNS, RESTART_IT,
+    GraphMoment, Happened, Inside, LATER, Later, MOST_COLUMNS, RESTART_IT, ValueNow,
 };
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::{Mutex, RwLock};
@@ -709,15 +709,10 @@ impl SmartHome {
 
     /// What one value of a device was over a time.
     pub fn graph(&self, id: Uuid, ask: &AskGraph) -> Result<Graph, SmartHomeError> {
-        let name = match self.0.devices.lock().get(&id) {
+        let (name, sides) = match self.0.devices.lock().get(&id) {
             Some(device) => name_of(device, &ask.key),
             None => match self.0.rules.look(id).or_else(|| self.0.guests.look(id)) {
-                Some(made) => made
-                    .values
-                    .into_iter()
-                    .find(|value| value.key == ask.key)
-                    .map(|value| value.name)
-                    .unwrap_or_default(),
+                Some(made) => named(made.values, &ask.key).unwrap_or_default(),
                 None => return refused(NO_LONGER),
             },
         };
@@ -726,7 +721,7 @@ impl SmartHome {
         let known = self.0.history.series(&device).into_iter().filter(|series| series.name == ask.key);
         let known = known.filter_map(|series| Some((self.0.history.latest(&series)?, series)));
         let Some((last, series)) = known.max_by_key(|(last, _)| last.at) else {
-            return Ok(Graph { name, ..Graph::default() });
+            return Ok(Graph { name, sides, ..Graph::default() });
         };
         let columns = ask.columns.min(MOST_COLUMNS) as usize;
         let columns = self.0.history.graph(&series, ask.from, ask.to, columns)?;
@@ -759,6 +754,7 @@ impl SmartHome {
             moments: moments.into_iter().map(moment).collect(),
             unit: series.unit.as_deref().and_then(symbol),
             last: Some(moment(last)),
+            sides,
         })
     }
 
@@ -950,14 +946,19 @@ impl Drop for Inner {
     }
 }
 
-/// What a value or an event is called, without what it belongs to.
-fn name_of(device: &Device, key: &str) -> String {
+/// What a value or an event is called, without what it belongs to, and its words for no and yes.
+type Named = (String, Option<[String; 2]>);
+
+fn named(values: Vec<ValueNow>, key: &str) -> Option<Named> {
+    values.into_iter().find(|value| value.key == key).map(|value| (value.name, value.sides))
+}
+
+fn name_of(device: &Device, key: &str) -> Named {
     if key == CONNECTED {
-        return "Connected".into();
+        return ("Connected".into(), None);
     }
-    let value = matter::values(&device.values).into_iter().find(|value| value.key == key).map(|value| value.name);
     let event = || device.happened.iter().find(|happened| happened.key == key).map(|happened| happened.name.clone());
-    value.or_else(event).unwrap_or_default()
+    named(matter::values(&device.values), key).or_else(|| Some((event()?, None))).unwrap_or_default()
 }
 
 fn moment(at: Moment) -> GraphMoment {

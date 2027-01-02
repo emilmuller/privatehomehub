@@ -1,10 +1,11 @@
 //! The history of a value over time: which stretch of it somebody looks at, and what stands beside it.
 
+use hub_protocol::house::{Graph, ValueNow};
 use hub_words::{Region, count};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use serde_json::Value;
 
-use super::measure;
+use super::{measure, plain};
 
 const MINUTE: f64 = 60_000.;
 const DAY: f64 = 24. * 60. * MINUTE;
@@ -219,11 +220,26 @@ fn short_day(day: Date) -> String {
     day.strftime("%-d %b").to_string()
 }
 
+/// What people know as a share of a whole. A blind that always stands at 75% is a line at that height, and not in the middle.
+const OF_A_WHOLE: [&str; 7] = ["Position", "Brightness", "Level", "Volume", "Speed", "Tilt", "Battery level"];
+
+/// The numbers beside a graph whose values are between these two.
+pub fn scale(graph: &Graph, lowest: f64, highest: f64) -> Vec<f64> {
+    let is_whole = graph.unit.as_deref() == Some("%") && OF_A_WHOLE.contains(&graph.name.as_str());
+    match is_whole && lowest >= 0. && highest <= 100. {
+        true => QUARTERS.to_vec(),
+        false => levels(lowest, highest, graph.unit.as_deref()),
+    }
+}
+
+/// Of a whole, in percent.
+const QUARTERS: [f64; 5] = [0., 25., 50., 75., 100.];
+
 /// Round numbers from below the lowest one to above the highest one. Zero is only there if the numbers come close to it: a
 /// room between 20° and 22° would be a flat line otherwise.
-pub fn levels(lowest: f64, highest: f64, unit: Option<&str>) -> Vec<f64> {
+fn levels(lowest: f64, highest: f64, unit: Option<&str>) -> Vec<f64> {
     if unit == Some("%") && lowest >= 0. && highest <= 100. && highest - lowest > 25. {
-        return vec![0., 25., 50., 75., 100.];
+        return QUARTERS.to_vec();
     }
     let lowest = if lowest > 0. && lowest < highest * 0.4 { 0. } else { lowest };
     // What hardly changes stays a line in the middle.
@@ -259,13 +275,30 @@ fn as_exact_as_it_is(number: f64, unit: Option<&str>) -> f64 {
     (number * times).round() / times
 }
 
-/// A yes or no by the name of what it is about. "On: No" would be one word too many.
-pub fn yes_or_no(name: &str, is_so: bool) -> &'static str {
-    match (name, is_so) {
-        ("On", true) => "On",
-        ("On", false) => "Off",
-        (_, true) => "Yes",
-        (_, false) => "No",
+/// A yes or no of a graph, in the words for what it is about. "On: No" would be one word too many.
+pub fn yes_or_no(graph: &Graph, is_so: bool) -> &str {
+    match (&graph.sides, graph.name.as_str(), is_so) {
+        (Some(sides), ..) => &sides[usize::from(is_so)],
+        (_, "On", true) => "On",
+        (_, "On", false) => "Off",
+        (.., true) => "Yes",
+        (.., false) => "No",
+    }
+}
+
+/// The same for a value that stands beside its name.
+pub fn as_it_is(value: &ValueNow, region: &Region) -> String {
+    match (&value.value, &value.sides) {
+        (Value::Bool(is_so), Some(sides)) => sides[usize::from(*is_so)].clone(),
+        (of, _) => of_key(&value.key, of, value.unit.as_deref(), region),
+    }
+}
+
+/// A value of the history. What a device of a plugin does is a word of code there, such as `docked`.
+pub fn of_key(key: &str, value: &Value, unit: Option<&str>, region: &Region) -> String {
+    match value.as_str() {
+        Some(word) if ["state", "mode"].contains(&key) && !word.is_empty() => plain(word),
+        _ => exactly(value, unit, region),
     }
 }
 
@@ -321,6 +354,34 @@ mod tests {
     fn words(from: &str, to: &str, most: usize) -> Vec<String> {
         let span = Span { from: at(from), to: at(to) };
         marks(span, most, &oslo(), &Region::from_locale("nb-NO")).into_iter().map(|mark| mark.words).collect()
+    }
+
+    #[test]
+    fn a_share_of_a_whole_shows_the_whole() {
+        let of = |name: &str| {
+            let graph = Graph { name: name.into(), unit: Some("%".into()), ..Graph::default() };
+            scale(&graph, 74., 76.)
+        };
+        assert_eq!(of("Position"), QUARTERS);
+        assert_eq!(of("Humidity"), [74., 74.5, 75., 75.5, 76.]);
+    }
+
+    #[test]
+    fn a_state_has_the_word_that_people_use() {
+        let region = Region::from_locale("nb-NO");
+        let value = |more: serde_json::Value| {
+            let mut value = json!({ "key": "is_on", "group": "", "name": "Lock", "at": "2027-01-02T01:00:00Z" });
+            value.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            as_it_is(&serde_json::from_value(value).unwrap(), &region)
+        };
+        assert_eq!(value(json!({ "value": false, "sides": ["Locked", "Unlocked"] })), "Locked");
+        assert_eq!(value(json!({ "value": false })), "No");
+        assert_eq!(value(json!({ "key": "state", "value": "left_open" })), "Left open");
+        assert_eq!(value(json!({ "key": "title", "value": "left_open" })), "left_open");
+        let graph = Graph { name: "On".into(), ..Graph::default() };
+        assert_eq!((yes_or_no(&graph, true), yes_or_no(&graph, false)), ("On", "Off"));
+        let graph = Graph { sides: Some(["Closed".into(), "Open".into()]), ..graph };
+        assert_eq!(yes_or_no(&graph, true), "Open");
     }
 
     #[test]

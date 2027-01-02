@@ -119,7 +119,10 @@ fn everything(device: &Device, inside: &Inside, zone: &TimeZone) -> String {
     }
     lines.push(format!("\nValues, now {}: key | part, group and name | value | since", at(Timestamp::now(), zone)));
     lines.extend(inside.values.iter().map(|value| {
-        let (says, since) = (with_unit(&value.value, value.unit.as_deref()), at(value.at, zone));
+        let side =
+            value.sides.as_ref().zip(value.value.as_bool()).map(|(sides, is_so)| sides[usize::from(is_so)].clone());
+        let says = side.unwrap_or_else(|| with_unit(&value.value, value.unit.as_deref()));
+        let since = at(value.at, zone);
         format!("{} | {}, {}, {} | {says} | {since}", value.key, value.part, value.group, value.name)
     }));
     if !inside.happened.is_empty() {
@@ -171,7 +174,10 @@ fn history(graph: &Graph, from: Timestamp, to: Timestamp, zone: &TimeZone) -> St
     }
     let is_share = graph.shows == GraphKind::YesOrNo;
     lines.push(match graph.shows {
-        GraphKind::YesOrNo => "from | share of the time with yes | how often it was said".into(),
+        GraphKind::YesOrNo => {
+            let yes = graph.sides.as_ref().map_or("yes", |[_, yes]| yes);
+            format!("from | share of the time with {yes} | how often it was said")
+        }
         GraphKind::Numbers => format!("from | lowest | highest | average, in {} | values", unit.unwrap_or("numbers")),
         GraphKind::Words | GraphKind::Events => "from | how often".into(),
     });

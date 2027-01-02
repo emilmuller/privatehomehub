@@ -94,6 +94,9 @@ pub struct ValueNow {
     /// It is there to run the device or the network, and not for people.
     #[serde(default)]
     pub is_technical: bool,
+    /// What people call no and yes here, such as `Locked` and `Unlocked`. Without them, it is `No` and `Yes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sides: Option<[String; 2]>,
 }
 
 /// Something that happened at a device, such as a press of a button.
@@ -141,6 +144,9 @@ pub struct Graph {
     /// The last value of all, also if it is not in this time.
     #[serde(default)]
     pub last: Option<GraphMoment>,
+    /// As in [`ValueNow::sides`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sides: Option<[String; 2]>,
 }
 
 /// What kind of values there are.

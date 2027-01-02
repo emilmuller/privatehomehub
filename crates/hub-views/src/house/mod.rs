@@ -24,7 +24,7 @@ use uuid::Uuid;
 pub use adding::{AddStep, CodeKind, StepState, add_steps, grouped, kind_of_code, new_device};
 pub use appliances::{TYPES, Type, appliances_before, effect, made_of, noun};
 pub use firmware::{about_update, how_far, share_done};
-pub use graph::{Mark, Range, Span, exactly, in_their_unit, levels, marks, yes_or_no};
+pub use graph::{Mark, Range, Span, as_it_is, exactly, in_their_unit, marks, of_key, scale, yes_or_no};
 pub use notes::{AtHome, Note, Opens, Weight, at_home, is_low, notes, warmth, warmth_inside};
 pub use plugins::{how_it_is, notes_of_plugins};
 pub use rooms::{
