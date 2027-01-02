@@ -22,6 +22,9 @@ use futures_util::FutureExt;
 use std::time::{Duration, Instant};
 use tracing::Level;
 
+/// The database of a home is on the same computer, where asking again costs next to nothing.
+const LONGEST_BACKOFF: Duration = Duration::from_millis(200);
+
 pub(crate) struct PoolInner<DB: Database> {
     pub(super) connect_options: RwLock<Arc<<DB::Connection as Connection>::Options>>,
     /// The one that was used last is at the end, and is the first to be used again.
@@ -379,7 +382,7 @@ impl<DB: Database> PoolInner<DB> {
         }
 
         let mut backoff = Duration::from_millis(10);
-        let max_backoff = deadline_as_timeout(deadline)? / 5;
+        let max_backoff = cmp::min(deadline_as_timeout(deadline)? / 5, LONGEST_BACKOFF);
 
         loop {
             let timeout = deadline_as_timeout(deadline)?;

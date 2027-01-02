@@ -11,3 +11,7 @@ Now the connection that was used last is the first to be used again, and the oth
 ## A connection can have a note
 
 `src/pool/connection.rs`: `PoolConnection::set_note` writes down what somebody has set on a connection, and `note` reads it, also when the connection was in the pool in the meantime, unless `after_release` has looked after it. The hub tells each connection who uses it, which was half of all that it asked the database. Now it only does so when that is somebody else.
+
+## A pool tries again soon while the database starts
+
+`src/pool/inner.rs`: whoever wants a connection while PostgreSQL is away tries again and again, with pauses that got as long as three seconds. So after PostgreSQL had started, everything went on waiting. Now no pause is longer than 200 milliseconds.

@@ -1,7 +1,12 @@
 //! What a power cut leaves behind must not keep the hub from starting.
 #![cfg(unix)]
 
-use std::{fs, path::PathBuf, process::Command, time::Duration};
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 use hub_postgres::Engine;
 
@@ -56,4 +61,29 @@ async fn it_waits_for_what_the_last_one_still_does() {
     assert!(sqlx::PgPool::connect_with(engine.admin().clone()).await.is_ok());
     engine.stop().await.unwrap();
     works.await.unwrap().ok();
+}
+
+#[tokio::test]
+async fn whoever_waits_gets_the_database_back_soon() {
+    let folder = tempfile::tempdir().unwrap();
+    let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
+    let engine = Engine::start(folder.path(), programs.as_deref(), "secret").await.unwrap();
+    let pool = sqlx::PgPool::connect_with(engine.admin().clone()).await.unwrap();
+    let keeps = tokio::spawn(engine.clone().keep_running());
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let first = hub_postgres::process_in(folder.path()).unwrap();
+        assert!(Command::new("kill").args(["-s", "KILL", &first.to_string()]).status().unwrap().success());
+        let since = Instant::now();
+        while sqlx::query("select 1").execute(&pool).await.is_err()
+            || hub_postgres::process_in(folder.path()) == Some(first)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let (waited, most) = (since.elapsed(), Duration::from_secs(4));
+        assert!(waited < most, "it took {waited:?}");
+        println!("{waited:?}");
+    }
+    keeps.abort();
+    engine.stop().await.unwrap();
 }

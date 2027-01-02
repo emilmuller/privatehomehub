@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
-use tokio::{net::TcpStream, process::Command};
+use tokio::{io::AsyncReadExt, net::TcpStream, process::Command};
 
 use crate::install;
 
@@ -18,8 +18,13 @@ const ADMIN: &str = "hub_admin";
 /// Windows could not be restored on a computer with Linux. This one is part of every PostgreSQL.
 const COMPRESSION: &str = "pglz";
 
-/// How often the hub looks whether PostgreSQL is still there.
-const LOOKS: Duration = Duration::from_secs(5);
+/// How long the hub keeps the connection on which it hears that PostgreSQL has ended. PostgreSQL itself closes one that says
+/// nothing after a minute, and writes a complaint into its log.
+const LISTENS: Duration = Duration::from_secs(50);
+/// Before it looks again whether PostgreSQL is there.
+const PAUSE: Duration = Duration::from_millis(200);
+/// Before it tries again to start one that couldn't.
+const LATER: Duration = Duration::from_secs(5);
 
 /// How long the processes of a PostgreSQL may take to end after the first of them was ended by force.
 const OTHERS_END: Duration = Duration::from_secs(60);
@@ -107,8 +112,12 @@ impl Engine {
     /// of memory ends whatever takes the most of it, and without this, nothing would work until somebody restarts the hub.
     pub async fn keep_running(self) {
         loop {
-            tokio::time::sleep(LOOKS).await;
-            if TcpStream::connect((Ipv4Addr::LOCALHOST, self.admin.get_port())).await.is_ok() {
+            if let Ok(mut line) = TcpStream::connect((Ipv4Addr::LOCALHOST, self.admin.get_port())).await {
+                // Nothing ever comes on it, except its end. The system closes it together with PostgreSQL, so everybody who
+                // waits for the database gets it back soon, and nobody has to ask every few seconds.
+                let _ = tokio::time::timeout(LISTENS, line.read(&mut [0])).await;
+                drop(line);
+                tokio::time::sleep(PAUSE).await;
                 continue;
             }
             let begins_again = async {
@@ -121,6 +130,7 @@ impl Engine {
             };
             if let Err(error) = begins_again.await {
                 tracing::error!("PostgreSQL is gone: {error:#}");
+                tokio::time::sleep(LATER).await;
             }
         }
     }
