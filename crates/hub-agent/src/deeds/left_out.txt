@@ -541,3 +541,6 @@ POST /ready
 GET /shared
 GET,POST /talk/{area}
 POST /talk/{area}/{id}
+
+# Only TVs and speakers ask for this, each of them for what it plays right now
+GET /{key}/{name}
