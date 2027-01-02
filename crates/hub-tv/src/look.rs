@@ -28,7 +28,7 @@ const CAST: &str = "_googlecast._tcp.local.";
 const OTHERS: [&str; 2] = ["_samsungmsf._tcp.local.", "_sonos._tcp.local."];
 
 /// Everybody who listens there is asked.
-const EVERYBODY: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(239, 255, 255, 250)), 1900);
+const ALL_DEVICES: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(239, 255, 255, 250)), 1900);
 const WANTED: [&str; 2] = ["urn:schemas-upnp-org:device:MediaRenderer:1", "urn:schemas-upnp-org:device:ZonePlayer:1"];
 const ASK_EVERY: Duration = Duration::from_secs(5 * 60);
 /// They take their time, so that they don't all answer at once.
@@ -172,9 +172,9 @@ async fn ask_around() -> BTreeSet<String> {
     for _ in 0..2 {
         for wanted in WANTED {
             let question = format!(
-                "M-SEARCH * HTTP/1.1\r\nHOST: {EVERYBODY}\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {wanted}\r\n\r\n"
+                "M-SEARCH * HTTP/1.1\r\nHOST: {ALL_DEVICES}\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {wanted}\r\n\r\n"
             );
-            let _ = socket.send_to(question.as_bytes(), EVERYBODY).await;
+            let _ = socket.send_to(question.as_bytes(), ALL_DEVICES).await;
         }
     }
     let (until, mut bytes) = (Instant::now() + ANSWER_WITHIN, vec![0; 4096]);

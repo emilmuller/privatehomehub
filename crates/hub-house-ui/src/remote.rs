@@ -26,6 +26,8 @@ const MIDDLE: f32 = 78.;
 /// Large enough for a finger.
 const KEY: f32 = 48.;
 const ROCKER: f32 = 54.;
+/// How wide the ring is together with the buttons beside it.
+const ROW: f32 = RING + 2. * (ROCKER + 16.);
 /// From then on, a button that is held down repeats itself or means something else.
 const HELD_AFTER: Duration = Duration::from_millis(450);
 const REPEATS_EVERY: Duration = Duration::from_millis(130);
@@ -494,8 +496,9 @@ impl Render for Remote {
                 let volume = self.rocker(["volume_up", "mute", "volume_down"], &device, window, cx);
                 let channel = self.rocker(["channel_up", "channels", "channel_down"], &device, window, cx);
                 let ring = self.ring(&device, cx);
-                let line = div().flex().justify_center().gap(px(16.)).children(volume).children(ring).children(channel);
-                line.into_any_element()
+                // On a narrow phone they come closer together.
+                let line = div().flex().justify_between().gap(px(6.)).w_full().max_w(px(ROW)).mx_auto();
+                line.children(volume).children(ring).children(channel).into_any_element()
             }
         };
         let below = self.row(&["back", "home", "settings"], &device, window, cx);
