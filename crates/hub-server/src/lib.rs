@@ -92,6 +92,8 @@ const SETUP_LINK_FILE: &str = "setup-link.txt";
 const SETUP_SECRET_FILE: &str = "setup-secret.txt";
 /// Tells the app on the same computer which hub this is, also while it does not run. The key is no secret.
 const KEY_FILE: &str = "hub-key.txt";
+/// After a start, every open app asks for everything that it shows. The work of the hub itself begins after that.
+const APPS_COME_BACK: Duration = Duration::from_secs(5);
 
 /// A running hub.
 pub struct Hub {
@@ -211,6 +213,7 @@ impl Hub {
                 .inspect_err(|error| tracing::warn!(%error, "apps on this network cannot find the hub by themselves"))
                 .ok()
         };
+        live.expects_people(APPS_COME_BACK);
         let (first_jobs, jobs) = work::begin(app.clone(), &databases, journal.clone(), audiences).await?;
         Ok(Self {
             address,

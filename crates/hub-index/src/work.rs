@@ -73,7 +73,7 @@ impl Index {
         for audience in known {
             self.look_at_everything_again(audience);
         }
-        tokio::join!(self.take_in(), self.read_meanings(), self.tidy(), self.hear_of_rows(rows), async {
+        tokio::join!(self.take_in(&live), self.read_meanings(), self.tidy(), self.hear_of_rows(rows), async {
             loop {
                 tokio::time::sleep(NIGHT).await;
                 let known: Vec<Audience> = self.0.places.lock().keys().copied().collect();
@@ -119,7 +119,7 @@ impl Index {
         }
     }
 
-    async fn take_in(&self) {
+    async fn take_in(&self, live: &Live) {
         let mut last = None;
         loop {
             let busy: Vec<Audience> = {
@@ -134,6 +134,15 @@ impl Index {
             let mut error = None;
             // One step each, so that nobody waits until the mail of somebody else is in.
             for audience in busy {
+                if !self.has_news(audience) {
+                    live.let_people_go_first().await;
+                    // Somebody may have changed something meanwhile, and wants to find that.
+                    for audience in self.with_news() {
+                        if let Err(wrong) = self.step(audience, true).await {
+                            error = Some(format!("{wrong:#}"));
+                        }
+                    }
+                }
                 if let Err(wrong) = self.step(audience, false).await {
                     error = Some(format!("{wrong:#}"));
                 }
@@ -148,6 +157,15 @@ impl Index {
         }
     }
 
+    fn has_news(&self, audience: Audience) -> bool {
+        self.0.pending.lock().get(&audience).is_some_and(Pending::has_news)
+    }
+
+    fn with_news(&self) -> Vec<Audience> {
+        let pending = self.0.pending.lock();
+        pending.iter().filter(|(_, pending)| pending.has_news()).map(|(audience, _)| *audience).collect()
+    }
+
     /// Before an answer: what somebody has just changed, as long as it does not take long.
     pub(crate) async fn catch_up_quickly(&self, audiences: &[Audience]) {
         self.catch_up(audiences, PATIENCE).await;
@@ -160,8 +178,7 @@ impl Index {
         let caught_up = tokio::spawn(async move {
             this.hear_everything(&audiences, patience).await;
             for audience in audiences {
-                let has_news = || this.0.pending.lock().get(&audience).is_some_and(Pending::has_news);
-                while has_news() && this.step(audience, true).await.unwrap_or(false) {}
+                while this.has_news(audience) && this.step(audience, true).await.unwrap_or(false) {}
             }
         });
         let _ = tokio::time::timeout(patience, caught_up).await;

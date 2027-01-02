@@ -12,6 +12,7 @@ use tokio::{
     task::JoinHandle,
     time::{Instant, sleep, timeout},
 };
+use tracing::Instrument;
 
 /// Before it begins again: after the first crash, after the second one, and so on.
 const PAUSES: [Duration; 5] = [
@@ -46,7 +47,9 @@ impl Jobs {
         W: Future<Output = ()> + Send,
     {
         let crashes = self.crashes.clone();
-        self.running.push(tokio::spawn(async move {
+        // So that the log says which of them it is about.
+        let job = tracing::info_span!("job", name);
+        let working = async move {
             let mut in_a_row = 0;
             loop {
                 let began = Instant::now();
@@ -61,7 +64,8 @@ impl Jobs {
                 }
                 sleep(pause).await;
             }
-        }));
+        };
+        self.running.push(tokio::spawn(working.instrument(job)));
     }
 
     /// Returns when none of them does anything any more.

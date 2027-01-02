@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use hub_home::{Home, Tables};
+use hub_home::{Home, Reading, Tables};
 use hub_live::Changed;
 use hub_notice::Asked;
 use hub_protocol::{
@@ -268,7 +268,8 @@ impl Days {
     pub async fn keep_absences(self) {
         let mut news = self.0.setup.live.listen_for_all();
         loop {
-            if let Err(error) = self.look_for_absences().await {
+            // Several people can see the same calendars.
+            if let Err(error) = Reading::once(self.look_for_absences()).await {
                 tracing::warn!("Who is away is not up to date: {error:#}");
             }
             let changed = async {
@@ -294,6 +295,7 @@ impl Days {
         };
         let mut is_home_done = false;
         for (user, person) in setup.vault.owners().await? {
+            setup.live.let_people_go_first().await;
             let asked = Asked { user, person, now: Timestamp::now(), zone: zone.clone(), clock_24: true };
             let today = asked.today();
             let known =

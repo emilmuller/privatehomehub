@@ -429,8 +429,10 @@ where
 }
 
 /// Middleware that lets the databases write down who changes something, as soon as the request says who it is from. A
-/// request that only looks reads everything once, see [`Reading`].
+/// request that only looks reads everything once, see [`Reading`]. Until there is an answer, the work that nobody waits for
+/// rests.
 pub async fn remember_who(State(gate): State<Gate>, request: Request, next: Next) -> Response {
+    let _waits = gate.0.vault.live().somebody_waits();
     if request.method().is_safe() {
         return only_looks(request, next).await;
     }

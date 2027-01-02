@@ -11,6 +11,8 @@
 //!
 //! Parts of the hub that keep up with single rows of those databases, such as the search, use [`Live::listen_to_rows`].
 
+mod first;
+
 use std::{
     collections::{BTreeSet, HashMap},
     ops::Deref,
@@ -30,6 +32,8 @@ use tokio::{
     time::Instant,
 };
 use uuid::Uuid;
+
+pub use first::Waits;
 
 /// Who may know that something changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +62,8 @@ pub struct Live {
     told: Arc<Mutex<Told>>,
     /// After [`Self::close`].
     is_closed: Arc<AtomicBool>,
+    /// Who waits for an answer right now.
+    first: first::First,
 }
 
 /// When something was told last, for whoever keeps what was true a moment ago, see [`Live::moment`].
@@ -214,6 +220,7 @@ impl Default for Live {
             rows: broadcast::channel(MOST_WAITING).0,
             told: Arc::default(),
             is_closed: Arc::default(),
+            first: first::First::default(),
         }
     }
 }

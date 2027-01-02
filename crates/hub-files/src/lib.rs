@@ -196,7 +196,7 @@ impl Files {
     /// Everything that happens in the background, for as long as the hub runs.
     pub async fn work(self) {
         const MINUTE: Duration = Duration::from_secs(60);
-        let never = Notify::new();
+        let (calm, never) = (Some(&self.0.live), Notify::new());
         tokio::join!(
             async {
                 let (changed, changes) = tokio::sync::mpsc::unbounded_channel();
@@ -208,7 +208,8 @@ impl Files {
             self.keep_findable(),
             self.hear_from_homes(),
             hub_talk::work(self.clone()),
-            repeat("Creating previews", 10 * MINUTE, &self.0.new_pictures, || async {
+            // Whoever adds photos waits for these.
+            repeat(None, "Creating previews", 10 * MINUTE, &self.0.new_pictures, || async {
                 // Only pictures wait for a preview, and everything new comes past here.
                 self.0.new_documents.notify_one();
                 self.0.new_texts.notify_one();
@@ -217,30 +218,35 @@ impl Files {
                 self.make_previews().await?;
                 self.measure_pictures().await
             }),
-            repeat("Analyzing pictures", MINUTE, &self.0.new_previews, || {
+            repeat(calm, "Analyzing pictures", MINUTE, &self.0.new_previews, || {
                 self.0.eyes.rest();
                 self.look_at_pictures()
             }),
-            repeat("Recognizing people", 10 * MINUTE, &self.0.new_faces, || self.recognise_people()),
-            repeat("Processing documents", 10 * MINUTE, &self.0.new_documents, || self.take_documents_apart()),
-            repeat("Reading files", 10 * MINUTE, &self.0.new_texts, || self.read_texts()),
-            repeat("Transcribing recordings", 10 * MINUTE, &self.0.new_sounds, || self.listen_to_sounds()),
-            repeat("Organizing photos", 10 * MINUTE, &self.0.new_order, || self.keep_order()),
-            repeat("Backing up the databases", MINUTE, &self.0.home_changed, || self.update_homes()),
-            repeat("Emptying the trash", 60 * MINUTE, &never, || self.sweep()),
-            repeat("Removing previews from other homes", 60 * MINUTE, &self.0.shared_otherwise, || self.tidy_kept()),
+            repeat(calm, "Recognizing people", 10 * MINUTE, &self.0.new_faces, || self.recognise_people()),
+            repeat(calm, "Processing documents", 10 * MINUTE, &self.0.new_documents, || self.take_documents_apart()),
+            repeat(calm, "Reading files", 10 * MINUTE, &self.0.new_texts, || self.read_texts()),
+            repeat(calm, "Transcribing recordings", 10 * MINUTE, &self.0.new_sounds, || self.listen_to_sounds()),
+            repeat(calm, "Organizing photos", 10 * MINUTE, &self.0.new_order, || self.keep_order()),
+            repeat(calm, "Backing up the databases", MINUTE, &self.0.home_changed, || self.update_homes()),
+            repeat(calm, "Emptying the trash", 60 * MINUTE, &never, || self.sweep()),
+            repeat(calm, "Removing previews from other homes", 60 * MINUTE, &self.0.shared_otherwise, || self
+                .tidy_kept()),
         );
     }
 }
 
-/// Does something now, whenever there is news, and after a while in any case, in case it failed before.
-async fn repeat<F>(what: &str, pause: Duration, news: &Notify, work: impl Fn() -> F)
+/// Does something now, whenever there is news, and after a while in any case, in case it failed before. With `calm`, it is
+/// something that nobody waits for, so people go first.
+async fn repeat<F>(calm: Option<&Live>, what: &str, pause: Duration, news: &Notify, work: impl Fn() -> F)
 where
     F: Future<Output = Result<()>> + Send,
 {
     // Repeating the same complaint every minute would hide everything else.
     let mut last = None;
     loop {
+        if let Some(live) = calm {
+            live.let_people_go_first().await;
+        }
         // A picture that makes one of these crash must not take the others along.
         let error = match AssertUnwindSafe(async { work().await }).catch_unwind().await {
             Ok(done) => done.err().map(|error| error.to_string()),

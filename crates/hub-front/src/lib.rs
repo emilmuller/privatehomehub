@@ -327,6 +327,7 @@ impl Fronts {
                 Vec::new()
             });
             for (user, person) in everybody {
+                self.0.setup.live.let_people_go_first().await;
                 if let Err(error) = self.prepare(user, person).await {
                     tracing::warn!("A Home page could not be prepared: {error:#}");
                 }

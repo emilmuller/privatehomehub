@@ -588,6 +588,7 @@ impl Agents {
         let mut profiles = Vec::new();
         let mut knows_all = true;
         for (user, person) in accounts {
+            self.0.shared.live.let_people_go_first().await;
             let resumed = async {
                 // Whoever never used the AI has nothing to go on with.
                 if self.0.books.is_there(user).await? {
